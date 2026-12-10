@@ -41,12 +41,12 @@ function SessionCard({ row }: { row: SessionAlert }) {
       </div>
       <dl className="aln-facts">
         <div><dt>Học viên</dt><dd>{identity(row.userEmail, row.userId)}</dd></div>
-        <div><dt>Session</dt><dd><code title={row.id}>{shortId(row.id)}</code></dd></div>
+        <div><dt>Mã phiên</dt><dd><code title={row.id}>{shortId(row.id)}</code></dd></div>
         <div><dt>Bước lỗi</dt><dd><code>{row.failedStep || 'Chưa rõ'}</code></dd></div>
         <div><dt>Ngữ cảnh</dt><dd>{[row.mode, row.part && `Part ${row.part}`].filter(Boolean).join(' · ') || 'Chưa rõ'}</dd></div>
       </dl>
       <div className="aln-item__actions">
-        <a className="btn-secondary" href={href}>Mở session</a>
+        <a className="btn-secondary" href={href}>Mở phiên</a>
       </div>
     </article>
   );
@@ -61,13 +61,13 @@ function GradingCard({ row }: { row: GradingAlert }) {
           <span className="adm-status-pill is-revoked">Response chưa chấm được</span>
           <h3>{identity(row.userEmail)}</h3>
         </div>
-        <a className="btn-secondary" href={href}>Mở session</a>
+        <a className="btn-secondary" href={href}>Mở phiên</a>
       </div>
       <dl className="aln-facts">
-        <div><dt>Response</dt><dd><code title={row.id}>{shortId(row.id)}</code></dd></div>
-        <div><dt>Session</dt><dd><code title={row.sessionId}>{shortId(row.sessionId)}</code></dd></div>
-        <div><dt>Grading</dt><dd>{row.gradingStatus || 'Chưa rõ'}</dd></div>
-        <div><dt>STT</dt><dd>{row.sttStatus || 'Chưa rõ'}</dd></div>
+        <div><dt>Mã câu trả lời</dt><dd><code title={row.id}>{shortId(row.id)}</code></dd></div>
+        <div><dt>Mã phiên</dt><dd><code title={row.sessionId}>{shortId(row.sessionId)}</code></dd></div>
+        <div><dt>Trạng thái chấm</dt><dd>{row.gradingStatus || 'Chưa rõ'}</dd></div>
+        <div><dt>Nhận dạng giọng nói (STT)</dt><dd>{row.sttStatus || 'Chưa rõ'}</dd></div>
       </dl>
     </article>
   );
@@ -132,7 +132,7 @@ export function AdminAlerts() {
           <a className="aln-back" href="/admin/system">← Hệ thống</a>
           <p className="aln-eyebrow">Vận hành · Speaking</p>
           <h1>Sự cố chấm bài</h1>
-          <p className="aln-subtitle">Theo dõi session lỗi và response chưa chấm được từ dữ liệu backend gần nhất.</p>
+          <p className="aln-subtitle">Theo dõi các phiên lỗi và câu trả lời chưa chấm được từ dữ liệu máy chủ gần nhất.</p>
         </div>
         <button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>
           {loading ? 'Đang làm mới…' : 'Làm mới'}
@@ -141,13 +141,13 @@ export function AdminAlerts() {
 
       <section className="aln-summary" aria-label="Tổng quan sự cố">
         <div><span>Tổng đang hiển thị</span><strong>{payload ? total : '—'}</strong></div>
-        <div><span>Lỗi session</span><strong>{payload ? payload.sessionErrors.length : '—'}</strong></div>
-        <div><span>Response lỗi</span><strong>{payload ? payload.gradingFailures.length : '—'}</strong></div>
+        <div><span>Lỗi phiên</span><strong>{payload ? payload.sessionErrors.length : '—'}</strong></div>
+        <div><span>Câu trả lời lỗi</span><strong>{payload ? payload.gradingFailures.length : '—'}</strong></div>
       </section>
 
       <div className="aln-toolbar">
         <div className="aln-segmented" role="group" aria-label="Lọc phạm vi sự cố">
-          {([['all', 'Tất cả'], ['sessions', 'Session'], ['grading', 'Response']] as const).map(([value, label]) => (
+          {([['all', 'Tất cả'], ['sessions', 'Phiên'], ['grading', 'Response']] as const).map(([value, label]) => (
             <button key={value} type="button" aria-pressed={scope === value} onClick={() => updateScope(value)}>{label}</button>
           ))}
         </div>
@@ -171,25 +171,25 @@ export function AdminAlerts() {
       {loading && !payload && <div className="aln-state" role="status">Đang tải dữ liệu sự cố…</div>}
 
       {!loading && payload && total === 0 && (
-        <div className="aln-state is-empty"><strong>Không có sự cố gần đây</strong><span>Backend chưa ghi nhận session hoặc response lỗi trong giới hạn hiện tại.</span></div>
+        <div className="aln-state is-empty"><strong>Không có sự cố gần đây</strong><span>Hệ thống chưa ghi nhận phiên hoặc câu trả lời lỗi trong giới hạn hiện tại.</span></div>
       )}
 
       {payload && total > 0 && (
         <div className="aln-sections" aria-busy={loading}>
           {scope !== 'grading' && (
             <section className="aln-section" aria-labelledby="aln-session-title">
-              <div className="aln-section__head"><div><p>Session-level</p><h2 id="aln-session-title">Lỗi trong luồng làm bài</h2></div><span>{visible.sessionErrors.length}</span></div>
+              <div className="aln-section__head"><div><p>Cấp phiên làm bài</p><h2 id="aln-session-title">Lỗi trong luồng làm bài</h2></div><span>{visible.sessionErrors.length}</span></div>
               {visible.sessionErrors.length
                 ? <div className="aln-list">{visible.sessionErrors.map((row) => <SessionCard key={row.id} row={row} />)}</div>
-                : <div className="aln-state is-compact">Không có lỗi session trong phạm vi này.</div>}
+                : <div className="aln-state is-compact">Không có lỗi phiên làm bài trong phạm vi này.</div>}
             </section>
           )}
           {scope !== 'sessions' && (
             <section className="aln-section" aria-labelledby="aln-grading-title">
-              <div className="aln-section__head"><div><p>Response-level</p><h2 id="aln-grading-title">Response chưa chấm được</h2></div><span>{visible.gradingFailures.length}</span></div>
+              <div className="aln-section__head"><div><p>Cấp câu trả lời</p><h2 id="aln-grading-title">Response chưa chấm được</h2></div><span>{visible.gradingFailures.length}</span></div>
               {visible.gradingFailures.length
                 ? <div className="aln-list">{visible.gradingFailures.map((row) => <GradingCard key={row.id} row={row} />)}</div>
-                : <div className="aln-state is-compact">Không có response lỗi trong phạm vi này.</div>}
+                : <div className="aln-state is-compact">Không có lỗi chấm câu trả lời trong phạm vi này.</div>}
             </section>
           )}
         </div>
