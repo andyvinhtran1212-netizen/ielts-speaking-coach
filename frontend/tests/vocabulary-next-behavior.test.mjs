@@ -83,8 +83,12 @@ describe('/vocabulary native public wiki (LIBRARY-0061 T015)', () => {
     assert.doesNotMatch(PAGE, /getVocabularyCategories\(\)\.catch\(\(\) => \[\]\)/);
   });
 
-  test('card stylesheet remains before Tailwind and native browser coverage is wired', () => {
-    assert.ok(LAYOUT.indexOf('/css/vocab-wiki.css') < LAYOUT.indexOf('/css/tailwind.build.css'));
+  test('removes legacy stylesheet cascade and native browser coverage is wired', () => {
+    // K-D52-S062 (TESTPOLICY-0057): rendered LibraryFrame behavior for /vocabulary
+    // is verified in tests/react/public-content-library-frame-s062.test.tsx.
+    assert.ok(!LAYOUT.includes('/css/tailwind.build.css'));
+    assert.ok(!LAYOUT.includes('/css/vocab-wiki.css'));
+    assert.ok(!PAGE.includes('<aver-chrome'));
     assert.equal(canonicalNextRouteForLegacy('/vocabulary.html'), '/vocabulary');
     assert.match(WORKFLOW, /frontend\/app\/\(public-content\)\/vocabulary\/\*\*/);
     assert.match(WORKFLOW, /Kiểm luồng Vocabulary Wiki native[\s\S]*?verify-vocabulary-wiki-flow\.mjs/);

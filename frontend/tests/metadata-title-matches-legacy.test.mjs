@@ -70,11 +70,14 @@ const pairs = TITLE_BASELINE_PATHS
   .map((legacy) => ({ legacy, next: canonicalNextRouteForLegacy(legacy) }))
   .filter(({ legacy, next }) => next && existsSync(path.join(ARCHIVE, legacy.slice(1))));
 
-// PC-J386 / UIA-1030-A4 & K-D52-S073 (D-052): these entries record intentional
-// Next title changes without mutating archived legacy HTML fixtures.
+// PC-J386 / UIA-1030-A4, K-D52-S073 & K-D52-S071 (D-052): these entries record
+// intentional Next title changes without mutating archived legacy HTML fixtures.
 const TITLE_EQUALITY_EXCEPTIONS = Object.freeze({
   '/pages/admin/writing/grade.html': 'Chấm Writing · Admin',
+  '/pages/listening-skills.html': 'Listening — Luyện kỹ năng — Aver Learning',
   '/pages/quiz.html': 'Quick Check',
+  '/pages/reading-skill.html': 'Luyện theo dạng — Aver Learning',
+  '/pages/reading-test.html': 'Đề đầy đủ — Aver Learning',
 });
 
 function pathnameOf(url) {
