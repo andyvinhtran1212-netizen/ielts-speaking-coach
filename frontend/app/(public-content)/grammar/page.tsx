@@ -197,27 +197,16 @@ export default function GrammarHomePage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
-    <>
-      {/* Chrome chung (Sprint 7.13). Layout chỉ NẠP script; phần tử phải do
-          từng trang dựng — legacy `grammar.html` và route bài viết đều có
-          dòng này. Thiếu nó thì trang mất toàn bộ điều hướng + khối tài khoản
-          mà build vẫn xanh. */}
-      {/* @ts-ignore */}
-      <aver-chrome active="grammar" />
-
-      {/* T014 (b): the home body is on the "Bản in" tokens; the layout keeps the
-          legacy chrome and cascade until part (c) moves the whole group. */}
-      <div className={`av2-root ${av2FontClass}`}>
-        <main className={styles.home}>
-          <Hero />
-          <Suspense fallback={<BodySkeleton />}>
-            <GrammarBody searchParams={searchParams} />
-          </Suspense>
-          <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
-            Muốn học theo thứ tự? Wiki để tra cứu; khoá học sắp các điểm ngữ pháp theo thứ tự học, có bài tập sau mỗi bài.
-          </CourseLinkLine>
-        </main>
+    <div className={`av2-root ${av2FontClass}`}>
+      <div className={styles.home}>
+        <Hero />
+        <Suspense fallback={<BodySkeleton />}>
+          <GrammarBody searchParams={searchParams} />
+        </Suspense>
+        <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
+          Muốn học theo thứ tự? Wiki để tra cứu; khoá học sắp các điểm ngữ pháp theo thứ tự học, có bài tập sau mỗi bài.
+        </CourseLinkLine>
       </div>
-    </>
+    </div>
   );
 }

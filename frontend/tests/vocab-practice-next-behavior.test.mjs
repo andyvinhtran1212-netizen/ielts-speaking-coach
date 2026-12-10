@@ -50,7 +50,9 @@ describe('/vocabulary/practice — native React behavior', () => {
     assert.match(BEHAVIOR, /Không tải được danh sách bài luyện\. Vui lòng thử lại\./);
     assert.match(BEHAVIOR, /setReloadVersion\(\(value\) => value \+ 1\)/);
     assert.match(BEHAVIOR, /<button type="button"[\s\S]*?Thử lại/);
-    assert.match(BEHAVIOR, /href="\/quiz\/progress\?skill_area=vocab"/);
+    // K-D52-S092 (TESTPOLICY-0057): duplicate bottom `/quiz/progress?skill_area=vocab` link was
+    // removed from `vocab-practice-behavior.tsx`; rendered hero link in `page.tsx` is verified
+    // in `tests/react/vocab-workspace-dedup-s092.test.tsx`.
     assert.match(BEHAVIOR, /Đã thuộc \{mastered\}\/\{total\}/);
     assert.match(BEHAVIOR, /progress \? progress\.wordsMastered : '—'/);
     assert.doesNotMatch(BEHAVIOR, /result\.mastered \+=/);
