@@ -165,7 +165,7 @@ export function AdminWritingStatus() {
     setNotification(permission);
   };
 
-  if (!query.essayId) return <main className="aws-shell"><section className="aws-state is-error" role="alert"><span className="aws-state__code">MISSING ESSAY ID</span><h1>Không biết cần theo dõi bài nào</h1><p>URL phải có tham số <code>essay_id</code>. Hãy mở lại bài từ hàng chờ Writing.</p><a className="adm-btn-primary" href={writingStatusHref('queue', query)}>Mở hàng chờ</a></section></main>;
+  if (!query.essayId) return <main className="aws-shell"><section className="aws-state is-error" role="alert"><span className="aws-state__code">THIẾU MÃ BÀI VIẾT</span><h1>Không biết cần theo dõi bài nào</h1><p>URL phải có tham số <code>essay_id</code>. Hãy mở lại bài từ hàng chờ Writing.</p><a className="adm-btn-primary" href={writingStatusHref('queue', query)}>Mở hàng chờ</a></section></main>;
 
   const observedSeconds = Math.floor((now - observedFrom) / 1000);
   const copy = data ? STATUS_COPY[data.status] : null;
@@ -174,13 +174,13 @@ export function AdminWritingStatus() {
   const terminalSuccess = data && ['graded', 'reviewed', 'delivered'].includes(data.status);
 
   return <main className={`aws-shell${query.embed ? ' is-embedded' : ''}`}>
-    {!query.embed && <header className="aws-header"><div><p className="aws-eyebrow">Writing · Job monitor</p><h1>Tiến trình chấm bài</h1><p>Theo dõi một essay từ hàng đợi đến khi feedback sẵn sàng — dữ liệu được đọc trực tiếp từ máy chủ.</p></div><a className="aws-back" href={writingStatusHref('queue', query)}>← Hàng chờ Writing</a></header>}
+    {!query.embed && <header className="aws-header"><div><p className="aws-eyebrow">Writing · Theo dõi tác vụ</p><h1>Tiến trình chấm bài</h1><p>Theo dõi bài viết từ hàng đợi đến khi nhận xét sẵn sàng — dữ liệu được đọc trực tiếp từ máy chủ.</p></div><a className="aws-back" href={writingStatusHref('queue', query)}>← Hàng chờ Writing</a></header>}
 
     {error && <div className="aws-warning" role="alert"><div><strong>{stale ? 'Đang hiển thị snapshot gần nhất.' : 'Không đọc được trạng thái bài.'}</strong><span>{error}</span></div><button className="adm-btn-secondary adm-btn-sm" type="button" disabled={loading} onClick={() => void loadStatus()}>Thử lại</button></div>}
     {data?.malformedOptional ? <div className="aws-warning" role="alert"><div><strong>Retry ledger có dữ liệu không hợp lệ.</strong><span>{data.malformedOptional} trường tùy chọn đã bị bỏ qua; trạng thái chính vẫn lấy từ backend.</span></div></div> : null}
 
     {loading && !data && <section className="aws-state" role="status"><span className="aws-spinner" aria-hidden="true" /><h1>Đang đọc trạng thái canonical…</h1><p>Essay <code>{query.essayId}</code></p></section>}
-    {!loading && !data && error && <section className="aws-state is-error"><span className="aws-state__code">STATUS UNAVAILABLE</span><h1>Chưa có snapshot để hiển thị</h1><p>Kiểm tra quyền truy cập hoặc quay lại Queue để chọn bài khác.</p><a className="adm-btn-secondary" href={writingStatusHref('queue', query)}>Quay lại Queue</a></section>}
+    {!loading && !data && error && <section className="aws-state is-error"><span className="aws-state__code">KHÔNG CÓ DỮ LIỆU TRẠNG THÁI</span><h1>Chưa có snapshot để hiển thị</h1><p>Kiểm tra quyền truy cập hoặc quay lại Queue để chọn bài khác.</p><a className="adm-btn-secondary" href={writingStatusHref('queue', query)}>Quay lại Queue</a></section>}
 
     {data && copy && <>
       <section className={`aws-hero is-${data.status}`} aria-labelledby="aws-status-title">
@@ -188,20 +188,20 @@ export function AdminWritingStatus() {
         <div className="aws-hero__copy"><h2 id="aws-status-title">{copy.title}</h2><p>{phase || copy.detail}</p></div>
         <div className="aws-progress-copy"><strong>Tiến độ thời gian ước tính</strong><span>{progress}%</span></div>
         <div className="aws-progress" role="progressbar" aria-label="Tiến độ thời gian ước tính" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div>
-        <p className="aws-disclaimer">{isWritingStatusTerminal(data.status) ? `Snapshot terminal · đọc lại lúc ${formatDate(snapshot?.readAt || null)}` : `Đã theo dõi ${duration(observedSeconds)} · ETA backend khoảng ${duration(data.etaSeconds)}. Đây là ước tính theo thời gian, không phải phần trăm xử lý realtime.`}</p>
+        <p className="aws-disclaimer">{isWritingStatusTerminal(data.status) ? `Trạng thái cuối · đọc lại lúc ${formatDate(snapshot?.readAt || null)}` : `Đã theo dõi ${duration(observedSeconds)} · ETA backend khoảng ${duration(data.etaSeconds)}. Đây là ước tính theo thời gian, không phải phần trăm xử lý realtime.`}</p>
       </section>
 
       <ol className="aws-timeline" aria-label="Các chặng xử lý Writing">{STEPS.map((step, index) => <li key={step.id} className={stepState(step.id, data.status)} aria-current={stepState(step.id, data.status).includes('is-current') ? 'step' : undefined}><span className="aws-step__marker">{stepState(step.id, data.status).includes('is-complete') ? '✓' : index + 1}</span><div><strong>{step.label}</strong><small>{step.detail}</small></div></li>)}</ol>
 
       <div className="aws-grid">
-        <section className="aws-card" aria-labelledby="aws-job-title"><header><div><p className="aws-eyebrow">Canonical snapshot</p><h2 id="aws-job-title">Thông tin lượt chấm</h2></div><button className="adm-btn-secondary adm-btn-sm" type="button" disabled={loading} onClick={() => void loadStatus()}>{loading ? 'Đang tải…' : 'Làm mới'}</button></header><dl><div><dt>Essay ID</dt><dd><code>{data.essayId}</code></dd></div><div><dt>Gửi lúc</dt><dd>{formatDate(data.createdAt)}</dd></div><div><dt>Grading tier</dt><dd>{data.gradingTier}</dd></div><div><dt>Attempt</dt><dd>{data.attemptCount || 'Chưa bắt đầu'}{data.attemptCount ? ` / ${data.maxAttempts}` : ''}</dd></div></dl></section>
+        <section className="aws-card" aria-labelledby="aws-job-title"><header><div><p className="aws-eyebrow">Bản ghi chuẩn</p><h2 id="aws-job-title">Thông tin lượt chấm</h2></div><button className="adm-btn-secondary adm-btn-sm" type="button" disabled={loading} onClick={() => void loadStatus()}>{loading ? 'Đang tải…' : 'Làm mới'}</button></header><dl><div><dt>Mã bài viết</dt><dd><code>{data.essayId}</code></dd></div><div><dt>Gửi lúc</dt><dd>{formatDate(data.createdAt)}</dd></div><div><dt>Mức chấm</dt><dd>{data.gradingTier}</dd></div><div><dt>Lượt xử lý</dt><dd>{data.attemptCount || 'Chưa bắt đầu'}{data.attemptCount ? ` / ${data.maxAttempts}` : ''}</dd></div></dl></section>
 
         <section className="aws-card" aria-labelledby="aws-retry-title"><header><div><p className="aws-eyebrow">Reliability ledger</p><h2 id="aws-retry-title">Thử lại & phục hồi</h2></div><span className={`aws-count${data.attemptFailures ? ' is-warning' : ''}`}>{data.attemptFailures}</span></header>{data.lastFailure ? <div className="aws-failure"><strong>Lỗi gần nhất · attempt {data.lastFailure.attempt}</strong><p>{data.lastFailure.kind || 'Không rõ loại lỗi'}{data.lastFailure.model ? ` · ${data.lastFailure.model}` : ''}</p>{data.lastFailure.message && <blockquote>{data.lastFailure.message}</blockquote>}<small>{formatDate(data.lastFailure.at)}</small></div> : <div className="aws-empty"><strong>Chưa ghi nhận lần lỗi nào</strong><span>Ledger sẽ xuất hiện khi worker retry hoặc đổi model fallback.</span></div>}</section>
       </div>
 
-      {data.status === 'failed' && <section className="aws-fatal" role="alert"><div><p className="aws-eyebrow">Action required</p><h2>Lượt chấm đã thất bại</h2><p>{data.errorMessage || 'Backend không trả về thông điệp lỗi chi tiết. Mở Queue để kiểm tra và quyết định bước xử lý tiếp theo.'}</p></div><a className="adm-btn-secondary" href={writingStatusHref('queue', query)}>Mở Queue</a></section>}
+      {data.status === 'failed' && <section className="aws-fatal" role="alert"><div><p className="aws-eyebrow">Cần xử lý</p><h2>Lượt chấm đã thất bại</h2><p>{data.errorMessage || 'Backend không trả về thông điệp lỗi chi tiết. Mở Queue để kiểm tra và quyết định bước xử lý tiếp theo.'}</p></div><a className="adm-btn-secondary" href={writingStatusHref('queue', query)}>Mở Queue</a></section>}
 
-      <footer className="aws-actions"><div><strong>{terminalSuccess ? 'Feedback đã có thể mở trong workspace.' : 'Không cần giữ màn hình ở foreground.'}</strong><span>{terminalSuccess ? 'Kiểm tra nội dung trước khi trả bài.' : 'Polling tạm dừng khi tab bị ẩn và tiếp tục ngay khi quay lại.'}</span></div><div><a className="adm-btn-secondary" href={writingStatusHref('queue', query)}>← Quay lại Queue</a>{notification === 'default' && !isWritingStatusTerminal(data.status) && <button className="adm-btn-secondary" type="button" onClick={() => void enableNotifications()}>Bật thông báo</button>}{terminalSuccess && <a className="adm-btn-primary" href={writingStatusHref('grade', query)}>Mở workspace chấm →</a>}</div></footer>
+      <footer className="aws-actions"><div><strong>{terminalSuccess ? 'Nhận xét đã sẵn sàng trong không gian chấm.' : 'Không cần giữ màn hình ở foreground.'}</strong><span>{terminalSuccess ? 'Kiểm tra nội dung trước khi trả bài.' : 'Polling tạm dừng khi tab bị ẩn và tiếp tục ngay khi quay lại.'}</span></div><div><a className="adm-btn-secondary" href={writingStatusHref('queue', query)}>← Quay lại Queue</a>{notification === 'default' && !isWritingStatusTerminal(data.status) && <button className="adm-btn-secondary" type="button" onClick={() => void enableNotifications()}>Bật thông báo</button>}{terminalSuccess && <a className="adm-btn-primary" href={writingStatusHref('grade', query)}>Mở workspace chấm →</a>}</div></footer>
     </>}
   </main>;
 }
