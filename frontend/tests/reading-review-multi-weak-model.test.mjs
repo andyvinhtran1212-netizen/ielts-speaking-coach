@@ -58,7 +58,9 @@ describe('reading-review-multi-weak helper', () => {
     assert.equal(out.items[0].label, 'Suy luận');
     assert.equal(out.items[0].currentText, 'Lượt này 1/5');
     assert.equal(out.items[0].aggregateText, 'Gộp 3 lượt gần nhất 4/15 · 27%');
-    assert.equal(out.items[0].trendText, 'Xu hướng: Cải thiện (+12% so với các lượt trước)');
+    assert.equal(out.items[0].trendText, 'Xu hướng: Cải thiện (+12% so với lượt trước)');
+    assert.equal(out.items[1].trendText, 'Xu hướng: Ổn định so với lượt trước');
+    assert.equal(out.items[2].trendText, 'Xu hướng: Giảm (-15% so với lượt trước)');
     assert.equal(out.items[0].practiceHref, '/reading/skill?skill=inference');
     assert.equal(out.items[2].practiceHref, '/reading/skill?skill=writer_view_TFNG');
   });
@@ -92,24 +94,63 @@ describe('reading-review-multi-weak helper', () => {
     assert.equal(out.message, 'Chưa có kỹ năng nào dưới 75% (đủ ≥ 3 câu) qua 2 lượt gần nhất');
   });
 
-  test('formats trend messages cleanly using lượt terminology without đề', () => {
+  test('formats trend messages cleanly using lượt terminology without đề and compares only latest vs previous attempt', () => {
     const cases = [
       formatReadingMultiWeakTrend({ direction: 'improving', delta_pct: 14, attempts_seen: 3 }),
+      formatReadingMultiWeakTrend({ direction: 'improving', delta_pct: 0, attempts_seen: 3 }),
       formatReadingMultiWeakTrend({ direction: 'declining', delta_pct: -11, attempts_seen: 3 }),
+      formatReadingMultiWeakTrend({ direction: 'declining', delta_pct: null, attempts_seen: 2 }),
       formatReadingMultiWeakTrend({ direction: 'stable', delta_pct: 2, attempts_seen: 4 }),
       formatReadingMultiWeakTrend({ direction: 'first_attempt', delta_pct: null, attempts_seen: 1 }),
     ];
     assert.deepEqual(cases, [
-      'Xu hướng: Cải thiện (+14% so với các lượt trước)',
-      'Xu hướng: Giảm (-11% so với các lượt trước)',
-      'Xu hướng: Ổn định qua 4 lượt',
+      'Xu hướng: Cải thiện (+14% so với lượt trước)',
+      'Xu hướng: Cải thiện so với lượt trước',
+      'Xu hướng: Giảm (-11% so với lượt trước)',
+      'Xu hướng: Giảm so với lượt trước',
+      'Xu hướng: Ổn định so với lượt trước',
       'Xu hướng: Mới xuất hiện ở lượt này',
     ]);
     const DE_WORD_RE = /(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu;
     assert.match('chọn đề khác', DE_WORD_RE);
     for (const line of cases) {
       assert.doesNotMatch(line, DE_WORD_RE);
+      assert.doesNotMatch(line, /Ổn định qua \d+ lượt/);
     }
     assert.equal(readingReviewAttemptHref('a/1'), '/reading/review?attempt_id=a%2F1');
+  });
+
+  test('does not claim multi-attempt stability across 0%, 100%, 50%, 50% series when latest two match', () => {
+    const trend = {
+      direction: 'stable',
+      delta_pct: 0,
+      previous_accuracy_pct: 50,
+      attempts_seen: 4,
+    };
+    const formatted = formatReadingMultiWeakTrend(trend);
+    assert.equal(formatted, 'Xu hướng: Ổn định so với lượt trước');
+    assert.doesNotMatch(formatted, /Ổn định qua \d+ lượt/);
+
+    const resolved = resolveReadingMultiWeakModel(
+      {
+        selected_attempt_id: 'a4',
+        attempts_considered: 4,
+        skills: [
+          {
+            skill_tag: 'inference',
+            label: 'Suy luận',
+            diagnostic_level: 'weak',
+            current: { correct: 2, total: 4, accuracy_pct: 50 },
+            aggregate: { correct: 8, total: 16, accuracy_pct: 50 },
+            trend,
+          },
+        ],
+      },
+      'a4',
+      LABELS,
+    );
+    assert.equal(resolved.mode, 'ready');
+    assert.equal(resolved.items[0].trendText, 'Xu hướng: Ổn định so với lượt trước');
+    assert.doesNotMatch(resolved.items[0].trendText, /Ổn định qua \d+ lượt/);
   });
 });

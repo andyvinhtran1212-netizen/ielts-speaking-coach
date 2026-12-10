@@ -73,25 +73,21 @@ export function formatReadingMultiWeakTrend(trend) {
   const record = trend && typeof trend === 'object' ? /** @type {Record<string, unknown>} */ (trend) : null;
   const direction = cleanText(record?.direction);
   const deltaPct = finiteNumber(record?.delta_pct);
-  const attemptsSeen = finiteNumber(record?.attempts_seen);
 
   if (direction === 'improving') {
     if (deltaPct !== null && deltaPct !== 0) {
-      return `Xu hướng: Cải thiện (+${Math.abs(Math.round(deltaPct))}% so với các lượt trước)`;
+      return `Xu hướng: Cải thiện (+${Math.abs(Math.round(deltaPct))}% so với lượt trước)`;
     }
-    return 'Xu hướng: Cải thiện qua các lượt gần đây';
+    return 'Xu hướng: Cải thiện so với lượt trước';
   }
   if (direction === 'declining') {
     if (deltaPct !== null && deltaPct !== 0) {
-      return `Xu hướng: Giảm (-${Math.abs(Math.round(deltaPct))}% so với các lượt trước)`;
+      return `Xu hướng: Giảm (-${Math.abs(Math.round(deltaPct))}% so với lượt trước)`;
     }
-    return 'Xu hướng: Giảm so với các lượt trước';
+    return 'Xu hướng: Giảm so với lượt trước';
   }
   if (direction === 'stable') {
-    if (attemptsSeen !== null && attemptsSeen >= 2) {
-      return `Xu hướng: Ổn định qua ${Math.trunc(attemptsSeen)} lượt`;
-    }
-    return 'Xu hướng: Ổn định qua các lượt gần đây';
+    return 'Xu hướng: Ổn định so với lượt trước';
   }
   return 'Xu hướng: Mới xuất hiện ở lượt này';
 }

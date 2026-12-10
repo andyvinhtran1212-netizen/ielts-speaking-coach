@@ -168,7 +168,9 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(panel.getByText('Suy luận')).toBeTruthy();
     expect(panel.getByText('Lượt này 1/5')).toBeTruthy();
     expect(panel.getByText('Gộp 3 lượt gần nhất 4/15 · 27%')).toBeTruthy();
-    expect(panel.getByText('Xu hướng: Cải thiện (+12% so với các lượt trước)')).toBeTruthy();
+    expect(panel.getByText('Xu hướng: Cải thiện (+12% so với lượt trước)')).toBeTruthy();
+    expect(panel.getByText('Xu hướng: Ổn định so với lượt trước')).toBeTruthy();
+    expect(panel.getByText('Xu hướng: Giảm (-15% so với lượt trước)')).toBeTruthy();
 
     expect(panel.getByText('Định vị thông tin')).toBeTruthy();
     expect(panel.getByText('Quan điểm tác giả (Yes / No / Not Given)')).toBeTruthy();
@@ -408,5 +410,41 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     render(<ReadingReviewWorkspace />);
     expect(await screen.findByText('What does the author imply?')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
+  });
+
+  it('renders latest-vs-previous stable trend copy without claiming multi-attempt stability for 0%, 100%, 50%, 50%', async () => {
+    getWith.mockImplementation((endpoint: string) => {
+      if (endpoint === '/api/reading/diagnostic') {
+        return Promise.resolve({
+          selected_attempt_id: 'attempt-current',
+          attempts_considered: 4,
+          skills: [
+            {
+              skill_tag: 'inference',
+              label: 'inference',
+              diagnostic_level: 'weak',
+              current: { correct: 2, total: 4, accuracy_pct: 50 },
+              aggregate: { correct: 8, total: 16, accuracy_pct: 50 },
+              trend: {
+                direction: 'stable',
+                delta_pct: 0,
+                previous_accuracy_pct: 50,
+                attempts_seen: 4,
+              },
+            },
+          ],
+        });
+      }
+      return Promise.resolve(reviewFixture());
+    });
+
+    render(<ReadingReviewWorkspace />);
+    const toggle = await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
+    fireEvent.click(toggle);
+
+    const panelEl = document.getElementById('rr-multi-weak-panel') as HTMLElement;
+    expect(within(panelEl).getByText('Xu hướng: Ổn định so với lượt trước')).toBeTruthy();
+    expect(panelEl.textContent || '').not.toMatch(/Ổn định qua \d+ lượt/);
+    expect(panelEl.textContent || '').not.toMatch(/(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu);
   });
 });
