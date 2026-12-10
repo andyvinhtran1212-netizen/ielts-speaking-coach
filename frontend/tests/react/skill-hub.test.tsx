@@ -303,3 +303,34 @@ it('K-D52-S065: Speaking catalog card 4 shows "Thi thử Speaking 3 Part (AI ch�
   expect(cards[3].getAttribute('href')).toBe('/full-test');
   expect(within(catalog).queryByText('Full test')).toBeNull();
 });
+
+it('HUB-CREDITS-METERING-1: not_metered shows self-chosen no-credit copy without numbers or empty notice', async () => {
+  for (const [skill, expected] of [
+    ['speaking', 'Bài luyện Speaking tự chọn hiện không trừ lượt chấm AI.'],
+    ['writing', 'Bài luyện Writing tự chọn hiện không trừ lượt chấm AI.'],
+  ] as const) {
+    for (const total of [0, 7]) {
+      const view = mount(skill, payload(skill, { ...FULL, credits: { total, metering: 'not_metered' } }));
+      expect(await screen.findByText(expected)).toBeTruthy();
+      expect(screen.queryByText(/Lượt chấm AI còn lại/)).toBeNull();
+      expect(screen.queryByText('Bạn đã hết lượt chấm AI.')).toBeNull();
+      expect(screen.queryByText(String(total))).toBeNull();
+      view.unmount();
+    }
+  }
+});
+
+it('HUB-CREDITS-METERING-1: unknown metering or null credits prints nothing on Speaking/Writing hubs', async () => {
+  for (const credits of [
+    { total: 0, metering: 'unknown' },
+    { total: 3, metering: 'unknown' },
+    null,
+  ]) {
+    const view = mount('writing', payload('writing', { ...FULL, credits }));
+    await screen.findByRole('region', { name: 'Kho bài luyện' });
+    expect(screen.queryByText(/Lượt chấm AI còn lại/)).toBeNull();
+    expect(screen.queryByText(/không trừ lượt chấm AI/)).toBeNull();
+    expect(screen.queryByText('Bạn đã hết lượt chấm AI.')).toBeNull();
+    view.unmount();
+  }
+});

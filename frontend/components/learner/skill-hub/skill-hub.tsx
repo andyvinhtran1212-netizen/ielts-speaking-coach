@@ -8,7 +8,8 @@
 //   Lịch sử và kết quả gần đây. Each reads its own `degraded` flag: a broken
 //   part fails only its block, with "Thử lại" (FR-118).
 // - "Hết lượt" only for `metering = metered` and `total = 0`; `not_metered`
-//   and `unknown` never say so (FR-116, HOLD patch).
+//   says self-chosen practice does not use credits (no number); `unknown`
+//   says nothing (FR-116, HOLD patch, `creditsLine`).
 // - "Kỹ năng chưa có trong khoá của bạn" only when the server blocks the skill
 //   (FR-117); today it never does.
 // - Links come from the server (relative paths) or `liveHref`, never built here.
@@ -30,7 +31,7 @@ import {
   SKILL_HUB_HREFS,
   SKILL_LABELS,
   catalogMetaCopy,
-  creditsEmpty,
+  creditsLine,
   hrefPath,
   normalizeSkillHub,
   resultCopy,
@@ -238,10 +239,13 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
 }
 
 function CreditsLine({ hub }: { hub: Hub }) {
-  if (hub.skill !== 'speaking' && hub.skill !== 'writing') return null;
-  if (creditsEmpty(hub.credits)) return <CreditsEmptyNotice />;
-  if (!hub.credits) return null;
-  return <p className={styles.meta}>Lượt chấm AI còn lại: <strong className={styles.number}>{hub.credits.total}</strong></p>;
+  const line = creditsLine(hub.credits, hub.skill);
+  if (!line) return null;
+  if (line.kind === 'empty') return <CreditsEmptyNotice />;
+  if (line.kind === 'not_metered') {
+    return <p className={styles.meta}>Bài luyện {SKILL_LABELS[hub.skill]} tự chọn hiện không trừ lượt chấm AI.</p>;
+  }
+  return <p className={styles.meta}>Lượt chấm AI còn lại: <strong className={styles.number}>{line.total}</strong></p>;
 }
 
 export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string }) {
