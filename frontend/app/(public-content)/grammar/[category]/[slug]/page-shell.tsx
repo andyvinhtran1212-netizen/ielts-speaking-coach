@@ -166,30 +166,25 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
   );
 
   return (
-    <>
-      {/* The legacy layout's top bar stays until T014 PR (c). */}
-      {/* @ts-ignore custom element registered by the public-content layout */}
-      <aver-chrome active="grammar" />
+    <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
+      <div className={styles.inner}>
+        <div id="breadcrumb">
+          <Breadcrumb
+            items={[
+              { label: 'Thư viện', href: '/library' },
+              { label: 'Grammar Wiki', href: '/grammar' },
+              { label: category, href: categoryHref },
+              { label: main },
+            ]}
+          />
+        </div>
+        {returnHref ? (
+          <p className={styles.back}>
+            <BackLink parentLabel="Học & luyện" href={returnHref} />
+          </p>
+        ) : null}
 
-      <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
-        <div className={styles.inner}>
-          <div id="breadcrumb">
-            <Breadcrumb
-              items={[
-                { label: 'Thư viện', href: '/library' },
-                { label: 'Grammar Wiki', href: '/grammar' },
-                { label: category, href: categoryHref },
-                { label: main },
-              ]}
-            />
-          </div>
-          {returnHref ? (
-            <p className={styles.back}>
-              <BackLink parentLabel="Học & luyện" href={returnHref} />
-            </p>
-          ) : null}
-
-          <main id="article-container" tabIndex={-1} className={styles.main}>
+        <div id="article-container" tabIndex={-1} className={styles.main}>
             <ReadingLayout
               toc={toc}
               header={header}
@@ -290,9 +285,8 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
                 </ReadingBlock>
               ) : null}
             </ReadingLayout>
-          </main>
+          </div>
         </div>
       </div>
-    </>
   );
 }

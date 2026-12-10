@@ -51,6 +51,7 @@ try {
     if (p === '/auth/check-active') return json({ is_active: true });
     if (p === '/auth/profile' || p === '/auth/v1/user') return json({ id: actor, role: 'admin', email: 'vocab-fixture@local.test' });
     if (p === '/api/student/home-summary') return json({ skills: { vocabulary: { wallet_words: 68, quiz_words_mastered: 0, quiz_sessions: 0 } } });
+    if (p === '/api/me/kp-mastery') return json({ counts: { weak: 0, learning: 0, strong: 0 }, items: [] });
     if (p === '/api/vocabulary/categories') return json([{ slug: 'education', title: 'Education', article_count: 1, topic_id: course }]);
     if (method === 'GET' && p === '/api/vocabulary/bank/stats') return json({ total: 0 });
     if (method === 'GET' && p === '/api/vocabulary/bank/') return json([]);
@@ -101,7 +102,7 @@ try {
   await page.goto(base+'/vocabulary/hub');
   await page.getByRole('heading',{name:'Học từ vựng',exact:true}).waitFor();
   await page.getByRole('link',{name:'Bộ từ',exact:true}).click();
-  await page.getByRole('link',{name:'Mở bộ từ',exact:false}).click();
+  await page.getByRole('link',{name:set.title,exact:true}).click();
   await page.getByRole('heading',{name:'Chọn cách học'}).waitFor();
   for (const [mode,label] of [['flashcards','thẻ ghi nhớ'],['learn','luyện nhớ'],['cloze','điền từ theo ngữ cảnh'],['test','kiểm tra']]) {
     await page.getByRole('button',{name:`Bắt đầu ${label}`,exact:true}).click();
