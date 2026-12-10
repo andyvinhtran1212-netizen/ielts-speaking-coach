@@ -292,4 +292,54 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     expect(nextSkillLinks).toHaveLength(4);
     expect(nextSkillLinks.every((link) => link.getAttribute('href') === '/listening/skills')).toBe(true);
   });
+
+  it('ListeningBrowseBehavior maps raw accent_tag codes to readable labels and preserves accent_tag filtering (K-D52-S069)', async () => {
+    const requestedUrls: string[] = [];
+    window.api.getWith = vi.fn(async (url: string) => {
+      requestedUrls.push(url);
+      return {
+        items: [
+          { id: 'c-us', title: 'Item US', accent_tag: 'us_general', available_modes: ['mcq'] },
+          { id: 'c-uk', title: 'Item UK', accent_tag: 'uk_rp', available_modes: ['mcq'] },
+          { id: 'c-au', title: 'Item AU', accent_tag: 'au', available_modes: ['mcq'] },
+          { id: 'c-ca', title: 'Item CA', accent_tag: 'ca', available_modes: ['mcq'] },
+          { id: 'c-other', title: 'Item Other', accent_tag: 'other', available_modes: ['mcq'] },
+          { id: 'c-unknown', title: 'Item Unknown', accent_tag: 'nz_raw', available_modes: ['mcq'] },
+        ],
+        total: 6,
+      };
+    });
+
+    const { container } = render(<ListeningBrowseBehavior />);
+    await screen.findByText('Item US');
+
+    const cardMeta = (id: string) =>
+      container.querySelector(`[data-content-id="${id}"] .meta-row`)?.textContent ?? '';
+    expect(cardMeta('c-us')).toBe('US General');
+    expect(cardMeta('c-uk')).toBe('UK RP');
+    expect(cardMeta('c-au')).toBe('Australian');
+    expect(cardMeta('c-ca')).toBe('Canadian');
+    expect(cardMeta('c-other')).toBe('Khác');
+    expect(cardMeta('c-unknown')).toBe('Khác');
+
+    const pills = Array.from(container.querySelectorAll('.meta-pill')).map((el) => el.textContent);
+    expect(pills).not.toContain('us_general');
+    expect(pills).not.toContain('uk_rp');
+    expect(pills).not.toContain('other');
+    expect(pills).not.toContain('nz_raw');
+
+    const select = container.querySelector('#filter-accent') as HTMLSelectElement;
+    expect(Array.from(select.options).map((opt) => [opt.value, opt.textContent])).toEqual([
+      ['', 'Tất cả'],
+      ['us_general', 'US General'],
+      ['uk_rp', 'UK RP'],
+      ['au', 'Australian'],
+      ['ca', 'Canadian'],
+      ['other', 'Khác'],
+    ]);
+
+    fireEvent.change(select, { target: { value: 'uk_rp' } });
+    await screen.findByText('Item UK');
+    expect(requestedUrls).toContain('/api/listening/content?accent_tag=uk_rp&limit=24&offset=0');
+  });
 });

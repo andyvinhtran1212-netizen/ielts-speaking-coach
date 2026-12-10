@@ -73,10 +73,27 @@ def test_success_returns_audio_mpeg_no_store(monkeypatch):
     assert logged["text_chars"] == len("Read this aloud")
 
 
-def test_invalid_voice_falls_back_to_nova(monkeypatch):
+def test_invalid_voice_falls_back_to_active_realtime_voice(monkeypatch):
+    _synth, _ = _patch(monkeypatch)
+    _run(tts_module.text_to_speech(_body(voice="not-a-voice"), authorization="Bearer x"))
+    assert _synth.calls[0][1] == "marin"
+
+
+def test_legacy_openai_tts1_invalid_voice_falls_back_to_nova(monkeypatch):
+    monkeypatch.setattr(tts_module.settings, "QUESTION_TTS_ENGINE", "openai_tts1")
     _synth, _ = _patch(monkeypatch)
     _run(tts_module.text_to_speech(_body(voice="not-a-voice"), authorization="Bearer x"))
     assert _synth.calls[0][1] == "nova"
+
+
+def test_503_when_tts_engine_off(monkeypatch):
+    monkeypatch.setattr(tts_module.settings, "QUESTION_TTS_ENGINE", "off")
+    _synth, _ = _patch(monkeypatch)
+    with pytest.raises(HTTPException) as ei:
+        _run(tts_module.text_to_speech(_body(), authorization="Bearer x"))
+    assert ei.value.status_code == 503
+    assert ei.value.detail["error_code"] == "tts_disabled"
+    assert _synth.calls == []
 
 
 def test_502_on_provider_failure(monkeypatch):

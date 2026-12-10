@@ -16,7 +16,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from database import get_supabase_async, supabase_admin
-from services.ai_pricing import estimate_token_cost, estimate_unit_cost
+from services.ai_pricing import (
+    estimate_realtime_token_cost,
+    estimate_token_cost,
+    estimate_unit_cost,
+    token_rate,
+)
 from services.request_context import current_request_id
 
 logger = logging.getLogger(__name__)
@@ -212,12 +217,77 @@ def log_tts(
 
 def _tts_row(
     *, user_id: str | None, session_id: str | None, model: str,
-    text_chars: int, service: str = "tts", **context: Any,
+    text_chars: int, service: str = "tts",
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    cache_read_tokens: int = 0,
+    audio_input_tokens: int = 0,
+    audio_output_tokens: int | None = None,
+    text_output_tokens: int | None = None,
+    has_usage: bool | None = None,
+    **context: Any,
 ) -> dict[str, Any]:
     provider = "elevenlabs" if service == "elevenlabs" else "openai"
-    cost, pricing_version = estimate_unit_cost(
-        provider, model, "text_character", text_chars,
-    )
+    if token_rate(provider, model) is not None:
+        if has_usage is False or (input_tokens is None and output_tokens is None):
+            cost, pricing_version = None, None
+            row_kwargs: dict[str, Any] = {}
+        else:
+            in_tok = _token_count(input_tokens)
+            out_tok = _token_count(output_tokens)
+            cached_tok = _token_count(cache_read_tokens)
+            aud_in_tok = _token_count(audio_input_tokens)
+            text_in_tok = max(0, in_tok - aud_in_tok - cached_tok)
+            if audio_output_tokens is None and text_output_tokens is None:
+                aud_out_tok, txt_out_tok = out_tok, 0
+            elif audio_output_tokens is None:
+                txt_out_tok = _token_count(text_output_tokens)
+                aud_out_tok = max(0, out_tok - txt_out_tok)
+            elif text_output_tokens is None:
+                aud_out_tok = _token_count(audio_output_tokens)
+                txt_out_tok = max(0, out_tok - aud_out_tok)
+            else:
+                aud_out_tok = _token_count(audio_output_tokens)
+                txt_out_tok = _token_count(text_output_tokens)
+            cost, pricing_version = estimate_realtime_token_cost(
+                provider, model,
+                text_input_tokens=text_in_tok,
+                audio_input_tokens=aud_in_tok,
+                cached_input_tokens=cached_tok,
+                text_output_tokens=txt_out_tok,
+                audio_output_tokens=aud_out_tok,
+            )
+            meta = dict(context.get("metadata") or {})
+            meta.update({
+                "audio_output_tokens": aud_out_tok,
+                "text_output_tokens": txt_out_tok,
+            })
+            if aud_in_tok:
+                meta["audio_input_tokens"] = aud_in_tok
+            context["metadata"] = meta
+            row_kwargs = {
+                "input_tokens": in_tok,
+                "output_tokens": out_tok,
+                **({"cache_read_tokens": cached_tok} if cached_tok else {}),
+            }
+        return _row(
+            user_id=user_id,
+            session_id=session_id,
+            service=service,
+            model=model,
+            text_chars=max(0, text_chars),
+            cost_usd_est=cost,
+            pricing_version=pricing_version,
+            **row_kwargs,
+            **context,
+        )
+
+    if has_usage is False:
+        cost, pricing_version = None, None
+    else:
+        cost, pricing_version = estimate_unit_cost(
+            provider, model, "text_character", text_chars,
+        )
     return _row(
         user_id=user_id,
         session_id=session_id,

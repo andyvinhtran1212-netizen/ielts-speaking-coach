@@ -2078,6 +2078,19 @@ def course_writing_state(
         raise HTTPException(500, "Lỗi đọc phần tự luận. Vui lòng thử lại.") from None
 
     sub = rows[0] if rows else None
+    read_only_fallback = False
+    if item and (not sub or _writing_row_is_broken(sub)) and attempt_no > 1:
+        completed_rows = [r for r in all_rows if not _writing_row_is_broken(r)]
+        if completed_rows:
+            timer = assignment_timer_state(item, {
+                "content_config": item.get("content_config") or {},
+                "due_at": item.get("due_at"),
+            })
+            if not _lab_assignment_open(bank_id, user_id, item) or (
+                    timer.get("is_timed") and timer.get("is_expired")):
+                sub = max(completed_rows, key=lambda r: int(r.get("attempt_no") or 1))
+                attempt_no = int(sub.get("attempt_no") or 1)
+                read_only_fallback = True
     complete_sub = bool(sub) and not _writing_row_is_broken(sub)
     # Bản nháp đọc khi chưa có bản chấm HOÀN TẤT. Dòng partial từng làm client
     # xoá localStorage sau POST; không đọc bản dự phòng server ở đây thì mở lại
@@ -2100,8 +2113,10 @@ def course_writing_state(
     if lab:
         return _sentence_lab_state(
             revision_open=bool(item) and complete_sub
+            and not read_only_fallback
             and not _lab_revision_done(sub)
             and _lab_assignment_open(bank_id, user_id, item),
+            read_only_fallback=read_only_fallback,
             bank=bank, item=item, attempt_no=attempt_no, qs=qs, sub=sub,
             complete_sub=complete_sub, draft=draft,
         )
@@ -2161,9 +2176,11 @@ def _lab_assignment_open(bank_id: str, user_id: str, item: dict) -> bool:
 
 def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
                         qs: list, sub: dict | None, complete_sub: bool,
-                        draft: dict | None, revision_open: bool = False) -> dict:
+                        draft: dict | None, revision_open: bool = False,
+                        read_only_fallback: bool = False) -> dict:
     lab = (bank.get("meta") or {}).get("sentence_lab") or {}
     done = complete_sub and _lab_revision_done(sub)
+    reveal = done and not read_only_fallback
     show_guide = complete_sub or not lab.get("show_guidance_after_first_submission")
     return {
         "item_id": (item or {}).get("id"),
@@ -2176,14 +2193,14 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             "item_key": q.get("item_key"),
             # Chỉ phần đề CÔNG KHAI; khóa chấm không bao giờ rời máy chủ.
             "sentence_lab_item": _lab_segments(q).get("item"),
-            **({"explain": q.get("explain")} if done else {}),
+            **({"explain": q.get("explain")} if reveal else {}),
         } for q in qs],
         "submitted": complete_sub,
         "grader_failed": _writing_row_is_broken(sub),
         "draft": ({"answers": draft.get("answers") or {},
                    "updated_at": draft.get("updated_at")} if draft else None),
         "submission": ({
-            "items":     _lab_public_items(sub.get("items") or [], reveal=done),
+            "items":     _lab_public_items(sub.get("items") or [], reveal=reveal),
             "total":     sub.get("total"),
             "clean":     sub.get("clean"),
             "graded_at": sub.get("graded_at"),
@@ -2198,6 +2215,9 @@ def _sentence_lab_state(*, bank: dict, item: dict | None, attempt_no: int,
             "guide_locked": not show_guide,
             "revision_done": done,
             "revision_open": bool(revision_open),
+            # Chỉ xem lại lượt 1 khi lượt 2 chưa nộp đã đóng: giữ nguyên khóa 409
+            # và không lộ đáp án mẫu nếu giáo viên gia hạn về sau.
+            "read_only_fallback": bool(read_only_fallback),
             "max_revision_items": sentence_lab_grader.MAX_REVISION_ITEMS,
         },
     }

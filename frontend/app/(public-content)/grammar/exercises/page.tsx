@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 export default function GrammarExercisesPage() {
   return (
     <SubpageFrame crumbs={[{ label: 'Bài tập' }]}>
-      <main id="exercises-container" tabIndex={-1} className={styles.main}>
+      <div id="exercises-container" tabIndex={-1} className={styles.main}>
         <SubpageHeader
           eyebrow="Grammar Wiki · Bài tập"
           title="Chọn đúng bài cần luyện"
@@ -23,7 +23,7 @@ export default function GrammarExercisesPage() {
           introId="exercises-intro"
         />
         <GrammarExercisesBehavior />
-      </main>
+      </div>
     </SubpageFrame>
   );
 }

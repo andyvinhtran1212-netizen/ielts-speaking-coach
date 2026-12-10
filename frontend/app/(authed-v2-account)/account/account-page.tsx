@@ -71,6 +71,8 @@ const ACTIVATE = liveHref({ href: '/activate', today: null });
 const COURSES = liveHref({ href: '/courses', today: null });
 const ORDERS = liveHref({ href: '/account/orders', today: null });
 const PROGRESS = liveHref({ href: '/progress', today: null });
+const LIBRARY = liveHref({ href: '/library', today: null });
+const HELP = liveHref({ href: '/help', today: null });
 
 async function read<Path extends ApiGetPath>(path: Path, signal?: AbortSignal, query?: URLSearchParams): Promise<Read<Path>> {
   try {
@@ -88,6 +90,16 @@ function renewHref(course: MyCourse): string | null {
     if (order) return order;
   }
   return COURSES;
+}
+
+function EmptyOnlineActions() {
+  if (!LIBRARY && !HELP) return null;
+  return (
+    <div className={styles.emptyActions}>
+      {LIBRARY ? <Button variant="secondary" href={LIBRARY}>Đọc Thư viện</Button> : null}
+      {HELP ? <Button variant="secondary" href={HELP}>Trợ giúp</Button> : null}
+    </div>
+  );
 }
 
 function OnlineCourse({ course }: { course: MyCourse }) {
@@ -291,13 +303,21 @@ function AccountContent({ email }: { email: string | null }) {
           <section className={styles.section} aria-labelledby="khoa-online">
             <h2 id="khoa-online" className={styles.sectionTitle}>Khoá online</h2>
             {phase.courses === null ? (
-              phase.coursesFailed ? null : <p className={styles.muted}>Thông tin khoá online sẽ có khi bạn đăng ký.</p>
+              phase.coursesFailed ? null : (
+                <>
+                  <p className={styles.muted}>Thông tin khoá online sẽ có khi bạn đăng ký.</p>
+                  <EmptyOnlineActions />
+                </>
+              )
             ) : phase.courses.online.length ? (
               <ul className={styles.rows}>
                 {phase.courses.online.map((c, i) => <OnlineCourse key={`${c.code}-${i}`} course={c} />)}
               </ul>
             ) : (
-              <p className={styles.muted}>Bạn chưa có khoá online nào.</p>
+              <>
+                <p className={styles.muted}>Bạn chưa có khoá online nào.</p>
+                <EmptyOnlineActions />
+              </>
             )}
           </section>
 

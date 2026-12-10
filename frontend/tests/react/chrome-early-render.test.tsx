@@ -74,7 +74,8 @@ function runtimeReady() {
 it('renders nav and hamburger before the runtime, then fills the pill when the boundary signals ready', async () => {
   vi.useFakeTimers();
   const { root, menu, pill } = mount(true);
-  expect(root.querySelectorAll('.nav-links a').length).toBe(8);
+  expect(root.querySelectorAll('.nav-links a').length).toBe(9);
+  expect(root.querySelector('.nav-links a[data-tab="mock"]')?.getAttribute('href')).toBe('/tests');
   expect(root.getElementById('mobile-nav-toggle')).toBeTruthy();
   expect(menu.hidden).toBe(false); // signed-in skeleton on auth-gated routes
   expect(hintHrefs()).not.toContain(PROD_API);
