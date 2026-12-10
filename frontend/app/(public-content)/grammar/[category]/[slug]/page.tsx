@@ -6,7 +6,10 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 
 import { getArticle } from '@/lib/grammar-api';
+import { grammarBreadcrumbJsonLd, serializeJsonLd } from '@/lib/grammar-breadcrumb.mjs';
+import { grammarMetaDescription } from '@/lib/grammar-meta-description.mjs';
 import { grammarSource } from '@/lib/grammar-navigation-context.mjs';
+import { categoryLabel } from '../../subpage-frame';
 import { ArticleShell } from './page-shell';
 import { ArticleBehavior } from './article-behavior';
 
@@ -43,14 +46,12 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   // checks the article endpoint for a 404 before rendering (PC-J526).
   // This remains a guard if the article disappears after the proxy check.
   if (!article) notFound();
-  // Byte-faithful to the legacy client-side SEO block (grammar.js):
-  //   title = `${article.title} — IELTS Grammar | Aver Learning`
-  //   desc  = `Học ${article.title} để cải thiện ...`
+  // Mô tả lấy từ summary của bài qua grammarMetaDescription (<= 160 ký tự);
+  // khuôn cũ chỉ là dự phòng khi summary rỗng. Không khai openGraph ở đây để
+  // layout.tsx tự dẫn og:description theo description của từng bài.
   return {
     title: `${article.title} — IELTS Grammar | Aver Learning`,
-    description:
-      `Học ${article.title} để cải thiện IELTS Speaking và Writing. ` +
-      'Ví dụ thực tế, bài tập, và lời giải thích dễ hiểu.',
+    description: grammarMetaDescription(article.summary, article.title),
     alternates: { canonical: `/grammar/${encodeURIComponent(category)}/${encodeURIComponent(slug)}` },
   };
 }
@@ -60,9 +61,23 @@ export default async function GrammarArticlePage({ params, searchParams }: Param
   const article = await getArticle(category, slug); // memoized — same fetch as metadata
   if (!article) notFound();
   const source = grammarSource(await searchParams);
+  const articleCategory = article.category || category;
+  const articleSlug = article.slug || slug;
+  const breadcrumbJsonLd = serializeJsonLd(
+    grammarBreadcrumbJsonLd({
+      category: articleCategory,
+      slug: articleSlug,
+      title: article.title,
+      categoryText: categoryLabel(articleCategory),
+    }),
+  );
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }}
+      />
       <ArticleShell article={article} source={source} />
       <ArticleBehavior slug={article.slug} category={article.category} />
     </>
