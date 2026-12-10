@@ -33,7 +33,7 @@ describe('K-D52-S024: ReadingDetail empty/error/cambridge return links respect l
     });
 
     const errView = render(<ReadingDetail library="skill" slug="inference-topic" />);
-    const errBack = await screen.findByRole('link', { name: 'Trở về thư viện Skill Practice' });
+    const errBack = await screen.findByRole('link', { name: 'Trở về thư viện Luyện theo dạng' });
     expect(errBack.getAttribute('href')).toBe('/reading/skill?difficulty=intermediate&skill=inference');
     errView.unmount();
 
@@ -43,7 +43,7 @@ describe('K-D52-S024: ReadingDetail empty/error/cambridge return links respect l
       value: { getWith: vi.fn(async () => { throw Object.assign(new Error('Not found'), { status: 404 }); }) },
     });
     render(<ReadingDetail library="skill" slug="missing-skill-article" />);
-    const emptyBack = await screen.findByRole('link', { name: 'Trở về thư viện Skill Practice' });
+    const emptyBack = await screen.findByRole('link', { name: 'Trở về thư viện Luyện theo dạng' });
     expect(emptyBack.getAttribute('href')).toBe('/reading/skill');
   });
 
@@ -63,7 +63,7 @@ describe('K-D52-S024: ReadingDetail empty/error/cambridge return links respect l
 
     render(<ReadingDetail library="skill" slug="cambridge-19-test-1-p1" />);
     await screen.findByRole('heading', { name: 'Đề này chưa mở cho bạn' });
-    expect(screen.getByRole('link', { name: 'Trở về thư viện Skill Practice' }).getAttribute('href')).toBe('/reading/skill?skill=detail');
+    expect(screen.getByRole('link', { name: 'Trở về thư viện Luyện theo dạng' }).getAttribute('href')).toBe('/reading/skill?skill=detail');
   });
 
   it('routes /reading/vocab empty and error states directly to readingVocabReturnHref instead of /reading', async () => {

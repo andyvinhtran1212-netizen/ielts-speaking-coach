@@ -73,6 +73,9 @@ const RETIRED_TO_REACT_TESTS = new Set([
   // K-D52-S065 (TESTPOLICY-0057): retired TSX source checks moved to speaking-fulltest-label-s065.test.tsx.
   'Full Test',
   '🏆 Bắt đầu Full Test',
+  // K-D52-S066 (TESTPOLICY-0057): retired TSX source checks moved to speaking-start-buttons-s066.test.tsx.
+  'Luyện tập ngay →',
+  'Bắt đầu ngay →',
 ]);
 
 describe('vỏ Speaking — trung thực với bản legacy', () => {

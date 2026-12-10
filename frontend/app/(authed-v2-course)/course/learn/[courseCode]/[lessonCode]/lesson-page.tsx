@@ -15,6 +15,7 @@ import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import {
   lessonFailure,
   lessonHref,
@@ -266,6 +267,10 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
     { label: courseTitle ?? courseCode, href: `/course?course=${encodeURIComponent(courseCode)}` },
     { label: l.stage.no ? `Chặng ${l.stage.no}` : 'Chặng' },
   ];
+  const saveRefusedCoursesHref = saveRefused ? coursesHref() : null;
+  const saveRefusedFallbackHref = saveRefused && !saveRefusedCoursesHref
+    ? liveHref({ href: '/courses', today: '/account' })
+    : null;
   return (
     <div className={styles.main}>
       <Breadcrumb items={crumbs} />
@@ -280,7 +285,11 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
           {saveRefused.kind === 'missing'
             ? 'Bài đã được gỡ nên tiến độ mới không được lưu. '
             : 'Quyền học của bạn đã hết hạn hoặc bị thu hồi nên tiến độ mới không được lưu. '}
-          <a href="/courses">{saveRefused.canRenew ? 'Gia hạn khoá học' : 'Xem các khoá học'}</a>
+          {saveRefusedCoursesHref
+            ? <a href={saveRefusedCoursesHref}>{saveRefused.canRenew ? 'Gia hạn khoá học' : 'Xem các khoá học'}</a>
+            : saveRefusedFallbackHref
+              ? <a href={saveRefusedFallbackHref}>Khoá học và lượt AI</a>
+              : null}
         </Notice>
       ) : null}
 

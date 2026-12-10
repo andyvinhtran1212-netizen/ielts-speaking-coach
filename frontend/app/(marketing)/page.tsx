@@ -33,41 +33,44 @@ import { HomeFrame } from './home-frame';
 import { HomeHeroActions } from './home-hero-actions';
 import styles from './home.module.css';
 
-export const metadata: Metadata = {
-  title: 'Aver Learning — Học tiếng Anh và IELTS theo từng kỹ năng',
-  description:
-    'Sáu khoá online dự kiến, mỗi khoá một kỹ năng: video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm, mỗi nhận xét trích đúng câu trong bài của bạn.',
-  alternates: { canonical: '/' },
-};
-
-const COMMERCE = publicCommerceEnabled();
+export function generateMetadata(): Metadata {
+  const commerce = publicCommerceEnabled();
+  return {
+    title: 'Aver Learning — Học tiếng Anh và IELTS theo từng kỹ năng',
+    description: commerce
+      ? 'Sáu khoá online dự kiến, mỗi khoá một kỹ năng: video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm, mỗi nhận xét trích đúng câu trong bài của bạn.'
+      : 'Học tiếng Anh và IELTS theo từng kỹ năng: thư viện bài mẫu, ngữ pháp và từ vựng miễn phí, kèm luyện viết và nói có AI chấm theo bốn tiêu chí.',
+    alternates: { canonical: '/' },
+  };
+}
 
 /** Section ids and headings; numbers follow what is on the page, so they stay consecutive. */
-const SECTIONS = [
-  ...(COMMERCE ? [{ id: 'lotrinh', title: 'Sáu khoá kỹ năng', short: 'Sáu khoá kỹ năng' }] : []),
-  { id: 'baihoc', title: 'Một bài học trông như thế nào', short: 'Một bài học' },
-  { id: 'thuvien', title: 'Thư viện miễn phí', short: 'Thư viện miễn phí' },
-  ...(COMMERCE ? [{ id: 'dangky', title: 'Cách đăng ký', short: 'Cách đăng ký' }] : []),
-  { id: 'hoi', title: 'Câu hỏi thường gặp', short: 'Câu hỏi thường gặp' },
-] as const;
-type SectionId = (typeof SECTIONS)[number]['id'];
+function sectionsFor(commerce: boolean) {
+  return [
+    ...(commerce ? [{ id: 'lotrinh', title: 'Sáu khoá kỹ năng', short: 'Sáu khoá kỹ năng' }] : []),
+    { id: 'baihoc', title: 'Một bài học trông như thế nào', short: 'Một bài học' },
+    { id: 'thuvien', title: 'Thư viện miễn phí', short: 'Thư viện miễn phí' },
+    ...(commerce ? [{ id: 'dangky', title: 'Cách đăng ký', short: 'Cách đăng ký' }] : []),
+    { id: 'hoi', title: 'Câu hỏi thường gặp', short: 'Câu hỏi thường gặp' },
+  ] as const;
+}
+type SectionId = ReturnType<typeof sectionsFor>[number]['id'];
 
-const number = (id: SectionId) => SECTIONS.findIndex((s) => s.id === id) + 1;
-const titleOf = (id: SectionId) => SECTIONS.find((s) => s.id === id)?.title ?? '';
-
-function SectionHead({ id, sub }: { id: SectionId; sub?: string }) {
+function SectionHead({ id, sub, sections }: { id: SectionId; sub?: string; sections: ReturnType<typeof sectionsFor> }) {
+  const num = sections.findIndex((s) => s.id === id) + 1;
+  const title = sections.find((s) => s.id === id)?.title ?? '';
   return (
     <div className={styles.head}>
-      <h2 id={`h-${id}`}><span className={styles.num}>{number(id)} </span>{titleOf(id)}</h2>
+      <h2 id={`h-${id}`}><span className={styles.num}>{num} </span>{title}</h2>
       {sub ? <p className={styles.sub}>{sub}</p> : null}
     </div>
   );
 }
 
-function Section({ id, sub, children }: { id: SectionId; sub?: string; children: ReactNode }) {
+function Section({ id, sub, sections, children }: { id: SectionId; sub?: string; sections: ReturnType<typeof sectionsFor>; children: ReactNode }) {
   return (
     <section id={`p-${id}`} aria-labelledby={`h-${id}`} className={styles.section}>
-      <SectionHead id={id} sub={sub} />
+      <SectionHead id={id} sub={sub} sections={sections} />
       {children}
     </section>
   );
@@ -128,9 +131,9 @@ const REVIEW_NOTES = [
   { crit: 'Grammatical Range and Accuracy', quote: 'other country', fix: 'other countries', why: 'Sau other dùng danh từ số nhiều.' },
 ] as const;
 
-function LessonSection() {
+function LessonSection({ sections }: { sections: ReturnType<typeof sectionsFor> }) {
   return (
-    <Section id="baihoc">
+    <Section id="baihoc" sections={sections}>
       <p className={styles.lead}>Mỗi bài học gồm bốn phần, làm theo thứ tự trên cùng một trang.</p>
       <div className={styles.lessonGrid}>
         <ol className={styles.parts}>
@@ -247,6 +250,7 @@ async function TuitionTable() {
       </div>
       {items.map((item) => {
         const c = homeCourseView(item);
+        const courseUrl = coursesHref(c.slug);
         return (
           <div role="row" className={styles.row} key={item.slug}>
             <span role="rowheader" className={styles.rowName}>{c.name}</span>
@@ -254,7 +258,7 @@ async function TuitionTable() {
             <span role="cell" data-label="Học phí">{c.tuition ?? (c.notOpen ? `${c.notOpen}${c.expectedOpen ? ` · dự kiến ${c.expectedOpen}` : ''}` : empty)}</span>
             <span role="cell" data-label="Thời hạn truy cập">{c.access ?? empty}</span>
             <span role="cell" data-label="Lượt chấm AI">{c.credits ?? empty}</span>
-            <span role="cell"><a href={coursesHref(c.slug, { fallback: PUBLIC_HREF.home }) ?? PUBLIC_HREF.home}>Xem khoá</a></span>
+            <span role="cell">{courseUrl ? <a href={courseUrl}>Xem khoá</a> : null}</span>
           </div>
         );
       })}
@@ -268,9 +272,10 @@ async function ConfirmNote() {
   return <>{sla ? ` Thời gian xác nhận: ${sla}.` : ''}</>;
 }
 
-function CoursesSection() {
+function CoursesSection({ sections }: { sections: ReturnType<typeof sectionsFor> }) {
+  const catalogHref = coursesHref(undefined);
   return (
-    <Section id="lotrinh" sub="Dự kiến · mỗi khoá có học phí, thời hạn truy cập và lượt chấm AI riêng">
+    <Section id="lotrinh" sections={sections} sub="Dự kiến · mỗi khoá có học phí, thời hạn truy cập và lượt chấm AI riêng">
       <p className={styles.lead}>
         Mỗi khoá dạy một kỹ năng, cùng một cách giảng và cùng hệ thuật ngữ. Các khoá độc lập với nhau: bạn đăng ký khoá mình cần,
         học riêng hay song song đều được.
@@ -279,21 +284,23 @@ function CoursesSection() {
         <Suspense fallback={null}><CourseIndex /></Suspense>
         <figcaption><strong>Hình 2.</strong> Các khoá online dự kiến, không có thứ tự bắt buộc.</figcaption>
       </figure>
-      <p className={styles.after}>
-        <Button href={coursesHref(undefined, { fallback: PUBLIC_HREF.home }) ?? PUBLIC_HREF.home} variant="secondary">Xem danh mục khoá</Button>
-        <span className={styles.muted}>Mỗi khoá có trang riêng: nội dung từng bài, học phí, thời hạn, lượt chấm AI.</span>
-      </p>
+      {catalogHref ? (
+        <p className={styles.after}>
+          <Button href={catalogHref} variant="secondary">Xem danh mục khoá</Button>
+          <span className={styles.muted}>Mỗi khoá có trang riêng: nội dung từng bài, học phí, thời hạn, lượt chấm AI.</span>
+        </p>
+      ) : null}
     </Section>
   );
 }
 
-function RegisterSection() {
+function RegisterSection({ sections }: { sections: ReturnType<typeof sectionsFor> }) {
   const steps = [
     { title: 'Chọn khoá', text: 'Trang khoá ghi học phí, thời hạn truy cập và số lượt chấm AI trước khi bạn đăng ký.' },
     { title: 'Chuyển khoản', text: 'Đăng nhập để tạo đơn, rồi quét mã VietQR. Nội dung chuyển khoản có sẵn mã đơn, bạn không phải gõ.' },
   ];
   return (
-    <Section id="dangky">
+    <Section id="dangky" sections={sections}>
       <p className={styles.lead}>
         Đăng ký theo từng khoá kỹ năng. Mỗi khoá kèm một thời hạn truy cập và một số lượt chấm AI. Thanh toán bằng chuyển khoản
         ngân hàng qua mã VietQR.
@@ -368,11 +375,11 @@ function LibraryShelves({ summary, sample }: { summary: Awaited<ReturnType<typeo
   );
 }
 
-function LibrarySection() {
+function LibrarySection({ commerce, sections }: { commerce: boolean; sections: ReturnType<typeof sectionsFor> }) {
   return (
-    <Section id="thuvien" sub="Không cần tài khoản">
+    <Section id="thuvien" sections={sections} sub="Không cần tài khoản">
       <p className={styles.lead}>
-        Đọc và xem miễn phí. Muốn nộp bài để AI chấm thì cần {COMMERCE ? 'đăng ký một khoá' : 'có khoá học'}.
+        Đọc và xem miễn phí. Muốn nộp bài để AI chấm thì cần {commerce ? 'đăng ký một khoá' : 'có khoá học'}.
       </p>
       {/* While the Library reads load: every shelf, no numbers. */}
       <Suspense fallback={<LibraryShelves summary={null} sample={null} />}>
@@ -382,26 +389,30 @@ function LibrarySection() {
   );
 }
 
-function FaqSection() {
+function FaqSection({ commerce, sections }: { commerce: boolean; sections: ReturnType<typeof sectionsFor> }) {
   return (
-    <Section id="hoi">
-      <HomeFaq items={homeFaqs({ commerce: COMMERCE })} />
+    <Section id="hoi" sections={sections}>
+      <HomeFaq items={homeFaqs({ commerce })} />
     </Section>
   );
 }
 
 export default function HomePage() {
+  const commerce = publicCommerceEnabled();
+  const sections = sectionsFor(commerce);
   const coursesTarget = coursesHref(undefined);
   return (
     <HomeFrame>
       <div className={styles.page}>
         <section aria-labelledby="p-hero" className={styles.hero}>
           <div>
-            <p className={styles.eyebrow}>Tiếng Anh và IELTS · sáu khoá kỹ năng</p>
+            <p className={styles.eyebrow}>{commerce ? 'Tiếng Anh và IELTS · sáu khoá kỹ năng' : 'Tiếng Anh và IELTS · Học theo từng kỹ năng'}</p>
             <h1 id="p-hero" className={styles.title}>Học tiếng Anh và IELTS theo từng kỹ năng, chữa bài có dẫn chứng.</h1>
             <p className={styles.heroText}>
-              Sáu khoá online dự kiến, mỗi khoá một kỹ năng: Grammar, Listening, Reading, Writing, Speaking và Vocabulary Skills + Ideas.
-              {COMMERCE ? 'Bạn đăng ký khoá mình cần. ' : ''}Mỗi bài học có video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm;
+              {commerce
+                ? 'Sáu khoá online dự kiến, mỗi khoá một kỹ năng: Grammar, Listening, Reading, Writing, Speaking và Vocabulary Skills + Ideas. Bạn đăng ký khoá mình cần. '
+                : 'Luyện tập theo từng kỹ năng: Grammar, Listening, Reading, Writing, Speaking và từ vựng theo chủ đề. '}
+              Mỗi bài học có video bài giảng, bài đọc biên soạn kỹ và bài tập. Bài viết và bài nói được AI chấm;
               nhận xét nào cũng trích đúng câu trong bài của bạn và nói cách sửa. Dành cho người đi làm, học theo nhịp của mình.
             </p>
             <div className={styles.heroActions}>
@@ -419,15 +430,15 @@ export default function HomePage() {
 
         <nav aria-label="Trên trang này" className={styles.toc}>
           <span className={styles.eyebrow}>Trên trang này</span>
-          {SECTIONS.map((s, i) => <a key={s.id} href={`#p-${s.id}`}>{i + 1} {s.short}</a>)}
+          {sections.map((s, i) => <a key={s.id} href={`#p-${s.id}`}>{i + 1} {s.short}</a>)}
         </nav>
 
-        {COMMERCE ? <CoursesSection /> : null}
-        <LessonSection />
-        <LibrarySection />
-        {COMMERCE ? <RegisterSection /> : null}
+        {commerce ? <CoursesSection sections={sections} /> : null}
+        <LessonSection sections={sections} />
+        <LibrarySection commerce={commerce} sections={sections} />
+        {commerce ? <RegisterSection sections={sections} /> : null}
         <ActivationRow />
-        <FaqSection />
+        <FaqSection commerce={commerce} sections={sections} />
       </div>
     </HomeFrame>
   );

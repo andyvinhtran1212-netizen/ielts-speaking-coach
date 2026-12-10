@@ -1,11 +1,10 @@
-// Trang Full Tests trên Next — `/reading/test`.
+// Trang Đề đầy đủ trên Next — `/reading/test`.
 import type { Metadata } from 'next';
 
 import { ReadingTestBehavior } from './reading-test-behavior';
 
 export const metadata: Metadata = {
-  // Byte-faithful với <title> của bản legacy
-  title: 'Full Tests — Aver Learning',
+  title: 'Đề đầy đủ — Aver Learning',
   robots: { index: false, follow: false },
 };
 
