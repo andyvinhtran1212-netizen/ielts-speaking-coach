@@ -93,10 +93,11 @@ check('authored title được React escape',
 check('attempt dang dở không bị gắn nhãn Đã làm',
   await page.locator('[data-test-id="draft-attempt"]').getAttribute('data-status') === 'new'
     && (await page.locator('[data-test-id="draft-attempt"] .lt-card-status').innerText()) === 'Chưa làm'
-    && (await page.locator('[data-test-id="draft-attempt"] .lt-card-stats').innerText()).includes('2 lượt làm'));
+    && (await page.locator('[data-test-id="draft-attempt"] .lt-card-stats').innerText()).includes('Chưa làm'));
 check('attempt submitted hiển thị điểm và CTA làm lại',
   await page.locator('[data-test-id="submitted-attempt"]').getAttribute('data-status') === 'done'
     && (await page.locator('[data-test-id="submitted-attempt"] .lt-card-stats').innerText()).includes('34/40')
+    && (await page.locator('[data-test-id="submitted-attempt"] .lt-card-stats').innerText()).includes('1 lượt làm')
     && (await page.locator('[data-test-id="submitted-attempt"] .lt-card-cta').first().innerText()).includes('Làm lại'));
 check('card giữ cấu trúc đề và hai đích hành động',
   (await page.locator('[data-test-id="draft-attempt"] .lt-card-facts').innerText()).includes('40 câu')

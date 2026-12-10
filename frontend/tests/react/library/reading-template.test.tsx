@@ -277,9 +277,15 @@ describe('CourseLinkLine', () => {
     expect(screen.getByRole('link', { name: 'Xem các khoá học' })).toBeTruthy();
   });
 
-  it('is hidden when the viewer already has a course with this content', () => {
-    const { container } = render(
+  it('is hidden when the viewer already has a course with this content or href is missing', () => {
+    const { container, rerender } = render(
       <CourseLinkLine href="/" linkLabel="Xem các khoá học" hasCourse>
+        Muốn nộp bài:
+      </CourseLinkLine>,
+    );
+    expect(container.innerHTML).toBe('');
+    rerender(
+      <CourseLinkLine href={null} linkLabel="Xem các khoá học">
         Muốn nộp bài:
       </CourseLinkLine>,
     );

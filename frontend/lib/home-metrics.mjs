@@ -204,3 +204,72 @@ export function countOpenSkills(skillsById, permissions, order = SKILLS_ORDER) {
 export function openSkillsLabel(count, permissionsAvailable = true) {
   return permissionsAvailable ? `${count} kỹ năng đang mở` : `${count} kỹ năng`;
 }
+
+export const ONBOARDING_TOPICS = {
+  work: 'Công việc & Nghề nghiệp',
+  technology: 'Công nghệ & Xã hội số',
+  education: 'Giáo dục & Học tập',
+};
+
+/**
+ * Đọc tham số `?first_topic=` từ `/onboarding` theo danh sách cho phép cố định.
+ * Tham số lạ hoặc mã hoá lỗi bị bỏ qua (fail-closed) thay vì dựng chuỗi bất kỳ.
+ */
+export function readOnboardingTopic(search) {
+  if (typeof search !== 'string' || !search) return null;
+  const trimmed = search.charAt(0) === '?' ? search.slice(1) : search;
+  if (!trimmed) return null;
+  let raw = '';
+  const pairs = trimmed.split('&');
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = eq === -1 ? pair : pair.slice(0, eq);
+    const v = eq === -1 ? '' : pair.slice(eq + 1);
+    try {
+      if (decodeURIComponent(k.replace(/\+/g, ' ')) === 'first_topic') {
+        raw = decodeURIComponent(v.replace(/\+/g, ' '));
+        break;
+      }
+    } catch {
+      return null;
+    }
+  }
+  const key = String(raw || '').trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(ONBOARDING_TOPICS, key)) return null;
+  const label = ONBOARDING_TOPICS[key];
+  return {
+    key,
+    label,
+    title: 'Chủ đề mở đầu bạn đã chọn',
+    body: `Chủ đề ${label} đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.`,
+    ctaLabel: 'Vào luyện Speaking →',
+    href: '/speaking',
+  };
+}
+
+export function withoutFirstTopicUrl(pathname, search, hash) {
+  const base = typeof pathname === 'string' && pathname.startsWith('/') && !pathname.startsWith('//')
+    ? pathname
+    : '/home';
+  const safeHash = typeof hash === 'string' && hash.startsWith('#') ? hash : '';
+  if (typeof search !== 'string' || !search) return base + safeHash;
+  const raw = search.charAt(0) === '?' ? search.slice(1) : search;
+  const kept = [];
+  const pairs = raw.split('&');
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = eq === -1 ? pair : pair.slice(0, eq);
+    let decodedKey = k;
+    try {
+      decodedKey = decodeURIComponent(k.replace(/\+/g, ' '));
+    } catch {
+      // Giữ nguyên tham số không liên quan dù encoding lạ.
+    }
+    if (decodedKey !== 'first_topic') kept.push(pair);
+  }
+  return base + (kept.length ? '?' + kept.join('&') : '') + safeHash;
+}

@@ -68,6 +68,9 @@ class _CountQuery:
     def gte(self, *_a):
         return self
 
+    def or_(self, *_a):
+        return self
+
     def execute(self):
         if self.fail:
             raise RuntimeError("count store down")

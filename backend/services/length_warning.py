@@ -10,11 +10,12 @@ feedback so the user understands a short-but-valid response may not
 produce a high band:
 
   - Part 1 < 30s  (2× hard reject) — limited content for band ≥6.
-  - Part 2 < 160s (2× hard reject) — under half the expected long-turn.
+  - Part 2 < 90s  (above 80s hard reject, fits 120s recorder cap).
   - Part 3 < 50s  (2× hard reject) — insufficient elaboration depth.
 
-Andy lock L7: thresholds are exactly 2× the hard reject so the gap
-between "rejected" and "warned" stays predictable.
+Thresholds stay above the Sprint 14.2 hard reject floors (15s / 80s / 25s) so
+the gap between "rejected" and "warned" prevents false warnings on normal
+Part 2 responses (e.g. 115s within a 120s cap).
 
 L8 has two output channels:
 
@@ -28,10 +29,10 @@ L8 has two output channels:
 from __future__ import annotations
 
 
-# L7 — exactly 2× the Sprint 14.2 hard reject thresholds.
+# Soft thresholds stay strictly above the Sprint 14.2 hard reject floors (15s / 80s / 25s).
 LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS: dict[int, float] = {
     1: 30.0,
-    2: 160.0,
+    2: 90.0,
     3: 50.0,
 }
 
