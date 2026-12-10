@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { AdminAccessGate } from '@/components/admin-access-gate';
 import HydratedSignal from '@/components/hydrated-signal';
 import LegacyModule from '@/components/legacy-module';
+import { redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
 import { AdminListeningAuditDetail } from './admin-listening-audit-detail';
 
@@ -14,15 +15,15 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-async function AuditDetailRoute({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
-  const id = String((await searchParams).id || '').trim();
-  if (!id) redirect('/admin/listening/audit');
+async function AuditDetailRoute({ searchParams }: { searchParams: Promise<{ id?: string | string[] }> }) {
+  const id = searchParamText((await searchParams).id);
+  if (!id) redirect(redirectNoticeHref('/admin/listening/audit'));
   return <aver-admin-chrome active="listening" subsection="audit">
     <AdminAccessGate><AdminListeningAuditDetail testId={id} /></AdminAccessGate>
   </aver-admin-chrome>;
 }
 
-export default function AdminListeningAuditDetailPage({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
+export default function AdminListeningAuditDetailPage({ searchParams }: { searchParams: Promise<{ id?: string | string[] }> }) {
   return <>
     <HydratedSignal />
     <LegacyModule src="/js/components/audio-player.js" />
