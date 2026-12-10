@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { OpenAlertUnsubscribeNotice } from '@/components/courses/open-alert-unsubscribe-notice';
 import { Button, Notice } from '@/components/ui';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchContentVisibleUntil, fetchCourseForViewer } from '@/lib/commerce-client';
 import {
@@ -29,8 +30,8 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './course.module.css';
 
-/** Where "Vào học" goes until G07's course hub `/course` is live (same as /courses). */
-const LEARN_HREF = '/home';
+/** Where "Vào học" goes once `/course` is live, with `/home` fallback. */
+const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
 const CONTINUE_PAYMENT = 'Tiếp tục thanh toán';
 const PAY_NOTE = 'Thanh toán bằng chuyển khoản, mở khoá sau khi xác nhận.';
 const PANEL_ID = 'dang-ky';

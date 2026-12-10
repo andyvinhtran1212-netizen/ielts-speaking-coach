@@ -30,6 +30,7 @@ export function normalizeAssignment(raw) {
   return {
     id, promptId, studentId, status,
     groupId: optionalText(row.assignment_group_id),
+    cohortId: optionalText(row.cohort_id),
     name: optionalText(row.name),
     deadline: dateOf(row.deadline),
     instructions: optionalText(row.instructions),
@@ -58,6 +59,65 @@ export function normalizeAssignment(raw) {
  */
 export function isAssignmentDeletable(row) {
   return Boolean(row) && row.status === 'pending' && !row.startedAt && !row.essayId;
+}
+
+/**
+ * D-074 (WR-ADMIN-EXTEND-1) — only unsubmitted assignments can change deadline.
+ */
+export function isAssignmentDeadlineEditable(row) {
+  return Boolean(row) && (row.status === 'pending' || row.status === 'in_progress');
+}
+
+const VN_WALL_TIME_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+export function vietnamDateParts(iso) {
+  if (!iso || typeof iso !== 'string') return { date: '', time: '19:00' };
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return { date: '', time: '19:00' };
+  const parts = Object.fromEntries(
+    VN_WALL_TIME_FORMAT.formatToParts(parsed).map((part) => [part.type, part.value]),
+  );
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${hour}:${parts.minute}`,
+  };
+}
+
+export function vietnamWallTimeToIso(date, time) {
+  const dateStr = typeof date === 'string' ? date.trim() : '';
+  const timeStr = typeof time === 'string' ? time.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return { ok: false, error: 'Vui lòng chọn ngày hạn nộp hợp lệ.' };
+  }
+  if (!/^\d{2}:\d{2}$/.test(timeStr)) {
+    return { ok: false, error: 'Vui lòng chọn giờ hạn nộp hợp lệ (giờ Việt Nam).' };
+  }
+  const iso = `${dateStr}T${timeStr}:00+07:00`;
+  const roundTrip = vietnamDateParts(iso);
+  if (roundTrip.date !== dateStr || roundTrip.time !== timeStr) {
+    return { ok: false, error: 'Ngày hoặc giờ hạn nộp không hợp lệ.' };
+  }
+  return { ok: true, deadline: iso };
+}
+
+export function buildAssignmentDeadlinePatch({ clear = false, date = '', time = '' } = {}) {
+  if (clear) return { ok: true, body: { deadline: null } };
+  const converted = vietnamWallTimeToIso(date, time);
+  if (!converted.ok) return converted;
+  return { ok: true, body: { deadline: converted.deadline } };
+}
+
+export function cohortDeadlineExtendWarning(row) {
+  return row?.cohortId ? 'Gia hạn riêng cho học viên này; các bạn khác trong lớp giữ hạn cũ.' : null;
 }
 
 /** BL-18 — `POST …/duplicates-preview` → { studentCount, duplicateStudentIds } or null. */

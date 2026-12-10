@@ -62,7 +62,7 @@ export default function LoginPage() {
         <main className="lx-form-main">
           <div className="lx-form-card">
             <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
-            <p className="lx-form-subheading">Đăng ký miễn phí — nhập <strong>mã kích hoạt</strong> để bắt đầu.</p>
+            <p className="lx-form-subheading">Đăng nhập bằng Google để vào học hoặc nhập <strong>mã kích hoạt</strong> từ lớp học của bạn.</p>
             <LoginBehavior googleIcon={<GoogleIcon />} />
           </div>
         </main>

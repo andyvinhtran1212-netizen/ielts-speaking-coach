@@ -81,12 +81,17 @@ describe('/quiz/progress — native React behavior', () => {
 });
 
 describe('/quiz/progress — canonical entry points', () => {
-  test('Next vocab practice links to the canonical route', () => {
+  test('Next vocab practice does not link back to legacy progress HTML', () => {
     const practice = read(
       'app', '(authed-vocab-practice)', 'vocabulary', 'practice', 'vocab-practice-behavior.tsx',
     );
-    assert.match(practice, /href="\/quiz\/progress\?skill_area=vocab"/);
+    const page = read(
+      'app', '(authed-vocab-practice)', 'vocabulary', 'practice', 'page.tsx',
+    );
+    // K-D52-S092 (TESTPOLICY-0057): single hero `/quiz/progress?skill_area=vocab` link lives in
+    // `page.tsx` and is verified via DOM rendering in `tests/react/vocab-workspace-dedup-s092.test.tsx`.
     assert.doesNotMatch(practice, /pages\/quiz-progress\.html/);
+    assert.doesNotMatch(page, /pages\/quiz-progress\.html/);
   });
 
   test('legacy players consolidate navigation to the canonical route', () => {

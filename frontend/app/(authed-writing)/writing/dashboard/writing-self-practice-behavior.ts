@@ -199,6 +199,7 @@ export async function openSelfPracticeSession(
   ms.admission?.dispose();
   ms.admission = null;
   ms.assignmentId = null;
+  ms.composeScratchpad = false;
   ms.returnFocus = returnFocusEl || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   ms.workspaceReady = false;
   ms.draftRecovery = null;

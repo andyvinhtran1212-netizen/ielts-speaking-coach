@@ -21,6 +21,8 @@ import {
   type ThresholdItemWire,
 } from '@/lib/admin-settings-api';
 import {
+  DEFAULT_SETTINGS_TAB,
+  OPEN_SETTINGS_TABS,
   SETTINGS_TABS,
   changeLine,
   draftsOf,
@@ -41,7 +43,10 @@ type Banner = { kind: 'success' | 'error'; text: string } | null;
 export function AdminSettings() {
   const search = useSearchParams();
   const tab = parseSettingsTab(search?.toString() ?? '');
-  const current = SETTINGS_TABS.find((t) => t.id === tab) ?? SETTINGS_TABS[SETTINGS_TABS.length - 1];
+  const current =
+    SETTINGS_TABS.find((t) => t.id === tab)
+    ?? SETTINGS_TABS.find((t) => t.id === DEFAULT_SETTINGS_TAB)
+    ?? SETTINGS_TABS[SETTINGS_TABS.length - 1];
   const [logToken, setLogToken] = useState(0);
   const logChanged = useCallback(() => setLogToken((n) => n + 1), []);
 
@@ -54,16 +59,23 @@ export function AdminSettings() {
       </header>
 
       <nav className="st-tabs" aria-label="Các thẻ cài đặt">
-        {SETTINGS_TABS.map((t) => (
+        {OPEN_SETTINGS_TABS.map((t) => (
           <Link key={t.id} href={settingsTabHref(t.id)} aria-current={t.id === tab ? 'page' : undefined}>
-            {t.label}{t.pending ? <span className="st-soon">Chưa mở</span> : null}
+            {t.label}
           </Link>
         ))}
       </nav>
 
-      {current.pending
-        ? <p className="st-note" role="status">{current.pending}</p>
-        : <ThresholdsTab onSaved={logChanged} />}
+      {current.pending ? (
+        <section className="st-block" aria-label={current.label}>
+          <p className="st-note" role="status">{current.pending}</p>
+          <div className="st-actions">
+            <Link className="adm-btn-secondary" href={settingsTabHref(DEFAULT_SETTINGS_TAB)}>
+              Quay về Ngưỡng vận hành
+            </Link>
+          </div>
+        </section>
+      ) : <ThresholdsTab onSaved={logChanged} />}
 
       <SettingsLog token={logToken} />
     </div>

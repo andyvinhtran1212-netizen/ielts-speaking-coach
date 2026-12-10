@@ -38,7 +38,7 @@ it('shows lessons and exam navigation before a delayed overview, without downloa
   window.api.getWith = vi.fn((url: string) => url === '/api/listening/overview' ? overview.promise : Promise.resolve(lessons));
   render(<ListeningProgrammeLibrary {...props} />);
   const lesson = await screen.findByRole('heading', { name: 'Bài nghe đã tải' });
-  for (const name of ['Luyện kĩ năng', 'Mini Test', 'Full Test']) expect(screen.getByRole('link', { name: new RegExp(name) })).toBeTruthy();
+  for (const name of ['Luyện kỹ năng', 'Mini Test', 'Full Test']) expect(screen.getByRole('link', { name: new RegExp(name) })).toBeTruthy();
   expect(screen.queryByRole('link', { name: /Luyện nhanh/ })).toBeNull();
   const modes = screen.getByRole('heading', { name: 'Chọn mức độ mô phỏng đề thi' });
   expect(modes.compareDocumentPosition(lesson) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
