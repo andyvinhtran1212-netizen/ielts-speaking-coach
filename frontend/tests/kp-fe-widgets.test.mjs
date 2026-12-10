@@ -10,7 +10,6 @@ const read = (p) => readFileSync(path.join(REPO_ROOT, p), 'utf8');
 
 const RESULT_HTML = read('frontend/pages/result.html');
 const WIDGET_JS = read('frontend/js/kp-result-widget.js');
-const REVIEW_JS = read('frontend/js/reading-review.js');
 
 // ── Piece 2: result-page weak-KP funnel ──────────────────────────────────────
 describe('result-page weak-KP widget', () => {
@@ -44,43 +43,7 @@ describe('result-page weak-KP widget', () => {
   });
 });
 
-// ── Piece 3: KP-aware stepper in the reading review ──────────────────────────
-describe('reading-review KP stepper', () => {
-  test('renderCard reads the item.stepper view-model', () => {
-    assert.match(REVIEW_JS, /var stp = item\.stepper/);
-  });
-
-  test('structured stepper is gated so prose L3 solutions are unchanged', () => {
-    assert.match(REVIEW_JS, /_hasStructuredStepper\(stp\)/);
-    // prose fallback still uses the legacy steps renderer
-    assert.match(REVIEW_JS, /_stepsList\(sol\.steps\)/);
-  });
-
-  test('renders step action labels, kp-ref chips and distractor analysis', () => {
-    assert.match(REVIEW_JS, /STEP_ACTION/);
-    assert.match(REVIEW_JS, /_kpChips/);
-    assert.match(REVIEW_JS, /_renderDistractors/);
-  });
-
-  test('grammar kp-ref chips deep-link to the article via enriched category', () => {
-    assert.match(REVIEW_JS, /ref\.type === 'grammar' && ref\.category/);
-    assert.match(REVIEW_JS, /ref\.title \|\| _prettySlug\(ref\.slug\)/);
-  });
-
-  test('micro-checks post KP evidence to the authed endpoint (skipped for anon)', () => {
-    assert.match(REVIEW_JS, /\/api\/kp\/microcheck-answers/);
-    assert.match(REVIEW_JS, /if \(anonIdFromUrl\(\)\) return;/);
-    assert.match(REVIEW_JS, /_wireMicrochecks\(card\)/);
-  });
-
-  test('new stepper markup uses --av-* tokens (no hardcoded hex/rgb in helpers)', () => {
-    // Scope to the stepper helper block we added.
-    const start = REVIEW_JS.indexOf('KP-aware stepper');
-    const end = REVIEW_JS.indexOf('function renderCard(');
-    const region = REVIEW_JS.slice(start, end);
-    assert.ok(start > 0 && end > start, 'stepper helper block present');
-    assert.doesNotMatch(region, /#[0-9a-fA-F]{3,8}\b/);
-    assert.doesNotMatch(region, /rgba?\(/);
-    assert.match(region, /var\(--av-primary\)/);
-  });
-});
+// LEGACYJS-0075 W6: `frontend/public/js/reading-review.js` retired; Next
+// `ReadingReviewWorkspace` (`reading-review-next-behavior.test.mjs` &
+// `tooling/write-flows/reading-review-microcheck.mjs`) owns the KP stepper
+// (`LegacySteps`), grammar category deep links, and `/api/kp/microcheck-answers`.

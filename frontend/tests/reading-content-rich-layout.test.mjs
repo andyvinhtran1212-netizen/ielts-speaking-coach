@@ -21,12 +21,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-let popJs, css, vocabJs, skillJs;
+let popJs, css;
 before(() => {
   popJs   = read('frontend/js/components/glossary-popover.js');
   css     = read('frontend/css/reading-vocab.css');
-  vocabJs = read('frontend/js/reading-vocab-passage.js');
-  skillJs = read('frontend/js/reading-skill-exercise.js');
 });
 
 
@@ -83,13 +81,8 @@ describe('B — 2-pane independent scroll (shared layout)', () => {
     assert.match(css, /@media \(max-width: 860px\)[\s\S]{0,650}overflow-y:\s*visible/);
   });
 
-  test('progress bar tracks the passage pane (both page types)', () => {
-    for (const js of [vocabJs, skillJs]) {
-      assert.match(js, /querySelector\('\.rv-passage-layout > article'\)/);
-      // capture-phase document listener catches the pane's (non-bubbling) scroll
-      assert.match(js, /document\.addEventListener\('scroll', updateProgress, \{ passive: true, capture: true \}\)/);
-    }
-  });
+  // LEGACYJS-0075 W6: reading-vocab-passage.js & reading-skill-exercise.js retired;
+  // Next ReadingDetail (`reading-detail.tsx`) owns the passage reading progress bar.
 
   test('both page types use the same shared layout (.rv-passage-layout)', () => {
     assert.match(read('frontend/pages/reading-vocab-passage.html'), /class="rv-passage-layout"/);

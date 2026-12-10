@@ -16,7 +16,6 @@ const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const WIDGETS = read('js', 'feedback-widgets.js');
 const CSS = read('css', 'feedback.css');
-const RD_JS = read('js', 'reading-review.js');
 const LS_JS = read('js', 'listening-review.js');
 const RD_HTML = read('pages', 'reading-review.html');
 const LS_HTML = read('pages', 'listening-review.html');
@@ -87,12 +86,12 @@ describe('Feedback report modal — category chips per skill + a11y', () => {
 });
 
 
-describe('Feedback wiring — reading-review', () => {
+describe('Feedback wiring — reading-review (Next ReadingReviewWorkspace)', () => {
   it('mounts survey (hasAudio:false) + per-card flag, passing the anon token', () => {
-    assert.match(RD_JS, /AverFeedback\.mountSurvey\(review,\s*\{[\s\S]*?skill:\s*'reading'[\s\S]*?hasAudio:\s*false/);
-    assert.match(RD_JS, /anonId:\s*anonId/);                   // reading share-link anon
-    assert.match(RD_JS, /AverFeedback\.attachCardFlag\(\{[\s\S]*?skill:\s*'reading'/);
-    assert.match(RD_JS, /qNum:\s*Number\(c\.dataset\.q\)/);
+    const RD_WORKSPACE = read('app', '(reading-review)', 'reading', 'review', 'reading-review-workspace.tsx');
+    assert.match(RD_WORKSPACE, /mountSurvey\(surveyRef\.current,\s*\{[\s\S]*?skill:\s*'reading'[\s\S]*?hasAudio:\s*false/);
+    assert.match(RD_WORKSPACE, /anonId:\s*params\?\.anonId/);
+    assert.match(RD_WORKSPACE, /attachCardFlag\(\{[\s\S]*?skill:\s*'reading'[\s\S]*?qNum:\s*item\.q_num[\s\S]*?anonId/);
   });
 });
 
@@ -109,8 +108,7 @@ describe('Feedback HTML link tags', () => {
   it('both review pages link feedback.css + feedback-widgets.js (before the page JS)', () => {
     assert.match(RD_HTML, /href="\/css\/feedback\.css"/);
     assert.match(LS_HTML, /href="\/css\/feedback\.css"/);
-    // widgets script must come BEFORE the review script (defer runs in order → AverFeedback ready)
-    assert.ok(RD_HTML.indexOf('feedback-widgets.js') < RD_HTML.indexOf('reading-review.js'));
+    // LEGACYJS-0075 W6: reading-review.js retired; Next RD_LAYOUT (tested below) owns feedback-widgets.js.
     assert.ok(LS_HTML.indexOf('feedback-widgets.js') < LS_HTML.indexOf('listening-review.js'));
   });
 });
@@ -150,12 +148,8 @@ describe('Feedback CSS — real aver tokens, light+dark, a11y', () => {
 // ── 2026-07-17 — flag mở rộng cho practice L1/L2 + listening exercise lẻ ────
 
 describe('Practice/exercise flag — mounts + anchors', () => {
-  it('reading-questions component flags per question with passage_slug anchor', () => {
-    const RQ = read('js', 'components', 'reading-questions.js');
-    assert.match(RQ, /window\.AverFeedback\.attachCardFlag\(\{/);
-    assert.match(RQ, /passageSlug:\s*session\.slug/);
-    assert.match(RQ, /label:\s*'Báo lỗi câu này'/);
-  });
+  // LEGACYJS-0075 W6: components/reading-questions.js retired; Next ReadingDetail
+  // attaches AverFeedback.attachCardFlag per question (`reading-detail-next-behavior.test.mjs`).
 
   for (const page of ['listening-mcq', 'listening-tf', 'listening-gist', 'listening-dictation']) {
     it(`${page}.js mounts a page-level flag with content_id anchor`, () => {

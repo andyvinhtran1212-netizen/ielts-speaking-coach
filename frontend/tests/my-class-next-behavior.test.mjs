@@ -446,14 +446,14 @@ describe('assignment start contract', () => {
     });
   });
 
-  test('Reading and Listening review pages preserve class return paths', () => {
-    const readingReview = readFileSync(new URL('../public/js/reading-review.js', import.meta.url), 'utf8');
-    const listeningReview = readFileSync(new URL('../public/js/listening-review.js', import.meta.url), 'utf8');
+  test('Reading and Listening review pages preserve class return paths', async () => {
+    const { readingReviewBackTarget } = await import('../lib/reading-review-model.mjs');
+    assert.equal(readingReviewBackTarget({ from: 'my-class' }).href, '/course/assigned');
+    assert.equal(readingReviewBackTarget({ from: 'admin' }).href, '/admin/classes');
 
-    for (const source of [readingReview, listeningReview]) {
-      assert.match(source, /'my-class':\s*\{\s*href:\s*'\/course\/assigned'/);
-      assert.match(source, /admin:\s*\{\s*href:\s*'\/admin\/classes'/);
-    }
+    const listeningReview = readFileSync(new URL('../public/js/listening-review.js', import.meta.url), 'utf8');
+    assert.match(listeningReview, /'my-class':\s*\{\s*href:\s*'\/course\/assigned'/);
+    assert.match(listeningReview, /admin:\s*\{\s*href:\s*'\/admin\/classes'/);
   });
 
   test('completed Speaking sessions go to canonical result, never a historical player', () => {

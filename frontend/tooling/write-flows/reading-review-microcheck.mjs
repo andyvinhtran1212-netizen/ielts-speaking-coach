@@ -34,9 +34,8 @@ const FX = JSON.parse(readFileSync(
 const ATTEMPT = FX.attempt_id;
 const KP = FX.kp;
 
-// `passages` + `passage_order` là BẮT BUỘC: trang gom câu theo phần
-// (`reading-review.js:149-152`) rồi `sort` — thiếu là `undefined.sort` và cả
-// trang vào màn lỗi. Bỏ sót vì tôi chỉ nhìn phần render micro-check.
+// `passages` + `passage_order` là BẮT BUỘC: `normalizeReadingReview` gom câu theo phần
+// rồi `sort` — thiếu là hỏng thứ tự và trang vào màn lỗi. Bỏ sót vì tôi chỉ nhìn phần render micro-check.
 const REVIEW = {
   attempt_id: ATTEMPT,
   status: 'submitted',
@@ -76,7 +75,7 @@ export default {
   steps: [
     { wait: 900 },
     // MỞ THẺ trước. Khối lời giải `.rr-card__detail` để `hidden` cho tới khi bấm
-    // vào đầu thẻ (`reading-review.js:471-487`) — micro-check nằm trong đó. Đếm
+    // vào đầu thẻ (`ReadingReviewWorkspace`) — micro-check nằm trong đó. Đếm
     // "có phần tử" thì thấy, nhưng người dùng thì chưa thấy gì.
     { click: '.rr-card__top' },
     { wait: 300 },

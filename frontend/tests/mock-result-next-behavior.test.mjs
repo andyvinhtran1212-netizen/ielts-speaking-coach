@@ -80,12 +80,14 @@ describe('/tests/mock/result — native React behavior', () => {
 });
 
 describe('/tests/mock/result — canonical entry points', () => {
-  test('Home, runner and review callers target the canonical route', () => {
+  test('Home, runner and review callers target the canonical route', async () => {
+    const { readingReviewBackTarget } = await import('../lib/reading-review-model.mjs');
+    assert.equal(readingReviewBackTarget({ from: 'mock', sittingId: 'sit-1' }).href, '/tests/mock/result?sitting=sit-1');
+
     const callers = [
       read('app', '(authed-home)', 'home', 'home-behavior.tsx'),
+      read('app', '(authed-mock-exam)', 'mock-exam', 'mock-exam-runner.tsx'),
       read('public', 'js', 'home-mock-tiles.js'),
-      read('public', 'js', 'mock-exam-runner.js'),
-      read('public', 'js', 'reading-review.js'),
       read('public', 'js', 'listening-review.js'),
       read('public', 'js', 'speaking-result.js'),
     ];

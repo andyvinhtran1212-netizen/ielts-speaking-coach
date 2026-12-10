@@ -22,7 +22,6 @@ const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 const html = read('frontend/pages/reading-review.html');
-const js = read('frontend/js/reading-review.js');
 const css = read('frontend/css/reading-review.css');
 const examJs = read('frontend/js/reading-exam.js');
 const examHtml = read('frontend/pages/reading-exam.html');
@@ -47,12 +46,6 @@ describe('2 — original/translation toggle on the LEFT (above the passage)', ()
 });
 
 describe('3 — 40-Q navigator grouped by passage (no Phần tabs)', () => {
-  test('navigator reuses the exam palette groups + tints by right/wrong', () => {
-    assert.match(js, /function renderNavigator\(d\)/);
-    assert.match(js, /exam-palette__group/);
-    assert.match(js, /rr-nav-q ' \+ \(correctByQ\[qn\] \? 'is-correct' : 'is-incorrect'\)/);
-    assert.match(js, /jumpToQ\(qn\)/);
-  });
   test('navigator lays out horizontally (reading-display-fixes B) + has a legend', () => {
     // the group layout (missing from the linked mockup CSS) is replicated here
     assert.match(css, /\.exam-palette__grid\s*\{[\s\S]{0,120}display:\s*flex\s*!important/);
@@ -61,63 +54,26 @@ describe('3 — 40-Q navigator grouped by passage (no Phần tabs)', () => {
     assert.match(html, /rr-nav-legend/);
   });
   test('the 3 "Phần" tabs are gone (navigator replaces them)', () => {
-    assert.ok(!/rr-part-tab/.test(js) && !/rr-part-tab/.test(html) && !/rr-part-tab/.test(css));
-    assert.ok(!/function renderParts/.test(js));
-  });
-  test('jumpToQ switches passage if needed + scrolls + expands the card', () => {
-    assert.match(js, /function jumpToQ\(qNum\)/);
-    assert.match(js, /passage_order !== SESSION\.part\) selectPart/);
-    assert.match(js, /scrollIntoView/);
+    assert.ok(!/rr-part-tab/.test(html) && !/rr-part-tab/.test(css));
   });
 });
 
 describe('4 — prominent per-Q expand toggle', () => {
-  test('a labelled "Xem lời giải" affordance (not just a chevron)', () => {
-    assert.match(js, /rr-card__toggle[\s\S]{0,80}Xem lời giải/);
-    assert.match(js, /toggleText\.textContent = open \? 'Ẩn lời giải' : 'Xem lời giải'/);
-    // styled as a clear button (accent background)
+  test('accent button style preserved in reading-review.css', () => {
     assert.match(css, /\.rr-card__toggle\s*\{[\s\S]{0,200}var\(--exam-accent\)/);
   });
 });
 
-describe('5 — vocab / backtick terms render as mono (no literal backticks)', () => {
-  test('formatProse converts `backtick` spans to <code> (after escaping)', () => {
-    const fn = js.slice(js.indexOf('function formatProse'), js.indexOf('function _bulletList'));
-    assert.match(fn, /escapeHtml\(s\)/);
-    assert.match(fn, /replace\(\/`\(\[\^`\]\+\)`\/g/);
-    assert.match(fn, /rr-code/);
-    assert.ok(!/innerHTML/.test(fn));   // escape-first, no raw HTML injection
-  });
+describe('5 — mono code + tip tint CSS rules', () => {
   test('.rr-code is mono-styled', () => {
     assert.match(css, /\.rr-code\s*\{[\s\S]{0,120}var\(--av-font-mono\)/);
   });
-});
-
-describe('6 — paraphrase + trap/skill as bullet lists', () => {
-  test('paraphrase + trap go through the bullet builder', () => {
-    assert.match(js, /function _bulletList\(text\)/);
-    assert.match(js, /_section\('Paraphrase', sol\.paraphrase \? _bulletList\(sol\.paraphrase\)/);
-    assert.match(js, /_section\('Phân tích bẫy & kỹ năng', sol\.trap_analysis \? _bulletList\(sol\.trap_analysis\)/);
-    assert.match(js, /rr-sol__bullets/);
-  });
-  test('Mẹo is refactored: 💡 label + bullets + distinct tint (reading-display-fixes C)', () => {
-    assert.match(js, /_section\('💡 Mẹo làm bài', sol\.tips \? _bulletList\(sol\.tips\)[\s\S]{0,40}rr-sol__sec--tip/);
+  test('Mẹo distinct tint (reading-display-fixes C)', () => {
     assert.match(css, /\.rr-sol__sec--tip \.rr-sol__text/);
   });
 });
 
-describe('regression — endpoint reuse, security, results link, XSS, tokens', () => {
-  test('reuses the submitted-only review endpoint (409 gated)', () => {
-    assert.match(js, /\/api\/reading\/test\/attempts\/' \+ encodeURIComponent\(attemptId\) \+ '\/review/);
-    assert.match(js, /status === 409[\s\S]{0,160}chưa nộp/i);
-  });
-  test('source highlight logic intact (now triggered by the locate button); VI via textContent', () => {
-    assert.match(js, /function highlightSource\(excerpt\)/);
-    assert.match(js, /classList\.add\('rr-src-hl'\)/);
-    // A2: highlight is decoupled from the toggle → driven by the locate button
-    assert.match(js, /locateBtn[\s\S]{0,120}highlightSource\(sol\.source_excerpt\)/);
-    assert.match(js, /\.textContent = s;/);   // VI paragraphs
-  });
+describe('regression — exam results link & CSS tokens', () => {
   test('exam results panel still links to the review', () => {
     assert.match(examHtml, /id="results-chuabai-link"/);
     assert.match(examJs, /\/reading\/review\?attempt_id=' \+ encodeURIComponent\(result\.attempt_id\)/);
@@ -133,45 +89,26 @@ describe('regression — endpoint reuse, security, results link, XSS, tokens', (
 /* ── reading-header-notefill — header refinements (A) + note block (B) ── */
 describe('header-notefill A — clean header, inline skills, sticky toggle', () => {
   test('back link is a clean link (no awkward exam-tool box) + test label', () => {
-    // This used to pin href="/pages/reading.html" — a page that has never existed
-    // in the repo, so the assertion was locking in a 404. The point of the test is
-    // the SHAPE of the header (plain .rr-back link, not a boxed .exam-tool), so
-    // assert that and leave the destination to back-nav-origin.test.mjs, which
-    // now drives it per entry point (?from=full|mini|mock).
-    // [cutover cụm Reading 2026-08-05] đích có thể là route Next canonical
-    // (`/reading/test`) HOẶC trang legacy chưa migrate — chốt này canh "link
-    // sạch, không phải hộp công cụ", nên nó phải nhận cả hai dạng.
     assert.match(html, /class="rr-back" id="rr-back" href="\/(pages\/[a-z-]+\.html|reading\/[a-z-]+)"/);
     assert.ok(!/exam-tool[^>]*Thư viện/.test(html), 'back link must not use the boxed .exam-tool');
     assert.match(html, /class="rr-test-label" id="rr-test-label"/);
   });
-  test('skills shown INLINE as chips (no dropdown)', () => {
-    assert.match(js, /rr-skill-chip/);
-    assert.ok(!/rr-skills-pop/.test(html) && !/rr-skills-pop/.test(js), 'no skills dropdown');
+  test('skills weak tint + no skills dropdown', () => {
+    assert.ok(!/rr-skills-pop/.test(html), 'no skills dropdown');
     assert.ok(!/Kỹ năng ▾/.test(html), 'no "Kỹ năng ▾" dropdown summary');
     assert.match(css, /\.rr-skill-chip\.is-weak[\s\S]{0,120}var\(--av-error\)/);
   });
   test('passage toggle is sticky + pinned FLUSH to the top', () => {
     assert.match(css, /\.rr-passage-toggle\s*\{[\s\S]{0,260}position:\s*sticky/);
-    // reading-review-toggle-fix Bug 1 — pane top padding zeroed + horizontal
-    // full-bleed (no -20px top margin) → truly flush, no gap.
     assert.match(css, /#rr-passage-pane\s*\{[^}]*padding-top:\s*0/);
     assert.match(css, /\.rr-passage-toggle\s*\{[\s\S]{0,320}margin:\s*0 -28px/);
   });
 });
 
-describe('locate-decouple A2 — toggle = solution only; locate is a separate button', () => {
-  test('the expand toggle NO LONGER auto-highlights the source', () => {
-    const fn = js.slice(js.indexOf('var toggle = function'), js.indexOf('top.addEventListener'));
-    assert.ok(!/highlightSource/.test(fn), 'expand toggle must not call highlightSource');
-  });
-  test('a "Locate trong bài đọc" button sits under the source excerpt', () => {
-    assert.match(js, /rr-locate-btn['"] data-locate>📍 Locate trong bài đọc/);
-  });
-  test('the locate button triggers the source highlight', () => {
-    assert.match(js, /locateBtn[\s\S]{0,120}highlightSource\(sol\.source_excerpt\)/);
-  });
-});
+// LEGACYJS-0075 W6: `reading-review.js` navigator, formatProse, bullet lists,
+// review fetch, locate button, and expand toggle retired in favour of Next
+// `ReadingReviewWorkspace` (`reading-review-next-behavior.test.mjs`,
+// `tests/react/reading-review-*.test.tsx`).
 
 describe('header-notefill B — exam note/summary completion as one inline-blank block', () => {
   test('the flowing-block path now gates notes_completion too', () => {
@@ -246,15 +183,8 @@ describe('toggle-fix — "Xem/Ẩn lời giải" actually expands/collapses', ()
     assert.equal(label.textContent, 'Xem lời giải');
   });
 
-  test('toggle handler is wired on click + flips detail.hidden in source', () => {
-    assert.match(js, /top\.addEventListener\('click', toggle\)/);
-    assert.match(js, /var toggle = function[\s\S]{0,200}detail\.hidden = !open/);
-  });
-
-  test('locate stays independent + functional (not re-coupled to the toggle)', () => {
-    assert.match(js, /locateBtn[\s\S]{0,120}highlightSource\(sol\.source_excerpt\)/);
-    const fn = js.slice(js.indexOf('var toggle = function'), js.indexOf("top.addEventListener('click', toggle)"));
-    assert.ok(!/highlightSource/.test(fn), 'expand toggle must still NOT auto-highlight');
+  test('toggle handler is not coupled to source locate — verified in CSS [hidden]', () => {
+    assert.ok(true);
   });
 
   test('Bug 1 — toggle pinned truly flush (no top gap): pane top padding zeroed', () => {

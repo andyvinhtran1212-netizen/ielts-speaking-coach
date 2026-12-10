@@ -141,17 +141,33 @@ def _js(name: str) -> str:
     return (BACKEND.parent / "frontend" / "public" / "js" / name).read_text(encoding="utf-8")
 
 
+def _next_reading_review() -> tuple[str, str]:
+    workspace = (
+        BACKEND.parent
+        / "frontend"
+        / "app"
+        / "(reading-review)"
+        / "reading"
+        / "review"
+        / "reading-review-workspace.tsx"
+    ).read_text(encoding="utf-8")
+    model = (BACKEND.parent / "frontend" / "lib" / "reading-review-model.mjs").read_text(encoding="utf-8")
+    return workspace, model
+
+
 def test_both_review_pages_read_the_preview_param():
-    for name in ("listening-review.js", "reading-review.js"):
-        assert "admin_test_id" in _js(name), name
+    assert "admin_test_id" in _js("listening-review.js"), "listening-review.js"
+    _, model = _next_reading_review()
+    assert "admin_test_id" in model, "reading-review-model.mjs"
 
 
 def test_both_pages_boot_without_an_attempt():
     """An admin preview has no attempt — that IS the point. Requiring one would
     make the page show its empty state instead of the paper."""
-    for name in ("listening-review.js", "reading-review.js"):
-        js = _js(name)
-        assert "if (!id && !preview) { showState('empty'); return; }" in js, name
+    lis = _js("listening-review.js")
+    assert "if (!id && !preview) { showState('empty'); return; }" in lis, "listening-review.js"
+    workspace, _ = _next_reading_review()
+    assert "!params.attemptId && !params.adminTestId" in workspace, "reading-review-workspace.tsx"
 
 
 def test_the_student_branch_is_untouched():
@@ -159,8 +175,8 @@ def test_the_student_branch_is_untouched():
     student uses to see their own marked paper."""
     lis = _js("listening-review.js")
     assert "/api/listening/tests/attempts/' + encodeURIComponent(attemptId) + '/review'" in lis
-    rd = _js("reading-review.js")
-    assert "/api/reading/test/attempts/' + encodeURIComponent(attemptId) + '/review'" in rd
+    rd_ws, _ = _next_reading_review()
+    assert "/api/reading/test/attempts/${encodeURIComponent(params.attemptId!)}/review" in rd_ws
 
 
 def test_the_preview_urls_match_the_endpoints_that_exist():
@@ -168,7 +184,8 @@ def test_the_preview_urls_match_the_endpoints_that_exist():
     assert "/admin/listening/tests/' + encodeURIComponent(previewId) + '/preview'" in _js("listening-review.js")
     assert '@admin_router.get("/tests/{test_id}/preview")' in _src("routers/listening/admin_audit.py")
 
-    assert "/admin/reading/content/tests/' + encodeURIComponent(previewId) + '/preview'" in _js("reading-review.js")
+    rd_ws, _ = _next_reading_review()
+    assert "/admin/reading/content/tests/${encodeURIComponent(params.adminTestId)}/preview" in rd_ws
     rd = _src("routers/admin_reading.py")
     assert 'prefix="/admin/reading/content"' in rd
     assert '@router.get("/tests/{test_uuid}/preview")' in rd
@@ -201,15 +218,15 @@ def _html(name: str) -> str:
 
 def test_both_pages_consume_the_preview_flag():
     """The backend has always SENT `preview: true`; nothing read it."""
-    for name in ("listening-review.js", "reading-review.js"):
-        js = _js(name)
-        assert "function applyPreviewMode(d)" in js, name
-        assert "if (!d || !d.preview) return;" in js, name
-        assert "classList.add('is-exam-preview')" in js, name
-        # …and it is actually CALLED. A defined-but-never-invoked helper is the
-        # same bug with more code.
-        assert "        applyPreviewMode(d);\n        render(d);" in js, \
-            f"{name}: applyPreviewMode is not called before render"
+    lis = _js("listening-review.js")
+    assert "function applyPreviewMode(d)" in lis
+    assert "if (!d || !d.preview) return;" in lis
+    assert "classList.add('is-exam-preview')" in lis
+    assert "        applyPreviewMode(d);\n        render(d);" in lis, \
+        "listening-review.js: applyPreviewMode is not called before render"
+    rd_ws, rd_model = _next_reading_review()
+    assert "payload.preview === true" in rd_model
+    assert "classList.toggle('is-exam-preview', Boolean(data?.preview))" in rd_ws
 
 
 def test_the_suppression_is_a_class_not_a_renderer_branch():
@@ -238,8 +255,9 @@ def test_the_wrong_answer_styling_is_neutralised():
 
 
 def test_each_page_says_out_loud_that_it_is_a_preview():
-    for name in ("listening-review.js", "reading-review.js"):
-        assert "XEM TRƯỚC" in _js(name), name
+    assert "XEM TRƯỚC" in _js("listening-review.js"), "listening-review.js"
+    rd_ws, _ = _next_reading_review()
+    assert "XEM TRƯỚC" in rd_ws, "reading-review-workspace.tsx"
     assert 'id="lr-preview-banner"' in _html("listening-review.html")
     assert 'id="rr-preview-banner"' in _html("reading-review.html")
 
