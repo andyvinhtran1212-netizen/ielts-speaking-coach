@@ -56,7 +56,8 @@
 .gd-mini-card{display:flex;justify-content:space-between;gap:12px;margin-top:12px;padding:14px;border-radius:12px;background:var(--av-surface-sunken)}
 .gd-mini-card span{color:var(--av-text-muted);font-size:.84rem}
 .gd-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.gd-tags span{padding:8px 10px;border-radius:999px;background:var(--av-surface-sunken);color:var(--av-text-muted);font-size:.82rem}
+.gd-tags span,.gd-tags a{padding:8px 10px;border-radius:999px;background:var(--av-surface-sunken);color:var(--av-text-muted);font-size:.82rem}
+.gd-tags a{color:var(--av-primary);font-weight:600;text-decoration:underline;text-underline-offset:2px}
 .gd-report-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:24px}
 .gd-empty{padding:40px;border:1px solid var(--av-border-default);border-radius:20px;background:var(--av-surface-card);text-align:center}
 

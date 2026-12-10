@@ -60,6 +60,7 @@ import {
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
+import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import {
   clearForeignLocalDrafts,
@@ -102,6 +103,7 @@ type ModalState = {
   /** An unchosen tab copy must survive while the editor displays different text. */
   draftRecovery: 'offered' | 'receipt_pending' | null;
   selfPractice: SelfPracticeModalSession | null;
+  composeScratchpad: boolean;
   elapsedInterval: NodeJS.Timeout | null;
 };
 
@@ -148,7 +150,7 @@ function createModalState(page: PageState): ModalState {
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
     dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
-    draftBase: null, draftRecovery: null, selfPractice: null, elapsedInterval: null,
+    draftBase: null, draftRecovery: null, selfPractice: null, composeScratchpad: false, elapsedInterval: null,
   };
 }
 
@@ -160,7 +162,7 @@ const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boo
   graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
-  failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
+  failed:    { text: 'Chưa chấm được', pill: 'pill-amber', clickable: false },
   flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
 
@@ -494,22 +496,25 @@ function draftStorage(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
 }
 
+const SCRATCHPAD_DRAFT_ID = '__library_compose__';
+
 /** Keeps the textarea text locally; a blank editor keeps nothing. */
 function keepModalLocalDraft(ms: ModalState): boolean {
   // The exam-room editor (flag on) keeps its own device copy (exam-room/local-copy); a second copy here would be orphaned.
-  if (ms.room || ms.dead || !ms.workspaceReady || !ms.assignmentId || !ms.accountId || ms.draftRecovery) return false;
+  const draftTargetId = ms.assignmentId || (ms.composeScratchpad ? SCRATCHPAD_DRAFT_ID : null);
+  if (ms.room || ms.dead || !ms.workspaceReady || !draftTargetId || !ms.accountId || ms.draftRecovery) return false;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   const text = textarea ? textarea.value || '' : '';
   const storage = draftStorage();
   if (!text.trim()) {
-    clearLocalDraft(storage, ms.accountId, ms.assignmentId);
+    clearLocalDraft(storage, ms.accountId, draftTargetId);
     return false;
   }
   // A refused write (too long, quota) keeps the previous copy: it is the best
   // text this tab still holds and may lack only the newest edits. `false` tells
   // the sign-out path nothing new was kept, so no draft is claimed as saved.
   return keepLocalDraft(storage, {
-    accountId: ms.accountId, assignmentId: ms.assignmentId, text, base: ms.draftBase,
+    accountId: ms.accountId, assignmentId: draftTargetId, text, base: ms.draftBase,
   });
 }
 
@@ -791,6 +796,21 @@ function renderEssays(essays: any[], ps: PageState) {
       ? '<span class="essay-sp-badge" title="Bài tự luyện từ Kho đề">Tự luyện</span>'
       : '';
 
+    const isFailed = !e.is_flagged && e.status === 'failed';
+    const showFailedPromptBankAction = isFailed && Boolean(e.is_self_practice) && isPromptBankAvailable();
+    const failedNote = isFailed
+      ? '<p class="essay-card__failed-note">' +
+          (e.is_self_practice
+            ? 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.'
+            : 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.') +
+        '</p>' +
+        (showFailedPromptBankAction
+          ? '<div class="essay-card__failed-actions">' +
+              '<button type="button" class="essay-card__failed-action" data-failed-action="prompt-bank">Chọn từ Kho đề</button>' +
+            '</div>'
+          : '')
+      : '';
+
     const footerLeft = bandPill;
     const hasFooter = footerLeft || dlBtn || arrow;
 
@@ -805,6 +825,7 @@ function renderEssays(essays: any[], ps: PageState) {
           '</div>' +
         '</div>' +
         '<p class="text-sm text-gray-200 mb-2 line-clamp-2">' + escapeHtml(e.prompt_preview || '') + '</p>' +
+        failedNote +
         (hasFooter
           ? '<div class="flex items-center justify-between gap-2 mt-1">' +
               footerLeft +
@@ -817,6 +838,17 @@ function renderEssays(essays: any[], ps: PageState) {
 
   attachEssayCardClickListeners();
   attachEssayDownloadListeners();
+  attachEssayFailedPromptBankListeners();
+}
+
+function attachEssayFailedPromptBankListeners() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('#essays-list .essay-card__failed-action[data-failed-action="prompt-bank"]');
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+  });
 }
 
 function attachEssayCardClickListeners() {
@@ -1088,6 +1120,9 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
     syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     renderPromptBank(ps, ms);
     if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
@@ -1103,6 +1138,9 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = []; ps.pbRendered = false;
     syncPromptBankEntrypoints(false);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     const list = $('pb-list');
     if (list) list.textContent = 'Không tải được kho đề. Vui lòng thử lại.';
     throw err;
@@ -1259,20 +1297,7 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (isNaN(t)) return null;
-  const diffHrs = (t - Date.now()) / 3600000;
-  if (diffHrs < 0) {
-    const od = Math.floor(-diffHrs / 24);
-    return { urgency: 'overdue', label: od >= 1 ? 'Quá hạn ' + od + ' ngày' : 'Quá hạn hôm nay' };
-  }
-  if (diffHrs < 24) {
-    const h = Math.max(1, Math.round(diffHrs));
-    return { urgency: 'urgent', label: 'Còn ' + h + ' giờ' };
-  }
-  const days = Math.ceil(diffHrs / 24);
-  return { urgency: diffHrs < 72 ? 'soon' : 'normal', label: 'Còn ' + days + ' ngày' };
+  return formatWritingDeadline(iso);
 }
 
 function renderDeadlines(assignments: any[]) {
@@ -1284,7 +1309,7 @@ function renderDeadlines(assignments: any[]) {
 
   const withDeadline = (assignments || [])
     // Khối này có tên “sắp đến hạn”. Bài đã quá hạn vẫn xuất hiện ở thẻ bài
-    // chính với trạng thái riêng; trộn nó vào đây khiến tiêu đề nói sai.
+    // chính với nhãn quá hạn ở dòng hạn; trộn nó vào đây khiến tiêu đề nói sai.
     .filter((a: any) => {
       if (!a.deadline) return false;
       const deadline = new Date(a.deadline).getTime();
@@ -1337,9 +1362,7 @@ function buildAssignmentCardHtml(a: any): string {
       (a.draft_word_count || 0) + ' từ' + escapeHtml(rel) + '</p>';
   }
 
-  const deadlineLine = a.deadline
-    ? '<span class="text-xs text-amber-300">Hạn: ' + formatDate(a.deadline) + '</span>'
-    : '';
+  const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
   const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
@@ -1397,6 +1420,7 @@ function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
   const helper = (window as any).WritingSubmitReceipt;
   const byId = new Map<string, any>((assignments || []).map((a: any) => [String(a.id), a]));
   const items = listLocalDrafts(draftStorage(), accountId).filter((copy) => {
+    if (copy.assignmentId === SCRATCHPAD_DRAFT_ID) return false;
     const listed = byId.get(copy.assignmentId);
     if (listed && ACTIVE_ASSIGNMENT_STATES.includes(listed.status)) return false;
     return !helper?.read(accountId, copy.assignmentId);
@@ -1568,6 +1592,19 @@ function scheduleModalAutoSave(ms: ModalState) {
 
 async function saveDraft(ms: ModalState) {
   if (ms.selfPractice) return saveSelfPracticeDraft(ms, spHooks());
+  if (ms.composeScratchpad) {
+    if (!ms.workspaceReady || ms.dead) return;
+    const saved = $('modal-save-status');
+    const pending = $('modal-save-pending');
+    keepModalLocalDraft(ms);
+    if (pending) pending.classList.add('hidden');
+    if (saved) {
+      saved.textContent = 'Đã lưu bản nháp trên máy';
+      saved.classList.remove('hidden');
+    }
+    hideDraftSaveError();
+    return;
+  }
   if (!ms.assignmentId || !ms.workspaceReady || ms.dead || ms.draftRecovery) return;
   const generation = ms.openGeneration;
   const assignmentId = ms.assignmentId;
@@ -1941,11 +1978,106 @@ function closeModal(ms: ModalState) {
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
+  const wasScratchpad = ms.composeScratchpad;
   ms.assignmentId = null;
   ms.selfPractice = null;
+  ms.composeScratchpad = false;
+  if (wasScratchpad) {
+    const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+    if (submitBtn) {
+      submitBtn.classList.remove('hidden');
+      submitBtn.disabled = !ms.page.writingPermitted;
+    }
+    const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+    if (saveBtn) {
+      saveBtn.classList.remove('hidden');
+      saveBtn.disabled = false;
+    }
+    const saveStatus = $('modal-save-status');
+    if (saveStatus) {
+      saveStatus.textContent = 'Đã lưu bản nháp';
+      saveStatus.classList.add('hidden');
+    }
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const nextParams = new URLSearchParams(window.location.search);
+      if (nextParams.has('compose') || nextParams.has('sample')) {
+        nextParams.delete('compose');
+        nextParams.delete('sample');
+        const query = nextParams.toString();
+        const nextUrl = window.location.pathname + (query ? `?${query}` : '') + (window.location.hash || '');
+        try { window.history.replaceState({}, '', nextUrl); } catch { /* ignore history guard */ }
+      }
+    }
+  }
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
   if (returnFocus?.isConnected) returnFocus.focus();
+}
+
+function openScratchpadComposer(ms: ModalState) {
+  ms.admission?.dispose();
+  ms.admission = null;
+  ms.assignmentId = null;
+  ms.selfPractice = null;
+  ms.draftBase = null;
+  ms.draftRecovery = null;
+  ms.allowSoftCheck = false;
+  ms.dead = false;
+  ms.composeScratchpad = true;
+  ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (ms.countdownInterval) { clearInterval(ms.countdownInterval); ms.countdownInterval = null; }
+  if (ms.elapsedInterval) { clearInterval(ms.elapsedInterval); ms.elapsedInterval = null; }
+  if (ms.autoSaveTimer) { clearTimeout(ms.autoSaveTimer); ms.autoSaveTimer = null; }
+  ms.openGeneration = (ms.openGeneration || 0) + 1;
+
+  hideSpellPanel();
+  hideModalNotice();
+  hideDraftSaveError();
+  $('modal-timer')?.classList.add('hidden');
+  $('modal-instructions')?.classList.add('hidden');
+  $('modal-archived')?.classList.add('hidden');
+  $('modal-prompt-image')?.classList.add('hidden');
+  $('modal-prompt-image-failed')?.classList.add('hidden');
+
+  const titleEl = $('modal-title');
+  if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
+  const metaEl = $('modal-prompt-meta');
+  if (metaEl) metaEl.textContent = 'Tự viết tự do · CHỜ G08';
+  const promptTitleEl = $('modal-prompt-title');
+  if (promptTitleEl) promptTitleEl.textContent = 'Trình soạn mở trống (chưa điền sẵn đề)';
+  const promptTextEl = $('modal-prompt-text');
+  if (promptTextEl) {
+    promptTextEl.textContent = 'Trình soạn chưa tự điền đề từ Thư viện bài mẫu (CHỜ G08). Bạn có thể tự luyện viết nháp ở đây hoặc đóng hộp này để chọn đề trong Bài giao / Kho đề.';
+  }
+
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const savedLocal = readLocalDraft(draftStorage(), ms.accountId, SCRATCHPAD_DRAFT_ID);
+  if (textarea) {
+    textarea.value = savedLocal ? savedLocal.text : '';
+    textarea.readOnly = false;
+    textarea.dataset.wordTarget = '250';
+  }
+  const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+  if (saveBtn) {
+    saveBtn.classList.remove('hidden');
+    saveBtn.disabled = false;
+  }
+  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+  if (submitBtn) {
+    submitBtn.classList.add('hidden');
+    submitBtn.disabled = true;
+  }
+
+  ms.workspaceReady = true;
+  $('modal-loading')?.classList.add('hidden');
+  $('modal-content')?.classList.remove('hidden');
+  $('submit-modal')?.classList.remove('hidden');
+  updateModalWordCount();
+  showModalNotice(
+    'warning',
+    'Chế độ nháp tự do (CHỜ G08): đề từ Thư viện chưa được chọn sẵn và bản nháp chỉ lưu trên trình duyệt này.',
+  );
+  textarea?.focus();
 }
 
 function trapSubmitModalFocus(ev: KeyboardEvent, ms: ModalState) {
@@ -2192,6 +2324,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   if (ms.assignmentId !== assignmentId) { ms.admission?.dispose(); ms.admission = null; }
   ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   ms.assignmentId = assignmentId;
+  ms.composeScratchpad = false;
   ms.workspaceReady = false;
   ms.dead = false;
   hideSubmissionNotice();
@@ -2307,6 +2440,7 @@ async function openSubmitModal(
   }
   ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   ms.assignmentId = assignmentId;
+  ms.composeScratchpad = false;
   ms.workspaceReady = false;
   ms.draftRecovery = null;
   hideSpellPanel();
@@ -2567,12 +2701,12 @@ async function prepareWritingPreview(permissions: Promise<any>, isCurrent: () =>
   }
 }
 
-async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => boolean) {
+async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => boolean): Promise<boolean> {
   try {
     const perms = await (apiOrPromise && typeof apiOrPromise.then === 'function'
       ? apiOrPromise
       : apiOrPromise.get('/api/student/permissions'));
-    if (!perms || !isCurrent()) return;
+    if (!perms || !isCurrent()) return false;
     const permitted = perms.writing === true;
     const assignmentButtons = document.querySelectorAll<HTMLButtonElement>('.btn-start-assignment');
     const modalSubmit = $('modal-btn-submit') as HTMLButtonElement | null;
@@ -2601,8 +2735,10 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
         modalSubmit.title = 'Quyền Writing chưa được kích hoạt';
       }
     }
+    return permitted;
   } catch (err) {
     console.warn('[writing] permission fetch failed:', err);
+    return false;
   }
 }
 
@@ -2977,9 +3113,11 @@ export function WritingBehavior() {
       hideSubmissionNotice();
       if (ms.accountId) await reconcilePendingSubmissions(ms.accountId, api, ms);
       if (!isCurrent()) return;
-      await applyWritingPermissionGating(permissionsPromise, isCurrent);
+      const hasWritingPerm = await applyWritingPermissionGating(permissionsPromise, isCurrent);
       if (!isCurrent()) return;
+      ps.writingPermitted = hasWritingPerm;
       const requestedAssignment = new URLSearchParams(window.location.search).get('assignment_id');
+      const wantsCompose = urlParams.get('compose') === '1';
       if (requestedAssignment) {
         // Reload may recover a saved intent; URL presence alone must not mint
         // a new strict-admission nonce without an explicit learner action.
@@ -2990,6 +3128,12 @@ export function WritingBehavior() {
         if (!isCurrent()) return;
         await openSelfPracticeSession(requestedSelfPracticePrompt, api, ms, spHooks());
         if (!isCurrent()) return;
+      } else if (wantsCompose) {
+        if (hasWritingPerm) {
+          openScratchpadComposer(ms);
+        } else {
+          showSubmissionNotice('warning', 'Quyền Writing chưa được kích hoạt để mở trình soạn bài.');
+        }
       }
     })();
 

@@ -175,7 +175,7 @@ describe('Writing cleanup reason in the actual course behavior', () => {
     if (reason === 'pagehide') window.dispatchEvent(new Event('pagehide'));
     else view.unmount();
     expect(api.postWith).toHaveBeenCalledWith(draftPath, {
-      bank_id: 'shared-bank', class_item: 'shared-item', answers: { E1: lastText },
+      bank_id: 'shared-bank', class_item: 'shared-item', attempt_no: 1, answers: { E1: lastText },
     }, null, { keepalive: true });
   });
 });

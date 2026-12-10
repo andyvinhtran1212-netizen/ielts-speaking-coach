@@ -80,6 +80,13 @@
   margin-top: var(--av2-space-3);
 }
 
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-4);
+}
+
 .alert { flex-basis: 100%; }
 
 .viewLink {

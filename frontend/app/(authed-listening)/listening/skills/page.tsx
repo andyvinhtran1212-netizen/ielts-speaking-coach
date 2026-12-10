@@ -7,8 +7,7 @@ import { SkillProgramSwitch } from '@/components/learner/skill-program/skill-pro
 import { ListeningSkillsBehavior } from './listening-skills-behavior';
 
 export const metadata: Metadata = {
-  // Byte-faithful với <title> của bản legacy
-  title: 'Listening — Luyện kĩ năng — Aver Learning',
+  title: 'Listening — Luyện kỹ năng — Aver Learning',
   robots: { index: false, follow: false },
 };
 
