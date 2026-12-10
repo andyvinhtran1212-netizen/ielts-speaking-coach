@@ -14,6 +14,8 @@ export const SETTINGS_TABS = Object.freeze([
   { id: 'thresholds', label: 'Ngưỡng vận hành', pending: null },
 ]);
 export const DEFAULT_SETTINGS_TAB = 'thresholds';
+/** Tabs open to admins in `.st-tabs`; `.pending` tabs stay in `SETTINGS_TABS` for direct `?tab=` URLs and log labels. */
+export const OPEN_SETTINGS_TABS = Object.freeze(SETTINGS_TABS.filter((t) => !t.pending));
 const TAB_IDS = new Set(SETTINGS_TABS.map((t) => t.id));
 
 /** `?tab=` → a known tab; missing or unknown falls back to the only open one. */

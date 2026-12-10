@@ -446,11 +446,21 @@ class Settings(BaseSettings):
     # per user. Generous: a real student rarely exceeds a few dozen gradings/day;
     # this stops abuse (spamming one question 100×). <= 0 disables the cap.
     MAX_GRADINGS_PER_USER_PER_DAY: int = 200
-    # F05 — POST /tts (OpenAI tts-1) caps. Daily per-user count of
+    # F05 — POST /tts (OpenAI TTS) caps. Daily per-user count of
     # ai_usage_logs feature="question_tts" rows since UTC midnight, plus a
     # per-worker, per-IP sliding minute window. <= 0 disables either cap.
     TTS_DAILY_LIMIT_PER_USER: int = 200
     TTS_IP_MAX_PER_MINUTE: int = 60
+    # K-G1-6b (AUDIODEPR-0051 / D-064 A4): OpenAI retires tts-1 on 2027-01-06 UTC.
+    # Valid engines: "gpt-realtime-2.1-mini" (default, Realtime API),
+    # "openai_tts1" (legacy REST rollback before 2027-01-06), or "off".
+    QUESTION_TTS_ENGINE: str = "gpt-realtime-2.1-mini"
+    # Realtime API has no "nova" voice; replacement default is "marin"
+    # (client "nova"/unknown requests map server-side without changing frontend).
+    QUESTION_TTS_VOICE: str = "marin"
+    # Optional pre-retirement fallback: when True and before 2027-01-06 UTC,
+    # transient Realtime errors fall back once to legacy tts-1.
+    QUESTION_TTS_FALLBACK_TTS1: bool = False
     # W-03 — Listening gist grading (POST /api/listening/attempts mode=gist,
     # one Claude Haiku call per attempt). Daily per-user count of
     # ai_usage_logs feature="listening_gist" rows since UTC midnight, plus a

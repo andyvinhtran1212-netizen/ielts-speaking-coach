@@ -1,4 +1,4 @@
-// Markup tĩnh của trang Full Tests. `<aver-chrome>` do `page.tsx` dựng;
+// Markup tĩnh của trang Đề đầy đủ. `<aver-chrome>` do `page.tsx` dựng;
 // behavior React sở hữu filter, request và các trạng thái động bên dưới.
 import Link from 'next/link';
 import type { ReactNode } from 'react';

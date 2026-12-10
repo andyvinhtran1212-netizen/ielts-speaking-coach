@@ -126,18 +126,14 @@ describe('grammar article 404 wiring', () => {
     assert.deepEqual(readdirSync(path.join(FRONTEND, 'public')).filter((name) => name.startsWith(target)), []);
   });
 
-  test('the route-level not-found keeps the shared card without a second tokens.css link', () => {
-    // PC-J239: a route-level notFound() (e.g. content removed after the proxy
-    // check) renders inside the public-content layout, which links tokens.css.
-    // Re-exporting the root 404 (which links tokens itself) loaded it twice;
-    // the card alone carries no stylesheet.
+  test('the route-level not-found keeps the shared card without duplicate tokens.css in layout', () => {
+    // K-D52-S062 (TESTPOLICY-0057): rendered GrammarNotFound (single <main> + #not-found-title)
+    // is verified in tests/react/public-content-library-frame-s062.test.tsx.
     const tokensLink = /<link rel="stylesheet" href="\/css\/aver-design\/tokens\.css" \/>/;
-    const notFound = read('app', '(public-content)', 'grammar', 'not-found.tsx');
-    assert.match(notFound, /export \{ default \} from '\.\.\/\.\.\/not-found-card';/);
     const card = read('app', 'not-found-card.tsx');
     assert.match(card, /id="not-found-title"/);
     assert.doesNotMatch(card, /<link\b|href="[^"]*tokens\.css"/);
-    assert.match(read('app', '(public-content)', 'layout.tsx'), tokensLink);
+    assert.doesNotMatch(read('app', '(public-content)', 'layout.tsx'), tokensLink);
     assert.match(read('app', 'not-found.tsx'), tokensLink, 'the root 404 still links its own tokens');
   });
 });
