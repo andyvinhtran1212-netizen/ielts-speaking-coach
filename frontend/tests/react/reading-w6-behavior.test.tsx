@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const apiState = vi.hoisted(() => ({
@@ -57,7 +57,7 @@ beforeEach(() => {
   apiGetWith.mockReset();
   apiPost.mockReset();
   apiPostWith.mockReset();
-  delete (window as any).AVER_RUNTIME_CONFIG;
+  delete (window as any).__AVER_RUNTIME_CONFIG__;
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   if (typeof window.matchMedia !== 'function') {
     Object.defineProperty(window, 'matchMedia', {
@@ -94,7 +94,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  delete (window as any).AVER_RUNTIME_CONFIG;
+  delete (window as any).__AVER_RUNTIME_CONFIG__;
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
   document.body.className = '';
@@ -243,6 +243,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     const detailPanel = studentView.container.querySelector('.rr-card__detail');
     expect(detailPanel?.hasAttribute('hidden')).toBe(true);
     fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(screen.getByText('Ẩn lời giải')).toBeTruthy();
     expect(detailPanel?.hasAttribute('hidden')).toBe(false);
     expect(studentView.container.querySelector('.rr-src-hl')).toBeNull();
@@ -367,7 +368,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     expect(replaceSpy).not.toHaveBeenCalled();
     runnerView.unmount();
 
-    (window as any).AVER_RUNTIME_CONFIG = { examRoomSurfaces: ['mock'] };
+    (window as any).__AVER_RUNTIME_CONFIG__ = { examRoomSurfaces: ['mock'] };
     nav.params = new URLSearchParams('sitting=sit-w6-autow');
     let resolveWritingSave!: (value: unknown) => void;
     const writingPosts: Array<{ body: any; opts: any }> = [];
@@ -409,7 +410,11 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
 
     const writingView = render(<MockExamRunner />);
-    const task1Box = await screen.findByRole('textbox', { name: 'Answer for Task 1' });
+    await waitFor(() => {
+      expect(writingView.container.querySelector('[data-mock-writing-room]')).toBeTruthy();
+    });
+    const task1Box = await screen.findByRole('textbox', { name: 'Answer for Task 1' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(task1Box.readOnly).toBe(false));
     const firstDraft = 'A'.repeat(405);
     fireEvent.change(task1Box, { target: { value: firstDraft } });
     await waitFor(() => expect(writingPosts).toHaveLength(1));
@@ -453,7 +458,11 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
       section_duration_seconds: 3600,
     });
     const integrityView = render(<MockExamRunner />);
-    await screen.findByRole('textbox', { name: 'Answer for Task 1' });
+    await waitFor(() => {
+      expect(integrityView.container.querySelector('[data-mock-writing-room]')).toBeTruthy();
+    });
+    const integrityTask1Box = await screen.findByRole('textbox', { name: 'Answer for Task 1' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(integrityTask1Box.readOnly).toBe(false));
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
     nowMs += 3_000;
@@ -467,7 +476,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     });
     integrityView.unmount();
 
-    delete (window as any).AVER_RUNTIME_CONFIG;
+    delete (window as any).__AVER_RUNTIME_CONFIG__;
     nav.params = new URLSearchParams('sitting=sit-rel-6');
     apiGetWith.mockResolvedValue({
       sitting: { id: 'sit-rel-6', user_id: 'learner-w6', status: 'released' },
