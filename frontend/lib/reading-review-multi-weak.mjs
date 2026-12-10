@@ -107,8 +107,10 @@ function hiddenModel(attemptsConsidered = 0) {
 
 /**
  * Resolve the UI view model for "Điểm yếu qua nhiều lượt" from `GET /api/reading/diagnostic`.
- * Strictly filters from `skills` (never `focus_skills`) so up to 3 valid rows
- * with `diagnostic_level !== 'strong'` and `current.total >= 3` are shown.
+ * Strictly filters from `skills` (never `focus_skills`), classifies each row from
+ * `aggregate.accuracy_pct` (`< 60` weak, `60–74` watch, `>= 75` excluded) with
+ * `aggregate.total >= 5`, sorts by `aggregate.accuracy_pct` ascending (tie-broken
+ * by `label`), and returns up to 3 rows.
  *
  * @param {unknown} raw
  * @param {string | null | undefined} currentAttemptId
@@ -150,15 +152,13 @@ export function resolveReadingMultiWeakModel(
   }
 
   const rawSkills = Array.isArray(payload.skills) ? payload.skills : [];
-  /** @type {MultiWeakItem[]} */
-  const items = [];
+  /** @type {(MultiWeakItem & { aggPct: number })[]} */
+  const candidates = [];
   for (const entry of rawSkills) {
     if (!entry || typeof entry !== 'object') continue;
     const row = /** @type {Record<string, unknown>} */ (entry);
     const skillTag = cleanText(row.skill_tag);
     if (!skillTag) continue;
-    const level = cleanText(row.diagnostic_level);
-    if (level === 'strong') continue;
 
     const current = row.current && typeof row.current === 'object'
       ? /** @type {Record<string, unknown>} */ (row.current)
@@ -173,29 +173,34 @@ export function resolveReadingMultiWeakModel(
     const aggPct = finiteNumber(aggregate?.accuracy_pct);
 
     if (
-      currentCorrect === null || currentTotal === null || currentTotal < 3
-      || aggCorrect === null || aggTotal === null || aggTotal <= 0 || aggPct === null
+      currentCorrect === null || currentTotal === null || currentTotal <= 0
+      || aggCorrect === null || aggTotal === null || aggTotal < 5 || aggPct === null
     ) {
       continue;
     }
+    if (aggPct >= 75) continue;
 
+    const diagnosticLevel = aggPct < 60 ? 'weak' : 'watch';
     const mappedLabel = skillLabels && typeof skillLabels[skillTag] === 'string'
       ? cleanText(skillLabels[skillTag])
       : '';
     const label = mappedLabel || cleanText(row.label) || skillTag;
 
-    items.push({
+    candidates.push({
       skillTag,
       label,
-      diagnosticLevel: level === 'watch' ? 'watch' : 'weak',
+      diagnosticLevel,
       currentText: `Lượt này ${Math.trunc(currentCorrect)}/${Math.trunc(currentTotal)}`,
       aggregateText: `Gộp ${attemptsConsidered} lượt gần nhất ${Math.trunc(aggCorrect)}/${Math.trunc(aggTotal)} · ${Math.round(aggPct)}%`,
       trendText: formatReadingMultiWeakTrend(row.trend),
       practiceHref: readingSkillPracticeHref(skillTag),
       practiceLabel: 'Luyện kỹ năng',
+      aggPct,
     });
-    if (items.length >= 3) break;
   }
+
+  candidates.sort((a, b) => a.aggPct - b.aggPct || a.label.localeCompare(b.label, 'vi'));
+  const items = candidates.slice(0, 3).map(({ aggPct: _aggPct, ...item }) => item);
 
   if (!items.length) {
     return {
@@ -205,7 +210,7 @@ export function resolveReadingMultiWeakModel(
       latestAttemptId,
       latestHref: null,
       latestLabel: '',
-      message: `Chưa có kỹ năng nào dưới 75% (đủ ≥ 3 câu) qua ${attemptsConsidered} lượt gần nhất`,
+      message: `Chưa có kỹ năng nào dưới 75% khi gộp ${attemptsConsidered} lượt gần nhất, trong các kỹ năng có ở lượt này (tính kỹ năng có từ 5 câu trở lên).`,
       items: [],
     };
   }

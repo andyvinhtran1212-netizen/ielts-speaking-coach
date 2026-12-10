@@ -119,14 +119,7 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
             diagnosticSkill('scanning', { level: 'watch', current: [2, 3] }),
           ],
           skills: [
-            diagnosticSkill('detail', { current: [0, 2] }), // < 3 questions in current attempt -> skipped
-            diagnosticSkill('inference', {
-              level: 'weak',
-              current: [1, 5],
-              aggregate: [4, 15, 27],
-              direction: 'improving',
-              deltaPct: 12,
-            }),
+            diagnosticSkill('detail', { current: [0, 2], aggregate: [1, 4, 25] }), // aggregate.total < 5 -> skipped
             diagnosticSkill('scanning', {
               level: 'watch',
               current: [2, 3],
@@ -134,7 +127,14 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
               direction: 'stable',
               deltaPct: 0,
             }),
-            diagnosticSkill('main_idea', { level: 'strong', current: [4, 4], aggregate: [9, 10, 90] }),
+            diagnosticSkill('inference', {
+              level: 'weak',
+              current: [1, 5],
+              aggregate: [4, 15, 27],
+              direction: 'improving',
+              deltaPct: 12,
+            }),
+            diagnosticSkill('main_idea', { level: 'strong', current: [4, 4], aggregate: [9, 10, 90] }), // >= 75% -> skipped
             diagnosticSkill('writer_view_YNNG', {
               level: 'weak',
               current: [1, 4],
@@ -142,7 +142,7 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
               direction: 'declining',
               deltaPct: -15,
             }),
-            diagnosticSkill('skimming', { level: 'weak', current: [0, 4], aggregate: [2, 8, 25] }),
+            diagnosticSkill('skimming', { level: 'watch', current: [3, 4], aggregate: [18, 25, 72] }), // 4th valid (72%), excluded after sort
           ],
         });
       }
@@ -181,8 +181,8 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     const practiceLinks = panel.getAllByRole('link', { name: 'Luyện kỹ năng' });
     expect(practiceLinks.map((link) => link.getAttribute('href'))).toEqual([
       '/reading/skill?skill=inference',
-      '/reading/skill?skill=scanning',
       '/reading/skill?skill=writer_view_TFNG',
+      '/reading/skill?skill=scanning',
     ]);
     const DE_WORD_RE = /(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu;
     expect(multiWeakSection.textContent || '').not.toMatch(DE_WORD_RE);
@@ -349,15 +349,15 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(screen.getByRole('status').textContent).toBe('Chưa tải được phân tích nhiều lượt');
   });
 
-  it('shows a clear empty message when no skill passes the threshold after filtering', async () => {
+  it('shows a clear empty message when no skill passes the aggregate threshold after filtering', async () => {
     getWith.mockImplementation((endpoint: string) => {
       if (endpoint === '/api/reading/diagnostic') {
         return Promise.resolve({
           selected_attempt_id: 'attempt-current',
           attempts_considered: 4,
           skills: [
-            diagnosticSkill('inference', { level: 'strong', current: [4, 4] }),
-            diagnosticSkill('detail', { level: 'weak', current: [0, 2] }),
+            diagnosticSkill('inference', { level: 'strong', current: [4, 4], aggregate: [18, 24, 75] }),
+            diagnosticSkill('detail', { level: 'weak', current: [0, 2], aggregate: [1, 4, 25] }),
           ],
         });
       }
@@ -367,7 +367,11 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     render(<ReadingReviewWorkspace />);
     const toggle = await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
     fireEvent.click(toggle);
-    expect(screen.getByText('Chưa có kỹ năng nào dưới 75% (đủ ≥ 3 câu) qua 4 lượt gần nhất')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Chưa có kỹ năng nào dưới 75% khi gộp 4 lượt gần nhất, trong các kỹ năng có ở lượt này (tính kỹ năng có từ 5 câu trở lên).',
+      ),
+    ).toBeTruthy();
   });
 
   it('explains latest-attempt scope and hides aggregate/trend rows when viewing an older attempt', async () => {
@@ -446,5 +450,38 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(within(panelEl).getByText('Xu hướng: Ổn định so với lượt trước')).toBeTruthy();
     expect(panelEl.textContent || '').not.toMatch(/Ổn định qua \d+ lượt/);
     expect(panelEl.textContent || '').not.toMatch(/(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu);
+  });
+
+  it('keeps a skill with strong current attempt (2/2) when aggregate accuracy is weak (3/12)', async () => {
+    getWith.mockImplementation((endpoint: string) => {
+      if (endpoint === '/api/reading/diagnostic') {
+        return Promise.resolve({
+          selected_attempt_id: 'attempt-current',
+          attempts_considered: 3,
+          skills: [
+            diagnosticSkill('inference', {
+              level: 'strong',
+              current: [2, 2],
+              aggregate: [3, 12, 25],
+              direction: 'improving',
+              deltaPct: 25,
+            }),
+          ],
+        });
+      }
+      return Promise.resolve(reviewFixture());
+    });
+
+    render(<ReadingReviewWorkspace />);
+    const toggle = await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
+    fireEvent.click(toggle);
+
+    const panelEl = document.getElementById('rr-multi-weak-panel') as HTMLElement;
+    const item = panelEl.querySelector('.rr-multi-weak__item') as HTMLElement;
+    expect(item.classList.contains('is-weak')).toBe(true);
+    expect(within(panelEl).getByText('Suy luận')).toBeTruthy();
+    expect(within(panelEl).getByText('Lượt này 2/2')).toBeTruthy();
+    expect(within(panelEl).getByText('Gộp 3 lượt gần nhất 3/12 · 25%')).toBeTruthy();
+    expect(within(panelEl).getByText('Xu hướng: Cải thiện (+25% so với lượt trước)')).toBeTruthy();
   });
 });
