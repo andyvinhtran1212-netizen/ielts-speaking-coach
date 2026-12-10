@@ -21,18 +21,16 @@ from services.length_warning import (                                # noqa: E40
 )
 
 
-# ── L7: thresholds are exactly 2× Sprint 14.2 hard reject ────────────────────
+# ── Soft thresholds remain strictly above Sprint 14.2 hard reject floors ─────
 
 
-def test_soft_threshold_table_is_exactly_two_times_hard_reject():
-    """L7 lock — soft thresholds = 2× hard reject thresholds. Pin so a
-    future tweak can't silently widen the gap (or close it, which
-    would make the soft warning indistinguishable from the hard
-    reject)."""
-    # Sprint 14.2 hard reject: P1=15s, P2=80s, P3=25s.
+def test_soft_threshold_table_matches_expected_part_bounds():
+    """Soft thresholds prevent false Part 2 warnings within the 120s cap
+    while staying strictly above the Sprint 14.2 hard reject floors
+    (P1=15s, P2=80s, P3=25s)."""
     assert LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS == {
         1: 30.0,
-        2: 160.0,
+        2: 90.0,
         3: 50.0,
     }
 
@@ -43,7 +41,8 @@ def test_soft_threshold_table_is_exactly_two_times_hard_reject():
 @pytest.mark.parametrize("part_num,duration", [
     (1, 18.0),   # above 15s hard, below 30s soft
     (1, 29.9),
-    (2, 100.0),  # above 80s hard, below 160s soft
+    (2, 85.0),   # above 80s hard, below 90s soft
+    (2, 89.9),
     (3, 30.0),   # above 25s hard, below 50s soft
 ])
 def test_warning_fires_when_below_soft_threshold(part_num, duration):
@@ -70,8 +69,10 @@ def test_warning_context_below_soft_is_informational_not_penalty():
 @pytest.mark.parametrize("part_num,duration", [
     (1, 30.0),    # exactly at threshold (>= cuts off)
     (1, 60.0),
+    (2, 90.0),
+    (2, 115.0),   # normal Part 2 answer within 120s cap must NOT warn
+    (2, 120.0),
     (2, 160.0),
-    (2, 200.0),
     (3, 50.0),
     (3, 90.0),
 ])
@@ -79,6 +80,7 @@ def test_no_warning_when_at_or_above_soft_threshold(part_num, duration):
     fires, context = get_length_warning_context(part_num, duration)
     assert fires is False
     assert "Adequate length" in context
+    assert "constrain" not in context.lower()
     assert f"Part {part_num}" in context
 
 
