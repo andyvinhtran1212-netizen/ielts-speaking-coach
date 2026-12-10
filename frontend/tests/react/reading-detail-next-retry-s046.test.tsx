@@ -146,7 +146,7 @@ describe('K-D52-S046: Reading vocab/skill completion offers Bài tiếp and Làm
 
     await screen.findByText(/Không tải được gợi ý bài tiếp\./);
     expect(screen.getByRole('button', { name: 'Làm lại' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Trở về thư viện Skill Practice' }).getAttribute('href')).toBe('/reading/skill?skill=inference');
+    expect(screen.getByRole('link', { name: 'Trở về thư viện Luyện theo dạng' }).getAttribute('href')).toBe('/reading/skill?skill=inference');
 
     fireEvent.click(screen.getByRole('button', { name: 'Thử tải bài tiếp' }));
     await screen.findByText(/Bạn đã hoàn thành bài cuối trong danh sách hiện tại\./);
