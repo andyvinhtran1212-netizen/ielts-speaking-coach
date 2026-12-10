@@ -68,7 +68,7 @@ describe('searchParamText / admin parents', () => {
   test('each admin parent has its own name', () => {
     assert.equal(redirectNoticeMessage('lien-ket-thieu', '/admin/mock-tests'),
       'Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về trung tâm Mock Test.');
-    for (const path of ['/admin/reading/content', '/admin/classes', '/admin/writing/queue', '/admin/writing/instructor-queue']) {
+    for (const path of ['/admin/reading/content', '/admin/listening', '/admin/listening/audit', '/admin/classes', '/admin/writing/queue', '/admin/writing/instructor-queue']) {
       assert.doesNotMatch(redirectNoticeMessage('lien-ket-thieu', path), /trang này\.$/);
     }
   });
