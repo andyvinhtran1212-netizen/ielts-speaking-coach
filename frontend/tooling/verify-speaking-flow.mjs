@@ -255,7 +255,7 @@ check('điều hướng sang trang luyện tập kèm session_id',
 // ── 5. Modal chủ đề ─────────────────────────────────────────────────────────
 await page.goto(BASE + ROUTE, { waitUntil: 'domcontentloaded' });
 await page.waitForTimeout(400);
-await page.locator('#grammar-cta-start').click();
+await page.locator('#history-empty-start').click();
 await page.waitForTimeout(800);
 check('modal mở được', await page.locator('#topic-modal').evaluate((el) => el.classList.contains('open')));
 check('phụ đề modal nêu đúng Part',
@@ -321,7 +321,7 @@ for (const theme of ['light','dark']) {
 // controls. Check native Tab/Enter rather than invoking its handler through DOM.
 await page.locator('#prac-custom-q').fill(cue);
 await page.locator('#tab-practice [data-action="back-to-dashboard"]').click();
-await page.locator('#grammar-cta-start').click();
+await page.locator('#history-empty-start').click();
 await page.locator('#tab-custom').click();
 await page.locator('#topic-custom-input').fill('  modal topic  ');
 await page.locator('#tab-myq').click();
