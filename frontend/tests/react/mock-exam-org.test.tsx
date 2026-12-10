@@ -398,6 +398,10 @@ describe('Tổ chức kỳ thi (FR-141…FR-144)', () => {
     });
     render(<MockExamSetup examId="e1" />);
     expect(await screen.findByText('Danh sách người thi chưa bật')).toBeTruthy();
+    expect(
+      screen.getByText('Hệ thống chưa bật danh sách người thi mới, nên chưa thêm người thi hay lên lịch được ở đây.'),
+    ).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/mock_exam_audiences|cờ\s/i);
   });
 
   it('a scheduled exam is not edited here', async () => {
