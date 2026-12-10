@@ -17,12 +17,15 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import type { GrammarArticleWire } from '@/lib/grammar-api';
+import { grammarArticleBreadcrumbs, splitArticleTitle } from '@/lib/grammar-breadcrumb.mjs';
 import { grammarArticleHref, grammarReturnHref } from '@/lib/grammar-navigation-context.mjs';
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { ReadingBlock, ReadingLayout, type ReadingTocItem } from '@/components/library/reading-layout';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import { BackLink, Breadcrumb, Notice } from '@/components/ui';
 import { av2FontClass } from '@/styles/av2/fonts';
+
+import { categoryLabel } from '../../subpage-frame';
 
 import prose from '../../article-prose.module.css';
 import styles from './article.module.css';
@@ -43,12 +46,7 @@ const LEVEL_LABELS: Record<string, string> = {
 };
 
 /** "Passive Voice — Câu bị động" → main + second line; a title without " — " stays one line. */
-export function splitTitle(title: string): { main: string; sub: string | null } {
-  const at = title.indexOf(' — ');
-  if (at <= 0) return { main: title, sub: null };
-  const sub = title.slice(at + 3).trim();
-  return { main: title.slice(0, at).trim(), sub: sub || null };
-}
+export const splitTitle = splitArticleTitle;
 
 /** Minutes from `word_count`; null (line hidden) when the count is missing. */
 export function readingMinutes(wordCount: number | null | undefined): number | null {
@@ -98,11 +96,6 @@ function relevanceNote(
   return null;
 }
 
-function categoryLabel(category: string): string {
-  const words = (category || '').replace(/-/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : '';
-}
-
 function compareLabel(otherSlug: string): string {
   return otherSlug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
@@ -117,6 +110,12 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
   const level = article.level ? LEVEL_LABELS[article.level.toLowerCase()] || article.level : null;
   const category = categoryLabel(article.category);
   const categoryHref = `/grammar?category=${encodeURIComponent(article.category)}`;
+  const breadcrumbs = grammarArticleBreadcrumbs({
+    category: article.category,
+    slug: article.slug,
+    title: article.title,
+    categoryText: category,
+  });
 
   const meta = [
     article.group_number && article.group_article_number
@@ -169,14 +168,7 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
     <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
       <div className={styles.inner}>
         <div id="breadcrumb">
-          <Breadcrumb
-            items={[
-              { label: 'Thư viện', href: '/library' },
-              { label: 'Grammar Wiki', href: '/grammar' },
-              { label: category, href: categoryHref },
-              { label: main },
-            ]}
-          />
+          <Breadcrumb items={breadcrumbs} />
         </div>
         {returnHref ? (
           <p className={styles.back}>
