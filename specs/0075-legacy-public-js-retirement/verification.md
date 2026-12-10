@@ -14,7 +14,7 @@ T001 (`#2412`), W1 (`#2510`), W2 (`#2568`), W3a/b (`#2629`/`#2646`), và W4a/b (
 | FR-006 | kind=report; ref=PR body tables W1–W4b (W4c/W5/W6 pending) | PENDING |
 | FR-007 | kind=check; ref=test files touched <= 30 per wave in W1–W4b (W4c/W5/W6 pending) | PENDING |
 
-## K-61 (T007 W6 — pending post-merge staging `FR-003` check) — 2026-12-10, merged `origin/staging@5cd62fa88`
+## K-61 (T007 W6 — pending post-merge staging `FR-003` check) — 2026-12-10, base `origin/staging@d43770ffe` (local branch; integration SHA recorded post-merge)
 
 - **Deleted files (`12` files, `3,370` lines):** `frontend/public/js/components/reading-passage-panes.js` (160), `components/reading-questions.js` (200), `exam-player.js` (154), `full-test.js` (65), `mock-exam-runner.js` (1,003), `reading-mini-test.js` (175), `reading-review.js` (665), `reading-skill-exercise.js` (153), `reading-skill.js` (246), `reading-test.js` (166), `reading-vocab-passage.js` (145), `reading-vocab.js` (238). **Preserved** `frontend/public/js/reading-exam.js` (`gate-e-legacy`), updated comment-only notes in `speaking-result.js`, `vocab-practice.js`, and `tooling/write-flows/reading-review-microcheck.mjs`, and removed `13` retired trigger lines across the 12 paths in `.github/workflows/next-native-browser.yml`.
 - **Parity cross-check vs `origin/staging@5cd62fa88`:** Confirmed `K-G4-2` General Training raw-score parity (`Điểm thô`, `7581bd837`) is already live in Next `ReadingReviewWorkspace` (`reading-review-model.mjs`, `reading-exam-session.tsx`, `mock-result-behavior.tsx`, covered by `tests/react/reading-gt-raw-score.test.tsx`) and `K-52e` retired `listening-review.js` (`17bc2c234`).

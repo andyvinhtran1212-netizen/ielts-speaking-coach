@@ -249,9 +249,11 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     expect(studentView.container.querySelector('.rr-src-hl')).toBeNull();
     expect(studentView.container.querySelectorAll('mark.rr-practice-quote')).toHaveLength(0);
     fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
+    await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(screen.getByText('Xem lời giải')).toBeTruthy();
     expect(detailPanel?.hasAttribute('hidden')).toBe(true);
     expect(studentView.container.querySelector('.rr-src-hl')).toBeNull();
+    expect(studentView.container.querySelectorAll('mark.rr-practice-quote')).toHaveLength(0);
 
     fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
     fireEvent.click(screen.getByRole('button', { name: 'Đến đoạn này trong bài đọc' }));
@@ -487,5 +489,72 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
       expect(replaceSpy).toHaveBeenCalledWith('/tests/mock/result?sitting=sit-rel-6');
     });
     releasedView.unmount();
+  });
+
+  it('MockExamRunner /integrity bumps resumes only when resuming a live sitting (not on creation or ended sitting)', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    const integrityCalls: Array<{ path: string; body: any }> = [];
+    const debt = (window as any).SpeakingDebt;
+
+    // 1. New sitting created via POST /sittings (created: true): resumes must NOT increment.
+    nav.params = new URLSearchParams('code=MOCK-NEW-W6');
+    apiPost.mockResolvedValueOnce({ id: 'sit-new-6', created: true });
+    apiGetWith.mockResolvedValueOnce({
+      sitting: { id: 'sit-new-6', user_id: 'learner-w6', status: 'registered' },
+      exam: { reading_test_code: 'rt-1', reading_title: 'Mock New W6' },
+      active_section: 'not_started',
+    });
+    apiPostWith.mockImplementation((path: string, body: any) => {
+      if (path.endsWith('/integrity')) integrityCalls.push({ path, body });
+      return Promise.resolve({});
+    });
+
+    const createdView = render(<MockExamRunner />);
+    await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
+    expect(apiPost).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {});
+    expect(integrityCalls).toHaveLength(0);
+    expect(localStorage.getItem('aver:mock-integrity:sit-new-6')).toBeNull();
+    createdView.unmount();
+
+    // 2. Re-entering live sittings (?sitting= in MOCK_LIVE_STATUSES: registered & lrw_in_progress): resumes === 1.
+    for (const [idx, liveStatus] of (['registered', 'lrw_in_progress'] as const).entries()) {
+      integrityCalls.length = 0;
+      debt.retryAll.mockClear();
+      const liveId = `sit-live-${idx}`;
+      nav.params = new URLSearchParams(`sitting=${liveId}`);
+      apiGetWith.mockResolvedValueOnce({
+        sitting: { id: liveId, user_id: 'learner-w6', status: liveStatus },
+        exam: { reading_test_code: 'rt-1', reading_title: `Mock Live ${liveStatus}` },
+        active_section: liveStatus === 'registered' ? 'not_started' : 'reading',
+        section_time_left_seconds: 1800,
+        section_duration_seconds: 3600,
+      });
+
+      const liveView = render(<MockExamRunner />);
+      await waitFor(() => {
+        expect(integrityCalls).toContainEqual(expect.objectContaining({
+          path: `/api/mock-exams/sittings/${liveId}/integrity`,
+          body: expect.objectContaining({ resumes: 1 }),
+        }));
+      });
+      await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
+      liveView.unmount();
+    }
+
+    // 3. Ended/collected sitting (status outside MOCK_LIVE_STATUSES): resumes must NOT increment.
+    integrityCalls.length = 0;
+    debt.retryAll.mockClear();
+    nav.params = new URLSearchParams('sitting=sit-ended-6');
+    apiGetWith.mockResolvedValueOnce({
+      sitting: { id: 'sit-ended-6', user_id: 'learner-w6', status: 'all_submitted' },
+      exam: { reading_test_code: 'rt-1', reading_title: 'Mock Ended W6' },
+      active_section: 'done',
+    });
+
+    const endedView = render(<MockExamRunner />);
+    await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
+    expect(integrityCalls).toHaveLength(0);
+    expect(localStorage.getItem('aver:mock-integrity:sit-ended-6')).toBeNull();
+    endedView.unmount();
   });
 });
