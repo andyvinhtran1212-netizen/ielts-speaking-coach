@@ -220,7 +220,7 @@ export function AdminLearners() {
         <div className="la-header__actions">
           <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" aria-label="Chọn tệp CSV học viên"
             onChange={(e) => void importCsv(e.target.files?.[0])} />
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Import CSV</button>
+          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Nhập CSV</button>
           <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => setDraft(studentDraft() as Draft)}>Thêm học viên</button>
         </div>
       </header>
@@ -263,7 +263,7 @@ export function AdminLearners() {
 
       <StatusBanner banner={banner} />
       {csvErrors.length ? (
-        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa import được</summary>
+        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa nhập được</summary>
           <ol>{csvErrors.map((e, i) => <li key={`${i}-${e}`}>{e}</li>)}</ol></details>
       ) : null}
       {data?.sources_failed?.length ? (
