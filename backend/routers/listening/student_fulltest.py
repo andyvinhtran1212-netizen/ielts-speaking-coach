@@ -356,6 +356,13 @@ def _programme_attempt_time(attempt: dict, preferred_field: str) -> float:
         return 0.0
 
 
+def _has_resumable_attempt(test_row: dict, latest_in_progress: dict | None) -> bool:
+    """Match GET /attempts/in-progress: latest eligible in-progress row must be active; Black Eye is always False."""
+    if latest_in_progress is None or blackeye.is_blackeye(test_row):
+        return False
+    return is_resume_active(latest_in_progress)
+
+
 def _load_programme_overview(user_id: str) -> tuple[list[dict], dict | None, list[dict], bool]:
     try:
         packages = (
@@ -1188,13 +1195,14 @@ async def list_published_listening_tests(
     user_count:           dict[str, int] = {}
     user_submitted_count: dict[str, int] = {}
     submitted_candidates_by_test: dict[str, list[tuple[tuple[float, float, int], dict]]] = {}
+    in_progress_latest_by_test: dict[str, tuple[tuple[float, int], dict]] = {}
     if test_ids:
         try:
             attempt_query = (
                 supabase_admin.table("listening_test_attempts")
                 .select(
                     "id,test_id,score,status,grading_details,"
-                    "submitted_at,created_at,sitting_id,class_assignment_item_id"
+                    "submitted_at,created_at,resume_expires_at,sitting_id,class_assignment_item_id"
                 )
                 .eq("user_id", user["id"])
                 .in_("test_id", test_ids)
@@ -1207,7 +1215,17 @@ async def list_published_listening_tests(
                 if not tid:
                     continue
                 user_count[tid] = user_count.get(tid, 0) + 1
-                if att.get("status") == "submitted":
+                status = att.get("status")
+                if (
+                    status == "in_progress"
+                    and att.get("sitting_id") is None
+                    and (selected_type != "drill" or att.get("class_assignment_item_id") is None)
+                ):
+                    rank = (_programme_attempt_time(att, "created_at"), idx)
+                    prev_in_progress = in_progress_latest_by_test.get(tid)
+                    if prev_in_progress is None or rank > prev_in_progress[0]:
+                        in_progress_latest_by_test[tid] = (rank, att)
+                if status == "submitted":
                     user_submitted_count[tid] = user_submitted_count.get(tid, 0) + 1
                     aid = att.get("id")
                     if isinstance(aid, str) and aid.strip():
@@ -1264,6 +1282,10 @@ async def list_published_listening_tests(
             **{k: v for k, v in user_score_fields.get(r["id"], {}).items() if k != "score"},
             "user_attempt_count":           user_count.get(r["id"], 0),
             "user_submitted_attempt_count": user_submitted_count.get(r["id"], 0),
+            "user_has_resumable_attempt":   _has_resumable_attempt(
+                r,
+                in_progress_latest_by_test[r["id"]][1] if r["id"] in in_progress_latest_by_test else None,
+            ),
             "user_latest_attempt_id":       user_latest_attempt_ids.get(r["id"]),
         })
 

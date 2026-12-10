@@ -20,6 +20,8 @@ import {
 import { loginNotice, takeDisplaced, type DisplacedMemo } from '@/lib/auth/session-claim.mjs';
 import { formatVnDateTime } from '@/lib/profile-v2-model.mjs';
 import { LOGIN_NEXT_STORAGE_KEY, resolveLoginNext, sanitizeLearnerNext } from '@/lib/safe-next.mjs';
+import { liveHref } from '@/components/ui/shell/learner-sections';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Session = { access_token?: string };
@@ -397,6 +399,9 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
     setSigningOut(false);
   }
 
+  const contactHref = liveHref({ href: '/contact', today: null });
+  const coursesLink = coursesHref();
+
   return (
     <>
       {suspended && (
@@ -440,7 +445,14 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
         <span>Nhập <strong>mã kích hoạt</strong> từ lớp/trung tâm để mở các bài luyện được cấp quyền</span>
       </div>
 
-      <p className="lx-fine-print">Quyền học phụ thuộc vào mã kích hoạt được cấp cho tài khoản.<br />Chưa có mã kích hoạt? Liên hệ lớp học hoặc trung tâm của bạn.</p>
+      <p className="lx-fine-print">Quyền học phụ thuộc vào tài khoản hoặc mã kích hoạt từ lớp học.<br />Cần hỗ trợ kích hoạt? Liên hệ lớp học hoặc bộ phận hỗ trợ của Aver.</p>
+
+      {(contactHref || coursesLink) && (
+        <nav className="lx-aux-links" aria-label="Hỗ trợ và khoá học">
+          {coursesLink && <a className="lx-aux-link" href={coursesLink}>Xem các khoá học</a>}
+          {contactHref && <a className="lx-aux-link" href={contactHref}>Liên hệ</a>}
+        </nav>
+      )}
 
       {activationOpen && (
         <div className="lx-dialog-backdrop" role="presentation">

@@ -1475,5 +1475,39 @@ body.av-page .hover\:text-white:hover {
   color: var(--av-primary);
 }
 @media (prefers-reduced-motion: reduce) {
-  .pb-write-btn { transition: none; }
+  .pb-write-btn,
+  .essay-card__failed-action { transition: none; }
 }
+
+/* K-WR-FAIL-1: failed essay card explanation + >= 44px Kho de link */
+.essay-card__failed-note {
+  margin: 0;
+  font-size: var(--av-fs-sm);
+  line-height: var(--av-lh-normal);
+  color: var(--av-text-secondary);
+}
+.essay-card__failed-actions {
+  margin-top: var(--av-space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+}
+.essay-card__failed-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 var(--av-space-4);
+  border: 1px solid var(--av-primary);
+  border-radius: var(--av-radius-md);
+  background: transparent;
+  color: var(--av-primary);
+  font: inherit;
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+  transition: background var(--av-duration-fast) var(--av-easing-default);
+}
+.essay-card__failed-action:hover { background: var(--av-primary-soft); }
+.essay-card__failed-action:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }

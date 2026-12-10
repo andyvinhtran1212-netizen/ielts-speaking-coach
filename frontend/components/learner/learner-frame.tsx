@@ -88,7 +88,11 @@ export function LearnerFrame({ children }: { children: ReactNode }) {
   };
   return (
     <LearnerMeContext.Provider value={own}>
-      <LearnerShell user={learner} canSwitchToAdmin={own.me?.role === 'admin'}>
+      <LearnerShell
+        user={learner}
+        canSwitchToAdmin={own.me?.role === 'admin'}
+        canSwitchToInstructor={own.me?.role === 'instructor' || own.me?.role === 'admin'}
+      >
         {children}
       </LearnerShell>
     </LearnerMeContext.Provider>

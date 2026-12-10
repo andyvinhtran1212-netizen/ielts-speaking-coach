@@ -62,8 +62,10 @@ describe('bulk actions (FR-035)', () => {
     assert.doesNotMatch(csv, /s1|u-1/);
   });
 
-  it('the reminder hand-off puts refs in the URL, never emails', () => {
-    const href = notifyHref([row(), row({ ref: 's-9', email: null })]);
+  it('gates reminder hand-off while /admin/notifications is unbuilt and puts refs only in URL when live', () => {
+    assert.equal(notifyHref([row()]), null);
+    assert.equal(notifyHref([], { live: true }), null);
+    const href = notifyHref([row(), row({ ref: 's-9', email: null })], { live: true });
     assert.equal(href, '/admin/notifications?from=learners&template=renewal&ids=u-1%2Cs-9');
     assert.doesNotMatch(href, /@/);
   });

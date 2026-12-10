@@ -6,6 +6,9 @@ import {
   grammarLessonLabel,
   grammarLessonSourcesText,
   grammarQuestionFormatLabel,
+  SRS_RATING_LABELS,
+  SRS_RATINGS,
+  srsRatingLabel,
   vocabDimensionLabel,
   vocabDimensionReviewReason,
   vocabMasteryStateLabel,
@@ -48,5 +51,20 @@ describe('K-D52-S076 learning-labels Vietnamese mappings', () => {
       grammarQuestionFormatLabel({ type: 'writing', format_code: 'E2', supplementary: true }),
       'Viết câu bổ sung',
     );
+  });
+
+  test('unifies the 4-level Vietnamese SRS self-rating scale and avoids raw key leaks', () => {
+    assert.deepEqual(SRS_RATINGS, ['again', 'hard', 'good', 'easy']);
+    assert.deepEqual(SRS_RATING_LABELS, {
+      again: 'Chưa nhớ',
+      hard: 'Khó nhớ',
+      good: 'Nhớ',
+      easy: 'Rất dễ',
+    });
+    assert.equal(srsRatingLabel('again'), 'Chưa nhớ');
+    assert.equal(srsRatingLabel('hard'), 'Khó nhớ');
+    assert.equal(srsRatingLabel('good'), 'Nhớ');
+    assert.equal(srsRatingLabel('easy'), 'Rất dễ');
+    assert.equal(srsRatingLabel('unknown_level'), 'Chưa đánh giá');
   });
 });

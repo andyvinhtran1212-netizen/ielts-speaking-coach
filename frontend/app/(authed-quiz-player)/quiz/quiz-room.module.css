@@ -14,7 +14,7 @@
 .prompt:focus-visible { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
 .instruction { margin: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); }
 .feedbackSlot:empty { display: none; }
-.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-6); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-6); }
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
