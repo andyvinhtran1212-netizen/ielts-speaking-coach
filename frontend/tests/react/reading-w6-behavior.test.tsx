@@ -78,7 +78,7 @@ beforeEach(() => {
   });
   Object.defineProperty(window, 'renderMarkdown', {
     configurable: true,
-    value: (t: string) => t,
+    value: (t: string) => (t ? `<p>${t}</p>` : ''),
   });
   Object.defineProperty(window, 'AverFeedback', {
     configurable: true,
@@ -235,16 +235,29 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     const backLink = screen.getByRole('link', { name: /Về kết quả thi thử/i });
     expect(backLink.getAttribute('href')).toBe('/tests/mock/result?sitting=sit-w6');
 
+    await waitFor(() => {
+      expect(studentView.container.querySelector('#rr-passage-pane p')?.textContent).toContain('Body text sentence.');
+    });
+
     expect(screen.getByText('Xem lời giải')).toBeTruthy();
     const detailPanel = studentView.container.querySelector('.rr-card__detail');
     expect(detailPanel?.hasAttribute('hidden')).toBe(true);
     fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
     expect(screen.getByText('Ẩn lời giải')).toBeTruthy();
     expect(detailPanel?.hasAttribute('hidden')).toBe(false);
-    expect(studentView.container.querySelector('.rr-passage-hit')).toBeNull();
+    expect(studentView.container.querySelector('.rr-src-hl')).toBeNull();
+    expect(studentView.container.querySelectorAll('mark.rr-practice-quote')).toHaveLength(0);
     fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
     expect(screen.getByText('Xem lời giải')).toBeTruthy();
     expect(detailPanel?.hasAttribute('hidden')).toBe(true);
+    expect(studentView.container.querySelector('.rr-src-hl')).toBeNull();
+
+    fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Đến đoạn này trong bài đọc' }));
+    await waitFor(() => {
+      const highlighted = studentView.container.querySelector('#rr-passage-pane p.rr-src-hl');
+      expect(highlighted?.textContent).toContain('Body text sentence.');
+    });
 
     const fb = (window as any).AverFeedback;
     await waitFor(() => {
@@ -404,9 +417,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
 
     const secondDraft = `${firstDraft} edited while saving`;
     fireEvent.change(task1Box, { target: { value: secondDraft } });
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-    document.dispatchEvent(new Event('visibilitychange'));
-    nowMs += 3_000;
+    expect(document.visibilityState).toBe('visible');
     window.dispatchEvent(new Event('pagehide'));
 
     await waitFor(() => expect(
@@ -415,13 +426,46 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     const pagehideSave = writingPosts.find((p) => p.opts?.keepalive === true && p.body.task1_text === secondDraft);
     expect(pagehideSave).toBeTruthy();
     expect(writingPosts[0].body.task1_text).toBe(firstDraft);
-
-    const pagehideIntegrity = integrityPosts.find((p) => p.opts?.keepalive === true && p.body?.blur_count >= 1);
-    expect(pagehideIntegrity).toBeTruthy();
-    expect(pagehideIntegrity!.body.blur_count).toBeGreaterThanOrEqual(1);
-    expect(pagehideIntegrity!.body.blur_seconds).toBeGreaterThanOrEqual(3);
+    expect(integrityPosts.some((p) => (p.body?.blur_count ?? 0) >= 1)).toBe(false);
     resolveWritingSave?.({});
     writingView.unmount();
+
+    writingPosts.length = 0;
+    integrityPosts.length = 0;
+    nav.params = new URLSearchParams('sitting=sit-w6-integ');
+    apiGetWith.mockResolvedValue({
+      sitting: {
+        id: 'sit-w6-integ',
+        user_id: 'learner-w6',
+        status: 'lrw_in_progress',
+        listening_submitted_at: '2026-12-01T00:00:00Z',
+        reading_submitted_at: '2026-12-01T00:00:00Z',
+      },
+      exam: {
+        reading_test_code: 'rt-1',
+        reading_title: 'Mock Integrity W6',
+        writing_task1: 'Task 1 prompt',
+        writing_task2: 'Task 2 prompt',
+        writing_minutes: 60,
+      },
+      active_section: 'writing',
+      section_time_left_seconds: 1800,
+      section_duration_seconds: 3600,
+    });
+    const integrityView = render(<MockExamRunner />);
+    await screen.findByRole('textbox', { name: 'Answer for Task 1' });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    nowMs += 3_000;
+    window.dispatchEvent(new Event('pagehide'));
+
+    await waitFor(() => {
+      const pagehideIntegrity = integrityPosts.find((p) => p.opts?.keepalive === true && p.body?.blur_count >= 1);
+      expect(pagehideIntegrity).toBeTruthy();
+      expect(pagehideIntegrity!.body.blur_count).toBeGreaterThanOrEqual(1);
+      expect(pagehideIntegrity!.body.blur_seconds).toBeGreaterThanOrEqual(3);
+    });
+    integrityView.unmount();
 
     delete (window as any).AVER_RUNTIME_CONFIG;
     nav.params = new URLSearchParams('sitting=sit-rel-6');
