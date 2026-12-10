@@ -13,10 +13,12 @@ import '@/styles/av2/base.css';
 import type { ReactNode } from 'react';
 
 import { Breadcrumb, type BreadcrumbItem } from '@/components/ui';
+import { categoryLabel } from '@/lib/grammar-breadcrumb.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './subpage-frame.module.css';
 
+export { categoryLabel };
 export { styles as frameStyles };
 
 const LEVEL_LABELS: Record<string, string> = {
@@ -32,11 +34,7 @@ export function levelLabel(level: string | null | undefined): string | null {
   return LEVEL_LABELS[level.toLowerCase()] || level;
 }
 
-/** "grammar-for-writing" → "Grammar for writing" (same words as the article eyebrow). */
-export function categoryLabel(category: string | null | undefined): string {
-  const words = (category || '').replace(/-/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : '';
-}
+/** "grammar-for-writing" → "Grammar for writing" (re-exported from shared breadcrumb helper). */
 
 /** "Trung cấp · Tenses · 4 phút" from whatever the row has. */
 export function articleMeta(a: { level?: string | null; category?: string | null; reading_time?: number | null }): string {
