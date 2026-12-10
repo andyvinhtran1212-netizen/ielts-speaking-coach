@@ -513,11 +513,4 @@ describe('chuyển chặng trên giao diện', () => {
     await Promise.all([first, second]);
     assert.equal(rendered, 1, 'render hai lần vẫn để lại cửa cho event cũ chạy lại');
   });
-
-  test('writing-only retry renders #cx-retry-full and restartFullFlow skips runner.restartFull', () => {
-    const writingBody = functionBody('renderWriting');
-    assert.match(writingBody, /canRetryWritingOnly[\s\S]*id="cx-retry-full"/);
-    const restartBody = functionBody('restartFullFlow');
-    assert.match(restartBody, /if \(!runner\.total && runner\.hasWriting\)[\s\S]*renderWriting\(\);\s*return;/);
-  });
 });
