@@ -26,7 +26,6 @@ const SHARED_STRINGS = [
   'Daily Life & Personal Interests',
   'Describing a Person or Experience',
   'Society, Technology & Modern Issues',
-  'Tài khoản không có quyền truy cập',
   'Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.',
   'Vui lòng nhập ít nhất một câu hỏi.',
   'Không tìm thấy câu hỏi hợp lệ.',
@@ -48,9 +47,6 @@ const SHARED_STRINGS = [
   '— Không thể tải —',
   'Bạn muốn luyện tập Part ',
   'Chủ đề cho Part ',
-  'thẻ đến hạn',
-  'Ôn từ vựng theo lịch tự động',
-  'Bài tập từ vựng ngắn',
 ];
 
 // Gom CẢ chuỗi lồng trong object export (`DEFAULT_TOPICS`) — bản đầu chỉ lấy
@@ -68,8 +64,12 @@ const RENAMED_STRINGS = new Map([
 
 // CỐ Ý KHÔNG có ở bản Next: `'Không thể tạo session: '` là thông báo `alert()`
 // của `startPractice()` — hàm mà KHÔNG nút nào trong markup legacy gọi (quét:
-// 0 handler). Bỏ nó đi là bỏ mã chết, không phải mất tính năng; chốt chặn
-// `speaking-behavior-hooks.test.mjs` giữ quyết định đó khỏi bị đảo ngược.
+// 0 handler). Tương tự, K-D52-S089 dọn chuỗi của các móc DOM không tồn tại ở
+// cả legacy lẫn vỏ Next (`#mtab-*` `'Tài khoản không có quyền truy cập'`,
+// `#exercises-link-container` `'Bài tập từ vựng ngắn'`, `#flashcards-link-container`
+// `'Ôn từ vựng theo lịch tự động'` / `'thẻ đến hạn'`). Bỏ đi là bỏ mã chết,
+// không phải mất tính năng; chốt chặn `speaking-behavior-hooks.test.mjs` và RTL
+// `speaking-dead-dom-s089.test.tsx` giữ quyết định đó khỏi bị đảo ngược.
 
 describe('chuỗi hiển thị Speaking — Next khớp legacy', () => {
   test('mọi chuỗi đều có ở CẢ HAI bản', () => {
