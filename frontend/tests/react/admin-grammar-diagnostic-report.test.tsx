@@ -1,7 +1,13 @@
+import type { ReactNode } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+vi.mock('@/components/admin-access-gate', () => ({
+  AdminAccessGate: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
 import { GrammarDiagnosticReport } from '@/app/(authed-admin)/(grammar)/admin/grammar-diagnostic/report';
+import AdminGrammarPage from '@/app/(authed-admin)/(grammar)/admin/grammar/page';
 
 const route = vi.hoisted(() => ({ search: 'session=session-1' }));
 vi.mock('next/navigation', () => ({
@@ -84,7 +90,29 @@ it('renders the Điểm mạnh block and non-band placement note', async () => {
 
   expect(screen.getByRole('heading', { name: 'Ưu tiên đã phát hiện' })).toBeTruthy();
   expect(screen.getByText('Câu bị động')).toBeTruthy();
-  expect(/\bband\b/i.test(container.textContent || '')).toBe(false);
+  expect(screen.getByText('M04 · Đã xác nhận')).toBeTruthy();
+  expect(screen.getByText('Hồ sơ sẵn sàng ngữ pháp')).toBeTruthy();
+  expect(screen.getByText('CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN')).toBeTruthy();
+  expect(screen.getByText('Kiểm tra nhanh · Nền tảng phổ thông · Tiếng Anh tổng quát')).toBeTruthy();
+  expect(screen.getByText('Điểm mạnh (đã xác nhận)')).toBeTruthy();
+
+  const htmlText = container.textContent || '';
+  for (const forbidden of [
+    'MASTER30',
+    'EDUCATOR VIEW',
+    'Grammar Readiness Profile',
+    'CONFIRMED_REVIEW_NEED',
+    'CONFIRMED_STRENGTH',
+    'PROVISIONAL_STRENGTH',
+    'INSUFFICIENT_EVIDENCE',
+    'QUICK',
+    'ENTRY',
+    'GENERAL',
+    'route-m04',
+  ]) {
+    expect(htmlText).not.toContain(forbidden);
+  }
+  expect(/\bband\b/i.test(htmlText)).toBe(false);
 });
 
 it('replaces legacy calibration_note containing "band" and renders empty states cleanly', async () => {
@@ -108,7 +136,7 @@ it('localizes educator header, workspace back-link, and objective counter withou
 
   const backLink = screen.getByRole('link', { name: '← Khu vực Grammar' });
   expect(backLink.getAttribute('href')).toBe('/admin/grammar');
-  expect(screen.getByText('Chẩn đoán ngữ pháp · Góc nhìn giáo viên')).toBeTruthy();
+  expect(screen.getByText('CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN')).toBeTruthy();
   expect(screen.getByText('28')).toBeTruthy();
   expect(screen.getByText('câu trắc nghiệm')).toBeTruthy();
 
@@ -117,4 +145,82 @@ it('localizes educator header, workspace back-link, and objective counter withou
   expect(screen.queryByRole('heading', { name: 'Grammar Readiness Profile' })).toBeNull();
   expect(screen.queryByText('câu objective')).toBeNull();
   expect(/\bband\b/i.test(container.textContent || '')).toBe(false);
+});
+
+it('maps FULL/REVIEW/ACADEMIC metadata and all priority & evidence states to Vietnamese labels', async () => {
+  get.mockResolvedValueOnce({
+    ...BASE_REPORT,
+    test_length: 'FULL',
+    mode: 'REVIEW',
+    module: 'ACADEMIC',
+    priorities: [
+      ...BASE_REPORT.priorities,
+      {
+        ...BASE_REPORT.priorities[0],
+        attribute_id: 'M02',
+        title: 'Mạo từ xác định',
+        state: 'UNSTABLE',
+        confidence_label: 'có khả năng',
+      },
+    ],
+    attribute_evidence: {
+      M01: { ...BASE_REPORT.attribute_evidence.M01, state: 'CONFIRMED_STRENGTH' },
+      M02: { ...BASE_REPORT.attribute_evidence.M01, state: 'UNSTABLE' },
+      M04: { ...BASE_REPORT.attribute_evidence.M01, state: 'CONFIRMED_REVIEW_NEED' },
+      M05: { ...BASE_REPORT.attribute_evidence.M01, state: 'PROVISIONAL_STRENGTH' },
+      M06: { ...BASE_REPORT.attribute_evidence.M01, state: 'INSUFFICIENT_EVIDENCE' },
+      M07: { ...BASE_REPORT.attribute_evidence.M01, state: 'UNKNOWN_CUSTOM_STATE' },
+    },
+  });
+
+  const { container } = render(<GrammarDiagnosticReport />);
+  expect(await screen.findByText('Chẩn đoán đầy đủ · Ôn tập ngữ pháp · IELTS Academic')).toBeTruthy();
+  expect(screen.getByText('M04 · Đã xác nhận')).toBeTruthy();
+  expect(screen.getByText('M02 · Có khả năng')).toBeTruthy();
+
+  const evidenceHeading = screen.getByRole('heading', { name: 'Bằng chứng theo 14 năng lực' });
+  const evidenceTable = within(evidenceHeading.closest('section') as HTMLElement);
+  expect(evidenceTable.getByText('Điểm mạnh (đã xác nhận)')).toBeTruthy();
+  expect(evidenceTable.getByText('Chưa ổn định')).toBeTruthy();
+  expect(evidenceTable.getByText('Cần ôn (đã xác nhận)')).toBeTruthy();
+  expect(evidenceTable.getByText('Điểm mạnh (tạm thời)')).toBeTruthy();
+  expect(evidenceTable.getByText('Chưa đủ bằng chứng')).toBeTruthy();
+  expect(evidenceTable.getByText('Chưa xác định')).toBeTruthy();
+
+  const text = container.textContent || '';
+  for (const raw of ['FULL', 'REVIEW', 'ACADEMIC', 'UNSTABLE', 'UNKNOWN_CUSTOM_STATE', 'CONFIRMED_REVIEW_NEED', 'INSUFFICIENT_EVIDENCE', 'route-m04']) {
+    expect(text).not.toContain(raw);
+  }
+});
+
+it('falls back safely when metadata or prototype-like state keys are unexpected', async () => {
+  get.mockResolvedValueOnce({
+    ...BASE_REPORT,
+    test_length: 'CONSTRUCTOR' as any,
+    mode: '__proto__' as any,
+    module: 'UNKNOWN_MODULE' as any,
+    priorities: [{ ...BASE_REPORT.priorities[0], state: 'constructor' }],
+    strengths: [{ attribute_id: 'M09', title: 'Câu điều kiện', state: 'toString', independent_items: 2 }],
+    attribute_evidence: {
+      M09: { ...BASE_REPORT.attribute_evidence.M01, state: 'constructor' },
+    },
+  });
+
+  const { container } = render(<GrammarDiagnosticReport />);
+  expect(await screen.findByText('Kiểm tra ngữ pháp · Theo lộ trình · Khác')).toBeTruthy();
+  expect(screen.getByText('M04 · Đang theo dõi')).toBeTruthy();
+  expect(screen.getByText('M09 · Tạm thời')).toBeTruthy();
+  expect(screen.getByText('Chưa xác định')).toBeTruthy();
+  expect(container.textContent).not.toContain('UNKNOWN_MODULE');
+  expect(container.textContent).not.toContain('route-m04');
+});
+
+it('renders AdminGrammarPage diagnostic card without internal MASTER30 code or "band"', () => {
+  const { container } = render(<AdminGrammarPage />);
+  expect(screen.getByRole('link', { name: /Diagnostic reports/ }).getAttribute('href')).toBe('/admin/classes');
+  expect(screen.getByText('Chẩn đoán ngữ pháp')).toBeTruthy();
+  expect(screen.getByText('Bằng chứng khách quan · Không quy đổi điểm IELTS')).toBeTruthy();
+  const text = container.textContent || '';
+  expect(text).not.toContain('MASTER30');
+  expect(/\bband\b/i.test(text)).toBe(false);
 });

@@ -15,7 +15,7 @@ import { PARENT_LABELS } from '../lib/redirect-notice-model.mjs';
 test('every parent these pages land on has its own name in the notice', () => {
   const parents = [
     mockTestsHref('review', 'exam-1'), mockTestsHref('live'), adminReadingPreviewReturnHref({}),
-    adminReadingPreviewReturnHref({ from: 'reading-content' }), '/admin/classes',
+    adminReadingPreviewReturnHref({ from: 'reading-content' }), '/admin/listening', '/admin/listening/audit', '/admin/classes',
     writingStatusHref('queue', {}), writingNavigationHref('queue', { from: 'queue', status: 'all' }),
     writingNavigationHref('queue', { from: 'instructor' }),
   ];
