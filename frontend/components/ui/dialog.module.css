@@ -3,9 +3,9 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--av2-ink);
-  max-width: calc(100% - 2 * var(--av2-space-6));
-  max-height: calc(100% - 2 * var(--av2-space-6));
+  color: var(--av2-ink, CanvasText);
+  max-width: calc(100% - 2 * var(--av2-space-6, 12px));
+  max-height: calc(100% - 2 * var(--av2-space-6, 12px));
   overflow: visible;
 }
 
@@ -24,13 +24,13 @@
 
 .frame {
   box-sizing: border-box;
-  background: var(--av2-surface);
-  border: var(--av2-rule-w) solid var(--av2-ink);
-  border-radius: var(--av2-radius);
-  color: var(--av2-ink);
+  background: var(--av2-surface, Canvas);
+  border: var(--av2-rule-w, 1px) solid var(--av2-ink, CanvasText);
+  border-radius: var(--av2-radius, 2px);
+  color: var(--av2-ink, CanvasText);
 }
 
-.sm { width: 400px; max-width: 100%; padding: var(--av2-space-8); }
+.sm { width: 400px; max-width: 100%; padding: var(--av2-space-8, 20px); }
 .md { width: 520px; max-width: 100%; }
 
 /*
@@ -41,7 +41,7 @@
 .sm, .md {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 2 * var(--av2-space-6));
+  max-height: calc(100dvh - 2 * var(--av2-space-6, 12px));
   /* Last resort when even the title and buttons do not fit: the frame scrolls. */
   overflow-y: auto;
 }
@@ -52,45 +52,45 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  border-width: 0 0 0 var(--av2-rule-w);
+  border-width: 0 0 0 var(--av2-rule-w, 1px);
   border-radius: 0;
 }
 
-.head { display: flex; align-items: flex-start; gap: var(--av2-space-5); }
+.head { display: flex; align-items: flex-start; gap: var(--av2-space-5, 10px); }
 .titleBlock { flex: 1; min-width: 0; }
 .title {
-  margin: 0 0 var(--av2-space-2);
-  font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif);
+  margin: 0 0 var(--av2-space-2, 4px);
+  font: var(--av2-fw-strong, 600) var(--av2-fs-20, 20px) / var(--av2-lh-tight, 1.15) var(--av2-font-serif, Georgia, serif);
 }
-.close { margin: calc(-1 * var(--av2-space-4)) calc(-1 * var(--av2-space-5)) 0 0; }
-.body { margin: 0 0 var(--av2-space-7); }
+.close { margin: calc(-1 * var(--av2-space-4, 8px)) calc(-1 * var(--av2-space-5, 10px)) 0 0; }
+.body { margin: 0 0 var(--av2-space-7, 16px); }
 .head, .actions { flex: none; }
 .frame .body > p { margin: 0; }
-.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-5); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--av2-space-5, 10px); }
 
 /* Medium modal and drawer: header, body and footer separated by rules. */
-.sectioned .head { align-items: center; padding: var(--av2-space-5) var(--av2-space-5) var(--av2-space-5) var(--av2-space-8); border-bottom: var(--av2-rule-w) solid var(--av2-rule); }
+.sectioned .head { align-items: center; padding: var(--av2-space-5, 10px) var(--av2-space-5, 10px) var(--av2-space-5, 10px) var(--av2-space-8, 20px); border-bottom: var(--av2-rule-w, 1px) solid var(--av2-rule, GrayText); }
 .sectioned .title { margin: 0; }
 .sectioned .close { margin: 0; }
-.sectioned .body { margin: 0; padding: var(--av2-space-7) var(--av2-space-8); }
-.sectioned .actions { padding: var(--av2-space-5) var(--av2-space-8) var(--av2-space-7); border-top: var(--av2-rule-w) solid var(--av2-rule); }
-.drawer .head { border-bottom-color: var(--av2-ink); }
+.sectioned .body { margin: 0; padding: var(--av2-space-7, 16px) var(--av2-space-8, 20px); }
+.sectioned .actions { padding: var(--av2-space-5, 10px) var(--av2-space-8, 20px) var(--av2-space-7, 16px); border-top: var(--av2-rule-w, 1px) solid var(--av2-rule, GrayText); }
+.drawer .head { border-bottom-color: var(--av2-ink, CanvasText); }
 .drawer .body { flex: 1; overflow-y: auto; }
 
 .eyebrow {
   display: flex;
   align-items: center;
-  gap: var(--av2-space-3);
-  margin: 0 0 var(--av2-space-3);
-  font-size: var(--av2-fs-12);
-  font-weight: var(--av2-fw-strong);
+  gap: var(--av2-space-3, 6px);
+  margin: 0 0 var(--av2-space-3, 6px);
+  font-size: var(--av2-fs-12, 12px);
+  font-weight: var(--av2-fw-strong, 600);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 /* Warning tone (ConfirmDialog): mark border with a 4px top rule, word label in mark. */
-.warning { border-color: var(--av2-mark); border-top-width: 4px; }
-.warning .eyebrow { color: var(--av2-mark); }
+.warning { border-color: var(--av2-mark, CanvasText); border-top-width: 4px; }
+.warning .eyebrow { color: var(--av2-mark, CanvasText); }
 
 @media (max-width: 767px) {
   /* Phone: the medium modal and the drawer take the whole screen (sheet note). */

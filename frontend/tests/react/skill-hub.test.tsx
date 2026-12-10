@@ -286,3 +286,20 @@ it('/reading with no profile falls back to the old redirect after the wait', asy
     vi.useRealTimers();
   }
 });
+
+it('K-D52-S065: Speaking catalog card 4 shows "Thi thử Speaking 3 Part (AI chấm)" linking to /full-test', async () => {
+  mount('speaking', payload('speaking', {
+    catalog: [
+      { group: 'part1', label: 'Part 1', count: 3, done: null, href: '/speaking?view=all' },
+      { group: 'part2', label: 'Part 2', count: 3, done: null, href: '/speaking?view=all' },
+      { group: 'part3', label: 'Part 3', count: 3, done: null, href: '/speaking?view=all' },
+      { group: 'full_test', label: 'Thi thử Speaking 3 Part (AI chấm)', count: null, done: null, href: '/full-test' },
+    ],
+    catalog_href: '/speaking?view=all',
+  }));
+  const catalog = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  const cards = within(catalog).getAllByRole('link');
+  expect(cards[3].textContent).toBe('Thi thử Speaking 3 Part (AI chấm)');
+  expect(cards[3].getAttribute('href')).toBe('/full-test');
+  expect(within(catalog).queryByText('Full test')).toBeNull();
+});

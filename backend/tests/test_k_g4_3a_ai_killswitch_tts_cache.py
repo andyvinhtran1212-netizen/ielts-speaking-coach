@@ -1020,9 +1020,9 @@ def test_tts_rejects_arbitrary_text_unknown_foreign_and_mismatch(monkeypatch):
     # 5. Valid question_id without client text synthesizes DB question_text
     resp = _run(tts_router.text_to_speech(tts_router.TTSRequest(question_id=QUESTION_ID), authorization="Bearer x"))
     assert resp.status_code == 200
-    assert synth_calls == [("What do you do in your free time?", "nova")]
+    assert synth_calls == [("What do you do in your free time?", "marin")]
 
     # 6. Active topic_questions row also works sessionless
     resp2 = _run(tts_router.text_to_speech(tts_router.TTSRequest(question_id=TOPIC_Q_ID), authorization="Bearer x"))
     assert resp2.status_code == 200
-    assert synth_calls[-1] == ("Describe a book you enjoyed.", "nova")
+    assert synth_calls[-1] == ("Describe a book you enjoyed.", "marin")

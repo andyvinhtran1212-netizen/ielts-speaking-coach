@@ -6,7 +6,10 @@ import { GuideArticle, GuideMissing } from '@/app/(public-library)/library/writi
 import type { GuideDetail, GuideList } from '@/app/(public-library)/library/writing-guides/guides-data';
 import { GuideGroups, GuidesError, GuidesSkeleton, Intro } from '@/app/(public-library)/library/writing-guides/guides-list';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  delete process.env.AVER_PUBLIC_COMMERCE;
+});
 
 const item = (slug: string, title: string, groups: string[]) => ({
   slug,
@@ -136,7 +139,13 @@ describe('Kiến thức Writing guide (FR-021–FR-023)', () => {
     expect(body.textContent).not.toContain('Mở đề này');
   });
 
-  it('one course link, placed before prev/next within the first group', () => {
+  it('hides the course link when AVER_PUBLIC_COMMERCE is off and places it before prev/next when on', () => {
+    delete process.env.AVER_PUBLIC_COMMERCE;
+    const offView = render(<GuideArticle guide={GUIDE} sampleLive />);
+    expect(offView.container.querySelectorAll('[data-course-link]')).toHaveLength(0);
+    offView.unmount();
+
+    process.env.AVER_PUBLIC_COMMERCE = '1';
     const { container } = render(<GuideArticle guide={GUIDE} sampleLive />);
     expect(container.querySelectorAll('[data-course-link]')).toHaveLength(1);
     const pager = screen.getByRole('navigation', { name: 'Bài trong cùng nhóm' });
