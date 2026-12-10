@@ -740,8 +740,14 @@ export function ReadingReviewWorkspace() {
       controller.abort();
       setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
     }, READING_MULTI_WEAK_TIMEOUT_MS);
+    const diagnosticRequest = getBrowserJson('/api/reading/diagnostic', undefined, controller.signal, { noRedirect: true });
+    if (!diagnosticRequest || typeof diagnosticRequest.then !== 'function') {
+      window.clearTimeout(timeoutId);
+      setDiagnostic(null);
+      return undefined;
+    }
     setDiagnostic({ ownerKey: currentOwnerKey, status: 'loading' });
-    void getBrowserJson('/api/reading/diagnostic', undefined, controller.signal, { noRedirect: true })
+    void diagnosticRequest
       .then((payload) => {
         window.clearTimeout(timeoutId);
         if (disposed || settled || controller.signal.aborted) return;

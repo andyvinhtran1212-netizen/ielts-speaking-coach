@@ -401,4 +401,12 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(latestLink.getAttribute('href')).toBe('/reading/review?attempt_id=attempt-newest');
     expect(section.textContent || '').not.toMatch(/(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu);
   });
+
+  it('keeps review interactive without throwing when diagnostic transport returns undefined', async () => {
+    getWith.mockResolvedValueOnce(reviewFixture());
+
+    render(<ReadingReviewWorkspace />);
+    expect(await screen.findByText('What does the author imply?')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
+  });
 });
