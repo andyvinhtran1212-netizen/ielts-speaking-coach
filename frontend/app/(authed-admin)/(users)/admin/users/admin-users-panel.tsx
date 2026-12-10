@@ -342,8 +342,8 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       <div className="au-stat-grid" aria-label="Tổng quan người dùng">
         <div className="au-stat"><span>Tổng tài khoản</span><strong>{stats.total.toLocaleString('vi-VN')}</strong></div>
         <div className="au-stat"><span>Đang hoạt động</span><strong>{stats.active.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Admin & giảng viên</span><strong>{stats.staff.toLocaleString('vi-VN')}</strong></div>
-        <div className="au-stat"><span>Có mã active</span><strong>{stats.coded.toLocaleString('vi-VN')}</strong></div>
+        <div className="au-stat"><span>Quản trị & giảng viên</span><strong>{stats.staff.toLocaleString('vi-VN')}</strong></div>
+        <div className="au-stat"><span>Có mã hiệu lực</span><strong>{stats.coded.toLocaleString('vi-VN')}</strong></div>
       </div>
 
       <StatusBanner banner={banner} />
@@ -391,7 +391,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
               <th><SortButton field="code_status" sort={sort} onSort={sortBy}>Trạng thái mã</SortButton></th>
               <th><SortButton field="cohort_name" sort={sort} onSort={sortBy}>Lớp</SortButton></th>
               <th><SortButton field="role" sort={sort} onSort={sortBy}>Vai trò</SortButton></th>
-              <th>Sessions hôm nay</th>
+              <th>Phiên hôm nay</th>
               <th>Tài khoản</th>
               <th><SortButton field="created_at" sort={sort} onSort={sortBy}>Ngày tạo</SortButton></th>
               <th>Thao tác</th>
@@ -404,7 +404,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
                 <td>{primary ? <div className="au-code-cell"><code>{primary.code || '—'}</code>{summary.code_count > 1 && <span>+{summary.code_count - 1} mã</span>}</div> : <span className="au-muted">Chưa có mã</span>}</td>
                 <td>{summary.code_type ? <span className="adm-chip">{codeTypeLabel(summary.code_type)}</span> : '—'}</td>
                 <td><span className="au-permission-summary">{summary.permissions.length ? summary.permissions.join(', ') : '—'}</span></td>
-                <td>{summary.has_active_code ? <span className="adm-status-pill is-active">Có mã active</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
+                <td>{summary.has_active_code ? <span className="adm-status-pill is-active">Có mã hiệu lực</span> : <span className="adm-status-pill is-inactive">Không có mã active</span>}</td>
                 <td>{user.cohort_names.length ? <div className="au-cohort-list">{user.cohort_names.map((name) => <span className="adm-chip" key={name}>{name}</span>)}{user.cohort_lookup_failed ? <span className="au-warning-text">⚠ lookup failed</span> : null}</div> : user.cohort_lookup_failed ? <span className="au-warning-text">⚠ Không đọc được lớp</span> : user.cohort_name || '—'}</td>
                 <td><span className={`au-role is-${user.role}`}>{user.role}</span></td>
                 <td className="au-number">{user.sessions_today.toLocaleString('vi-VN')}</td>
@@ -532,7 +532,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
           </Field>}
           <PermissionsPicker value={generate.permissions} onChange={(permissions) => setGenerate({ ...generate, permissions, error: '' })} />
           <div className="au-form-grid">
-            <Field label="Giới hạn sessions" hint="Để trống nếu không giới hạn."><input type="number" min="1" value={generate.sessionLimit} onChange={(event) => setGenerate({ ...generate, sessionLimit: event.target.value, error: '' })} /></Field>
+            <Field label="Giới hạn lượt" hint="Để trống nếu không giới hạn."><input type="number" min="1" value={generate.sessionLimit} onChange={(event) => setGenerate({ ...generate, sessionLimit: event.target.value, error: '' })} /></Field>
             <Field label="Ngày hết hạn" hint="Để trống nếu không hết hạn."><input type="date" value={generate.expiresAt} onChange={(event) => setGenerate({ ...generate, expiresAt: event.target.value, error: '' })} /></Field>
           </div>
           {generate.error && <div className="au-inline-error" role="alert">{generate.error}</div>}
