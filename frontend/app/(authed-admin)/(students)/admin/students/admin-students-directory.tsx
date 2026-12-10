@@ -309,7 +309,7 @@ export function AdminStudentsDirectory() {
   const toggleOne = (id: string) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   return <main className="acd-shell asd-shell">
-    <header className="acd-header"><div><p className="acd-eyebrow">Danh bạ học viên</p><h1>Lớp <span>& Học viên</span></h1><p>Quản lý hồ sơ, trạng thái kích hoạt và xếp lớp từ dữ liệu backend chuẩn.</p></div><div className="asd-header-actions">
+    <header className="acd-header"><div><p className="acd-eyebrow">Danh bạ học viên</p><h1>Lớp <span>& Học viên</span></h1><p>Quản lý hồ sơ học viên, xếp lớp và nhập CSV từ dữ liệu backend chuẩn.</p></div><div className="asd-header-actions">
       <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => void importCsv(event.target.files?.[0])} />
       <button className="adm-btn-secondary" type="button" onClick={() => csvInput.current?.click()} disabled={busy}>Import CSV</button>
       <button className="adm-btn-primary" type="button" onClick={() => setDraft(studentDraft() as StudentDraft)} disabled={busy}>Thêm học viên</button>
@@ -319,6 +319,8 @@ export function AdminStudentsDirectory() {
       <Link href="/admin/classes"><span>Lớp</span><small>Danh mục · sĩ số · trạng thái</small></Link>
       <Link className="is-active" href="/admin/students" aria-current="page"><span>Học viên</span><small>Hồ sơ · xếp lớp · nhập CSV</small></Link>
     </nav>
+
+    <p className="asd-related-link">Trang này quản lý hồ sơ học viên, xếp lớp và nhập CSV. Tài khoản đăng nhập, phân quyền và bảo mật phiên nằm ở trang riêng: <Link href="/admin/users">Mở quản trị tài khoản</Link></p>
 
     <section className="acd-kpis" aria-label="Tổng quan học viên">
       <div className="acd-kpi"><span>Trong kết quả</span><strong><DisplayCount value={hasSnapshot ? summary.total : null} /></strong></div>

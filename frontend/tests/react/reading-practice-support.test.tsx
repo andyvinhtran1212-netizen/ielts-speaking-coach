@@ -64,7 +64,7 @@ it('reveals an authored sentence and highlights exact equivalents in both direct
   expect([...view.container.querySelectorAll('.rp-source-phrase.is-highlighted')].map((node) => node.textContent).join('').replace(/\s+/g, ' ')).toBe('graze their cattle');
   expect(within(panel).getByRole('button', { name: 'cho gia súc của mình ăn cỏ tương ứng với graze their cattle' }).getAttribute('aria-pressed')).toBe('true');
   expect(view.container.querySelector('.rv-passage__body strong, .rv-passage__body em')).toBeTruthy();
-  expect(screen.getByRole('link', { name: /Skill Practice/ }).getAttribute('href')).toBe('/reading/skill?skill=detail&q=colour&batches=2');
+  expect(screen.getByRole('link', { name: /Luyện theo dạng/ }).getAttribute('href')).toBe('/reading/skill?skill=detail&q=colour&batches=2');
 });
 it('preserves selection and prioritises inflected glossary lookup', async () => {
   const view = render(<ReadingDetail library="skill" slug={commons.slug} />);

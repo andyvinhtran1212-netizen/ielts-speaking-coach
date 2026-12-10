@@ -156,7 +156,7 @@ def test_audio_render_attaches_current_question_audio(monkeypatch):
 
     assert result["audio_ready"] is True
     assert question["audio_path"] == "current-script"
-    assert render_calls == [{"engine": "openai", "voice": "nova"}]
+    assert render_calls == [{"engine": "openai_realtime", "voice": "marin"}]
 
 
 def test_topic_rename_marks_audio_stale_until_rerendered(monkeypatch):

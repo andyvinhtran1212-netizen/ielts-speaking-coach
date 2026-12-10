@@ -61,7 +61,7 @@ export function listeningReviewRequestedOrigin(search) {
 
 export function listeningReviewBackTarget(params) {
   if (params?.from === 'mini') return { href: '/listening/mini-test', label: '← Mini tests' };
-  if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kĩ năng' };
+  if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kỹ năng' };
   if (params?.from === 'practice') return { href: '/listening/practice', label: '← Luyện nhanh' };
   if (params?.from === 'my-class') return { href: '/course/assigned', label: '← Lớp học của tôi' };
   if (params?.from === 'admin') return { href: '/admin/classes', label: '← Quản lý lớp' };
@@ -366,7 +366,7 @@ export function listeningSkillPracticeHref(code) {
     : null;
 }
 
-/** Primary CTA route for the "Kĩ năng cần luyện" panel based on matched skills. */
+/** Primary CTA route for the "Kỹ năng cần luyện" panel based on matched skills. */
 export function listeningSkillsPrimaryHref(skills) {
   for (const skill of Array.isArray(skills) ? skills : []) {
     const href = listeningSkillPracticeHref(skill?.code);

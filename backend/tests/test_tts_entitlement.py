@@ -72,6 +72,10 @@ class _CountQuery:
         self._log.append(("gte", column, value))
         return self
 
+    def or_(self, expr):
+        self._log.append(("or", expr))
+        return self
+
     def execute(self):
         if self._raises:
             raise self._raises
@@ -208,7 +212,7 @@ def test_active_entitled_account_gets_audio(env):
     assert resp.status_code == 200
     assert resp.media_type == "audio/mpeg"
     assert resp.body == b"MP3BYTES"
-    assert env.synth_calls == [("Read this aloud", "nova")]
+    assert env.synth_calls == [("Read this aloud", "marin")]
     assert env.logged and env.logged[0]["user_id"] == OWNER
     assert env.logged[0]["feature"] == "question_tts"
 
@@ -231,7 +235,7 @@ def test_class_assigned_student_without_speaking_scope_gets_audio(env, monkeypat
         _body("Read this aloud", session_id=CLASS_SID), authorization="Bearer x"))
     assert resp.status_code == 200
     assert resp.body == b"MP3BYTES"
-    assert env.synth_calls == [("Read this aloud", "nova")]
+    assert env.synth_calls == [("Read this aloud", "marin")]
     # Ownership is part of the lookup, not a post-filter.
     assert ("sessions.eq", "id", CLASS_SID) in env.db.log
     assert ("sessions.eq", "user_id", OWNER) in env.db.log
