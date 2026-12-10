@@ -409,12 +409,18 @@
 .rr-multi-weak__panel {
   width: min(680px, 100%);
   max-width: 100%;
+  max-height: 40vh;
+  overflow-y: auto;
   box-sizing: border-box;
   padding: var(--av-space-3);
   border: 1px solid var(--exam-border-default);
   border-radius: var(--av-radius-md);
   background: var(--exam-surface-card);
   box-shadow: var(--av-shadow-sm);
+}
+
+.rr-multi-weak__panel[hidden] {
+  display: none;
 }
 
 .rr-multi-weak__list {

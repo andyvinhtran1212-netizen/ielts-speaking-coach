@@ -887,34 +887,32 @@ export function ReadingReviewWorkspace() {
               </span>
               <span className="rr-multi-weak__chevron" aria-hidden="true">{multiWeakOpen ? '▾' : '▸'}</span>
             </button>
-            {multiWeakOpen ? (
-              <div id="rr-multi-weak-panel" className="rr-multi-weak__panel">
-                {multiWeak.mode === 'ready' ? (
-                  <ul className="rr-multi-weak__list">
-                    {multiWeak.items.map((item) => (
-                      <li className={`rr-multi-weak__item is-${item.diagnosticLevel}`} key={item.skillTag}>
-                        <div className="rr-multi-weak__item-main">
-                          <span className="rr-multi-weak__skill">{item.label}</span>
-                          <div className="rr-multi-weak__metrics">
-                            <span>{item.currentText}</span>
-                            <span>{item.aggregateText}</span>
-                          </div>
-                          <p className="rr-multi-weak__trend">{item.trendText}</p>
+            <div id="rr-multi-weak-panel" className="rr-multi-weak__panel" hidden={!multiWeakOpen}>
+              {multiWeak.mode === 'ready' ? (
+                <ul className="rr-multi-weak__list">
+                  {multiWeak.items.map((item) => (
+                    <li className={`rr-multi-weak__item is-${item.diagnosticLevel}`} key={item.skillTag}>
+                      <div className="rr-multi-weak__item-main">
+                        <span className="rr-multi-weak__skill">{item.label}</span>
+                        <div className="rr-multi-weak__metrics">
+                          <span>{item.currentText}</span>
+                          <span>{item.aggregateText}</span>
                         </div>
-                        <a className="rr-multi-weak__action" href={item.practiceHref}>{item.practiceLabel}</a>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="rr-multi-weak__notice">
-                    <p className="rr-multi-weak__msg" role={multiWeak.mode === 'error' ? 'status' : undefined}>{multiWeak.message}</p>
-                    {multiWeak.mode === 'stale_attempt' && multiWeak.latestHref ? (
-                      <a className="rr-multi-weak__action" href={multiWeak.latestHref}>{multiWeak.latestLabel}</a>
-                    ) : null}
-                  </div>
-                )}
-              </div>
-            ) : null}
+                        <p className="rr-multi-weak__trend">{item.trendText}</p>
+                      </div>
+                      <a className="rr-multi-weak__action" href={item.practiceHref}>{item.practiceLabel}</a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rr-multi-weak__notice">
+                  <p className="rr-multi-weak__msg" role={multiWeak.mode === 'error' ? 'status' : undefined}>{multiWeak.message}</p>
+                  {multiWeak.mode === 'stale_attempt' && multiWeak.latestHref ? (
+                    <a className="rr-multi-weak__action" href={multiWeak.latestHref}>{multiWeak.latestLabel}</a>
+                  ) : null}
+                </div>
+              )}
+            </div>
           </section>
         ) : null}
       </div>

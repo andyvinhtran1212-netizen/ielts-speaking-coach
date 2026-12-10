@@ -151,6 +151,9 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     const view = render(<ReadingReviewWorkspace />);
     const toggle = await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    const panelEl = document.getElementById('rr-multi-weak-panel') as HTMLElement;
+    expect(panelEl).toBeTruthy();
+    expect(panelEl.hidden).toBe(true);
 
     const topbarRight = view.container.querySelector('.rr-topbar__right') as HTMLElement;
     const skillsStrip = topbarRight.querySelector('.rr-skills') as HTMLElement;
@@ -178,11 +181,16 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
       '/reading/skill?skill=scanning',
       '/reading/skill?skill=writer_view_TFNG',
     ]);
-    expect(multiWeakSection.textContent || '').not.toMatch(/\bđề\b/i);
+    const DE_WORD_RE = /(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu;
+    expect(multiWeakSection.textContent || '').not.toMatch(DE_WORD_RE);
 
     const diagnosticCalls = getWith.mock.calls.filter(([url]) => String(url).startsWith('/api/reading/diagnostic'));
     expect(diagnosticCalls).toHaveLength(1);
     expect(diagnosticCalls[0][0]).toBe('/api/reading/diagnostic');
+    expect(diagnosticCalls[0][2]).toEqual({
+      noRedirect: true,
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('hides the block completely when attempts_considered is 1', async () => {
@@ -205,9 +213,9 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
   });
 
-  it('never calls /api/reading/diagnostic on anonymous capability links or admin previews', async () => {
+  it('never calls /api/reading/diagnostic on anonymous links (even while signed in) or admin previews (even with attempt_id)', async () => {
     window.history.replaceState(null, '', '/reading/review?attempt_id=attempt-current&anon=anon-cap-1');
-    authState = { status: 'signed-out', user: null };
+    authState = { status: 'signed-in', user: { id: 'learner-1' } };
     getWith.mockResolvedValue(reviewFixture());
 
     render(<ReadingReviewWorkspace />);
@@ -219,12 +227,35 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     getWith.mockClear();
     authState = { status: 'signed-in', user: { id: 'admin-1' } };
     window.history.replaceState(null, '', '/reading/review?admin_test_id=RD-MW-1');
-    getWith.mockResolvedValue(reviewFixture({ preview: true, attempt_id: null }));
+    getWith.mockResolvedValue(reviewFixture({ preview: true, attempt_id: 'attempt-preview' }));
 
     render(<ReadingReviewWorkspace />);
     await screen.findByText('Reading Multi-Weak Fixture');
     expect(getWith.mock.calls.some(([url]) => String(url).includes('/diagnostic'))).toBe(false);
     expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
+  });
+
+  it('resets and reloads diagnostic state cleanly when auth.user.id switches accounts', async () => {
+    getWith.mockImplementation((endpoint: string) => {
+      if (endpoint === '/api/reading/diagnostic') {
+        return Promise.resolve({
+          selected_attempt_id: 'attempt-current',
+          attempts_considered: authState.user?.id === 'learner-1' ? 3 : 1,
+          skills: authState.user?.id === 'learner-1' ? [diagnosticSkill('inference', { current: [1, 5] })] : [],
+        });
+      }
+      return Promise.resolve(reviewFixture());
+    });
+
+    const view = render(<ReadingReviewWorkspace />);
+    await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
+
+    authState = { status: 'signed-in', user: { id: 'learner-2' } };
+    view.rerender(<ReadingReviewWorkspace />);
+    await screen.findByText('Reading Multi-Weak Fixture');
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
+    });
   });
 
   it('shows a Vietnamese fallback without blocking review when diagnostic API fails', async () => {
@@ -294,6 +325,6 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(within(section).queryByText(/Xu hướng/)).toBeNull();
     const latestLink = within(section).getByRole('link', { name: 'Mở lượt mới nhất' });
     expect(latestLink.getAttribute('href')).toBe('/reading/review?attempt_id=attempt-newest&from=mock&sitting=sit-9');
-    expect(section.textContent || '').not.toMatch(/\bđề\b/i);
+    expect(section.textContent || '').not.toMatch(/(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu);
   });
 });

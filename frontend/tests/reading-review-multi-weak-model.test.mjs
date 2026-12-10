@@ -103,8 +103,10 @@ describe('reading-review-multi-weak helper', () => {
       'Xu hướng: Ổn định qua 4 lượt',
       'Xu hướng: Mới xuất hiện ở lượt này',
     ]);
+    const DE_WORD_RE = /(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu;
+    assert.match('chọn đề khác', DE_WORD_RE);
     for (const line of cases) {
-      assert.doesNotMatch(line, /\bđề\b/i);
+      assert.doesNotMatch(line, DE_WORD_RE);
     }
     assert.equal(readingReviewAttemptHref('a/1'), '/reading/review?attempt_id=a%2F1');
   });
