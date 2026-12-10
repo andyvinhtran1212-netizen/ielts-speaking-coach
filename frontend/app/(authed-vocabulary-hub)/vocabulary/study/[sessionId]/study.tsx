@@ -7,6 +7,7 @@ import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import { VocabularyAccount, VocabularyNav, useVocabularyResource, useAlive, VocabError, modeLabels, messageOf } from '@/components/vocabulary-workspace';
+import { SRS_RATINGS, srsRatingLabel } from '@/lib/learning-labels.mjs';
 import type { components } from '@/types/api';
 type AnswerRequest = components['schemas']['StudyAnswer'];
 type TestRequest = components['schemas']['TestSubmit'];
@@ -196,11 +197,11 @@ function Study({ sessionId, account }: { sessionId: string; account: string }) {
             <VocabularyAudioButton url={item.card?.audio_headword} say={item.card?.headword} label="Nghe phát âm từ" className="av-button">Nghe từ</VocabularyAudioButton>
             {item.card?.example && <VocabularyAudioButton url={item.card.audio_example} say={item.card.example} label="Nghe câu ví dụ" className="av-button">Nghe câu ví dụ</VocabularyAudioButton>}
           </div>
-          <p className="vs-meta">Tự đánh giá để lưu lịch ôn. Đây không phải điểm kiểm tra.</p><div className="vs-actions">{([['again', 'Chưa nhớ'], ['hard', 'Khó nhớ'], ['good', 'Nhớ'], ['easy', 'Rất dễ']] as const).map(([rating, label]) => <button key={rating} disabled={lock || !flipped} onClick={() => void send(rating)}>{label}</button>)}</div>
+          <p className="vs-meta">Tự đánh giá để lưu lịch ôn. Đây không phải điểm kiểm tra.</p><div className="vs-actions">{SRS_RATINGS.map((rating) => <button key={rating} disabled={lock || !flipped} onClick={() => void send(rating)}>{srsRatingLabel(rating)}</button>)}</div>
         </> : <form className="vs-panel" onSubmit={e => { e.preventDefault(); void send(); }}><label>{index + 1}. {item.prompt}<input autoFocus value={inputs[index] || ''} onChange={e => input(index, e.target.value)} disabled={lock || !!feedback} maxLength={200} autoComplete="off" /></label>{!feedback && <button type="submit" className="av-button-primary" disabled={lock || !inputs[index]?.trim()}>{busy ? 'Đang lưu…' : 'Kiểm tra và lưu'}</button>}</form>}
         {feedback && <div className="vs-feedback" role="status"><strong>{feedback.correct ? 'Đúng' : 'Chưa đúng'}</strong><p>Đáp án: {feedback.expected}</p><button className="av-button-primary" onClick={() => { setFeedbackIndex(null); setFlipped(false); }}>{session.completed ? 'Xem kết quả' : 'Câu tiếp theo'}</button></div>}
       </section>}
-      {session.answers.length > 0 && <details className="vs-section"><summary>Các câu/thẻ đã lưu ({session.answers.length})</summary><ul className="vs-card-list">{session.answers.map(a => <li key={a.index}><div><strong>{a.index + 1}. {a.expected}</strong><p className="vs-meta">{a.rating ? `Tự đánh giá: ${a.rating}` : `${a.correct ? 'Đúng' : 'Chưa đúng'} · câu trả lời: ${a.answer || '(bỏ trống)'}`}</p></div></li>)}</ul></details>}
+      {session.answers.length > 0 && <details className="vs-section"><summary>Các câu/thẻ đã lưu ({session.answers.length})</summary><ul className="vs-card-list">{session.answers.map(a => <li key={a.index}><div><strong>{a.index + 1}. {a.expected}</strong><p className="vs-meta">{a.rating ? `Tự đánh giá: ${srsRatingLabel(a.rating)}` : `${a.correct ? 'Đúng' : 'Chưa đúng'} · câu trả lời: ${a.answer || '(bỏ trống)'}`}</p></div></li>)}</ul></details>}
     </>}
   </div></main>;
 }

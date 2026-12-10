@@ -60,6 +60,7 @@ import {
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
+import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import {
   clearForeignLocalDrafts,
@@ -160,7 +161,7 @@ const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boo
   graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
   delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
-  failed:    { text: '⚠ Lỗi, liên hệ giáo viên', pill: 'pill-red', clickable: false },
+  failed:    { text: 'Chưa chấm được', pill: 'pill-amber', clickable: false },
   flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
 
@@ -791,6 +792,21 @@ function renderEssays(essays: any[], ps: PageState) {
       ? '<span class="essay-sp-badge" title="Bài tự luyện từ Kho đề">Tự luyện</span>'
       : '';
 
+    const isFailed = !e.is_flagged && e.status === 'failed';
+    const showFailedPromptBankAction = isFailed && Boolean(e.is_self_practice) && isPromptBankAvailable();
+    const failedNote = isFailed
+      ? '<p class="essay-card__failed-note">' +
+          (e.is_self_practice
+            ? 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.'
+            : 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.') +
+        '</p>' +
+        (showFailedPromptBankAction
+          ? '<div class="essay-card__failed-actions">' +
+              '<button type="button" class="essay-card__failed-action" data-failed-action="prompt-bank">Chọn từ Kho đề</button>' +
+            '</div>'
+          : '')
+      : '';
+
     const footerLeft = bandPill;
     const hasFooter = footerLeft || dlBtn || arrow;
 
@@ -805,6 +821,7 @@ function renderEssays(essays: any[], ps: PageState) {
           '</div>' +
         '</div>' +
         '<p class="text-sm text-gray-200 mb-2 line-clamp-2">' + escapeHtml(e.prompt_preview || '') + '</p>' +
+        failedNote +
         (hasFooter
           ? '<div class="flex items-center justify-between gap-2 mt-1">' +
               footerLeft +
@@ -817,6 +834,17 @@ function renderEssays(essays: any[], ps: PageState) {
 
   attachEssayCardClickListeners();
   attachEssayDownloadListeners();
+  attachEssayFailedPromptBankListeners();
+}
+
+function attachEssayFailedPromptBankListeners() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('#essays-list .essay-card__failed-action[data-failed-action="prompt-bank"]');
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+  });
 }
 
 function attachEssayCardClickListeners() {
@@ -1088,6 +1116,9 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
     syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     renderPromptBank(ps, ms);
     if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
@@ -1103,6 +1134,9 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = []; ps.pbRendered = false;
     syncPromptBankEntrypoints(false);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     const list = $('pb-list');
     if (list) list.textContent = 'Không tải được kho đề. Vui lòng thử lại.';
     throw err;
@@ -1259,20 +1293,7 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (isNaN(t)) return null;
-  const diffHrs = (t - Date.now()) / 3600000;
-  if (diffHrs < 0) {
-    const od = Math.floor(-diffHrs / 24);
-    return { urgency: 'overdue', label: od >= 1 ? 'Quá hạn ' + od + ' ngày' : 'Quá hạn hôm nay' };
-  }
-  if (diffHrs < 24) {
-    const h = Math.max(1, Math.round(diffHrs));
-    return { urgency: 'urgent', label: 'Còn ' + h + ' giờ' };
-  }
-  const days = Math.ceil(diffHrs / 24);
-  return { urgency: diffHrs < 72 ? 'soon' : 'normal', label: 'Còn ' + days + ' ngày' };
+  return formatWritingDeadline(iso);
 }
 
 function renderDeadlines(assignments: any[]) {
@@ -1284,7 +1305,7 @@ function renderDeadlines(assignments: any[]) {
 
   const withDeadline = (assignments || [])
     // Khối này có tên “sắp đến hạn”. Bài đã quá hạn vẫn xuất hiện ở thẻ bài
-    // chính với trạng thái riêng; trộn nó vào đây khiến tiêu đề nói sai.
+    // chính với nhãn quá hạn ở dòng hạn; trộn nó vào đây khiến tiêu đề nói sai.
     .filter((a: any) => {
       if (!a.deadline) return false;
       const deadline = new Date(a.deadline).getTime();
@@ -1337,9 +1358,7 @@ function buildAssignmentCardHtml(a: any): string {
       (a.draft_word_count || 0) + ' từ' + escapeHtml(rel) + '</p>';
   }
 
-  const deadlineLine = a.deadline
-    ? '<span class="text-xs text-amber-300">Hạn: ' + formatDate(a.deadline) + '</span>'
-    : '';
+  const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
   const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
