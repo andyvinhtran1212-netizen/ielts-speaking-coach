@@ -230,40 +230,40 @@ export function AdminVocabTopics() {
 
   return <main className="avv-shell avv-console-shell avv-topic-console">
     <header className="avv-stats-hero">
-      <div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Cấu trúc chương trình</p><h1>Chủ đề nội dung</h1><p>Tổ chức từ vựng và Quick‑Check bank theo một topic spine duy nhất. Mọi trạng thái hiển thị đều được đọc lại từ backend.</p></div>
-      <label className="avv-scope-control">Khu vực<select aria-label="Khu vực nội dung" value={skill} disabled={busy} onChange={(event) => chooseSkill(event.target.value as Skill)}><option value="vocab">Từ vựng</option><option value="grammar">Grammar</option></select></label>
+      <div><a href="/admin/vocab">← Không gian từ vựng</a><p className="avv-eyebrow">Cấu trúc chương trình</p><h1>Chủ đề nội dung</h1><p>Tổ chức từ vựng và ngân hàng kiểm tra nhanh theo một khung chủ đề duy nhất. Mọi trạng thái hiển thị đều được đọc lại từ máy chủ.</p></div>
+      <label className="avv-scope-control">Khu vực<select aria-label="Khu vực nội dung" value={skill} disabled={busy} onChange={(event) => chooseSkill(event.target.value as Skill)}><option value="vocab">Từ vựng</option><option value="grammar">Ngữ pháp</option></select></label>
     </header>
 
     {notice ? <p className={`avv-banner is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</p> : null}
     <div className="avv-topic-layout">
       <aside className="avv-topic-rail">
         <form className="avv-create-card" onSubmit={(event) => { event.preventDefault(); void createTopic(); }}>
-          <div><p className="avv-eyebrow">Topic mới</p><h2>Tạo chủ đề</h2></div>
+          <div><p className="avv-eyebrow">Chủ đề mới</p><h2>Tạo chủ đề</h2></div>
           <label>Tên chủ đề<input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="Work & Careers" /></label>
           <label>Slug (tuỳ chọn)<input value={newSlug} onChange={(event) => setNewSlug(event.target.value)} placeholder="Tự sinh nếu để trống" /></label>
           <button className="btn-primary" type="submit" disabled={busy}>{busy ? 'Đang xác minh…' : 'Tạo chủ đề'}</button>
         </form>
         <section className="avv-topic-list" aria-label="Danh sách chủ đề">
-          <header><h2>Danh sách</h2><span>{topics.length} topic</span></header>
-          {loading ? <div className="avv-state">Đang tải topics…</div> : topics.length === 0 ? <div className="avv-state">Chưa có topic trong khu vực này.</div> : topics.map((topic) => <button key={topic.id} type="button" className={topic.id === selectedId ? 'is-active' : ''} aria-pressed={topic.id === selectedId} onClick={() => chooseTopic(topic.id)}><span><strong>{topic.title}</strong><small>{topic.slug}</small></span><span className={`avv-chip is-${topic.published ? 'teal' : 'muted'}`}>{topic.published ? 'live' : 'hidden'}</span></button>)}
+          <header><h2>Danh sách</h2><span>{topics.length} chủ đề</span></header>
+          {loading ? <div className="avv-state">Đang tải danh sách chủ đề…</div> : topics.length === 0 ? <div className="avv-state">Chưa có chủ đề trong khu vực này.</div> : topics.map((topic) => <button key={topic.id} type="button" className={topic.id === selectedId ? 'is-active' : ''} aria-pressed={topic.id === selectedId} onClick={() => chooseTopic(topic.id)}><span><strong>{topic.title}</strong><small>{topic.slug}</small></span><span className={`avv-chip is-${topic.published ? 'teal' : 'muted'}`}>{topic.published ? 'live' : 'hidden'}</span></button>)}
         </section>
       </aside>
 
       <section className="avv-topic-detail">
-        {detailLoading ? <div className="avv-state">Đang tải canonical bundle…</div> : !bundle || !draft ? <div className="avv-state">Chọn một topic để xem nội dung liên kết.</div> : <>
-          <div className="avv-topic-detail__head"><div><p className="avv-eyebrow">{bundle.topic.slug}</p><h2>{bundle.topic.title}</h2></div><div className="avv-topic-totals"><span><strong>{bundle.counts.vocabCards}</strong> từ</span><span><strong>{bundle.counts.quizBanks}</strong> bank</span></div></div>
+        {detailLoading ? <div className="avv-state">Đang tải chi tiết chủ đề…</div> : !bundle || !draft ? <div className="avv-state">Chọn một chủ đề để xem nội dung liên kết.</div> : <>
+          <div className="avv-topic-detail__head"><div><p className="avv-eyebrow">{bundle.topic.slug}</p><h2>{bundle.topic.title}</h2></div><div className="avv-topic-totals"><span><strong>{bundle.counts.vocabCards}</strong> từ</span><span><strong>{bundle.counts.quizBanks}</strong> bộ đề</span></div></div>
           <form className="avv-topic-form" onSubmit={(event) => { event.preventDefault(); void saveTopic(); }}>
             <label>Tên<input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
             <label>Tên tiếng Việt<input value={draft.titleVi} onChange={(event) => setDraft({ ...draft, titleVi: event.target.value })} /></label>
             <label className="is-wide">Mô tả<textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
             <label>Thứ tự<input type="number" step="1" value={draft.order} onChange={(event) => setDraft({ ...draft, order: event.target.value })} /></label>
-            <label className="avv-check"><input type="checkbox" checked={draft.published} onChange={(event) => setDraft({ ...draft, published: event.target.checked })} />Hiển thị topic</label>
+            <label className="avv-check"><input type="checkbox" checked={draft.published} onChange={(event) => setDraft({ ...draft, published: event.target.checked })} />Hiển thị chủ đề</label>
             <div className="avv-topic-form__actions"><button className="btn-danger" type="button" disabled={busy} onClick={() => setConfirmState({ kind: 'topic', item: bundle.topic })}>Xóa topic</button><button className="btn-primary" type="submit" disabled={busy}>{busy ? 'Đang xác minh…' : 'Lưu thay đổi'}</button></div>
           </form>
 
           <section className="avv-linked-section">
-            <header><div><p className="avv-eyebrow">Ngân hàng kiểm tra</p><h3>Quick‑Check banks</h3></div><a className="btn-secondary" href={`/admin/vocab/quiz?skill_area=${skill}&topic=${bundle.topic.id}`}>+ Import bank</a></header>
-            {bundle.banks.length === 0 ? <div className="avv-state">Chưa có bank gắn với topic này.</div> : <div className="avv-bank-list">{bundle.banks.map((bank) => <article key={bank.id}><div><strong>{bank.code}</strong><span>{bank.title || 'Chưa đặt tiêu đề'} · {bank.wordsCount} từ</span>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</div><span className={`avv-chip is-${bank.revisionState === 'unknown' ? 'warning' : bank.published ? 'teal' : 'muted'}`}>{bankStateLabel(bank)}</span><div><button className="btn-secondary" type="button" disabled={busy} onClick={() => void showAnalytics(bank)}>Phân tích</button><button className="btn-secondary" type="button" disabled={busy || !bankCanManage(bank)} onClick={() => void toggleBank(bank)}>{bank.published ? 'Ẩn' : 'Hiện'}</button><button className="btn-danger" type="button" disabled={busy || !bankCanManage(bank)} onClick={() => setConfirmState({ kind: 'bank', item: bank })}>Xóa</button></div></article>)}</div>}
+            <header><div><p className="avv-eyebrow">Ngân hàng kiểm tra</p><h3>Bộ đề kiểm tra nhanh</h3></div><a className="btn-secondary" href={`/admin/vocab/quiz?skill_area=${skill}&topic=${bundle.topic.id}`}>+ Nhập bộ đề</a></header>
+            {bundle.banks.length === 0 ? <div className="avv-state">Chưa có bộ đề gắn với chủ đề này.</div> : <div className="avv-bank-list">{bundle.banks.map((bank) => <article key={bank.id}><div><strong>{bank.code}</strong><span>{bank.title || 'Chưa đặt tiêu đề'} · {bank.wordsCount} từ</span>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</div><span className={`avv-chip is-${bank.revisionState === 'unknown' ? 'warning' : bank.published ? 'teal' : 'muted'}`}>{bankStateLabel(bank)}</span><div><button className="btn-secondary" type="button" disabled={busy} onClick={() => void showAnalytics(bank)}>Phân tích</button><button className="btn-secondary" type="button" disabled={busy || !bankCanManage(bank)} onClick={() => void toggleBank(bank)}>{bank.published ? 'Ẩn' : 'Hiện'}</button><button className="btn-danger" type="button" disabled={busy || !bankCanManage(bank)} onClick={() => setConfirmState({ kind: 'bank', item: bank })}>Xóa</button></div></article>)}</div>}
             {analyticsBankId ? <div className="avv-inline-analytics">{!analytics ? <p>Đang tải phân tích…</p> : <><header><strong>Từ dễ sai</strong><span>{analytics.sessionCount} phiên</span></header>{analytics.items.length ? <div className="avv-table-wrap"><table className="avv-table"><thead><tr><th>Từ / điểm</th><th>Sai</th><th>Lần</th><th>Tỉ lệ sai</th></tr></thead><tbody>{analytics.items.slice(0, 10).map((row) => <tr key={row.label}><td data-label="Từ / điểm"><strong>{row.label}</strong></td><td data-label="Sai">{row.wrong}</td><td data-label="Lần">{row.total}</td><td data-label="Tỉ lệ sai">{Math.round(row.errorRate * 100)}%</td></tr>)}</tbody></table></div> : <p>Chưa có lượt làm nào.</p>}{analytics.skills.length ? <p className="avv-skill-summary">Theo kỹ năng: {analytics.skills.map((row) => `${row.label} ${Math.round(row.errorRate * 100)}%`).join(' · ')}</p> : null}</>}</div> : null}
           </section>
 
