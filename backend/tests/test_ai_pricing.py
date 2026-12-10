@@ -201,8 +201,8 @@ def test_unit_rate_version_without_tier_is_unchanged():
     assert version == "openai:whisper-1:2023-03-01:open"
 
 
-# OpenAI chat rows are text-only (Sentence Lab); their image budget is refused.
-_TEXT_ONLY_TOKEN_MODELS = {("openai", "gpt-6.1-terra")}
+# OpenAI chat & realtime-audio rows accept no image input; their image budget is refused.
+_TEXT_ONLY_TOKEN_MODELS = {("openai", "gpt-6.1-terra"), ("openai", "gpt-realtime-2.1-mini")}
 
 
 def test_every_token_model_has_a_dated_image_rule():

@@ -528,4 +528,51 @@ describe('EXAMREAD-0067 H49: full-test gate, new-attempt box, automatic submit r
       expect(submits()).toBe(before);
     });
   });
+
+  it('jumps to a question cleanly when jsdom omits scrollIntoView and cancels pending rAF on supersede/unmount', async () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 100;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = ++nextId;
+      callbacks.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      callbacks.delete(id);
+    });
+
+    setup({ boot: () => ({ test: test(), in_progress: attempt() }) });
+    const { unmount } = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+
+    expect((document.createElement('div') as { scrollIntoView?: unknown }).scrollIntoView).toBeUndefined();
+
+    const beforeJumpCalls = rafSpy.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: /^Passage 2:/ }));
+    expect(rafSpy).toHaveBeenCalledTimes(beforeJumpCalls + 1);
+    const firstFrameId = rafSpy.mock.results.at(-1)?.value as number;
+    expect(document.getElementById('q-2')).toBeTruthy();
+
+    expect(() => {
+      act(() => {
+        const cb = callbacks.get(firstFrameId);
+        callbacks.delete(firstFrameId);
+        cb?.(0);
+      });
+    }).not.toThrow();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Passage 1:/ }));
+    expect(rafSpy).toHaveBeenCalledTimes(beforeJumpCalls + 2);
+    const secondFrameId = rafSpy.mock.results.at(-1)?.value as number;
+
+    fireEvent.click(screen.getByRole('button', { name: /^Passage 2:/ }));
+    expect(cancelSpy).toHaveBeenCalledWith(secondFrameId);
+    const thirdFrameId = rafSpy.mock.results.at(-1)?.value as number;
+    expect(callbacks.has(thirdFrameId)).toBe(true);
+
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledWith(thirdFrameId);
+    expect(callbacks.has(thirdFrameId)).toBe(false);
+  });
 });

@@ -94,13 +94,15 @@ describe('/account/orders', () => {
     }
   });
 
-  it('empty: the message, no table, and no link to a page that is not live', async () => {
+  it('empty: the message, no table, no link to a page that is not live, and live Library/Help next steps', async () => {
     pages.first = { items: [], next_cursor: null };
     await mount();
     expect(screen.getByRole('heading', { name: 'Bạn chưa đăng ký khoá nào.' })).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Xem các khoá online' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+    expect(screen.getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
   });
 
   it('"Xem thêm" reads the next page with the cursor and appends; a failed page says so and keeps the rows', async () => {
