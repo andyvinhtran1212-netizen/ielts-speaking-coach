@@ -51,7 +51,7 @@ function install(lesson: unknown = LESSON, saved: unknown = { video_position_sec
 
 beforeEach(() => { replace.mockClear(); chunkLoaded.mockClear(); params.value = { courseCode: 'C1', lessonCode: 'B02' };
   learnerMe.current = { status: 'ready', me: { id: 'u1', learner_v2_enabled: true } }; });
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 const mount = () => render(<LessonPage courseCode="C1" lessonCode="B02" />);
 
@@ -244,6 +244,7 @@ it.each([
   [403, 'course_access_required', {}, 'Tiến độ không được lưu nữa.', 'Xem các khoá học'],
   [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.', 'Xem các khoá học'],
 ])('a save the server refuses for good (%i %s) says so with a way on, and is not retried', async (status, code, extra, title, link) => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 4, completed: false });
   const view = mount();
   await waitFor(() => expect(patchWith).toHaveBeenCalledWith('/api/course/lessons/l2/progress', { opened: true }));
@@ -266,6 +267,7 @@ it.each([
   [403, 'course_access_expired', { can_renew: false }, 'Tiến độ không được lưu nữa.'],
   [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
 ])('an opening save refused for good (%i %s) shows the notice and is not retried', async (status, code, extra, title) => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 2, completed: false });
@@ -283,6 +285,7 @@ it.each([
   [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.'],
   [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
 ])('"Đánh dấu đã đọc" refused for good (%i %s) shows the notice with a way on', async (status, code, extra, title) => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   const lesson = { ...LESSON, video: { source: 'private_host', ref: null, seconds: 60, available: false } };
   install(lesson, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false });
   mount();
@@ -327,6 +330,7 @@ describe.each(MARK_CASES)('%s: the mark button', (_name, lesson, label) => {
     [403, 'course_access_required', {}, 'Tiến độ không được lưu nữa.', 'Xem các khoá học'],
     [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.', 'Xem các khoá học'],
   ])('a refusal for good (%i %s) shows the notice and every mark button goes away', async (status, code, extra, title, link) => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
     installMark(lesson, () => { throw httpError(status, code, extra); });
     await mountAndSettle();
     fireEvent.click(await screen.findByRole('button', { name: label }));
@@ -689,4 +693,20 @@ it('practice block renders unattempted, attempted, and hidden states (D-022)', a
   await screen.findByRole('heading', { name: 'Thì quá khứ', level: 1 });
   expect(screen.queryByRole('heading', { name: /Luyện tập/ })).toBeNull();
   expect(screen.queryByRole('link', { name: /Bắt đầu luyện|Luyện lại/ })).toBeNull();
+});
+
+it.each([
+  [403, 'course_access_expired', { can_renew: true }, 'Tiến độ không được lưu nữa.'],
+  [403, 'course_access_required', {}, 'Tiến độ không được lưu nữa.'],
+  [404, 'lesson_not_found', {}, 'Bài học này không còn nữa.'],
+])('K-D52-S021: with AVER_PUBLIC_COMMERCE off (%i %s), save-refused notice links to /account instead of /courses', async (status, code, extra, title) => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
+  install(LESSON, { video_position_seconds: 0, max_position_seconds: 0, epoch: 1, completed: false });
+  patchWith.mockImplementation(async () => { throw httpError(status, code, extra); });
+  mount();
+  expect(await screen.findByText(title)).toBeTruthy();
+  const fallbackLink = screen.getByRole('link', { name: 'Khoá học và lượt AI' }) as HTMLAnchorElement;
+  expect(fallbackLink.getAttribute('href')).toBe('/account');
+  expect(screen.queryByRole('link', { name: /Gia hạn khoá học|Xem các khoá học/ })).toBeNull();
+  expect(document.querySelector('a[href="/courses"]')).toBeNull();
 });

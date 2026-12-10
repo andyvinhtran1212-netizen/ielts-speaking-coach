@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { redirectUnderAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import { writingStatusHref } from '@/lib/admin-writing-status-model.mjs';
 import { firstSearchParams, redirectNoticeHref, searchParamText } from '@/lib/redirect-notice-model.mjs';
 
@@ -18,9 +19,13 @@ async function AdminWritingStatusBody({ searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
+  const essayId = searchParamText(params.essay_id) || searchParamText(params.id);
+  redirectUnderAdminFrameV2('/admin/writing/status', {
+    essay_id: essayId || undefined,
+  });
   const embed = params.embed === '1';
   // G02-T12: without an essay, back to the queue it came from (filters kept).
-  if (!searchParamText(params.essay_id) && !searchParamText(params.id)) {
+  if (!essayId) {
     redirect(redirectNoticeHref(writingStatusHref('queue', firstSearchParams(params))));
   }
   return <aver-admin-chrome active="writing" subsection="queue" embed={embed ? '' : undefined}>

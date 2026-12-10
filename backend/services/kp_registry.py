@@ -69,8 +69,8 @@ def resolve_vocab(slug: str, known: Optional[set[str]] = None) -> Optional[str]:
 
 def label_for(kp_type: str, ref_slug: str) -> dict:
     """Human-facing metadata for a KP ref so the frontend can show a real title
-    and (for grammar) deep-link to /grammar/{category}/{slug}. Returns {} when the
-    asset is unknown; never raises."""
+    and deep-link grammar/vocab refs to their article routes. Returns {} (or
+    fallback title for missing vocab/skill) when unknown; never raises."""
     if kp_type == "grammar":
         a = grammar_service.articles_by_slug.get(ref_slug)
         if not a:
@@ -78,7 +78,12 @@ def label_for(kp_type: str, ref_slug: str) -> dict:
         return {"category": a.get("category"), "title": a.get("title") or ref_slug}
     if kp_type == "vocab":
         a = vocab_service.articles_by_slug.get(ref_slug)
-        return {"title": (a.get("headword") if a else None) or ref_slug}
+        if not a:
+            return {"title": ref_slug}
+        out = {"title": a.get("headword") or ref_slug}
+        if a.get("category"):
+            out["category"] = a["category"]
+        return out
     if kp_type == "skill":
         return {"title": SKILL_LABELS.get(ref_slug, ref_slug)}
     return {}

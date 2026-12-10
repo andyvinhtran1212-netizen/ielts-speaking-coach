@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
 
@@ -13,7 +14,9 @@ export default function AdminClassesPage() {
   return (
     <aver-admin-chrome active="classes" subsection="classes">
       <AdminAccessGate>
-        <AdminClassesDirectory />
+        <Suspense fallback={null}>
+          <AdminClassesDirectory />
+        </Suspense>
       </AdminAccessGate>
     </aver-admin-chrome>
   );

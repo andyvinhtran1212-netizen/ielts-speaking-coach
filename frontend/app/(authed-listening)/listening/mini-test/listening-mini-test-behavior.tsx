@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningMiniTestShell } from './page-shell';
@@ -20,6 +21,7 @@ interface RawListeningTest {
   user_best_score?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
 }
 
 interface ListeningMiniTest {
@@ -31,6 +33,7 @@ interface ListeningMiniTest {
   bestScore: string | null;
   attemptCount: number;
   submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
 }
 
 type LoadState =
@@ -83,6 +86,7 @@ function normalizeTests(items: unknown[]): ListeningMiniTest[] {
       bestScore: displayValue(raw.user_best_score),
       attemptCount: nonNegativeInteger(raw.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw.user_submitted_attempt_count),
+      hasResumableAttempt: raw.user_has_resumable_attempt === true,
     }];
   }).sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
@@ -232,6 +236,12 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
             ) : null}
             {filteredTests.map((test) => {
               const attempted = test.submittedAttemptCount > 0;
+              const resumable = test.hasResumableAttempt;
+              const cardCopy = listeningResumeCardCopy({
+                resumable,
+                attempted,
+                doneStatus: 'Đã luyện',
+              });
               return (
                 <article
                   className="lt-card"
@@ -241,8 +251,8 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                 >
                   <div className="lt-card__head">
                     <div className="lt-card-code">{test.catalogId || 'MINI TEST'}</div>
-                    <span className={`lt-card-status${attempted ? ' is-done' : ''}`}>
-                      {attempted ? 'Đã luyện' : 'Chưa làm'}
+                    <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
+                      {cardCopy.statusLabel}
                     </span>
                   </div>
                   <div className="lt-card-title">{test.title}</div>
@@ -251,18 +261,19 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                     {test.bestScore != null ? (
                       <span>Điểm tốt nhất: <strong>{test.bestScore} điểm</strong></span>
                     ) : null}
-                    {test.attemptCount > 0 ? (
-                      <span>Đã làm: <strong>{test.attemptCount}</strong> lần</span>
-                    ) : (
+                    {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
+                    {test.submittedAttemptCount > 0 ? (
+                      <span>Đã làm: <strong>{test.submittedAttemptCount}</strong> lần</span>
+                    ) : !cardCopy.resumeHint ? (
                       <span>Chưa làm</span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="lt-card-actions">
                     <a
-                      className={attempted ? 'lt-card-cta secondary' : 'lt-card-cta'}
+                      className={attempted && !resumable ? 'lt-card-cta secondary' : 'lt-card-cta'}
                       href={admitCorePlayer('listening_test', { id: test.id, from: 'mini' })}
                     >
-                      {attempted ? 'Làm lại' : 'Bắt đầu'} <span aria-hidden="true">→</span>
+                      {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu'}</>} <span aria-hidden="true">→</span>
                     </a>
                     <a
                       className="lt-card-cta secondary"

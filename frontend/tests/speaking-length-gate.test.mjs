@@ -270,7 +270,7 @@ describe('submission entry points enforce the existing duration floor', () => {
               _sessionData: { part }, _elapsedSecs: seconds, _recordedBlob: {},
               _currentQ: { id: 'q' }, _testMode: mode, _sessionId: 's',
               _playerActive: true, _playerGeneration: 1, _processingRun: 1,
-              _processingTimer: null, _recordingDirty: true,
+              _processingTimer: null, _recordingDirty: true, _p2DiscardRequested: false,
               _handleAudioTooShort: (detail) => { rejected = detail; },
               _showRecError: () => assert.fail('unexpected recording error'),
               _startProcessing: () => { submitted++; },
@@ -307,7 +307,7 @@ describe('Part 2 recorder-to-submission duration gate', () => {
     PRACTICE_JS.indexOf('  function submitRecording()'));
   const part2 = PRACTICE_JS.slice(PRACTICE_JS.indexOf('  function _handleP2RecordedBlob('),
     PRACTICE_JS.indexOf('  function _renderP2SpeakTimer()'));
-  const stop = PRACTICE_JS.slice(PRACTICE_JS.indexOf('  function stopP2SpeakingEarly()'),
+  const stop = PRACTICE_JS.slice(PRACTICE_JS.indexOf('  function _renderP2SpeakMinHint()'),
     PRACTICE_JS.indexOf('  function _startP2Waveform()'));
   const minimums = PRACTICE_JS.match(/var MIN_RECORD_SEC\s*=\s*(\{[^;]+\});/)[1];
 
@@ -317,7 +317,7 @@ describe('Part 2 recorder-to-submission duration gate', () => {
         test(`${native ? 'native' : 'legacy'} Part 2 ${mode}: ${seconds}s take`, async () => {
           let now = 0, nextTimer = 0;
           const timers = new Map();
-          const submissions = [], rejections = [];
+          const submissions = [], rejections = [], views = [];
           let advanced = 0;
           class FakeMediaRecorder {
             static isTypeSupported() { return true; }
@@ -348,9 +348,12 @@ describe('Part 2 recorder-to-submission duration gate', () => {
             _audioChunks: [], _recordedBlob: null, _recordingDirty: false,
             _elapsedSecs: 999, _analyser: null, _stream: null, _audioCtx: null,
             _recorder: null, _p2SpeakTimerId: null, _p2SpeakSecsLeft: 0,
+            _p2SpeakingStartedAt: null, _p2EarlyStopDialogOpen: false, _p2DiscardRequested: false,
             P2_SPEAK_SEC: 120,
+            _resetRecorder: () => { if (native) controller.reset(); }, _clearP2SubmissionRetry: () => {}, _showP2Cue: () => {},
             _getNativeRecorder: () => native ? controller : null,
             _getNativePlayer: () => native ? {} : null,
+            _updateNativeView: (section, patch) => { views.push([section, patch]); return true; },
             _startManagedCountdown: () => 1, _startManagedInterval: () => 1,
             _startManagedTimeout: () => {}, _clearManagedEffect: () => {},
             _renderP2SpeakTimer: () => {}, _startP2Waveform: () => {},
@@ -374,7 +377,7 @@ describe('Part 2 recorder-to-submission duration gate', () => {
             ${part2}
             ${stop}
             return { start: _startP2Speaking, stop: stopP2SpeakingEarly,
-              elapsed: () => _elapsedSecs };
+              confirmEarlyStop: confirmP2EarlyStop, elapsed: () => _elapsedSecs };
           `)(...Object.values(env));
           try {
             await player.start();
@@ -385,10 +388,20 @@ describe('Part 2 recorder-to-submission duration gate', () => {
             }
             if (native) assert.equal(controller.isRecording(), true, 'Part 2 has no recorder cap');
             player.stop();
-            assert.equal(player.elapsed(), seconds);
-            assert.equal(submissions.length, seconds >= 80 ? 1 : 0);
-            assert.deepEqual(rejections, seconds < 80
-              ? [{ part: 2, duration_seconds: seconds, min_seconds: 80 }] : []);
+            if (mode === null && seconds < 80) {
+              assert.equal(rejections.length, 0, 'practice mode <80s opens confirm dialog first');
+              assert.equal(views.at(-1)?.[1]?.earlyStopDialogVisible, true);
+              player.confirmEarlyStop(true);
+              assert.equal(player.elapsed(), 0);
+              assert.equal(submissions.length, 0);
+              assert.deepEqual(rejections, []);
+            } else {
+              assert.ok(!views.some(([, p]) => p.earlyStopDialogVisible === true));
+              assert.equal(player.elapsed(), seconds);
+              assert.equal(submissions.length, seconds >= 80 ? 1 : 0);
+              assert.deepEqual(rejections, seconds < 80
+                ? [{ part: 2, duration_seconds: seconds, min_seconds: 80 }] : []);
+            }
             assert.equal(advanced, seconds >= 80 && mode === 'test_full' ? 1 : 0);
             if (submissions.length) {
               assert.equal(submissions[0].questionId, 'q2');
@@ -402,5 +415,312 @@ describe('Part 2 recorder-to-submission duration gate', () => {
         });
       }
     }
+  }
+});
+
+describe('SPK-P2-MINLEN-1 — Part 2 minimum hint, early-stop dialog, timeout, and inline too-short', () => {
+  const prepStart = PRACTICE_JS.indexOf('  function _clearP2SubmissionRetry()');
+  const prepEnd = PRACTICE_JS.indexOf('  function _renderP2PrepTimer()', prepStart);
+  const part2Start = PRACTICE_JS.indexOf('  function _handleP2RecordedBlob(');
+  const part2End = PRACTICE_JS.indexOf('  function _renderP2SpeakTimer()', part2Start);
+  const hintStart = PRACTICE_JS.indexOf('  function _renderP2SpeakMinHint()');
+  const hintEnd = PRACTICE_JS.indexOf('  function _startP2Waveform()', hintStart);
+  const shortStart = PRACTICE_JS.indexOf('  function _handleAudioTooShort(detail)');
+  const shortEnd = PRACTICE_JS.indexOf('  // ── STATE: Feedback', shortStart);
+  const uploadStart = PRACTICE_JS.indexOf('  async function _uploadAndGrade(');
+  const uploadEnd = PRACTICE_JS.indexOf('  function _gradeMissingPersist(', uploadStart);
+  const minimums = PRACTICE_JS.match(/var MIN_RECORD_SEC\s*=\s*(\{[^;]+\});/)[1];
+
+  function createHarness({ native = true, mode = null, examRoom = false, minFloor } = {}) {
+    let now = 0, nextTimer = 0;
+    const recTimers = new Map();
+    const alerts = [], views = [], submissions = [];
+    let activeCountdown = null, activeInterval = null, activeTimeout = null;
+    class FakeMediaRecorder {
+      static isTypeSupported() { return true; }
+      constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; }
+      start() { this.state = 'recording'; }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable({ data: new Blob(['audio']) });
+        this.onstop();
+      }
+    }
+    const stream = { active: true, getTracks: () => [{ stop() {} }] };
+    const controller = new SpeakingRecorderController({
+      mediaDevices: { getUserMedia: async () => stream },
+      MediaRecorderCtor: FakeMediaRecorder,
+      BlobCtor: Blob,
+      setIntervalFn(fn) { recTimers.set(++nextTimer, fn); return nextTimer; },
+      clearIntervalFn(id) { recTimers.delete(id); },
+    });
+    const env = {
+      _sessionData: { part: 2 }, _currentQ: { id: 'q2', question_text: 'Book?' }, _sessionId: 's',
+      _testMode: mode, _playerGeneration: 1, _playerActive: true, _processingRun: 1, _processingTimer: null,
+      _audioChunks: [], _recordedBlob: null, _recordingDirty: false,
+      _elapsedSecs: 0, _analyser: null, _stream: null, _audioCtx: null,
+      _recorder: null, _p2SpeakTimerId: null, _p2SpeakSecsLeft: 0,
+      _p2PrepTimerId: null, _p2PrepSecsLeft: 0,
+      _p2RetryPlaybackUrl: null, _p2RetryQuestionId: null, _p2NotesRevision: 0,
+      _p2SpeakingStartedAt: null, _p2EarlyStopDialogOpen: false, _p2DiscardRequested: false,
+      P2_PREP_SEC: 60, P2_SPEAK_SEC: 120,
+      _showP2Cue: () => { views.push(['cue', true]); },
+      _getNativeRecorder: () => native ? controller : null,
+      _getNativePlayer: () => native ? {} : null,
+      _getNativeSubmission: () => null,
+      _knownResponseId: () => null,
+      _submitResponseTransport: async () => {
+        const err = new Error('too short');
+        err.detail = { code: 'audio_too_short', part: 2, duration_seconds: 68.4, min_seconds: 80 };
+        throw err;
+      },
+      _updateNativeView: (section, patch) => { views.push([section, patch]); return true; },
+      _renderP2SpeakTimer: () => {},
+      _renderP2PrepTimer: () => {},
+      _startP2Waveform: () => {},
+      _stopWaveform: () => {},
+      _stopAITts: () => {},
+      _cancelSpeech: () => {},
+      _revokeManagedObjectUrl: () => {},
+      _createManagedObjectUrl: () => '',
+      advanceTimersSecond: () => { now += 1000; for (const t of [...recTimers.values()]) t(); },
+      setTimeoutCallback: (fn) => { activeTimeout = fn; },
+      flushTimeoutCallback: () => { if (activeTimeout) { const fn = activeTimeout; activeTimeout = null; fn(); } },
+      recordSubmission: (item) => submissions.push(item),
+      _releaseRecorderResources: () => assert.fail('unexpected recorder release'),
+      showState: (st) => { views.push(['state', st]); },
+      _tts: () => {},
+      _submitGradingEager: () => { submissions.push('eager'); },
+      _advanceTestMode: () => {},
+      _showRecSub: () => {},
+      _renderRecordedPlayback: () => {},
+      _renderRecordedLengthHint: () => {},
+      _showRecError: () => {},
+      _handlePersistFailure: () => {},
+      _gradeMissingPersist: () => false,
+      _showFeedback: () => {},
+      showError: (m) => assert.fail(m),
+      navigator: { mediaDevices: { getUserMedia: async () => stream } },
+      window: { alert: (m) => alerts.push(m) },
+      $: () => null,
+      MediaRecorder: FakeMediaRecorder, Blob,
+      Date: { now: () => now },
+      _mimeCandidates: () => ['audio/webm'],
+    };
+    const api = new Function(...Object.keys(env), `
+      var MIN_RECORD_SEC = ${minFloor || minimums};
+      ${PRACTICE_ROOM_OFF.replace('var _examRoomMode = false;', `var _examRoomMode = ${examRoom};`)}
+      var _recordedBlob = null;
+      var activeCountdown = null, activeInterval = null;
+      function _resetRecorder() {
+        var nr = _getNativeRecorder();
+        if (nr) nr.reset();
+        else if (_recorder && _recorder.state !== 'inactive') {
+          _recorder.onstop = null;
+          try { _recorder.stop(); } catch (_) {}
+        }
+        _recorder = null;
+        _audioChunks = [];
+        _recordedBlob = null;
+        _recordingDirty = false;
+        _elapsedSecs = 0;
+      }
+      function _startProcessing(blob, qid) { recordSubmission({ blob, qid }); }
+      function _startManagedCountdown(_key, opts) { activeCountdown = opts; return 'cd-1'; }
+      function _startManagedInterval(key, fn) {
+        if (key === 'p2-speak-countdown') { activeInterval = fn; return 'int-1'; }
+        return key;
+      }
+      function _startManagedTimeout(_key, fn) { setTimeoutCallback(fn); return 'to-1'; }
+      function _clearManagedEffect(_key, id) {
+        if (id === 'cd-1') activeCountdown = null;
+        if (id === 'int-1') activeInterval = null;
+      }
+      ${PRACTICE_JS.slice(PRACTICE_JS.indexOf('  function _checkRecordedLength()'), PRACTICE_JS.indexOf('  function submitRecording()'))}
+      ${PRACTICE_JS.slice(uploadStart, uploadEnd)}
+      ${PRACTICE_JS.slice(shortStart, shortEnd)}
+      ${PRACTICE_JS.slice(prepStart, prepEnd)}
+      ${PRACTICE_JS.slice(part2Start, part2End)}
+      ${PRACTICE_JS.slice(hintStart, hintEnd)}
+      return {
+        startSpeaking: _startP2Speaking,
+        stopEarly: stopP2SpeakingEarly,
+        confirmEarlyStop: confirmP2EarlyStop,
+        startPrep: startP2Prep,
+        clearRetry: _clearP2SubmissionRetry,
+        uploadAndGrade: _uploadAndGrade,
+        tick(seconds) {
+          for (let i = 0; i < seconds; i++) {
+            advanceTimersSecond();
+            if (activeCountdown) {
+              const rem = _p2SpeakSecsLeft - 1;
+              if (rem > 0) activeCountdown.onTick(rem);
+              else { _p2SpeakSecsLeft = 0; activeCountdown.onDone(); }
+            } else if (activeInterval) {
+              activeInterval();
+            }
+          }
+        },
+        flushDoneDelay: flushTimeoutCallback,
+        setElapsed(s) { _elapsedSecs = s; },
+        timerRunning: () => Boolean(activeCountdown || activeInterval),
+      };
+    `)(...Object.values(env));
+    api.isRecording = () => (native ? controller.isRecording() : true);
+    return { api, alerts, views, submissions, controller };
+  }
+
+  for (const native of [true, false]) {
+    test(`practice mode (${native ? 'native' : 'interval'}) updates countdown hint dynamically from MIN_RECORD_SEC[2]`, async () => {
+      const h = createHarness({ native, mode: null });
+      try {
+        await h.api.startSpeaking();
+        let hints = h.views.filter(([s, p]) => s === 'part2' && 'speakMinHint' in p).map(([, p]) => p.speakMinHint);
+        assert.equal(hints.at(-1), 'Nói ít nhất 1 phút 20 giây để được chấm. Còn 80 giây nữa là đủ.');
+        h.api.tick(68);
+        hints = h.views.filter(([s, p]) => s === 'part2' && 'speakMinHint' in p).map(([, p]) => p.speakMinHint);
+        assert.equal(hints.at(-1), 'Nói ít nhất 1 phút 20 giây để được chấm. Còn 12 giây nữa là đủ.');
+        h.api.tick(12);
+        hints = h.views.filter(([s, p]) => s === 'part2' && 'speakMinHint' in p).map(([, p]) => p.speakMinHint);
+        assert.equal(hints.at(-1), 'Đã đủ thời gian tối thiểu. Bạn có thể dừng hoặc nói tiếp tới 2 phút.');
+      } finally {
+        h.controller.destroy();
+      }
+    });
+  }
+
+  test('MIN_RECORD_SEC[2] is never hardcoded — changing cap changes hint and dialog text', async () => {
+    const h = createHarness({ native: true, mode: null, minFloor: '{ 1: 15, 2: 90, 3: 25 }' });
+    try {
+      await h.api.startSpeaking();
+      const firstHint = h.views.filter(([s, p]) => s === 'part2' && 'speakMinHint' in p).at(-1)[1].speakMinHint;
+      assert.equal(firstHint, 'Nói ít nhất 1 phút 30 giây để được chấm. Còn 90 giây nữa là đủ.');
+      h.api.tick(85);
+      h.api.stopEarly();
+      const dialog = h.views.filter(([s, p]) => s === 'part2' && p.earlyStopDialogVisible).at(-1)[1];
+      assert.equal(dialog.earlyStopSpokenText, '1 phút 25 giây');
+      assert.equal(dialog.earlyStopMinText, '1 phút 30 giây');
+    } finally {
+      h.controller.destroy();
+    }
+  });
+
+  test('early-stop dialog keeps recording & timer alive on "Nói tiếp" and clears inline message on startP2Prep', async () => {
+    const h = createHarness({ native: true, mode: null });
+    try {
+      await h.api.startSpeaking();
+      h.api.tick(68);
+      h.api.stopEarly();
+      const dialog = h.views.filter(([s, p]) => s === 'part2' && p.earlyStopDialogVisible).at(-1)[1];
+      assert.equal(dialog.earlyStopDialogVisible, true);
+      assert.equal(dialog.earlyStopSpokenText, '1 phút 08 giây');
+      assert.equal(h.api.isRecording(), true);
+      assert.equal(h.api.timerRunning(), true);
+
+      h.api.confirmEarlyStop(false);
+      assert.equal(h.views.at(-1)[1].earlyStopDialogVisible, false);
+      assert.equal(h.api.isRecording(), true);
+      assert.equal(h.api.timerRunning(), true);
+
+      h.api.stopEarly();
+      h.api.confirmEarlyStop(true);
+      assert.equal(h.alerts.length, 0);
+      assert.equal(h.submissions.length, 0);
+      assert.equal(h.api.isRecording(), false);
+      assert.equal(h.api.timerRunning(), false);
+      assert.equal(h.views.filter(([s]) => s === 'state').at(-1)[1], 'p2a');
+
+      h.api.startPrep();
+      assert.equal(h.views.filter(([s, p]) => s === 'part2' && 'tooShortMessage' in p).at(-1)[1].tooShortMessage, '');
+    } finally {
+      h.controller.destroy();
+    }
+  });
+
+  test('2-minute timeout while dialog is open closes dialog and still submits grading', async () => {
+    const h = createHarness({ native: true, mode: null });
+    try {
+      await h.api.startSpeaking();
+      h.api.tick(68);
+      h.api.stopEarly();
+      assert.equal(h.views.at(-1)[1].earlyStopDialogVisible, true);
+      h.api.tick(52);
+      const closed = h.views.filter(([s, p]) => s === 'part2' && p.earlyStopDialogVisible === false);
+      assert.ok(closed.length >= 1, 'dialog closes immediately on 2-min timeout');
+      // L3: stale confirmEarlyStop(true) after timeout closed the dialog must be a no-op.
+      const viewsBeforeStale = h.views.length;
+      h.api.confirmEarlyStop(true);
+      assert.equal(h.views.length, viewsBeforeStale);
+      h.api.flushDoneDelay();
+      assert.equal(h.submissions.length, 1);
+      assert.equal(h.alerts.length, 0);
+    } finally {
+      h.controller.destroy();
+    }
+  });
+
+  test('server 422 audio_too_short outside exam room sets inline message without alert', async () => {
+    const h = createHarness({ native: true, mode: null });
+    try {
+      h.api.setElapsed(85);
+      await h.api.uploadAndGrade(new Blob(['audio']), 'q2', 1, 1);
+      assert.equal(h.alerts.length, 0);
+      assert.equal(h.views.filter(([s, p]) => s === 'part2' && p.tooShortMessage).at(-1)[1].tooShortMessage,
+        'Lần trước bạn nói 1 phút 08 giây, chưa đủ 1 phút 20 giây nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.');
+    } finally {
+      h.controller.destroy();
+    }
+  });
+
+  for (const [label, opts] of [
+    ['test_full', { native: true, mode: 'test_full', examRoom: false }],
+    ['test_part', { native: true, mode: 'test_part', examRoom: false }],
+    ['examRoom practice', { native: true, mode: null, examRoom: true }],
+  ]) {
+    test(`${label}: omits minimum hint and early-stop confirmation dialog`, async () => {
+      const h = createHarness(opts);
+      try {
+        await h.api.startSpeaking();
+        assert.ok(h.views.every(([s, p]) => s !== 'part2' || !p.speakMinHint));
+        h.api.tick(40);
+        h.api.stopEarly();
+        assert.ok(h.views.every(([s, p]) => s !== 'part2' || !p.earlyStopDialogVisible));
+        assert.equal(h.alerts.length, 0);
+        if (opts.examRoom) {
+          assert.ok(h.views.some(([s, p]) => s === 'part2' && p.tooShort?.durationSeconds === 40));
+          assert.ok(!h.views.some(([s, p]) => s === 'part2' && p.tooShortMessage));
+        } else {
+          assert.equal(h.views.filter(([s, p]) => s === 'part2' && p.tooShortMessage).at(-1)[1].tooShortMessage,
+            'Lần trước bạn nói 40 giây, chưa đủ 1 phút 20 giây nên chưa chấm. Thử lại: bạn có thể ghi ý chính trong 1 phút chuẩn bị.');
+        }
+      } finally {
+        h.controller.destroy();
+      }
+    });
+  }
+
+  for (const native of [true, false]) {
+    test(`early-stop dialog opened at 79s and confirmed at 81s discards recording without upload (native=${native})`, async () => {
+      const h = createHarness({ native, mode: null });
+      let resetCalls = 0;
+      if (native) {
+        const origReset = h.controller.reset.bind(h.controller);
+        h.controller.reset = () => { resetCalls++; return origReset(); };
+      }
+      try {
+        await h.api.startSpeaking();
+        h.api.tick(79);
+        h.api.stopEarly();
+        assert.equal(h.views.filter(([s, p]) => s === 'part2' && p.earlyStopDialogVisible).at(-1)[1].earlyStopDialogVisible, true);
+        h.api.tick(2); // elapsed is now 81s (>= 80s floor) while dialog is open
+        h.api.confirmEarlyStop(true);
+        assert.equal(h.submissions.length, 0, 'discarded recording must not upload/grade');
+        assert.equal(h.alerts.length, 0);
+        assert.equal(h.views.filter(([s]) => s === 'state').at(-1)[1], 'p2a', 'returns to cue card');
+        if (native) assert.equal(resetCalls, 1, 'nativeRecorder.reset() called');
+      } finally {
+        h.controller.destroy();
+      }
+    });
   }
 });

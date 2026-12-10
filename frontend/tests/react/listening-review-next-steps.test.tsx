@@ -69,7 +69,7 @@ it('links matching skill/trap chips (K1/K3/K4/K8), keeps K2/K5/K6/K7 plain, and 
   });
 
   const view = render(<ListeningReviewWorkspace />);
-  const panel = await within(view.container).findByLabelText('Kĩ năng cần luyện');
+  const panel = await within(view.container).findByLabelText('Kỹ năng cần luyện');
 
   const k1Link = within(panel).getByRole('link', { name: /K1/ });
   expect(k1Link.getAttribute('href')).toBe('/listening/skills?skill=form');
@@ -99,7 +99,7 @@ it('falls back skill panel CTA to /listening/skills when no weak code maps to a 
   });
 
   const view = render(<ListeningReviewWorkspace />);
-  const panel = await within(view.container).findByLabelText('Kĩ năng cần luyện');
+  const panel = await within(view.container).findByLabelText('Kỹ năng cần luyện');
   expect(within(panel).queryAllByRole('link').map((el) => el.getAttribute('href'))).toEqual(['/listening/skills']);
 });
 
