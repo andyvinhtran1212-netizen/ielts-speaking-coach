@@ -28,6 +28,23 @@ it('identifies each Speaking operation while retaining destinations and system o
   ];
   for (const [href, label] of expected) expect(container.querySelector(`a[href="${href}"] .adm-status-pill`)?.textContent).toBe(label);
   expect(screen.queryByText('NATIVE', { exact: true })).toBeNull();
+  expect(screen.getByRole('heading', { level: 1, name: 'Speaking workspace' })).toBeTruthy();
+  expect(screen.getByText('Speaking · Điều phối vận hành')).toBeTruthy();
+  expect(screen.getByText('LUỒNG VẬN HÀNH')).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Xem phía học viên/ }).getAttribute('href')).toBe('/speaking');
+  for (const text of [
+    'Kiểm định chất lượng', 'Phiên luyện & chấm điểm', 'Audio · Gỡ băng · Chấm lại · Tổng hợp',
+    'Thư viện nội dung', 'Chủ đề & câu hỏi', 'Part 1–3 · Câu hỏi · Thẻ gợi ý',
+    'Sức khỏe vận hành', 'Mức dùng AI & cảnh báo', 'Token · Chi phí · Lỗi chấm',
+  ]) {
+    expect(screen.getByText(text)).toBeTruthy();
+  }
+  for (const legacyText of [
+    'Speaking · Operations', 'OPERATIONS', 'Quality assurance', 'Sessions & grading',
+    'Content library', 'Topics & questions', 'Operational health', 'AI usage & alerts',
+  ]) {
+    expect(container.textContent).not.toContain(legacyText);
+  }
   expect(screen.getByText(/Sessions và Topics đều chạy native/)).toBeTruthy();
   expect(get).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
