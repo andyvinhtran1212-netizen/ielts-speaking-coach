@@ -29,7 +29,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post, patch } });
   Object.defineProperty(window, 'WritingRenderers', { configurable: true, value: { SECTION_KEYS: {}, SECTION_RENDERERS: {} } });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/instructor'); });
 
 const expectDenied = async () => {
   const denied = await screen.findByTestId('instructor-inactive');

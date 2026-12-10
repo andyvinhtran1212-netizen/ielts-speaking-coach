@@ -33,7 +33,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post, patch: vi.fn() } });
   Object.defineProperty(window, 'WritingRenderers', { configurable: true, value: { SECTION_KEYS: {}, SECTION_RENDERERS: {} } });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/instructor'); });
 
 const fanOutCalls = () => post.mock.calls.filter(([path]) => path === FAN_OUT);
 
@@ -274,6 +274,8 @@ it.each(['cohort', 'student'] as const)('%s give: a retry from another tab sends
   fireEvent.submit(firstTab.form);
   expect(await screen.findByText(/Không kết nối được máy chủ\./)).toBeTruthy();
   firstTab.unmount();
+  // Simulate opening another browser tab at /instructor without the first tab's ?tab= query.
+  window.history.replaceState(null, '', '/instructor');
 
   const secondTab = await openGiveForm(target);
   fireEvent.submit(secondTab.form);
