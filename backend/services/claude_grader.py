@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 # ── Model ──────────────────────────────────────────────────────────────────────
 
 _MODEL = "claude-haiku-4-5-20251001"
+GRADING_PROMPT_VERSION = "speaking-v4"
 
 # ── System prompt (cached) ─────────────────────────────────────────────────────
 # Kept verbose on purpose: prompt caching requires ≥ 1 024 tokens.
@@ -457,13 +458,60 @@ def set_orchestrator(orchestrator: GradingOrchestrator | None) -> None:
     _orchestrator_injected = orchestrator is not None
 
 
+def _resolve_model_used(
+    orchestrator: GradingOrchestrator | None,
+    events_seen: list[FallbackEvent],
+    fixture_mode: bool,
+) -> str:
+    """Resolve the winning provider's model ID for persistence (0 migrations)."""
+    if fixture_mode:
+        return "fixture"
+    providers = getattr(orchestrator, "providers", None) or {}
+    for event in reversed(events_seen):
+        if event.outcome == "success":
+            provider = providers.get(event.provider)
+            model = getattr(provider, "model", None) or getattr(provider, "model_name", None)
+            return str(model or event.provider)
+    return getattr(settings, "SPEAKING_GRADING_MODEL", None) or _MODEL
+
+
+async def _finalize_grading_result(
+    result: dict,
+    *,
+    is_practice: bool,
+    transcript: str,
+    question: str,
+    client: "anthropic.AsyncAnthropic | None",
+    user_id: str | None,
+    session_id: str | None,
+    orchestrator: GradingOrchestrator | None,
+    events_seen: list[FallbackEvent],
+    fixture_mode: bool,
+) -> dict:
+    """Apply post-processing guards and stamp model/prompt metadata in-place."""
+    if is_practice:
+        await _post_process_practice_result(
+            result, transcript, question, client,
+            user_id=user_id, session_id=session_id,
+        )
+        _attach_grammar_recommendations(result)
+    else:
+        await _post_process_test_result(
+            result, transcript, question, client,
+            user_id=user_id, session_id=session_id,
+        )
+    result["model_used"] = _resolve_model_used(orchestrator, events_seen, fixture_mode)
+    result["prompt_version"] = GRADING_PROMPT_VERSION
+    return result
+
+
 # ── Public function ────────────────────────────────────────────────────────────
 
 async def grade_response(
     question:         str,
     transcript:       str,
     part:             int,
-    band_target:      float = 6.5,
+    band_target:      float | None = None,
     mode:             str   = "test",
     user_id:          str | None = None,
     session_id:       str | None = None,
@@ -481,7 +529,7 @@ async def grade_response(
         question:    Câu hỏi của examiner (e.g. "Do you enjoy outdoor activities?").
         transcript:  Văn bản câu trả lời của thí sinh (từ Whisper STT).
         part:        IELTS part (1, 2, hoặc 3) — ảnh hưởng đến kỳ vọng độ dài.
-        band_target: Band mục tiêu của thí sinh — dùng để cá nhân hóa góc độ feedback.
+        band_target: Deprecated and ignored — grading must not shift with user target_band.
         mode:        "practice" → coaching feedback; "test_part"/"test_full"/"test" → formal IELTS grading.
 
     Returns:
@@ -554,18 +602,18 @@ async def grade_response(
 
     if result is not None:
         logger.info("Claude grader: thành công lần 1 — overall_band=%.1f", result["overall_band"])
-        if is_practice:
-            await _post_process_practice_result(
-                result, transcript, question, client,
-                user_id=user_id, session_id=session_id,
-            )
-            _attach_grammar_recommendations(result)
-        else:
-            await _post_process_test_result(
-                result, transcript, question, client,
-                user_id=user_id, session_id=session_id,
-            )
-        return result
+        return await _finalize_grading_result(
+            result,
+            is_practice=is_practice,
+            transcript=transcript,
+            question=question,
+            client=client,
+            user_id=user_id,
+            session_id=session_id,
+            orchestrator=orchestrator,
+            events_seen=events_seen,
+            fixture_mode=_fixture_mode,
+        )
 
     # ── Attempt 2 (retry with explicit correction nudge) ──────────────────────
     logger.warning("Claude grader: lần 1 thất bại (%s) — thử lại", error)
@@ -610,18 +658,18 @@ async def grade_response(
 
     if result2 is not None:
         logger.info("Claude grader: thành công lần 2 — overall_band=%.1f", result2["overall_band"])
-        if is_practice:
-            await _post_process_practice_result(
-                result2, transcript, question, client,
-                user_id=user_id, session_id=session_id,
-            )
-            _attach_grammar_recommendations(result2)
-        else:
-            await _post_process_test_result(
-                result2, transcript, question, client,
-                user_id=user_id, session_id=session_id,
-            )
-        return result2
+        return await _finalize_grading_result(
+            result2,
+            is_practice=is_practice,
+            transcript=transcript,
+            question=question,
+            client=client,
+            user_id=user_id,
+            session_id=session_id,
+            orchestrator=orchestrator,
+            events_seen=events_seen,
+            fixture_mode=_fixture_mode,
+        )
 
     # Log a safe preview (first 300 chars, newlines escaped) — no PII in the snippet
     preview = (raw2 or "")[:300].replace("\n", "\\n")
@@ -638,23 +686,22 @@ def _build_user_message(
     question: str,
     transcript: str,
     part: int,
-    band_target: float,
+    band_target: float | None = None,
     reliability: dict | None = None,
     duration_seconds: float | None = None,
     word_count: int | None = None,
     length_context: str | None = None,
     fluency_signals: dict | None = None,
 ) -> str:
+    # Keep `band_target` as an ignored compatibility parameter so prompts never depend on user target_band.
+    del band_target
     part_context = {
         1: "Part 1 (Introduction & Interview — short personal answers, ~1–2 min total)",
         2: "Part 2 (Long Turn — 1–2 min monologue on a cue card topic)",
         3: "Part 3 (Discussion — abstract, analytical answers, ~4–5 min total)",
     }.get(part, f"Part {part}")
 
-    msg = (
-        f"IELTS Speaking {part_context}\n"
-        f"Candidate's target band: {band_target}\n\n"
-    )
+    msg = f"IELTS Speaking {part_context}\n\n"
 
     # ── Speaking metrics (FC signal) ─────────────────────────────────────────────
     if duration_seconds is not None and word_count is not None and duration_seconds > 0:
