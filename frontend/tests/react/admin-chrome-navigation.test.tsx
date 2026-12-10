@@ -175,3 +175,22 @@ it('header "Tìm nhanh" button asks the React palette to open (G09-T19)', () => 
   window.removeEventListener('aver:quick-search-open', opened);
   expect(opened).toHaveBeenCalledTimes(1);
 });
+
+it('renders the Writing "Hàng chờ giáo viên" sidebar link pointing to /admin/writing/instructor-queue (K-D52-S101)', () => {
+  const { chrome, root } = mount('writing');
+  const link = root.querySelector<HTMLAnchorElement>(
+    'a[data-section="writing"][data-subsection="instructor-queue"]',
+  );
+  expect(link).toBeTruthy();
+  expect(link?.getAttribute('href')).toBe('/admin/writing/instructor-queue');
+  expect(link?.getAttribute('aria-label')).toBe('Hàng chờ giáo viên');
+  expect(link?.textContent?.trim()).toBe('Hàng chờ giáo viên');
+
+  chrome.remove();
+  const activeMount = mount('writing', 'instructor-queue');
+  expect(activeMount.root.querySelectorAll('a[aria-current="page"]')).toHaveLength(1);
+  const current = activeMount.root.querySelector<HTMLAnchorElement>('a[aria-current="page"]');
+  expect(current?.getAttribute('href')).toBe('/admin/writing/instructor-queue');
+  expect(current?.getAttribute('data-subsection')).toBe('instructor-queue');
+  expect(current?.textContent?.trim()).toBe('Hàng chờ giáo viên');
+});
