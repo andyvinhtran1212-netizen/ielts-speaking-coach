@@ -62,11 +62,14 @@ describe('/listening — native React behavior', () => {
       '/listening/tests',
       '/listening/mini-test',
       '/listening/skills',
-      '/listening/practice',
     ]) {
       assert.doesNotMatch(BEHAVIOR, new RegExp(`href=["']${href.replaceAll('/', '\\/')}["']`));
       assert.match(PROGRAMME_LIBRARY, new RegExp(`href: ["']${href.replaceAll('/', '\\/')}["']`));
     }
+    // /listening/practice exclusion on BEHAVIOR retired under K-D52-S095;
+    // free-practice links (/listening/practice, /listening/browse?mode=dictation)
+    // are verified in rendered DOM tests (listening-landing-library-cards-s095.test.tsx).
+    assert.match(PROGRAMME_LIBRARY, /href: ["']\/listening\/practice["']/);
     for (const href of [
       '/listening/browse',
       '/listening/analytics',

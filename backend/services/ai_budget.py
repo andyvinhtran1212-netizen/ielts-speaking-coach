@@ -193,6 +193,17 @@ def estimate_or_none(
         if count is None:
             return None
         cost, _ = ai_pricing.estimate_unit_cost(provider, model, "text_character", count, at=at)
+        if cost is None:
+            rate = ai_pricing.token_rate(provider, model, at=at)
+            if rate is not None:
+                # Realtime TTS upper bound (instructions + text chars, audio + text output).
+                cost, _ = ai_pricing.estimate_realtime_token_cost(
+                    provider, model,
+                    text_input_tokens=REQUEST_OVERHEAD_TOKENS + max(count, 1) + 128,
+                    audio_output_tokens=min(4096, max(256, count * 8 + 128)),
+                    text_output_tokens=min(1024, max(64, count)),
+                    at=at,
+                )
         return _bounded(cost)
 
     rate = ai_pricing.token_rate(provider, model, at=at)
