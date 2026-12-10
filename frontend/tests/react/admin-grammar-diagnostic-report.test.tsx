@@ -130,6 +130,23 @@ it('replaces legacy calibration_note containing "band" and renders empty states 
   expect(/\bband\b/i.test(container.textContent || '')).toBe(false);
 });
 
+it('localizes educator header, workspace back-link, and objective counter without English labels or band word', async () => {
+  const { container } = render(<GrammarDiagnosticReport />);
+  expect(await screen.findByRole('heading', { name: 'Hồ sơ sẵn sàng ngữ pháp', level: 1 })).toBeTruthy();
+
+  const backLink = screen.getByRole('link', { name: '← Khu vực Grammar' });
+  expect(backLink.getAttribute('href')).toBe('/admin/grammar');
+  expect(screen.getByText('CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN')).toBeTruthy();
+  expect(screen.getByText('28')).toBeTruthy();
+  expect(screen.getByText('câu trắc nghiệm')).toBeTruthy();
+
+  expect(screen.queryByRole('link', { name: '← Grammar workspace' })).toBeNull();
+  expect(screen.queryByText(/MASTER30 · EDUCATOR VIEW/)).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Grammar Readiness Profile' })).toBeNull();
+  expect(screen.queryByText('câu objective')).toBeNull();
+  expect(/\bband\b/i.test(container.textContent || '')).toBe(false);
+});
+
 it('maps FULL/REVIEW/ACADEMIC metadata and all priority & evidence states to Vietnamese labels', async () => {
   get.mockResolvedValueOnce({
     ...BASE_REPORT,
