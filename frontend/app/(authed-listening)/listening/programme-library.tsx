@@ -43,7 +43,7 @@ const FILTERS: Array<[Filter, string]> = [
 
 const IELTS_MODES = [
   { key: 'practice', href: '/listening/practice', title: 'Luyện nhanh', contract: 'Phản hồi từng câu · không phải Full Test' },
-  { key: 'drill', href: '/listening/skills', title: 'Luyện kĩ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
+  { key: 'drill', href: '/listening/skills', title: 'Luyện kỹ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
   { key: 'mini', href: '/listening/mini-test', title: 'Mini Test', contract: 'Một section · có điểm và band ước tính' },
   { key: 'full', href: '/listening/tests', title: 'Full Test', contract: 'Bốn section · có điểm và band ước tính' },
 ] as const;
