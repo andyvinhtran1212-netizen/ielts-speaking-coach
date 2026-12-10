@@ -229,7 +229,7 @@ Mệnh đề không xác định bổ sung thông tin phụ cho một danh từ 
 - *Hanoi, **which is the capital of Vietnam**, has a rich history.*
 - *My sister, **who lives in London**, is visiting next week.*
 
-Ba quy tắc bắt buộc với loại này: luôn có dấu phẩy bao quanh, **không dùng *that***, và **không lược bỏ** đại từ quan hệ dù nó làm tân ngữ. Bạn cũng có thể dùng `*, which*` để bình luận về **cả mệnh đề trước**: *She passed every module, **which** surprised her tutor.* Xem cấu trúc hai tầng khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
+Ba quy tắc bắt buộc với loại này: luôn có dấu phẩy bao quanh, **không dùng *that***, và **không lược bỏ** đại từ quan hệ dù nó làm tân ngữ. Bạn cũng có thể dùng *, which* để bình luận về **cả mệnh đề trước**: *She passed every module, **which** surprised her tutor.* Xem cấu trúc hai tầng khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
 
 <!-- learning-block: relative-clause-levels-fig -->
 
