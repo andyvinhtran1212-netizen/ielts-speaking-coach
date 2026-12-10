@@ -147,6 +147,13 @@ _RESUME_SOURCES = (
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
 
+# Tables in _RESUME_SOURCES that carry a `sitting_id` column (`dictation_attempts` does not).
+_RESUME_HAS_SITTING_ID = frozenset({
+    "sessions",
+    "reading_test_attempts",
+    "listening_test_attempts",
+})
+
 
 def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
     if not ids:
@@ -165,13 +172,17 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
-        rows = (
+        q = (
             sb.table(table)
             .select(f"id, status, started_at, resume_expires_at, {extra}")
             .eq("user_id", user_id)
             .eq("status", "in_progress")
             .gt("resume_expires_at", _iso(now))
-            .order("started_at", desc=True)
+        )
+        if table in _RESUME_HAS_SITTING_ID:
+            q = q.is_("sitting_id", "null")
+        rows = (
+            q.order("started_at", desc=True)
             .limit(RESUME_LIMIT)
             .execute()
         ).data or []

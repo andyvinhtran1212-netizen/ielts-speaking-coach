@@ -20,7 +20,7 @@ import logging
 import re
 from typing import Any, Dict, Optional
 
-from services import tts_audio
+from services import runtime_flags, tts_audio
 
 logger = logging.getLogger(__name__)
 
@@ -29,11 +29,34 @@ AUDIO_PARTS = (1, 3)
 
 ENGINE = "kokoro"
 VOICE = tts_audio.KOKORO_DEFAULT_VOICE
+# Legacy tts-1 fingerprint preserved for existing stored OpenAI clips.
+LEGACY_OPENAI_ENGINE = "openai"
+LEGACY_OPENAI_VOICE = tts_audio.DEFAULT_VOICE
 # The admin HTTP renderer runs on Railway, where Kokoro's local model is not
-# installed. Use the existing production TTS service for new admin renders;
-# previously generated Kokoro clips retain their original fingerprints.
-ADMIN_ENGINE = "openai"
-ADMIN_VOICE = tts_audio.DEFAULT_VOICE
+# installed. Use OpenAI Realtime (gpt-realtime-2.1-mini) for new admin renders;
+# previously generated Kokoro and legacy tts-1 clips retain their original
+# fingerprints.
+ADMIN_ENGINE = tts_audio.REALTIME_ENGINE
+ADMIN_VOICE = tts_audio.REALTIME_DEFAULT_VOICE
+
+
+def admin_engine_and_voice() -> tuple[str, str]:
+    """Return active (engine, voice) for admin question audio rendering."""
+    if ADMIN_ENGINE != tts_audio.REALTIME_ENGINE:
+        return ADMIN_ENGINE, ADMIN_VOICE
+    active_engine = tts_audio.active_tts_engine()
+    if active_engine == "off":
+        raise tts_audio.TTSDisabledError("QUESTION_TTS_ENGINE is set to 'off'")
+    if active_engine == "openai_tts1":
+        return LEGACY_OPENAI_ENGINE, LEGACY_OPENAI_VOICE
+    voice = (
+        ADMIN_VOICE
+        if ADMIN_VOICE != tts_audio.REALTIME_DEFAULT_VOICE
+        else tts_audio.active_realtime_voice()
+    )
+    return tts_audio.REALTIME_ENGINE, tts_audio.resolve_tts_voice(
+        voice, engine=tts_audio.REALTIME_ENGINE, allow_override=True,
+    )
 
 
 def _spoken_topic(title: str) -> str:
@@ -144,7 +167,10 @@ def audio_provider(question: Dict[str, Any], topic_title: Optional[str]) -> Opti
             question_text=question.get("question_text") or ""))
         if stored == tts_audio.audio_path(script, VOICE, ENGINE):
             return "kokoro"
-        if stored == tts_audio.audio_path(script, ADMIN_VOICE, ADMIN_ENGINE):
+        for rt_voice in sorted(tts_audio.REALTIME_VOICES):
+            if stored == tts_audio.audio_path(script, rt_voice, tts_audio.REALTIME_ENGINE):
+                return f"{tts_audio.REALTIME_ENGINE}:{rt_voice}"
+        if stored == tts_audio.audio_path(script, LEGACY_OPENAI_VOICE, LEGACY_OPENAI_ENGINE):
             return "openai"
     except Exception as exc:
         logger.warning("Audio path check failed for question %s: %s", question.get("id"), exc)
@@ -183,6 +209,12 @@ def render_question_audio(
     if tts_audio.audio_exists(path):
         return {"audio_path": path, "audio_url": tts_audio.public_url(path),
                 "script": script, "synthesized": False}
+
+    if engine in (tts_audio.REALTIME_ENGINE, tts_audio.REALTIME_MODEL, "openai", "openai_tts1", "elevenlabs"):
+        if tts_audio.active_tts_engine() == "off":
+            raise tts_audio.TTSDisabledError("QUESTION_TTS_ENGINE is set to 'off'")
+        if not runtime_flags.is_enabled("question_tts_ai", default=True, on_error=False):
+            raise tts_audio.TTSDisabledError("question_tts_ai runtime flag is disabled")
 
     data = tts_audio.synth_sync(
         script, engine=engine, voice=voice, feature="speaking_question_tts",

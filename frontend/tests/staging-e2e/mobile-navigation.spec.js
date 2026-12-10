@@ -73,7 +73,7 @@ test('mobile app menu reaches Lớp học, marks active links and keeps logout w
   await toggle.focus();
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(menu.getByRole('link')).toHaveCount(8);
+  await expect(menu.getByRole('link')).toHaveCount(9);
   await expect(menu.getByRole('link', { name: 'Trang chủ', exact: true })).toHaveAttribute('aria-current', 'page');
   for (const link of await menu.getByRole('link').all()) {
     expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44);

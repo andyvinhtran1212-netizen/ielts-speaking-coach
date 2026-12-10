@@ -179,6 +179,8 @@ describe('learner route moves (LEARNERNAV-0062)', async () => {
     assert.equal(routeFor('/course/grammar-checkup/review/[routeId]')?.parent, '/course/grammar-checkup');
     for (const source of ['/grammar-checkup/review', '/course/grammar-checkup/review']) {
       assert.equal(redirects.find((r) => r.source === source)?.destination, '/course/grammar-checkup');
+      assert.deepEqual(follow(redirects, `${source}?session=sess-checkup`),
+        { status: 307, location: '/course/grammar-checkup?session=sess-checkup' });
     }
   });
 

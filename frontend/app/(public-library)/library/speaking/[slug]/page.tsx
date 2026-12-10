@@ -26,6 +26,7 @@ import { formatClock } from '@/lib/library-cues.mjs';
 import { getLibrary, speakingHref, SPEAKING_PATH, type SpeakingDetail } from '../speaking-data';
 import styles from '../speaking.module.css';
 import { SpeakingAnswer, type AnswerSection } from './speaking-answer';
+import { SpeakingPracticeCta } from './speaking-practice-cta';
 import { speakingSections, type Section } from './speaking-sections';
 
 type Params = Promise<{ slug: string }>;
@@ -204,14 +205,7 @@ function QuestionPage({ q }: { q: SpeakingDetail }) {
       {practice ? (
         <ReadingBlock>
           <Heading section={practice} n={num.get('luyen-noi') ?? ''} />
-          <p>
-            Bạn ghi âm câu trả lời của mình theo nhịp thi và AI chấm theo bốn tiêu chí Speaking, trích đúng câu bạn nói để
-            chỉ chỗ cần sửa. Việc này cần một khoá học. Video, lời thoại và ghi chú trên trang này luôn mở miễn phí.
-          </p>
-          <p className={styles.practiceActions}>
-            <a href="/" className={styles.primaryLink}>Xem các khoá</a>
-            <a href={`/login?next=${encodeURIComponent(nextPath)}`}>Đã có khoá? Đăng nhập</a>
-          </p>
+          <SpeakingPracticeCta nextPath={nextPath} />
         </ReadingBlock>
       ) : null}
 

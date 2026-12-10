@@ -110,7 +110,8 @@ it('Writing dashboard failed essay pill and submit notices say "giáo viên", ne
 
   render(<div><WritingShell /><WritingBehavior /></div>);
 
-  expect(await screen.findByText('⚠ Lỗi, liên hệ giáo viên')).toBeTruthy();
+  expect(await screen.findByText('Chưa chấm được')).toBeTruthy();
+  expect(screen.getByText('Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.')).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/giảng viên/i);
 
   cleanup();
