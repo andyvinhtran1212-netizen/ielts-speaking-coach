@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
 import { PUBLIC_HREF } from '@/components/ui/shell/public-links';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import { LEGAL_ROBOTS } from '../legal-content';
 import { LegalPage } from '../legal-page';
@@ -45,6 +46,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
 // PhapLy.dc.html §3. No figures, biographies or testimonials until there is a
 // real source (sheet note); the team and the authoring steps stay XXX.
 export default function AboutPage() {
+  const courses = coursesHref();
   return (
     <LegalPage
       title="Giới thiệu"
@@ -52,12 +54,19 @@ export default function AboutPage() {
       aside={<SentenceDiagram />}
     >
       <Section id="la-gi" title="Aver Learning là gì">
-        <p>
-          Bạn học theo khoá. Khoá online đăng ký trên web, dự kiến sáu khoá: Khoá Ngữ pháp nền tảng, Khoá Listening for IELTS,
-          Khoá Reading for IELTS, Khoá Writing for IELTS, Khoá Speaking for IELTS, Khoá Vocabulary Skills + Ideas for IELTS;
-          mỗi khoá có học phí, thời hạn truy cập và số lượt chấm AI đi kèm. Học viên lớp offline vào khoá của lớp (Course 1–5)
-          bằng mã kích hoạt do admin cấp.
-        </p>
+        {courses ? (
+          <p>
+            Bạn học theo khoá. Khoá online đăng ký trên web, dự kiến sáu khoá: Khoá Ngữ pháp nền tảng, Khoá Listening for IELTS,
+            Khoá Reading for IELTS, Khoá Writing for IELTS, Khoá Speaking for IELTS, Khoá Vocabulary Skills + Ideas for IELTS;
+            mỗi khoá có học phí, thời hạn truy cập và số lượt chấm AI đi kèm. Học viên lớp offline vào khoá của lớp (Course 1–5)
+            bằng mã kích hoạt do admin cấp.
+          </p>
+        ) : (
+          <p>
+            Bạn luyện tập theo từng kỹ năng: Grammar, Listening, Reading, Writing, Speaking và từ vựng theo chủ đề, hoặc đọc tài
+            liệu miễn phí ở Thư viện. Học viên lớp offline vào khoá của lớp (Course 1–5) bằng mã kích hoạt do admin cấp.
+          </p>
+        )}
       </Section>
 
       <Section id="bien-soan" title="Cách biên soạn bài giảng">
@@ -71,8 +80,8 @@ export default function AboutPage() {
         </p>
         <p>
           <strong>AI không thay giáo viên.</strong> Điểm AI chỉ là ước lượng để bạn luyện tập, có thể chưa chính xác, và không
-          phải điểm thi thật. Khoá online: AI chấm và trả kết quả ngay. Học viên lớp offline: bài Writing do AI chấm, giáo viên
-          duyệt rồi mới trả; bài Speaking AI chấm và trả ngay.
+          phải điểm thi thật.{courses ? ' Khoá online: AI chấm và trả kết quả ngay.' : ''} Học viên lớp offline: bài Writing do AI
+          chấm, giáo viên duyệt rồi mới trả; bài Speaking AI chấm và trả ngay.
         </p>
         <figure className={styles.example}>
           <figcaption className={styles.exampleLabel}>Ví dụ minh hoạ cách AI nêu dẫn chứng</figcaption>
@@ -91,8 +100,8 @@ export default function AboutPage() {
       </Section>
 
       <p className={styles.actions}>
-        <Button href={PUBLIC_HREF.library} variant="secondary">Xem Thư viện miễn phí</Button>
-        <Button href={PUBLIC_HREF.courses} variant="primary">Xem các khoá</Button>
+        <Button href={PUBLIC_HREF.library} variant={courses ? 'secondary' : 'primary'}>Xem Thư viện miễn phí</Button>
+        {courses ? <Button href={courses} variant="primary">Xem các khoá</Button> : null}
       </p>
     </LegalPage>
   );

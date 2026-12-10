@@ -140,10 +140,20 @@ export function VocabExamBehavior() {
     return <p className="vx-status">Đang tải…</p>;
   }
   if (state.status === 'error') {
-    return <p className="vx-status is-error">Không tải được danh sách luyện thi. Vui lòng thử lại sau.</p>;
+    return (
+      <div className="vx-empty">
+        <p className="vx-status is-error">Không tải được danh sách luyện thi. Vui lòng thử lại sau.</p>
+        <a className="vx-hub-link" href="/vocabulary/hub">Về Trung tâm Từ vựng</a>
+      </div>
+    );
   }
   if (!state.families.length) {
-    return <p className="vx-status">Chưa có danh sách luyện thi nào. Vui lòng quay lại sau.</p>;
+    return (
+      <div className="vx-empty">
+        <p className="vx-status">Chưa có danh sách luyện thi nào. Vui lòng quay lại sau.</p>
+        <a className="vx-hub-link" href="/vocabulary/hub">Về Trung tâm Từ vựng</a>
+      </div>
+    );
   }
 
   return (

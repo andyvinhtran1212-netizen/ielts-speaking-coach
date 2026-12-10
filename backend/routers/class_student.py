@@ -954,9 +954,13 @@ async def start_assignment(
             "expiry_pending": True,
         }
 
+    has_saved_attempt = any(
+        isinstance(a, dict) and (a.get("completed") or a.get("pct") is not None)
+        for a in (((item.get("mastery") or {}).get("attempts")) or [])
+    ) if skill == "course" else False
     if (skill == "course"
             and course_action == "review"
-            and (item.get("submitted_at") or item.get("passed_at"))):
+            and (item.get("submitted_at") or item.get("passed_at") or has_saved_attempt)):
         runtime = ((assignment.get("content_config") or {}).get("runtime") or {})
         return {
             "item_id":       item_id,

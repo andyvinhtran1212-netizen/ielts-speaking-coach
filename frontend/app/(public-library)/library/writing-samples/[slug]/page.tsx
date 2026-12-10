@@ -33,6 +33,7 @@ import { cache } from 'react';
 
 import { ReadingBlock, ReadingLayout } from '@/components/library/reading-layout';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { API_BASE, ABORT_MS, getPublicJson } from '@/lib/backend';
 import { buildComparison, splitParagraphs } from '@/lib/delta-highlight.mjs';
 import { routeFor } from '@/lib/route-registry.mjs';
@@ -216,6 +217,7 @@ function WriteBlock({ offer }: { offer: 'guest' | 'write' | 'buy' }) {
       </p>
     );
   }
+  const coursesTarget = coursesHref();
   return (
     <section aria-labelledby="tu-viet" className={styles.writeBlock} data-testid="write-block">
       <h2 id="tu-viet" className={styles.writeTitle}>Tự viết đề này và để AI chấm</h2>
@@ -228,7 +230,7 @@ function WriteBlock({ offer }: { offer: 'guest' | 'write' | 'buy' }) {
           <a href="/" className={styles.secondary}>Đăng ký thêm lượt chấm</a>
         ) : (
           <>
-            <a href="/" className={styles.secondary}>Xem các khoá học</a>
+            {coursesTarget ? <a href={coursesTarget} className={styles.secondary}>Xem các khoá học</a> : null}
             <a href="/login">Đã có khoá? Đăng nhập</a>
           </>
         )}

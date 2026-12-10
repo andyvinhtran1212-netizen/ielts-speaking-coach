@@ -192,21 +192,20 @@ test.describe('luồng bắt đầu luyện tập trên /speaking (bản Next)',
     //
     // ĐIỂM MỞ MODAL RẤT HẸP — đo được, không phải suy đoán: trong toàn bộ markup
     // legacy có ĐÚNG MỘT lời gọi `openTopicModal(...)`, và nút đó nằm trong
-    // `#grammar-empty` — khối chỉ hiện khi dashboard ngữ pháp KHÔNG có dữ liệu.
-    // Học viên đã xem bài ngữ pháp nào thì `#grammar-content` hiện thay, và modal
-    // KHÔNG CÒN đường vào nào từ giao diện.
+    // `#history-empty` — khối chỉ hiện khi học viên CHƯA có buổi luyện nào.
+    // Đã có buổi luyện thì `#history-empty` ẩn, và nút ở ô lịch sử rỗng
+    // (`#history-empty-start`) không hiện trên giao diện.
     //
     // Đó là trạng thái hợp lệ của trang, không phải lỗi — nên SKIP kèm lý do
-    // thay vì đỏ. Bản đầu bấm thẳng và hết giờ 45s trên staging (tài khoản có dữ
-    // liệu ngữ pháp), trong khi kiểm cục bộ lọt vì nó tự trả `{}` cho endpoint đó.
+    // thay vì đỏ.
     await asStudent(context, request, baseURL);
     const res = await page.goto(ROUTE);
     test.skip(!res || res.status() >= 400, `${ROUTE} chưa có trên staging`);
 
-    const trigger = page.locator('#grammar-cta-start');
-    await page.waitForTimeout(3000);   // để dashboard ngữ pháp quyết định hiện khối nào
+    const trigger = page.locator('#history-empty-start');
+    await page.waitForTimeout(3000);   // để lịch sử buổi luyện quyết định hiện khối nào
     test.skip(!(await trigger.isVisible()),
-      'tài khoản có dữ liệu ngữ pháp ⇒ #grammar-empty ẩn ⇒ không có đường vào modal');
+      'tài khoản đã có buổi luyện ⇒ #history-empty ẩn ⇒ không có nút mở modal ở lịch sử rỗng');
 
     await trigger.click();
     await expect(page.locator('#topic-modal')).toHaveClass(/open/);

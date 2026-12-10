@@ -19,7 +19,7 @@
 //      `getSession()` thô như legacy, giống hệt pilot 3/4.
 //   2. Chờ `window.api` bằng `whenGlobalReady` (có hạn giờ, có báo lỗi) thay vì
 //      `setTimeout(bootstrap, 30)` lặp vô hạn của legacy.
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
@@ -28,7 +28,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
 import {
-  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, mockOverallReady, openSkillsLabel,
+  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, mockOverallReady, openSkillsLabel, readOnboardingTopic, withoutFirstTopicUrl,
 } from '@/lib/home-metrics.mjs';
 
 function $(id: string) { return document.getElementById(id); }
@@ -272,6 +272,81 @@ function hideError() {
   }
 }
 
+function hideOnboardingTopicBanner() {
+  const banner = $('onboarding-topic-banner');
+  if (banner) {
+    banner.textContent = '';
+    banner.classList.add('hidden');
+    banner.hidden = true;
+  }
+}
+
+function ensureOnboardingTopicBannerHost(): HTMLElement | null {
+  let banner = $('onboarding-topic-banner');
+  if (banner) return banner;
+  const greeting = document.querySelector('.greeting');
+  if (!greeting || !greeting.parentNode) return null;
+  banner = document.createElement('section');
+  banner.id = 'onboarding-topic-banner';
+  banner.className = 'onboarding-topic-banner hidden';
+  banner.setAttribute('aria-label', 'Gợi ý chủ đề Speaking');
+  banner.hidden = true;
+  greeting.parentNode.insertBefore(banner, greeting);
+  return banner;
+}
+
+function renderOnboardingTopicBanner(
+  topic: NonNullable<ReturnType<typeof readOnboardingTopic>>,
+  onDismiss: () => void,
+) {
+  const banner = ensureOnboardingTopicBannerHost();
+  if (!banner) return;
+  banner.textContent = '';
+
+  const copy = document.createElement('div');
+  copy.className = 'onboarding-topic-banner__copy';
+
+  const eyebrow = document.createElement('p');
+  eyebrow.className = 'onboarding-topic-banner__eyebrow';
+  eyebrow.textContent = topic.title;
+
+  const title = document.createElement('strong');
+  title.className = 'onboarding-topic-banner__title';
+  title.textContent = topic.label;
+
+  const desc = document.createElement('p');
+  desc.className = 'onboarding-topic-banner__desc';
+  desc.textContent = topic.body;
+
+  copy.appendChild(eyebrow);
+  copy.appendChild(title);
+  copy.appendChild(desc);
+
+  const actions = document.createElement('div');
+  actions.className = 'onboarding-topic-banner__actions';
+
+  if (typeof topic.href === 'string' && topic.href.startsWith('/') && !topic.href.startsWith('//')) {
+    const cta = document.createElement('a');
+    cta.className = 'aver-link hero-action-link onboarding-topic-banner__cta';
+    cta.setAttribute('href', topic.href);
+    cta.textContent = topic.ctaLabel;
+    actions.appendChild(cta);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'onboarding-topic-banner__close';
+  closeBtn.setAttribute('aria-label', 'Đóng gợi ý chủ đề');
+  closeBtn.textContent = 'Đóng';
+  closeBtn.addEventListener('click', onDismiss);
+  actions.appendChild(closeBtn);
+
+  banner.appendChild(copy);
+  banner.appendChild(actions);
+  banner.classList.remove('hidden');
+  banner.hidden = false;
+}
+
 function renderError(msg: string, onRetry?: () => void) {
   const banner = $('error-banner');
   if (!banner) return;
@@ -318,6 +393,7 @@ function setSkillsOpenMeta(text: string) {
 
 function resetHomeDom() {
   hideError();
+  hideOnboardingTopicBanner();
   restoreStatLoading();
   const strip = $('class-strip') as HTMLElement | null;
   if (strip) strip.hidden = true;
@@ -520,6 +596,7 @@ async function loadHome(
 export function HomeBehavior() {
   const { status, user } = useAuth();
   const [retryCount, setRetryCount] = useState(0);
+  const dismissedTopicRef = useRef<string | null>(null);
   const accountId = status === 'signed-in' ? user?.id || null : null;
   const isLearnerV2 = useSyncExternalStore(
     subscribeAuthMeProfile,
@@ -546,6 +623,31 @@ export function HomeBehavior() {
       link.textContent = 'Luyện Speaking →';
     }
   }, [isLearnerV2]);
+
+  // Đọc an toàn ?first_topic= từ /onboarding để hiện banner gợi ý /speaking.
+  useEffect(() => {
+    if (status !== 'signed-in') {
+      hideOnboardingTopicBanner();
+      return;
+    }
+    const topic = readOnboardingTopic(window.location.search);
+    const scopeKey = topic ? `${user?.id || ''}:${topic.key}` : null;
+    if (!topic || (scopeKey && dismissedTopicRef.current === scopeKey)) {
+      hideOnboardingTopicBanner();
+      return;
+    }
+    renderOnboardingTopicBanner(topic, () => {
+      dismissedTopicRef.current = scopeKey;
+      hideOnboardingTopicBanner();
+      if (typeof window.history?.replaceState === 'function') {
+        const nextUrl = withoutFirstTopicUrl(window.location.pathname, window.location.search, window.location.hash);
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    });
+    return () => {
+      hideOnboardingTopicBanner();
+    };
+  }, [status, user?.id]);
 
   // Cổng fail-closed (ADR-011): đăng xuất — kể cả refresh hỏng hay bfcache khôi
   // phục sau khi đã thoát — rời trang bằng replace() để nút Back không dựng lại

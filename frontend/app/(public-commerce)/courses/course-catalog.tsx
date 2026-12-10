@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { Button, ChoiceGroup, Notice } from '@/components/ui';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchCatalogForViewer } from '@/lib/commerce-client';
 import { catalogCounts, courseRowLabel, courseRowState, formatViDate, formatVnd } from '@/lib/commerce-model.mjs';
@@ -24,8 +25,10 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './courses.module.css';
 
-/** Where "Vào học" goes until G07's course hub `/course` is live. */
-const LEARN_HREF = '/home';
+/** Where "Vào học" goes once `/course` is live, with `/home` fallback. */
+const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
+const HELP_HREF = liveHref({ href: '/help', today: null });
 const ACTIVATE_PATH = '/activate';
 
 type ViewerRead =
@@ -258,7 +261,17 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
   const activateHref = signedIn ? ACTIVATE_PATH : `/login?next=${encodeURIComponent(ACTIVATE_PATH)}`;
 
   if (!items.length) {
-    return <p className={styles.sectionText}>Chưa có khoá học nào được công bố.</p>;
+    return (
+      <section className={styles.section} aria-labelledby="courses-empty-message">
+        <p id="courses-empty-message" className={styles.sectionText}>Chưa có khoá học nào được công bố.</p>
+        {LIBRARY_HREF || HELP_HREF ? (
+          <div className={styles.emptyActions}>
+            {LIBRARY_HREF ? <Button variant="secondary" href={LIBRARY_HREF}>Đọc Thư viện</Button> : null}
+            {HELP_HREF ? <Button variant="secondary" href={HELP_HREF}>Trợ giúp</Button> : null}
+          </div>
+        ) : null}
+      </section>
+    );
   }
 
   return (
