@@ -1,17 +1,31 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ArticleBehavior, GrammarCheckBehavior } from '@/app/(public-content)/grammar/[category]/[slug]/article-behavior';
-import { ArticleShell, articleToc, type GrammarArticle } from '@/app/(public-content)/grammar/[category]/[slug]/page-shell';
+const grammarApiState = vi.hoisted(() => ({
+  getArticle: vi.fn(),
+}));
 
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  notFound: () => {
+    throw new Error('NEXT_NOT_FOUND');
+  },
+}));
+vi.mock('@/lib/grammar-api', () => ({
+  getArticle: (...args: unknown[]) => grammarApiState.getArticle(...args),
+}));
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-font-test' }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 vi.mock('@/app/(public-content)/grammar/[category]/[slug]/save-control', () => ({
   SaveControl: () => <button type="button">Lưu bài</button>,
 }));
 
+import GrammarArticlePage, { generateMetadata } from '@/app/(public-content)/grammar/[category]/[slug]/page';
+import { ArticleBehavior, GrammarCheckBehavior } from '@/app/(public-content)/grammar/[category]/[slug]/article-behavior';
+import { ArticleShell, articleToc, type GrammarArticle } from '@/app/(public-content)/grammar/[category]/[slug]/page-shell';
+
 afterEach(() => {
+  grammarApiState.getArticle.mockReset();
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -101,6 +115,75 @@ describe('K-GW3 M5: ArticleShell header meta, relevance, and prerequisites', () 
     render(<ArticleShell article={makeArticle({ prerequisite_articles: [], group_number: null, group_article_number: null })} />);
     expect(document.getElementById('article-prerequisites')).toBeNull();
     expect(document.getElementById('article-meta')?.textContent).not.toContain('trong nhóm');
+  });
+
+  it('renders the 4 shared breadcrumb items matching the JSON-LD order', () => {
+    render(<ArticleShell article={makeArticle()} />);
+    const trailLinks = Array.from(document.querySelectorAll('#breadcrumb nav[aria-label="Vị trí trang"] a'));
+    expect(trailLinks.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Thư viện', '/library'],
+      ['Grammar Wiki', '/grammar'],
+      ['Sentence structures', '/grammar?category=sentence-structures'],
+    ]);
+    const current = document.querySelector('#breadcrumb nav[aria-label="Vị trí trang"] [aria-current="page"]');
+    expect(current?.textContent).toBe('Passive Voice');
+  });
+});
+
+describe('GW-META-DESC-1: GrammarArticlePage metadata & BreadcrumbList JSON-LD', () => {
+  it('generateMetadata uses summary without setting openGraph and falls back only when summary is blank', async () => {
+    grammarApiState.getArticle.mockResolvedValueOnce(makeArticle({
+      summary: '  Tóm tắt\ncâu bị động trong IELTS Writing và Speaking.  ',
+    }));
+    const metaWithSummary = await generateMetadata({
+      params: Promise.resolve({ category: 'sentence-structures', slug: 'passive-voice' }),
+      searchParams: Promise.resolve({}),
+    });
+    expect(metaWithSummary.description).toBe('Tóm tắt câu bị động trong IELTS Writing và Speaking.');
+    expect(metaWithSummary.openGraph).toBeUndefined();
+    expect(metaWithSummary.alternates?.canonical).toBe('/grammar/sentence-structures/passive-voice');
+
+    grammarApiState.getArticle.mockResolvedValueOnce(makeArticle({ summary: '   ' }));
+    const metaFallback = await generateMetadata({
+      params: Promise.resolve({ category: 'sentence-structures', slug: 'passive-voice' }),
+      searchParams: Promise.resolve({}),
+    });
+    expect(metaFallback.description).toBe(
+      'Học Passive Voice — Câu bị động để cải thiện IELTS Speaking và Writing. Ví dụ thực tế, bài tập, và lời giải thích dễ hiểu.',
+    );
+  });
+
+  it('renders one BreadcrumbList script when article exists and triggers notFound when missing', async () => {
+    grammarApiState.getArticle.mockResolvedValueOnce(null);
+    await expect(GrammarArticlePage({
+      params: Promise.resolve({ category: 'sentence-structures', slug: 'missing' }),
+      searchParams: Promise.resolve({}),
+    })).rejects.toThrow('NEXT_NOT_FOUND');
+
+    grammarApiState.getArticle.mockResolvedValueOnce(makeArticle({
+      title: 'Passive Voice </script><script>alert(1)</script> — Câu bị động',
+    }));
+    const element = await GrammarArticlePage({
+      params: Promise.resolve({ category: 'sentence-structures', slug: 'passive-voice' }),
+      searchParams: Promise.resolve({}),
+    });
+    const { container } = render(element);
+    const scripts = container.querySelectorAll('script[type="application/ld+json"]');
+    expect(scripts).toHaveLength(1);
+    const rawHtml = scripts[0].innerHTML;
+    expect(rawHtml.includes('</script>')).toBe(false);
+    expect(rawHtml.includes('\\u003c/script>')).toBe(true);
+    const parsed = JSON.parse(rawHtml);
+    expect(parsed).toEqual({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Thư viện', item: 'https://www.averlearning.com/library' },
+        { '@type': 'ListItem', position: 2, name: 'Grammar Wiki', item: 'https://www.averlearning.com/grammar' },
+        { '@type': 'ListItem', position: 3, name: 'Sentence structures', item: 'https://www.averlearning.com/grammar?category=sentence-structures' },
+        { '@type': 'ListItem', position: 4, name: 'Passive Voice </script><script>alert(1)</script>', item: 'https://www.averlearning.com/grammar/sentence-structures/passive-voice' },
+      ],
+    });
   });
 });
 

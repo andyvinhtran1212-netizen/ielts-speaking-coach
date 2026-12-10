@@ -151,7 +151,8 @@ describe('native segments route and persistence contract', () => {
     assert.match(PAGE, /<AdminAccessGate>/);
     assert.match(PAGE, /subsection="segments"/);
     assert.match(PAGE, /content_id\?: string/);
-    assert.match(PAGE, /if \(!contentId\) redirect\('\/admin\/listening'\)/);
+    // K-D52-S107 (TESTPOLICY-0057): missing-param redirectNoticeHref behavior is verified in
+    // tests/react/admin-listening-redirect-notice-s107.test.tsx.
     assert.match(PAGE, /<HydratedSignal \/>/);
     assert.match(PAGE, /<LegacyModule src="\/js\/components\/audio-player\.js" \/>/);
     assert.doesNotMatch(PAGE, /watchdogScript|segments\.html/);
