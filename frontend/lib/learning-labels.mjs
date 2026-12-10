@@ -69,3 +69,19 @@ export function grammarQuestionFormatLabel(question) {
   }
   return 'Trắc nghiệm';
 }
+
+/** @type {('again' | 'hard' | 'good' | 'easy')[]} */
+export const SRS_RATINGS = ['again', 'hard', 'good', 'easy'];
+
+/** @type {Record<'again' | 'hard' | 'good' | 'easy', string>} */
+export const SRS_RATING_LABELS = {
+  again: 'Chưa nhớ',
+  hard: 'Khó nhớ',
+  good: 'Nhớ',
+  easy: 'Rất dễ',
+};
+
+export function srsRatingLabel(rating) {
+  const key = typeof rating === 'string' ? rating.trim() : '';
+  return Object.hasOwn(SRS_RATING_LABELS, key) ? SRS_RATING_LABELS[key] : 'Chưa đánh giá';
+}

@@ -120,7 +120,7 @@ describe('Sprint 6.17 foundation — canonical chrome rules (Sprint 7.14: now in
       '.topnav-wrap should be scoped inside the same mobile @media block');
   });
 
-  // U-20: the eight-link row wrapped to 2-3 rows from 721px to ~1180px. The
+  // U-20: the nine-link row wrapped to 2-3 rows from 721px to ~1180px. The
   // disclosure now owns everything below 1025px and the row is compacted up
   // to 1279.98px, so no width falls between the two and wraps.
   test('U-20 disclosure breakpoint, its matchMedia twin and the compact row leave no wrapping width', () => {
@@ -145,7 +145,7 @@ describe('Sprint 6.17 foundation — canonical chrome rules (Sprint 7.14: now in
     for (const q of queries) assert.doesNotMatch(q, /min-width: (1[2-9]\d\d|[2-9]\d\d\d)px/, q);
   });
 
-  test('mobile disclosure controls the canonical eight links inside the shadow root', () => {
+  test('mobile disclosure controls the canonical nine links inside the shadow root', () => {
     assert.match(chromeJs, /id="mobile-nav-toggle"[\s\S]*?aria-expanded="false" aria-controls="mobile-nav-menu"/);
     assert.match(chromeJs, /class="nav-links" id="mobile-nav-menu"/);
     assert.match(chromeJs, /\.mobile-nav-toggle\s*\{\s*display: none/);
@@ -564,27 +564,12 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     assert.match(component, /new AbortController\(\s*\)/);
   });
 
-  test('VALID_ACTIVE enum lists every primary learner destination', () => {
-    const m = component.match(/VALID_ACTIVE\s*=\s*\[([^\]]+)\]/);
-    assert.ok(m);
-    const skills = m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-    // `class` is a primary learner destination even though it is not a skill.
-    // Keeping it in this canonical contract lets My Class render a real active
-    // state instead of silently falling back to Home.
-    assert.deepEqual(skills.sort(), ['class', 'grammar', 'home', 'listening', 'reading', 'speaking', 'vocabulary', 'writing']);
-  });
+  // K-D52-S008 (TESTPOLICY-0057): retired VALID_ACTIVE and `data-tab="..."` source checks;
+  // all 9 primary nav destinations, hrefs, and single `aria-current="page"` are enforced via
+  // Shadow DOM rendering in `frontend/tests/react/chrome-active-tab.test.tsx`.
 
   test('shadow tree contains canonical brand wordmark with span.dot', () => {
     assert.match(component, /Aver<span class="dot">\.<\/span>Learning/);
-  });
-
-  test('shadow tree contains all 7 skill links with data-tab attrs', () => {
-    // Sprint 11.1 — 'listening' joined the canonical 5; Sprint 20.2 — 'reading'
-    // promoted from locked tab to active link (cluster 20.x L1 Vocab Reading).
-    for (const tab of ['home', 'writing', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading']) {
-      const re = new RegExp(`data-tab="${tab}"`);
-      assert.match(component, re, `nav-links must include data-tab="${tab}"`);
-    }
   });
 
   test('shadow tree contains zero locked spans (Reading promoted to active in Sprint 20.2)', () => {

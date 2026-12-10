@@ -108,6 +108,7 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
 
     render(<AdminVocabularySetEditor setId="set-s081" />);
     const publishBtn = await screen.findByRole('button', { name: 'Lưu và xuất bản' });
+    await screen.findByText('Lớp IELTS Foundation');
     fireEvent.click(publishBtn);
     const publishDialog = screen.getByRole('alertdialog');
     expect(within(publishDialog).getByText(/Xuất bản bộ "Bộ từ Writing"\?/)).toBeTruthy();
