@@ -60,6 +60,7 @@ import {
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
+import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
 import {
   clearForeignLocalDrafts,
@@ -1292,20 +1293,7 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (isNaN(t)) return null;
-  const diffHrs = (t - Date.now()) / 3600000;
-  if (diffHrs < 0) {
-    const od = Math.floor(-diffHrs / 24);
-    return { urgency: 'overdue', label: od >= 1 ? 'Quá hạn ' + od + ' ngày' : 'Quá hạn hôm nay' };
-  }
-  if (diffHrs < 24) {
-    const h = Math.max(1, Math.round(diffHrs));
-    return { urgency: 'urgent', label: 'Còn ' + h + ' giờ' };
-  }
-  const days = Math.ceil(diffHrs / 24);
-  return { urgency: diffHrs < 72 ? 'soon' : 'normal', label: 'Còn ' + days + ' ngày' };
+  return formatWritingDeadline(iso);
 }
 
 function renderDeadlines(assignments: any[]) {
@@ -1317,7 +1305,7 @@ function renderDeadlines(assignments: any[]) {
 
   const withDeadline = (assignments || [])
     // Khối này có tên “sắp đến hạn”. Bài đã quá hạn vẫn xuất hiện ở thẻ bài
-    // chính với trạng thái riêng; trộn nó vào đây khiến tiêu đề nói sai.
+    // chính với nhãn quá hạn ở dòng hạn; trộn nó vào đây khiến tiêu đề nói sai.
     .filter((a: any) => {
       if (!a.deadline) return false;
       const deadline = new Date(a.deadline).getTime();
@@ -1370,9 +1358,7 @@ function buildAssignmentCardHtml(a: any): string {
       (a.draft_word_count || 0) + ' từ' + escapeHtml(rel) + '</p>';
   }
 
-  const deadlineLine = a.deadline
-    ? '<span class="text-xs text-amber-300">Hạn: ' + formatDate(a.deadline) + '</span>'
-    : '';
+  const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
   const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
