@@ -11,6 +11,8 @@ import {
   foldVietnamese,
   normalizeCohortsPayload,
   normalizeCoursesPayload,
+  normalizePendingLegacyPayload,
+  parseClassesMeteringFilter,
   selectCohorts,
   validateCohortDraft,
 } from '../lib/admin-classes-model.mjs';
@@ -148,5 +150,33 @@ describe('admin classes model — canonical truth and filtering', () => {
   test('course labels include archived state', () => {
     assert.equal(courseOptionLabel(activeCourse), 'C1 — Nền tảng');
     assert.equal(courseOptionLabel(archivedCourse), 'C0 — Khoá cũ (đã lưu trữ)');
+  });
+
+  test('parses metering=legacy query and filters cohorts by pending conversion ids', () => {
+    assert.equal(parseClassesMeteringFilter(''), 'all');
+    assert.equal(parseClassesMeteringFilter('?metering=other'), 'all');
+    assert.equal(parseClassesMeteringFilter('?metering=legacy'), 'legacy');
+    assert.equal(parseClassesMeteringFilter('?foo=1&metering=LEGACY'), 'legacy');
+
+    assert.equal(normalizePendingLegacyPayload(null), null);
+    assert.equal(normalizePendingLegacyPayload({ items: 'bad' }), null);
+    const pending = normalizePendingLegacyPayload({
+      items: [
+        { cohort_id: 'a', cohort_name: 'Lớp A', course_code: 'C1', members: 10, pending_members: 4 },
+        { cohort_id: '', cohort_name: 'Bad' },
+      ],
+    });
+    assert.ok(pending);
+    assert.equal(pending.items.length, 1);
+    assert.equal(pending.ids.has('a'), true);
+    assert.equal(pending.pendingByCohortId.a, 4);
+
+    const cohorts = normalizeCohortsPayload({ cohorts: [
+      { id: 'a', name: 'Lớp Nền Tảng', is_active: true },
+      { id: 'b', name: 'Lớp Mới', is_active: true },
+    ] }).cohorts;
+    assert.deepEqual(selectCohorts(cohorts, { status: 'active', metering: 'legacy', legacyCohortIds: pending.ids }).map((c) => c.id), ['a']);
+    assert.deepEqual(selectCohorts(cohorts, { status: 'active', metering: 'legacy', legacyCohortIds: null }), []);
+    assert.deepEqual(selectCohorts(cohorts, { status: 'active', metering: 'all', legacyCohortIds: pending.ids }).map((c) => c.id), ['a', 'b']);
   });
 });

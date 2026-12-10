@@ -93,6 +93,5 @@ export function SetTile({ set, courseNames = [] }: { set: VocabSet; courseNames?
   const recalled = set.progress?.filter(p => p.recall_correct > 0).length || 0;
   return <article className="vs-tile"><p className="vs-eyebrow">{set.library ? 'Thư viện chung' : courseNames.join(' · ') || 'Bộ từ của lớp'}</p>
     <h3><Link href={`/vocabulary/sets/${set.id}`}>{set.title}</Link></h3><p>{set.description || 'Bộ từ do giáo viên chuẩn bị.'}</p>
-    <p className="vs-meta">{set.card_ids.length} từ · {familiar} tự đánh giá nhớ · {recalled} đã trả lời đúng</p>
-    <Link className="av-button" href={`/vocabulary/sets/${set.id}`}>Mở bộ từ <span aria-hidden="true">→</span></Link></article>;
+    <p className="vs-meta">{set.card_ids.length} từ · {familiar} tự đánh giá nhớ · {recalled} đã trả lời đúng</p></article>;
 }
