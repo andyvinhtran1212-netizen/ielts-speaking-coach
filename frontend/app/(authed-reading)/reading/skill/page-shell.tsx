@@ -1,4 +1,4 @@
-// Markup tĩnh của trang Skill Practice. `<aver-chrome>` do `page.tsx` dựng;
+// Markup tĩnh của trang Luyện theo dạng. `<aver-chrome>` do `page.tsx` dựng;
 // behavior React sở hữu bộ lọc, request và các trạng thái động bên dưới.
 import Link from 'next/link';
 import type { ReactNode } from 'react';
