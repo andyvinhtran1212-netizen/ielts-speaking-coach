@@ -35,7 +35,7 @@ type Stage = 'all' | 'draft' | 'live' | 'closed' | 'archived';
 type AdminMockExamListWire = ApiGetJson<'/admin/mock-exams'>;
 
 const TABS: { id: Tab; label: string; description: string; needsExam: boolean; legacy: boolean }[] = [
-  { id: 'manage', label: 'Quản lý & giao đề', description: 'Soạn, publish, gán lớp', needsExam: false, legacy: false },
+  { id: 'manage', label: 'Quản lý & giao đề', description: 'Soạn, phát hành, gán lớp', needsExam: false, legacy: false },
   { id: 'live', label: 'Phòng thi live', description: 'Mở phòng, thu bài', needsExam: true, legacy: false },
   { id: 'review', label: 'Nhận & chấm bài', description: 'Nhận hồ sơ, chốt band', needsExam: true, legacy: false },
   { id: 'writing', label: 'Chấm Writing', description: 'Hàng chờ chấm nháp', needsExam: false, legacy: false },
@@ -250,7 +250,7 @@ export function AdminMockTests() {
     <main className="mts-shell">
       <header className="mts-hero">
         <div>
-          <p className="mts-eyebrow">Assessment operations</p>
+          <p className="mts-eyebrow">Vận hành khảo thí</p>
           <h1>Trung tâm vận hành Mock Test</h1>
           <p>Một luồng xuyên suốt từ soạn và giao đề đến coi thi, thu bài, chấm nháp và trả kết quả.</p>
         </div>
@@ -267,9 +267,9 @@ export function AdminMockTests() {
       <nav className="aop-workflow" aria-label="Quy trình vận hành đề thi">
         {[
           ['01', 'Soạn đề', 'Nội dung & thời lượng', 'manage'],
-          ['02', 'Giao đề', 'Publish & gán lớp', 'manage'],
-          ['03', 'Phòng live', 'Mở phần & theo dõi', 'live'],
-          ['04', 'Thu bài', 'Sweep & đối chiếu', 'live'],
+          ['02', 'Giao đề', 'Phát hành & gán lớp', 'manage'],
+          ['03', 'Phòng trực tiếp', 'Mở phần & theo dõi', 'live'],
+          ['04', 'Thu bài', 'Quét thu & đối chiếu', 'live'],
           ['05', 'Chấm nháp', 'Nhận hồ sơ & chốt band', 'review'],
           ['06', 'Trả kết quả', 'Công bố kết quả đã duyệt', 'review'],
         ].map(([number, label, description, owner]) => <div className={`aop-workflow__step${tab === owner ? ' is-current' : ''}`} key={number}><b>{number}</b><span><strong>{label}</strong><small>{description}</small></span></div>)}
@@ -283,7 +283,7 @@ export function AdminMockTests() {
         {railVisible && <aside className="mts-rail" aria-label="Danh sách đề thi">
           <div className="mts-rail__head">
             <div><span>Đề thi</span><small>{shown.length}/{exams.length}</small></div>
-            <span className="mts-live-dot" aria-label="Tự làm mới mỗi 15 giây">LIVE</span>
+            <span className="mts-live-dot" aria-label="Tự làm mới mỗi 15 giây">TRỰC TIẾP</span>
           </div>
           <div className="mts-filters" aria-label="Lọc trạng thái đề">
             {STAGES.map((item) => <button key={item.id} type="button" className={stage === item.id ? 'is-active' : ''} aria-pressed={stage === item.id} onClick={() => setStage(item.id)}>{item.label}</button>)}
@@ -311,7 +311,7 @@ export function AdminMockTests() {
           {activeTab.needsExam && selected && <div className="mts-context"><span>Đang thao tác trên</span><strong>{selected.code || selected.id}</strong><span>{selected.title}</span></div>}
           <div id="mts-panel" className="mts-frame-wrap" role="tabpanel" aria-labelledby={`mts-tab-${tab}`} tabIndex={0}>
             {!frame
-              ? <div className="mts-need-exam"><strong>{liveDraftBlocked ? 'Đề chưa được publish' : noOpenRoom ? 'Không có phòng thi đang mở' : noActionableReview ? 'Chưa có bài thi cần duyệt' : unknownReviewEligibility && tab === 'review' ? 'Chưa xác định bài thi cần duyệt' : 'Chưa chọn đề thi'}</strong><span>{liveDraftBlocked ? 'Publish đề trong tab Quản lý trước khi mở phòng thi trực tiếp.' : noOpenRoom ? 'Mở một kỳ thi từ không gian Quản lý & giao đề, sau đó quay lại đây để điều hành.' : noActionableReview ? 'Khi có bài thi hoàn tất cần chấm hoặc trả kết quả, đề sẽ xuất hiện tại đây.' : unknownReviewEligibility && tab === 'review' ? 'Hãy chọn đề trong danh sách hoặc tải lại sau khi hệ thống cập nhật.' : `Chọn một đề ở danh sách bên trái để ${tab === 'live' ? 'mở phòng thi trực tiếp' : 'duyệt bài thi'}.`}</span>{(noOpenRoom || noActionableReview) && <button className="adm-btn-primary" type="button" onClick={() => activateTab('manage')}>Đến Quản lý & giao đề</button>}</div>
+              ? <div className="mts-need-exam"><strong>{liveDraftBlocked ? 'Đề chưa được phát hành' : noOpenRoom ? 'Không có phòng thi đang mở' : noActionableReview ? 'Chưa có bài thi cần duyệt' : unknownReviewEligibility && tab === 'review' ? 'Chưa xác định bài thi cần duyệt' : 'Chưa chọn đề thi'}</strong><span>{liveDraftBlocked ? 'Publish đề trong tab Quản lý trước khi mở phòng thi trực tiếp.' : noOpenRoom ? 'Mở một kỳ thi từ không gian Quản lý & giao đề, sau đó quay lại đây để điều hành.' : noActionableReview ? 'Khi có bài thi hoàn tất cần chấm hoặc trả kết quả, đề sẽ xuất hiện tại đây.' : unknownReviewEligibility && tab === 'review' ? 'Hãy chọn đề trong danh sách hoặc tải lại sau khi hệ thống cập nhật.' : `Chọn một đề ở danh sách bên trái để ${tab === 'live' ? 'mở phòng thi trực tiếp' : 'duyệt bài thi'}.`}</span>{(noOpenRoom || noActionableReview) && <button className="adm-btn-primary" type="button" onClick={() => activateTab('manage')}>Đến Quản lý & giao đề</button>}</div>
               : <iframe ref={frameRef} key={`${frame}:${frameEpoch}`} className="mts-frame" src={frame} title={FRAME_TITLE[tab]} />}
           </div>
         </section>
