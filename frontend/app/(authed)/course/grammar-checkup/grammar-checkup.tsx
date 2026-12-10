@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { primaryReportWikiTarget } from '@/lib/grammar-checkup-review-links.mjs';
 import { grammarLessonSourcesText } from '@/lib/learning-labels.mjs';
 import type { ApiGetJson, ApiPostJson } from '@/lib/openapi-contract';
 
@@ -171,7 +172,7 @@ export function GrammarCheckup() {
           <button type="button" role="radio" className={length === 'FULL' ? 'is-selected' : ''} aria-checked={length === 'FULL'} onClick={() => setLength('FULL')}><strong>Chẩn đoán đầy đủ</strong><span>54 câu · có thể tạm dừng</span><small>34 câu diện rộng + 20 câu xác nhận</small></button>
         </div>
         <div className="gd-fields">
-          <label>Điểm xuất phát<select value={mode} onChange={(event) => setMode(event.target.value as 'ENTRY' | 'REVIEW')}><option value="ENTRY">Kiểm tra nền tảng phổ thông</option><option value="REVIEW">Ôn theo chương trình MASTER30</option></select></label>
+          <label>Điểm xuất phát<select value={mode} onChange={(event) => setMode(event.target.value as 'ENTRY' | 'REVIEW')}><option value="ENTRY">Kiểm tra nền tảng phổ thông</option><option value="REVIEW">Ôn theo chương trình ngữ pháp</option></select></label>
           <label>Hướng học<select value={module} onChange={(event) => setModule(event.target.value as 'GENERAL' | 'ACADEMIC')}><option value="GENERAL">Tiếng Anh tổng quát / IELTS chung</option><option value="ACADEMIC">IELTS Academic</option></select></label>
         </div>
         <div className="gd-note"><strong>Tự chấm phần trắc nghiệm.</strong> Bài tạo câu không tự chấm và chỉ xuất hiện khi giáo viên giao riêng.</div>
@@ -201,19 +202,22 @@ export function GrammarCheckup() {
     );
   }
 
-  if (phase === 'report' && report) return (
-    <main className="gd-shell gd-report">
-      <a className="gd-back" href="/course/assigned">← Quay lại Lớp học</a>
-      <header className="gd-report-hero"><p className="gd-eyebrow">HỒ SƠ SẴN SÀNG NGỮ PHÁP</p><h1>Bản đồ ưu tiên của bạn</h1><p>{report.calibration_note}</p></header>
-      <section className="gd-report-section"><div className="gd-section-title"><span>01</span><div><p>Ưu tiên ôn tập</p><h2>Tập trung tối đa ba điểm gốc</h2></div></div>{report.priorities.length ? <div className="gd-priority-list">{report.priorities.map((priority, index) => {
-        const suggestedLessons = grammarLessonSourcesText(priority.lesson_sources);
-        return <article className="gd-priority" key={priority.attribute_id}><div className="gd-priority-no">{index + 1}</div><div><div className="gd-priority-head"><span>Trọng tâm ôn tập</span><span>{priority.confidence_label}</span></div><h3>{priority.title}</h3><p>{priority.observed_pattern}</p><p className="gd-risk">{priority.risk}</p>{priority.contrast_example && <code>{priority.contrast_example}</code>}<p><strong>Bước tiếp theo:</strong> {priority.next_action}</p><div className="gd-evidence">{priority.evidence_status.independent_items} mẫu độc lập{suggestedLessons ? ` · ${suggestedLessons}` : ''}</div>{priority.route_id && <a className="av-button av-button-secondary" href={`/course/grammar-checkup/review/${encodeURIComponent(priority.route_id)}?session=${encodeURIComponent(report.session_id)}`}>Mở tuyến ôn</a>}</div></article>;
-      })}</div> : <div className="gd-empty">Chưa có điểm yếu đủ bằng chứng để đưa vào top ưu tiên.</div>}</section>
-      <section className="gd-report-grid"><div><p className="gd-kicker">Điểm đang làm được</p><h2>Tín hiệu tích cực</h2>{report.strengths.length ? report.strengths.map((row) => <div className="gd-mini-card" key={row.attribute_id}><strong>{row.title}</strong><span>{row.state === 'CONFIRMED_STRENGTH' ? 'Đã xác nhận' : 'Tạm thời'} · {row.independent_items} mẫu</span></div>) : <p>Chưa có vùng đủ bằng chứng để gọi là điểm mạnh.</p>}</div><div><p className="gd-kicker">Cần thêm bằng chứng</p><h2>Chưa kết luận</h2><div className="gd-tags">{report.insufficient_evidence.map((row) => <span key={row.attribute_id}>{row.title}</span>)}</div></div></section>
-      <div className="gd-note"><strong>Phần viết tạo câu:</strong> {report.productive_note}</div>
-      <div className="gd-report-actions"><a className="av-button av-button-secondary" href="/grammar">Mở Grammar Wiki</a>{report.assigned ? <a className="av-button av-button-primary" href="/course/assigned">Quay lại Lớp học</a> : <a className="av-button av-button-primary" href="/course/grammar-checkup">Làm lượt mới</a>}</div>
-    </main>
-  );
+  if (phase === 'report' && report) {
+    const wikiTarget = primaryReportWikiTarget(report.priorities);
+    return (
+      <main className="gd-shell gd-report">
+        <a className="gd-back" href="/course/assigned">← Quay lại Lớp học</a>
+        <header className="gd-report-hero"><p className="gd-eyebrow">HỒ SƠ SẴN SÀNG NGỮ PHÁP</p><h1>Bản đồ ưu tiên của bạn</h1><p>{report.calibration_note}</p></header>
+        <section className="gd-report-section"><div className="gd-section-title"><span>01</span><div><p>Ưu tiên ôn tập</p><h2>Tập trung tối đa ba điểm gốc</h2></div></div>{report.priorities.length ? <div className="gd-priority-list">{report.priorities.map((priority, index) => {
+          const suggestedLessons = grammarLessonSourcesText(priority.lesson_sources);
+          return <article className="gd-priority" key={priority.attribute_id}><div className="gd-priority-no">{index + 1}</div><div><div className="gd-priority-head"><span>Trọng tâm ôn tập</span><span>{priority.confidence_label}</span></div><h3>{priority.title}</h3><p>{priority.observed_pattern}</p><p className="gd-risk">{priority.risk}</p>{priority.contrast_example && <code>{priority.contrast_example}</code>}<p><strong>Bước tiếp theo:</strong> {priority.next_action}</p><div className="gd-evidence">{priority.evidence_status.independent_items} mẫu độc lập{suggestedLessons ? ` · ${suggestedLessons}` : ''}</div>{priority.route_id && <a className="av-button av-button-secondary" href={`/course/grammar-checkup/review/${encodeURIComponent(priority.route_id)}?session=${encodeURIComponent(report.session_id)}`}>Mở tuyến ôn</a>}</div></article>;
+        })}</div> : <div className="gd-empty">Chưa có điểm yếu đủ bằng chứng để đưa vào top ưu tiên.</div>}</section>
+        <section className="gd-report-grid"><div><p className="gd-kicker">Điểm đang làm được</p><h2>Tín hiệu tích cực</h2>{report.strengths.length ? report.strengths.map((row) => <div className="gd-mini-card" key={row.attribute_id}><strong>{row.title}</strong><span>{row.state === 'CONFIRMED_STRENGTH' ? 'Đã xác nhận' : 'Tạm thời'} · {row.independent_items} mẫu</span></div>) : <p>Chưa có vùng đủ bằng chứng để gọi là điểm mạnh.</p>}</div><div><p className="gd-kicker">Cần thêm bằng chứng</p><h2>Chưa kết luận</h2><div className="gd-tags">{report.insufficient_evidence.map((row) => <span key={row.attribute_id}>{row.title}</span>)}</div></div></section>
+        <div className="gd-note"><strong>Phần viết tạo câu:</strong> {report.productive_note}</div>
+        <div className="gd-report-actions"><a className="av-button av-button-secondary" href={wikiTarget.href}>{wikiTarget.label}</a><a className="av-button av-button-secondary" href="/grammar/exercises">Luyện quiz ngữ pháp</a>{report.assigned ? <a className="av-button av-button-primary" href="/course/assigned">Quay lại Lớp học</a> : <a className="av-button av-button-primary" href="/course/grammar-checkup">Làm lượt mới</a>}</div>
+      </main>
+    );
+  }
 
   return <main className="gd-shell"><div className="gd-empty">Đang chuẩn bị nội dung…</div></main>;
 }

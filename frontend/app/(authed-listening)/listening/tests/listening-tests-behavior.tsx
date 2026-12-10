@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningTestsShell } from './page-shell';
@@ -23,6 +24,7 @@ interface RawListeningTest {
   score_mode?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
   user_latest_attempt_id?: unknown;
 }
 
@@ -39,6 +41,7 @@ interface ListeningTest {
   scoreMode: string;
   attemptCount: number;
   submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
   latestAttemptId: string | null;
 }
 
@@ -89,6 +92,7 @@ function normalizeTests(items: unknown[]): ListeningTest[] {
       scoreMode: textValue(raw?.score_mode),
       attemptCount: nonNegativeInteger(raw?.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw?.user_submitted_attempt_count),
+      hasResumableAttempt: raw?.user_has_resumable_attempt === true,
       latestAttemptId: textValue(raw?.user_latest_attempt_id) || null,
     }];
   });
@@ -226,6 +230,13 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
             ) : null}
             {filteredTests.map((test) => {
               const attempted = test.submittedAttemptCount > 0;
+              const resumable = test.hasResumableAttempt;
+              const cardCopy = listeningResumeCardCopy({
+                resumable,
+                attempted,
+                doneStatus: 'Đã làm',
+                startLabel: 'Bắt đầu test',
+              });
               return (
                 <article
                   className="lt-card"
@@ -235,8 +246,8 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                 >
                   <div className="lt-card__head">
                     <div className="lt-card-code">{test.catalogId || 'FULL TEST'}</div>
-                    <span className={`lt-card-status${attempted ? ' is-done' : ''}`}>
-                      {attempted ? 'Đã làm' : 'Chưa làm'}
+                    <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
+                      {cardCopy.statusLabel}
                     </span>
                   </div>
                   <h3 className="lt-card-title">{test.title}</h3>
@@ -253,18 +264,19 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                       <span>Điểm tốt nhất <strong>{test.bestScore}{test.maxScore == null ? '' : `/${test.maxScore}`}
 </strong></span>
                     ) : null}
-                    {test.attemptCount > 0 ? (
-                      <span><strong>{test.attemptCount}</strong> lượt làm</span>
-                    ) : (
+                    {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
+                    {test.submittedAttemptCount > 0 ? (
+                      <span><strong>{test.submittedAttemptCount}</strong> lượt làm</span>
+                    ) : !cardCopy.resumeHint ? (
                       <span>Chưa làm</span>
-                    )}
+                    ) : null}
                   </div>
                   <div className="lt-card-actions">
                     <a
                       className="lt-card-cta"
                       href={admitCorePlayer('listening_test', { id: test.id, from: 'full' })}
                     >
-                      {attempted ? 'Làm lại' : 'Bắt đầu test'} <span aria-hidden="true">→</span>
+                      {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu test'}</>} <span aria-hidden="true">→</span>
                     </a>
                     <a
                       className="lt-card-cta secondary"
