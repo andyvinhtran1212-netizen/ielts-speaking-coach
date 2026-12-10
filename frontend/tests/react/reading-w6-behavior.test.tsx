@@ -513,7 +513,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
     expect(apiPost).toHaveBeenCalledWith('/api/mock-exams/MOCK-NEW-W6/sittings', {});
     expect(integrityCalls).toHaveLength(0);
-    expect(localStorage.getItem('aver:mock-integrity:sit-new-6')).toBeNull();
+    expect(localStorage.getItem('mock-integrity:sit-new-6')).toBeNull();
     createdView.unmount();
 
     // 2. Re-entering live sittings (?sitting= in MOCK_LIVE_STATUSES: registered & lrw_in_progress): resumes === 1.
@@ -538,6 +538,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
         }));
       });
       await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(localStorage.getItem(`mock-integrity:${liveId}`) || '{}').resumes).toBe(1);
       liveView.unmount();
     }
 
@@ -554,7 +555,7 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     const endedView = render(<MockExamRunner />);
     await waitFor(() => expect(debt.retryAll).toHaveBeenCalledTimes(1));
     expect(integrityCalls).toHaveLength(0);
-    expect(localStorage.getItem('aver:mock-integrity:sit-ended-6')).toBeNull();
+    expect(localStorage.getItem('mock-integrity:sit-ended-6')).toBeNull();
     endedView.unmount();
   });
 });
