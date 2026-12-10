@@ -23,6 +23,7 @@ interface Overview {
   };
   content: number;
   playableContent: number;
+  dictationCount: number;
   modeLabels: string[];
   programmes: Programme[];
   resume: ResumeCard | null;
@@ -103,6 +104,7 @@ function normalizeOverview(payload: unknown): Overview {
     },
     content: strictPositiveCount(root.content),
     playableContent: strictPositiveCount(root.playable_content),
+    dictationCount: coerciblePositiveCount(modes.dictation),
     modeLabels: MODE_LABELS
       .filter(([key]) => coerciblePositiveCount(modes[key]) > 0)
       .map(([, label]) => label),
@@ -180,6 +182,14 @@ function ChartIcon() {
   return <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="lucide lucide-bar-chart-3"><path d="M3 3v16a2 2 0 0 0 2 2h16" /><path d="M18 17V9" /><path d="M13 17V5" /><path d="M8 17v-3" /></svg>;
 }
 
+function BoltIcon() {
+  return <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="lucide lucide-zap"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></svg>;
+}
+
+function PenLineIcon() {
+  return <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="lucide lucide-pen-line"><path d="M12 20h9" /><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z" /></svg>;
+}
+
 function ProgrammeCard({ programme }: { programme: Programme }) {
   const href = programmeLibraryPath(programme.id);
   const progress = programme.formCount
@@ -207,8 +217,8 @@ function IeltsNavigationCard() {
   return (
     <a className="listening-programme-card" href="/listening/ielts">
       <span className="listening-programme-card__eyebrow">IELTS Listening</span>
-      <h3>Luyện tập và mô phỏng đề</h3>
-      <p>Quick Practice, Skills, Mini và Full Test luôn sẵn sàng; bài luyện theo chương trình xuất hiện tại đây sau khi được phát hành.</p>
+      <h3>Luyện đề &amp; dạng câu hỏi IELTS</h3>
+      <p>Quick Practice, Skills, Mini và Full Test theo chuẩn đề thi IELTS, tách riêng với luyện tự do theo từng audio.</p>
       <div className="listening-programme-card__foot">
         <span>Quick · Skills · Mini · Full Test</span>
         <strong>Khám phá →</strong>
@@ -224,7 +234,7 @@ function ProgrammeFallbackLinks({ loading = false }: { loading?: boolean }) {
       <div className="listening-section-heading"><div><p className="listening-kicker">Thư viện</p><h2 id="programme-fallback-heading">Chọn chương trình luyện tập</h2></div></div>
       <div className="listening-programmes__grid">
         <a className="listening-programme-card" href="/listening/general"><span className="listening-programme-card__eyebrow">General Listening</span><h3>Luyện nghe theo bài học</h3><p>Tình huống và mục tiêu nghe cụ thể; đối chiếu ngay từng câu.</p><div className="listening-programme-card__foot"><span>{countLabel}</span><strong>Mở thư viện →</strong></div></a>
-        <a className="listening-programme-card" href="/listening/ielts"><span className="listening-programme-card__eyebrow">IELTS Listening</span><h3>Luyện tập và mô phỏng đề</h3><p>Bài luyện IELTS đối chiếu từng câu, bên cạnh Quick, Skills, Mini và Full Test.</p><div className="listening-programme-card__foot"><span>{countLabel}</span><strong>Mở thư viện →</strong></div></a>
+        <a className="listening-programme-card" href="/listening/ielts"><span className="listening-programme-card__eyebrow">IELTS Listening</span><h3>Luyện đề &amp; dạng câu hỏi IELTS</h3><p>Làm đề IELTS theo dạng câu hỏi hoặc mô phỏng thi (Quick, Skills, Mini và Full Test), tách riêng với luyện tự do theo từng audio.</p><div className="listening-programme-card__foot"><span>{countLabel}</span><strong>Mở thư viện →</strong></div></a>
       </div>
     </section>
   );
@@ -325,8 +335,16 @@ function ListeningLandingSurface({ state }: { state: LoadState }) {
           <h2 id="library-heading">Luyện tự do theo bài nghe</h2>
           <div className="modes-grid">
             <ModeCard href="/listening/browse" mode="browse" label="Kho bài nghe" icon={<HeadphonesIcon />} count={ready.playableContent}>
-              Nghe theo chủ đề, giọng và trình độ. {ready.modeLabels.length ? `Dạng luyện đang có: ${ready.modeLabels.join(' · ')}.` : 'Mở bài luyện gốc từ kho bài nghe.'}
+              Chọn tự do theo chủ đề, giọng đọc và trình độ (tách riêng với kho đề IELTS). {ready.modeLabels.length ? `Dạng luyện đang có: ${ready.modeLabels.join(' · ')}.` : 'Mở bài luyện gốc từ kho bài nghe.'}
             </ModeCard>
+            <ModeCard href="/listening/practice" mode="practice" label="Luyện nhanh" icon={<BoltIcon />} count={ready.tests.practice > 0 ? ready.tests.practice : null}>
+              Bài ngắn 10 câu theo bẫy thường gặp hoặc mô phỏng từng section IELTS, vào làm ngay.
+            </ModeCard>
+            {ready.dictationCount > 0 ? (
+              <ModeCard href="/listening/browse?mode=dictation" mode="dictation" label="Chép chính tả" icon={<PenLineIcon />} count={ready.dictationCount}>
+                Lọc ngay các bài nghe có chế độ chép chính tả từng câu để luyện nghe chi tiết.
+              </ModeCard>
+            ) : null}
           </div>
         </section>
       )}
