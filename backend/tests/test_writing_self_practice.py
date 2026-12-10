@@ -643,7 +643,11 @@ def env(monkeypatch):
         "student_has_writing_assignment",
         lambda _sid: state.has_assignment_bridge,
     )
-    monkeypatch.setattr(test_data_visibility, "hide_for", lambda email=None: not (email or "").endswith("@aver.admin"))
+    monkeypatch.setattr(
+        test_data_visibility,
+        "hide_for",
+        lambda *, email=None, user_id=None, is_admin=None: not (email or "").endswith("@aver.admin"),
+    )
     monkeypatch.setattr(test_data_visibility, "is_test_label", lambda title: (title or "").startswith("TEST_"))
 
     async def fake_charge_plan(_uid, _feat, **_kw):
@@ -2493,3 +2497,15 @@ def test_k_d20d_r5_followups_overview_probe_reaper_release_and_completion_cas(en
          patch.object(essay_service, "observe_writing_background", new=AsyncMock()):
         asyncio.run(essay_service._bg_grade_essay(e_comp, j_comp, cas_queued=True))
     assert side_effects == []
+
+
+def test_prompt_is_visible_uses_real_hide_for_keyword_signature(monkeypatch):
+    monkeypatch.setattr(test_data_visibility.settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(test_data_visibility.settings, "HIDE_TEST_DATA", True)
+
+    real_prompt = {"id": "p-real", "title": "Task 2: Urban transport"}
+    qa_prompt = {"id": "p-qa", "title": "QA Task 2 synthetic prompt"}
+
+    assert writing_self_practice._prompt_is_visible(real_prompt, "learner@example.com") is True
+    assert writing_self_practice._prompt_is_visible(qa_prompt, "learner@example.com") is False
+    assert writing_self_practice._prompt_is_visible(qa_prompt, "suite@staging-e2e.averlearning.com") is True

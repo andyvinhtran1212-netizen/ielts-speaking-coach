@@ -294,6 +294,9 @@ class GeminiWritingGrader:
         loader = get_prompt_loader()
         tier = config.grading_tier
 
+        from services.rate_limit import enforce_ai_kill_switch
+        enforce_ai_kill_switch("writing_grading", work_saved=True)
+
         if tier == GradingTier.STANDARD:
             result = await self._grade_standard(config, loader)
         elif tier == GradingTier.DEEP:

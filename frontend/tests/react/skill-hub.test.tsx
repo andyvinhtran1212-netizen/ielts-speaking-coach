@@ -249,6 +249,15 @@ it('a Writing assignment deep link keeps the editor with the flag on', async () 
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
+it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard when learner_v2 is on', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  profile.current = { id: 'learner-1', learner_v2_enabled: true };
+  window.history.replaceState(null, '', '/writing/dashboard?tab=essays&filter=pending');
+  render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  expect(screen.getByText('old writing')).toBeTruthy();
+  expect(screen.queryByText(/^hub /)).toBeNull();
+});
+
 it('/reading?hub=1 flag off: replaces to /reading/vocab keeping the query, without hub', async () => {
   const { ReadingHubEntry } = await import('@/components/learner/skill-hub/reading-hub-entry');
   profile.current = { id: 'learner-1', learner_v2_enabled: false };
@@ -276,4 +285,21 @@ it('/reading with no profile falls back to the old redirect after the wait', asy
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('K-D52-S065: Speaking catalog card 4 shows "Thi thử Speaking 3 Part (AI chấm)" linking to /full-test', async () => {
+  mount('speaking', payload('speaking', {
+    catalog: [
+      { group: 'part1', label: 'Part 1', count: 3, done: null, href: '/speaking?view=all' },
+      { group: 'part2', label: 'Part 2', count: 3, done: null, href: '/speaking?view=all' },
+      { group: 'part3', label: 'Part 3', count: 3, done: null, href: '/speaking?view=all' },
+      { group: 'full_test', label: 'Thi thử Speaking 3 Part (AI chấm)', count: null, done: null, href: '/full-test' },
+    ],
+    catalog_href: '/speaking?view=all',
+  }));
+  const catalog = await screen.findByRole('region', { name: 'Kho bài luyện' });
+  const cards = within(catalog).getAllByRole('link');
+  expect(cards[3].textContent).toBe('Thi thử Speaking 3 Part (AI chấm)');
+  expect(cards[3].getAttribute('href')).toBe('/full-test');
+  expect(within(catalog).queryByText('Full test')).toBeNull();
 });

@@ -57,7 +57,7 @@ from routers.admin_core_attempt_evidence import router as admin_core_attempt_evi
 from routers.admin_staff_security import router as admin_staff_security_router
 from services.core_operation_correlation import HEADER_NAME as CORE_OPERATION_HEADER, operation_hint_scope
 from services.request_context import request_id_scope
-from routers.cohorts import router as cohorts_router
+from routers.cohorts import instructor_router as cohorts_instructor_router, router as cohorts_router
 from routers.admin_courses import router as admin_courses_router
 from routers.admin_class_lessons import router as admin_class_lessons_router
 from routers.admin_course_lessons import router as admin_course_lessons_router
@@ -317,6 +317,7 @@ app.include_router(admin_router)
 app.include_router(admin_core_attempt_evidence_router)
 app.include_router(admin_staff_security_router)   # ADMINAAL2-0032 T006
 app.include_router(cohorts_router)
+app.include_router(cohorts_instructor_router)
 app.include_router(admin_courses_router)
 app.include_router(admin_commerce_router)
 app.include_router(admin_class_lessons_router)
@@ -917,8 +918,16 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
             error_code = str(error_code or "internal_error")[:100]
             safe_path, _ = _safe_error_request_context(request)
             if _handled_5xx_log_allowed(error_code, safe_path):
+                is_expected_gate = exc.status_code == 503 and (
+                    error_code == "feature_disabled"
+                    or (
+                        error_code == "feature_unavailable"
+                        and safe_path == "/admin/vocabulary/curated-availability"
+                        and getattr(exc, "_expected_unavailable_warning", False) is True
+                    )
+                )
                 payload = {
-                    "level":      "warning" if exc.status_code == 503 and error_code == "feature_disabled" else "error",
+                    "level":      "warning" if is_expected_gate else "error",
                     "source":     "backend",
                     "message":    f"HTTP {exc.status_code} {error_code}",
                     "url":        safe_path,

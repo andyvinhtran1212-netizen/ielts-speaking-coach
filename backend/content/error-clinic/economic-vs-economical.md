@@ -2,12 +2,7 @@
 title: Economic vs. Economical — Hai tính từ, hai nghĩa hoàn toàn khác
 slug: economic-vs-economical
 category: error-clinic
-summary: 'Economic và economical đều có gốc từ "economy" nhưng nghĩa hoàn toàn khác
-  nhau. Economic = thuộc về kinh tế (liên quan đến nền kinh tế). Economical = tiết
-  kiệm, không lãng phí. Nhầm hai từ này trong IELTS Writing là lỗi Lexical Resource
-  rõ ràng và thường gặp.
-
-  '
+summary: 'Economic nghĩa là thuộc về kinh tế (economic growth, economic policy); economical nghĩa là tiết kiệm, ít tốn kém (an economical car). Bài có các cụm hay dùng của mỗi từ, bảng so sánh, từ liên quan economy và economically, và ba lỗi người học hay mắc trong IELTS Writing.'
 level: intermediate
 tags:
 - error-clinic
@@ -31,7 +26,7 @@ compare_with:
 - historic-vs-historical
 order: 11
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -53,243 +48,264 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: economic-vs-economical.phan-1-economic-thuoc-ve-kinh-te
-    location: '## PHẦN 1: ECONOMIC — Thuộc về kinh tế'
+    location: '## Economic: thuộc về kinh tế'
     type: section
   - id: economic-vs-economical.phan-2-economical-tiet-kiem-hieu-qua-chi-phi
-    location: '## PHẦN 2: ECONOMICAL — Tiết kiệm, hiệu quả chi phí'
+    location: '## Economical: tiết kiệm, ít tốn kém'
     type: section
   - id: economic-vs-economical.phan-3-so-sanh-truc-tiep
-    location: '## PHẦN 3: SO SÁNH TRỰC TIẾP'
+    location: '## So sánh trực tiếp'
     type: compare-with
   - id: economic-vs-economical.phan-4-cac-tu-lien-quan
-    location: '## PHẦN 4: CÁC TỪ LIÊN QUAN'
+    location: '## Các từ liên quan'
     type: section
   - id: economic-vs-economical.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: economic-vs-economical.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: economic-vs-economical-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi dùng economical thay cho economic
+    alt_vi: Ba cặp cụm sai và đúng. Economical growth sửa thành economic growth. Socio-economical factors sửa thành socio-economic factors. Economical migrants sửa thành economic migrants.
+    lang: en
+    pairs:
+      - wrong:
+          error: "Economical"
+          after: "growth is essential for reducing poverty."
+        right:
+          fix: "Economic"
+          after: "growth is essential for reducing poverty."
+        reason_vi: Tăng trưởng của nền kinh tế, nên dùng economic.
+      - wrong:
+          before: "Children's results depend on"
+          error: "socio-economical"
+          after: "factors."
+        right:
+          before: "Children's results depend on"
+          fix: "socio-economic"
+          after: "factors."
+        reason_vi: Cụm cố định là socio-economic.
+      - wrong:
+          before: "Many"
+          error: "economical"
+          after: "migrants move to the cities."
+        right:
+          before: "Many"
+          fix: "economic"
+          after: "migrants move to the cities."
+        reason_vi: Người di cư vì lý do kinh tế là economic migrants.
+  - id: economic-vs-economical-fig-slot
+    type: figure
+    figure: word-slot
+    title: Nói về chiếc xe ít tốn xăng
+    alt_vi: Câu My new car is very blank; it uses very little fuel. Vế sau nói xe dùng rất ít nhiên liệu, nên chọn economical, nghĩa là tiết kiệm.
+    lang: en
+    parts:
+      - text: My new car is very
+      - blank: true
+        need_vi: tính từ nghĩa tiết kiệm
+      - text: "; it uses very little fuel."
+        label_vi: gợi ý nghĩa
+        clue: true
+    options:
+      - key: A
+        text: economical
+        pos_vi: tiết kiệm
+        correct: true
+      - key: B
+        text: economic
+        pos_vi: thuộc về kinh tế
+  - id: economic-vs-economical-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Chủ đề kinh tế
+    prompt: The government introduced new ___ reforms to attract foreign investment.
+    options:
+      - text: economic
+        feedback: Đúng. Cải cách về kinh tế là economic reforms.
+      - text: economical
+        feedback: Chưa đúng. Economical reforms sẽ hiểu là cải cách tiết kiệm, không phải cải cách kinh tế.
+    correct_index: 0
+    kp_anchor: economic-vs-economical.phan-1-economic-thuoc-ve-kinh-te
+  - id: economic-vs-economical-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Tiết kiệm
+    prompt: LED lights are both environmentally friendly and ___.
+    options:
+      - text: economic
+        feedback: Chưa phù hợp. Ở đây nói đèn LED ít tốn tiền điện (tiết kiệm), nên dùng economical (economic mang nghĩa "thuộc kinh tế" hoặc "có lời", không đúng ý tiết kiệm chi phí vận hành).
+      - text: economical
+        feedback: Đúng. Economical nghĩa là tiết kiệm, ít tốn kém khi dùng.
+    correct_index: 1
+    kp_anchor: economic-vs-economical.phan-2-economical-tiet-kiem-hieu-qua-chi-phi
+  - id: economic-vs-economical-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Câu nào đúng
+    prompt: Chọn câu dùng đúng cả hai từ.
+    options:
+      - text: The economical crisis forced families to find more economic ways to live.
+        feedback: Chưa đúng. Hai từ bị đảo; khủng hoảng kinh tế là economic crisis, cách sống tiết kiệm là economical.
+      - text: The economic crisis forced families to find more economical ways to live.
+        feedback: Đúng. Economic crisis (khủng hoảng kinh tế), economical ways (cách tiết kiệm).
+      - text: The economic crisis forced families to find more economic ways to live.
+        feedback: Chưa phù hợp. Economic crisis đúng, nhưng câu muốn nhấn mạnh cách sống ít tốn kém, tiết kiệm, nên cần economical.
+    correct_index: 1
+    kp_anchor: economic-vs-economical.loi-thuong-gap
 ---
 
 <!-- anchor: economic-vs-economical.tom-tat -->
 ## Tóm tắt
 
-| Từ | Nghĩa | Dùng với | Ví dụ |
-|----|-------|---------|-------|
-| **economic** | thuộc về kinh tế, liên quan đến nền kinh tế | economic + noun | economic growth, economic policy |
-| **economical** | tiết kiệm, không lãng phí, hiệu quả chi phí | be economical / an economical solution | This car is very economical. |
+Đọc bài này khi bạn viết về kinh tế, chi phí hay tiết kiệm mà không chắc chọn economic hay economical. Hai từ cùng gốc *economy* nhưng nghĩa khác nhau. Viết *an economical policy* khi muốn nói "chính sách kinh tế" thì người đọc sẽ hiểu là "chính sách tiết kiệm".
 
-> **Mẹo nhớ:** "Economic**al**" → giống "practic**al**", "logic**al**" → mang nghĩa tính chất, đặc điểm của sự vật (ở đây là tính tiết kiệm).
-
----
-
-## Tại sao quan trọng
-
-Trong IELTS Writing Task 2, các chủ đề về kinh tế, phát triển, và công nghệ rất phổ biến. Viết "an economical policy" khi muốn nói "chính sách kinh tế" là lỗi nghiêm trọng — người chấm sẽ hiểu bạn đang nói về "một chính sách tiết kiệm chi phí", không phải "một chính sách kinh tế". Ngược lại, viết "an economic car" thay vì "an economical car" cũng sai hoàn toàn.
-
----
+| Từ | Nghĩa | Ví dụ |
+|----|-------|-------|
+| **economic** | thuộc về kinh tế, liên quan tới nền kinh tế | *economic growth, economic policy* |
+| **economical** | tiết kiệm, ít tốn kém, không lãng phí | *This car is very economical.* |
 
 <!-- anchor: economic-vs-economical.phan-1-economic-thuoc-ve-kinh-te -->
-## PHẦN 1: ECONOMIC — Thuộc về kinh tế
+## Economic: thuộc về kinh tế
 
 ```
-economic + noun
-= relating to the economy, finance, trade, production
+economic + danh từ
+= liên quan tới nền kinh tế, tài chính, thương mại, sản xuất
 ```
 
-"Economic" là tính từ dùng trước danh từ, mô tả những gì **thuộc về hoặc liên quan đến kinh tế**:
-
-### Các cụm phổ biến với "economic":
+Economic gần như luôn đứng trước danh từ.
 
 | Cụm | Nghĩa |
 |-----|-------|
-| **economic** growth | tăng trưởng kinh tế |
-| **economic** development | phát triển kinh tế |
-| **economic** policy | chính sách kinh tế |
-| **economic** inequality | bất bình đẳng kinh tế |
-| **economic** reform | cải cách kinh tế |
-| **economic** stability | ổn định kinh tế |
-| **economic** crisis | khủng hoảng kinh tế |
-| **economic** recession | suy thoái kinh tế |
-| **economic** factors | các yếu tố kinh tế |
-| **economic** benefits / costs | lợi ích / chi phí kinh tế |
-| **economic** output | sản lượng kinh tế |
-| **economic** migrants | người di cư vì lý do kinh tế |
-| **economic** sanctions | trừng phạt kinh tế |
-| socio-**economic** | kinh tế xã hội |
+| economic growth | tăng trưởng kinh tế |
+| economic development | phát triển kinh tế |
+| economic policy, economic reform | chính sách, cải cách kinh tế |
+| economic crisis, economic recession | khủng hoảng, suy thoái kinh tế |
+| economic inequality | bất bình đẳng kinh tế |
+| economic migrants | người di cư vì lý do kinh tế |
+| economic sanctions | trừng phạt kinh tế |
+| socio-economic | kinh tế xã hội |
 
-**Ví dụ câu:**
-
-- **Economic** growth in the region has slowed significantly over the past decade.
-- The government introduced a series of **economic** reforms to attract foreign investment.
-- **Economic** inequality remains one of the most pressing challenges of our time.
-- Rising unemployment has had serious **economic** and social consequences.
-- The **economic** impact of the pandemic was felt across all sectors of society.
-- Migrants are often driven by **economic** necessity rather than personal choice.
-
----
+- ***Economic** growth in the region has slowed over the past decade.*
+- *Rising unemployment has serious **economic** and social consequences.*
+- *Many migrants are driven by **economic** need rather than personal choice.*
 
 <!-- anchor: economic-vs-economical.phan-2-economical-tiet-kiem-hieu-qua-chi-phi -->
-## PHẦN 2: ECONOMICAL — Tiết kiệm, hiệu quả chi phí
+## Economical: tiết kiệm, ít tốn kém
 
 ```
-be economical (với động từ to be)
-an economical + noun
-= cost-effective, not wasteful, using resources efficiently
+be economical
+an economical + danh từ
+be economical with + thứ được dùng
 ```
 
-"Economical" mô tả tính chất **tiết kiệm, không lãng phí, hiệu quả về chi phí hoặc nguồn lực**. Nó thường dùng để mô tả:
-
-- Xe cộ, thiết bị, phương pháp tiết kiệm nhiên liệu/năng lượng
-- Người, lối sống, thói quen chi tiêu tiết kiệm
-- Cách làm hoặc giải pháp hiệu quả về mặt chi phí
-
-### Các cụm phổ biến với "economical":
+Economical mô tả thứ dùng ít tiền, ít nhiên liệu, ít nguồn lực. Từ này hay đi với xe cộ, thiết bị, cách làm, giải pháp, và cả người chi tiêu cẩn thận.
 
 | Cụm | Nghĩa |
 |-----|-------|
-| an **economical** car | xe ít tốn nhiên liệu |
-| an **economical** solution | giải pháp tiết kiệm chi phí |
-| be **economical** with | tiết kiệm trong việc dùng cái gì |
-| an **economical** use of | cách sử dụng hiệu quả |
-| **economical** heating | hệ thống sưởi tiết kiệm |
-| be **economical** (with the truth) | nói không hết sự thật (cụm thành ngữ) |
+| an economical car | xe ít tốn nhiên liệu |
+| an economical solution | giải pháp ít tốn kém |
+| be economical with water | dùng nước tiết kiệm |
+| the most economical way to | cách rẻ nhất, đỡ tốn nhất để |
+| be economical with the truth | nói không hết sự thật (thành ngữ) |
 
-**Ví dụ câu:**
+- *This hybrid car is far more **economical** than a normal petrol car.*
+- *The most **economical** way to travel between the two cities is by coach.*
+- *Solar panels can be an **economical** source of energy in the long run.*
 
-- This hybrid vehicle is far more **economical** than conventional petrol cars.
-- The new manufacturing process is **economical** and produces less waste.
-- She is very **economical** with her resources — she wastes nothing.
-- Solar panels provide an **economical** and environmentally friendly source of energy.
-- The most **economical** way to travel between the two cities is by coach.
-- An **economical** approach to building design can reduce long-term maintenance costs.
-
----
+<!-- learning-block: economic-vs-economical-fig-slot -->
 
 <!-- anchor: economic-vs-economical.phan-3-so-sanh-truc-tiep -->
-## PHẦN 3: SO SÁNH TRỰC TIẾP
+## So sánh trực tiếp
 
-| Câu | Nghĩa |
+| Cụm | Nghĩa |
 |-----|-------|
-| an **economic** policy | một chính sách kinh tế (về vấn đề kinh tế) |
-| an **economical** policy | một chính sách tiết kiệm (không lãng phí) |
-| **economic** benefits | lợi ích kinh tế (tiền bạc, tài chính) |
-| **economical** benefits | (ít dùng — hiểu là lợi ích do tiết kiệm) |
-| an **economic** approach | cách tiếp cận kinh tế |
-| an **economical** approach | cách tiếp cận tiết kiệm/hiệu quả chi phí |
-| **economic** migrants | người di cư vì lý do kinh tế |
-| ~~**economical** migrants~~ | ❌ không có nghĩa này |
-
----
+| an economic policy | chính sách về kinh tế |
+| an economical policy | chính sách tiết kiệm, ít tốn kém |
+| an economic approach | cách tiếp cận dưới góc độ kinh tế |
+| an economical approach | cách làm ít tốn kém |
+| economic benefits | lợi ích kinh tế (tiền bạc, tài chính) |
+| economic migrants | người di cư vì lý do kinh tế (không nói *economical migrants*) |
 
 <!-- anchor: economic-vs-economical.phan-4-cac-tu-lien-quan -->
-## PHẦN 4: CÁC TỪ LIÊN QUAN
+## Các từ liên quan
 
-### Economy (danh từ):
-- the **economy** of Vietnam → nền kinh tế Việt Nam
-- to save on the **economy** → tiết kiệm (ít dùng)
-- fuel **economy** → mức tiêu thụ nhiên liệu (tiết kiệm xăng)
+**Economy** (danh từ) thường là nền kinh tế: *the Vietnamese economy*. Nó còn có nghĩa sự tiết kiệm: *fuel economy* (mức tiêu hao nhiên liệu), *economy class* (hạng phổ thông).
 
-### Economically (trạng từ):
-- "Economically **speaking**..." → nói về mặt kinh tế
-- "This is **economically** unviable." → không khả thi về kinh tế
-- "The system operates **economically**." → hoạt động một cách tiết kiệm
+**Economically** là trạng từ của cả hai tính từ. Nghĩa phụ thuộc ngữ cảnh:
 
-> Chú ý: "economically" có thể là trạng từ của cả hai tính từ, nghĩa phụ thuộc vào ngữ cảnh:
->
-> - "**Economically** speaking, this policy makes sense." → về mặt kinh tế
-> - "The engine runs **economically**." → tiết kiệm nhiên liệu
+- ***Economically**, the plan makes sense.* (về mặt kinh tế)
+- *The project is not **economically** viable.* (không khả thi về kinh tế)
+- *The engine runs very **economically**.* (chạy tiết kiệm nhiên liệu)
 
----
+**Economics** là môn kinh tế học: *She studies **economics** at university.*
 
 <!-- anchor: economic-vs-economical.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng "economical" khi muốn nói về kinh tế
+### Lỗi 1: Dùng economical khi nói về kinh tế
 
-- ❌ "The country faces serious **economical** problems."
-- ✅ "The country faces serious **economic** problems."
+- **Sai:** *The country faces serious economical problems.* / *This will have an economical impact.*
+- **Đúng:** *The country faces serious **economic** problems.* / *This will have an **economic** impact.*
+- **Vì sao:** Vấn đề, tác động của nền kinh tế đều dùng economic.
 
-- ❌ "**Economical** growth is essential for reducing poverty."
-- ✅ "**Economic** growth is essential for reducing poverty."
+### Lỗi 2: Dùng economic khi muốn nói tiết kiệm
 
-- ❌ "This will have an **economical** impact."
-- ✅ "This will have an **economic** impact."
+- **Kém tự nhiên:** *She drives an economic car.* / *This solution is more economic than the old one.*
+- **Đúng:** *She drives an **economical** car.* / *This solution is more **economical** than the old one.*
+- **Vì sao:** Economic đôi khi mang nghĩa "có lời, đáng tiền", nên câu không hẳn sai, nhưng dễ hiểu nhầm. Muốn nói ít tốn kém thì economical rõ hơn. Cũng có thể nói *a fuel-efficient car*.
 
-### Lỗi 2: Dùng "economic" khi muốn nói về sự tiết kiệm
+### Lỗi 3: Sai cụm cố định
 
-- ✅ “This solution is more **economic** than the previous one.” *(economic cũng có nghĩa sinh lợi/tiết kiệm theo ngữ cảnh; economical thường rõ hơn nếu muốn nói ít tốn nguồn lực)*
-- ✅ "This solution is more **economical** than the previous one."
+- **Sai:** *socio-economical factors* / *economical migrants* / *an economical recession*
+- **Đúng:** ***socio-economic** factors* / ***economic** migrants* / *an **economic** recession*
+- **Vì sao:** Các cụm này đều nói về kinh tế, chỉ đi với economic.
 
-- ❌ "She drives an **economic** car."
-- ✅ "She drives an **economical** car." / "She drives a fuel-efficient car."
+<!-- learning-block: economic-vs-economical-fig-errors -->
 
-### Lỗi 3: Cụm cố định hay sai
+## Dùng trong IELTS
 
-- ❌ "socio-**economical** factors"
-- ✅ "socio-**economic** factors"
+### Writing Task 2, chủ đề kinh tế
 
-- ❌ "**economical** migrants"
-- ✅ "**economic** migrants"
+- *Many developing countries put **economic** growth ahead of environmental protection.*
+- *A balanced **economic** policy should include clear sustainability goals.*
 
-- ❌ "**economical** recession"
-- ✅ "**economic** recession"
+### Writing Task 2, chủ đề giải pháp
 
----
+- *Renewable energy is becoming increasingly **economical** for ordinary households.*
+- *Public transport is often the most **economical** way to get around a big city.*
 
-## Ứng dụng trong IELTS
+### Speaking Part 1
 
-### Topic về kinh tế (economic):
+- *I usually take the bus because it's more **economical** than riding a motorbike.*
 
-> "Many developing nations prioritise **economic** growth over environmental protection. However, this approach often leads to long-term **economic** and ecological costs that outweigh short-term **economic** gains. A balanced **economic** policy should integrate sustainability goals alongside development targets."
+## Tự kiểm tra
 
-### Topic về công nghệ/giải pháp (economical):
+<!-- learning-block: economic-vs-economical-check-1 -->
 
-> "Renewable energy sources are not only environmentally beneficial but also increasingly **economical**. Solar panels, for instance, represent an **economical** long-term investment, reducing household energy bills significantly. The most **economical** solution for many countries may be a mixed energy strategy."
+<!-- learning-block: economic-vs-economical-check-2 -->
 
----
+<!-- learning-block: economic-vs-economical-check-3 -->
 
-## Bài tập luyện
+**Câu 4. Điền economic hoặc economical, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Điền economic hoặc economical
+1. *The country's ___ stability depends on foreign investment.*
+2. *She always looks for the most ___ way to manage the household budget.*
+3. *___ sanctions were imposed on the country after the conflict.*
 
-1. The government needs to introduce ___ reform to boost growth.
-2. This new engine design is far more ___ than older models.
-3. Rising unemployment is having serious ___ and social consequences.
-4. An ___ approach to housing design can save thousands in running costs.
-5. The country's ___ stability depends on foreign investment.
-6. She always looks for the most ___ solution when managing the budget.
-7. ___ sanctions were imposed on the country following the conflict.
-8. LED lighting is both environmentally friendly and ___.
-
-### Đáp án
-
-1. economic | 2. economical | 3. economic | 4. economical | 5. economic | 6. economical | 7. Economic | 8. economical
-
----
+Đáp án: 1. *economic* (ổn định của nền kinh tế). 2. *economical* (cách ít tốn kém nhất). 3. *Economic* (trừng phạt kinh tế).
 
 <!-- anchor: economic-vs-economical.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-```
-ECONOMIC = liên quan đến kinh tế (relating to the economy):
-  economic growth / policy / reform / crisis / inequality
-  economic impact / factors / development / migrants
-  → Dùng trước danh từ trong các chủ đề kinh tế
-
-ECONOMICAL = tiết kiệm, hiệu quả chi phí (cost-effective, not wasteful):
-  an economical car / solution / method / approach
-  be economical with resources
-  → Dùng để mô tả sự tiết kiệm, hiệu quả
-
-MẸO NHỚ:
-  ECONOMICal → như PRACTICal, LOGICal = có tính chất tiết kiệm
-  ECONOMIC + noun = thuộc lĩnh vực kinh tế
-
-LỖI HAY GẶP NHẤT:
-  ❌ economical growth → ✅ economic growth
-  ❌ economical policy → ✅ economic policy  
-  ❌ economic car → ✅ economical car
-  ❌ socio-economical → ✅ socio-economic
-```
+- **Economic** là thuộc về kinh tế: *economic growth, policy, crisis, reform, migrants*.
+- **Economical** là tiết kiệm, ít tốn kém: *an economical car, solution, way*.
+- Cụm cố định chỉ dùng economic: *socio-economic, economic migrants, economic sanctions*.
+- **Economically** là trạng từ của cả hai; đọc ngữ cảnh để hiểu nghĩa.

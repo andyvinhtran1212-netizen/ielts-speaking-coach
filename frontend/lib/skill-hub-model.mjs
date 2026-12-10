@@ -160,11 +160,16 @@ export function catalogMetaCopy(group) {
  * opens a Writing assignment at `/writing/dashboard?assignment_id=`).
  */
 const DEEP_LINK_PARAMS = ['assignment_id', 'essay_id', 'session_id'];
+const CLASSIC_TABS = new Set(['essays', 'prompt-bank']);
 
 export function wantsClassicView(search) {
   try {
     const params = new URLSearchParams(search || '');
-    return params.get('view') === 'all' || DEEP_LINK_PARAMS.some((key) => params.get(key));
+    return (
+      params.get('view') === 'all' ||
+      DEEP_LINK_PARAMS.some((key) => params.get(key)) ||
+      CLASSIC_TABS.has(params.get('tab') || '')
+    );
   } catch {
     return false;
   }

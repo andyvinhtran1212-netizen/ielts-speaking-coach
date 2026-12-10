@@ -1,4 +1,5 @@
 const SAFE_INTERNAL = /^\/(?![\\/])[^\u0000-\u001f\u007f]*$/;
+const RETURN_PROBE_ORIGIN = 'https://quiz-return.invalid';
 const SUPPORTED_INPUTS = new Set(['choice', 'text', 'boolean', 'syllable']);
 
 export function normalizeQuizQuery(input) {
@@ -19,8 +20,14 @@ export function normalizeQuizQuery(input) {
 export function safeInternalReturnTo(input) {
   if (typeof input !== 'string') return null;
   const value = input.trim();
-  if (!value || !SAFE_INTERNAL.test(value)) return null;
-  return value;
+  if (!value || !SAFE_INTERNAL.test(value) || value.includes('\\')) return null;
+  let url;
+  try { url = new URL(value, RETURN_PROBE_ORIGIN); } catch { return null; }
+  if (url.origin !== RETURN_PROBE_ORIGIN) return null;
+  const safe = `${url.pathname}${url.search}${url.hash}`;
+  if (!safe.startsWith('/') || safe.startsWith('//')) return null;
+  if (new URL(safe, RETURN_PROBE_ORIGIN).origin !== RETURN_PROBE_ORIGIN) return null;
+  return safe;
 }
 
 export function quizReturnTo(input) {
@@ -322,13 +329,17 @@ export function quizAreaModel(bank, returnTo = null) {
   const grammar = bank?.bank?.skill_area === 'grammar';
   const skillArea = typeof bank?.bank?.skill_area === 'string' ? bank.bank.skill_area : '';
   const lessonBackHref = safeInternalReturnTo(returnTo);
+  const lessonBackLabel = lessonBackHref && (lessonBackHref === '/grammar' || lessonBackHref.startsWith('/grammar/'))
+    ? 'Về bài vừa đọc'
+    : 'Về bài giảng';
   return Object.freeze({
     grammar,
     active: grammar ? 'grammar' : 'vocabulary',
     backHref: grammar ? '/grammar' : '/vocabulary/practice',
-    backLabel: grammar ? 'Grammar' : 'Luyện tập',
-    summaryBackLabel: grammar ? '← Về Grammar' : '← Về Luyện tập',
+    backLabel: grammar ? 'Grammar' : 'Quick Check',
+    summaryBackLabel: grammar ? '← Về Grammar' : '← Về Quick Check',
     lessonBackHref,
+    lessonBackLabel,
     statsHref: skillArea ? `/quiz/progress?skill_area=${encodeURIComponent(skillArea)}` : '/quiz/progress',
     masteredNoun: grammar ? 'Đã nắm' : 'Đã thuộc',
     hardestNoun: grammar ? 'Điểm luyện nhiều nhất' : 'Từ khó nhất',

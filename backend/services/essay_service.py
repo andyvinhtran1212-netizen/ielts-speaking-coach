@@ -18,6 +18,7 @@ with require_admin. Uses service-role `supabase_admin`.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import uuid
@@ -42,6 +43,7 @@ from services.gemini_writing_grader import (
     get_grader,
     summary_flags_missing_image,
 )
+from services.rate_limit import PaidAIQuotaRefused
 from services.writing_feedback_grounding import UngroundedWritingFeedbackError
 from services.writing_image_access import attach_signed_image_urls, canonical_image_ref
 from services.writing_history import (
@@ -904,6 +906,28 @@ def feedback_unchanged(current_feedback_json, feedback: WritingFeedback) -> bool
 _MIX_CRITERIA = ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange")
 
 
+def _guard_blind_version_access(essay_id: str) -> None:
+    """Block version-compare/compose while a mock essay is in active blind grading."""
+    rows = (
+        supabase_admin.table("writing_essays")
+        .select("id, status, sitting_id")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if rows and is_mock_blind_grading_active(rows[0]):
+        raise HTTPException(
+            409,
+            detail={
+                "error_code": "blind_grading_active",
+                "message": (
+                    "Chế độ chấm mù đang bật cho bài thi thử này; cần chấm và "
+                    "lưu điểm trước khi xem hoặc trộn phiên bản."
+                ),
+            },
+        )
+
+
 def get_live_versions(essay_id: str) -> list[dict]:
     """F2 compare-data: the LIVE versions (current + ancestor chain) as
     compare-shaped rows for side-by-side per-criterion display, newest first.
@@ -912,6 +936,7 @@ def get_live_versions(essay_id: str) -> list[dict]:
     exactly as they will be persisted.  The previous criteria-only response
     made that preview silently incomplete even though compose_version itself
     correctly read the full server-side feedback payload."""
+    _guard_blind_version_access(essay_id)
     live = _ancestor_versions(essay_id)
     if not live:
         return []
@@ -946,6 +971,7 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     Reuses upsert_composed_version → AI versions stay immutable,
     budget (Option A) + advance inherited.
     """
+    _guard_blind_version_access(essay_id)
     live = _ancestor_versions(essay_id)
     needed = {base_version, *picks.values()}
     if not live or not needed.issubset(live):
@@ -1416,17 +1442,20 @@ async def _bg_grade_essay(
             result.tokens_input, result.tokens_output, result.cost_usd,
         )
 
-    except AISafetyBlockError as exc:
+    except (PaidAIQuotaRefused, AISafetyBlockError) as exc:
+        failure_kind = (
+            "AIKillSwitchPaused" if isinstance(exc, PaidAIQuotaRefused) else "AISafetyBlockError"
+        )
         if not _owns_job(job_id, attempt_no):
             logger.warning(
-                "[grade %s] attempt %d superseded — abandoning safety-block failure",
-                essay_id, attempt_no,
+                "[grade %s] attempt %d superseded — abandoning %s",
+                essay_id, attempt_no, failure_kind,
             )
         else:
             _record_attempt_failure(job_id, attempt_no=attempt_no, model=model,
-                                    kind="AISafetyBlockError", exc=exc)
+                                    kind=failure_kind, exc=exc)
             _mark_failed(
-                essay_id, job_id, exc, kind="AISafetyBlockError",
+                essay_id, job_id, exc, kind=failure_kind,
                 restore_status=restore_status,
                 expected_job_status="running",
                 expected_attempt_count=attempt_no,
@@ -1525,6 +1554,7 @@ def _mark_failed(
     # restored regrade keeps its earlier grade and holds nothing to return.
     # The RPC settles an open hold once, so a second terminal write is a no-op.
     if essay_status == "failed":
+        writing_assignment_status_sync.revert_assignment_to_submitted(essay_id)
         credits.release_for_resource(WRITING_CREDIT_RESOURCE, essay_id, "grader_failed")
         try:
             sp_rows = (
@@ -2243,12 +2273,23 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
         from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
         sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
 
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in rows
+    )
+    hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
+
     for e in rows:
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
             e["student_full_name"] = stu.get("full_name")
             e["student_code"]      = stu.get("student_code")
-        e["band"]              = band_map.get(e["id"])
+        is_blind_row = (
+            hide_unreviewed_mock_band
+            and e.get("sitting_id") is not None
+            and e.get("status") == "graded"
+        )
+        e["band"]              = None if is_blind_row else band_map.get(e["id"])
         if not scope_snapshot:
             e["deadline"] = deadline_map.get(e["id"])
         # True only for a task1_academic essay whose current grade carries the
@@ -2369,6 +2410,336 @@ def resolve_prompt_facts_for_grading(essay_id: str, essay: dict) -> Optional[dic
     return reviewed_prompt_facts_for_essay(essay_id)
 
 
+MOCK_BLIND_GRADING_FLAG = "mock_writing_blind_grading"
+_BLIND_SUMMARY_PLACEHOLDER = (
+    "Điểm AI đang ẩn ở chế độ chấm mù. Hãy nhập 4 điểm tiêu chí và lưu để xem đánh giá đầy đủ."
+)
+_CRITERIA_SLOTS = (
+    "mainCriterion",
+    "coherenceCohesion",
+    "lexicalResource",
+    "grammaticalRange",
+)
+
+
+def is_mock_blind_trial_active(now: Optional[datetime] = None) -> bool:
+    """True when the D-054 2-week mock Writing blind-grading trial is explicitly enabled.
+
+    Requires BOTH the runtime flag (default False when absent) AND a valid,
+    unexpired MOCK_WRITING_BLIND_TRIAL_UNTIL cutoff so the trial can never run
+    indefinitely if toggled on without a 2-week end timestamp.
+    """
+    from services import runtime_flags
+
+    if not runtime_flags.is_enabled(MOCK_BLIND_GRADING_FLAG, default=False, on_error=True):
+        return False
+    until_raw = getattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", None)
+    if not isinstance(until_raw, str) or not until_raw.strip():
+        return False
+    try:
+        cutoff = datetime.fromisoformat(until_raw.strip().replace("Z", "+00:00"))
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        if current > cutoff:
+            return False
+    except ValueError:
+        logger.warning("[writing-blind] invalid MOCK_WRITING_BLIND_TRIAL_UNTIL=%r", until_raw)
+        return False
+    return True
+
+
+def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None) -> bool:
+    """True when a mock Writing essay is in blind-grading mode (D-054 2-week trial).
+
+    AI scores remain hidden until the human reviewer enters and saves their own
+    scores (transitioning status from 'graded' to 'reviewed'/'delivered').
+    """
+    if essay.get("sitting_id") is None or essay.get("status") != "graded":
+        return False
+    return is_mock_blind_trial_active(now=now)
+
+
+_BLIND_BAND_MENTION_RE = None
+
+
+def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
+    """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
+    global _BLIND_BAND_MENTION_RE
+    if not isinstance(text, str) or not text.strip():
+        return empty_fallback
+    import re
+    from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
+    from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
+
+    if _BLIND_BAND_MENTION_RE is None:
+        _BLIND_BAND_MENTION_RE = re.compile(
+            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
+            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
+            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
+            re.IGNORECASE,
+        )
+
+    body = text.strip()
+    leading = []
+    while summary_flags_missing_image(body):
+        body = body.lstrip()[len(_WARNING):]
+        marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
+        start = max(
+            (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
+        )
+        if body[:start].strip():
+            leading.append(_as_sentence(body[:start]))
+        marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
+        end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
+        body = body[marker_end + end.end():].lstrip() if end else ""
+    body = " ".join(part for part in [*leading, body] if part)
+
+    def _clean_line(line: str) -> str:
+        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
+        kept: list[str] = []
+        changed = False
+        for sentence in parts:
+            cleaned = _without_stale_claim(sentence, -1.0)
+            if cleaned is None or not cleaned.strip():
+                changed = True
+                continue
+            if _BLIND_BAND_MENTION_RE.search(cleaned):
+                changed = True
+                continue
+            if cleaned.strip() != sentence.strip():
+                changed = True
+            kept.append(cleaned.strip())
+        if not changed:
+            return line
+        return " ".join(kept)
+
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
+    cleaned_paragraphs: list[str] = []
+    for paragraph in paragraphs:
+        lines = re.split(r"\r?\n", paragraph)
+        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
+        if cleaned_lines:
+            cleaned_paragraphs.append("\n".join(cleaned_lines))
+    return "\n\n".join(cleaned_paragraphs) if cleaned_paragraphs else empty_fallback
+
+
+def _redact_summary_text(summary: object) -> str:
+    """Strip AI score-bearing sentences/clauses while keeping qualitative advice."""
+    return _strip_band_claims(summary, empty_fallback=_BLIND_SUMMARY_PLACEHOLDER)
+
+
+def _redact_prose_tree(value: object) -> object:
+    """Recursively strip AI band claims from nested criterion/summary strings."""
+    if isinstance(value, str):
+        return _strip_band_claims(value, empty_fallback="")
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            redacted = _redact_prose_tree(item)
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+        return out
+    if isinstance(value, dict):
+        return {
+            key: (None if key == "bandScore" else _redact_prose_tree(val))
+            for key, val in value.items()
+        }
+    return value
+
+
+def _redact_feedback_scores(feedback: dict) -> dict:
+    """Return a copy of the current feedback with AI numeric band scores and
+    score-bearing summary/criterion prose hidden."""
+    redacted = copy.deepcopy(dict(feedback))
+    for col in (
+        "overall_band_score",
+        "band_main_criterion",
+        "band_coherence_cohesion",
+        "band_lexical_resource",
+        "band_grammatical_range",
+    ):
+        redacted[col] = None
+    fj = redacted.get("feedback_json")
+    if isinstance(fj, dict):
+        fj["overallBandScore"] = None
+        fj["overallBandScoreSummary"] = _redact_summary_text(fj.get("overallBandScoreSummary"))
+        fj["bandTrajectoryAnalysis"] = None
+        for prose_key in ("keyTakeaways", "nextSteps", "improvedEssay"):
+            if fj.get(prose_key) is not None:
+                fj[prose_key] = _redact_prose_tree(fj[prose_key])
+        criteria = fj.get("criteriaFeedback")
+        if isinstance(criteria, dict):
+            for slot in _CRITERIA_SLOTS:
+                entry = criteria.get(slot)
+                if isinstance(entry, dict):
+                    criteria[slot] = _redact_prose_tree(entry)
+    return redacted
+
+
+def _compute_review_timing(
+    essay: dict,
+    feedback: Optional[dict],
+) -> tuple[Optional[int], Optional[float]]:
+    """Return (active_seconds, minutes) from provenance or essay timestamps."""
+    prov = feedback.get("provenance") if isinstance(feedback, dict) else None
+    if isinstance(prov, dict):
+        raw_sec = prov.get("review_active_seconds")
+        if isinstance(raw_sec, (int, float)) and not isinstance(raw_sec, bool):
+            sec = max(0, min(86400, int(raw_sec)))
+            return sec, round(sec / 60.0, 2)
+    started = essay.get("admin_review_started_at")
+    reviewed = essay.get("admin_reviewed_at")
+    if isinstance(started, str) and isinstance(reviewed, str):
+        try:
+            start_dt = datetime.fromisoformat(started.replace("Z", "+00:00"))
+            rev_dt = datetime.fromisoformat(reviewed.replace("Z", "+00:00"))
+            sec = max(0, min(86400, int((rev_dt - start_dt).total_seconds())))
+            return sec, round(sec / 60.0, 2)
+        except (ValueError, TypeError):
+            pass
+    return None, None
+
+
+def _ai_original_bands_for_essay(essay_id: str) -> Optional[dict]:
+    """Best-effort read of the original AI bands for post-review comparison."""
+    try:
+        rows = (
+            # version-management: inspect earliest AI version alongside composed version.
+            supabase_admin.table("writing_feedback")
+            .select(
+                "overall_band_score, band_main_criterion, "
+                "band_coherence_cohesion, band_lexical_resource, "
+                "band_grammatical_range, source, version"
+            )
+            .eq("essay_id", essay_id)
+            .order("version")
+            .limit(5)
+            .execute()
+        ).data or []
+    except Exception:  # noqa: BLE001 — optional comparison telemetry
+        return None
+    if not rows:
+        return None
+    picked = next(
+        (r for r in rows if isinstance(r, dict) and str(r.get("source") or "").startswith("ai_")),
+        rows[0] if isinstance(rows[0], dict) else None,
+    )
+    if not isinstance(picked, dict) or picked.get("overall_band_score") is None:
+        return None
+    return {
+        "overall_band_score": picked.get("overall_band_score"),
+        "band_main_criterion": picked.get("band_main_criterion"),
+        "band_coherence_cohesion": picked.get("band_coherence_cohesion"),
+        "band_lexical_resource": picked.get("band_lexical_resource"),
+        "band_grammatical_range": picked.get("band_grammatical_range"),
+    }
+
+
+def has_explicit_four_criterion_bands(edits: dict) -> bool:
+    """True when edits includes explicit integer bands (0..9) for all 4 IELTS criteria."""
+    if not isinstance(edits, dict) or edits.get("overallBandScore") is None:
+        return False
+    criteria = edits.get("criteriaFeedback")
+    if not isinstance(criteria, dict):
+        return False
+    for slot in _CRITERIA_SLOTS:
+        entry = criteria.get(slot)
+        if not isinstance(entry, dict):
+            return False
+        score = entry.get("bandScore")
+        if isinstance(score, bool) or not isinstance(score, int) or not (0 <= score <= 9):
+            return False
+    return True
+
+
+def get_essay_review_meta(
+    essay_id: str,
+    *,
+    status: Optional[str] = None,
+    db=None,
+) -> dict:
+    """Fail-closed metadata lookup for update_feedback (status + sitting_id + start timestamp + blind flag).
+
+    Raises LookupError if the essay row does not exist (or is soft-deleted /
+    uncommitted self-practice) and propagates DB errors so blind grading checks
+    can never degrade to blind_grading_active=False.
+    """
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    client = db if db is not None else supabase_admin
+    try:
+        rows = (
+            client.table("writing_essays")
+            .select("id, status, sitting_id, admin_review_started_at, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        rows = (
+            client.table("writing_essays")
+            .select("id, status, sitting_id, admin_review_started_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        ).data or []
+    rows = filter_committed_essays(rows)
+    if not rows or not isinstance(rows[0], dict):
+        raise LookupError(f"Essay {essay_id} metadata not found")
+    row = dict(rows[0])
+    effective_status = row.get("status") or status
+    blind_trial = is_mock_blind_trial_active() if row.get("sitting_id") is not None else False
+    row["blind_trial_active"] = blind_trial
+    row["blind_grading_active"] = bool(
+        blind_trial and row.get("sitting_id") is not None and effective_status == "graded"
+    )
+    return row
+
+
+def mark_admin_review_started(essay_id: str) -> dict:
+    """Stamp admin_review_started_at once when an admin opens a graded essay."""
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    try:
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, admin_review_started_at, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, admin_review_started_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    rows = filter_committed_essays(r.data or [])
+    if not rows:
+        raise HTTPException(404, "Essay not found")
+    row = rows[0]
+    started_at = row.get("admin_review_started_at")
+    if row.get("status") == "graded" and not started_at:
+        now_iso = _now()
+        supabase_admin.table("writing_essays").update(
+            {"admin_review_started_at": now_iso},
+        ).eq("id", essay_id).is_("admin_review_started_at", "null").execute()
+        started_at = now_iso
+    return {"essay_id": essay_id, "admin_review_started_at": started_at}
+
+
 def get_essay_with_feedback(essay_id: str) -> dict:
     """Return one essay row + feedback (when graded) + student summary."""
     er = (
@@ -2419,6 +2790,23 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     # rating preloaded (the prior run's stars don't leak onto the new grade).
     cur_version = (essay.get("feedback") or {}).get("version")
     essay["grade_rating"] = get_grade_rating(essay_id, cur_version)
+
+    blind_active = is_mock_blind_grading_active(essay)
+    essay["blind_grading_active"] = blind_active
+    essay["track_review_timing"] = bool(
+        essay.get("sitting_id") is not None and essay.get("status") == "graded"
+    )
+    review_seconds, review_minutes = _compute_review_timing(essay, essay.get("feedback"))
+    if review_seconds is not None:
+        essay["review_active_seconds"] = review_seconds
+        essay["review_minutes"] = review_minutes
+
+    if blind_active and isinstance(essay.get("feedback"), dict):
+        essay["feedback"] = _redact_feedback_scores(essay["feedback"])
+    elif essay.get("sitting_id") is not None and essay.get("status") in ("reviewed", "delivered"):
+        orig_bands = _ai_original_bands_for_essay(essay_id)
+        if orig_bands:
+            essay["ai_original_bands"] = orig_bands
 
     return essay
 
@@ -2558,7 +2946,7 @@ def get_essay_render_context(essay_id: str) -> dict:
         lambda extra: (
             supabase_admin.table("writing_essays")
             .select(
-                f"id, student_id, task_type, prompt_text, essay_text, status{extra}"
+                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status{extra}"
             )
             .eq("id", essay_id)
             .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
@@ -2570,6 +2958,11 @@ def get_essay_render_context(essay_id: str) -> dict:
     if not er_rows:
         raise HTTPException(404, "Essay not found")
     essay = er_rows[0]
+    if is_mock_blind_grading_active(essay):
+        raise HTTPException(
+            409,
+            "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí và lưu trước khi sao chép hoặc tải .docx.",
+        )
 
     fr = (
         supabase_admin.table("writing_feedback_current")   # GV-1a: current version
@@ -2728,7 +3121,7 @@ def get_student_summary(student_id: str) -> dict:
             apply_committed_essay_filter(
                 supabase_admin.table("writing_essays")
                 .select(
-                    "id, status, is_flagged, task_type, created_at, delivered_at, "
+                    "id, status, is_flagged, task_type, sitting_id, created_at, delivered_at, "
                     f"regrade_count, last_regraded_at{extra}, "
                     "writing_feedback:writing_feedback_current(overall_band_score)"
                 )
@@ -2755,14 +3148,31 @@ def get_student_summary(student_id: str) -> dict:
         .execute()
     )
 
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in essays
+    )
+    hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
+
     flagged_count = sum(1 for e in essays if e.get("is_flagged"))
     graded_count  = sum(
         1 for e in essays
         if not e.get("is_flagged") and e.get("status") in ("graded", "reviewed", "delivered")
     )
 
+    if hide_unreviewed_mock_band:
+        for e in essays:
+            if e.get("sitting_id") is not None and e.get("status") == "graded":
+                e["writing_feedback"] = []
+
     valid_bands: list[float] = []
     for e in essays:
+        if (
+            hide_unreviewed_mock_band
+            and e.get("sitting_id") is not None
+            and e.get("status") == "graded"
+        ):
+            continue
         if e.get("is_flagged"):
             continue
         fb = e.get("writing_feedback") or []

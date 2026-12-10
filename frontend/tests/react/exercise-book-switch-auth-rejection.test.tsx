@@ -165,8 +165,10 @@ describe('ExerciseBookV2Switch real api.js auth/account rejection handling', () 
       </ExerciseBookV2Switch>,
     );
 
-    await waitFor(() => expect(screen.getByTestId('classic-probe')).toBeTruthy());
-    expect(classicMount).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.getByTestId('classic-probe')).toBeTruthy();
+      expect(classicMount).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('aborts stale account A /auth/me on switch to B so delayed A 401 session_displaced cannot sign out B', async () => {

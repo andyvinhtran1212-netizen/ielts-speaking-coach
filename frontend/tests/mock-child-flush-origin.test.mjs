@@ -35,16 +35,14 @@ function messageListener(js) {
   throw new Error('no mock-flush listener');
 }
 
+// LEGACYJS-0075 K-52f: listening-test-player.js retired; Next listening
+// same-origin parent mock-flush enforcement is covered in
+// tests/react/listening-player-parity.test.tsx.
 const PAPERS = {
   reading: {
     js: read('public', 'js', 'reading-exam.js'),
     deps: '_postMockAnswers, _flushPendingSavesForMock, SESSION',
     args: () => [() => {}, () => Promise.resolve(true), { unsaved: new Set() }],
-  },
-  listening: {
-    js: read('public', 'js', 'listening-test-player.js'),
-    deps: 'postMockAnswers, flushAllPendingSaves, failedAnswerNumbers',
-    args: () => [() => {}, async () => true, () => []],
   },
 };
 

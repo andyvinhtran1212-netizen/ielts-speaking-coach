@@ -181,6 +181,13 @@
             why = 'Không có đáp án';
             detail = 'Bài ' + label + ' đã nộp nhưng không có câu trả lời nào, '
                    + 'nên không chấm được.';
+          } else if (s.state === 'general_training_raw') {
+            var rawScore = s.score == null ? 0 : s.score;
+            var maxScore = s.max == null ? '?' : s.max;
+            why = 'Điểm thô ' + rawScore + '/' + maxScore;
+            detail = 'Bạn đúng ' + rawScore + '/' + maxScore
+                   + ' câu. Đề Reading General Training hiện hiển thị điểm thô, '
+                   + 'chưa áp dụng bảng quy đổi band IELTS.';
           } else {
             why = 'Không có band';
             detail = 'Bạn đúng ' + (s.score == null ? 0 : s.score) + '/' + (s.max || 40)

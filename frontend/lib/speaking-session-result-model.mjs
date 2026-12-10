@@ -44,6 +44,48 @@ const GRAMMAR_KEYWORDS = Object.freeze([
   ['complex-sentence', 'câu phức', ['complex sentence', 'subordinate', 'subordinating conjunction', 'relative clause', 'because', 'although', 'even though']],
 ]);
 
+// Strictly unambiguous grammar concepts/error labels for single-item matching
+// (no common English articles/auxiliaries/conjunctions like "the", "just", "try to").
+const GRAMMAR_LINK_CONCEPTS = Object.freeze([
+  ['articles', ['definite article', 'indefinite article', 'zero article', 'articles', 'article', 'mạo từ']],
+  ['present-perfect', ['present perfect', 'hiện tại hoàn thành']],
+  ['present-continuous', ['present continuous', 'present progressive', 'hiện tại tiếp diễn']],
+  ['present-simple', ['present simple', 'simple present', 'third person singular', 'hiện tại đơn']],
+  ['past-simple', ['past simple', 'simple past', 'past tense', 'quá khứ đơn']],
+  ['future-forms', ['future forms', 'future tense', 'future simple', 'thì tương lai']],
+  ['gerund-vs-infinitive', ['gerund or infinitive', 'gerund vs infinitive', 'gerund và infinitive', 'danh động từ và động từ nguyên mẫu']],
+  ['gerund', ['gerunds', 'gerund', 'danh động từ']],
+  ['bare-infinitive', ['bare infinitive', 'nguyên mẫu không to']],
+  ['infinitive', ['to-infinitive', 'to infinitive', 'infinitive', 'động từ nguyên mẫu']],
+  ['adjective-vs-adverb', ['adjective or adverb', 'adjective vs adverb', 'adjective instead of adverb', 'tính từ và trạng từ', 'tính từ hay trạng từ']],
+  ['adjectives', ['adjectives', 'adjective', 'tính từ']],
+  ['adverbs', ['adverbs', 'adverb', 'trạng từ']],
+  ['sentence-elements', ['subject-verb agreement', 'verb agreement', 'sentence elements', 'sentence element', 'hòa hợp chủ', 'hoà hợp chủ', 'chia động từ']],
+  ['countable-vs-uncountable', ['uncountable', 'countable', 'count noun', 'mass noun', 'danh từ đếm được', 'không đếm được']],
+  ['singular-vs-plural', ['singular verb', 'plural verb', 'singular', 'plural', 'số ít', 'số nhiều']],
+  ['compound-sentence', ['compound sentence', 'coordinating conjunction', 'run-on sentence', 'câu ghép']],
+  ['complex-sentence', ['complex sentence', 'subordinate clause', 'subordinating conjunction', 'relative clause', 'câu phức', 'mệnh đề quan hệ']],
+  ['preposition-errors', ['prepositions', 'preposition', 'giới từ']],
+]);
+
+const WORD_CHAR_RE = /[a-z0-9À-ỹđĐ]/;
+
+function hasWholePhrase(hay, phrase) {
+  const target = phrase.toLowerCase();
+  let from = 0;
+  while (from <= hay.length - target.length) {
+    const idx = hay.indexOf(target, from);
+    if (idx < 0) return false;
+    const before = idx > 0 ? hay[idx - 1] : '';
+    const after = idx + target.length < hay.length ? hay[idx + target.length] : '';
+    if ((!before || !WORD_CHAR_RE.test(before)) && (!after || !WORD_CHAR_RE.test(after))) {
+      return true;
+    }
+    from = idx + 1;
+  }
+  return false;
+}
+
 const GRAMMAR_META_FALLBACK = Object.freeze({
   articles: ['foundations', 'Articles (a / an / the)', 'Dùng đúng mạo từ trong mọi ngữ cảnh'],
   'present-perfect': ['tenses', 'Present Perfect', 'Hiện tại hoàn thành — cấu trúc, cách dùng và phân biệt với past simple'],
@@ -63,13 +105,15 @@ const GRAMMAR_META_FALLBACK = Object.freeze({
   'singular-vs-plural': ['foundations', 'Singular & Plural', 'Số ít và số nhiều — cách chia động từ cho đúng'],
   'compound-sentence': ['sentence-structures', 'Compound Sentence', 'Câu ghép — nối hai mệnh đề độc lập bằng coordinating conjunctions'],
   'complex-sentence': ['sentence-structures', 'Complex Sentence', 'Câu phức — mệnh đề chính và mệnh đề phụ thuộc'],
+  'preposition-errors': ['error-clinic', 'Lỗi dùng giới từ — Preposition Errors', 'Cách chọn giới từ đúng trong ngữ cảnh nói và viết'],
 });
 
 export function parseFeedback(raw) {
   if (!raw) return null;
   if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
   try {
-    const parsed = JSON.parse(String(raw));
+    const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
   } catch (_) {
     return null;
@@ -349,26 +393,43 @@ function warnings(feedback) {
   return out;
 }
 
-function responseBandPills(response, feedback, isPractice) {
-  if (!feedback) return [];
-  if (isPractice) {
-    const band = numeric(response?.final_overall_band) ?? numeric(feedback.overall_band);
-    return band == null ? [] : [{ key: 'overall', label: 'Band', value: roundHalf(band) }];
+function responseBandPills(response, feedback, isPractice, isContentPurged = false, gradingFailed = false) {
+  let pills = [];
+  if (feedback) {
+    if (isPractice) {
+      const band = numeric(response?.final_overall_band) ?? numeric(feedback.overall_band);
+      if (band != null) pills = [{ key: 'overall', label: 'Band', value: roundHalf(band) }];
+    } else {
+      pills = BAND_KEYS.flatMap((key) => {
+        const value = key === 'p'
+          ? numeric(response?.final_band_p) ?? numeric(feedback.band_p)
+          : numeric(feedback[`band_${key}`]);
+        return value == null ? [] : [{ key, label: key.toUpperCase(), value: roundHalf(value) }];
+      });
+    }
   }
-  return BAND_KEYS.flatMap((key) => {
-    const value = key === 'p'
-      ? numeric(response?.final_band_p) ?? numeric(feedback.band_p)
-      : numeric(feedback[`band_${key}`]);
-    return value == null ? [] : [{ key, label: key.toUpperCase(), value: roundHalf(value) }];
-  });
+  if (
+    pills.length === 0
+    && !gradingFailed
+    && (Boolean(feedback) || isContentPurged)
+    && response?.grading_status === 'completed'
+    && feedback?._failed !== true
+  ) {
+    const retainedOverall = numeric(response?.final_overall_band) ?? numeric(response?.overall_band);
+    if (retainedOverall != null) {
+      return [{ key: 'overall', label: 'Band', value: roundHalf(retainedOverall) }];
+    }
+  }
+  return pills;
 }
 
-function responseCards(questions, responses, audioUrlMap) {
+function responseCards(questions, responses, audioUrlMap, isContentPurged = false) {
   const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
   return questions.map((question, index) => {
     const response = byQuestion.get(String(question?.id || '')) || null;
     const feedback = parseFeedback(response?.feedback);
-    const gradingFailed = Boolean(response) && (
+    const purgedScored = isScoredGradedResponse(response, isContentPurged) && !feedback;
+    const gradingFailed = Boolean(response) && !purgedScored && (
       response?.grading_status === 'failed' || !feedback || feedback?._failed === true
     );
     const isPractice = Boolean(feedback && Array.isArray(feedback.grammar_issues));
@@ -379,6 +440,8 @@ function responseCards(questions, responses, audioUrlMap) {
         : response?.stt_status === 'failed'
           ? 'Không nhận dạng được giọng nói (STT thất bại).'
           : 'Chấm điểm chưa hoàn thành. Vui lòng thử lại sau.';
+    } else if (purgedScored) {
+      statusMessage = 'Nội dung câu trả lời và nhận xét chi tiết đã được xoá theo chính sách lưu trữ; điểm số vẫn được giữ lại.';
     }
     const grammar = grammarGroups(feedback?.grammar_check);
     return {
@@ -391,9 +454,10 @@ function responseCards(questions, responses, audioUrlMap) {
       response,
       feedback,
       gradingFailed,
+      contentPurged: purgedScored,
       statusMessage,
       isPractice,
-      bandPills: responseBandPills(response, feedback, isPractice),
+      bandPills: responseBandPills(response, feedback, isPractice, isContentPurged, gradingFailed),
       warnings: warnings(feedback),
       transcript: response?.transcript
         ? transcriptSegments(response.transcript, feedback?.grammar_check)
@@ -412,7 +476,12 @@ function responseCards(questions, responses, audioUrlMap) {
 
 function articleIndex(categoriesPayload) {
   const out = new Map();
-  for (const category of Array.isArray(categoriesPayload?.categories) ? categoriesPayload.categories : []) {
+  const categories = Array.isArray(categoriesPayload)
+    ? categoriesPayload
+    : Array.isArray(categoriesPayload?.categories)
+      ? categoriesPayload.categories
+      : [];
+  for (const category of categories) {
     for (const article of Array.isArray(category?.articles) ? category.articles : []) {
       if (!article?.slug) continue;
       out.set(String(article.slug), {
@@ -523,6 +592,178 @@ export function grammarResources(responses, categoriesPayload) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
+const STRICT_DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+// Match only Python float() edge whitespace (includes \u0085 NEL, excludes \uFEFF BOM stripped by JS trim()).
+const PY_FLOAT_EDGE_WS_RE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
+function classifyBandValue(value) {
+  if (value == null) return 'missing';
+  if (typeof value === 'number') return Number.isFinite(value) ? 'valid' : 'uncertain';
+  if (typeof value === 'string') {
+    const stripped = value.replace(PY_FLOAT_EDGE_WS_RE, '');
+    if (stripped === '') return 'missing';
+    return STRICT_DECIMAL_RE.test(stripped) && Number.isFinite(Number(stripped)) ? 'valid' : 'uncertain';
+  }
+  return 'uncertain';
+}
+
+function isScoredGradedResponse(response, isContentPurged = false) {
+  if (!response || response?.grading_status !== 'completed') return false;
+  const feedback = parseFeedback(response?.feedback);
+  if (isContentPurged) {
+    if (feedback?._failed === true) return false;
+  } else if (!feedback || feedback?._failed === true) {
+    return false;
+  }
+  return numeric(response?.overall_band) != null || numeric(response?.final_overall_band) != null;
+}
+
+function parsePyFeedbackForAggregate(raw) {
+  if (raw == null || raw === '') return { fb: null, uncertain: false, emptyJsonString: false };
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw)) return { fb: null, uncertain: false, emptyJsonString: false };
+    return { fb: Object.keys(raw).length > 0 ? raw : null, uncertain: false, emptyJsonString: false };
+  }
+  if (typeof raw !== 'string') return { fb: null, uncertain: false, emptyJsonString: false };
+  if (raw.trim() === '') return { fb: null, uncertain: false, emptyJsonString: false };
+  try {
+    const parsed = JSON.parse(raw);
+    const dict = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    // Python `if not raw: continue` treats non-empty string "{}" as truthy (sessions.py)
+    // whereas `_expected_session_bands` skips empty `{}` after parsing (pronunciation.py).
+    if (dict && Object.keys(dict).length === 0) return { fb: null, uncertain: false, emptyJsonString: true };
+    return { fb: dict, uncertain: false, emptyJsonString: false };
+  } catch (_) {
+    return { fb: null, uncertain: true, emptyJsonString: false };
+  }
+}
+
+function inspectResponseContribution(response) {
+  let uncertain = false;
+
+  const overallState = classifyBandValue(response?.final_overall_band ?? response?.overall_band);
+  if (overallState === 'uncertain') uncertain = true;
+  const hasRowOverall = overallState === 'valid';
+
+  const { fb, uncertain: fbUncertain, emptyJsonString } = parsePyFeedbackForAggregate(response?.feedback);
+  if (fbUncertain || (emptyJsonString && response?.final_band_p != null)) uncertain = true;
+
+  let hasCrit = false;
+  if (fb) {
+    for (const key of ['fc', 'lr', 'gra']) {
+      const state = classifyBandValue(fb[`band_${key}`]);
+      if (state === 'uncertain') uncertain = true;
+      if (state === 'valid') hasCrit = true;
+    }
+    const pRaw = response?.final_band_p != null ? response.final_band_p : fb.band_p;
+    const pState = classifyBandValue(pRaw);
+    if (pState === 'uncertain') uncertain = true;
+    if (pState === 'valid') hasCrit = true;
+  }
+
+  return { hasCrit, hasRowOverall, uncertain };
+}
+
+function partialGradingSummary(questions, responses, { isSealed, isCompleted, overall, isContentPurged = false }) {
+  if (isSealed || !Array.isArray(questions) || questions.length === 0) return null;
+  const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
+  const countedRows = [];
+  for (const question of questions) {
+    const response = byQuestion.get(String(question?.id || '')) || null;
+    if (isScoredGradedResponse(response, isContentPurged)) countedRows.push(response);
+  }
+  const graded = countedRows.length;
+  const total = questions.length;
+  if (graded <= 0 || graded >= total) return null;
+
+  if (isContentPurged) {
+    return {
+      graded,
+      total,
+      notice: `Phiên này mới chấm ${graded}/${total} câu.`,
+    };
+  }
+
+  const inspected = responses.map((response) => ({
+    response,
+    ...inspectResponseContribution(response),
+  }));
+  const anyUncertain = inspected.some((item) => item.uncertain);
+  const contributors = inspected.some((item) => item.hasCrit)
+    ? inspected.filter((item) => item.hasCrit).map((item) => item.response)
+    : inspected.filter((item) => item.hasRowOverall).map((item) => item.response);
+  const countedSet = new Set(countedRows);
+  const matchesContributors = !anyUncertain
+    && contributors.length === countedRows.length
+    && contributors.every((row) => countedSet.has(row));
+
+  return {
+    graded,
+    total,
+    notice: isCompleted && overall != null && matchesContributors
+      ? `Phiên này mới chấm ${graded}/${total} câu — điểm đang tính trên ${graded}/${total} câu.`
+      : `Phiên này mới chấm ${graded}/${total} câu.`,
+  };
+}
+
+/**
+ * Resolve one Grammar Wiki link for a plain-text grammar issue or teacher
+ * advice item without inventing unverified slugs (K-D52-S088).
+ * @param {string | Record<string, unknown>} input
+ * @param {unknown} [categoriesPayload]
+ */
+export function matchGrammarWikiLink(input, categoriesPayload = null) {
+  const index = articleIndex(categoriesPayload);
+  const spec = input && typeof input === 'object' ? input : { text: input };
+  const explicitSlug = String(spec.slug || spec.grammar_slug || '').trim();
+  const explicitCategory = String(spec.category || spec.grammar_category || '').trim();
+  const anchor = String(spec.anchor || '').trim();
+  if (explicitSlug || explicitCategory) {
+    if (!/^[a-z0-9-]+$/.test(explicitSlug) || !/^[a-z0-9-]+$/.test(explicitCategory)) return null;
+    const meta = index.get(explicitSlug) || fallbackMeta(explicitSlug);
+    if (!meta || meta.category !== explicitCategory) return null;
+    return {
+      slug: explicitSlug,
+      category: meta.category,
+      title: meta.title,
+      href: `/grammar/${encodeURIComponent(meta.category)}/${encodeURIComponent(explicitSlug)}`
+        + (anchor ? `#${encodeURIComponent(anchor)}` : ''),
+    };
+  }
+
+  const raw = String(spec.text || '').trim().toLowerCase();
+  if (!raw) return null;
+  let bestScore = 0;
+  let bestMatches = [];
+  for (const [slug, phrases] of GRAMMAR_LINK_CONCEPTS) {
+    let maxLen = 0;
+    let hits = 0;
+    for (const phrase of phrases) {
+      if (!hasWholePhrase(raw, phrase)) continue;
+      hits += 1;
+      if (phrase.length > maxLen) maxLen = phrase.length;
+    }
+    if (!hits) continue;
+    const meta = index.get(slug) || fallbackMeta(slug);
+    if (!meta) continue;
+    const score = maxLen * 100 + hits;
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatches = [{ slug, meta }];
+    } else if (score === bestScore) {
+      bestMatches.push({ slug, meta });
+    }
+  }
+  if (bestMatches.length !== 1) return null;
+  const winner = bestMatches[0];
+  return {
+    slug: winner.slug,
+    category: winner.meta.category,
+    title: winner.meta.title,
+    href: `/grammar/${encodeURIComponent(winner.meta.category)}/${encodeURIComponent(winner.slug)}`,
+  };
+}
+
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
   const responses = Array.isArray(session?.responses) ? session.responses : [];
   const questions = Array.isArray(session?.questions) ? session.questions : [];
@@ -560,7 +801,10 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
   const legacyReceiptSeal = Boolean(session?.sitting_id && responses.length === 0
     && Array.isArray(session?.response_receipts) && session.response_receipts.length > 0);
   const isSealed = explicitSeal ?? legacyReceiptSeal;
-  const isClassTask = Boolean(session?.class_task?.item_id || session?.class_assignment_item_id);
+  const classTaskItemId = String(session?.class_task?.item_id || session?.class_assignment_item_id || '');
+  const isClassTask = Boolean(classTaskItemId);
+
+  const isContentPurged = Boolean(session?.content_purged_at);
 
   return {
     sessionId: String(session?.id || session?.session_id || ''),
@@ -572,7 +816,9 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     isCompleted,
     isPractice,
     isSealed,
+    isMockSitting: Boolean(session?.sitting_id),
     isClassTask,
+    classTaskItemId,
     returnHref: isClassTask ? '/course/assigned' : '/speaking',
     returnLabel: isClassTask ? 'Về lớp học' : 'Quay lại',
     contextLabel: isClassTask ? 'Bài tập theo buổi' : 'Speaking',
@@ -581,9 +827,15 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     strengths: lists.strengths,
     improvements: isPractice ? lists.weaknesses : lists.improvements,
     takeaway: isCompleted && isPractice ? lists.takeaway : '',
-    cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap),
+    cards: isSealed ? [] : responseCards(questions, responses, audioUrlMap, isContentPurged),
     grammarResources: grammarResources(responses, categoriesPayload),
     topFixes: isCompleted && !isSealed ? topFixes(responses) : [],
+    partialGrading: partialGradingSummary(questions, responses, {
+      isSealed,
+      isCompleted,
+      overall,
+      isContentPurged,
+    }),
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
   };
 }

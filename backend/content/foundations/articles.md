@@ -1,10 +1,8 @@
 ---
-title: Articles — A, An, The (Mạo từ)
+title: Articles — Mạo từ a, an, the
 slug: articles
 category: foundations
-summary: 'Mạo từ (a, an, the) là từ loại khó nhất trong tiếng Anh vì tiếng Việt không có khái niệm tương đương. Bài này giải thích khi nào dùng a/an, khi nào dùng the, và khi nào không dùng gì cả (zero article).
-
-  '
+summary: 'Bài gốc về mạo từ: trước mỗi danh từ, chọn a/an, the hay không dùng mạo từ bằng ba câu hỏi về loại danh từ, số ít hay số nhiều, và người nghe đã biết đúng cái nào chưa. Các trường hợp riêng (a hay an, địa danh, không mạo từ) có bài riêng.'
 level: intermediate
 tags:
 - intermediate
@@ -25,7 +23,7 @@ compare_with:
 - countable-vs-uncountable
 order: 1
 status: complete
-last_updated: 2026-04-10
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -46,422 +44,248 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: articles.indefinite.when-to-use
-    location: '### A / An — Mạo từ không xác định'
+    location: '### A, an: giới thiệu và xếp loại'
     type: section
   - id: articles.indefinite.missing-with-singular-count-noun
-    location: '### Lỗi 1: Bỏ mạo từ trước danh từ đếm được số ít'
+    location: '### Lỗi 1: Để danh từ đếm được số ít đứng trần'
     type: pitfall
   - id: articles.definite.when-to-use
-    location: '### The — Mạo từ xác định'
+    location: '### The: người nghe biết đúng cái nào'
     type: section
   - id: articles.definite.overuse-with-general-uncount
-    location: '### Lỗi 2: Dùng "the" với danh từ số nhiều/không đếm được nói chung'
+    location: '### Lỗi 2: Thêm the khi nói chung'
     type: pitfall
   - id: articles.zero.when-to-use
-    location: '### Zero Article — Không dùng mạo từ'
+    location: '### Không mạo từ: nói chung về cả loại'
     type: section
   - id: articles.a-vs-an.sound-rule
-    location: '### A hay An? — Quy tắc âm thanh, không phải chữ cái'
+    location: '### A hay an: chọn theo âm, không theo chữ'
     type: concept
   - id: articles.vietnamese-pitfall.country-the-misuse
-    location: '### Lỗi 4: Dùng "the" trước tên nước'
+    location: '### Lỗi 4: Thêm the trước tên nước'
     type: pitfall
   - id: articles.ielts.speaking-application
-    location: '### IELTS Speaking'
+    location: '### Speaking Part 1 và Part 2'
     type: ielts-application
 learning_blocks:
-  - id: articles-precheck
-    type: check
-    kind: precheck
-    eyebrow: Khởi động · 20 giây
-    title: Bạn đang nói về đối tượng nào?
-    prompt: Chọn câu phù hợp khi bạn nhắc đến một chiếc xe bất kỳ lần đầu tiên.
+  - id: articles-fig-slot
+    type: figure
+    figure: word-slot
+    title: Lần đầu nhắc tới một chiếc laptop
+    alt_vi: Câu Last week I bought, chỗ trống, laptop. Chỗ trống cần một từ đứng trước danh từ đếm được số ít, người nghe chưa biết chiếc nào. Ba lựa chọn a, the và để trống; đáp án đúng là a.
+    lang: en
+    parts:
+      - text: "Last week I bought"
+      - blank: true
+        need_vi: Danh từ đếm được số ít, nhắc lần đầu
+      - text: "laptop"
+        label_vi: đếm được, số ít
+        clue: true
     options:
-      - text: I bought the car yesterday.
-        feedback: The ngụ ý người nghe đã biết chiếc xe nào.
-      - text: I bought a car yesterday.
-        feedback: A giới thiệu một danh từ đếm được số ít chưa xác định.
-      - text: I bought car yesterday.
-        feedback: Danh từ đếm được số ít cần một determiner.
-    correct_index: 1
-    kp_anchor: articles.overview
+      - text: "a"
+        pos_vi: mạo từ không xác định
+        correct: true
+      - text: "the"
+        pos_vi: mạo từ xác định
+      - text: "(để trống)"
+        pos_vi: không mạo từ
   - id: articles-decision-tree
     type: visual
     variant: decision-tree
-    eyebrow: Bản đồ quyết định
-    title: Chọn mạo từ bằng ba câu hỏi
-    intro: Xét loại danh từ, số và khả năng người nghe nhận diện đối tượng theo các bước dưới. Không dừng ở câu hỏi đầu tiên.
+    eyebrow: Chọn nhanh
+    title: Ba câu hỏi trước mỗi danh từ
+    intro: Hỏi lần lượt từ trên xuống. Gặp câu trả lời "có" ở bước nào thì dừng ở bước đó.
     items:
-      - label: Đếm được số ít?
-        value: Xác định đếm được hay danh từ khối, và số ít hay số nhiều.
-        note: Danh từ đếm được số ít thường cần định từ; sau đó vẫn phải xét khả năng nhận diện đối tượng.
-      - label: Người nghe biết rõ?
-        value: Nhận diện được đối tượng → thường dùng the.
-        note: Biết nhờ ngữ cảnh, nhắc lại hoặc tính duy nhất.
-      - label: Chưa xác định?
-        value: Chưa nhận diện được + đếm được số ít → dùng a/an.
-        note: Chọn a/an theo âm đầu, không theo chữ cái.
-      - label: Nói chung?
-        value: Số nhiều/danh từ khối khái quát → thường zero article; một lượng chưa xác định có thể dùng some.
-        note: Books matter; Education matters. Danh từ số ít chỉ loại còn có A dolphin is a mammal; cơ sở và bữa ăn có quy ước riêng.
-  - id: articles-microcheck
+      - label: Người nghe biết đúng cái nào chưa?
+        value: Biết rồi (đã nhắc, chỉ có một, ngữ cảnh rõ) → the
+        note: the laptop I bought, the sun, the door of this room
+      - label: Đếm được và số ít?
+        value: Chưa xác định, đếm được, số ít → a hoặc an
+        note: a laptop, an hour. Chọn theo âm đầu.
+      - label: Số nhiều hoặc không đếm được, nói chung?
+        value: Không dùng mạo từ
+        note: Laptops are expensive. Music helps me relax.
+  - id: articles-check-1
     type: check
     kind: microcheck
-    eyebrow: Dừng và kiểm tra
-    title: Áp dụng quy tắc “biết rõ hay chưa”
-    prompt: Câu nào tự nhiên khi cả hai người đang ở trong một căn phòng chỉ có một cửa?
+    eyebrow: Tự kiểm tra · câu 1
+    title: Cánh cửa trong phòng
+    prompt: Hai người đang ở trong một căn phòng chỉ có một cửa ra vào. Câu nào tự nhiên?
     options:
-      - text: Please close a door.
-        feedback: A door gợi ý một cánh cửa bất kỳ, không khớp ngữ cảnh.
-      - text: Please close the door.
-        feedback: The phù hợp vì ngữ cảnh xác định rõ cánh cửa.
+      - text: Could you close a door, please?
+        feedback: Chưa đúng. A door nghe như một cánh cửa bất kỳ, trong khi cả hai đều biết đó là cửa nào.
+      - text: Could you close the door, please?
+        feedback: Đúng. Ngữ cảnh cho người nghe biết đúng cánh cửa nào, nên dùng the.
+      - text: Could you close door, please?
+        feedback: Chưa đúng. Door là danh từ đếm được số ít, không đứng trần.
     correct_index: 1
     kp_anchor: articles.definite.when-to-use
+  - id: articles-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Nói chung về một chủ đề
+    prompt: Chọn câu đúng cho bài viết về giá trị của kiến thức nói chung.
+    options:
+      - text: The knowledge is the key to success.
+        feedback: Chưa đúng. Knowledge ở đây nói chung, chưa giới hạn kiến thức nào, nên không dùng the.
+      - text: A knowledge is the key to success.
+        feedback: Chưa đúng. Knowledge không đếm được nên không đi với a theo nghĩa này.
+      - text: Knowledge is the key to success.
+        feedback: Đúng. Danh từ không đếm được dùng theo nghĩa chung thì không có mạo từ.
+    correct_index: 2
+    kp_anchor: articles.zero.when-to-use
+  - id: articles-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Nói về nghề nghiệp
+    prompt: My cousin is ___ architect in Hanoi.
+    options:
+      - text: a
+        feedback: Chưa đúng. Architect bắt đầu bằng âm nguyên âm /ɑː/, nên dùng an.
+      - text: an
+        feedback: Đúng. Nghề nghiệp là danh từ đếm được số ít nên cần mạo từ; architect bắt đầu bằng âm nguyên âm nên dùng an.
+      - text: (để trống)
+        feedback: Chưa đúng. Danh từ đếm được số ít chỉ nghề không đứng trần.
+    correct_index: 1
+    kp_anchor: articles.indefinite.missing-with-singular-count-noun
   - id: articles-transfer
     type: transfer
-    eyebrow: Chuyển sang IELTS Speaking
-    title: Từ câu liệt kê sang câu có tham chiếu rõ
+    eyebrow: Dùng trong IELTS Speaking
+    title: Giới thiệu bằng a, nhắc lại bằng the
     context: Speaking Part 2 · Describe a useful object
     before: I bought phone last year. Phone helps me study.
     after: I bought a phone last year, and the phone has helped me study more efficiently.
-    tip: Dùng a/an để giới thiệu, rồi dùng the khi nhắc lại cùng đối tượng.
+    tip: Lần đầu nhắc dùng a hoặc an; nhắc lại đúng vật đó thì dùng the, hoặc thay bằng it.
 ---
-
-<!-- learning-block: articles-precheck -->
 
 <!-- anchor: articles.overview -->
 ## Tóm tắt
 
-**A/An** dùng khi giới thiệu danh từ đếm được số ít lần đầu tiên hoặc nói về loại chung; **the** dùng khi cả người nói và người nghe đều biết đối tượng nào đang được nhắc đến; **không có mạo từ (zero article)** dùng với danh từ không đếm được và danh từ số nhiều nói chung.
+Đọc bài này khi bạn hay quên a, an hoặc thêm the vào mọi danh từ. Tiếng Việt không có mạo từ nên ta phải tập một thói quen mới: trước mỗi danh từ, tự hỏi danh từ đó đếm được không, số ít hay số nhiều, và người nghe đã biết đúng cái nào chưa.
 
-## Tại sao quan trọng
+<!-- learning-block: articles-fig-slot -->
 
-> **Vì sao tiếng Việt không có mạo từ?**
->
-> Tiếng Việt thuộc nhóm ngôn ngữ không biến hình (analytic). Định danh (definiteness — người nghe biết cụ thể là gì) được thể hiện qua: (1) từ chỉ định như "cái này", "đó", "ấy" đặt sau danh từ; (2) ngữ cảnh và topicalisation; (3) trật tự từ. Tiếng Anh thuộc nhóm cũng analytic nhưng giữ lại hệ thống mạo từ bắt buộc — nghĩa là **mỗi danh từ đếm được số ít phải có một determiner** (a/the/my/this/...), không thể đứng trần.
+## Ba lựa chọn trước danh từ
 
+Tiếng Anh có hai mạo từ là **a/an** và **the**. Lựa chọn thứ ba là không dùng mạo từ nào. Danh từ đếm được số ít gần như luôn cần một từ đứng trước như *a, the, my, this*; ngoại lệ là vài cụm cố định như *by bus, go to bed* (xem Lỗi 5 và bài Zero Article).
 
-Tiếng Việt không có mạo từ — "tôi có xe" có thể là "I have a car" hoặc "I have the car" tuỳ ngữ cảnh. Người học Việt Nam thường:
-
-- Bỏ mạo từ: ❌ "She is student." / "I like music" (đúng!), "I like the music" (sai nếu nói chung)
-- Dùng "the" quá nhiều: ❌ "I enjoy the reading." / "The life is beautiful."
-- Nhầm a/an: ❌ "a umbrella" / "a hour"
-
-Trong IELTS, mạo từ ảnh hưởng trực tiếp đến **Grammatical Range & Accuracy**. Lỗi mạo từ là một trong các lỗi phổ biến nhất ở band 5-6.
-
-## Định nghĩa
-
-Tiếng Anh có ba loại mạo từ:
-
-| Mạo từ | Tên | Khi nào dùng |
-|--------|-----|-------------|
-| **a** | Indefinite article | Trước consonant sound — lần đầu nhắc, không xác định |
-| **an** | Indefinite article | Trước vowel sound — lần đầu nhắc, không xác định |
-| **the** | Definite article | Cả hai bên đều biết đang nói về cái gì |
-| *(zero)* | Zero article | Danh từ không đếm được / số nhiều nói chung |
+| Lựa chọn | Dùng khi | Ví dụ |
+|----------|----------|-------|
+| **a / an** | Đếm được, số ít, người nghe chưa biết cái nào | *I bought **a** laptop.* |
+| **the** | Người nghe biết đúng cái nào | ***The** laptop is very light.* |
+| không mạo từ | Số nhiều hoặc không đếm được, nói chung | ***Laptops** are cheaper now.* |
 
 <!-- learning-block: articles-decision-tree -->
 
-## Cấu trúc
+<!-- anchor: articles.indefinite.when-to-use -->
+### A, an: giới thiệu và xếp loại
+
+Dùng a hoặc an trước danh từ đếm được số ít khi:
+
+- **Nhắc lần đầu**, người nghe chưa biết cái nào: *I saw **a** dog outside the café.*
+- **Nói một người hay vật thuộc nhóm nào**, nhất là nghề nghiệp: *She is **a** nurse.* / *Hue is **a** city in central Vietnam.*
+- **Nói "một cái nào đó"**, cái nào cũng được: *Can I borrow **a** pen?*
+- Trong cụm chỉ tần suất: *twice **a** week*, *three times **a** day*.
+
+Không dùng a/an với danh từ số nhiều (~~a books~~) hay danh từ không đếm được (~~an advice~~). Xem thêm [Countable vs. Uncountable Nouns](/grammar/foundations/countable-vs-uncountable).
 
 <!-- anchor: articles.a-vs-an.sound-rule -->
-### A hay An? — Quy tắc âm thanh, không phải chữ cái
+### A hay an: chọn theo âm, không theo chữ
 
-Chọn **a** hay **an** dựa trên **âm đầu tiên của từ tiếp theo**, không phải chữ cái đầu.
-
-| Quy tắc | Ví dụ |
-|---------|-------|
-| **a** + phụ âm (*consonant sound*) | a **b**ook, a **c**ar, a **u**niversity (/j/ sound) |
-| **an** + nguyên âm (*vowel sound*) | an **a**pple, an **e**gg, an **h**our (h câm) |
-
-**Chú ý đặc biệt:**
-
-- **a university** — "u" đọc là /j/ (phụ âm) → dùng **a**
-- **an umbrella** — "u" đọc là /ʌ/ (nguyên âm) → dùng **an**
-- **an hour** — "h" câm, đọc bắt đầu bằng /aʊ/ → dùng **an**
-- **a European** — "E" đọc là /j/ (phụ âm) → dùng **a**
-- **an MBA** — đọc chữ cái "M" = /ɛm/ (nguyên âm) → dùng **an**
-
-## Cách dùng phổ biến
-
-<!-- anchor: articles.indefinite.when-to-use -->
-### A / An — Mạo từ không xác định
-
-#### 1. Giới thiệu lần đầu (First mention)
-
-Khi đề cập một người hoặc vật lần đầu tiên trong cuộc trò chuyện.
-
-- I saw **a** dog in the park. **The** dog was barking loudly.
-  *(lần 1: a dog = chưa biết con chó nào; lần 2: the dog = con chó vừa nhắc)*
-
-#### 2. Một trong số nhiều (One of many)
-
-Nói về bất kỳ đại diện nào của loại đó, không phải một cụ thể nào.
-
-- She is **a** teacher. *(một giáo viên bất kỳ)*
-- Can I have **a** glass of water? *(bất kỳ ly nước nào)*
-- We need **an** accountant. *(một kế toán nào đó)*
-
-#### 3. Định nghĩa hoặc phân loại (Classification)
-
-- A dolphin is **a** mammal, not a fish.
-- Hanoi is **a** city in northern Vietnam.
-- She is **an** IELTS examiner.
-
-#### 4. Một số biểu thức cố định
-
-- **a lot of** / **a few** / **a little** / **a bit**
-- **once a week** / **twice a day** / **three times a month**
-- **such a** + noun: "It was **such a** beautiful day!"
+Chọn **an** khi từ ngay sau bắt đầu bằng **âm** nguyên âm, chọn **a** khi bắt đầu bằng âm phụ âm. Nhìn chữ cái dễ sai: *a **u**niversity* (âm /j/), *an **h**our* (h câm). Nếu có tính từ đứng trước, xét âm của tính từ: *an old house*, *a young teacher*. Các trường hợp khó có ở bài [A vs. An](/grammar/foundations/articles-a-an-sound-rules).
 
 <!-- anchor: articles.definite.when-to-use -->
-### The — Mạo từ xác định
+### The: người nghe biết đúng cái nào
 
-#### 1. Đề cập lần thứ hai trở đi (Second mention)
+Dùng the khi người nghe nhận ra được đúng người hay vật bạn nói. Họ biết nhờ một trong các cách sau:
 
-Sau khi đã giới thiệu danh từ, các lần tiếp theo dùng "the".
+- **Đã nhắc trước đó**: *I saw a dog outside the café. **The** dog was sleeping.*
+- **Ngữ cảnh rõ**: *Could you turn on **the** light?* (đèn trong phòng này)
+- **Chỉ có một**: ***the** sun*, ***the** internet*, ***the** capital of Japan*.
+- **Có phần giới hạn đi sau**: ***the** book on my desk*, ***the** people I work with*.
+- **So sánh nhất và số thứ tự**: ***the** best option*, ***the** first time*.
 
-- She found **a** wallet. **The** wallet had no ID inside.
-
-#### 2. Cả hai bên đều biết (Shared knowledge)
-
-Khi ngữ cảnh cho phép xác định rõ là cái gì.
-
-- Please close **the** door. *(căn phòng chỉ có một cái cửa)*
-- I'm going to **the** gym. *(phòng gym mà tôi thường đến)*
-- **The** President has announced a new policy. *(tổng thống của nước mình)*
-
-#### 3. Duy nhất trên thế giới (Unique reference)
-
-Chỉ có một trên thế giới hoặc trong ngữ cảnh đó.
-
-- **The** sun / **the** moon / **the** earth / **the** sky
-- **The** internet / **the** government / **the** environment
-- **The** Great Wall of China / **the** Eiffel Tower
-
-#### 4. Superlatives và ordinals
-
-- She is **the** best student in the class.
-- This is **the** most important issue.
-- **The** first step is always the hardest.
-
-#### 5. Tên địa lý — có the
-
-| Loại | Ví dụ |
-|------|-------|
-| Biển / Đại dương | **the** Pacific Ocean, **the** South China Sea |
-| Sông | **the** Mekong River, **the** Thames |
-| Dãy núi | **the** Alps, **the** Himalayas |
-| Quần đảo | **the** Philippines, **the** British Isles |
-| Các nước dạng số nhiều hoặc "Republic of" | **the** United States, **the** Netherlands, **the** UAE |
-| Kênh đào / Eo biển | **the** Suez Canal, **the** Strait of Malacca |
-
-#### 6. Nhạc cụ
-
-- She plays **the** piano.
-- He learned **the** guitar when he was young.
-
-<!-- learning-block: articles-microcheck -->
+The đi được với danh từ số ít, số nhiều và không đếm được: *the laptop*, *the laptops*, *the music in this café*.
 
 <!-- anchor: articles.zero.when-to-use -->
-### Zero Article — Không dùng mạo từ
+### Không mạo từ: nói chung về cả loại
 
-#### 1. Danh từ số nhiều nói chung (General plural)
+Khi nói chung về một loại, danh từ số nhiều và danh từ không đếm được đi một mình:
 
-Khi nói về loại chung, không phải cụ thể.
+- ***Children** learn fast.* (trẻ em nói chung)
+- ***Music** helps me relax.* (âm nhạc nói chung)
 
-- **Books** are important. *(sách nói chung — không phải những cuốn sách cụ thể)*
-- **Children** need play time.
-- **Smartphones** have changed communication.
+So sánh với the khi đã giới hạn: ***The children** in my class learn fast.* / *I love **the music** in this film.*
 
-So sánh:
+Tên người, tên thành phố, tên phần lớn các nước, bữa ăn, môn thể thao và các cụm như *at home, go to school* cũng thường không có mạo từ. Chi tiết ở [Zero Article](/grammar/foundations/zero-article) và [Articles with Places and Names](/grammar/foundations/articles-with-places-and-names).
 
-- "**The** books on the shelf are mine." *(những cuốn cụ thể)*
-- "**Books** can expand your mind." *(sách nói chung)*
-
-#### 2. Danh từ không đếm được nói chung (Uncountable nouns — general)
-
-- I love **music**. / **Water** is essential for life. / **Education** is important.
-- She gave me **advice**. / I need **information**.
-
-So sánh:
-
-- "I love **music**." *(âm nhạc nói chung)*
-- "I love **the** music at this cafe." *(âm nhạc cụ thể đang phát)*
-
-#### 3. Tên riêng — hầu hết không cần the
-
-| Loại | Ví dụ |
-|------|-------|
-| Tên người | **John**, **Maria**, **Ho Chi Minh** |
-| Tên nước (số ít) | **Vietnam**, **France**, **Australia** |
-| Tên thành phố | **Hanoi**, **London**, **Tokyo** |
-| Tên châu lục | **Asia**, **Europe**, **Africa** |
-| Tên núi (đơn) | **Mount Everest**, **Fuji** |
-| Tên hồ (đơn) | **Lake Superior**, **Hoan Kiem Lake** |
-| Ngôn ngữ | **English**, **Vietnamese**, **French** |
-| Môn thể thao | **football**, **tennis**, **chess** |
-
-#### 4. Bữa ăn, môn học, năm học
-
-- We have **breakfast** at 7 AM. / I study **mathematics**. / **Summer** is my favourite season.
-- **Exception:** "The lunch we had yesterday was excellent." *(xác định bữa trưa cụ thể)*
-
-#### 5. Phương tiện di chuyển (by + transport)
-
-- I go to work **by bus**. / She travels **by plane**. / He came **by car**.
-
-#### 6. Các cụm cố định
-
-- **at school / at university / at work / at home**
-- **in hospital / in prison / in bed**
-- **go to school / go to church / go to prison**
-
-## Dấu hiệu nhận biết
-
-| Dùng A/An | Dùng The | Zero Article |
-|-----------|---------|--------------|
-| Lần đầu nhắc đến | Lần thứ hai + | Số nhiều nói chung |
-| "one of many" | Duy nhất (the sun, the moon) | Uncountable nói chung |
-| Nghề nghiệp sau "be" | Superlative (the best) | Tên nước/thành phố |
-| Số lần: once a week | Nhạc cụ (the piano) | Môn thể thao |
-| such a + adj + noun | Địa danh (sông, biển, dãy núi) | by + transport |
-
-## Ví dụ
-
-### Ví dụ cơ bản
-
-- I bought **a** new laptop. **The** laptop is very fast. *(first → second mention)*
-- **The** weather today is terrible. *(shared knowledge — chúng ta đang ở cùng nơi)*
-- She is **an** engineer who works for **a** multinational company. *(first mention, classification)*
-- I love **coffee** in **the** morning. *(coffee = uncountable general; the morning = xác định)*
-
-### Ví dụ IELTS
-
-**(Speaking Part 1)** "I usually take **the** bus to work, but sometimes I go by **bike** when **the** weather is nice. **Public transport** in my city has improved a lot recently."
-
-**(Speaking Part 2)** "I'd like to talk about **a** memorable journey I took to **the** mountains. It was **a** trip that changed my perspective on **life** and **nature**."
-
-**(Speaking Part 3)** "**The** internet has transformed **education** in remarkable ways. **Students** now have access to **a** vast amount of information that wasn't available to previous generations."
-
-**(Writing Task 2)** "**Tourism** is **a** growing industry that brings **an** enormous economic benefit to developing countries. However, **the** environmental impact of mass tourism cannot be ignored."
-
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
 <!-- anchor: articles.indefinite.missing-with-singular-count-noun -->
-### Lỗi 1: Bỏ mạo từ trước danh từ đếm được số ít
+### Lỗi 1: Để danh từ đếm được số ít đứng trần
 
-- ❌ SAI: She is teacher.
-- ✅ ĐÚNG: She is **a** teacher.
-- **TẠI SAO:** Danh từ đếm được số ít bắt buộc phải có mạo từ hoặc đại từ sở hữu (a/the/my/this...).
+- **Sai:** *My father is doctor.* / *I live in small house.*
+- **Đúng:** *My father is **a** doctor.* / *I live in **a** small house.*
+- **Vì sao:** Danh từ đếm được số ít cần một từ đứng trước. Tiếng Việt nói "bố tôi là bác sĩ" không cần "một", tiếng Anh thì bắt buộc.
 
 <!-- anchor: articles.definite.overuse-with-general-uncount -->
-### Lỗi 2: Dùng "the" với danh từ số nhiều/không đếm được nói chung
+### Lỗi 2: Thêm the khi nói chung
 
-- ❌ SAI: **The** knowledge is important for success.
-- ✅ ĐÚNG: **Knowledge** is important for success.
-- ❌ SAI: **The** young people today are more tech-savvy.
-- ✅ ĐÚNG: **Young people** today are more tech-savvy.
+- **Sai:** *The life in the city is stressful.* / *The young people today use social media a lot.*
+- **Đúng:** ***Life** in the city is stressful.* / ***Young people** today use social media a lot.*
+- **Vì sao:** Danh từ không đếm được hoặc số nhiều nói chung không có the. Chỉ thêm the khi đã giới hạn rõ: *the life of a farmer in the 1990s*.
 
-### Lỗi 3: Bỏ "the" trước danh từ đặc trưng duy nhất
+### Lỗi 3: Quên the trước thứ chỉ có một
 
-- ❌ SAI: **Sun** rises in the east.
-- ✅ ĐÚNG: **The** sun rises in the east.
+- **Sai:** *Moon looks very bright tonight.*
+- **Đúng:** ***The** moon looks very bright tonight.*
+- **Vì sao:** Thứ chỉ có một mà ai cũng biết thì dùng the: *the moon, the sky, the internet, the environment*.
 
 <!-- anchor: articles.vietnamese-pitfall.country-the-misuse -->
-### Lỗi 4: Dùng "the" trước tên nước
+### Lỗi 4: Thêm the trước tên nước
 
-- ❌ SAI: I live in **the** Vietnam.
-- ✅ ĐÚNG: I live in Vietnam.
-- *(Ngoại lệ: the United States, the Netherlands, the Philippines)*
+- **Sai:** *I was born in the Vietnam.*
+- **Đúng:** *I was born in **Vietnam**.*
+- **Vì sao:** Phần lớn tên nước không có the. Tên có dạng số nhiều hoặc có danh từ chung như *States, Kingdom, Republic* mới có the: *the Philippines, the United States*. Xem [Articles with Places and Names](/grammar/foundations/articles-with-places-and-names).
 
-### Lỗi 5: Nhầm a/an
+### Lỗi 5: Thêm the sau by khi nói phương tiện
 
-- ❌ SAI: She studied at **a** university for **a** hour.
-- ✅ ĐÚNG: She studied at **a** university for **an** hour.
-- **TẠI SAO:** "hour" bắt đầu bằng /aʊ/ (nguyên âm) → dùng "an".
+- **Sai:** *I go to work by the bus.*
+- **Đúng:** *I go to work **by bus**.*
+- **Vì sao:** Cụm *by + phương tiện* không có mạo từ: *by bus, by train, by car*. Khi có mạo từ thì dùng giới từ khác: *on the bus*, *in my car*.
 
-### Lỗi 6: Dùng "the" sau "by" với phương tiện
-
-- ❌ SAI: I go to work by **the** bus.
-- ✅ ĐÚNG: I go to work by bus.
-
-## Lưu ý cho người học Việt Nam
-
-Tiếng Việt xác định cụ thể qua văn cảnh và từ chỉ định ("cái này", "đó", "ấy") — không thay đổi danh từ. Tiếng Anh dùng **mạo từ gắn liền với danh từ** để thể hiện điều này.
-
-**Cách tiếp cận thực dụng:**
-
-Khi gặp danh từ, hỏi 3 câu:
-
-1. **Số ít và đếm được không?** Nếu có, cần a/an/the/this/my/...
-2. **Người nghe biết cái này cụ thể là gì không?** Nếu có → **the**; Nếu không → **a/an**
-3. **Nói về loại chung không?** Nếu có → **zero article**
-
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
 <!-- anchor: articles.ielts.speaking-application -->
-### IELTS Speaking
-**Mini-dialogue có lỗi (Speaking Part 1):**
+### Speaking Part 1 và Part 2
 
-*Examiner: Tell me about your hometown.*
+Khi kể về quê hay một đồ vật, giới thiệu bằng a, nhắc lại bằng the:
 
-❌ Câu trả lời có lỗi: "I come from small city in north of Vietnam. Life there is quiet, and people is friendly. I think city has good food."
-
-✅ Sửa: "I come from **a** small city in **the** north of Vietnam. Life there is quiet, and **the** people are friendly. I think **the** city has good food."
-
-Phân tích: thiếu "a" trước "small city" (lần đầu nhắc + đếm được số ít); thiếu "the" trước "north of Vietnam" (duy nhất); "people" cần "the" vì đã chỉ rõ "people [of that city]"; "city" trong câu cuối cần "the" vì đã được giới thiệu ở câu đầu.
+- *I come from **a** small town in **the** north of Vietnam. **The** town is famous for its rice noodles.*
+- *People there are very friendly.* (nói chung về người dân nên không cần the; *the people there* cũng tự nhiên)
 
 <!-- learning-block: articles-transfer -->
 
-- Khi kể chuyện: "I met **a** man on the train. **The** man told me an interesting story about his life."
-- Khi mô tả xu hướng: "**The** rise of **social media** has changed how **people** communicate."
-- Khi định nghĩa: "**Education** is **a** fundamental right, not **a** privilege."
+### Writing Task 2
 
-### IELTS Writing
-- Dùng **zero article** khi viết luận về chủ đề chung: "**Technology** has transformed modern **society**."
-- Dùng **the** khi nói về điều đã giới thiệu trước đó hoặc duy nhất: "**The** government should invest more in **the** education sector."
-- Tránh lặp "the" quá nhiều — không phải mọi danh từ đều cần "the".
+Đề Task 2 thường bàn chuyện chung, nên nhiều danh từ trừu tượng đi không mạo từ, còn thứ chỉ có một vẫn cần the:
 
-## Bài tập luyện
+- ***Technology** has changed **the way** people work.*
+- ***Tourism** brings **money** to rural areas, but it can also damage **the environment**.*
+- *Governments should spend more on **public transport**.*
 
-### Điền a, an, the, hoặc ø (zero article)
+## Tự kiểm tra
 
-1. She works as _____ doctor at _____ local hospital.
-2. I visited _____ United States last summer. _____ trip was amazing.
-3. [ô 1] Mount Fuji is [ô 2] volcano in [ô 3] Japan. *(Mỗi ô điền a/an/the hoặc 0; tên núi và quốc gia theo tên thông thường.)*
-4. He plays _____ violin in _____ orchestra.
-5. _____ knowledge of grammar helps you score higher in _____ IELTS.
+<!-- learning-block: articles-check-1 -->
 
-### Tìm và sửa lỗi
+<!-- learning-block: articles-check-2 -->
 
-1. The life is full of surprises.
-2. I travel to work by the train every morning.
-3. She bought a umbrella because the weather was bad.
-4. The happiness is more important than the money.
-5. He wants to become the doctor when he grows up.
+<!-- learning-block: articles-check-3 -->
 
-### Đáp án
+**Câu 4. Điền a, an, the hoặc để trống, viết ra giấy trước rồi mới đọc đáp án.**
 
-**Điền:**
+*Yesterday I watched ___ old film about ___ war. ___ film was sad, but I think ___ history is important.*
 
-1. a doctor; a local hospital nếu giới thiệu bệnh viện chưa được nhận diện. The local hospital cũng phù hợp khi ngữ cảnh xác định bệnh viện của địa phương; đề không cho ngữ cảnh để loại cách đó.
-2. the United States; The trip
-3. ø Mount Fuji (tên núi đơn); a volcano; ø Japan
-4. the violin; an orchestra
-5. ø knowledge khi nói chung; the knowledge of grammar khi xác định vốn kiến thức cụ thể. A good knowledge of grammar là mẫu có tính từ, không phải quy tắc mọi knowledge đều có a. IELTS thường không có mạo từ; the IELTS exam có danh từ trung tâm exam.
-
-**Sửa lỗi:**
-
-1. **Life** is full of surprises. (danh từ không đếm được nói chung)
-2. I travel to work by **train** every morning. (by + transport = zero article)
-3. She bought **an** umbrella (âm đầu /ʌ/ là nguyên âm; hour mới là ví dụ h câm)
-4. **Happiness** is more important than **money**. (danh từ trừu tượng nói chung)
-5. He wants to become **a** doctor. (nghề nghiệp = a/an, không phải the)
-
-## Tóm tắt nhanh
-1. **A/An** — danh từ đếm được số ít, lần đầu nhắc, không xác định; **a** trước phụ âm, **an** trước nguyên âm (theo âm thanh, không phải chữ cái)
-2. **The** — cả hai bên đều biết; lần thứ hai nhắc; duy nhất (sun, moon); superlative; tên sông/biển/dãy núi; nhạc cụ
-3. **Zero article** — số nhiều nói chung; danh từ không đếm được nói chung; tên người/nước/thành phố; by + transport; at school/work/home
-4. Kiểm tra: Đếm được số ít? → cần mạo từ. Người nghe biết cụ thể không? → the. Nói chung? → zero
-5. Lỗi phổ biến: "the life", "by the bus", "a hour", "a European" (đúng), "the Vietnam" (sai)
+Đáp án: *an old film* (nhắc lần đầu, old bắt đầu bằng âm nguyên âm); *war* để trống (nói chung về chiến tranh, *a war* cũng được nếu là một cuộc chiến bất kỳ); *The film* (nhắc lại); *history* để trống (nói chung).

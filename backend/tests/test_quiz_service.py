@@ -2779,6 +2779,82 @@ def test_student_mistakes_renders_boolean_and_syllable_answers():
     assert qs["s1"]["your_answer"] == "ton" and qs["s1"]["correct_answer"] == "o"
 
 
+def test_student_mistakes_emits_retry_href_only_for_open_retryable_banks():
+    fake = _mistakes_fake({
+        ("quiz_attempts", "select"): [
+            {"bank_id": "open-vocab", "item_key": "k-open-v", "qid": "q1",
+             "answer_given": "0", "created_at": "2026-07-20T14:00:00+00:00"},
+            {"bank_id": "open-grammar", "item_key": "k-open-g", "qid": "q2",
+             "answer_given": "0", "created_at": "2026-07-20T13:00:00+00:00"},
+            {"bank_id": "hidden-vocab", "item_key": "k-hidden", "qid": "q3",
+             "answer_given": "0", "created_at": "2026-07-20T12:00:00+00:00"},
+            {"bank_id": "paused-grammar", "item_key": "k-paused", "qid": "q4",
+             "answer_given": "0", "created_at": "2026-07-20T11:00:00+00:00"},
+            {"bank_id": "legacy-grammar", "item_key": "k-legacy", "qid": "q5",
+             "answer_given": "0", "created_at": "2026-07-20T10:00:00+00:00"},
+            {"bank_id": "course-bank", "session_id": "c-sess-1",
+             "item_key": "k-course", "qid": "q6",
+             "answer_given": "0", "created_at": "2026-07-20T09:00:00+00:00"},
+        ],
+        ("quiz_sessions", "select"): [
+            {"id": "c-sess-1", "class_assignment_item_id": "item-1"},
+        ],
+        ("class_assignment_items", "select"): [
+            {"id": "item-1", "assignment_id": "asg-1",
+             "submitted_at": "2026-07-20T09:05:00+00:00", "mastery": {}},
+        ],
+        ("class_assignments", "select"): [
+            {"id": "asg-1", "content_config": {}},
+        ],
+        ("quiz_banks", "select"): [
+            {"id": "open-vocab", "code": "V1", "title": "Open Vocab",
+             "skill_area": "vocab", "is_published": True},
+            {"id": "open-grammar", "code": "G1", "title": "Open Grammar",
+             "skill_area": "grammar", "is_published": True,
+             "grammar_canonical_code": "G1", "grammar_revision": "a" * 64,
+             "grammar_is_current": True, "grammar_new_starts_enabled": True},
+            {"id": "hidden-vocab", "code": "V2", "title": "Hidden Vocab",
+             "skill_area": "vocab", "is_published": False},
+            {"id": "paused-grammar", "code": "G2", "title": "Paused Grammar",
+             "skill_area": "grammar", "is_published": True,
+             "grammar_canonical_code": "G2", "grammar_revision": "b" * 64,
+             "grammar_is_current": True, "grammar_new_starts_enabled": False},
+            {"id": "legacy-grammar", "code": "G3", "title": "Legacy Grammar",
+             "skill_area": "grammar", "is_published": True,
+             "grammar_canonical_code": "G3", "grammar_revision": "c" * 64,
+             "grammar_is_current": False, "grammar_new_starts_enabled": True},
+            {"id": "course-bank", "code": "C1", "title": "Course Bank",
+             "skill_area": "course", "is_published": False},
+        ],
+        ("quiz_questions", "select"): [
+            {"bank_id": bid, "qid": qid, "item_key": key, "prompt": f"Prompt {qid}",
+             "input": "boolean", "answer": 1}
+            for bid, qid, key in [
+                ("open-vocab", "q1", "k-open-v"),
+                ("open-grammar", "q2", "k-open-g"),
+                ("hidden-vocab", "q3", "k-hidden"),
+                ("paused-grammar", "q4", "k-paused"),
+                ("legacy-grammar", "q5", "k-legacy"),
+                ("course-bank", "q6", "k-course"),
+            ]
+        ],
+        ("quiz_word_stats", "select"): [],
+    })
+    with patch.object(quiz_service, "supabase_admin", fake):
+        out = quiz_service.student_mistakes(_USER)
+    by_bank = {item["bank_id"]: item for item in out["items"]}
+    assert set(by_bank) == {
+        "open-vocab", "open-grammar", "hidden-vocab",
+        "paused-grammar", "legacy-grammar", "course-bank",
+    }
+    assert by_bank["open-vocab"]["retry_href"] == "/quiz?bank=open-vocab"
+    assert by_bank["open-grammar"]["retry_href"] == "/quiz?bank=open-grammar"
+    assert by_bank["hidden-vocab"]["retry_href"] is None
+    assert by_bank["paused-grammar"]["retry_href"] is None
+    assert by_bank["legacy-grammar"]["retry_href"] is None
+    assert by_bank["course-bank"]["retry_href"] is None
+
+
 def test_totals_words_mastered_counts_distinct_words_not_bank_rows():
     """A word in two lessons is ONE word. Summing the per-bank counts made this
     header disagree with the Vocabulary hub tile (141 vs 136 for one learner)."""

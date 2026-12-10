@@ -232,7 +232,7 @@ def _prompt_public_view(prompt: dict) -> dict:
 def _prompt_is_visible(prompt: dict, viewer_email: Optional[str]) -> bool:
     if not prompt:
         return False
-    if test_data_visibility.hide_for(viewer_email) and test_data_visibility.is_test_label(prompt.get("title")):
+    if test_data_visibility.hide_for(email=viewer_email) and test_data_visibility.is_test_label(prompt.get("title")):
         return False
     return True
 
@@ -1159,9 +1159,9 @@ async def submit_session(
         )
 
     prompt = await asyncio.to_thread(_validate_prompt_for_self_practice, str(sess["prompt_id"]), viewer_email)
-    essay_text = (essay_text_in or "").strip()
-    if not essay_text:
-        essay_text = (sess.get("draft_text") or "").strip()
+    saved_draft_text = (sess.get("draft_text") or "").strip()
+    explicit_essay_text = (essay_text_in or "").strip()
+    essay_text = explicit_essay_text or saved_draft_text
     if not essay_text or len(essay_text) > 10000:
         raise HTTPException(
             422,
@@ -1175,6 +1175,11 @@ async def submit_session(
         _paste_char_count(e) >= 50 for e in paste_events
     )
     text_sha256 = _text_sha256(essay_text)
+    draft_persisted = (
+        (explicit_essay_text == saved_draft_text)
+        if explicit_essay_text
+        else bool(saved_draft_text)
+    )
 
     flags = detect_flags(essay_text)
     if flags:
@@ -1193,6 +1198,8 @@ async def submit_session(
         )
 
     # Atomic reserve RPC first: checks daily quota, acquires single-executor lease token.
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("writing_grading", work_saved=draft_persisted)
     limit = daily_limit()
     reserve_raw = await asyncio.to_thread(
         lambda: supabase_admin.rpc("fn_writing_self_practice_reserve", {

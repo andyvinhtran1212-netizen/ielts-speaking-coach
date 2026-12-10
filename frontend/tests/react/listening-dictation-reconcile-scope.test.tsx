@@ -211,7 +211,8 @@ it('StrictMode cleanup and remount still admits exactly one live fresh attempt w
   expect(startCalls[0].body.grading_version).toBe('lexical-v2');
   expect(calls.filter((call) => call.path.endsWith('/renderer-affinity'))).toHaveLength(1);
   expect(screen.queryByRole('heading', { name: 'Không mở được bài' })).toBeNull();
-  expect(view.container.querySelector('.dict-next-shell')?.textContent).toContain('Chấm từ v2');
+  expect(view.container.querySelector('.dict-next-shell')?.textContent).toContain('Dấu câu hiển thị không tính điểm');
+  expect(view.container.querySelector('.dict-next-shell')?.textContent).not.toMatch(/\bv1\b|\bv2\b/i);
   expect(calls.some((call) => call.path.includes('/sentences/') || call.path === '/api/listening/tests/dictation/session')).toBe(false);
   expect(localStorage.getItem(receiptKeyA)).toBeNull();
 });

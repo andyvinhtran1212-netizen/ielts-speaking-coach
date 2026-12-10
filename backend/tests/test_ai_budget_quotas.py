@@ -68,6 +68,9 @@ class _CountQuery:
     def gte(self, *_a):
         return self
 
+    def or_(self, *_a):
+        return self
+
     def execute(self):
         if self.fail:
             raise RuntimeError("count store down")
@@ -262,10 +265,11 @@ def tts(monkeypatch):
     monkeypatch.setattr(settings, "TTS_DAILY_LIMIT_PER_USER", 200)
     monkeypatch.setattr(settings, "TTS_IP_MAX_PER_MINUTE", 60)
     monkeypatch.setattr(tts_module, "_ip_hits", {})
+    monkeypatch.setattr(tts_module, "_resolve_db_question_text", lambda _u, _q, _s: "Hello")
     client = TestClient(main.app)
 
     def post():
-        return client.post("/tts", json={"text": "Hello"},
+        return client.post("/tts", json={"text": "Hello", "question_id": "55555555-5555-4555-8555-555555555555"},
                            headers={"Authorization": "Bearer t", "X-Real-IP": "203.0.113.40"})
 
     state.post = post
@@ -507,6 +511,7 @@ _NON_PAID_AI_FLAG_READS = {
     ("routers/vocab_units.py", "'vocab_units_read'"),
     ("routers/vocab_units.py", "'vocab_unit_recommendations'"),
     ("routers/vocab_units.py", "key"),
+    ("services/essay_service.py", "MOCK_BLIND_GRADING_FLAG"),
     ("services/grammar_diagnostic_service.py", "'master30_grammar_self_serve'"),
     ("services/grammar_lesson_service.py", "FLAG"),
     ("services/grammar_lesson_service.py", "FULL_FLAG"),

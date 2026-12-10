@@ -41,6 +41,26 @@ const CLASS_HREF = liveHref({ href: '/course/class', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const ACCOUNT_HREF = liveHref({ href: '/account', today: null });
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
+const HELP_HREF = liveHref({ href: '/help', today: null });
+const GRAMMAR_HREF = liveHref({ href: '/grammar', today: null });
+const VOCABULARY_HREF = liveHref({ href: '/vocabulary', today: null });
+const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' });
+const PROGRESS_HREF = liveHref({ href: '/progress', today: null });
+
+const RESOURCE_SHORTCUTS: ReadonlyArray<{ id: string; title: string; href: string; lead: string }> = [
+  GRAMMAR_HREF
+    ? { id: 'grammar', title: 'Grammar Wiki', href: GRAMMAR_HREF, lead: 'Tra cứu ngữ pháp và lỗi hay gặp theo từng chủ điểm.' }
+    : null,
+  VOCABULARY_HREF
+    ? { id: 'vocabulary', title: 'Từ vựng', href: VOCABULARY_HREF, lead: 'Tra cứu từ vựng IELTS theo chủ đề và ví dụ mẫu.' }
+    : null,
+  PRACTICE_HREF
+    ? { id: 'practice', title: 'Luyện tập', href: PRACTICE_HREF, lead: 'Luyện 4 kỹ năng Speaking, Writing, Listening, Reading.' }
+    : null,
+  PROGRESS_HREF
+    ? { id: 'progress', title: 'Tiến độ', href: PROGRESS_HREF, lead: 'Theo dõi điểm số, bài đã làm và phần cần cải thiện.' }
+    : null,
+].filter((item): item is { id: string; title: string; href: string; lead: string } => item !== null);
 
 const ONLINE_NOTE = 'AI chấm và trả nhận xét ngay';
 const CLASS_NOTE = 'Speaking: AI chấm và trả ngay. Writing: AI chấm, giáo viên duyệt rồi mới trả';
@@ -176,12 +196,29 @@ function ClassGroup({ course, current, collapsed, onToggle, onSelect }: {
   if (course.degraded.has('class')) {
     body = <BlockError title="Khoá của lớp" />;
   } else if (!course.klass) {
+    const classActions = ACTIVATE_HREF
+      ? [{ href: ACTIVATE_HREF, label: 'Nhập mã kích hoạt' }]
+      : [
+          ACCOUNT_HREF ? { href: ACCOUNT_HREF, label: 'Khoá học và lượt AI' } : null,
+          LIBRARY_HREF ? { href: LIBRARY_HREF, label: 'Đọc thư viện miễn phí' } : null,
+          HELP_HREF ? { href: HELP_HREF, label: 'Xem trợ giúp' } : null,
+        ].filter((item): item is { href: string; label: string } => item !== null);
     body = (
       <>
         <p className={styles.empty}>
-          Bạn chưa vào lớp nào. Học viên lớp offline nhập mã giáo viên hoặc admin cấp để vào khoá của lớp.
+          {ACTIVATE_HREF
+            ? 'Bạn chưa vào lớp nào. Học viên lớp offline nhập mã giáo viên hoặc admin cấp để vào khoá của lớp.'
+            : 'Bạn chưa vào lớp nào. Khi giáo viên hoặc quản trị viên thêm tài khoản của bạn vào lớp, khoá học của lớp sẽ hiện tại đây. Trong lúc chờ, bạn có thể kiểm tra tài khoản, đọc thư viện miễn phí hoặc xem trợ giúp.'}
         </p>
-        {ACTIVATE_HREF ? <Button href={ACTIVATE_HREF} variant="secondary" size="sm">Nhập mã kích hoạt</Button> : null}
+        {classActions.length ? (
+          <div className={styles.actions}>
+            {classActions.map((action) => (
+              <Button key={action.href} href={action.href} variant="secondary" size="sm">
+                {action.label}
+              </Button>
+            ))}
+          </div>
+        ) : null}
       </>
     );
   } else {
@@ -380,20 +417,39 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
           </div>
           <Lessons phase={lessons} title={title} onRetry={() => current && void loadLessons(current)} />
         </div>
+        {RESOURCE_SHORTCUTS.length ? (
+          <section className={styles.group} aria-label="Tài nguyên và luyện tập bổ trợ">
+            <h2 className={styles.groupTitle}>Tài nguyên và luyện tập bổ trợ</h2>
+            <p className={styles.note}>
+              Mở nhanh tài liệu ngữ pháp, từ vựng, khu luyện tập và trang theo dõi điểm yếu cùng tiến độ học.
+            </p>
+            <ul className={styles.resourceGrid}>
+              {RESOURCE_SHORTCUTS.map((item) => (
+                <li key={item.id}>
+                  <a className={styles.resourceCard} href={item.href}>
+                    <span className={styles.resourceTitle}>{item.title}</span>
+                    <span className={styles.meta}>{item.lead}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </>
     );
   }
 
   return (
-    <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
+    <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>
       <header className={styles.header}>
         <h1 className={styles.heading}>Lộ trình</h1>
         <p className={styles.lead}>
-          Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên
-          giao cho lớp nằm ở thẻ bên cạnh.
+          {ACTIVATE_HREF
+            ? 'Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên giao cho lớp nằm ở thẻ bên cạnh.'
+            : 'Khoá online bạn đã đăng ký và khoá của lớp do giáo viên hoặc quản trị viên mở cho bạn, xếp thành hai nhóm. Bài giáo viên giao cho lớp nằm ở thẻ bên cạnh.'}
         </p>
       </header>
       {body}
-    </main>
+    </div>
   );
 }

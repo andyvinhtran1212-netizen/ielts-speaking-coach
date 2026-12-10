@@ -86,10 +86,12 @@ describe('/tests/mock/result — canonical entry points', () => {
 
     const callers = [
       read('app', '(authed-home)', 'home', 'home-behavior.tsx'),
-      read('app', '(authed-mock-exam)', 'mock-exam', 'mock-exam-runner.tsx'),
       read('public', 'js', 'home-mock-tiles.js'),
-      read('public', 'js', 'listening-review.js'),
       read('public', 'js', 'speaking-result.js'),
+      // LEGACYJS-0075 W5c+W6: listening-review.js, mock-exam-runner.js, and
+      // reading-review.js retired; Next links/redirects are verified in
+      // listening-review-next-behavior.test.mjs, tests/react/listening-w5c-behavior.test.tsx,
+      // and tests/react/reading-w6-behavior.test.tsx.
     ];
     for (const source of callers) {
       assert.match(source, /\/tests\/mock\/result/);

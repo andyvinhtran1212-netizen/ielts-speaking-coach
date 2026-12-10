@@ -83,15 +83,15 @@ export function ExerciseBookReview({
       </div>
       {review.audio.url && (
         <div className={embedded ? styles.audioPanel : undefined}>
-          <audio className={embedded ? styles.audioElement : undefined} controls preload="none" src={review.audio.url} aria-label="Audio của activity đã nộp" />
+          <audio className={embedded ? styles.audioElement : undefined} controls preload="none" src={review.audio.url} aria-label="Audio của bài tập đã nộp" />
         </div>
       )}
       {review.items.map((item) => (
         <ReviewItemCard key={item.source_item_id} item={item} label={labels?.get(item.q_num) || `Câu ${item.q_num}`} embedded={embedded} />
       ))}
       <details className={embedded ? styles.transcriptBox : undefined}>
-        <summary>Transcript của activity đã nộp</summary>
-        {review.transcript.length ? review.transcript.map((line, index) => <p key={index}>{line.text}</p>) : <p>chưa có</p>}
+        <summary>Transcript của bài tập đã nộp</summary>
+        {review.transcript.length ? review.transcript.map((line, index) => <p key={index}>{line.text}</p>) : <p>Chưa có</p>}
       </details>
     </section>
   );

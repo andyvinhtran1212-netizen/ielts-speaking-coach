@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   firstPracticeUnsettledIndex,
+  isChoicePracticeQuestion,
   normalizePracticeAttempt,
   normalizePracticeCheck,
   normalizePracticeResume,
@@ -46,8 +47,14 @@ describe('native Listening practice-run query and read contracts', () => {
     assert.equal(result.id, TEST_ID);
     assert.deepEqual(result.questions.map((question) => question.qNum), [1, 2]);
     assert.equal(result.questions[0].options[1].text, 'ninety');
+    assert.equal(isChoicePracticeQuestion(result.questions[0]), true);
+    assert.equal(isChoicePracticeQuestion(result.questions[1]), false);
+    assert.equal(isChoicePracticeQuestion(null), false);
     assert.throws(() => normalizePracticeRunTest({ ...testBundle(), id: 'other' }, TEST_ID), /identity/);
     assert.throws(() => normalizePracticeRunTest({ ...testBundle(), test_type: 'full' }, TEST_ID), /identity/);
+    assert.throws(() => normalizePracticeRunTest(null, TEST_ID), /identity/);
+    assert.throws(() => normalizePracticeRunTest({ ...testBundle(), sections: [{ exercises: [{}] }] }, TEST_ID), /exercise-contract/);
+    assert.throws(() => normalizePracticeRunTest({ ...testBundle(), sections: [{ exercises: [{ payload: { questions: [{ prompt: 'no q_num' }] } }] }] }, TEST_ID), /question-contract/);
   });
 
   test('fails closed if a supposedly stripped payload leaks grading truth', () => {

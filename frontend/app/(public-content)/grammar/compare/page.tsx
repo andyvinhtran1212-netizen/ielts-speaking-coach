@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { getCompare, type GrammarCompareWire } from '@/lib/grammar-api';
+import { GrammarCheckBehavior } from '../[category]/[slug]/article-behavior';
 import { articleUrl } from '../grammar-cards';
 import { SubpageFrame, SubpageHeader, SubpageSkeleton, articleMeta, frameStyles as styles } from '../subpage-frame';
 import prose from '../article-prose.module.css';
@@ -56,7 +57,7 @@ async function CompareBody({ searchParams }: { searchParams: SearchParams }) {
   if (!data) notFound();
 
   return (
-    <main id="compare-container" tabIndex={-1} className={styles.main}>
+    <div id="compare-container" tabIndex={-1} className={styles.main}>
       <SubpageHeader
         eyebrow="Grammar Wiki · So sánh"
         titleId="compare-title"
@@ -66,7 +67,8 @@ async function CompareBody({ searchParams }: { searchParams: SearchParams }) {
         <CompareColumn article={data.left} id="compare-left" />
         <CompareColumn article={data.right} id="compare-right" />
       </div>
-    </main>
+      <GrammarCheckBehavior scopeId="compare-container" scopeKey={slug} />
+    </div>
   );
 }
 

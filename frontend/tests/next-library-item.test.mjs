@@ -2,10 +2,14 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  fetchListeningReviewNextSteps,
   fetchNextListeningTest,
+  fetchNextReadingPractice,
   fetchNextReadingTest,
+  listeningReviewNextStepsFromList,
   nextListeningItemFromList,
   nextReadingItemFromList,
+  nextReadingPracticeItemFromList,
 } from '../lib/next-library-item.mjs';
 import { examResultNextStepSummaryVi } from '../lib/exam-result-outcomes.mjs';
 
@@ -130,5 +134,220 @@ describe('examResultNextStepSummaryVi', () => {
     assert.equal(examResultNextStepSummaryVi({ incorrect: 1, unanswered: 0 }, 'fallback'), 'Xem lại 1 câu sai.');
     assert.equal(examResultNextStepSummaryVi({ incorrect: 0, unanswered: 2 }, 'fallback'), 'Xem lại 2 câu chưa làm.');
     assert.equal(examResultNextStepSummaryVi({ incorrect: 0, unanswered: 0 }, 'fallback'), 'fallback');
+  });
+});
+
+describe('listeningReviewNextStepsFromList / fetchListeningReviewNextSteps', () => {
+  test('resolves retry UUID and next item from catalog code without leaking non-UUID code into href', async () => {
+    const items = [
+      { id: '11111111-1111-4111-8111-111111111111', test_id: 'ILR-LST-F01', title: 'Listening Full 1' },
+      { id: '22222222-2222-4222-8222-222222222222', test_id: 'ILR-LST-F02', title: 'Listening Full 2' },
+    ];
+    assert.deepEqual(
+      listeningReviewNextStepsFromList({ items, currentCatalogId: 'ILR-LST-F01', effectiveType: 'full', origin: 'full' }),
+      {
+        retry: {
+          id: '11111111-1111-4111-8111-111111111111',
+          title: 'Listening Full 1',
+          href: '/core-player/launch?surface=listening_test&id=11111111-1111-4111-8111-111111111111&from=full',
+        },
+        next: {
+          id: '22222222-2222-4222-8222-222222222222',
+          title: 'Listening Full 2',
+          href: '/core-player/launch?surface=listening_test&id=22222222-2222-4222-8222-222222222222&from=full',
+        },
+      },
+    );
+    assert.deepEqual(
+      listeningReviewNextStepsFromList({ items, currentCatalogId: 'ILR-LST-F99', effectiveType: 'full', origin: 'full' }),
+      { retry: null, next: null },
+    );
+
+    const calls = [];
+    const resolved = await fetchListeningReviewNextSteps({
+      currentCatalogId: 'ILR-LST-M01',
+      fetchPage: async (path) => {
+        calls.push(path);
+        if (path.includes('test_type=mini')) {
+          return {
+            items: [{ id: '33333333-3333-4333-8333-333333333333', test_id: 'ILR-LST-M01', title: 'Mini 1' }],
+          };
+        }
+        return { items: [] };
+      },
+    });
+    assert.equal(calls.length, 2);
+    assert.deepEqual(resolved, {
+      retry: {
+        id: '33333333-3333-4333-8333-333333333333',
+        title: 'Mini 1',
+        href: '/core-player/launch?surface=listening_test&id=33333333-3333-4333-8333-333333333333&from=mini',
+      },
+      next: null,
+      error: false,
+    });
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F99',
+        from: 'full',
+        fetchPage: async () => ({ items: [] }),
+      }),
+      { retry: null, next: null, error: false },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'full',
+        fetchPage: async () => { throw new Error('network down'); },
+      }),
+      { retry: null, next: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'full',
+        fetchPage: async () => ({ unexpected: true }),
+      }),
+      { retry: null, next: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchListeningReviewNextSteps({
+        currentCatalogId: 'ILR-LST-F01',
+        from: 'mock',
+        fetchPage: async () => { throw new Error('should not fetch'); },
+      }),
+      { retry: null, next: null, error: false },
+    );
+  });
+});
+
+describe('nextReadingPracticeItemFromList / fetchNextReadingPractice', () => {
+  test('picks next vocab or skill reading item in order and preserves active filters', () => {
+    const vocabItems = [
+      { slug: 'urban-farming', title: 'Urban Farming' },
+      { slug: 'ocean-plastic', title: 'Ocean Plastic' },
+    ];
+    assert.deepEqual(
+      nextReadingPracticeItemFromList({
+        items: vocabItems,
+        currentSlug: 'urban-farming',
+        library: 'vocab',
+        rawParams: new URLSearchParams('from=vocab&difficulty=foundation&tag=society'),
+      }),
+      {
+        slug: 'ocean-plastic',
+        title: 'Ocean Plastic',
+        href: '/reading/vocab/ocean-plastic?difficulty=foundation&tag=society&from=vocab',
+      },
+    );
+    assert.equal(
+      nextReadingPracticeItemFromList({ items: vocabItems, currentSlug: 'ocean-plastic', library: 'vocab' }),
+      null,
+    );
+
+    const skillItems = [
+      { slug: 'skimming-one', title: 'ILR-SKL-01 — Main Idea Drift' },
+      { slug: 'skimming-two', title: 'ILR-SKL-02 — Paragraph Headings' },
+    ];
+    assert.deepEqual(
+      nextReadingPracticeItemFromList({
+        items: skillItems,
+        currentSlug: 'skimming-one',
+        library: 'skill',
+        rawParams: new URLSearchParams('from=skill&difficulty=intermediate&skill=skimming'),
+      }),
+      {
+        slug: 'skimming-two',
+        title: 'Paragraph Headings',
+        href: '/reading/skill/skimming-two?difficulty=intermediate&skill=skimming&from=skill',
+      },
+    );
+  });
+
+  test('fetchNextReadingPractice stops early on hit, paginates across 100-item pages, and surfaces errors safely', async () => {
+    const page1 = Array.from({ length: 100 }, (_, index) => ({
+      slug: `vocab-${index + 1}`,
+      title: `Vocab ${index + 1}`,
+    }));
+    const page2 = [{ slug: 'vocab-101', title: 'Vocab 101' }];
+    const calls = [];
+    const hitEarly = await fetchNextReadingPractice({
+      currentSlug: 'vocab-1',
+      library: 'vocab',
+      rawParams: new URLSearchParams('from=vocab&q=city'),
+      fetchPage: async (path) => {
+        calls.push(path);
+        return { items: page1 };
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0], /^\/api\/reading\/vocab\?q=city&limit=100&offset=0$/);
+    assert.equal(hitEarly.error, false);
+    assert.equal(hitEarly.item?.slug, 'vocab-2');
+
+    const pagedCalls = [];
+    const hitPage2 = await fetchNextReadingPractice({
+      currentSlug: 'vocab-100',
+      library: 'skill',
+      rawParams: new URLSearchParams('from=skill&skill=inference'),
+      fetchPage: async (path) => {
+        pagedCalls.push(path);
+        return path.includes('offset=0') ? { items: page1 } : { items: page2 };
+      },
+    });
+    assert.equal(pagedCalls.length, 2);
+    assert.match(pagedCalls[0], /\/api\/reading\/skill\?skill=inference&limit=100&offset=0/);
+    assert.match(pagedCalls[1], /\/api\/reading\/skill\?skill=inference&limit=100&offset=100/);
+    assert.deepEqual(hitPage2, {
+      item: {
+        slug: 'vocab-101',
+        title: 'Vocab 101',
+        href: '/reading/skill/vocab-101?skill=inference&from=skill',
+      },
+      error: false,
+    });
+
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-101',
+        library: 'vocab',
+        fetchPage: async () => ({ items: page2 }),
+      }),
+      { item: null, error: false },
+    );
+
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-1',
+        library: 'vocab',
+        fetchPage: async () => { throw new Error('500'); },
+      }),
+      { item: null, error: true },
+    );
+
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-1',
+        library: 'vocab',
+        fetchPage: async () => ({ unexpected: true }),
+      }),
+      { item: null, error: true },
+    );
+
+    const aborted = new AbortController();
+    aborted.abort();
+    assert.deepEqual(
+      await fetchNextReadingPractice({
+        currentSlug: 'vocab-1',
+        library: 'vocab',
+        signal: aborted.signal,
+        fetchPage: async () => { throw new Error('should not fetch'); },
+      }),
+      { item: null, error: false },
+    );
   });
 });

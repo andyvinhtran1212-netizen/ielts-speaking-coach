@@ -4,7 +4,9 @@ import test from 'node:test';
 import {
   LOCAL_DRAFT_MAX_AGE_MS,
   LOCAL_DRAFT_MAX_CHARS,
+  clearForeignLocalDrafts,
   clearLocalDraft,
+  clearOwnerLocalDrafts,
   keepLocalDraft,
   listLocalDrafts,
   localDraftDecision,
@@ -102,4 +104,38 @@ test('settleSubmittedLocalDraft drops only an exact match and reports a kept dif
   keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-1', text: 'sent more', base: null });
   assert.equal(settleSubmittedLocalDraft(storage, 'u-1', 'a-1', 'sent'), true);
   assert.equal(readLocalDraft(storage, 'u-1', 'a-1')?.text, 'sent more');
+});
+
+test('clearOwnerLocalDrafts and clearForeignLocalDrafts drop scoped writing keys without reading values', () => {
+  const map = new Map();
+  let getCalls = 0;
+  const storage = {
+    getItem: (k) => { getCalls += 1; return map.has(k) ? map.get(k) : null; },
+    setItem: (k, v) => { map.set(k, String(v)); },
+    removeItem: (k) => { map.delete(k); },
+    get length() { return map.size; },
+    key: (i) => Array.from(map.keys())[i] ?? null,
+  };
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-1', text: 'draft one' });
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-2', text: 'draft two' });
+  keepLocalDraft(storage, { accountId: 'u-1x', assignmentId: 'a-3', text: 'prefix neighbor' });
+  storage.setItem('unrelated-tab-key', 'keep');
+
+  clearOwnerLocalDrafts(storage, 'u-1');
+  assert.equal(getCalls, 0);
+  assert.equal(map.has('aver:writing-local-draft:v1:u-1:a-1'), false);
+  assert.equal(map.has('aver:writing-local-draft:v1:u-1:a-2'), false);
+  assert.equal(map.has('aver:writing-local-draft:v1:u-1x:a-3'), true);
+  assert.equal(map.get('unrelated-tab-key'), 'keep');
+
+  keepLocalDraft(storage, { accountId: 'u-1', assignmentId: 'a-1', text: 'draft one again' });
+  clearForeignLocalDrafts(storage, 'u-1x');
+  assert.equal(getCalls, 0);
+  assert.equal(map.has('aver:writing-local-draft:v1:u-1:a-1'), false);
+  assert.equal(map.has('aver:writing-local-draft:v1:u-1x:a-3'), true);
+  assert.equal(map.get('unrelated-tab-key'), 'keep');
+
+  clearForeignLocalDrafts(storage, null);
+  assert.equal(map.has('aver:writing-local-draft:v1:u-1x:a-3'), false);
+  assert.equal(map.get('unrelated-tab-key'), 'keep');
 });

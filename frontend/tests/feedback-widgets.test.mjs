@@ -16,7 +16,7 @@ const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const WIDGETS = read('js', 'feedback-widgets.js');
 const CSS = read('css', 'feedback.css');
-const LS_JS = read('js', 'listening-review.js');
+// LEGACYJS-0075 W5c+W6: listening-review.js and reading-review.js retired.
 const RD_HTML = read('pages', 'reading-review.html');
 const LS_HTML = read('pages', 'listening-review.html');
 const RD_LAYOUT = read('app', '(reading-review)', 'layout.tsx');
@@ -86,30 +86,20 @@ describe('Feedback report modal — category chips per skill + a11y', () => {
 });
 
 
-describe('Feedback wiring — reading-review (Next ReadingReviewWorkspace)', () => {
-  it('mounts survey (hasAudio:false) + per-card flag, passing the anon token', () => {
-    const RD_WORKSPACE = read('app', '(reading-review)', 'reading', 'review', 'reading-review-workspace.tsx');
-    assert.match(RD_WORKSPACE, /mountSurvey\(surveyRef\.current,\s*\{[\s\S]*?skill:\s*'reading'[\s\S]*?hasAudio:\s*false/);
-    assert.match(RD_WORKSPACE, /anonId:\s*params\?\.anonId/);
-    assert.match(RD_WORKSPACE, /attachCardFlag\(\{[\s\S]*?skill:\s*'reading'[\s\S]*?qNum:\s*item\.q_num[\s\S]*?anonId/);
-  });
-});
+// LEGACYJS-0075 W6: reading-review.js retired; AverFeedback.mountSurvey (hasAudio:false)
+// and attachCardFlag (with anonId) parity on ReadingReviewWorkspace live in
+// tests/react/reading-w6-behavior.test.tsx.
 
 
-describe('Feedback wiring — listening-review', () => {
-  it('mounts survey (hasAudio:true, anon null) + per-card flag', () => {
-    assert.match(LS_JS, /AverFeedback\.mountSurvey\(host,\s*\{[\s\S]*?skill:\s*'listening'[\s\S]*?hasAudio:\s*true/);
-    assert.match(LS_JS, /AverFeedback\.attachCardFlag\(\{[\s\S]*?skill:\s*'listening'[\s\S]*?anonId:\s*null/);
-  });
-});
+// LEGACYJS-0075 W5c: listening-review.js retired; AverFeedback.mountSurvey and
+// attachCardFlag parity on ListeningReviewWorkspace live in
+// tests/react/listening-w5c-behavior.test.tsx.
 
 
 describe('Feedback HTML link tags', () => {
-  it('both review pages link feedback.css + feedback-widgets.js (before the page JS)', () => {
+  it('both review pages link feedback.css', () => {
     assert.match(RD_HTML, /href="\/css\/feedback\.css"/);
     assert.match(LS_HTML, /href="\/css\/feedback\.css"/);
-    // LEGACYJS-0075 W6: reading-review.js retired; Next RD_LAYOUT (tested below) owns feedback-widgets.js.
-    assert.ok(LS_HTML.indexOf('feedback-widgets.js') < LS_HTML.indexOf('listening-review.js'));
   });
 });
 
@@ -151,14 +141,9 @@ describe('Practice/exercise flag — mounts + anchors', () => {
   // LEGACYJS-0075 W6: components/reading-questions.js retired; Next ReadingDetail
   // attaches AverFeedback.attachCardFlag per question (`reading-detail-next-behavior.test.mjs`).
 
-  for (const page of ['listening-mcq', 'listening-tf', 'listening-gist', 'listening-dictation']) {
-    it(`${page}.js mounts a page-level flag with content_id anchor`, () => {
-      const js = read('js', `${page}.js`);
-      assert.match(js, /window\.AverFeedback\.attachCardFlag\(\{/);
-      assert.match(js, /contentId:\s*contentId/);
-      assert.match(js, /label:\s*'Báo lỗi bài này'/);
-    });
-  }
+  // LEGACYJS-0075 W5a: standalone listening-mcq/tf/gist/dictation scripts are
+  // retired; their Next pages' AverFeedback.attachCardFlag(contentId) behavior
+  // is tested in tests/react/listening-standalone-feedback-flag.test.tsx.
 
   for (const page of ['listening-mcq', 'listening-tf', 'listening-gist',
                       'listening-dictation', 'reading-skill-exercise',

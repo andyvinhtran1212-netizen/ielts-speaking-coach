@@ -665,16 +665,12 @@ async def create_session(
     # factor under ADMIN_AAL2_ENFORCE, or a failed lookup, gets the learner quota.
     is_admin = staff_guard.holds_admin_privilege(auth_user, authorization, db=supabase_admin)
 
-    # UTC day-start (matches the "(UTC)" intent). date.today() is the LOCAL date,
-    # so in UTC+ timezones it pointed today_start at a FUTURE UTC instant for
-    # ~7h/day (local midnight–07:00 in UTC+7), zeroing the daily count and letting
-    # users exceed the cap. Use the UTC date. Computed here (not in SQL) so the
-    # day-boundary logic stays in one place; passed to the atomic-create RPC.
-    today_start = (
-        datetime.combine(datetime.now(timezone.utc).date(), datetime.min.time())
-        .replace(tzinfo=timezone.utc)
-        .isoformat()
-    )
+    # Vietnam study-day start (00:00 Asia/Ho_Chi_Minh in UTC). Computed here
+    # (not in SQL) so the day-boundary logic stays in one place and resets
+    # daily session caps at 00:00 Vietnam time without changing the SQL RPC.
+    from services.study_day import vn_day_start_utc
+
+    today_start = vn_day_start_utc().isoformat()
 
     # Per-code lifetime quota (Sprint 5.2 wish #1), via the canonical quota so
     # admin display and enforcement agree. session_limit = total lượt a code
@@ -1004,6 +1000,40 @@ async def list_sessions(
     # policy client-side.
     for row in rows:
         row["retention"] = compute_expiry(row, now, policy)
+
+    # K-D52-S016: resolve Part 1 session id ONLY when backend confirms all 3
+    # parts (1, 2, 3) exist under the same full_test_attempt_id. Legacy rows
+    # without full_test_attempt_id or partial/backfilled attempts omit
+    # full_test_p1_id (and full_test_complete=False) so UI keeps /result?id=.
+    complete_p1_by_attempt: dict[str, str] = {}
+    if any(row.get("mode") == "test_full" and row.get("full_test_attempt_id") for row in rows):
+        from services.speaking_session_links import resolve_complete_full_test_p1_map
+
+        try:
+            complete_p1_by_attempt = await asyncio.to_thread(
+                resolve_complete_full_test_p1_map, supabase_admin, user_id, rows,
+            )
+        except Exception as e:
+            logger.warning("[sessions] full_test_p1_id lookup failed: %s", e)
+
+    # Respect sealed 4-skill mock sitting gates in history using one batched
+    # fail-closed lookup instead of N sequential is_sealed() reads.
+    sitting_ids = sorted({str(row["sitting_id"]) for row in rows if row.get("sitting_id")})
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        from services import mock_exam_service
+
+        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        mock_exam_service.redact_sealed_session_rows(rows, sealed_sittings)
+
+    for row in rows:
+        if row.get("mode") == "test_full":
+            att = row.get("full_test_attempt_id")
+            p1_id = complete_p1_by_attempt.get(str(att)) if att else None
+            row["full_test_complete"] = bool(p1_id)
+            if p1_id:
+                row["full_test_p1_id"] = p1_id
+
     if not paginated:
         return rows
 
@@ -1037,7 +1067,7 @@ async def get_session_stats(
     try:
         s_res = (
             supabase_admin.table("sessions")
-            .select("id, started_at, mode, part, topic, band_fc, band_lr, band_gra, band_p, overall_band, status")
+            .select("id, started_at, mode, part, topic, sitting_id, band_fc, band_lr, band_gra, band_p, overall_band, status")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .order("started_at", desc=True)
@@ -1062,51 +1092,54 @@ async def get_session_stats(
         total_sessions = 0
 
     # avg_band_30d — average overall_band for completed sessions in last 30 days
+    band_rows: list[dict] = []
+    avg_band_30d = None
+    band_lookup_ok = False
     try:
         thirty_ago = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         band_res = (
             supabase_admin.table("sessions")
-            .select("overall_band")
+            .select("overall_band, sitting_id")
             .eq("user_id", user_id)
             .eq("status", "completed")
             .gte("started_at", thirty_ago)
             .execute()
         )
-        bands = [
-            r["overall_band"]
-            for r in (band_res.data or [])
-            if r.get("overall_band") is not None
-        ]
-        avg_band_30d = round(sum(bands) / len(bands), 1) if bands else None
-    except Exception:
-        avg_band_30d = None
-
-    # current_streak — consecutive days with at least one session (any status)
-    current_streak = 0
-    try:
-        streak_res = (
-            supabase_admin.table("sessions")
-            .select("started_at")
-            .eq("user_id", user_id)
-            .order("started_at", desc=True)
-            .limit(365)
-            .execute()
-        )
-        day_set = {
-            r["started_at"][:10]
-            for r in (streak_res.data or [])
-            if r.get("started_at")
-        }
-        # UTC, not date.today(): day_set keys are UTC date strings, so the
-        # walk-back cursor must be UTC too — local date.today() broke the streak
-        # for ~7h/day in UTC+ timezones (same bug/fix as the home + dashboard
-        # aggregators).
-        cursor = datetime.now(timezone.utc).date()
-        while cursor.isoformat() in day_set:
-            current_streak += 1
-            cursor -= timedelta(days=1)
+        band_rows = band_res.data or []
+        band_lookup_ok = True
     except Exception:
         pass
+
+    sitting_ids = sorted({
+        str(row["sitting_id"])
+        for row in [*sessions, *band_rows]
+        if row.get("sitting_id")
+    })
+    sealed_sittings: set[str] = set()
+    if sitting_ids:
+        from services import mock_exam_service
+
+        sealed_sittings = await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids)
+        mock_exam_service.redact_sealed_session_rows(sessions, sealed_sittings)
+
+    if band_lookup_ok:
+        bands = [
+            r["overall_band"]
+            for r in band_rows
+            if r.get("overall_band") is not None
+            and not (r.get("sitting_id") and str(r["sitting_id"]) in sealed_sittings)
+        ]
+        avg_band_30d = round(sum(bands) / len(bands), 1) if bands else None
+
+    # current_streak — canonical cross-skill Vietnam-day streak (with yesterday grace)
+    from services import study_day
+
+    current_streak = await asyncio.to_thread(
+        study_day.current_streak_for_user,
+        supabase_admin,
+        user_id,
+        include_student_assignments=True,
+    )
 
     last_session = sessions[0] if sessions else None
 
@@ -1697,6 +1730,7 @@ async def get_full_test_summary(
         "results_ready": results_ready,
         "results_sealed": results_sealed,
         "chain_verified": chain_verified,
+        "is_mock_sitting": bool(sitting_id),
         "full_test_attempt_id": str(attempt_id) if attempt_id else None,
         "overall_band": canonical_average("overall_band") if results_ready else None,
         "band_fc": canonical_average("band_fc") if results_ready else None,

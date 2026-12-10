@@ -80,6 +80,7 @@ export type ListeningTestRoomProps = {
   flagsReady: boolean;
   resumeAvailable: boolean;
   admissionRequired: boolean;
+  allowNewAttempt?: boolean;
   savedAnswerCount: number;
   submitBlocked: string;
   session: ExamRoomSession;
@@ -98,6 +99,7 @@ export type ListeningTestRoomProps = {
   reloadFromServer(): Promise<unknown>;
   onWriteRightChange(canWrite: boolean): void;
   lease?: ListeningRoomLease;
+  nothingSavedAlarm?: { visible: boolean; onResendAll(): void };
 };
 
 const RULES_FULL = 'The recording plays once. You cannot rewind or restart it.';
@@ -140,9 +142,10 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
   const {
     phase, error, title, practice, isFullTest, adminPreview, embedded, attemptId, ownerKey, backHref,
     sectionNums, activeSection, questionsBySection, answers, saveStates, lastSavedAt, currentQuestion,
-    reviewQuestions, flagsReady, resumeAvailable, admissionRequired, savedAnswerCount, submitBlocked,
+    reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
+    nothingSavedAlarm,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -175,7 +178,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}
-          <button className="ft-control-btn ghost" type="button" onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button>
+          {allowNewAttempt ? <button className="ft-control-btn ghost" type="button" onClick={() => { if (resumeAvailable) setConfirmNewOpen(true); else onStartFresh(); }}>{resumeAvailable ? 'Start a new attempt' : 'Start test'}</button> : null}
         </div>
       </section>}
       <ConfirmDialog
@@ -248,6 +251,12 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       </li>)}</ul>
     </section> : null}
     <div className="ielts-test-paper" id="listening-paper">{renderSection(activeSection)}</div>
+    {nothingSavedAlarm?.visible ? (
+      <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">
+        ⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab.{' '}
+        <button className="ft-unsaved-retry" type="button" onClick={nothingSavedAlarm.onResendAll}>Gửi lại toàn bộ</button>
+      </p>
+    ) : null}
     {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}{unsavedList.length || lease?.stopped ? <button className="ft-unsaved-retry" type="button" onClick={onRetrySaves}>Retry</button> : null}</p> : null}
   </div>;
 

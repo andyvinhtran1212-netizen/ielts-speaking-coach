@@ -32,7 +32,7 @@ const PendingV2 = dynamic(() => import('./writing-result-v2').then((m) => m.Writ
 const SourceV2 = dynamic(() => import('./writing-result-v2').then((m) => m.WritingSourceV2), { ssr: false });
 const NextStepsV2 = dynamic(() => import('./writing-result-v2').then((m) => m.WritingNextStepsV2), { ssr: false });
 
-const v2FixLink = (fix: { title: string }) => fixLink({ title: fix.title });
+const topFixLink = (fix: { title: string }) => fixLink({ title: fix.title });
 
 type ResultView =
   | { kind: 'loading' }
@@ -102,13 +102,18 @@ export function WritingResultLoading() {
   );
 }
 
-function ErrorState({ message }: { message: string }) {
+function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div id="state-error" className="state-block" role="alert">
       <div className="icon icon-error" aria-hidden="true">⚠</div>
       <h2>Không tải được bài viết</h2>
       <p id="error-message">{message || 'Có lỗi xảy ra. Vui lòng thử lại sau.'}</p>
-      <BackLink />
+      <div className="state-actions">
+        <button type="button" className="btn-link" onClick={onRetry}>Thử lại</button>
+        <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
+        <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
+        <BackLink />
+      </div>
     </div>
   );
 }
@@ -123,7 +128,11 @@ function PendingState({ essay }: { essay: any }) {
         ? 'Bài của bạn đang được giáo viên review trực tiếp. Thời gian thường ~24–48 giờ. Bạn sẽ thấy feedback đầy đủ và tin nhắn từ giáo viên ngay tại đây khi xong.'
         : 'Giáo viên đang xem lại feedback. Bạn sẽ thấy kết quả khi bài được duyệt xong.'}</p>
       {instructor ? <p id="not-delivered-meta" className="not-delivered-meta">Đã nộp: {formatWritingDate(essay?.created_at)}</p> : null}
-      <BackLink />
+      <div className="state-actions">
+        <BackLink />
+        <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
+        <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
+      </div>
     </div>
   );
 }
@@ -134,7 +143,11 @@ function FlaggedState({ essay }: { essay: any }) {
       <div className="icon icon-flagged" aria-hidden="true">⚑</div>
       <h2>Bài viết bị đánh dấu cần xem xét</h2>
       <p id="flagged-message">{essay?.error_message || 'Bài viết bị đánh dấu cần giáo viên xem xét.'}</p>
-      <BackLink />
+      <div className="state-actions">
+        <BackLink />
+        <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
+        <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
+      </div>
     </div>
   );
 }
@@ -384,7 +397,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
             <p>Đọc phần ưu tiên trước, đối chiếu trực tiếp với bài viết có đánh dấu lỗi, rồi mới đi sâu vào từng tiêu chí.</p>
           </section>
           {v2 ? <SourceV2 feedback={feedback} essay={essay} /> : null}
-          <WritingTopFixes feedbackJson={fj} mistakesTabLabel={TABS.find((item) => item.key === 'loi')!.label} linkFor={v2 ? v2FixLink : undefined} />
+          <WritingTopFixes feedbackJson={fj} essayText={essay.essay_text} mistakesTabLabel={TABS.find((item) => item.key === 'loi')!.label} linkFor={topFixLink} />
           <div className="review-workspace">
             <div className="feedback-column">
               <div className="feedback-column__heading"><div><span>Phản hồi học tập</span><h2>Nhận xét dành cho bạn</h2></div><p>Bắt đầu ở “Ưu tiên”, sau đó chuyển tới lỗi cần sửa.</p></div>
@@ -429,7 +442,7 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>
 
-      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giáo viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
+      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giáo viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi giáo viên chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi giáo viên chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
       {selectedTip ? <div id="tip-reco-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="tip-reco-title"><div id="tip-reco-backdrop" className="wr-modal__backdrop" onClick={() => setSelectedTip(null)} /><div ref={tipDialogRef} className="wr-modal__panel wr-modal__panel--wide" tabIndex={-1}><button ref={tipCloseRef} id="tip-reco-close" type="button" className="wr-modal__close" aria-label="Đóng" onClick={() => setSelectedTip(null)}>✕</button><h2 id="tip-reco-title" className="wr-modal__title">{selectedTip.title || ''}</h2><div id="tip-reco-body" className="md-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedTip.body_markdown || '') }} /></div></div> : null}
     </>
   );
@@ -446,6 +459,7 @@ export function WritingResultBehavior() {
   const [resultState, setResultState] = useState<KeyedResultView>({
     key: '', value: { kind: 'loading' },
   });
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : '';
   const requestKey = accountKey ? `${accountKey}:${essayId}` : '';
@@ -494,7 +508,7 @@ export function WritingResultBehavior() {
       }
     })();
     return () => { dead = true; };
-  }, [accountKey, essayId, requestKey]);
+  }, [accountKey, essayId, requestKey, retryNonce]);
 
   // A direct signed-in A → signed-in B transition can happen through a
   // cross-tab Supabase auth event without an intermediate signed-out render.
@@ -505,7 +519,7 @@ export function WritingResultBehavior() {
   // or after sign-out. The redirect effect handles navigation; this guard
   // closes the render-time privacy gap before that effect runs.
   if (!accountKey || view.kind === 'loading') return <WritingResultLoading />;
-  if (view.kind === 'error') return <ErrorState message={view.message} />;
+  if (view.kind === 'error') return <ErrorState message={view.message} onRetry={() => setRetryNonce((current) => current + 1)} />;
   if (view.kind === 'flagged') return <FlaggedState essay={view.essay} />;
   if (view.kind === 'not-delivered') // The progress panel only for a status it can draw (pending, grading, graded,
   // reviewed). Anything else (a delivered essay whose feedback read failed, a

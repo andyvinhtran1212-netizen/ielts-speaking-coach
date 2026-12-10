@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -113,4 +113,23 @@ it('displays matching options and preserves a noncontiguous authored question nu
   const select = await screen.findByRole('combobox', { name: 'Câu 7' });
   fireEvent.change(select, { target: { value: 'ii' } }); expect((select as HTMLSelectElement).value).toBe('ii');
   expect(screen.getByText('7. Magellan’s surviving crew …')).toBeTruthy();
+});
+it('aborts AverFeedback global polling cleanly on unmount without timer or console leaks', async () => {
+  const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+  const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const view = render(<ReadingDetail library="skill" slug={commons.slug} />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'A. Option A' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'C. Option C' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra', exact: true }));
+  await screen.findByRole('button', { name: 'Xem căn cứ trong bài' });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const clearsBeforeUnmount = clearSpy.mock.calls.length;
+  view.unmount();
+  expect(clearSpy.mock.calls.length).toBeGreaterThan(clearsBeforeUnmount);
+  const pollCallsAtUnmount = timeoutSpy.mock.calls.filter(([, ms]) => ms === 50).length;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const pollCallsAfterUnmount = timeoutSpy.mock.calls.filter(([, ms]) => ms === 50).length;
+  expect(pollCallsAfterUnmount).toBe(pollCallsAtUnmount);
+  expect(errorSpy).not.toHaveBeenCalled();
 });

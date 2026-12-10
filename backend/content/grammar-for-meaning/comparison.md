@@ -1,10 +1,8 @@
 ---
-title: Comparatives & Superlatives — So sánh
+title: Comparatives & Superlatives — So sánh hơn và so sánh nhất
 slug: comparison
 category: grammar-for-meaning
-summary: 'So sánh hơn (comparative) và so sánh nhất (superlative) là cách nói X hơn Y hoặc X là nhất trong nhóm. Cấu trúc thay đổi theo độ dài tính từ: -er/-est cho tính từ ngắn, more/most cho tính từ dài. Dùng đúng cấu trúc so sánh giúp mô tả dữ liệu trong IELTS Writing Task 1 và phân tích xu hướng trong Task 2 chính xác hơn.
-
-  '
+summary: 'So sánh hơn (comparative) nói A hơn B; so sánh nhất (superlative) nói A là nhất trong nhóm. Tính từ ngắn thêm -er/-est, tính từ dài dùng more/most. Bài này còn có so sánh bằng as ... as, càng ... càng, so sánh bội số và các lỗi như more better, bỏ than.'
 level: intermediate
 tags:
 - grammar-for-meaning
@@ -29,7 +27,7 @@ related_pages:
 compare_with: []
 order: 2
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -64,331 +62,285 @@ anchors:
     location: "### Tính từ dài"
     type: structure
   - id: comparison.as-as.equality
-    location: "### 1. As...as (so sánh bằng)"
+    location: "### As ... as (so sánh bằng)"
     type: structure
   - id: comparison.common-mistake.double-comparative
-    location: '## Lỗi phổ biến — "more better" và bỏ "than"'
+    location: '### Lỗi 1: Thêm more trước dạng đã có -er (more better)'
     type: pitfall
   - id: comparison.common-mistake.dropped-than
-    location: "### Lỗi 2: Bỏ \"than\""
+    location: "### Lỗi 2: Bỏ than"
     type: pitfall
+learning_blocks:
+  - id: comparison-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi so sánh hay gặp
+    alt_vi: Ba cặp câu sai và đúng. She is more better than him sửa thành She is better than him. My city is bigger my hometown sửa thành My city is bigger than my hometown. She's very taller than me sửa thành She's much taller than me.
+    lang: en
+    pairs:
+      - wrong: {before: "She is", error: "more better", after: "than him."}
+        right: {before: "She is", fix: "better", after: "than him."}
+        reason_vi: Better đã là dạng so sánh hơn, không thêm more.
+      - wrong: {before: "My city is", error: "bigger my hometown."}
+        right: {before: "My city is", fix: "bigger than my hometown."}
+        reason_vi: Khi nêu đối tượng được so sánh, phải có than.
+      - wrong: {before: "She's", error: "very taller", after: "than me."}
+        right: {before: "She's", fix: "much taller", after: "than me."}
+        reason_vi: Trước so sánh hơn dùng much, far, a lot, slightly; không dùng very.
+  - id: comparison-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Tính từ một âm tiết
+    prompt: She is ___ than her colleague.
+    options:
+      - text: more old
+        feedback: Chưa đúng. Old có một âm tiết nên thêm -er, không dùng more.
+      - text: older
+        feedback: Đúng. Tính từ một âm tiết thêm -er, old thành older.
+      - text: more older
+        feedback: Chưa đúng. Older đã là so sánh hơn, thêm more là so sánh kép.
+    correct_index: 1
+    kp_anchor: comparison.comparative.regular-er
+  - id: comparison-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Tính từ dài, so sánh nhất
+    prompt: This is ___ coffee on the menu.
+    options:
+      - text: the more expensive
+        feedback: Chưa đúng. Đây là so với mọi món trong menu nên cần so sánh nhất, không phải so sánh hơn.
+      - text: most expensive
+        feedback: Chưa đúng. Có danh từ coffee đứng sau so sánh nhất nên cần có the đứng trước.
+      - text: the most expensive
+        feedback: Đúng. Expensive là tính từ dài, so sánh nhất là the most expensive.
+    correct_index: 2
+    kp_anchor: comparison.superlative.the-most
+  - id: comparison-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: So sánh bằng
+    prompt: London is not as big ___ Tokyo.
+    options:
+      - text: than
+        feedback: Chưa đúng. Than đi với so sánh hơn. Mẫu so sánh bằng là as ... as.
+      - text: as
+        feedback: Đúng. Not as + tính từ + as nghĩa là không bằng.
+      - text: like
+        feedback: Chưa đúng. Like không dùng trong mẫu as ... as.
+    correct_index: 1
+    kp_anchor: comparison.as-as.equality
 ---
 
 <!-- anchor: comparison.overview -->
 ## Tóm tắt
 
-Tiếng Anh có ba mức so sánh:
+Đọc bài này khi bạn cần nói "hơn", "nhất", "bằng" hoặc "càng ... càng", nhất là khi so số liệu trong Writing Task 1. Cách tạo dạng so sánh phụ thuộc độ dài tính từ: ngắn thì thêm -er/-est, dài thì dùng more/most.
 
 | Mức | Tên gọi | Ý nghĩa | Ví dụ |
 |-----|---------|---------|-------|
-| Dạng gốc | Positive | chưa đánh dấu so sánh; so sánh bằng cần as...as | big, beautiful |
-| So sánh hơn | Comparative | A hơn B | bigger, more beautiful |
-| So sánh nhất | Superlative | nhất trong nhóm | the biggest, the most beautiful |
+| Dạng gốc | positive | chưa so sánh; so sánh bằng dùng as ... as | *big, beautiful* |
+| So sánh hơn | comparative | A hơn B | *bigger, more beautiful* |
+| So sánh nhất | superlative | nhất trong nhóm | *the biggest, the most beautiful* |
 
-## Tại sao quan trọng
-
-So sánh xuất hiện liên tục trong IELTS:
-
-- Writing Task 1: *Sales were **higher than** the previous year / The UK had **the highest** rate of...*
-- Writing Task 2: *Cities are **more polluted than** rural areas / Education is **one of the most important** investments...*
-- Speaking: *This city is **much bigger** than my hometown / I prefer reading **to** watching TV*
-
-## Cấu trúc Comparative
+## Cấu trúc so sánh hơn
 
 <!-- anchor: comparison.comparative.regular-er -->
 ### Tính từ/trạng từ ngắn (1 âm tiết; tính từ 2 âm tiết tận cùng -y)
 
 ```
-Adjective + -er + than
+tính từ + -er + than
 ```
 
-| Tính từ | Comparative | Quy tắc thêm đuôi |
+| Tính từ | So sánh hơn | Quy tắc thêm đuôi |
 |---------|-------------|-------------------|
-| tall | tall**er** | thêm -er |
-| nice | nic**er** | bỏ -e, thêm -er |
-| big | bigg**er** | nhân đôi phụ âm cuối |
-| happy | happi**er** | -y → -ier |
-| easy | easi**er** | -y → -ier |
+| tall | taller | thêm -er |
+| nice | nicer | tận cùng -e thì chỉ thêm -r |
+| big | bigger | nhân đôi phụ âm cuối |
+| happy | happier | -y thành -ier |
 
-- This book is **cheaper** than that one.
-- She runs **faster** than him.
-- My new job is **easier** than the old one.
+- *This book is **cheaper** than that one.*
+- *She runs **faster** than her brother.*
+- *My new job is **easier** than the old one.*
 
 <!-- anchor: comparison.comparative.more-than -->
 ### Tính từ dài (phần lớn tính từ từ 2 âm tiết trở lên) và trạng từ đuôi -ly
 
 ```
-more + Adjective + than
+more + tính từ + than
 ```
 
-- This solution is **more efficient** than the previous one.
-- She speaks **more fluently** than I do.
-- Online shopping is **more convenient** than going to the store.
+- *This solution is **more efficient** than the previous one.*
+- *She speaks **more fluently** than I do.*
+- *Online shopping is **more convenient** than going to the store.*
 
-> Một số tính từ 2 âm tiết dùng được cả hai cách (simpler / more simple); khi không chắc, hãy tra từ điển.
+Một số tính từ hai âm tiết dùng được cả hai cách (*simpler* hoặc *more simple*). Khi không chắc, bạn tra từ điển.
 
 ### Bất quy tắc
 
-| Dạng gốc | Comparative | Superlative |
-|----------|-------------|-------------|
-| good / well | **better** | **the best** |
-| bad / badly | **worse** | **the worst** |
-| far | **further / farther** | **the furthest / farthest** |
-| little | **less** | **the least** |
-| much / many | **more** | **the most** |
-| old | **older / elder** | **the oldest / eldest** |
+| Dạng gốc | So sánh hơn | So sánh nhất |
+|----------|-------------|--------------|
+| good, well | better | the best |
+| bad, badly | worse | the worst |
+| far | further, farther | the furthest, the farthest |
+| little | less | the least |
+| much, many | more | the most |
 
-- She's **better** at maths than her brother.
-- Things got **worse** before they got better.
-- I have **less** time today than yesterday.
+- *She's **better** at maths than her brother.*
+- *I have **less** time today than yesterday.*
 
-## Cấu trúc Superlative
+Old có thêm dạng elder, eldest, nhưng chỉ dùng trước danh từ chỉ người trong gia đình (*my elder sister*). Sau than luôn dùng older: *She is **older than** me.*
+
+## Cấu trúc so sánh nhất
 
 <!-- anchor: comparison.superlative.the-est -->
 ### Tính từ ngắn
 
 ```
-the + Adjective + -est
+the + tính từ + -est
 ```
 
-| Tính từ | Superlative |
-|---------|-------------|
-| tall | the tall**est** |
-| nice | the nic**est** |
-| big | the bigg**est** |
-| happy | the happi**est** |
-
-- He is **the tallest** student in the class.
-- This is **the cheapest** option available.
+- *He is **the tallest** student in the class.*
+- *This is **the cheapest** option available.*
 
 <!-- anchor: comparison.superlative.the-most -->
 ### Tính từ dài
 
 ```
-the most + Adjective
+the most + tính từ
 ```
 
-- This is **the most interesting** book I've ever read.
-- She's **the most experienced** candidate for the job.
-- Tokyo is **one of the most populous** cities in the world.
+- *This is **the most interesting** book I've ever read.*
+- *She's **the most experienced** candidate for the job.*
 
-> **Superlative + ever:** Dùng hiện tại hoàn thành (khi kể chuyện ở quá khứ thì dùng quá khứ hoàn thành) trong mệnh đề sau superlative:
->
-> - It's **the best** film I'**ve ever seen**.
-> - That was **the most difficult** exam she'**d ever taken**.
+Sau so sánh nhất + ever, mệnh đề thường ở hiện tại hoàn thành; khi kể chuyện quá khứ thì dùng quá khứ hoàn thành:
+
+- *It's **the best** film I'**ve ever seen**.*
+- *That was **the most difficult** exam she'**d ever taken**.*
 
 ## Các cấu trúc so sánh quan trọng
 
 <!-- anchor: comparison.as-as.equality -->
-### 1. As...as (so sánh bằng)
+### As ... as (so sánh bằng)
 
 ```
-as + Adjective/Adverb + as
+as + tính từ/trạng từ + as
 ```
 
-- She's **as talented as** her sister.
-- The exam was **not as difficult as** I expected.
-- He doesn't earn **as much as** she does.
+- *She's **as talented as** her sister.*
+- *The exam was **not as difficult as** I expected.*
+- *He doesn't earn **as much as** she does.*
 
-**Phủ định:** not as...as = less...than
+*Not as ... as* gần nghĩa với *less ... than*: *This hotel is **not as expensive as** that one.* = *This hotel is **less expensive than** that one.*
 
-- This hotel is **not as expensive as** that one. = This hotel is **less expensive than** that one.
+### Much, far, a lot, slightly + so sánh hơn
 
-### 2. Much / Far / A lot / Even / Slightly (nhấn mạnh mức độ so sánh)
+- *The new model is **much faster** than the old one.*
+- *She's **far more qualified** than the other applicants.*
+- *Prices are **slightly higher** than last year.*
+- *The second exam was **even harder** than the first.*
 
-```
-much / far / a lot / even / slightly + comparative
-```
+### The + so sánh hơn, the + so sánh hơn (càng ... càng)
 
-- The new model is **much faster** than the old one.
-- She's **far more qualified** than the other applicants.
-- Prices are **slightly higher** than last year.
-- The second exam was **even harder** than the first.
+- ***The harder** you work, **the better** your results.*
+- ***The more** you practise, **the more confident** you become.*
 
-**Không dùng "very" với comparative:**
+### Twice, three times as ... as (so sánh bội số)
 
-- ❌ She's very taller than me.
-- ✅ She's **much taller** / **far taller** than me.
+- *This laptop costs **twice as much as** the one I bought last year.*
+- *My commute is **half as long as** my colleague's.*
 
-### 3. The + comparative, the + comparative
+### Less, the least (so sánh kém)
 
-Diễn tả quan hệ giữa hai mức biến thiên: có thể cùng chiều (the more...the more) hoặc ngược chiều (the more...the less).
-
-```
-The + comparative..., the + comparative...
-```
-
-- **The harder** you work, **the better** your results.
-- **The more** you practise, **the more confident** you become.
-- **The older** he gets, **the wiser** he becomes.
-
-### 4. Twice / Three times as...as (so sánh bội số)
-
-```
-twice / three times / half + as + Adjective + as
-```
-
-- The population of China is **four times as large as** that of the United States.
-- This laptop costs **twice as much as** the one I bought last year.
-- My commute is **half as long as** my colleague's.
-
-### 5. Less / The least (so sánh kém)
-
-```
-less + Adjective + than
-the least + Adjective
-```
-
-- This approach is **less effective** than the traditional method.
-- Of all the options, this one is **the least expensive**.
+- *This approach is **less effective** than the traditional method.*
+- *Of all the options, this one is **the least expensive**.*
 
 ## So sánh trong mô tả dữ liệu (IELTS Task 1)
 
-| Cần diễn đạt | Cấu trúc | Ví dụ |
-|-------------|----------|-------|
-| A cao hơn B | A is higher/greater than B | Sales in 2020 were **higher than** in 2019. |
-| A thấp hơn B | A is lower/smaller than B | UK rates were **lower than** those in the US. |
-| A cao nhất | A has the highest... | In 2020, Country A had **the largest** population. |
-| A thấp nhất | A has the lowest... | In 2020, Country B had **the lowest** crime rate. |
-| Gần bằng nhau | A is almost as high as B | France's figures were **almost as high as** Germany's. |
-| Gấp đôi | A is twice as high as B | The rate in 2020 was **twice as high as** in 2010. |
-| Chênh lệch nhỏ | slightly / marginally higher/lower | Figures were **slightly higher** in urban areas. |
-| Chênh lệch lớn | significantly / considerably higher | Costs were **significantly higher** in London. |
+| Cần diễn đạt | Ví dụ |
+|-------------|-------|
+| A cao hơn B | *Sales in 2020 were **higher than** in 2019.* |
+| A thấp hơn B | *UK rates were **lower than** those in the US.* |
+| A cao nhất | *Country A had **the largest** population.* |
+| Gần bằng | *France's figures were **almost as high as** Germany's.* |
+| Gấp đôi | *The rate in 2020 was **twice as high as** in 2010.* |
+| Chênh lệch nhỏ | *Figures were **slightly higher** in urban areas.* |
+| Chênh lệch lớn | *Costs were **significantly higher** in the capital.* |
 
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng "more" với tính từ ngắn
-
-- ❌ She is **more tall** than her brother.
-- ✅ She is **taller** than her brother.
-- ❌ This is **more cheap** than that.
-- ✅ This is **cheaper** than that.
-
-### Lỗi 2: Quên "than" sau comparative
-
-- ❌ My city is bigger my hometown.
-- ✅ My city is bigger **than** my hometown.
-
-### Lỗi 3: Quên "the" trước superlative
-
-- ❌ She is most intelligent student in class.
-- ✅ She is **the** most intelligent student in class.
-
-### Lỗi 4: Dùng "very" thay "much/far" trước comparative
-
-- ❌ He is very smarter than me.
-- ✅ He is **much smarter** / **far smarter** than me.
-
-### Lỗi 5: Nhầm "good-better-best" và "well-better-best"
-
-- ❌ She sings more good than him.
-- ✅ She sings **better** than him.
-- ❌ This is the most good restaurant.
-- ✅ This is **the best** restaurant.
-
-### Lỗi 6: Dùng comparative thay superlative khi so sánh 3+ thứ
-
-- ❌ Of the three candidates, she is **more qualified**.
-- ✅ Of the three candidates, she is **the most qualified**.
-
-## Ứng dụng trong IELTS
-
-### Writing Task 1 — so sánh dữ liệu:
-
-- Sales in France were **considerably higher than** those in Germany throughout the period.
-- **In the chart**, the proportion of people aged 65+ was **the highest** in Japan, **twice as high as** that in the UK.
-- Urban areas showed **slightly higher** unemployment rates **than** rural regions.
-- **The greater** the investment in education, **the lower** the poverty rate tended to be.
-
-### Writing Task 2 — phân tích và lập luận:
-
-- City life is often **far more stressful than** rural living, due to noise, traffic, and high costs.
-- Renewable energy is becoming **increasingly competitive** with fossil fuels.
-- Education is arguably **one of the most powerful** tools for reducing inequality.
-- People in developed countries consume **significantly more** resources than those in developing nations.
-
-### Speaking — mô tả và so sánh:
-
-- My hometown is **much smaller** than Hanoi, but I think it's **far more peaceful**.
-- I find speaking **more challenging than** writing, because you can't take time to think.
-- **The more** I practise English, **the more confident** I feel using it.
-
-## Bài tập luyện
-
-### Chia dạng đúng: comparative hoặc superlative
-
-1. Paris is one of ___ (beautiful) cities in Europe.
-2. He's ___ (tall) than his father.
-3. The exam was ___ (difficult) than I expected.
-4. Of all the subjects, Maths is ___ (challenging) for me.
-5. She works ___ (hard) than anyone else in the office.
-
-### Sửa lỗi
-
-1. She is more old than her colleague.
-2. This coffee is the more expensive in the menu.
-3. He runs very faster than me.
-4. Of the two options, the first is most practical.
-5. London is bigger as Paris.
-
-### Đáp án
-
-**Chia dạng:**
-
-1. the most beautiful | 2. taller | 3. more difficult | 4. the most challenging | 5. harder
-
-**Sửa lỗi:**
-
-1. She is **older** than her colleague. (old → older, không dùng "more")
-2. This coffee is **the most expensive** on the menu. (the + most + long adj; "in the menu" → "on the menu")
-3. He runs **much faster** than me. (dùng much/far, không dùng very)
-4. Of the two options, the first is **more** practical. (hai đối tượng → comparative, không superlative)
-5. London is bigger **than** Paris. (dùng "than", không "as")
-
-## Tóm tắt nhanh
-
-**Tính từ một âm tiết thường:** -er / the -est. Tính từ hai âm tiết tùy từ: simpler, more careful, cleverer/more clever; trạng từ -ly thường dùng more/most (more slowly). Tra từ điển khi không chắc.
-
-- Thêm -er/-est: tall → taller → the tallest
-- Nhân đôi phụ âm: big → bigger → the biggest
-- -y → -ier/-iest: happy → happier → the happiest
-
-**Tính từ dài (3+ âm tiết):** more / the most
-
-- more beautiful / the most beautiful
-
-**Bất quy tắc:** good→better→best | bad→worse→worst | much/many→more→most | little→less→least
-
-**Cấu trúc quan trọng:**
-
-- so sánh bằng: as...as
-- nhấn mạnh: much / far / considerably / significantly + comparative
-- tương quan (càng… càng…): the + comparative, the + comparative
-- bội số: twice / three times as...as
-
-**Không dùng "very" trước comparative — dùng "much/far/a lot/even" thay thế!**
-
-## Lỗi phổ biến — "more better" và bỏ "than"
+<!-- learning-block: comparison-fig-errors -->
 
 <!-- anchor: comparison.common-mistake.double-comparative -->
+### Lỗi 1: Thêm more trước dạng đã có -er (more better)
 
-### Lỗi 1: Stack "more" + comparative form
-
-Tiếng Việt "hơn" có thể đi với mọi tính từ. Người học hay thêm more vào trước một tính từ đã ở dạng so sánh hơn → so sánh kép.
-
-- ❌ "She is **more better** than him." → ✅ "She is **better** than him."
-- ❌ "Hanoi is **more bigger** than Da Nang." → ✅ "Hanoi is **bigger** than Da Nang."
-- ❌ "This problem is **more more** difficult." → ✅ "This problem is **more** difficult."
-
-**Quy tắc:** Tính từ/trạng từ ngắn (1 âm tiết; tính từ 2 âm tiết tận cùng -y) → -er. Tính từ dài (phần lớn tính từ từ 2 âm tiết trở lên) và trạng từ đuôi -ly → more + adj/adv. KHÔNG đi cùng nhau.
-
-### Lỗi 2: Bỏ "than"
+- **Sai:** *She is more better than him.* / *Hanoi is more bigger than Hue.*
+- **Đúng:** *She is **better** than him.* / *Hanoi is **bigger** than Hue.*
+- **Vì sao:** Tiếng Việt "hơn" đi được với mọi tính từ, nên người học hay thêm more cho chắc. Một tính từ chỉ dùng một cách: -er hoặc more, không dùng cả hai.
 
 <!-- anchor: comparison.common-mistake.dropped-than -->
+### Lỗi 2: Bỏ than
 
-Tiếng Việt có thể lược đối tượng so sánh ('Tôi cao hơn'), nên người học hay quên than khi vẫn nêu đối tượng: ❌ She is taller me.
+- **Sai:** *She is taller me.* / *My city is bigger my hometown.*
+- **Đúng:** *She is taller **than** me.* / *My city is bigger **than** my hometown.*
+- **Vì sao:** Tiếng Việt có thể nói "cao hơn tôi" mà không cần thêm từ. Tiếng Anh cần than trước đối tượng so sánh. Khi không nêu đối tượng vì ngữ cảnh đã rõ thì không cần than: *Which is bigger? This one is bigger.*
 
-- ❌ "She is taller me." → ✅ "She is taller **than** me."
-- ❌ "Hanoi is older Saigon." → ✅ "Hanoi is older **than** Saigon."
+### Lỗi 3: Dùng more với tính từ ngắn
 
-**Mẹo:** Câu so sánh hơn cần than + đối tượng, trừ khi ngữ cảnh đã rõ (Which is bigger? — This one is bigger.)
+- **Sai:** *She is more tall than her brother.*
+- **Đúng:** *She is **taller** than her brother.*
+- **Vì sao:** Tính từ một âm tiết thêm -er.
+
+### Lỗi 4: Quên the trước so sánh nhất
+
+- **Sai:** *She is most intelligent student in her class.*
+- **Đúng:** *She is **the most intelligent** student in her class.*
+- **Vì sao:** So sánh nhất đứng trước danh từ cần the.
+
+### Lỗi 5: Dùng very trước so sánh hơn
+
+- **Sai:** *He is very smarter than me.*
+- **Đúng:** *He is **much smarter** than me.*
+- **Vì sao:** Very đi với tính từ gốc (*very smart*). Trước dạng so sánh hơn dùng much, far, a lot, slightly.
+
+### Lỗi 6: Dùng so sánh hơn khi so từ ba thứ trở lên
+
+- **Sai:** *Of the three candidates, she is more qualified.*
+- **Đúng:** *Of the three candidates, she is **the most qualified**.*
+- **Vì sao:** Hai đối tượng dùng so sánh hơn; ba trở lên dùng so sánh nhất.
+
+## Dùng trong IELTS
+
+### Writing Task 1 · so sánh số liệu
+
+- *Sales in France were **considerably higher than** those in Germany throughout the period.*
+- *Country A had **the highest** proportion of people aged over 65, **twice as high as** that of Country B.*
+
+Viết số liệu đúng như biểu đồ của đề; câu trên chỉ là mẫu cấu trúc.
+
+### Writing Task 2 · lập luận
+
+- *City life is often **far more stressful than** rural living.*
+- *Education is arguably **one of the most powerful** tools for reducing inequality.*
+
+### Speaking · so sánh trải nghiệm
+
+- *My hometown is **much smaller** than Hanoi, but it's **far more peaceful**.*
+- *I find speaking **more challenging than** writing.*
+- ***The more** I practise English, **the more confident** I feel.*
+
+## Tự kiểm tra
+
+<!-- learning-block: comparison-check-1 -->
+
+<!-- learning-block: comparison-check-2 -->
+
+<!-- learning-block: comparison-check-3 -->
+
+**Câu 4. Sửa lỗi, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Of the two options, the first is most practical.*
+
+Đáp án: *Of the two options, the first is **more practical**.* Chỉ có hai lựa chọn nên dùng so sánh hơn.

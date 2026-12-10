@@ -18,7 +18,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
@@ -32,13 +31,13 @@ const skillHtml = read('frontend/pages/reading-skill-exercise.html');
 const css = read('frontend/css/reading-vocab.css');
 const parser = read('backend/services/content_import_service.py');
 const studentRouter = read('backend/routers/reading_student.py');
-const nextDetail = read('frontend/app/(authed-reading)/reading/reading-detail.tsx');
 
 
 // LEGACYJS-0075 W6: VM DOM-shim harness for deleted `components/reading-passage-panes.js`
-// retired; Next `ReadingDetail` owns the 3-toggle pane bar, InlineStrong bolding,
+// retired; Next `ReadingDetail` owns the 3-toggle pane bar, `data-count`, InlineStrong bolding,
 // XSS-safe prose rendering, and graceful absence (`reading-detail-next-behavior.test.mjs`,
-// `reading-detail-next-model.test.mjs`, `tests/react/reading-practice-support.test.tsx`).
+// `reading-detail-next-model.test.mjs`, `tests/react/reading-practice-support.test.tsx`,
+// and `tests/react/reading-w6-behavior.test.tsx`).
 
 describe('wiring — retired HTML fixtures kept script tags; Next ReadingDetail owns runtime', () => {
   for (const [name, html] of [['vocab', vocabHtml], ['skill', skillHtml]]) {
@@ -46,11 +45,6 @@ describe('wiring — retired HTML fixtures kept script tags; Next ReadingDetail 
       assert.match(html, /src="\/js\/components\/reading-passage-panes\.js"/);
     });
   }
-  test('the three Vietnamese toggle labels live in Next ReadingDetail', () => {
-    assert.match(nextDetail, /Văn bản gốc/);
-    assert.match(nextDetail, /Bài dịch/);
-    assert.match(nextDetail, /Phân tích grammar/);
-  });
 });
 
 
@@ -65,8 +59,7 @@ describe('CSS — token-clean, responsive', () => {
     assert.match(css, /\.rv-panes\s*\{[\s\S]{0,120}grid-template-columns:\s*repeat\(3/);
     assert.match(css, /@media \(max-width: 620px\)[\s\S]{0,900}\.rv-panes__btn/);
   });
-  test('two available panes fill the segmented control without an empty column', () => {
-    assert.match(nextDetail, /data-count=\{tabs\.length\}/);
+  test('two available panes CSS selector matches data-count="2" without an empty column', () => {
     assert.match(css, /\.rv-panes\[data-count="2"\][^{]*\{[^}]*repeat\(2/);
   });
   test('no hardcoded hex in the new pane block', () => {

@@ -73,3 +73,18 @@ export function clearPersistedAuthSession(storage) {
     keys.forEach((key) => store.removeItem(key));
   } catch (e) { /* storage unavailable: nothing persisted to clear */ }
 }
+
+const WRITING_LOCAL_DRAFT_PREFIX = 'aver:writing-local-draft:v1:';
+
+/** Remove every tab-scoped Writing local draft on explicit logout (H98). */
+export function clearWritingLocalDrafts(storage) {
+  try {
+    const store = tabStorage(storage);
+    const keys = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(WRITING_LOCAL_DRAFT_PREFIX)) keys.push(key);
+    }
+    keys.forEach((key) => store.removeItem(key));
+  } catch (e) { /* storage unavailable: logout must proceed */ }
+}

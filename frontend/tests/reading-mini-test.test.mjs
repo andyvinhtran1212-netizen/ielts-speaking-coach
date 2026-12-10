@@ -16,8 +16,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const MINI_HTML = read('pages', 'reading-mini-test.html');
-const MINI_JS   = read('js', 'reading-mini-test.js');
-const TEST_JS   = read('js', 'reading-test.js');
+// LEGACYJS-0075 W6: reading-mini-test.js & reading-test.js retired in favour
+// of Next ReadingMiniTestBehavior & ReadingTestBehavior.
 const EXAM_HTML = read('pages', 'reading-exam.html');
 const EXAM_JS   = read('js', 'reading-exam.js');
 const ADMIN_HTML = read('pages', 'admin', 'reading', 'content.html');
@@ -25,22 +25,16 @@ const ADMIN_JS   = read('js', 'admin-reading.js');
 
 
 describe('Mini test — student list page reuses the full-test exam', () => {
-  it('mini page loads reading-mini-test.js + deep-links to the SHARED exam page', () => {
+  it('mini HTML fixture retains legacy reading-mini-test.js script ref', () => {
     assert.match(MINI_HTML, /src="\/js\/reading-mini-test\.js"/);
-    assert.match(MINI_JS, /\/pages\/reading-exam\.html\?test_id=/);
-    // It must NOT clone the exam/review pages — reuse only.
-    assert.doesNotMatch(MINI_JS, /reading-mini-exam|reading-mini-review/);
-  });
-  it('mini list fetches ONLY mini tests (test_type=mini)', () => {
-    assert.match(MINI_JS, /qs\.set\('test_type',\s*'mini'\)/);
   });
 });
 
 
 describe('Mini test — 2-way library segregation in the UI', () => {
-  it('Full Tests list explicitly excludes mini (test_type=full)', () => {
-    assert.match(TEST_JS, /qs\.set\('test_type',\s*'full'\)/);
-  });
+  // LEGACYJS-0075 W6: test_type=full / test_type=mini queries & shared /reading/exam
+  // routing live in ReadingTestBehavior / ReadingMiniTestBehavior and are verified
+  // behaviorally in tests/react/reading-w6-behavior.test.tsx.
   it('all four library tabs link to the mini page', () => {
     for (const f of ['reading-vocab.html', 'reading-skill.html', 'reading-test.html']) {
       const html = read('pages', f);

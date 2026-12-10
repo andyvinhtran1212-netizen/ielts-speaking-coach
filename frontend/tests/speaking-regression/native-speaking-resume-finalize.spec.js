@@ -219,7 +219,7 @@ test('legacy lookup failure preserves confirmations and fails closed before ques
 
   await expect(page.locator('#state-error')).toHaveClass(/\bactive\b/);
   await expect(page.locator('#error-msg')).toContainText(
-    'Không thể đọc tiến độ Full Test. Hãy tải lại trang trước khi ghi âm tiếp.',
+    'Không thể đọc tiến độ bài thi. Hãy tải lại trang trước khi ghi âm tiếp.',
   );
   expect(await page.evaluate(({ key, sessionId }) => {
     const state = JSON.parse(window.sessionStorage.getItem(key) || 'null');
@@ -341,7 +341,7 @@ test('failed finalize stays retryable and clears state only after acceptance', a
   });
 
   await expect(page.locator('#state-completion')).toHaveClass(/\bactive\b/);
-  await expect(page.locator('#completion-title')).toHaveText('Chưa chốt được Full Test');
+  await expect(page.locator('#completion-title')).toHaveText('Chưa chốt được bài thi');
   await expect(page.locator('#completion-retry-btn')).toBeVisible();
   await expect(page.locator('#completion-ctas')).toBeHidden();
   expect(await page.evaluate((key) => window.sessionStorage.getItem(key), STATE_KEY)).not.toBeNull();

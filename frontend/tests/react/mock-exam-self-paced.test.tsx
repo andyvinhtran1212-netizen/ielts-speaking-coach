@@ -222,7 +222,9 @@ describe('back to back (FR-014, Scenario 5)', () => {
   });
 
   it('the embedded pages report their questions to the same-origin parent and answer a request', () => {
-    for (const [file, section] of [['public/js/reading-exam.js', 'reading'], ['public/js/listening-test-player.js', 'listening']]) {
+    // LEGACYJS-0075 K-52f: listening-test-player.js retired; Next Listening
+    // mock-answers-request parity is verified in tests/react/listening-player-parity.test.tsx.
+    for (const [file, section] of [['public/js/reading-exam.js', 'reading']]) {
       const source = readFileSync(file, 'utf8');
       expect(source).toContain(`type: 'mock-answers', section: '${section}'`);
       expect(source).toMatch(/postMessage\(\{ type: 'mock-answers'[^\n]*window\.location\.origin\)/);

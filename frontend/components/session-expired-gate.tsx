@@ -6,10 +6,30 @@
 import { useEffect, useState } from 'react';
 
 import { SessionExpiredDialog } from '@/components/ui/session-expired-dialog';
+import { useAuth } from '@/lib/auth/auth-provider';
 import { isEnglishExamPath, loginUrlFor, runDraftSavers, SESSION_EXPIRED_EVENT } from '@/lib/session-expired-model.mjs';
+import { clearForeignLocalDrafts } from '@/lib/writing-local-draft.mjs';
+
+function tabStorage(): Storage | null {
+  try { return window.sessionStorage; } catch { return null; }
+}
 
 export function SessionExpiredGate() {
+  const { status, user } = useAuth();
   const [target, setTarget] = useState<{ href: string; english: boolean; saved: boolean } | null>(null);
+
+  useEffect(() => {
+    if (status === 'signed-in' && user?.id) {
+      clearForeignLocalDrafts(tabStorage(), user.id);
+    }
+  }, [status, user?.id]);
+
+  useEffect(() => {
+    const onSignedOut = () => { clearForeignLocalDrafts(tabStorage(), null); };
+    document.addEventListener('av-chrome-signed-out', onSignedOut);
+    return () => { document.removeEventListener('av-chrome-signed-out', onSignedOut); };
+  }, []);
+
   useEffect(() => {
     const onExpired = (event: Event) => {
       // iOS Safari 15.0-15.3 has no native <dialog>.showModal(): do not claim, so the

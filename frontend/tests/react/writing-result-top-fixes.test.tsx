@@ -29,7 +29,15 @@ const FEEDBACK_JSON = {
 
 function payload(feedbackJson: unknown, essay: Record<string, unknown> = {}) {
   return {
-    essay: { id: 'essay-1', status: 'delivered', task_type: 'task2', prompt_text: 'Prompt', essay_text: 'Essay body.', created_at: '2026-10-30T00:00:00Z', ...essay },
+    essay: {
+      id: 'essay-1',
+      status: 'delivered',
+      task_type: 'task2',
+      prompt_text: 'Prompt',
+      essay_text: 'Many argue I has been study hard, He go daily, and people make a research.',
+      created_at: '2026-10-30T00:00:00Z',
+      ...essay,
+    },
     feedback: { overall_band_score: 6.5, feedback_json: feedbackJson },
     instructor_note: null,
   };
@@ -87,20 +95,20 @@ it('never fabricates a percentage from a legacy AI explanation without an estima
   expect(ai.queryByText(/%/)).toBeNull();
 });
 
-it('renders the ranked fixes as a labelled ordered list between the intro and the tabs', async () => {
+it('renders only verified mistake fixes as a labelled ordered list between the intro and the tabs, without areasForImprovement', async () => {
   mount(payload(FEEDBACK_JSON));
-  const block = await screen.findByRole('region', { name: '3 việc cần sửa trước' });
+  const block = await screen.findByRole('region', { name: '2 việc cần sửa trước' });
   expect(within(block).getByText('Ưu tiên sửa những điểm này ở bài tiếp theo. Xem chi tiết ở tab Lỗi cần sửa.')).toBeTruthy();
   expect(screen.getByRole('tab', { name: /Lỗi cần sửa/ })).toBeTruthy();
   const items = within(within(block).getByRole('list')).getAllByRole('listitem');
   expect(items.map((item) => item.querySelector('.top-fixes__title')?.textContent)).toEqual([
-    'Subject-verb agreement (2 chỗ)', 'Collocation', 'Phát triển ý rõ hơn',
+    'Subject-verb agreement (2 chỗ)', 'Collocation',
   ]);
   expect(items.map((item) => item.querySelector('.top-fixes__kind')?.textContent)).toEqual([
-    'Lỗi cần sửa', 'Lỗi cần sửa', 'Cần cải thiện',
+    'Lỗi cần sửa', 'Lỗi cần sửa',
   ]);
-  expect(within(items[0]).queryByText('Cần cải thiện')).toBeNull();
-  expect(within(items[2]).queryByText('Lỗi cần sửa')).toBeNull();
+  expect(within(block).queryByText('Cần cải thiện')).toBeNull();
+  expect(within(block).queryByText('Phát triển ý rõ hơn')).toBeNull();
   expect(items[0].querySelector('q')?.textContent).toBe('I has been study');
   expect(items[0].querySelector('.top-fixes__detail')?.textContent).toBe('I have been studying');
   const intro = document.querySelector('.review-intro')!;
@@ -115,19 +123,53 @@ it('renders the ranked fixes as a labelled ordered list between the intro and th
   await waitFor(() => expect(document.title).toBe('Phân tích bài viết — Band 6.5'));
 });
 
-it('labels an areas-only list as improvements rather than mistakes', async () => {
-  mount(payload({ mistakeAnalysis: [], keyTakeaways: { areasForImprovement: ['Thêm ví dụ', 'Phát triển ý rõ hơn'] } }));
-  const block = await screen.findByRole('region', { name: '2 việc cần sửa trước' });
+it('filters out unverified quotes and normalizes whitespace/apostrophes while adjusting the heading count', async () => {
+  mount(payload({
+    mistakeAnalysis: [
+      { original: "Working from home\nsave a lot and doesn't help", mistakeType: 'Subject-verb agreement', explanation: 'Sai', suggestion: 'saves a lot', criterion: 'GRA' },
+      { original: 'people do not need to go to the office daily', mistakeType: 'Article usage', explanation: 'Sai', suggestion: 'add article', criterion: 'GRA' },
+    ],
+    keyTakeaways: { areasForImprovement: ['Develop examples more fully'] },
+  }, { essay_text: 'Nowadays,  working from home save\u00A0a lot and doesn\u2019t help learners.' }));
+  const block = await screen.findByRole('region', { name: '1 việc cần sửa trước' });
   const items = within(within(block).getByRole('list')).getAllByRole('listitem');
-  for (const item of items) {
-    expect(within(item).getByText('Cần cải thiện')).toBeTruthy();
-    expect(within(item).queryByText('Lỗi cần sửa')).toBeNull();
-  }
-  expect(document.body.textContent).not.toContain('Band ước tính');
+  expect(items.map((item) => item.querySelector('.top-fixes__title')?.textContent)).toEqual(['Subject-verb agreement']);
+  expect(within(block).queryByText('Article usage')).toBeNull();
+  expect(within(block).queryByText('Develop examples more fully')).toBeNull();
+});
+
+it('filters out short substring false-positives (he in the) and deduplicates repeated single quotes', async () => {
+  mount(payload({
+    mistakeAnalysis: [
+      { original: 'he', mistakeType: 'Pronoun mismatch', explanation: 'Sai', suggestion: 'use they', criterion: 'GRA' },
+      { original: 'save', mistakeType: 'Subject-verb agreement', explanation: 'Sai', suggestion: 'saves', criterion: 'GRA' },
+      { original: 'save', mistakeType: 'Subject-verb agreement', explanation: 'Sai', suggestion: 'saves', criterion: 'GRA' },
+    ],
+  }, { essay_text: 'The trend save time when people work remotely.' }));
+  const block = await screen.findByRole('region', { name: '1 việc cần sửa trước' });
+  const items = within(within(block).getByRole('list')).getAllByRole('listitem');
+  expect(items.map((item) => item.querySelector('.top-fixes__title')?.textContent)).toEqual([
+    'Subject-verb agreement',
+  ]);
+  expect(within(block).queryByText('Pronoun mismatch')).toBeNull();
+  expect(within(block).queryByText(/2 chỗ/)).toBeNull();
+});
+
+it('omits the block when only areasForImprovement or unmatched quotes exist', async () => {
+  mount(payload({
+    mistakeAnalysis: [{ original: 'missing sentence', mistakeType: 'Article', explanation: 'Sai', suggestion: 'Fix', criterion: 'GRA' }],
+    keyTakeaways: { areasForImprovement: ['Thêm ví dụ', 'Phát triển ý rõ hơn'] },
+  }));
+  await screen.findByRole('tablist');
+  expect(document.querySelector('#top-fixes')).toBeNull();
+  expect(screen.queryByRole('region', { name: /việc cần sửa trước/ })).toBeNull();
 });
 
 it('counts the heading from the fixes actually shown and escapes AI text', async () => {
-  mount(payload({ mistakeAnalysis: [{ original: '<img src=x>', mistakeType: '<b>Tense</b>', explanation: '', suggestion: 'fix', criterion: 'GRA' }] }));
+  mount(payload(
+    { mistakeAnalysis: [{ original: '<img src=x>', mistakeType: '<b>Tense</b>', explanation: '', suggestion: 'fix', criterion: 'GRA' }] },
+    { essay_text: 'Look at <img src=x> here.' },
+  ));
   const block = await screen.findByRole('region', { name: '1 việc cần sửa trước' });
   expect(block.querySelector('img, b')).toBeNull();
   expect(within(block).getByText('<b>Tense</b>')).toBeTruthy();
@@ -142,7 +184,7 @@ it('renders no block when there is nothing to fix', async () => {
 
 it('still renders the block when the instructor hides band scores, without any band in it', async () => {
   mount(payload(FEEDBACK_JSON, { hide_subbands: true }));
-  const block = await screen.findByRole('region', { name: '3 việc cần sửa trước' });
+  const block = await screen.findByRole('region', { name: '2 việc cần sửa trước' });
   expect(document.querySelector('#band-display')).toBeNull();
   expect(block.textContent).not.toMatch(/band|\d\.\d/i);
 });

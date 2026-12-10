@@ -141,6 +141,7 @@ export function ReadingRoomPrestart(props: {
   resumeAvailable: boolean;
   /** `submit_deadline_passed` of the attempt in progress; a missing field is `false`. */
   overdue: boolean;
+  allowNewAttempt?: boolean;
   onResume(): void;
   /**
    * Start a fresh attempt. A promise resolving `false` means it could not start and the current attempt is
@@ -149,7 +150,7 @@ export function ReadingRoomPrestart(props: {
    */
   onStart(): void | Promise<boolean | 'unreachable'>;
 }) {
-  const { title, meta, backHref, resumeAvailable, overdue, onResume, onStart } = props;
+  const { title, meta, backHref, resumeAvailable, overdue, allowNewAttempt = true, onResume, onStart } = props;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startFailed, setStartFailed] = useState<false | 'kept' | 'unreachable'>(false);
@@ -174,7 +175,7 @@ export function ReadingRoomPrestart(props: {
         <div className="reading-next-prestart-actions">
           <Button variant="secondary" href={backHref}>Back</Button>
           {resumeAvailable && !overdue ? <Button onClick={onResume}>Continue</Button> : null}
-          {overdue || !resumeAvailable
+          {!allowNewAttempt ? null : overdue || !resumeAvailable
             ? <Button onClick={onStart}>{overdue ? 'Start a new attempt' : 'Start test'}</Button>
             : <Button variant="secondary" onClick={() => setConfirmOpen(true)}>Start a new attempt</Button>}
         </div>

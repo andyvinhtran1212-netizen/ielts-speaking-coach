@@ -61,7 +61,7 @@ it('hides dictation for an assigned exam in none mode and preserves public pract
   const view = render(<ResultView {...props} classItem="item" />);
   expect(screen.queryByRole('link', { name: /dictation|chép chính tả/i })).toBeNull();
   view.rerender(<ResultView {...props} />);
-  expect(screen.getByRole('link', { name: 'Dictation practice' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=exam');
+  expect(screen.getByRole('link', { name: 'Chép chính tả' }).getAttribute('href')).toBe('/core-player/launch?surface=listening_dictation&test_id=exam');
 });
 
 it.each(['optional', 'required'] as const)('keeps self-check results neutral alongside the %s assigned dictation link', (mode) => {
@@ -86,5 +86,5 @@ it.each(['optional', 'required'] as const)('keeps self-check results neutral alo
   expect(within(overview).getByText('Không chấm điểm')).toBeTruthy();
   expect(overview.textContent).not.toMatch(/Đúng|Chính xác|Sai|Chưa làm|0\/0/);
   expect(screen.getByRole('link', { name: linkName })).toBeTruthy();
-  expect(screen.queryByRole('link', { name: 'Dictation practice' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Chép chính tả' })).toBeNull();
 });

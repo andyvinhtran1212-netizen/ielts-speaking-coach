@@ -6,6 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { MyClassWorkspace } from '@/app/(authed-my-class)/course/assigned/my-class-workspace';
 import { WritingShell } from '@/app/(authed-writing)/writing/dashboard/page-shell';
+import {
+  WritingBehavior,
+  createModalState,
+  createPageState,
+  submitFromModal,
+} from '@/app/(authed-writing)/writing/dashboard/writing-behavior';
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1' } }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
@@ -22,8 +28,19 @@ function mount(assignments: unknown[], progress: Record<string, unknown>) {
 
 beforeEach(() => {
   Object.defineProperty(window, 'showToast', { configurable: true, value: vi.fn() });
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete (window as any).api;
+  delete (window as any).WritingSubmitReceipt;
+});
 
 it('overdue task with no action tells the learner to contact their "giáo viên"', async () => {
   const overdue = {
@@ -44,7 +61,109 @@ it('class with no tasks yet says "giáo viên" will assign them', async () => {
   expect(document.body.textContent).not.toMatch(/giảng viên/i);
 });
 
+it('empty class workspace offers Practice and Library links instead of a dead end (K-D52-S034)', async () => {
+  const get = vi.fn(async () => ({ has_class: false }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get } });
+  render(<MyClassWorkspace />);
+  expect(await screen.findByText(/Bạn chưa được xếp vào lớp nào\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/speaking');
+  expect(screen.getByRole('link', { name: 'Thư viện' }).getAttribute('href')).toBe('/library');
+  expect(screen.queryByRole('link', { name: /Nhập mã/ })).toBeNull();
+});
+
 it('Writing assignments inbox empty hint says "giáo viên"', () => {
   render(<WritingShell />);
   expect(screen.getByText('Khi giáo viên giao đề, bạn sẽ thấy ở đây.')).toBeTruthy();
+});
+
+it('Writing dashboard failed essay pill and submit notices say "giáo viên", never "giảng viên"', async () => {
+  const get = vi.fn(async (path: string) => {
+    if (path.includes('/my-essays')) {
+      return {
+        essays: [{ id: 'e-fail', status: 'failed', is_flagged: false, task_type: 'task2', prompt_title: 'Bài lỗi' }],
+      };
+    }
+    if (path.includes('/permissions')) return { has_permission: true };
+    return { assignments: [], prompts: [] };
+  });
+  Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { get, getWith: get } });
+  Object.defineProperty(window, 'WritingSubmitReceipt', {
+    configurable: true,
+    writable: true,
+    value: {
+      begin: (_acc: string, _asg: string, essayText: string) => ({
+        account: 'learner-1',
+        assignmentId: 'a-1',
+        essayText,
+        requestId: '11111111-1111-4111-8111-111111111111',
+      }),
+      normalizeAck: (raw: any, assignmentId: string) => (
+        raw?.assignment_id === assignmentId
+          ? { isFlagged: raw.is_flagged === true, message: raw.message || '' }
+          : null
+      ),
+      remove: vi.fn(),
+      read: () => null,
+      list: () => [],
+    },
+  });
+
+  render(<div><WritingShell /><WritingBehavior /></div>);
+
+  expect(await screen.findByText('Chưa chấm được')).toBeTruthy();
+  expect(screen.getByText('Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/giảng viên/i);
+
+  cleanup();
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+  const submitCase = async (isFlagged: boolean) => {
+    render(<div>
+      <div id="writing-submit-notice" className="hidden" />
+      <textarea id="modal-essay-textarea" aria-label="Bài viết" defaultValue="Sample essay response." />
+      <button id="modal-btn-submit">Nộp bài</button>
+      <button id="modal-btn-save">Lưu nháp</button>
+      <section><div id="assignments-list" /></section>
+      <div id="essays-list" />
+    </div>);
+    const ms = createModalState(createPageState());
+    ms.accountId = 'learner-1';
+    ms.assignmentId = 'a-1';
+    ms.workspaceReady = true;
+    (window as any).api = {
+      postWith: vi.fn(async () => ({
+        essay_id: 'e-1',
+        assignment_id: 'a-1',
+        status: isFlagged ? 'flagged' : 'submitted',
+        is_flagged: isFlagged,
+        message: isFlagged ? 'Bài đã nộp nhưng không được chấm.' : '',
+      })),
+      get: vi.fn(async () => ({ assignments: [], essays: [] })),
+      getWith: vi.fn(async () => ({ assignments: [], essays: [] })),
+    };
+    (window as any).WritingSubmitReceipt = {
+      begin: (_acc: string, _asg: string, essayText: string) => ({
+        account: 'learner-1',
+        assignmentId: 'a-1',
+        essayText,
+        requestId: '11111111-1111-4111-8111-111111111111',
+      }),
+      normalizeAck: (raw: any, assignmentId: string) => (
+        raw?.assignment_id === assignmentId
+          ? { isFlagged: raw.is_flagged === true, message: raw.message || '' }
+          : null
+      ),
+      remove: vi.fn(),
+    };
+    await submitFromModal(ms, false);
+  };
+
+  await submitCase(false);
+  expect(screen.getByText('Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/giảng viên/i);
+  cleanup();
+
+  await submitCase(true);
+  expect(screen.getByText('Bài đã nộp nhưng không được chấm. Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/giảng viên/i);
 });

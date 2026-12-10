@@ -27,7 +27,7 @@ export default function ExerciseBookRunnerPage(props: {
   searchParams: Promise<{ class_item?: string | string[] }>;
 }) {
   return (
-    <Suspense fallback={<main className="programme-runner" role="status">Đang mở activity…</main>}>
+    <Suspense fallback={<main className="programme-runner" role="status">Đang mở bài tập…</main>}>
       <ExerciseBookRunnerRoute {...props} />
     </Suspense>
   );

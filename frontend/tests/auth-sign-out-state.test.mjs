@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import {
   SIGNED_OUT_SESSION_KEY,
   clearPersistedAuthSession,
+  clearWritingLocalDrafts,
   forgetSignedOutSession,
   isSignedOutSession,
   rememberSignedOutSession,
@@ -54,6 +55,17 @@ test('purges every supabase-js session key and nothing else', () => {
   assert.deepEqual(store.keys(), ['av-theme', 'sb-unrelated', 'awa-pending-receipt:A']);
 });
 
+test('clearWritingLocalDrafts purges sessionStorage aver:writing-local-draft:v1:* keys and keeps others', () => {
+  const tab = memoryStorage({
+    'aver:writing-local-draft:v1:u1:a1': '{"text":"secret"}',
+    'aver:writing-local-draft:v1:u2:a2': '{"text":"other"}',
+    [SIGNED_OUT_SESSION_KEY]: 'sid-1',
+    'aver-other': 'keep',
+  });
+  clearWritingLocalDrafts(tab);
+  assert.deepEqual(tab.keys(), [SIGNED_OUT_SESSION_KEY, 'aver-other']);
+});
+
 test('storage denied by privacy settings: helpers degrade instead of throwing from the storage getters', async () => {
   // Browsers that block Web Storage throw SecurityError from the
   // window.localStorage / window.sessionStorage getters themselves, so the
@@ -71,6 +83,7 @@ test('storage denied by privacy settings: helpers degrade instead of throwing fr
     assert.equal(isSignedOutSession(jwt({ session_id: 'sid-1' })), false);
     assert.doesNotThrow(() => forgetSignedOutSession());
     assert.doesNotThrow(() => clearPersistedAuthSession());
+    assert.doesNotThrow(() => clearWritingLocalDrafts());
   } finally {
     if (hadWindow) globalThis.window = previous; else delete globalThis.window;
   }

@@ -12,10 +12,13 @@ import {
 } from 'react';
 import { useSearchParams } from 'next/navigation';
 
+import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { FullTestPhoneBlock } from '@/components/exam-room/full-test-phone-block';
 import { MockPostTestCapture, type CaptureEnvelope } from '@/components/mock-post-test-capture';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import {
   MOCK_LIVE_STATUSES,
   MOCK_SECTION_LABELS,
@@ -302,7 +305,7 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
         <div className="me-status-icon me-status-icon--success" aria-hidden="true">✓</div>
         <h1 className="me-h1">Test collected</h1>
         <p className="me-muted">
-          Your answers have been received. Results are expected in <strong>{state.exam.reviewSlaDays ?? 3} days</strong>. Your scores will appear on the home page when available.
+          Your answers have been received. Results are expected in <strong>{state.exam.reviewSlaDays ?? 3} days</strong>. Your scores will appear on the <a href="/tests">Mock Tests page</a> when available.
         </p>
         {speakingPending ? (
           <div className="me-submitted-extra">
@@ -312,7 +315,7 @@ function SubmittedCard({ state, onSpeaking, openingSpeaking }: {
             </button>
           </div>
         ) : <p className="me-muted me-submitted-extra">Your results are awaiting examiner review.</p>}
-        <a className="av-button av-button-secondary" href="/home">Back to home</a>
+        <a className="av-button av-button-secondary" href="/tests">Back to Mock Tests</a>
       </section>
     </main>
   );
@@ -777,6 +780,10 @@ export function MockExamRunner() {
     if (examRoomRef.current && statusOf(caught) === 401) setSession('expired');
   }, []);
 
+  const sittingActive = Boolean(params.value?.sittingId || state?.sitting?.id);
+  const phoneGate = useFullTestGate({ attemptActive: sittingActive });
+  const [scheduledAlreadyRunning, setScheduledAlreadyRunning] = useState(false);
+
   stateRef.current = state;
   const view = state ? mockExamView(state) : 'loading';
   // FR-014, exam room only: inside a gap the server already names the next
@@ -889,7 +896,46 @@ export function MockExamRunner() {
   }, [params.error]);
 
   useEffect(() => {
+    const code = params.value?.code;
+    if (
+      status !== 'signed-in'
+      || params.error
+      || !code
+      || params.value?.sittingId
+      || state
+      || phoneGate.decision !== 'blocked'
+    ) {
+      setScheduledAlreadyRunning(false);
+      return undefined;
+    }
+    let disposed = false;
+    void (async () => {
+      try {
+        const ready = await whenGlobalReady(
+          () => typeof window.api?.getWith === 'function' || typeof window.api?.get === 'function',
+          'window.api (mock exam list)',
+        );
+        if (!ready || disposed) return;
+        const read = typeof window.api?.getWith === 'function' ? window.api.getWith : window.api?.get;
+        const payload = await read?.('/api/mock-exams') as { exams?: Array<Record<string, unknown>> } | null;
+        if (disposed || !Array.isArray(payload?.exams)) return;
+        const targetCode = code.trim().toUpperCase();
+        const match = payload.exams.find((item) => String(item?.code || '').trim().toUpperCase() === targetCode);
+        const running = Boolean(
+          match
+          && (match.exam_mode !== 'retake' || match.my_sitting_id),
+        );
+        if (!disposed) setScheduledAlreadyRunning(running);
+      } catch {
+        if (!disposed) setScheduledAlreadyRunning(false);
+      }
+    })();
+    return () => { disposed = true; };
+  }, [params.error, params.value, phoneGate.decision, state, status]);
+
+  useEffect(() => {
     if (status !== 'signed-in' || !user?.id || !params.value) return undefined;
+    if (!params.value.sittingId && !stateRef.current && phoneGate.decision !== 'allowed') return undefined;
     const boot = ++bootRef.current;
     stateReadGenerationRef.current += 1;
     ownerRef.current = user.id;
@@ -939,7 +985,7 @@ export function MockExamRunner() {
       }
     })();
     return () => controller.abort();
-  }, [bumpIntegrity, loadState, params.value, reloadNonce, reportIntegrity, status, user?.id]);
+  }, [bumpIntegrity, loadState, params.value, phoneGate.decision, reloadNonce, reportIntegrity, status, user?.id]);
 
   useEffect(() => {
     if (!state || !MOCK_LIVE_STATUSES.includes(state.sitting.status) || fatal) return undefined;
@@ -1472,6 +1518,23 @@ export function MockExamRunner() {
     if (section && !submittingRef.current) void submitSection(section);
   }, [submitSection, submitTrack?.section]);
 
+  if (status === 'signed-in' && !params.error && params.value && !params.value.sittingId && !state && phoneGate.decision !== 'allowed') {
+    if (phoneGate.decision === 'measuring') return <MockExamRunnerLoading />;
+    return (
+      <main className="me-test-shell">
+        <FullTestPhoneBlock
+          minWidth={phoneGate.minViewportPx}
+          alreadyRunning={scheduledAlreadyRunning}
+          backHref="/tests"
+          backLabel="Back to Mock tests"
+          practiceHref="/practice"
+          surface="/mock-exam"
+          viewportWidth={phoneGate.width}
+        />
+      </main>
+    );
+  }
+
   // FR-001: the one branch, after every hook. Flag off: the code below is unchanged.
   if (examRoom) {
     return (
@@ -1563,6 +1626,7 @@ export function MockExamRunner() {
 
   return (
     <main className="me-test-shell">
+      {phoneGate.narrowDuringAttempt ? <FullTestNarrowNotice open minWidth={phoneGate.minViewportPx} /> : null}
       {connection ? <div className="me-conn-banner" role="status" aria-live="polite">{CONNECTION_MESSAGES[connection]}</div> : null}
       {awaitingCollectionFlush ? <div className="me-conn-banner" role="status" aria-live="polite">Saving your final answers…</div> : null}
       <header className="me-bar">

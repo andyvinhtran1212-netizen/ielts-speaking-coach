@@ -402,6 +402,51 @@ def is_sealed(sitting_id: UUID | str) -> bool:
     return bool(sitting.get("sealed"))
 
 
+def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
+    """Batch fail-closed seal check for history/dashboard sitting IDs.
+
+    Queries ``mock_exam_sittings`` once with ``IN (...)`` instead of issuing one
+    query per sitting. Any linked sitting whose row is missing, unreadable, or
+    does not explicitly carry ``sealed is False`` stays sealed.
+    """
+    ids = sorted({str(s) for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return set()
+    client = db if db is not None else supabase_admin
+    try:
+        resp = (
+            client.table("mock_exam_sittings")
+            .select("id, sealed")
+            .in_("id", ids)
+            .execute()
+        )
+        rows = resp.data or []
+    except Exception:
+        return set(ids)
+    unsealed = {
+        str(row["id"])
+        for row in rows
+        if row.get("id") is not None and row.get("sealed") is False
+    }
+    return {sid for sid in ids if sid not in unsealed}
+
+
+_SEALED_SESSION_BAND_COLS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
+
+
+def redact_sealed_session_rows(rows, sealed_sittings: set[str]) -> None:
+    """In-place redaction of graded band fields for rows linked to sealed sittings."""
+    if not rows or not sealed_sittings:
+        return
+    for row in rows:
+        sid = row.get("sitting_id")
+        if sid and str(sid) in sealed_sittings:
+            row["results_sealed"] = True
+            for band_col in _SEALED_SESSION_BAND_COLS:
+                if band_col in row:
+                    row[band_col] = None
+
+
 # C3 — statuses that mean "this student is ACTIVELY SEATED right now".
 # Deliberately NOT speaking_pending: that state waits on a viva appointment and
 # can legitimately last days, so blocking on it would lock a student out of an
@@ -1711,6 +1756,8 @@ def lr_skill_states(sitting: dict) -> list:
       self_check_only — reference-answer review, no auto-scored questions
       mixed_no_band — scored and reference-answer questions, no official band
       no_band      — a paper without exactly 40 auto-scored questions
+      general_training_raw — Reading General Training (no Phase-1 band table yet;
+                             surface raw score instead of "below table")
       below_table  — answered some, scored too low for the published table
                      (e.g. 3/40): a real attempt, just no band to give
 
@@ -1736,9 +1783,12 @@ def lr_skill_states(sitting: dict) -> list:
             out.append({"skill": skill, "state": "no_attempt",
                         "score": None, "max": None, "answered": None})
             continue
-        rows = supabase_admin.table(table).select(
-            "score, band_estimate, grading_details",
-        ).eq("id", str(aid)).limit(1).execute().data
+        cols = (
+            "test_id, score, band_estimate, grading_details"
+            if skill == "reading"
+            else "score, band_estimate, grading_details"
+        )
+        rows = supabase_admin.table(table).select(cols).eq("id", str(aid)).limit(1).execute().data
         if not rows:
             # The sitting points at an attempt that isn't there — broken data, not
             # a blank paper. "Never received" is the honest thing to say.
@@ -1749,6 +1799,20 @@ def lr_skill_states(sitting: dict) -> list:
         gd = r.get("grading_details") or []
         answered = sum(1 for q in gd if str(q.get("user_answer") or "").strip())
         mode = score_mode(gd) if skill == "listening" else "scored"
+        module = None
+        if skill == "reading" and mode == "scored" and r.get("band_estimate") is None and answered > 0:
+            test_id = r.get("test_id")
+            if test_id:
+                t_rows = (
+                    supabase_admin.table("reading_tests")
+                    .select("module")
+                    .eq("id", str(test_id))
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+                if t_rows and isinstance(t_rows[0], dict):
+                    module = t_rows[0].get("module")
         if mode == "self_check_only":
             state = "self_check_only"
         elif mode == "mixed":
@@ -1759,6 +1823,8 @@ def lr_skill_states(sitting: dict) -> list:
             state = "scored"
         elif answered == 0:
             state = "no_answers"
+        elif module == "general_training":
+            state = "general_training_raw"
         else:
             state = "below_table"
         out.append({

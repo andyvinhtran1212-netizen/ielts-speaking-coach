@@ -393,6 +393,49 @@ def test_short_scored_paper_is_not_below_band_table_even_with_a_historical_band(
     assert st["state"] == "no_band" and st["max"] == 12
 
 
+@pytest.mark.parametrize(
+    ("module", "score", "answered", "expected_state"),
+    [
+        ("general_training", 38, 40, "general_training_raw"),
+        ("general_training", 0, 0, "no_answers"),
+        ("academic", 3, 40, "below_table"),
+    ],
+)
+def test_lr_reading_general_training_vs_academic_below_table(module, score, answered, expected_state):
+    from services import mock_exam_service as svc
+
+    class _Res:
+        def __init__(self, data):
+            self.data = data
+
+    class _Q:
+        def __init__(self, table):
+            self.table = table
+
+        def select(self, *a, **k): return self
+        def eq(self, *a, **k): return self
+        def limit(self, *a, **k): return self
+
+        def execute(self):
+            if self.table == "reading_test_attempts":
+                return _Res([{"test_id": "rt-1", "score": score, "band_estimate": None,
+                              "grading_details": _q(answered, total=40)}])
+            if self.table == "reading_tests":
+                return _Res([{"module": module}])
+            return _Res([])
+
+    class _DB:
+        def table(self, name):
+            return _Q(name)
+
+    with patch.object(svc, "supabase_admin", _DB()):
+        st, = svc.lr_skill_states({"assigned_skills": ["reading"], "reading_attempt_id": "ra-gt"})
+    assert st["state"] == expected_state
+    assert st["score"] == score
+    assert st["max"] == 40
+    assert st["answered"] == answered
+
+
 def test_result_reports_overall_readiness():
     """G02-T05 (FR-02-004): the TRF gets how many skills are banded and how many
     an Overall needs, so a 1-skill result never draws a ring with a number."""

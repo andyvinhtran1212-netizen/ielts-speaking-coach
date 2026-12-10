@@ -20,7 +20,7 @@ import {
   type UserAccessWire,
 } from '@/lib/admin-credits-api';
 import {
-  GRANT_EXTRA_HREF,
+  FIND_LEARNER_HREF,
   HISTORY_PAGE_SIZE,
   LOW_CREDITS_HREF,
   REASON_MAX,
@@ -188,10 +188,10 @@ export function AdminCredits() {
       <header className="cr-header">
         <div>
           <h1>Lượt AI</h1>
-          <p className="subtitle">Sổ lượt chấm AI theo từng khoá: một kho chung cho Writing và Speaking. Sổ chỉ ghi thêm; muốn sửa thì ghi một dòng điều chỉnh.</p>
+          <p className="subtitle">Sổ lượt chấm AI theo từng khoá: một kho chung cho Writing và Speaking. Sổ chỉ ghi thêm; tìm học viên bên dưới để xem số dư và ghi dòng điều chỉnh.</p>
         </div>
         <div className="cr-header__actions">
-          <a className="adm-btn-secondary" href={GRANT_EXTRA_HREF}>Cấp thêm lượt cho học viên/lớp…</a>
+          <a className="adm-btn-secondary" href={FIND_LEARNER_HREF}>Tìm học viên để điều chỉnh lượt</a>
         </div>
       </header>
 
@@ -200,7 +200,7 @@ export function AdminCredits() {
         <p>Học viên còn ít lượt theo ngưỡng “Sắp hết lượt chấm AI” trong Cài đặt. <a href={LOW_CREDITS_HREF}>Mở danh bạ đã lọc</a></p>
       </section>
 
-      <form className="cr-search" role="search" aria-label="Tìm học viên" onSubmit={find}>
+      <form id="cr-search" className="cr-search" role="search" aria-label="Tìm học viên" onSubmit={find}>
         <Field label="Tìm học viên">
           <input type="search" value={q} maxLength={128} placeholder="Tên, email hoặc mã học viên" onChange={(e) => setQ(e.target.value)} />
         </Field>

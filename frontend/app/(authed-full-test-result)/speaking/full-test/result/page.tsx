@@ -7,14 +7,18 @@ import {
 } from './full-test-result-behavior';
 
 export const metadata: Metadata = {
-  title: 'Kết quả Full Test · Aver Learning',
+  title: 'Kết quả Speaking · Aver Learning',
   robots: { index: false, follow: false },
 };
 
 export default function FullTestResultPage() {
   return (
-    <Suspense fallback={<FullTestResultLoading />}>
-      <FullTestResultBehavior />
-    </Suspense>
+    <>
+      {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
+      <aver-chrome active="speaking" />
+      <Suspense fallback={<FullTestResultLoading />}>
+        <FullTestResultBehavior />
+      </Suspense>
+    </>
   );
 }

@@ -219,9 +219,12 @@ it('a failed read is an error with retry, never "no work" (FR-103)', async () =>
   expect(await screen.findByRole('region', { name: 'Cần làm' })).toBeTruthy();
 });
 
-it('no class: the sheet sentence, no groups; stale ledger: a note (FR-103)', async () => {
+it('no class: the sheet sentence, Practice CTA, no groups; stale ledger: a note (FR-103)', async () => {
   const view = mount(payload([], { has_class: false }));
   expect(await screen.findByText(/Bạn chưa vào lớp nào\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/practice');
+  expect(screen.getByRole('link', { name: 'Thư viện' }).getAttribute('href')).toBe('/library');
+  expect(screen.queryByRole('link', { name: /Nhập mã/ })).toBeNull();
   expect(screen.queryByText('Bài của lớp được chấm thế nào')).toBeNull();
   view.unmount();
   mount(payload([item('x', 'todo', 'start')], { homework_stale: true }));

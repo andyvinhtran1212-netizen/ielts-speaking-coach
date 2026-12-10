@@ -1,8 +1,26 @@
 import { admitCorePlayer } from './core-player-affinity.mjs';
+import { readingSkillArticleHref, readingSkillContext } from './reading-skill-context.mjs';
+import { readingVocabArticleHref, readingVocabContext } from './reading-vocab-context.mjs';
+import { validReadingSlug } from './reading-detail-model.mjs';
 
 const READING_PAGE_LIMIT = 50;
+const READING_PRACTICE_PAGE_LIMIT = 100;
 const LISTENING_PAGE_LIMIT = 100;
 const MAX_PAGES = 20;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function listeningEffectiveType(testType = null, from = null) {
+  if (from === 'mini' || testType === 'mini') return 'mini';
+  if (from === 'drill' || testType === 'drill') return 'drill';
+  if (from === 'practice' || testType === 'practice') return 'practice';
+  return 'full';
+}
+
+function listeningItemHref(id, effectiveType, origin = effectiveType) {
+  return effectiveType === 'practice'
+    ? `/listening/practice-run?id=${encodeURIComponent(id)}`
+    : admitCorePlayer('listening_test', { id, from: origin });
+}
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -59,6 +77,96 @@ export function nextReadingItemFromList({ items, currentTestId, effectiveType = 
     title: next.title,
     href: admitCorePlayer('reading_exam', { test_id: next.testId, from: origin }),
   };
+}
+
+/** Resolve the next Reading Vocab or Skill Practice item in library order, preserving active filters. */
+export function nextReadingPracticeItemFromList({
+  items,
+  currentSlug,
+  library,
+  rawParams = undefined,
+}) {
+  if (!Array.isArray(items) || !validReadingSlug(currentSlug) || (library !== 'vocab' && library !== 'skill')) {
+    return null;
+  }
+  const normalized = [];
+  const seen = new Set();
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const slug = text(raw.slug);
+    if (!validReadingSlug(slug) || seen.has(slug)) continue;
+    seen.add(slug);
+    const rawTitle = text(raw.title);
+    const title = library === 'skill'
+      ? (displayDrillTitle(rawTitle) || 'Bài luyện')
+      : (rawTitle || 'Bài đọc');
+    normalized.push({ slug, title });
+  }
+  const currentIndex = normalized.findIndex((item) => item.slug === currentSlug);
+  if (currentIndex < 0 || currentIndex + 1 >= normalized.length) return null;
+  const next = normalized[currentIndex + 1];
+  return {
+    slug: next.slug,
+    title: next.title,
+    href: library === 'vocab'
+      ? readingVocabArticleHref(next.slug, rawParams)
+      : readingSkillArticleHref(next.slug, rawParams),
+  };
+}
+
+/** Fetch the next published Reading Vocab or Skill Practice item under the active filters. */
+export async function fetchNextReadingPractice({
+  fetchPage,
+  currentSlug,
+  library,
+  rawParams = undefined,
+  signal,
+}) {
+  if (typeof fetchPage !== 'function' || !validReadingSlug(currentSlug) || (library !== 'vocab' && library !== 'skill')) {
+    return { item: null, error: false };
+  }
+  const queryParams = new URLSearchParams();
+  if (library === 'vocab') {
+    const context = readingVocabContext(rawParams);
+    if (context.difficulty) queryParams.set('difficulty', context.difficulty);
+    if (context.tag) queryParams.set('tag', context.tag);
+    if (context.q) queryParams.set('q', context.q);
+  } else {
+    const context = readingSkillContext(rawParams);
+    if (context.difficulty) queryParams.set('difficulty', context.difficulty);
+    if (context.skill) queryParams.set('skill', context.skill);
+    if (context.q) queryParams.set('q', context.q);
+  }
+  try {
+    const all = [];
+    let offset = 0;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (signal?.aborted) return { item: null, error: false };
+      const pageQuery = new URLSearchParams(queryParams);
+      pageQuery.set('limit', String(READING_PRACTICE_PAGE_LIMIT));
+      pageQuery.set('offset', String(offset));
+      const payload = await fetchPage(`/api/reading/${library}?${pageQuery.toString()}`, signal);
+      if (signal?.aborted) return { item: null, error: false };
+      if (!payload || typeof payload !== 'object' || !Array.isArray(payload.items)) {
+        return { item: null, error: true };
+      }
+      all.push(...payload.items);
+      const next = nextReadingPracticeItemFromList({
+        items: all,
+        currentSlug,
+        library,
+        rawParams,
+      });
+      if (next) return { item: next, error: false };
+      if (payload.items.length < READING_PRACTICE_PAGE_LIMIT) {
+        return { item: null, error: false };
+      }
+      offset += READING_PRACTICE_PAGE_LIMIT;
+    }
+    return { item: null, error: false };
+  } catch {
+    return signal?.aborted ? { item: null, error: false } : { item: null, error: true };
+  }
 }
 
 /** Resolve the next Listening test or practice exercise according to library order, or null at the end. */
@@ -129,13 +237,60 @@ export function nextListeningItemFromList({ items, currentId, currentCatalogId =
   const currentIndex = ordered.findIndex(matchesCurrent);
   if (currentIndex < 0 || currentIndex + 1 >= ordered.length) return null;
   const next = ordered[currentIndex + 1];
-  const href = effectiveType === 'practice'
-    ? `/listening/practice-run?id=${encodeURIComponent(next.id)}`
-    : admitCorePlayer('listening_test', { id: next.id, from: origin });
   return {
     id: next.id,
     title: next.title,
-    href,
+    href: listeningItemHref(next.id, effectiveType, origin),
+  };
+}
+
+/**
+ * Resolve retry ("Làm lại đề") and next ("Đề tiếp") targets from a Listening
+ * catalog list without trusting an unverified catalog code as a player UUID.
+ */
+export function listeningReviewNextStepsFromList({
+  items,
+  currentId = null,
+  currentCatalogId = null,
+  effectiveType = 'full',
+  origin = effectiveType,
+}) {
+  const empty = { retry: null, next: null };
+  if (!Array.isArray(items) || (!currentId && !currentCatalogId)) return empty;
+  const normalizedId = text(currentId);
+  const normalizedCatalogId = text(currentCatalogId);
+  const current = items.find((raw) => {
+    if (!raw || typeof raw !== 'object') return false;
+    const id = text(raw.id);
+    const catalogId = text(raw.test_id);
+    if (!id) return false;
+    return (normalizedId && (id === normalizedId || catalogId === normalizedId))
+      || (normalizedCatalogId && (catalogId === normalizedCatalogId || id === normalizedCatalogId));
+  });
+  if (!current) {
+    if (normalizedId && UUID_RE.test(normalizedId)) {
+      return {
+        retry: { id: normalizedId, title: '', href: listeningItemHref(normalizedId, effectiveType, origin) },
+        next: null,
+      };
+    }
+    return empty;
+  }
+  const currentUuid = text(current.id);
+  const resolvedCatalogId = text(current.test_id) || normalizedCatalogId || null;
+  return {
+    retry: {
+      id: currentUuid,
+      title: text(current.title) || resolvedCatalogId || 'Listening Test',
+      href: listeningItemHref(currentUuid, effectiveType, origin),
+    },
+    next: nextListeningItemFromList({
+      items,
+      currentId: currentUuid,
+      currentCatalogId: resolvedCatalogId,
+      effectiveType,
+      origin,
+    }),
   };
 }
 
@@ -197,13 +352,7 @@ export async function fetchNextListeningTest({
   if (typeof fetchPage !== 'function' || !currentId || adminPreview || sittingId || classItem || from === 'mock') {
     return null;
   }
-  const effectiveType = from === 'mini' || testType === 'mini'
-    ? 'mini'
-    : from === 'drill' || testType === 'drill'
-      ? 'drill'
-      : from === 'practice' || testType === 'practice'
-        ? 'practice'
-        : 'full';
+  const effectiveType = listeningEffectiveType(testType, from);
   const origin = effectiveType;
   try {
     const items = await fetchPagedItems(
@@ -216,5 +365,63 @@ export async function fetchNextListeningTest({
     return nextListeningItemFromList({ items, currentId, currentCatalogId, effectiveType, origin });
   } catch {
     return null;
+  }
+}
+
+/**
+ * Fetch Listening retry + next test actions for `/listening/review`.
+ * Falls back across catalog types only when `from` and `testType` are omitted.
+ */
+export async function fetchListeningReviewNextSteps({
+  fetchPage,
+  currentId = null,
+  currentCatalogId = null,
+  testType = null,
+  from = null,
+  adminPreview = false,
+  sittingId = null,
+  classItem = null,
+  signal,
+}) {
+  const empty = { retry: null, next: null, error: false };
+  const failed = { retry: null, next: null, error: true };
+  if (
+    typeof fetchPage !== 'function'
+    || (!currentId && !currentCatalogId)
+    || adminPreview
+    || sittingId
+    || classItem
+    || from === 'mock'
+    || from === 'admin'
+    || from === 'my-class'
+  ) {
+    return empty;
+  }
+  const candidates = !from && !testType
+    ? ['full', 'mini', 'drill', 'practice']
+    : [listeningEffectiveType(testType, from)];
+  try {
+    for (const effectiveType of candidates) {
+      if (signal?.aborted) return empty;
+      const items = await fetchPagedItems(
+        fetchPage,
+        (limit, offset) => `/api/listening/tests?test_type=${encodeURIComponent(effectiveType)}&limit=${limit}&offset=${offset}`,
+        LISTENING_PAGE_LIMIT,
+        signal,
+      );
+      if (signal?.aborted) return empty;
+      if (!items) return failed;
+      const resolved = listeningReviewNextStepsFromList({
+        items,
+        currentId,
+        currentCatalogId,
+        effectiveType,
+        origin: effectiveType,
+      });
+      if (resolved.retry || resolved.next) return { ...resolved, error: false };
+    }
+    return empty;
+  } catch {
+    return signal?.aborted ? empty : failed;
   }
 }

@@ -346,7 +346,7 @@ function ControlledRewriteStage({ activity, completed, onReveal, onRefresh, onCo
   </div>;
 }
 
-function WritingStage({ activity }: { activity: Json }) {
+function WritingStage({ activity, onContinue }: { activity: Json; onContinue: () => void }) {
   const [tab, setTab] = useState<'task_1' | 'task_2'>('task_1');
   const content = activity.content || {};
   const task = content.tasks?.[tab] || {};
@@ -362,6 +362,10 @@ function WritingStage({ activity }: { activity: Json }) {
     <details><summary>Dàn bài gợi ý</summary><BlockSections sections={task.outline} /></details>
     {(task.model_answers || []).map((model: Json) => <details key={model.band}><summary>Bài tham khảo Band {model.band}</summary><Blocks blocks={model.blocks} /></details>)}
     {!!task.band_comparison?.length && <details><summary>Phân tích khác biệt Band 7 → 8</summary><Blocks blocks={task.band_comparison} /></details>}
+    <div className="avx-stage-actions">
+      <button className="av-button av-button-primary" type="button" onClick={onContinue}>Tiếp tục sang Speaking Lab →</button>
+      <a className="av-button av-button-secondary" href="/writing/dashboard">Mở bảng Writing để làm bài →</a>
+    </div>
   </div>;
 }
 
@@ -373,6 +377,10 @@ function SpeakingStage({ activity }: { activity: Json }) {
     <ol className="avx-speaking-flow"><li>Chọn một tình huống</li><li>Nói bằng cách của bạn</li><li>Đối chiếu thang nâng cấp</li></ol>
     <div className="avx-ladders">{examples.map((example, index) => <article key={`${index}-${example.title}`}><h3>{example.title}</h3>{example.bands.map((row: Json) => <div className={`avx-band avx-band--${row.band.replace(/\D/g, '')}`} key={row.band}><strong>{row.band}</strong><p>{row.text}</p>{row.technique && <span>{row.technique}</span>}</div>)}</article>)}</div>
     <details className="avx-speaking-source"><summary>Cue card, model answer và nội dung luyện nói đầy đủ</summary><Blocks blocks={blocks} /></details>
+    <div className="avx-stage-actions">
+      <a className="av-button av-button-primary" href="/speaking">Luyện nói ngay trên Speaking →</a>
+      <a className="av-button av-button-secondary" href="/course/assigned">← Quay lại lớp học</a>
+    </div>
   </div>;
 }
 
@@ -481,7 +489,7 @@ export function AdvancedVocabularyLesson() {
     {stage === 'reading' && <ReadingStage content={data.lesson.activities.reading} completed={completed.has('reading')} saved={(data.progress.sections || []).find((row: Json) => row.section === 'reading')} onSubmit={async (answers, duration_sec) => { const response = await post('/api/advanced-vocab/reading', { ...base, answers, duration_sec }); setData((current) => current ? preserveReadingResult(current, response) : current); return response; }} onContinue={() => setStage('controlled_rewrite')} />}
     {stage === 'controlled_rewrite' && <ControlledRewriteStage activity={data.lesson.activities.controlled_rewrite} completed={completed.has('controlled_rewrite')} onReveal={async (answers) => { const response = await post('/api/advanced-vocab/controlled-rewrite/complete', { ...base, answers }); setData((current) => current ? preserveControlledRewriteResult(current, response) : current); return response; }} onRefresh={refreshCanonicalLesson} onContinue={() => setStage('listening')} />}
     {stage === 'listening' && <ListeningStage content={data.lesson.activities.listening} completed={completed.has('listening')} saved={(data.progress.sections || []).find((row: Json) => row.section === 'listening')} onSubmit={async (answers, duration_sec) => { const response = await post('/api/advanced-vocab/listening', { ...base, answers, duration_sec }); setData((current) => current ? preserveInitialListeningResult(current, response) : current); return response; }} onRetry={async (answers) => { const response = await post('/api/advanced-vocab/listening/guided-retry', { ...base, answers }); if (response.progress) mergeProgress(response.progress); return response; }} onContinue={() => setStage('writing')} />}
-    {stage === 'writing' && <WritingStage activity={data.lesson.activities.writing} />}
+    {stage === 'writing' && <WritingStage activity={data.lesson.activities.writing} onContinue={() => setStage('speaking')} />}
     {stage === 'speaking' && <SpeakingStage activity={data.lesson.activities.speaking} />}
   </main>;
 }

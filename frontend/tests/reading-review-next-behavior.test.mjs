@@ -5,9 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  collectVocabLookupTerms,
   grammarKnowledgeHref,
   normalizeReadingReview,
   readingEvidenceMatchesTarget,
+  readingKnowledgeHref,
   readingReviewBackTarget,
   readingReviewAnswerStatus,
   readingReviewMatchesFilter,
@@ -16,6 +18,7 @@ import {
   readingReviewPrompt,
   readingReviewSkillRows,
   readingReviewTotals,
+  readingSkillPracticeHref,
   splitReviewProse,
 } from '../lib/reading-review-model.mjs';
 
@@ -324,5 +327,31 @@ describe('native Reading review route contract', () => {
     assert.match(NEXT_CSS, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(NEXT_CSS, /#[0-9a-fA-F]{3,8}\b|(?:color|background(?:-color)?):\s*(?:white|black)\b/);
     assert.doesNotMatch(WEB_PANEL_CSS, /#[0-9a-fA-F]{3,8}\b|(?:color|background(?:-color)?):\s*(?:white|black)\b/);
+  });
+
+  test('resolves skill, curated vocab, and grammar knowledge chips without emitting dead links', () => {
+    assert.equal(readingKnowledgeHref({ type: 'grammar', category: 'clauses', slug: 'relative', anchor: 'clauses.intro' }), '/grammar/clauses/relative#clauses.intro');
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: 'scanning' }), '/reading/skill?skill=scanning');
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: 'writer_view_YNNG' }), '/reading/skill?skill=writer_view_TFNG');
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: 'scan' }), null);
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: '../evil' }), null);
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'prefer-x-to-y', unit_slug: 'prefer-x-to-y', title: 'Prefer X to Y' }), '/vocabulary/learn/prefer-x-to-y');
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'evil', unit_slug: '../admin' }), null);
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'mitigate', title: 'Mitigate' }, { vocabUnits: { mitigate: 'mitigate-vs-alleviate' } }), '/vocabulary/learn/mitigate-vs-alleviate');
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'obscure-word', title: 'Obscure Word' }, { vocabUnits: { mitigate: 'mitigate-vs-alleviate' } }), null);
+    assert.equal(readingSkillPracticeHref('scanning'), '/reading/skill?skill=scanning');
+    assert.equal(readingSkillPracticeHref('writer_view_YNNG'), '/reading/skill?skill=writer_view_TFNG');
+    assert.equal(readingSkillPracticeHref('unknown_future_skill'), '/reading/skill');
+
+    const exact160 = 'a'.repeat(160);
+    const terms = collectVocabLookupTerms([
+      {
+        stepper: {
+          steps: [{ kp_refs: [{ type: 'vocab', slug: 'mitigate', title: 'Mitigate' }, { type: 'vocab', slug: 'direct', unit_slug: 'direct-unit' }, { type: 'vocab', slug: 'exact-160', title: exact160 }, { type: 'vocab', slug: 'too-long', title: 'x'.repeat(161) }, { type: 'skill', slug: 'scanning' }] }],
+          distractors: [{ kp_refs: [{ type: 'vocab', slug: 'carbon-footprint' }, { type: 'vocab', slug: 'mitigate', title: 'mitigate' }] }],
+        },
+      },
+    ]);
+    assert.deepEqual(terms, ['Mitigate', exact160, 'carbon footprint']);
   });
 });

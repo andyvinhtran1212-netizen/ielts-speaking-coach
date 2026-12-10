@@ -587,3 +587,130 @@ function errorMessage(error) {
   if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message;
   return typeof error?.message === 'string' && error.message.trim() ? error.message : null;
 }
+
+export const LISTENING_NOTHING_SAVED_AFTER_MS = 45000;
+export const LISTENING_NOTHING_SAVED_CHECK_MS = 10000;
+
+/**
+ * Fires only when a learner has attempted at least one save and the server has
+ * not confirmed any answer for the attempt after 45s. Resumed attempts with
+ * existing server answers set `serverHasOne = true` to avoid false alarms.
+ * @param {{
+ *   triedSaveAt: number | null | undefined,
+ *   serverHasOne: boolean,
+ *   submitting?: boolean,
+ *   adminPreview?: boolean,
+ *   now?: number,
+ *   thresholdMs?: number,
+ * }} state
+ */
+export function isListeningNothingSavedOverdue({
+  triedSaveAt,
+  serverHasOne,
+  submitting = false,
+  adminPreview = false,
+  now = Date.now(),
+  thresholdMs = LISTENING_NOTHING_SAVED_AFTER_MS,
+}) {
+  if (adminPreview || serverHasOne || submitting || triedSaveAt === null || triedSaveAt === undefined) {
+    return false;
+  }
+  return (now - triedSaveAt) >= thresholdMs;
+}
+
+export function validListeningQNum(value) {
+  if (value == null || value === '' || typeof value === 'boolean') return null;
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function collectSegmentListQNums(segments, rendered) {
+  for (const segment of Array.isArray(segments) ? segments : []) {
+    if (segment && typeof segment === 'object') {
+      const qNum = validListeningQNum(segment.q_num);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  }
+}
+
+function collectNoteItemQNums(items, rendered) {
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== 'object') continue;
+    const qNum = validListeningQNum(item.q_num);
+    if (qNum !== null) rendered.add(qNum);
+    if (Array.isArray(item.items)) collectNoteItemQNums(item.items, rendered);
+  }
+}
+
+export function listeningTemplateRenderedQNums(kind, template) {
+  const rendered = new Set();
+  const tpl = template && typeof template === 'object' ? template : {};
+
+  if (kind === 'form_completion') {
+    for (const row of Array.isArray(tpl.rows) ? tpl.rows : []) {
+      if (!row || typeof row !== 'object' || row.example != null) continue;
+      if (Array.isArray(row.segments)) {
+        collectSegmentListQNums(row.segments, rendered);
+      } else {
+        const qNum = validListeningQNum(row.q_num);
+        if (qNum !== null) rendered.add(qNum);
+      }
+    }
+  } else if (kind === 'table_completion') {
+    for (const row of Array.isArray(tpl.rows) ? tpl.rows : []) {
+      for (const cell of Array.isArray(row) ? row : []) {
+        if (Array.isArray(cell)) {
+          collectSegmentListQNums(cell, rendered);
+        } else if (cell && typeof cell === 'object') {
+          const qNum = validListeningQNum(cell.q_num);
+          if (qNum !== null) rendered.add(qNum);
+        }
+      }
+    }
+  } else if (kind === 'notes_completion') {
+    for (const group of Array.isArray(tpl.groups) ? tpl.groups : []) {
+      if (!group || typeof group !== 'object') continue;
+      collectSegmentListQNums(group.heading_segments, rendered);
+      collectNoteItemQNums(group.items, rendered);
+    }
+  } else if (kind === 'summary_completion') {
+    const paragraph = String(tpl.paragraph || '');
+    for (const match of paragraph.matchAll(/\{\{Q(\d+)\}\}/g)) {
+      const qNum = validListeningQNum(match[1]);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  } else if (kind === 'sentence_completion') {
+    for (const sentence of Array.isArray(tpl.sentences) ? tpl.sentences : []) {
+      const qNum = validListeningQNum(sentence?.q_num);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  } else if (kind === 'flow_chart_completion') {
+    for (const step of Array.isArray(tpl.steps) ? tpl.steps : []) {
+      const qNum = validListeningQNum(step?.q_num);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  }
+  return rendered;
+}
+
+/**
+ * Verify a structured listening template actually renders at least one input
+ * gap AND covers every question in the exercise. Non-empty templates without
+ * gaps (e.g. text-only notes, prose summaries, partial coverage) fall back to
+ * `QuestionRows` so no question is ever silently hidden.
+ *
+ * @param {string} kind
+ * @param {any} template
+ * @param {any[]} questions
+ * @returns {boolean}
+ */
+export function listeningTemplateCoversQuestions(kind, template, questions) {
+  const rendered = listeningTemplateRenderedQNums(kind, template);
+  if (rendered.size === 0) return false;
+  const expected = [];
+  for (const question of Array.isArray(questions) ? questions : []) {
+    const qNum = validListeningQNum(question?.q_num);
+    if (qNum !== null) expected.push(qNum);
+  }
+  return expected.every((qNum) => rendered.has(qNum));
+}

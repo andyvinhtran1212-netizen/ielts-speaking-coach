@@ -50,9 +50,9 @@ type Phase = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; hub: Hub
 
 const PRACTICE = liveHref({ href: '/practice', today: null });
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
-    <section className={styles.block} aria-label={title}>
+    <section id={id} className={styles.block} aria-label={title}>
       <h2 className={styles.blockTitle}>{title}</h2>
       {children}
     </section>
@@ -204,10 +204,10 @@ function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
 function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   const label = SKILL_LABELS[hub.skill];
   const title = 'Lịch sử và kết quả gần đây';
-  if (hub.degraded.has('history')) return <Section title={title}><BlockError onRetry={onRetry} /></Section>;
+  if (hub.degraded.has('history')) return <Section id="history" title={title}><BlockError onRetry={onRetry} /></Section>;
   if (!hub.history.length) {
     return (
-      <Section title={title}>
+      <Section id="history" title={title}>
         <p className={styles.meta}>
           Bạn chưa nộp bài {label} nào. Bài đầu tiên bạn nộp sẽ hiện ở đây cùng kết quả.
         </p>
@@ -215,7 +215,7 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
     );
   }
   return (
-    <Section title={title}>
+    <Section id="history" title={title}>
       <ul className={styles.list}>
         {hub.history.map((h, index) => {
           const result = resultCopy(h.result);
@@ -269,6 +269,12 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
 
   useEffect(() => { void load(); }, [load]);
   const retry = useCallback(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (phase.kind === 'ready' && !phase.hub.blocked && typeof window !== 'undefined' && window.location.hash === '#history') {
+      document.getElementById('history')?.scrollIntoView?.();
+    }
+  }, [phase]);
 
   let body: React.ReactNode;
   if (phase.kind === 'loading') {

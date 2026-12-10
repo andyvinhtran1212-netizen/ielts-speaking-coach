@@ -10,7 +10,9 @@ import { clearForeignLocalCopies, clearLocalCopy } from '@/lib/exam-room/local-c
 import { clearSplitRatio, pruneSplitRatios } from '@/lib/exam-room/split-ratio.mjs';
 import { clockTime, submitButtonState, submitOutcomeModel } from '@/lib/exam-room/submit-guard.mjs';
 import { createTabGuard } from '@/lib/exam-room/tab-guard.mjs';
+import { fullTestEntryDecision } from '@/lib/full-test-device-gate.mjs';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 
 type TabGuardChannel = { postMessage(m: unknown): void; close(): void; onmessage: ((e: { data: unknown }) => void) | null };
 
@@ -21,6 +23,7 @@ import { FocusShell, FocusStatus, FocusTimer, type FocusLeaveCopy } from '../ui/
 import { AbandonDialog } from './abandon-dialog';
 import { ConnectionBanner } from './connection-banner';
 import styles from './exam-room.module.css';
+import { FullTestNarrowNotice } from './full-test-narrow-notice';
 import { OtherTabNotice, type TabGuardState } from './other-tab-notice';
 import { QuestionNavigator } from './question-navigator';
 import { SaveStatus } from './save-status';
@@ -80,6 +83,15 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const trackRef = useRef(track);
   trackRef.current = track;
   const width = useViewportWidth(viewportWidth);
+  const fullTestGate = useFullTestGate({ attemptActive: true });
+  const showFullTestNarrowNotice = Boolean(
+    mode === 'test'
+      && isFullTest
+      && !embedded
+      && (viewportWidth != null
+        ? fullTestEntryDecision({ width: viewportWidth, min: fullTestGate.minViewportPx }) === 'blocked'
+        : fullTestGate.narrowDuringAttempt),
+  );
   const lang = strings.lang === 'en' ? 'en' : 'vi';
 
   const unsaved = unsavedCount(saveStatus, questions);
@@ -397,6 +409,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const room = (
     <div className={styles.root} data-exam-room="" data-mode={mode} data-surface={surface} lang={strings.lang}>
       <div className={styles.banners}>
+        {showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />
         {guardOn ? (
           <OtherTabNotice

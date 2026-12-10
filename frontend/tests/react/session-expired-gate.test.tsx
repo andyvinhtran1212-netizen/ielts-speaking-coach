@@ -6,10 +6,12 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionExpiredGate } from '@/components/session-expired-gate';
+import { AuthProvider, useAuth } from '@/lib/auth/auth-provider';
 import { registerDraftSaver as registerShared, resetDraftSavers } from '@/lib/auth/draft-savers.mjs';
 import {
   isEnglishExamPath, loginUrlFor, registerDraftSaver, runDraftSavers, SESSION_EXPIRED_EVENT,
 } from '@/lib/session-expired-model.mjs';
+import { keepLocalDraft, readLocalDraft } from '@/lib/writing-local-draft.mjs';
 
 beforeEach(() => {
   const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
@@ -126,5 +128,56 @@ describe('session expired gate', () => {
     expect(api).toContain("if (!_announceExpired()) window.location.href = '/login';");
     expect(api).toContain('_expiredAnnounced && /** @type {any} */ (window).__averSessionExpiredOpen');
     expect(api.indexOf('_announceDisplaced(displaced)')).toBeLessThan(api.indexOf('_announceExpired()) window.location'));
+  });
+
+  it('drops writing sessionStorage drafts on av-chrome-signed-out and account switch without reading foreign keys, while preserving expired drafts for same-account re-login', async () => {
+    window.sessionStorage.clear();
+    let notify: (event: string, session: unknown) => void = () => {};
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({
+        auth: {
+          getSession: vi.fn(async () => ({ data: { session: { user: { id: 'acct-a', email: null } } } })),
+          signOut: vi.fn(async () => ({ error: null })),
+          onAuthStateChange: (fn: typeof notify) => {
+            notify = fn;
+            return { data: { subscription: { unsubscribe: vi.fn() } } };
+          },
+        },
+      }),
+    });
+    function AuthView() {
+      const auth = useAuth();
+      return <span data-testid="auth-view">{auth.status}:{auth.user?.id || ''}</span>;
+    }
+    keepLocalDraft(window.sessionStorage, { accountId: 'acct-a', assignmentId: 'asg-1', text: 'Account A draft', base: null });
+    render(<AuthProvider><SessionExpiredGate /><AuthView /></AuthProvider>);
+    await screen.findByText('signed-in:acct-a');
+    expect(readLocalDraft(window.sessionStorage, 'acct-a', 'asg-1')?.text).toBe('Account A draft');
+
+    // Token expiry keeps same-account draft; re-login as acct-a still keeps it.
+    act(() => notify('SIGNED_OUT', null));
+    await screen.findByText('signed-out:');
+    expect(readLocalDraft(window.sessionStorage, 'acct-a', 'asg-1')?.text).toBe('Account A draft');
+    act(() => notify('SIGNED_IN', { user: { id: 'acct-a', email: null } }));
+    await screen.findByText('signed-in:acct-a');
+    expect(readLocalDraft(window.sessionStorage, 'acct-a', 'asg-1')?.text).toBe('Account A draft');
+
+    // Switching to acct-b drops acct-a's key without calling getItem on it, while keeping acct-b's key.
+    keepLocalDraft(window.sessionStorage, { accountId: 'acct-b', assignmentId: 'asg-2', text: 'Account B draft', base: null });
+    const reads = vi.spyOn(Storage.prototype, 'getItem');
+    act(() => notify('SIGNED_IN', { user: { id: 'acct-b', email: null } }));
+    await screen.findByText('signed-in:acct-b');
+    const readA = reads.mock.calls.some(([k]) => k === 'aver:writing-local-draft:v1:acct-a:asg-1');
+    reads.mockRestore();
+    expect(readA).toBe(false);
+    expect(window.sessionStorage.getItem('aver:writing-local-draft:v1:acct-a:asg-1')).toBeNull();
+    expect(readLocalDraft(window.sessionStorage, 'acct-b', 'asg-2')?.text).toBe('Account B draft');
+
+    // Explicit logout announcement drops remaining writing local drafts.
+    act(() => { document.dispatchEvent(new CustomEvent('av-chrome-signed-out', { bubbles: true })); });
+    expect(window.sessionStorage.getItem('aver:writing-local-draft:v1:acct-b:asg-2')).toBeNull();
+    delete (window as any).getSupabase;
+    window.sessionStorage.clear();
   });
 });

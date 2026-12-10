@@ -20,14 +20,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const JS = readFileSync(join(__dirname, '..', 'public', 'js', 'practice.js'), 'utf8');
 const DEBT = readFileSync(join(__dirname, '..', 'public', 'js', 'speaking-debt.js'), 'utf8');
 const HOME_JS = readFileSync(join(__dirname, '..', 'public', 'js', 'home.js'), 'utf8');
-const NEXT_MOCK_LAYOUT = readFileSync(
-  join(__dirname, '..', 'app', '(authed-mock-exam)', 'layout.tsx'),
-  'utf8',
-);
-const NEXT_MOCK_RUNNER = readFileSync(
-  join(__dirname, '..', 'app', '(authed-mock-exam)', 'mock-exam', 'mock-exam-runner.tsx'),
-  'utf8',
-);
 const HOME = readFileSync(join(__dirname, '..', 'public', 'pages', 'home.html'), 'utf8');
 const MOCK = readFileSync(join(__dirname, '..', 'public', 'pages', 'mock-exam.html'), 'utf8');
 const HTML = readFileSync(join(__dirname, '..', 'public', 'pages', 'practice.html'), 'utf8');
@@ -125,14 +117,9 @@ describe('A5 round 4 — the debt is settled from pages students revisit', () =>
     assert.match(HOME, /speaking-debt\.js/);
     assert.match(MOCK, /speaking-debt\.js/);
     assert.match(HOME_JS, /if \(window\.SpeakingDebt\) window\.SpeakingDebt\.retryAll\(\);/);
-    assert.match(NEXT_MOCK_LAYOUT, /speaking-debt\.js/);
-    assert.match(NEXT_MOCK_RUNNER, /debt\.retryAll\(\)/);
-    // LEGACYJS-0075 W6: mock-exam-runner.tsx runs SpeakingDebt.retryAll() only after
-    // signed-in auth + loadState(sittingId, controller.signal) succeeds.
-    const boot = NEXT_MOCK_RUNNER.slice(
-      NEXT_MOCK_RUNNER.indexOf('const next = await loadState(sittingId, controller.signal);'),
-    );
-    assert.ok(boot.includes('debt.retryAll()'));
+    // LEGACYJS-0075 W6: mock-exam-runner.js retired; Next MockExamLayout +
+    // MockExamRunner SpeakingDebt.retryAll() post-auth timing is verified in
+    // tests/react/reading-w6-behavior.test.tsx.
   });
 
   test('a debt is stamped with its owner', () => {

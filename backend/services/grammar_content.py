@@ -23,7 +23,11 @@ from pydantic import ValidationError
 
 from models.grammar_content import GrammarSourceArticleDocument
 
-from services.grammar_learning_blocks import inject_learning_blocks, validate_learning_blocks
+from services.grammar_learning_blocks import (
+    enhance_self_check_section,
+    inject_learning_blocks,
+    validate_learning_blocks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +157,7 @@ class GrammarContentService:
         self.articles_by_pathway:   dict[str, list[dict]] = {}  # pathway → [article, …]
         self.all_categories:        list[dict]            = []
         self.search_index:          list[dict]            = []
+        self.group_positions:       dict[str, dict]       = {}
         self.grammar_categories = _grammar_categories()
         self._load_all()
 
@@ -233,6 +238,8 @@ class GrammarContentService:
                 "search_tags": [_normalise_search(str(tag)) for tag in a.get("tags", [])],
                 "search_text": _normalise_search(plain),
             })
+
+        self.group_positions = self._load_group_positions()
 
         logger.info(
             "[grammar] loaded %d articles across %d categories",
@@ -335,9 +342,12 @@ class GrammarContentService:
         toc_tokens = getattr(md_proc, "toc_tokens", [])
         toc        = _flatten_toc(toc_tokens)
 
-        # Reading time: words in rendered HTML / 200 wpm
+        # Reading time: words in rendered prose/blocks before UI section numbers & buttons
         word_count   = len(re.sub(r"<[^>]+>", " ", html).split())
         reading_time = max(1, round(word_count / 200))
+
+        html = _number_article_h2s(html, toc)
+        html = enhance_self_check_section(html, article_slug=slug)
 
         article = {
             "slug":              slug,
@@ -455,9 +465,11 @@ class GrammarContentService:
         if not a or a["category"] != category:
             return None
 
-        # Resolve related_pages and next_articles slugs → objects
-        related       = self._resolve_related(a["related_pages"])
-        next_articles = self._resolve_related(a.get("next_articles") or [])
+        # Resolve related_pages, next_articles, and prerequisites slugs → objects
+        related               = self._resolve_related(a["related_pages"])
+        next_articles         = self._resolve_related(a.get("next_articles") or [])
+        prerequisite_articles = self._resolve_related(a.get("prerequisites") or [])
+        pos                   = self.group_positions.get(slug) or {}
 
         # Prev / next within the same category
         cat_list = self.articles_by_category.get(category, [])
@@ -467,10 +479,15 @@ class GrammarContentService:
 
         return {
             **self._public_source_article(a),
-            "related_pages":  related,
-            "next_articles":  next_articles,
-            "prev_article":   prev_art,
-            "next_article":   next_art,
+            "related_pages":         related,
+            "next_articles":         next_articles,
+            "prerequisite_articles": prerequisite_articles,
+            "group_number":          pos.get("group_number"),
+            "group_article_number":  pos.get("group_article_number"),
+            "group_slug":            pos.get("group_slug"),
+            "group_title":           pos.get("group_title"),
+            "prev_article":          prev_art,
+            "next_article":          next_art,
         }
 
     def get_category(self, slug: str) -> Optional[dict]:
@@ -1020,6 +1037,35 @@ class GrammarContentService:
         arts = self.articles_by_pathway.get(pathway, [])
         return [self._summary(a) for a in arts]
 
+    def _load_group_positions(self) -> dict[str, dict]:
+        """Return `{slug: {group_number, group_article_number, group_slug, group_title}}` from _groups.yaml."""
+        if not GROUPS_FILE.exists():
+            return {}
+        try:
+            raw = yaml.safe_load(GROUPS_FILE.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        positions: dict[str, dict] = {}
+        for group_num, group in enumerate(raw.get("groups") or [], start=1):
+            if not isinstance(group, dict):
+                continue
+            group_slug = str(group.get("slug") or "")
+            group_title = str(group.get("title") or "")
+            for art_num, art in enumerate(group.get("articles") or [], start=1):
+                if not isinstance(art, dict):
+                    continue
+                art_slug = art.get("slug")
+                if isinstance(art_slug, str) and art_slug and art_slug not in positions:
+                    positions[art_slug] = {
+                        "group_number": group_num,
+                        "group_article_number": art_num,
+                        "group_slug": group_slug,
+                        "group_title": group_title,
+                    }
+        return positions
+
     def get_groups(self) -> list[dict]:
         """
         Return the conceptual groups from _groups.yaml, each enriched with
@@ -1115,6 +1161,32 @@ class GrammarContentService:
 
 def _prettify(slug: str) -> str:
     return slug.replace("-", " ").title()
+
+
+def _is_summary_toc_item(item: dict) -> bool:
+    """Return True for the opening `Tóm tắt` H2 so section numbering skips it."""
+    name = " ".join(str(item.get("name") or "").split()).casefold()
+    return item.get("id") == "tom-tat" or name == "tóm tắt"
+
+
+def _number_article_h2s(html: str, toc: list[dict]) -> str:
+    """Prefix top-level body H2s with `1`, `2`, ... matching TOC (skipping `Tóm tắt`)."""
+    top_items = [item for item in toc if item.get("depth", 0) == 0 and item.get("id")]
+    if not top_items:
+        return html
+    section_num = 0
+    for item in top_items:
+        if _is_summary_toc_item(item):
+            continue
+        section_num += 1
+        item_id = re.escape(str(item["id"]))
+        pattern = re.compile(rf'(<h2\b[^>]*\bid="{item_id}"[^>]*>)', re.IGNORECASE)
+        html = pattern.sub(
+            rf'\1<span class="gw-section-num" aria-hidden="true">{section_num}</span> ',
+            html,
+            count=1,
+        )
+    return html
 
 
 def _flatten_toc(tokens: list, depth: int = 0) -> list[dict]:

@@ -1,10 +1,8 @@
 ---
-title: Singular vs. Plural (Số ít và Số nhiều)
+title: Singular vs. Plural — Số ít và số nhiều của danh từ
 slug: singular-vs-plural
 category: foundations
-summary: 'Singular là dạng số ít (one), plural là dạng số nhiều (two or more). Ngoài quy tắc thêm -s/-es, tiếng Anh có nhiều dạng bất quy tắc và danh từ đặc biệt. Sử dụng đúng số ít/số nhiều ảnh hưởng trực tiếp đến sự hoà hợp chủ-vị (subject-verb agreement) trong mọi câu.
-
-  '
+summary: 'Cách tạo số nhiều cho danh từ: thêm -s hay -es, đổi -y thành -ies, -f thành -ves, các dạng bất quy tắc như children, criteria, danh từ không đổi như sheep, series và danh từ luôn số nhiều như scissors, police. Bài cũng chỉ cách nhận ra chủ ngữ số ít hay số nhiều để chia động từ.'
 level: beginner
 tags:
 - foundations
@@ -26,7 +24,7 @@ compare_with:
 - countable-vs-uncountable
 order: 5
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -46,387 +44,214 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: singular-vs-plural.irregular-plurals
-    location: '### Plural bất quy tắc (Irregular Plurals)'
+    location: '## Số nhiều bất quy tắc'
     type: section
   - id: singular-vs-plural.subject-verb-agreement
-    location: '### 1. Subject-Verb Agreement (Hòa hợp chủ-vị)'
+    location: '## Số ít, số nhiều và động từ'
     type: concept
   - id: singular-vs-plural.number-of-vs-a-number-of
-    location: '### Lỗi 2: Nhầm "the number of" với "a number of"'
+    location: '### Lỗi 3: Nhầm the number of với a number of'
     type: pitfall
+learning_blocks:
+  - id: plural-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba lỗi số nhiều hay gặp trong bài viết
+    alt_vi: Ba cặp câu sai và đúng. The childrens are playing outside sửa thành The children are playing outside. One of my friend lives in Hue sửa thành One of my friends lives in Hue. The criterias are clear sửa thành The criteria are clear.
+    lang: en
+    pairs:
+      - wrong:
+          before: "The"
+          error: "childrens"
+          after: "are playing outside"
+        right:
+          before: "The"
+          fix: "children"
+          after: "are playing outside"
+        reason_vi: Children đã là số nhiều của child, không thêm -s nữa.
+      - wrong:
+          before: "One of my"
+          error: "friend"
+          after: "lives in Hue"
+        right:
+          before: "One of my"
+          fix: "friends"
+          after: "lives in Hue"
+        reason_vi: Sau one of là danh từ số nhiều; động từ chia theo one nên vẫn là lives.
+      - wrong:
+          before: "The"
+          error: "criterias"
+          after: "are clear"
+        right:
+          before: "The"
+          fix: "criteria"
+          after: "are clear"
+        reason_vi: Criteria đã là số nhiều của criterion.
+  - id: plural-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Đuôi -y
+    prompt: Dạng số nhiều nào đúng?
+    options:
+      - text: citys, days
+        feedback: Chưa đúng. City có phụ âm t trước -y nên đổi thành cities.
+      - text: cities, days
+        feedback: Đúng. Phụ âm + y đổi thành -ies (cities); nguyên âm + y chỉ thêm -s (days).
+      - text: cities, daies
+        feedback: Chưa đúng. Day có nguyên âm a trước -y nên chỉ thêm -s thành days.
+    correct_index: 1
+    kp_anchor: singular-vs-plural.overview
+  - id: plural-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Số nhiều bất quy tắc
+    prompt: Several ___ have been observed in the experiment.
+    options:
+      - text: phenomenons
+        feedback: Chưa đúng. Phenomenon có số nhiều bất quy tắc là phenomena.
+      - text: phenomenon
+        feedback: Chưa đúng. Sau several cần danh từ số nhiều.
+      - text: phenomena
+        feedback: Đúng. Phenomenon → phenomena, giống criterion → criteria.
+    correct_index: 2
+    kp_anchor: singular-vs-plural.irregular-plurals
+  - id: plural-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: The number of
+    prompt: The number of international students in Vietnam ___ grown in recent years.
+    options:
+      - text: has
+        feedback: Đúng. Chủ ngữ là the number (con số), danh từ số ít, nên dùng has.
+      - text: have
+        feedback: Chưa đúng. Students không phải chủ ngữ; chủ ngữ là the number, số ít.
+    correct_index: 0
+    kp_anchor: singular-vs-plural.number-of-vs-a-number-of
 ---
 
 <!-- anchor: singular-vs-plural.overview -->
 ## Tóm tắt
 
-**Singular** = một (dùng với *is, was, has, does*); **Plural** = hai trở lên (dùng với *are, were, have, do*). Dạng số nhiều thường thêm *-s* hoặc *-es*, nhưng có nhiều trường hợp bất quy tắc quan trọng cần nhớ.
+Đọc bài này khi bạn hay viết *childrens*, *criterias* hoặc quên -s sau *two, many, one of*. Tiếng Việt không đổi hình danh từ theo số ("một quyển sách", "hai quyển sách"), còn tiếng Anh thì có: *one book, two books*. Phần lớn danh từ chỉ thêm -s, nhưng có vài quy tắc chính tả và một nhóm bất quy tắc cần nhớ.
 
-## Tại sao quan trọng
+<!-- learning-block: plural-fig-pairs -->
 
-Singular vs. plural ảnh hưởng đến:
+## Thêm -s hay -es
 
-- **Subject-verb agreement:** Động từ phải hòa hợp với chủ ngữ về số
-- **Mạo từ:** *a/an* chỉ dùng với singular countable nouns
-- **Đại từ:** *it* (singular) vs. *they/them* (plural)
+| Danh từ kết thúc bằng | Cách tạo số nhiều | Ví dụ |
+|-----------------------|-------------------|-------|
+| phần lớn các chữ | thêm **-s** | *book → books, student → students* |
+| -s, -ss, -sh, -ch, -x, -z | thêm **-es** | *bus → buses, class → classes, box → boxes, church → churches* |
+| phụ âm + y | đổi y thành **-ies** | *city → cities, country → countries* |
+| nguyên âm + y | thêm **-s** | *day → days, key → keys* |
+| -f, -fe (một số từ) | đổi thành **-ves** | *leaf → leaves, knife → knives, life → lives, half → halves* |
+| -o | thêm **-es** hoặc **-s** tùy từ | *potato → potatoes, hero → heroes*; *photo → photos, video → videos* |
 
-Trong IELTS:
-
-- ❌ *The number of students are increasing.* (lỗi subject-verb agreement rất phổ biến)
-- ✅ *The number of students is increasing.*
-- ❌ *There is many problems.* → ✅ *There are many problems.*
-
-Lỗi subject-verb agreement bị trừ điểm trong cả Writing (Grammatical Range & Accuracy) và Speaking (Grammatical Range & Accuracy).
-
-## Định nghĩa
-
-### Singular (Số ít)
-Chỉ **một** người, vật, hoặc khái niệm. Dùng với:
-
-- Mạo từ *a/an*: *a book*, *an apple*
-- Mạo từ *the* + danh từ số ít: *the book*
-- Với danh ngữ ngôi ba số ít: is, was, has, does, goes, works. I và you có dạng riêng: I am/I have; you are/you have. They có thể chỉ một người và vẫn dùng they are.
-
-### Plural (Số nhiều)
-Chỉ **hai trở lên**. Dùng với:
-
-- Không dùng *a/an*
-- Động từ số nhiều: *are, were, have, do, go, work*
-- Quantifiers: *many, several, a few, both*
-
-## Cấu trúc
-
-### Quy tắc thêm -s/-es
-
-| Quy tắc | Điều kiện | Singular → Plural |
-|---------|-----------|-------------------|
-| Thêm **-s** | Hầu hết danh từ | *book → books*, *table → tables* |
-| Thêm **-es** | Kết thúc bằng *-s, -ss, -sh, -ch, -x, -z* | *bus → buses*, *church → churches*, *box → boxes* |
-| Đổi **-y → -ies** | Phụ âm + *-y* | *city → cities*, *story → stories*, *baby → babies* |
-| Giữ nguyên **-y → -ys** | Nguyên âm + *-y* | *day → days*, *key → keys*, *boy → boys* |
-| Thêm **-es** (kết thúc *-o*) | Một số từ kết thúc *-o* | *potato → potatoes*, *tomato → tomatoes*, *echo → echoes* |
-| Thêm **-s** (kết thúc *-o*) | Từ ngoại lai/viết tắt | *photo → photos*, *piano → pianos*, *video → videos* |
-| **-f/-fe → -ves** | Một số từ kết thúc *-f/-fe* | *leaf → leaves*, *wife → wives*, *knife → knives*, *half → halves* |
-| Giữ nguyên **-f → -fs** | Một số từ khác | *roof → roofs*, *belief → beliefs*, *chief → chiefs* |
+Không phải từ nào kết thúc bằng -f cũng đổi: *roof → roofs, belief → beliefs, chief → chiefs*. Với -o và -f, khi không chắc thì tra từ điển.
 
 <!-- anchor: singular-vs-plural.irregular-plurals -->
-### Plural bất quy tắc (Irregular Plurals)
+## Số nhiều bất quy tắc
 
-| Singular | Plural | Ghi chú |
-|----------|--------|---------|
-| man | men | |
-| woman | women | |
-| child | children | |
-| person | people | |
-| tooth | teeth | |
-| foot | feet | |
-| goose | geese | |
-| mouse | mice | |
-| ox | oxen | |
-| crisis | crises | Từ gốc Latin/Greek |
-| analysis | analyses | |
-| basis | bases | |
-| thesis | theses | |
-| phenomenon | phenomena | |
-| criterion | criteria | |
-| medium | media | *the media is/are* — cả hai được chấp nhận |
-| datum | data | *data* thường dùng như uncountable |
-| index | indices / indexes | |
-| appendix | appendices / appendixes | |
+Nhóm từ hằng ngày đổi nguyên âm hoặc thêm đuôi khác:
 
-### Danh từ không đổi (Same Singular and Plural)
+| Số ít | Số nhiều | Số ít | Số nhiều |
+|-------|----------|-------|----------|
+| *man* | *men* | *child* | *children* |
+| *woman* | *women* | *person* | *people* |
+| *foot* | *feet* | *tooth* | *teeth* |
+| *mouse* | *mice* | *goose* | *geese* |
 
-| Từ | Ví dụ |
-|----|-------|
-| sheep | *one sheep / ten sheep* |
-| fish | *one fish / many fish* (cùng loài) / *fishes* (nhiều loài) |
-| deer | *one deer / many deer* |
-| species | *one species / five species* |
-| aircraft | *one aircraft / twenty aircraft* |
-| series | *one series / three series* |
-| means | *a means / various means* |
+Nhóm từ học thuật gốc Latin và Hy Lạp, hay gặp trong IELTS Writing và Reading:
 
-### Danh từ chỉ có số nhiều (Plural-only Nouns)
+| Mẫu | Ví dụ |
+|-----|-------|
+| -is → -es | *analysis → analyses, crisis → crises, hypothesis → hypotheses* |
+| -on → -a | *criterion → criteria, phenomenon → phenomena* |
+| -um → -a | *medium → media, datum → data* |
 
-Một số danh từ **luôn ở dạng số nhiều** và dùng động từ số nhiều:
+*Data* và *media* hiện nay hay được dùng như danh từ số ít hoặc không đếm được (*The data shows...*). Cả hai cách chia đều gặp; chọn một cách và giữ nhất quán.
 
-| Từ | Ví dụ |
-|----|-------|
-| **Đồ dùng gồm 2 phần** | *scissors, glasses, trousers, jeans, shorts, tights, pliers, binoculars* |
-| **Từ khác** | *stairs, surroundings, outskirts, remains, thanks, belongings* |
+## Danh từ không đổi và danh từ luôn số nhiều
 
-Headquarters giữ nguyên hình thức và có thể hòa hợp số ít/số nhiều: *The company's headquarters is/are in Amsterdam*. Không xếp từ này vào nhóm luôn dùng are.
+**Số ít và số nhiều giống nhau**: *sheep, deer, fish, aircraft, species, series, means*. Nhìn từ đi kèm để biết số: *one species / five species*, *a series / two series*.
 
-- *The scissors **are** on the table.* (không phải *is*)
-- *My glasses **need** cleaning.*
+**Luôn ở dạng số nhiều, dùng động từ số nhiều**:
 
-Để đếm: *a pair of scissors*, *two pairs of trousers*.
-
-## Cách dùng phổ biến
+- Đồ vật có hai phần: *scissors, trousers, jeans, glasses* (kính đeo mắt). Muốn đếm thì dùng *a pair of*: *two pairs of jeans*.
+- Một số từ khác: *clothes, belongings, surroundings, outskirts, goods*.
+- *Police* không có -s nhưng dùng động từ số nhiều: *The police **are** investigating the case.*
 
 <!-- anchor: singular-vs-plural.subject-verb-agreement -->
-### 1. Subject-Verb Agreement (Hòa hợp chủ-vị)
+## Số ít, số nhiều và động từ
 
-Đây là ứng dụng quan trọng nhất:
+Ở thì hiện tại đơn, chủ ngữ ngôi ba số ít đi với động từ thêm -s và *is, has, does*; chủ ngữ số nhiều đi với động từ nguyên mẫu và *are, have, do*:
 
-**Quy tắc cơ bản:**
+- *The student **works** hard.* / *The students **work** hard.*
 
-- Singular subject → singular verb
-- Plural subject → plural verb
+Để chia đúng, tìm danh từ chính của chủ ngữ, không nhìn từ đứng gần động từ nhất:
 
-| Chủ ngữ | Động từ | Ví dụ |
-|---------|---------|-------|
-| Singular | is / was / has / does | *The student **is** working hard.* |
-| Plural | are / were / have / do | *The students **are** working hard.* |
+- ***The results** of the survey **were** surprising.* (danh từ chính là results)
+- ***One** of my friends **lives** in Hue.* (danh từ chính là one)
+- ***Each** student **has** a laptop.* (each đi với danh từ số ít và động từ số ít)
+- ***A number of** students **are** absent.* / ***The number** of students **is** rising.*
 
-**Các trường hợp phức tạp:**
+Các trường hợp khó hơn (danh từ tập thể, either/neither, chủ ngữ nối bằng and) có ở bài [Subject-Verb Agreement](/grammar/error-clinic/subject-verb-agreement).
 
-**Danh từ tập thể (Collective Nouns):**
+## Lỗi người Việt hay gặp
 
-- *the government, the team, the committee, the family, the company*
-- Anh-Mỹ: thường dùng số ít: *The team **is** ready.*
-- Anh-Anh: có thể dùng số nhiều: *The team **are** playing well.*
-- IELTS: chấp nhận cả hai — chọn một và nhất quán
+### Lỗi 1: Quên -s sau từ chỉ số nhiều
 
-**"The number of" vs "A number of":**
+- **Sai:** *I have lived here for three year.* / *There are many reason for this.*
+- **Đúng:** *I have lived here for three **years**.* / *There are many **reasons** for this.*
+- **Vì sao:** Sau số đếm lớn hơn một và các từ như *many, several, a few, both*, danh từ đếm được phải ở số nhiều.
 
-- *The number of students **is** increasing.* (the number = chủ ngữ số ít)
-- *A number of students **are** absent.* (a number of = nhiều → số nhiều)
+### Lỗi 2: Thêm -s vào số nhiều bất quy tắc
 
-**"Each / Every + singular noun":**
-
-- *Each student **has** a textbook.*
-- *Every country **needs** clean water.*
-
-**"Neither/Either + singular noun":**
-
-- *Neither option **is** ideal.*
-- *Either answer **is** acceptable.*
-
-### 2. Pronouns và số
-
-| Noun | Pronoun | Ví dụ |
-|------|---------|-------|
-| Singular | it / he / she / him / her | *The book is on the table. **It** is interesting.* |
-| Plural | they / them | *The students finished. **They** did well.* |
-
-### 3. Danh từ đo lường
-
-Với lượng xem như một khối, có thể dùng động từ số ít; với vật chứa riêng biệt, hòa hợp theo các vật được nói đến. A lot of là lượng từ, khác cấu trúc đơn vị đo:
-
-- *Five kilos of rice **is** enough.* (five kilos = một lượng → coi là một khối)
-- *Two bottles of water **are** on the table.* (hai chai riêng biệt)
-- *A lot of students **are** interested.* (students = plural)
-- *A lot of water **has** been wasted.* (water = uncountable singular)
-
-## Dấu hiệu nhận biết
-
-### Chủ ngữ là singular khi:
-- Danh từ không có *-s* số nhiều: *the student, a city*
-- Đi với: *each, every, either, neither, one of the*
-- Đại từ bất định: *everyone, someone, nobody, everything, anything*
-- Danh từ uncountable: *information, water, advice*
-- *The number of + plural noun*
-- Danh từ tập thể (thường): *the government, the team*
-
-### Chủ ngữ là plural khi:
-- Danh từ có *-s/-es* số nhiều
-- Đi với: *both, many, few, several, all, some* (khi dùng với countable)
-- *A number of + plural noun*
-- Danh từ nối bằng *and*: *Tom and Mary **are**...*
-
-## Ví dụ
-
-### Phân tích câu thực tế
-
-**Câu 1:**
-> *"The criteria for evaluating students' performance have changed significantly."*
-
-- *criteria* → Plural của *criterion* → động từ *have* ✅
-- *performance* → Uncountable → không thêm *-s*
-
-**Câu 2:**
-> *"Each of the phenomena observed in the study was carefully documented."*
-
-- *phenomena* → Plural của *phenomenon*
-- *Each of the phenomena* → Chủ ngữ = *each* → singular → *was* ✅
-
-### Ví dụ IELTS
-
-**(Writing Task 2):** "The **media** play/plays a crucial role in shaping public opinion. **The number of** fake news stories **is** growing rapidly, while **many people** still lack **the means** to verify information."
-
-Phân tích:
-
-- *media* → Có thể singular hoặc plural trong văn phong hiện đại; *play* (plural) cũng được chấp nhận
-- *The number of* + plural noun → *is* (singular) ✅
-- *many people* → Plural → *lack* ✅
-- Means trong nghĩa phương cách giữ hình thức ở số ít/số nhiều: a means / several means. Nghĩa nguồn lực tài chính thường dùng số nhiều; không gọi mọi means là plural-only.
-
-**(Speaking Part 2):** "There are two **criteria** I use to judge a good book: the **depth** of its characters and the **originality** of its **themes**."
-
-- *criteria* (plural) → *are* ✅
-- *depth, originality* → Uncountable nouns → không có *-s*
-- *themes* → Countable → plural với *-s* ✅
-
-## Lỗi thường gặp
-
-### Lỗi 1: Sai động từ sau chủ ngữ số nhiều
-
-- ❌ SAI: *The results of the study was surprising.*
-- ✅ ĐÚNG: *The results of the study were surprising.*
-- **TẠI SAO:** *results* (chủ ngữ thật) là số nhiều, dù bị tách ra khỏi động từ bởi *of the study*.
+- **Sai:** *Many peoples in my town work in factories.* / *The childrens enjoyed the trip.*
+- **Đúng:** *Many **people** in my town work in factories.* / *The **children** enjoyed the trip.*
+- **Vì sao:** *People* và *children* đã là số nhiều. *Peoples* chỉ dùng khi nói các dân tộc: *the peoples of Southeast Asia*.
 
 <!-- anchor: singular-vs-plural.number-of-vs-a-number-of -->
-### Lỗi 2: Nhầm "the number of" với "a number of"
+### Lỗi 3: Nhầm the number of với a number of
 
-- ❌ SAI: *The number of applicants are increasing.*
-- ✅ ĐÚNG: *The number of applicants is increasing.*
-- ❌ SAI: *A number of students is absent today.*
-- ✅ ĐÚNG: *A number of students are absent today.*
-- **TẠI SAO:** *the number* (singular noun) → *is*; *a number of* (= nhiều) → *are*.
+- **Sai:** *The number of tourists are increasing.* / *A number of problems has appeared.*
+- **Đúng:** *The number of tourists **is** increasing.* / *A number of problems **have** appeared.*
+- **Vì sao:** *The number* là "con số", danh từ số ít. *A number of* nghĩa là "một số, nhiều", nên danh từ số nhiều sau nó quyết định động từ.
 
-### Lỗi 3: Dùng sai irregular plural
+### Lỗi 4: Dùng danh từ số ít sau one of
 
-- ❌ *The childrens are playing outside.* → ✅ *The children are playing outside.*
-- *The people of this country* = người dân nước này; *the peoples of this country* = các dân tộc của nước này. Peoples đúng trong nghĩa thứ hai.
-- ❌ SAI: *The phenomenons observed...* / *The criterions for success...*
-- ✅ ĐÚNG: *The phenomena observed...* / *The criteria for success...*
-- **TẠI SAO:** Những từ gốc Latin/Greek giữ nguyên dạng plural bất quy tắc.
+- **Sai:** *Hue is one of the most beautiful city in Vietnam.*
+- **Đúng:** *Hue is one of the most beautiful **cities** in Vietnam.*
+- **Vì sao:** *One of* nghĩa là "một trong số nhiều", nên danh từ sau nó luôn số nhiều.
 
-### Lỗi 4: Chia động từ số nhiều cho uncountable noun
+## Dùng trong IELTS
 
-- ❌ SAI: *The information are available on the website.*
-- ✅ ĐÚNG: *The information is available on the website.*
-- **TẠI SAO:** *information* là uncountable → luôn dùng singular verb, dù "có vẻ" nhiều thông tin.
+### Writing Task 1
 
-### Lỗi 5: Sai với each/every + noun
+Mô tả số liệu dùng nhiều *the number of* và *the proportion of*, đều là chủ ngữ số ít:
 
-- ❌ SAI: *Each students need to submit their assignment.*
-- ✅ ĐÚNG: *Each student needs to submit their assignment.*
-- **TẠI SAO:** *each/every* luôn đi với singular noun và singular verb.
+- ***The number of** cars in the city **has** doubled since 2010.*
+- ***The proportion of** households with internet access **was** highest in 2020.*
 
-### Lỗi 6: Quên plural-only nouns
+### Writing Task 2 và Speaking Part 3
 
-- ❌ SAI: *The scissor is on the table.* / *Where is my jean?*
-- ✅ ĐÚNG: *The scissors are on the table.* / *Where are my jeans?*
-- ✅ CŨNG ĐÚNG: *A pair of scissors is on the table.* (pair → singular)
-- **TẠI SAO:** Các từ này luôn ở dạng plural và dùng plural verb.
+- ***One of** the main **reasons** is the high cost of living.*
+- *These **criteria** **are** used to choose scholarship winners.*
+- *Young **people** today **spend** more time online than their parents did.*
 
-## So sánh với
+## Tự kiểm tra
 
-| | Singular | Plural |
-|--|----------|--------|
-| **Nghĩa** | Một | Hai trở lên |
-| **Ví dụ** | *book, city, man* | *books, cities, men* |
-| **Mạo từ** | *a/an* (+ the) | *the* / không mạo từ |
-| **Động từ** | *is, was, has, does* | *are, were, have, do* |
-| **Quantifiers** | *one, each, every* | *many, few, both, several* |
+<!-- learning-block: plural-check-1 -->
 
-| | Countable Singular | Countable Plural | Uncountable |
-|--|-------------------|-----------------|-------------|
-| **Mạo từ** | *a/an, the* | *the, ∅* | *the, ∅* (không *a/an*) |
-| **Động từ** | Singular | Plural | Singular |
-| **Ví dụ** | *a book* | *books* | *information* |
+<!-- learning-block: plural-check-2 -->
 
-## Lưu ý cho người học Việt Nam
+<!-- learning-block: plural-check-3 -->
 
-Tiếng Việt **không chia động từ** và **không biến hình danh từ** theo số — "một quyển sách" và "nhiều quyển sách" không khác nhau về cấu trúc câu. Vì vậy, người học Việt thường:
+**Câu 4. Viết dạng số nhiều, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. **Quên chia động từ** khi chủ ngữ là plural: *"The students is..."*
-2. **Không nhớ irregular plurals:** *mans, womans, childs* thay vì *men, women, children*
-3. **Bị lừa bởi cụm từ phức tạp:** *"The impact of the policies..."* → quên rằng *impact* (chứ không phải *policies*) là chủ ngữ
+*country, knife, analysis, tooth, photo, species*
 
-**Chiến lược:** Khi viết câu, luôn xác định **chủ ngữ thật** (không phải từ gần động từ nhất) trước khi chia động từ.
-
-**Mẹo nhớ irregular plurals:** Học theo nhóm âm:
-
-- **man/woman/goose → men/women/geese** (đổi nguyên âm giữa)
-- **child/ox → children/oxen** (thêm *-ren/-en*)
-- **Gốc Latin -is → -es:** *analysis → analyses, crisis → crises, basis → bases*
-- **Gốc Greek -on → -a:** *phenomenon → phenomena, criterion → criteria*
-
-## Ứng dụng trong IELTS
-
-### IELTS Speaking — Subject-verb agreement trong câu nói
-
-Trong speaking, lỗi subject-verb agreement bị phát hiện ngay:
-
-- "There **are** several factors that **contribute** to this problem." ✅
-- "The government **has** introduced **a number of** measures." ✅
-- "Each of the strategies **requires** careful planning." ✅
-
-### IELTS Writing — Kiểm tra trước khi nộp
-
-**Checklist nhanh khi review bài Writing:**
-
-1. Mỗi câu: chủ ngữ số ít hay số nhiều?
-2. Động từ có khớp với chủ ngữ không?
-3. Có danh từ uncountable nào bị thêm *-s* không?
-4. Có irregular plural nào bị viết sai không?
-
-**Band 6 (lỗi thường gặp):**
-> "Many phenomenon of modern life needs to be studied. The criterions we use to measure success is outdated."
-
-**Band 7+ (đúng):**
-> "Many **phenomena** of modern life **need** to be studied. The **criteria** we use to measure success **are** outdated."
-
-## Bài tập luyện
-
-### Viết dạng số nhiều
-
-1. child →
-2. woman →
-3. analysis →
-4. criterion →
-5. phenomenon →
-6. leaf →
-7. shelf →
-8. series →
-9. sheep →
-10. tooth →
-
-### Chọn động từ đúng
-
-1. The number of cars on the road (is / are) increasing.
-2. A number of solutions (has / have) been proposed.
-3. Each of the students (need / needs) to register.
-4. The media (play / plays) an important role.
-5. Neither of the answers (is / are) correct. *(Chọn dạng thường dùng trong văn viết học thuật trang trọng.)*
-6. The criteria for selection (has / have) changed.
-7. Everyone in the classes (know / knows) the rule.
-8. The scissors (is / are) in the drawer.
-
-### Đáp án
-
-**Dạng số nhiều:**
-
-1. children
-2. women
-3. analyses
-4. criteria
-5. phenomena
-6. leaves
-7. shelves
-8. series (giữ nguyên)
-9. sheep (giữ nguyên)
-10. teeth
-
-**Chọn động từ:**
-
-1. **is** (*the number* = singular)
-2. **have** (*a number of solutions* = plural)
-3. **needs** (*each* = singular)
-4. **play** hoặc **plays** (cả hai được chấp nhận — *media* đang chuyển tiếp)
-5. **is** theo văn phong trang trọng được yêu cầu. Are có thể gặp với neither of + danh từ số nhiều trong cách dùng khác; chưa có quan sát chấm trực tiếp biến thể đó.
-6. **have** (*criteria* = plural)
-7. **knows** (*everyone* = singular)
-8. **are** (*scissors* = plural-only noun)
-
-## Tóm tắt nhanh
-1. Danh từ đếm được số ít có thể dùng a/an khi chưa xác định; danh ngữ ngôi ba số ít thường dùng is/was/has. I, you và singular they có hòa hợp riêng.
-2. **Plural** (hai+) → động từ số nhiều (*are, were, have*)
-3. Quy tắc thông thường: thêm *-s/-es*, đổi *-y → -ies*
-4. Irregular plurals quan trọng: *children, men, women, teeth, feet, phenomena, criteria, analyses*
-5. Không đổi: *sheep, fish, deer, series, species, aircraft*
-6. Plural-only trong nghĩa đồ vật tương ứng: scissors, trousers, glasses. Headquarters có thể dùng is/are.
-7. **The number of** + plural → singular verb; **A number of** + plural → plural verb
-8. *Each/every/either/neither* + singular noun → singular verb
+Đáp án: *countries* (phụ âm + y); *knives* (-fe thành -ves); *analyses* (-is thành -es); *teeth* (bất quy tắc); *photos* (-o chỉ thêm -s); *species* (không đổi).

@@ -9,7 +9,7 @@ import { PRACTICE_ROOM_OFF } from './practice-room-off.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const JS = readFileSync(join(HERE, '..', 'public', 'js', 'practice.js'), 'utf8');
 
-function renderPhase(phase, { retryCount = 0, error = null } = {}) {
+function renderPhase(phase, { retryCount = 0, error = null } = {}, resultUrl = '') {
   const start = JS.indexOf('  function _setFullTestCompletionPhase(');
   const end = JS.indexOf('  function retryFullTestSubmissions()', start);
   assert.ok(start !== -1 && end > start, 'completion phase function not found');
@@ -27,7 +27,7 @@ function renderPhase(phase, { retryCount = 0, error = null } = {}) {
     update,
     () => { throw new Error('native completion must not mutate DOM'); },
   );
-  run(phase, error);
+  run(phase, error, resultUrl);
   return model;
 }
 
@@ -104,13 +104,54 @@ describe('Full Test completion native view-model', () => {
     assert.match(model.description, /máy chủ xác nhận đủ/);
   });
 
-  test('accepted state exposes navigation only after the server confirms', () => {
-    const model = renderPhase('accepted');
+  test('accepted state exposes navigation and full-test result link only after server confirmation', () => {
+    const model = renderPhase('accepted', {}, '/speaking/full-test/result?p1=s1&p2=s2&p3=s3');
     assert.equal(model.statusTone, 'success');
     assert.equal(model.ctasVisible, true);
     assert.equal(model.infoVisible, true);
     assert.equal(model.retryVisible, false);
+    assert.equal(model.resultUrl, '/speaking/full-test/result?p1=s1&p2=s2&p3=s3');
     assert.match(model.statusText, /Đã xác nhận toàn bộ bản ghi/);
+  });
+
+  test('_onFullTestFinalizeAccepted builds /speaking/full-test/result for AI full test and suppresses it for 4-skill mock sittings', async () => {
+    const urlStart = JS.indexOf('  function _fullTestResultUrl(');
+    const urlEnd = JS.indexOf('  function _finishTestAndShowResults(', urlStart);
+    const acceptStart = JS.indexOf('  function _onFullTestFinalizeAccepted(');
+    const retryEnd = JS.indexOf('  function _renderSubmitFailureNotice()', acceptStart);
+    assert.ok(urlStart !== -1 && urlEnd > urlStart && acceptStart !== -1 && retryEnd > acceptStart);
+
+    const calls = [];
+    let navigated = null;
+    const run = new Function(
+      '_getNativeView', '_getNativeFullTest', '_updateNativeView', '$',
+      '_clearFtChain', '_reportSpeakingToSitting', 'window', '_ftSubmitFailures', `
+        ${JS.slice(urlStart, urlEnd)}
+        ${JS.slice(acceptStart, retryEnd)}
+        return _onFullTestFinalizeAccepted;
+      `,
+    );
+    const accept = run(
+      () => true,
+      () => null,
+      (section, patch) => {
+        if (section === 'completion') calls.push(patch);
+        return true;
+      },
+      () => { throw new Error('native completion must not mutate DOM'); },
+      () => {},
+      () => Promise.resolve(),
+      { location: { set href(val) { navigated = val; }, get href() { return navigated; } } },
+      [],
+    );
+
+    await accept('p1-id', 'p2-id', 'p3-id', null, true, { clear() {} });
+    assert.equal(calls[0].resultUrl, '/speaking/full-test/result?p1=p1-id&p2=p2-id&p3=p3-id');
+    assert.equal(navigated, null);
+
+    await accept('p1-id', 'p2-id', 'p3-id', 'sit-sealed', true, { clear() {} });
+    assert.equal(calls[1].resultUrl, '');
+    assert.equal(navigated, '/mock-exam?sitting=sit-sealed');
   });
 
   test('failed recordings remain retryable with truthful retained-blob copy', () => {
@@ -129,7 +170,7 @@ describe('Full Test completion native view-model', () => {
       retryCount: 0,
       error: new Error('Máy chủ chưa trả xác nhận'),
     });
-    assert.equal(model.title, 'Chưa chốt được Full Test');
+    assert.equal(model.title, 'Chưa chốt được bài thi');
     assert.equal(model.retryLabel, 'Thử chốt bài lại');
     assert.equal(model.statusText, 'Máy chủ chưa trả xác nhận');
   });
@@ -146,7 +187,7 @@ describe('Full Test completion retry behavior', () => {
     assert.equal(second, undefined);
     assert.equal(harness.controller.retryCalls, 1);
     assert.deepEqual(harness.getModel(), {
-      title: 'Đang gửi nốt Full Test…',
+      title: 'Đang gửi nốt bài thi…',
       description: 'Hãy giữ trang này mở cho tới khi máy chủ xác nhận đủ tất cả bản ghi.',
       statusTone: 'pending',
       statusText: 'Đang kiểm tra và gửi nốt các câu trả lời…',
@@ -155,6 +196,7 @@ describe('Full Test completion retry behavior', () => {
       retryLabel: 'Đang gửi lại…',
       infoVisible: false,
       ctasVisible: false,
+      resultUrl: '',
     });
 
     release();
@@ -184,7 +226,7 @@ describe('Full Test completion retry behavior', () => {
       finalizeFullTest: () => Promise.reject(new Error('chưa xác nhận chốt bài')),
     });
     await harness.retry();
-    assert.equal(harness.getModel().title, 'Chưa chốt được Full Test');
+    assert.equal(harness.getModel().title, 'Chưa chốt được bài thi');
     assert.equal(harness.getModel().retryLabel, 'Thử chốt bài lại');
     assert.equal(harness.getModel().statusText, 'chưa xác nhận chốt bài');
   });
