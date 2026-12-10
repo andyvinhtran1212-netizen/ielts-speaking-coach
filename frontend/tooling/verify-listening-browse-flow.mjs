@@ -98,7 +98,7 @@ check('authored metadata được React escape',
     && (await page.locator('[data-content-id="content-one"] .desc').innerText()) === 'Airport & hotel'
     && await page.locator('.content-card script').count() === 0);
 check('card giữ accent, CEFR, section và duration',
-  (await page.locator('[data-content-id="content-one"] .meta-row').innerText()).includes('uk_rp')
+  (await page.locator('[data-content-id="content-one"] .meta-row').innerText()).includes('UK RP')
     && (await page.locator('[data-content-id="content-one"] .meta-row').innerText()).includes('B2')
     && (await page.locator('[data-content-id="content-one"] .meta-row').innerText()).includes('Section 1')
     && (await page.locator('[data-content-id="content-one"] .content-card__head').innerText()).includes('1 phút'));

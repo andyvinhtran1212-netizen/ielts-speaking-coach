@@ -26,8 +26,23 @@ vi.mock('next/dynamic', () => ({
   },
 }));
 vi.mock('@/components/ui/shell/learner-shell', () => ({
-  LearnerShell: ({ children, user }: { children: ReactNode; user: { name: string; initials: string } }) =>
-    <div data-testid="learner-shell" data-initials={user.initials}><main>{children}</main></div>,
+  LearnerShell: ({
+    children, user, canSwitchToAdmin, canSwitchToInstructor,
+  }: {
+    children: ReactNode;
+    user: { name: string; initials: string };
+    canSwitchToAdmin?: boolean;
+    canSwitchToInstructor?: boolean;
+  }) => (
+    <div
+      data-testid="learner-shell"
+      data-initials={user.initials}
+      data-admin={String(Boolean(canSwitchToAdmin))}
+      data-instructor={String(Boolean(canSwitchToInstructor))}
+    >
+      <main>{children}</main>
+    </div>
+  ),
 }));
 
 let getWith: ReturnType<typeof vi.fn>;
@@ -157,7 +172,26 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   serve({ me: me({ display_name: 'Vũ Thu Trang', learner_v2_enabled: true }) });
   render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
   expect(await screen.findByText('tree:new')).toBeTruthy();
-  expect(screen.getByTestId('learner-shell').getAttribute('data-initials')).toBe('VT');
+  const studentShell = screen.getByTestId('learner-shell');
+  expect(studentShell.getAttribute('data-initials')).toBe('VT');
+  expect(studentShell.getAttribute('data-admin')).toBe('false');
+  expect(studentShell.getAttribute('data-instructor')).toBe('false');
+  cleanup();
+
+  serve({ me: me({ role: 'instructor', display_name: 'Cô Lan', learner_v2_enabled: true }) });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
+  const instructorShell = screen.getByTestId('learner-shell');
+  expect(instructorShell.getAttribute('data-admin')).toBe('false');
+  expect(instructorShell.getAttribute('data-instructor')).toBe('true');
+  cleanup();
+
+  serve({ me: me({ role: 'admin', display_name: 'Andy', learner_v2_enabled: true }) });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
+  const adminShell = screen.getByTestId('learner-shell');
+  expect(adminShell.getAttribute('data-admin')).toBe('true');
+  expect(adminShell.getAttribute('data-instructor')).toBe('true');
   cleanup();
 
   serve({ me: me({ learner_v2_enabled: false }) });

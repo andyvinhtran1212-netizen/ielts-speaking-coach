@@ -9,8 +9,8 @@ export const REASON_MAX = 500;
 export const DELTA_MAX = 100000;
 export const OTHER_LABEL = 'Điều chỉnh khác';
 export const LOW_CREDITS_HREF = '/admin/learners?attention=low_credits';
-/** FR-054: the grant-extra dialog belongs to the class page (G09-T29). */
-export const GRANT_EXTRA_HREF = '/admin/classes';
+/** K-D52-S029: `/admin/classes` has no credit-grant workflow; point to the in-page learner search. */
+export const FIND_LEARNER_HREF = '#cr-search';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
