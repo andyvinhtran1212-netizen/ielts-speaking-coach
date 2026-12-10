@@ -707,7 +707,9 @@ export function AdminWritingGradeBehavior() {
     closeMistakeEditor();
   };
   const switchMistakesToJson = () => {
-    const activeItems = mistakeEntries
+    const resolvedEntries = applyActiveMistakeInlineEdit();
+    if (!resolvedEntries) return;
+    const activeItems = resolvedEntries
       .filter((entry) => !entry.removed)
       .map((entry) => entry.data);
     setMistakesMode('json');

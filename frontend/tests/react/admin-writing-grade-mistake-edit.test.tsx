@@ -217,4 +217,38 @@ describe('WR-GRADE-MISTAKE-EDIT-1 inline mistake cards editor', () => {
     editor = document.getElementById('edit-mistakes') as HTMLElement;
     expect((within(editor).getByRole('textbox') as HTMLTextAreaElement).value).toContain('invalidShape');
   });
+
+  it('resolves active inline card edits before switching to Sửa JSON, and blocks switching on validation failure without losing input', async () => {
+    setupApi();
+    render(<AdminWritingGradeBehavior />);
+
+    await screen.findByText('count:3');
+    fireEvent.click(screen.getByRole('tab', { name: /Nhận xét lỗi/ }));
+    const mistakesSection = document.getElementById('section-mistakes') as HTMLElement;
+    fireEvent.click(within(mistakesSection).getByRole('button', { name: /Sửa/ }));
+
+    const editor = document.getElementById('edit-mistakes') as HTMLElement;
+    fireEvent.click(within(editor).getAllByRole('button', { name: 'Sửa' })[0]);
+
+    const suggestionInput = within(editor).getByLabelText('Câu sửa') as HTMLTextAreaElement;
+    const explanationInput = within(editor).getByLabelText('Giải thích') as HTMLTextAreaElement;
+
+    // 1. Validation failure when clicking Sửa JSON directly: keeps card editor open with alert and typed values.
+    fireEvent.change(suggestionInput, { target: { value: '   ' } });
+    fireEvent.change(explanationInput, { target: { value: 'Draft explanation kept on validation error.' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Sửa JSON' }));
+
+    expect(within(editor).queryByLabelText(/Sửa JSON:/)).toBeNull();
+    expect(within(editor).getAllByRole('alert')[0].textContent).toContain('Câu sửa');
+    expect((within(editor).getByLabelText('Giải thích') as HTMLTextAreaElement).value).toBe('Draft explanation kept on validation error.');
+
+    // 2. Valid inline edit without clicking Xong -> clicking Sửa JSON preserves updated Câu sửa in JSON textarea.
+    fireEvent.change(within(editor).getByLabelText('Câu sửa'), { target: { value: 'Many students attend school.' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Sửa JSON' }));
+
+    const jsonBox = within(editor).getByLabelText(/Sửa JSON:/) as HTMLTextAreaElement;
+    const parsed = JSON.parse(jsonBox.value);
+    expect(parsed[0].suggestion).toBe('Many students attend school.');
+    expect(parsed[0].explanation).toBe('Draft explanation kept on validation error.');
+  });
 });
