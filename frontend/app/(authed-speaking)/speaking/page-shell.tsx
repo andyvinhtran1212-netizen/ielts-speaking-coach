@@ -15,6 +15,8 @@
 // TRẠNG THÁI: MỚI CÓ VỎ. Chưa có tầng hành vi, chưa có ai trỏ tới route này, và
 // `/pages/speaking.html` vẫn là canonical.
 
+import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
+
 import { SpeakingFullTestGate } from './speaking-full-test-gate';
 
 export function SpeakingShell() {
@@ -133,6 +135,8 @@ export function SpeakingShell() {
 
             </div>
           </section>
+
+          <SpeakingWeakPhonemesCard />
 
           {/* ── PART 2: Mode entry cards (Sprint 8.1) ──────────── */}
           <section className="speaking-modes mb-10" aria-labelledby="modes-heading">
