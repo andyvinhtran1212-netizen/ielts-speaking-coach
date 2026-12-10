@@ -4,9 +4,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assignmentFilters, assignmentHref, assignmentPrefill, groupAssignments, isAssignmentDeletable, normalizeAssignmentList, normalizeDuplicatesPreview,
+  assignmentFilters, assignmentHref, assignmentPrefill, buildAssignmentDeadlinePatch, cohortDeadlineExtendWarning,
+  groupAssignments, isAssignmentDeadlineEditable, isAssignmentDeletable, normalizeAssignmentList, normalizeDuplicatesPreview,
   normalizeCohortDetail, normalizeCreateReceipt, normalizeFanoutReceipt, normalizePromptDetail, normalizeStudentDetail, receiptMatchesVerification,
-  normalizeStoredAssignmentReceipt, normalizeStoredAssignmentRequest, isDefinitiveClientRejection, validateAssignmentDraft,
+  normalizeStoredAssignmentReceipt, normalizeStoredAssignmentRequest, isDefinitiveClientRejection, validateAssignmentDraft, vietnamDateParts,
+  vietnamWallTimeToIso,
 } from '../lib/admin-writing-assignments-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -165,5 +167,54 @@ describe('PC-J10 — Admin Writing Assignments delete + re-give confirm (BL-05, 
   test('BL-04: the toolbar and row action columns shrink instead of overflowing the card at 1280px', () => {
     assert.match(CSS, /\.awa-toolbar\{display:grid;grid-template-columns:minmax\(140px,180px\) minmax\(160px,220px\) minmax\(200px,1fr\) auto;/);
     assert.match(CSS, /\.awa-row\{display:grid;grid-template-columns:minmax\(220px,1\.25fr\) minmax\(200px,1fr\) auto minmax\(84px,auto\);/);
+  });
+});
+
+describe('D-074 — WR-ADMIN-EXTEND-1 deadline extend helpers', () => {
+  const mkRow = (overrides = {}) => normalizeAssignmentList({
+    assignments: [{
+      id: 'a-1',
+      prompt_id: 'p-1',
+      student_id: 's-1',
+      status: 'pending',
+      cohort_id: null,
+      deadline: null,
+      ...overrides,
+    }],
+    capped: false,
+  }).rows[0];
+
+  test('isAssignmentDeadlineEditable allows only pending and in_progress', () => {
+    assert.equal(isAssignmentDeadlineEditable(mkRow({ status: 'pending' })), true);
+    assert.equal(isAssignmentDeadlineEditable(mkRow({ status: 'in_progress' })), true);
+    assert.equal(isAssignmentDeadlineEditable(mkRow({ status: 'submitted' })), false);
+    assert.equal(isAssignmentDeadlineEditable(mkRow({ status: 'graded' })), false);
+    assert.equal(isAssignmentDeadlineEditable(mkRow({ status: 'delivered' })), false);
+    assert.equal(isAssignmentDeadlineEditable(null), false);
+  });
+
+  test('vietnamDateParts and vietnamWallTimeToIso convert between UTC ISO and VN +07:00 wall time', () => {
+    assert.deepEqual(vietnamDateParts('2026-10-27T16:00:00Z'), { date: '2026-10-27', time: '23:00' });
+    assert.deepEqual(vietnamDateParts(null), { date: '', time: '19:00' });
+    assert.deepEqual(vietnamDateParts('not-a-date'), { date: '', time: '19:00' });
+    assert.deepEqual(vietnamWallTimeToIso('2026-10-27', '23:00'), { ok: true, deadline: '2026-10-27T23:00:00+07:00' });
+    assert.equal(vietnamWallTimeToIso('2026-02-30', '19:00').ok, false);
+    assert.equal(vietnamWallTimeToIso('', '19:00').ok, false);
+    assert.equal(vietnamWallTimeToIso('2026-11-05', '').ok, false);
+  });
+
+  test('buildAssignmentDeadlinePatch builds save and clear payloads', () => {
+    assert.deepEqual(buildAssignmentDeadlinePatch({ clear: true, date: '', time: '' }), { ok: true, body: { deadline: null } });
+    assert.deepEqual(buildAssignmentDeadlinePatch({ clear: false, date: '2026-11-05', time: '20:30' }), { ok: true, body: { deadline: '2026-11-05T20:30:00+07:00' } });
+    assert.equal(buildAssignmentDeadlinePatch({ clear: false, date: '', time: '20:30' }).ok, false);
+  });
+
+  test('cohortDeadlineExtendWarning shows warning iff cohortId is present', () => {
+    const withCohort = mkRow({ cohort_id: 'cohort-9' });
+    const individual = mkRow({ cohort_id: null });
+    assert.equal(withCohort.cohortId, 'cohort-9');
+    assert.equal(individual.cohortId, null);
+    assert.equal(cohortDeadlineExtendWarning(withCohort), 'Gia hạn riêng cho học viên này; các bạn khác trong lớp giữ hạn cũ.');
+    assert.equal(cohortDeadlineExtendWarning(individual), null);
   });
 });

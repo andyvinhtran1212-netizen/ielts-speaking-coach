@@ -16,3 +16,7 @@ export function getAdminCohorts(options: {
   if (options.withRollup !== undefined) query.set('with_rollup', String(options.withRollup));
   return getBrowserJson('/admin/cohorts', query);
 }
+
+export function getPendingLegacyClassConversions() {
+  return getBrowserJson('/admin/credits/convert-class/pending');
+}

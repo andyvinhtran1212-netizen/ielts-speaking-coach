@@ -26,8 +26,23 @@ vi.mock('next/dynamic', () => ({
   },
 }));
 vi.mock('@/components/ui/shell/learner-shell', () => ({
-  LearnerShell: ({ children, user }: { children: ReactNode; user: { name: string; initials: string } }) =>
-    <div data-testid="learner-shell" data-initials={user.initials}><main>{children}</main></div>,
+  LearnerShell: ({
+    children, user, canSwitchToAdmin, canSwitchToInstructor,
+  }: {
+    children: ReactNode;
+    user: { name: string; initials: string };
+    canSwitchToAdmin?: boolean;
+    canSwitchToInstructor?: boolean;
+  }) => (
+    <div
+      data-testid="learner-shell"
+      data-initials={user.initials}
+      data-admin={String(Boolean(canSwitchToAdmin))}
+      data-instructor={String(Boolean(canSwitchToInstructor))}
+    >
+      <main>{children}</main>
+    </div>
+  ),
 }));
 
 let getWith: ReturnType<typeof vi.fn>;
@@ -95,12 +110,18 @@ it('"Chỉ câu sai" keeps incorrect and blank, writes ?only=wrong, and the four
   serve({ review: readingReview() });
   const view = render(<V2><ReadingReviewWorkspace /></V2>);
   await screen.findByText('Reading T31');
-  // New tree without ?only=wrong opens on "Tất cả".
+  // New tree without ?only=wrong opens on "Tất cả" with 4 unique filter buttons (no duplicate wrong button, K-D52-S093).
   expect(card(view.container, 3)).not.toBeNull();
+  const filterGroup = within(screen.getByRole('group', { name: 'Lọc kết quả câu hỏi' }));
+  expect(filterGroup.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    'Chỉ câu sai', 'Bỏ trống', 'Tất cả', 'Đúng',
+  ]);
+  expect(screen.queryByRole('button', { name: 'Cần xem lại' })).toBeNull();
   const toggle = screen.getByRole('button', { name: 'Chỉ câu sai' });
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(filterGroup.getAllByRole('button').filter((button) => button.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
   expect(card(view.container, 1)).not.toBeNull();
   expect(card(view.container, 2)).not.toBeNull();
   expect(card(view.container, 3)).toBeNull();
@@ -151,7 +172,26 @@ it('the shell draws LearnerShell only for a flagged account, and the old tree ot
   serve({ me: me({ display_name: 'Vũ Thu Trang', learner_v2_enabled: true }) });
   render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
   expect(await screen.findByText('tree:new')).toBeTruthy();
-  expect(screen.getByTestId('learner-shell').getAttribute('data-initials')).toBe('VT');
+  const studentShell = screen.getByTestId('learner-shell');
+  expect(studentShell.getAttribute('data-initials')).toBe('VT');
+  expect(studentShell.getAttribute('data-admin')).toBe('false');
+  expect(studentShell.getAttribute('data-instructor')).toBe('false');
+  cleanup();
+
+  serve({ me: me({ role: 'instructor', display_name: 'Cô Lan', learner_v2_enabled: true }) });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
+  const instructorShell = screen.getByTestId('learner-shell');
+  expect(instructorShell.getAttribute('data-admin')).toBe('false');
+  expect(instructorShell.getAttribute('data-instructor')).toBe('true');
+  cleanup();
+
+  serve({ me: me({ role: 'admin', display_name: 'Andy', learner_v2_enabled: true }) });
+  render(<ReviewV2Shell><Probe /></ReviewV2Shell>);
+  expect(await screen.findByText('tree:new')).toBeTruthy();
+  const adminShell = screen.getByTestId('learner-shell');
+  expect(adminShell.getAttribute('data-admin')).toBe('true');
+  expect(adminShell.getAttribute('data-instructor')).toBe('true');
   cleanup();
 
   serve({ me: me({ learner_v2_enabled: false }) });

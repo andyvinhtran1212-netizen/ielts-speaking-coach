@@ -101,6 +101,7 @@ it('signed in: own states from the session read, one primary "Vào học", "Đă
   expect(list().getByText('Bạn đang học · còn 30 ngày')).toBeTruthy();
   const learn = screen.getAllByRole('link', { name: 'Vào học' });
   expect(learn).toHaveLength(2);
+  for (const link of learn) expect(link.getAttribute('href')).toBe('/course');
   expect(learn.filter((a) => /primary/.test(a.className))).toHaveLength(1);
   const [rowA, rowB, rowC] = rows();
   expect(/primary/.test(within(rowB).getByRole('link', { name: 'Vào học' }).className)).toBe(true);
@@ -267,4 +268,19 @@ it('an expired course that is open again offers "Đăng ký lại" to its page',
   const row = rows()[0];
   expect(await within(row).findByText('Hết hạn')).toBeTruthy();
   expect(within(row).getByRole('link', { name: 'Đăng ký lại' }).getAttribute('href')).toBe('/courses/khoa-a');
+});
+
+it('empty catalog offers live Library and Help next steps instead of a dead end (K-D52-S058)', async () => {
+  render(<CourseCatalog initialItems={[]} />);
+  expect(screen.getByText('Chưa có khoá học nào được công bố.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+  expect(screen.getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+  cleanup();
+  auth.status = 'signed-in';
+  catalogs['learner-a'] = [];
+  render(<CourseCatalog initialItems={GUEST} />);
+  expect(await screen.findByText('Chưa có khoá học nào được công bố.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+  expect(screen.getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
 });
