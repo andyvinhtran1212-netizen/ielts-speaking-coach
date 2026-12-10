@@ -66,70 +66,12 @@ describe('Sprint 20.3 — L2 exercise page (reading-skill-exercise.html)', () =>
 });
 
 
-describe('Sprint 20.3 — L2 library JS (reading-skill.js)', () => {
-  const js = read('frontend/js/reading-skill.js');
-  test('fetches the L2 list endpoint with skill filter', () => {
-    assert.match(js, /window\.api\.get\(`?\/api\/reading\/skill/);
-    assert.match(js, /qs\.set\('skill'/);
-  });
-  test('deep-links to the exercise page by slug', () => {
-    assert.match(js, /\/reading\/skill\/\$\{encodeURIComponent\(p\.slug\)\}/);
-  });
-  test('emphasises the skill_focus pill (brand-coloured)', () => {
-    assert.match(js, /skill_focus/);
-    assert.match(js, /rv-pill is-brand/);
-  });
-  test('escapes interpolated card content', () => {
-    assert.match(js, /function escapeHtml/);
-  });
-});
+// LEGACYJS-0075 W6: reading-skill.js, reading-skill-exercise.js,
+// components/reading-questions.js, and reading-vocab-passage.js retired in
+// favour of Next ReadingSkillBehavior and ReadingDetail (`reading-detail-next-behavior.test.mjs`,
+// `tests/react/reading-practice-support.test.tsx`, `tests/react/reading-w6-behavior.test.tsx`).
 
-
-describe('Sprint 20.3 — L2 exercise JS (reading-skill-exercise.js)', () => {
-  const js = read('frontend/js/reading-skill-exercise.js');
-  test('loads one exercise + delegates Qs to the shared renderer with library "skill"', () => {
-    assert.match(js, /\/api\/reading\/skill\/'\s*\+\s*encodeURIComponent\(slug\)/);
-    assert.match(js, /window\.ReadingQuestions\.attach/);
-    assert.match(js, /library:\s*'skill'/);
-  });
-  test('displays the skill-focus banner', () => {
-    assert.match(js, /rv-skill-banner/);
-  });
-});
-
-
-describe('Sprint 20.3 — shared question renderer (reading-questions.js)', () => {
-  const js = read('frontend/js/components/reading-questions.js');
-  test('exposes window.ReadingQuestions.attach', () => {
-    assert.match(js, /window\.ReadingQuestions\s*=\s*\{[^}]*attach/);
-  });
-  test('supports all Phase-1 question types incl. matching_headings (D7 dropdown)', () => {
-    for (const t of ['mcq_single','true_false_not_given','yes_no_not_given','matching_headings']) {
-      assert.match(js, new RegExp(`'${t}'`), `missing renderer branch for ${t}`);
-    }
-  });
-  test('routes /check by library param + slug (vocab OR skill)', () => {
-    assert.match(js, /\/api\/reading\/' \+ session\.library/);
-  });
-  test('is XSS-safe (no innerHTML assignment anywhere — uses replaceChildren + textContent)', () => {
-    assert.ok(!/\.innerHTML\s*=/.test(js),
-      'reading-questions.js must not assign innerHTML (XSS guard)');
-    assert.match(js, /\.replaceChildren\(/);
-  });
-});
-
-
-describe('Sprint 20.3 — L1 page reuses the shared renderer', () => {
-  const js = read('frontend/js/reading-vocab-passage.js');
-  test('reading-vocab-passage.js calls ReadingQuestions.attach with library "vocab"', () => {
-    assert.match(js, /window\.ReadingQuestions\.attach/);
-    assert.match(js, /library:\s*'vocab'/);
-  });
-  test('the inline renderer was removed (extracted to the component)', () => {
-    assert.ok(!/function renderQuestion\(/.test(js),
-      'renderQuestion helper should have moved to the shared component');
-  });
-
+describe('Sprint 20.3 — L1 page library switcher', () => {
   const libHtml = read('frontend/pages/reading-vocab.html');
   test('the L1 library page also ships the library switcher', () => {
     assert.match(libHtml, /class="rv-libnav"/);

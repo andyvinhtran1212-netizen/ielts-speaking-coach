@@ -788,21 +788,9 @@ describe('Sprint 20.14d — reading callers pass `{ breaks: false }`', () => {
     );
   });
 
-  test('reading-skill-exercise.js passes { breaks: false }', () => {
-    const skill = read('frontend/js/reading-skill-exercise.js');
-    assert.match(
-      skill,
-      /renderMarkdown\(p\.body_markdown\s*\|\|\s*['"]{2}\s*,\s*\{\s*breaks:\s*false\s*\}\)/,
-    );
-  });
-
-  test('reading-vocab-passage.js passes { breaks: false }', () => {
-    const vocab = read('frontend/js/reading-vocab-passage.js');
-    assert.match(
-      vocab,
-      /renderMarkdown\(p\.body_markdown\s*\|\|\s*['"]{2}\s*,\s*\{\s*breaks:\s*false\s*\}\)/,
-    );
-  });
+  // LEGACYJS-0075 W6: reading-skill-exercise.js and reading-vocab-passage.js retired;
+  // Next Reading (`practice-reading-text.tsx`) passes `{ breaks: false }`
+  // (`reading-detail-next-behavior.test.mjs`, `tests/react/reading-practice-prompts.test.tsx`).
 
   test('writing-tips callers stay on the default (no opts arg)', () => {
     // Back-compat guard — if a future refactor accidentally flips the

@@ -141,32 +141,14 @@ def _js(name: str) -> str:
     return (BACKEND.parent / "frontend" / "public" / "js" / name).read_text(encoding="utf-8")
 
 
-# LEGACYJS-0075 W5c: listening-review.js retired; Next preview ownership lives in
-# app/(authed-listening-review)/listening/review/listening-review-workspace.tsx
-# (verified in frontend/tests/react/listening-w5c-behavior.test.tsx).
-def test_both_review_pages_read_the_preview_param():
-    assert "admin_test_id" in _js("reading-review.js")
-
-
-def test_both_pages_boot_without_an_attempt():
-    """An admin preview has no attempt — that IS the point. Requiring one would
-    make the page show its empty state instead of the paper."""
-    js = _js("reading-review.js")
-    assert "if (!id && !preview) { showState('empty'); return; }" in js
-
-
-def test_the_student_branch_is_untouched():
-    """The preview must be an added branch, not a rewrite of the path every
-    student uses to see their own marked paper."""
-    rd = _js("reading-review.js")
-    assert "/api/reading/test/attempts/' + encodeURIComponent(attemptId) + '/review'" in rd
-
-
+# LEGACYJS-0075 W5c+W6: listening-review.js and reading-review.js retired; Next preview
+# ownership lives in ListeningReviewWorkspace and ReadingReviewWorkspace
+# (verified behaviorally in frontend/tests/react/listening-w5c-behavior.test.tsx
+# and frontend/tests/react/reading-w6-behavior.test.tsx).
 def test_the_preview_urls_match_the_endpoints_that_exist():
     """A path typo here is invisible until an admin clicks it."""
     assert '@admin_router.get("/tests/{test_id}/preview")' in _src("routers/listening/admin_audit.py")
 
-    assert "/admin/reading/content/tests/' + encodeURIComponent(previewId) + '/preview'" in _js("reading-review.js")
     rd = _src("routers/admin_reading.py")
     assert 'prefix="/admin/reading/content"' in rd
     assert '@router.get("/tests/{test_uuid}/preview")' in rd
@@ -197,18 +179,6 @@ def _html(name: str) -> str:
     ).read_text(encoding="utf-8")
 
 
-def test_both_pages_consume_the_preview_flag():
-    """The backend has always SENT `preview: true`; nothing read it."""
-    js = _js("reading-review.js")
-    assert "function applyPreviewMode(d)" in js
-    assert "if (!d || !d.preview) return;" in js
-    assert "classList.add('is-exam-preview')" in js
-    # …and it is actually CALLED. A defined-but-never-invoked helper is the
-    # same bug with more code.
-    assert "        applyPreviewMode(d);\n        render(d);" in js, \
-        "reading-review.js: applyPreviewMode is not called before render"
-
-
 def test_the_suppression_is_a_class_not_a_renderer_branch():
     """Branching the renderer is how the preview drifts from the student page.
     A class on <body> leaves the student path byte-identical."""
@@ -235,7 +205,6 @@ def test_the_wrong_answer_styling_is_neutralised():
 
 
 def test_each_page_says_out_loud_that_it_is_a_preview():
-    assert "XEM TRƯỚC" in _js("reading-review.js")
     assert 'id="lr-preview-banner"' in _html("listening-review.html")
     assert 'id="rr-preview-banner"' in _html("reading-review.html")
 

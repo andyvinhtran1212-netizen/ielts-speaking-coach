@@ -15,7 +15,8 @@ const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const PAGE_NAMES = ['reading-vocab', 'reading-skill', 'reading-test', 'reading-mini-test'];
 const PAGES = PAGE_NAMES.map((name) => read('pages', `${name}.html`));
-const CONTROLLERS = PAGE_NAMES.map((name) => read('js', `${name}.js`));
+// LEGACYJS-0075 W6: reading-vocab.js, reading-skill.js, reading-test.js, and
+// reading-mini-test.js retired in favour of Next Reading library routes.
 const ROUTES = ['/reading/vocab', '/reading/skill', '/reading/test', '/reading/mini-test'];
 const ACTIVE_LABELS = ['Vocab Reading', 'Skill Practice', 'Full Tests', 'Mini Tests'];
 const NEXT_SHELLS = ['vocab', 'skill', 'test', 'mini-test'].map((name) =>
@@ -75,40 +76,10 @@ describe('Reading libraries — shared information hierarchy', () => {
   });
 });
 
-describe('Reading libraries — card and filter behavior', () => {
-  it('renders explicit card CTAs and live summary text in every controller', () => {
-    for (const [index, js] of CONTROLLERS.entries()) {
-      assert.match(js, /rv-card__cta/,
-        `${PAGE_NAMES[index]} missing visible card action`);
-      assert.match(js, /rv-result-count/,
-        `${PAGE_NAMES[index]} missing result-count wiring`);
-      assert.match(js, /clear-filters/,
-        `${PAGE_NAMES[index]} missing reset wiring`);
-      assert.match(js, /setAttribute\('aria-label'/,
-        `${PAGE_NAMES[index]} missing descriptive card label`);
-      assert.match(js, /revealActiveLibraryTab/,
-        `${PAGE_NAMES[index]} does not reveal its active mobile tab`);
-    }
-  });
-
-  it('does not invent full-test defaults for mini tests', () => {
-    const mini = CONTROLLERS[3];
-    assert.match(mini, /passage_count \|\| 1/);
-    assert.match(mini, /total_questions \|\| '—'/);
-    assert.match(mini, /time_limit_minutes \|\| '—'/);
-  });
-
-  it('uses the API exact total and distinguishes it from the rendered page', () => {
-    for (const [index, js] of CONTROLLERS.entries()) {
-      assert.match(js, /renderSummary\(res\)/,
-        `${PAGE_NAMES[index]} does not pass the canonical response to its summary`);
-      assert.match(js, /typeof res\?\.total === 'number'/,
-        `${PAGE_NAMES[index]} does not prefer the API exact total`);
-      assert.match(js, /total > shown[\s\S]*đang hiển thị/,
-        `${PAGE_NAMES[index]} does not distinguish total matches from rendered cards`);
-    }
-  });
-});
+// LEGACYJS-0075 W6: controller regex checks over deleted reading-{vocab,skill,test,mini-test}.js
+// retired; card CTAs, aria-label, result totals (`total > shown`), reset filters, and mini-test
+// non-fabricated defaults live in Next Reading library behaviors (`reading-w6-behavior.test.tsx`,
+// `reading-test-meta-s072.test.tsx`, `reading-libraries-and-search-labels.test.tsx`).
 
 describe('Reading libraries — responsive and accessible styling', () => {
   it('provides touch targets, mobile horizontal tabs, and reduced motion', () => {

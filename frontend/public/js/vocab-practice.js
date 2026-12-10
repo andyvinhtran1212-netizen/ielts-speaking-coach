@@ -6,7 +6,7 @@
  * hai bản trôi khỏi nhau và cổng parity chỉ so được vỏ.
  *
  * KHÔNG tự gọi `initSupabase`: bản legacy gọi ngay trước khi gọi `mount()`, bản
- * Next để `AuthedShell` lo — cùng khuôn `/js/full-test.js`.
+ * Next để `AuthedShell` lo (LEGACYJS-0075 W6).
  */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
