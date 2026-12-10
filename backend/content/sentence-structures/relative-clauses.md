@@ -178,13 +178,9 @@ learning_blocks:
 <!-- anchor: relative-clauses.overview -->
 ## Tóm tắt
 
-Đọc bài này khi bạn hay viết nhiều câu đơn rời rạc hoặc lúng túng giữa *who, which, that, whose* và vị trí đặt dấu phẩy. Mệnh đề quan hệ (Relative Clause) đứng ngay sau danh từ để làm rõ hoặc bổ sung thông tin cho danh từ đó, giúp bài IELTS Writing và Speaking đạt độ đa dạng cấu trúc cao hơn.
+Đọc bài này khi bạn hay viết câu đơn rời rạc hoặc lúng túng giữa *who, which, that, whose* và dấu phẩy. Mệnh đề quan hệ bổ nghĩa cho danh từ đứng trước (hoặc dùng *, which* bình luận cả mệnh đề trước), giúp bài IELTS đạt độ đa dạng ngữ pháp cao hơn.
 
 <!-- learning-block: relative-clause-reference -->
-
-Xem vị trí mệnh đề quan hệ nằm ngay trong cụm danh từ chủ ngữ ở [Hình 1](#fig-1).
-
-<!-- learning-block: relative-noun-phrase-fig -->
 
 <!-- anchor: relative-clauses.who-which-that -->
 ## Đại từ và trạng từ quan hệ
@@ -206,7 +202,7 @@ Xem vị trí mệnh đề quan hệ nằm ngay trong cụm danh từ chủ ng�
 Hãy thử che mệnh đề quan hệ đi và hỏi người nghe có biết rõ bạn đang nói tới đối tượng nào không:
 
 - **Không rõ nếu bỏ đi:** đó là **Defining** (xác định), **không dùng dấu phẩy**, dùng được *who, which, that*: *The book **that I borrowed** is useful.*
-- **Đã rõ dù bỏ đi:** đó là **Non-defining** (không xác định, chỉ thêm thông tin phụ), **bắt buộc có dấu phẩy**, chỉ dùng *who, which, whose, where, when*, **không dùng *that***: *My sister, **who lives in London**, is visiting next week.*
+- **Đã rõ dù bỏ đi:** đó là **Non-defining** (không xác định, chỉ thêm thông tin phụ), **bắt buộc có dấu phẩy**, dùng *who, whom, which, whose, where, when*, **không dùng *that***: *My sister, **who lives in London**, is visiting next week.*
 
 <!-- anchor: relative-clauses.defining.no-commas -->
 ## Mệnh đề quan hệ xác định (Defining)
@@ -221,6 +217,10 @@ Bạn có thể **lược bỏ** *who, which, that* khi từ đó đóng vai tr�
 - *The article **(that/which)** I read yesterday was insightful.* (tân ngữ, bỏ được)
 - *The article **that** explains conditionals is helpful.* (chủ ngữ của *explains*, không bỏ được)
 
+Xem vị trí mệnh đề quan hệ nằm ngay trong cụm danh từ chủ ngữ ở [Hình 1](#fig-1).
+
+<!-- learning-block: relative-noun-phrase-fig -->
+
 <!-- anchor: relative-clauses.non-defining.comma-rule -->
 ## Mệnh đề quan hệ không xác định (Non-defining)
 
@@ -229,7 +229,7 @@ Mệnh đề không xác định bổ sung thông tin phụ cho một danh từ 
 - *Hanoi, **which is the capital of Vietnam**, has a rich history.*
 - *My sister, **who lives in London**, is visiting next week.*
 
-Ba quy tắc bắt buộc với loại này: luôn có dấu phẩy bao quanh, **không dùng *that***, và **không lược bỏ** đại từ quan hệ dù nó làm tân ngữ. Bạn cũng có thể dùng *, which* để bình luận về **cả mệnh đề trước**: *She passed every module, **which** surprised her tutor.* Xem cấu trúc hai tầng khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
+Ba quy tắc bắt buộc với loại này: luôn tách bằng dấu phẩy (**hai dấu phẩy** khi nằm giữa câu, **một dấu phẩy đứng trước** khi nằm cuối câu), **không dùng *that***, và **không lược bỏ** đại từ quan hệ dù nó làm tân ngữ. Bạn cũng có thể dùng *, which* để bình luận về **cả mệnh đề trước**: *She passed every module, **which** surprised her tutor.* Xem cấu trúc hai tầng khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
 
 <!-- learning-block: relative-clause-levels-fig -->
 
@@ -298,14 +298,14 @@ Không rút gọn tùy tiện khi mệnh đề không có động từ hành đ�
 
 *I visited a coastal town last summer. Its seafood market is famous across the region.*
 
-Đáp án: *I visited a coastal town **whose** seafood market is famous across the region last summer.* (hoặc đặt trạng ngữ thời gian ở đầu câu: *Last summer, I visited a coastal town **whose** seafood market is famous across the region.*)
+Đáp án: *Last summer, I visited a coastal town **whose** seafood market is famous across the region.* (Đặt *Last summer* ở đầu câu để tránh gắn nhầm mốc quá khứ vào *is famous* ở hiện tại.)
 
 <!-- anchor: relative-clauses.compare-with.complex-sentence -->
 ## Tóm tắt nhanh
 
 | Tiêu chí | Defining | Non-defining |
 |----------|----------|--------------|
-| Dấu phẩy | Không có | Có ở hai đầu |
+| Dấu phẩy | Không có | Có (2 dấu giữa câu / 1 dấu cuối câu) |
 | Dùng *that* | Được | Không được |
 | Lược đại từ tân ngữ | Được | Không được |
 | Chức năng | Xác định danh từ nào | Bổ sung thông tin thêm |

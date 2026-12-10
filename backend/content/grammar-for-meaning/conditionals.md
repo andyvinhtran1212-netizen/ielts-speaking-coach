@@ -66,7 +66,7 @@ anchors:
     location: '### Lỗi 1: Dùng will sau if ở điều kiện loại 1'
     type: pitfall
   - id: conditionals.type2.second-conditional
-    location: '## Loại 2: Giả định không có thật ở hiện tại'
+    location: '## Loại 2: Giả định không có thật ở hiện tại hoặc tương lai'
     type: section
   - id: conditionals.type2.structure
     location: '### Cấu trúc loại 2 và biến thể'
@@ -100,7 +100,7 @@ learning_blocks:
         value: Zero · if + present, present
       - label: Có thể xảy ra
         value: First · if + present, will
-      - label: Giả định hiện tại
+      - label: Giả định hiện tại / tương lai
         value: Second · if + past, would
       - label: Quá khứ không đổi được
         value: Third · if + had V3, would have V3
@@ -161,7 +161,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 1
     title: Thì trong mệnh đề if loại 1
-    prompt: "If the train ___ delayed tomorrow, we will take an earlier coach."
+    prompt: "If the train ___ delayed tomorrow, we will take the next coach."
     options:
       - text: will be
         feedback: Sai. Trong câu điều kiện dự đoán loại 1, mệnh đề "if" dùng Present Simple, không dùng "will".
@@ -191,7 +191,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 3
     title: Chọn đúng unless và in case
-    prompt: "Always keep a backup copy of your notes ___ your laptop stops working."
+    prompt: "Always keep a backup copy of your notes beforehand ___ your laptop stops working."
     options:
       - text: in case
         feedback: Đúng. "In case" nói về việc chuẩn bị trước phòng khi sự cố xảy ra.
@@ -225,7 +225,7 @@ If + Present Simple, Present Simple
 <!-- anchor: conditionals.type1.first-conditional -->
 ## Loại 1: Điều kiện có thể xảy ra
 
-Dùng cho tình huống có thật và khả năng xảy ra cao ở tương lai. Xem tách hai tầng mệnh đề của câu loại 1 ở [Hình 1](#fig-1).
+Dùng cho tình huống có thật và khả năng mở có thể xảy ra ở tương lai (kể cả khi xác suất thấp). Xem tách hai tầng mệnh đề của câu loại 1 ở [Hình 1](#fig-1).
 
 <!-- learning-block: conditionals-clause-fig -->
 
@@ -240,9 +240,9 @@ If + Present Simple, will / can / may / might / should + V nguyên mẫu
 - *If the sky **clears up**, we **might go** for a walk.*
 
 <!-- anchor: conditionals.type2.second-conditional -->
-## Loại 2: Giả định không có thật ở hiện tại
+## Loại 2: Giả định không có thật ở hiện tại hoặc tương lai
 
-Dùng cho điều giả định khó xảy ra hoặc trái với thực tế hiện tại.
+Dùng cho điều giả định khó xảy ra ở tương lai hoặc trái với thực tế hiện tại.
 
 <!-- anchor: conditionals.type2.structure -->
 ### Cấu trúc loại 2 và biến thể
@@ -295,7 +295,7 @@ Ngoài *if*, IELTS Writing và Speaking hay dùng bốn từ nối sau để di�
 
 - **Sai:** *If it **will rain** tomorrow, I'll stay home.*
 - **Đúng:** *If it **rains** tomorrow, I'll stay home.*
-- **Vì sao:** Tiếng Việt dùng "nếu... sẽ...", nên người học hay đưa *will* vào vế điều kiện. Trong mẫu dự đoán loại 1, *if* đã mang nghĩa tương lai nên động từ chia hiện tại đơn (chỉ ngoại lệ hiếm kiểu lịch sự như *If you will wait a moment...*).
+- **Vì sao:** Tiếng Việt dùng "nếu... sẽ...", nên người học hay đưa *will* vào vế điều kiện. Trong câu điều kiện dự đoán loại 1, mệnh đề *if* dùng hiện tại đơn (chỉ dùng *will / won't* sau *if* khi diễn đạt sự sẵn lòng, từ chối hoặc yêu cầu lịch sự như *If you will wait a moment...*, *If he won't listen...*).
 
 Xem đối chiếu hai ví dụ sửa lỗi thêm *will* sau *if* ở [Hình 2](#fig-2).
 
@@ -312,7 +312,7 @@ Xem đối chiếu hai ví dụ sửa lỗi thêm *will* sau *if* ở [Hình 2](
 
 - **Sai:** *If she **would have called**, I would have answered.*
 - **Đúng:** *If she **had called**, I would have answered.*
-- **Vì sao:** Mệnh đề *if* lùi về Past Simple (loại 2) hoặc Past Perfect (loại 3); *would* nằm ở mệnh đề kết quả.
+- **Vì sao:** Trong câu điều kiện giả định thông thường (loại 2 và 3), mệnh đề *if* lùi về Past Simple hoặc Past Perfect, còn *would* đặt ở mệnh đề kết quả (ngoại lệ hiếm dùng *would* để nói lời yêu cầu lịch sự hoặc sự sẵn lòng).
 
 ### Lỗi 4: Dùng unless kèm phủ định sai nghĩa
 
@@ -360,6 +360,6 @@ Xem đối chiếu hai ví dụ sửa lỗi thêm *will* sau *if* ở [Hình 2](
 |------|-----------|---------------|---------|
 | Loại 0 | Present Simple | Present Simple | Sự thật, quy luật |
 | Loại 1 | Present Simple | *will / can / may* + V | Thực tế ở tương lai |
-| Loại 2 | Past Simple (*were*) | *would / could / might* + V | Giả định hiện tại |
+| Loại 2 | Past Simple (*were*) | *would / could / might* + V | Giả định hiện tại / tương lai |
 | Loại 3 | Past Perfect | *would / could / might have* + V3 | Giả định quá khứ |
 | Hỗn hợp | Past Perfect | *would* + V | Quá khứ ảnh hưởng hiện tại |

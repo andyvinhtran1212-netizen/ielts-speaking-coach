@@ -210,16 +210,16 @@ learning_blocks:
 <!-- anchor: simple-sentence.overview -->
 ## Tóm tắt
 
-Đọc bài này khi bạn muốn viết chắc câu tiếng Anh trước khi ghép lên câu ghép hay câu phức, hoặc hay bị lỗi câu cụt và câu dính trong IELTS Writing. Một **câu đơn** (simple sentence) chỉ gồm đúng **một mệnh đề độc lập** có đủ chủ ngữ và động từ chính diễn đạt ý trọn vẹn, dù câu ngắn vài từ hay được mở rộng rất dài bằng cụm trạng ngữ.
+Đọc bài này khi bạn muốn viết chắc câu tiếng Anh hoặc hay mắc lỗi câu cụt, câu dính trong IELTS Writing. Một **câu đơn** chỉ gồm **một mệnh đề độc lập** có đủ chủ ngữ và động từ chính trọn nghĩa, dù ngắn vài từ hay mở rộng dài bằng cụm trạng ngữ.
 
 <!-- learning-block: simple-sentence-core -->
 
 <!-- anchor: simple-sentence.structure -->
 ## Cấu trúc
 
-### Năm mẫu câu cơ bản
+### Năm mẫu câu cơ bản và trạng ngữ bắt buộc
 
-Mọi câu đơn trong tiếng Anh đều xoay quanh năm khung cốt lõi:
+Phần lớn câu đơn phổ biến xoay quanh năm khung cốt lõi sau, cộng thêm hai mẫu có **trạng ngữ bắt buộc** (*A*) với các động từ như *put, place, live* (*S + V + A*, *S + V + O + A*):
 
 ```
 1. S + V             Birds fly.
@@ -229,7 +229,7 @@ Mọi câu đơn trong tiếng Anh đều xoay quanh năm khung cốt lõi:
 5. S + V + O + C     They called him a hero.
 ```
 
-Trong đó **S** là chủ ngữ (danh từ, đại từ, danh động từ *V-ing* hoặc cụm danh từ), **V** là động từ chính chia thì (hành động, trạng thái hoặc trợ động từ + động từ), **O** là tân ngữ, và **C** là bổ ngữ. Xem sơ đồ tách từng thành phần và phần trạng ngữ tùy chọn ở [Hình 1](#fig-1).
+Trong đó **S** là chủ ngữ (danh từ, đại từ, danh động từ *V-ing* hoặc cụm danh từ), **V** là động từ chính chia thì (hành động, trạng thái hoặc trợ động từ + động từ), **O** là tân ngữ, và **C** là bổ ngữ. Một số động từ bắt buộc đi cùng cụm nơi chốn hoặc trạng ngữ (*She **lives** **in Hanoi**.* / *She **put** the keys **on the table**.*, bỏ *on the table* là thiếu nghĩa). Xem sơ đồ tách từng thành phần và trạng ngữ tùy chọn ở [Hình 1](#fig-1).
 
 <!-- learning-block: simple-sentence-patterns-fig -->
 
@@ -254,10 +254,10 @@ Bạn có thể làm câu đơn giàu thông tin hơn bằng cụm giới từ, 
 <!-- anchor: simple-sentence.recognition -->
 ## Dấu hiệu nhận biết
 
-Không có từ khóa cố định cho câu đơn; bạn nhận biết bằng cách đếm mệnh đề:
+Không có từ khóa cố định cho câu đơn; bạn nhận biết dựa vào **số lượng và quan hệ giữa các mệnh đề**:
 
-- **Là câu đơn** khi chỉ có **một** cụm chủ ngữ và vị ngữ chính (kể cả khi chủ ngữ ghép hay vị ngữ ghép), không có liên từ phụ thuộc (*because, although, if, when...*) và không có mệnh đề quan hệ (*who, which, that...*).
-- **Không phải câu đơn** khi có hai mệnh đề độc lập nối bằng *and, but, so* (câu ghép), hoặc có ít nhất một mệnh đề phụ thuộc (câu phức).
+- **Là câu đơn** khi toàn câu chỉ có **một** mệnh đề độc lập (kể cả khi chủ ngữ ghép hay vị ngữ ghép) và không chứa thêm mệnh đề phụ thuộc nào khác.
+- **Không phải câu đơn** khi có từ hai mệnh đề độc lập nối bằng dấu phẩy + liên từ đẳng lập (*and, but, so...*) hoặc dấu chấm phẩy (;) (câu ghép), hoặc có ít nhất một mệnh đề phụ thuộc, kể cả khi từ nối bị lược như *The book **(that) I bought** arrived* hay *I think **(that) she is right*** (câu phức).
 
 <!-- anchor: simple-sentence.compare-with -->
 ## So sánh với
@@ -265,8 +265,8 @@ Không có từ khóa cố định cho câu đơn; bạn nhận biết bằng c�
 | Loại câu | Thành phần mệnh đề | Ví dụ |
 |----------|-------------------|-------|
 | **Simple** | 1 mệnh đề độc lập | *She studies English every evening.* |
-| **Compound** | Từ 2 mệnh đề độc lập + liên từ đẳng lập | *She studies English, **and** she practises speaking daily.* |
-| **Complex** | 1 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | ***Although** she is busy, she studies English.* |
+| **Compound** | Từ 2 mệnh đề độc lập (nối bằng dấu phẩy + liên từ hoặc dấu chấm phẩy) | *She studies English, **and** she practises daily.* / *I called**;** she answered.* |
+| **Complex** | 1 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | ***Although** she is busy, she studies.* / *The book **I bought** arrived.* |
 | **Compound-Complex** | Từ 2 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | *She studies hard **because** she wants Band 7, **and** her scores are rising.* |
 
 <!-- anchor: simple-sentence.common-mistakes -->

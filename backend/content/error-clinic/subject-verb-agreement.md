@@ -171,7 +171,7 @@ learning_blocks:
 <!-- anchor: subject-verb-agreement.overview -->
 ## Tóm tắt
 
-Đọc bài này khi bạn hay quên thêm *-s* cho chủ ngữ số ít hoặc bị danh từ đứng gần động từ đánh lừa. Tiếng Việt không chia động từ theo số, nên người học rất dễ mắc lỗi này trong IELTS Writing và Speaking. Nguyên tắc cốt lõi là tìm đúng **danh từ chính của chủ ngữ**, rồi mới chia động từ theo số ít hay số nhiều.
+Đọc bài này khi bạn hay quên *-s* cho chủ ngữ số ít hoặc bị danh từ đứng gần động từ đánh lừa. Tiếng Việt không chia động từ theo số, nên hãy tìm đúng **danh từ chính của chủ ngữ** trước khi chia số ít hay số nhiều trong IELTS Writing và Speaking.
 
 <!-- learning-block: agreement-head-map -->
 
@@ -216,21 +216,22 @@ Các danh từ chỉ nhóm như *team, family, government, committee, staff, com
 
 Trong tiếng Anh Anh, bạn có thể dùng số nhiều khi nhấn mạnh từng cá nhân trong nhóm (*The team **are** arguing among themselves*). Trong bài thi IELTS, cả hai cách đều được chấp nhận miễn là bạn **nhất quán** giữa động từ và đại từ quy chiếu (*it* hoặc *they*) trong cùng câu và đoạn.
 
-### Bẫy 3: Đại từ bất định
+### Bẫy 3: Đại từ bất định và lượng từ (*each, every, none...*)
 
-| Nhóm đại từ | Cách chia | Ví dụ |
-|-------------|-----------|-------|
-| *everyone, everybody, someone, anyone, nobody, no one, each, every, either, neither, one* | Luôn **số ít** | ***Everyone is** welcome.* / ***Each student has** a card.* |
+| Nhóm từ | Cách chia | Ví dụ |
+|---------|-----------|-------|
+| *everyone, everybody, someone, anyone, nobody, no one, each, either, neither, one* | Luôn **số ít** | ***Everyone is** welcome.* / ***Each** student **has** a card.* |
+| *every* + danh từ số ít | Luôn **số ít** | ***Every student has** a card.* (*every* không đứng độc lập thiếu danh từ) |
 | *both, few, many, others, several* | Luôn **số nhiều** | ***Several** options **are** available.* |
-| *all, some, most, any, none* | Theo danh từ đi sau *of* | ***All** the information **is** clear.* / ***All** the files **are** ready.* |
+| *all, some, most, any, none* | Theo danh từ sau *of* (*none of* + số nhiều dùng được cả **số ít** trang trọng và **số nhiều**) | ***None** of the water **is** clean.* / ***None** of the files **is / are** ready.* |
 
 ### Bẫy 4: There is và There are
 
-Động từ sau *there* chia theo **danh từ đứng ngay sau nó**:
+Động từ sau *there* thường chia theo **danh từ đứng ngay sau nó**:
 
 - *There **is** a serious problem with the schedule.* (số ít)
 - *There **are** several reasons for this trend.* (số nhiều)
-- *There **is** a notebook and two pens on the desk.* (danh từ đầu tiên *a notebook* là số ít)
+- *There **is** a notebook and two pens on the desk.* (trong văn nói hay chia theo danh từ đầu tiên *a notebook*; trong IELTS Writing trang trọng, nên tránh bắt đầu danh sách hỗn hợp bằng *there is + ít + nhiều*, hãy đảo số nhiều lên trước *There **are** two pens and a notebook...* hoặc viết *Two pens and a notebook **are** on the desk.*)
 
 ### Bẫy 5: Either...or và Neither...nor
 
@@ -318,7 +319,7 @@ Xem đối chiếu các bẫy chia động từ số ít hay gặp này ở [Hì
 ## Tóm tắt nhanh
 
 - Bước đầu tiên luôn là bỏ tạm cụm giới từ (*of, with, in...*) để tìm **danh từ chính** làm chủ ngữ.
-- *Everyone, nobody, each, every, one of the + số nhiều, the number of* luôn đi với động từ **số ít**.
+- *Everyone, nobody, each, every + danh từ số ít, one of the + số nhiều, the number of* luôn đi với động từ **số ít** (với *none of + danh từ số nhiều*, văn trang trọng dùng **số ít**, giao tiếp hay dùng **số nhiều**).
 - *A number of + số nhiều, both, few, many, several* luôn đi với động từ **số nhiều**.
-- *There is/are* chia theo danh từ đứng ngay sau; *either...or / neither...nor* chia theo chủ ngữ **gần động từ nhất**.
+- *There is/are* thường chia theo danh từ đứng ngay sau trong văn nói (trong IELTS Writing trang trọng, tránh ghép *there is + danh từ ít and danh từ nhiều*); *either...or / neither...nor* chia theo chủ ngữ **gần động từ nhất**.
 - Danh từ tập hợp có thể đi với số ít hoặc số nhiều theo Anh Mỹ/Anh Anh, nhưng phải **nhất quán** với đại từ trong câu.

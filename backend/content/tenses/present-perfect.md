@@ -109,7 +109,7 @@ learning_blocks:
       - text: I took the IELTS test last year.
         feedback: Đúng. Past Simple phù hợp với mốc thời gian đã khép lại "last year".
     correct_index: 1
-    kp_anchor: present-perfect.common-mistake.past-simple-where-pp-needed
+    kp_anchor: present-perfect.compare-with.past-simple
   - id: present-perfect-check-2
     type: check
     kind: microcheck
@@ -169,7 +169,7 @@ learning_blocks:
   - id: present-perfect-errors-fig
     type: figure
     figure: error-pair
-    title: Sửa lỗi mốc thời gian, V2/V3 và since/for (Lỗi 1, 5, 6)
+    title: Sửa lỗi mốc thời gian, V2/V3 và since/for
     alt_vi: Đối chiếu lỗi dùng Present Perfect với last year, dùng sai V2 saw thay cho V3 seen, và nhầm since với for.
     lang: en
     pairs:
@@ -210,10 +210,6 @@ learning_blocks:
 Đọc bài này khi bạn hay dùng chung Past Simple cho mọi việc đã xảy ra hoặc ghép nhầm *have/has + V3* với *last year, yesterday*. Tiếng Việt dùng một chữ "đã", còn tiếng Anh tách riêng việc nằm gọn trong quá khứ (Past Simple) với việc bắt đầu trước đây nhưng **vẫn nối tới hiện tại** (Present Perfect).
 
 <!-- learning-block: present-perfect-timeline -->
-
-Xem trục thời gian đối chiếu hành động nối tới hiện tại và mốc đã khép lại ở [Hình 1](#fig-1).
-
-<!-- learning-block: present-perfect-timeline-fig -->
 
 <!-- anchor: present-perfect.structure.have-pp -->
 ## Cấu trúc
@@ -282,11 +278,15 @@ Rất hay gặp trong IELTS Writing Task 2 và Speaking Part 3 khi nói về s�
 
 | Tiêu chí | Present Perfect | Past Simple |
 |----------|----------------|-------------|
-| Khung thời gian | Vẫn mở tới hiện tại (*since, for, so far, today*) | Đã đóng hoàn toàn (*yesterday, in 2018, last week*) |
+| Khung thời gian | Người nói xem là **chưa khép lại** tới hiện tại (*so far, since 2020*, hoặc *today* khi ngày chưa qua) | Người nói xem là **đã đóng** hoàn toàn (*yesterday, last week*, hoặc *for 5 years / this morning* khi đã kết thúc) |
 | Trọng tâm | Kết quả hiện tại hoặc trải nghiệm tổng | Thời điểm hoặc câu chuyện đã qua |
 | Ví dụ | *I **have lost** my key.* (giờ vẫn chưa tìm thấy) | *I **lost** my key at school yesterday.* |
 
-Cũng cần phân biệt *been* và *gone*: *She **has gone** to Hue* (đã đi và hiện còn ở Huế), còn *She **has been** to Hue* (đã từng tới Huế và đã quay về).
+Cũng cần phân biệt *been* và *gone*: *She **has gone** to Hue* (đã đi và chưa về, có thể đang trên đường hoặc đang ở Huế), còn *She **has been** to Hue* (đã từng tới Huế và đã quay về).
+
+Xem trục thời gian đối chiếu hành động nối tới hiện tại và mốc đã khép lại ở [Hình 1](#fig-1).
+
+<!-- learning-block: present-perfect-timeline-fig -->
 
 ## Lỗi người Việt hay gặp
 
@@ -301,7 +301,7 @@ Cũng cần phân biệt *been* và *gone*: *She **has gone** to Hue* (đã đi 
 
 - **Sai:** *I **have visited** Hue **last year**.*
 - **Đúng:** *I **visited** Hue **last year**.*
-- **Vì sao:** *Last year, yesterday, in 2019* đặt sự việc trọn vẹn vào quá khứ đã đóng (chỉ riêng *since + mốc bắt đầu* mới nối tới hiện tại).
+- **Vì sao:** *Last year, yesterday, in 2019* đặt sự việc trọn vẹn vào quá khứ đã đóng (muốn nối tới hiện tại thường dùng *since + mốc bắt đầu* hoặc *for + khoảng thời gian* đang tiếp diễn).
 
 ### Lỗi 3: Dùng sai V2 thay cho V3 hoặc quên have/has
 
@@ -350,7 +350,7 @@ Xem tổng hợp đối chiếu ba lỗi tiêu biểu ở [Hình 2](#fig-2).
 ## Tóm tắt nhanh
 
 - Công thức cốt lõi: **Subject + have / has + V3** (luôn dùng phân từ hai, không dùng V2).
-- Chọn Present Perfect khi khung thời gian **vẫn mở tới hiện tại** (*since, for, yet, already, just, in recent years*).
+- Chọn Present Perfect khi người nói xem khung thời gian **vẫn mở tới hiện tại** (*so far, in recent years, since 2020*, hay *for + khoảng thời gian / today* khi còn tiếp diễn); nếu giai đoạn đó đã khép hẳn (*I lived there for 5 years*, *I saw her today* khi buổi đó đã qua), dùng Past Simple.
 - Không ghép Present Perfect với trạng ngữ chỉ mốc quá khứ đã khép lại như *yesterday, last week, in 2019*.
 - *Since* đi với **mốc bắt đầu**, *for* đi với **khoảng thời gian**.
-- *Has gone to* = đi chưa về; *has been to* = từng đến và đã về.
+- *Has gone to* = đã đi và chưa về; *has been to* = từng đến và đã về.
