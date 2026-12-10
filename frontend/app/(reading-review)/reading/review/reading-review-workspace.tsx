@@ -53,12 +53,22 @@ import {
   ReviewQuestionContext,
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
+import { getBrowserJson } from '@/lib/browser-api';
+import {
+  READING_MULTI_WEAK_ERROR_MODEL,
+  READING_MULTI_WEAK_TIMEOUT_MS,
+  resolveReadingMultiWeakModel,
+} from '@/lib/reading-review-multi-weak.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type PassageMode = 'original' | 'translation';
 type ReviewFilter = 'wrong' | 'blank' | 'all' | 'correct';
 type EvidenceTarget = { questionNumber: number; passageOrder: number };
+type DiagnosticState =
+  | { ownerKey: string; status: 'loading' }
+  | { ownerKey: string; status: 'ready'; payload: unknown }
+  | { ownerKey: string; status: 'error' };
 
 const QUESTION_TYPE_LABELS: Readonly<Record<string, string>> = READING_QUESTION_LABELS;
 const ANSWER_VERDICTS = { correct: '✓ Đúng', incorrect: '✗ Sai', blank: 'Bỏ trống' };
@@ -559,6 +569,8 @@ export function ReadingReviewWorkspace() {
   const [evidenceSelections, setEvidenceSelections] = useState<Record<number, EvidenceSelection>>({});
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<ReviewFilter>('all');
+  const [diagnostic, setDiagnostic] = useState<DiagnosticState | null>(null);
+  const [multiWeakOpen, setMultiWeakOpen] = useState(false);
   const v2 = useReviewV2().enabled;
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const reviewHeaderRef = useRef<HTMLElement | null>(null);
@@ -705,6 +717,71 @@ export function ReadingReviewWorkspace() {
   const [vocabUnits, setVocabUnits] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    setMultiWeakOpen(false);
+    if (
+      phase !== 'ready'
+      || !ownerKey
+      || !data?.attemptId
+      || data.preview
+      || params?.anonId
+      || status !== 'signed-in'
+      || typeof window.api?.getWith !== 'function'
+    ) {
+      setDiagnostic(null);
+      return undefined;
+    }
+    const currentOwnerKey = ownerKey;
+    const controller = new AbortController();
+    let disposed = false;
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (disposed || settled) return;
+      settled = true;
+      controller.abort();
+      setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
+    }, READING_MULTI_WEAK_TIMEOUT_MS);
+    const diagnosticRequest = getBrowserJson('/api/reading/diagnostic', undefined, controller.signal, { noRedirect: true });
+    if (!diagnosticRequest || typeof diagnosticRequest.then !== 'function') {
+      window.clearTimeout(timeoutId);
+      setDiagnostic(null);
+      return undefined;
+    }
+    setDiagnostic({ ownerKey: currentOwnerKey, status: 'loading' });
+    void diagnosticRequest
+      .then((payload) => {
+        window.clearTimeout(timeoutId);
+        if (disposed || settled || controller.signal.aborted) return;
+        settled = true;
+        setDiagnostic({ ownerKey: currentOwnerKey, status: 'ready', payload });
+      })
+      .catch(() => {
+        window.clearTimeout(timeoutId);
+        if (disposed || settled || controller.signal.aborted) return;
+        settled = true;
+        setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
+      });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [data?.attemptId, data?.preview, ownerKey, params?.anonId, phase, status]);
+
+  const multiWeak = useMemo(() => {
+    if (phase !== 'ready' || !ownerKey || !data?.attemptId || data.preview || params?.anonId || status !== 'signed-in') {
+      return null;
+    }
+    if (!diagnostic || diagnostic.ownerKey !== ownerKey || diagnostic.status === 'loading') {
+      return null;
+    }
+    if (diagnostic.status === 'error') {
+      return READING_MULTI_WEAK_ERROR_MODEL;
+    }
+    const model = resolveReadingMultiWeakModel(diagnostic.payload, data.attemptId, SKILL_LABELS);
+    return model.mode === 'hidden' ? null : model;
+  }, [data?.attemptId, data?.preview, diagnostic, ownerKey, params?.anonId, phase, status]);
+
+  useEffect(() => {
     setVocabUnits({});
     if (phase !== 'ready' || !data?.review || data.preview || params?.anonId || status !== 'signed-in') return undefined;
     const terms = collectVocabLookupTerms(data.review);
@@ -808,6 +885,55 @@ export function ReadingReviewWorkspace() {
           aria-label={`Luyện kỹ năng ${skill.label} (${skill.correct}/${skill.total})`}
           key={skill.key}
         ><span className="rr-skill-chip__name">{skill.label}</span><span className="rr-skill-chip__count">{skill.correct}/{skill.total}</span></a>)}</div> : null}
+        {multiWeak ? (
+          <section className="rr-multi-weak" aria-label={multiWeak.title}>
+            <button
+              type="button"
+              className="rr-multi-weak__toggle"
+              aria-expanded={multiWeakOpen}
+              aria-controls="rr-multi-weak-panel"
+              onClick={() => setMultiWeakOpen((open) => !open)}
+            >
+              <span className="rr-multi-weak__title">{multiWeak.title}</span>
+              <span className="rr-multi-weak__badge">
+                {multiWeak.mode === 'ready'
+                  ? `${multiWeak.items.length} kỹ năng`
+                  : multiWeak.mode === 'stale_attempt'
+                    ? 'Theo lượt mới nhất'
+                    : multiWeak.mode === 'error'
+                      ? 'Chưa tải được'
+                      : '0 kỹ năng'}
+              </span>
+              <span className="rr-multi-weak__chevron" aria-hidden="true">{multiWeakOpen ? '▾' : '▸'}</span>
+            </button>
+            <div id="rr-multi-weak-panel" className="rr-multi-weak__panel" hidden={!multiWeakOpen}>
+              {multiWeak.mode === 'ready' ? (
+                <ul className="rr-multi-weak__list">
+                  {multiWeak.items.map((item) => (
+                    <li className={`rr-multi-weak__item is-${item.diagnosticLevel}`} key={item.skillTag}>
+                      <div className="rr-multi-weak__item-main">
+                        <span className="rr-multi-weak__skill">{item.label}</span>
+                        <div className="rr-multi-weak__metrics">
+                          <span>{item.currentText}</span>
+                          <span>{item.aggregateText}</span>
+                        </div>
+                        <p className="rr-multi-weak__trend">{item.trendText}</p>
+                      </div>
+                      <a className="rr-multi-weak__action" href={item.practiceHref}>{item.practiceLabel}</a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rr-multi-weak__notice">
+                  <p className="rr-multi-weak__msg" role={multiWeak.mode === 'error' ? 'status' : undefined}>{multiWeak.message}</p>
+                  {multiWeak.mode === 'stale_attempt' && multiWeak.latestHref ? (
+                    <a className="rr-multi-weak__action" href={multiWeak.latestHref}>{multiWeak.latestLabel}</a>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : null}
       </div>
     </header>
 

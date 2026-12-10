@@ -36,7 +36,11 @@ it('labels Cambridge choose-TWO review rows as multiple answers while retaining 
     ],
   };
   const original = JSON.stringify(fixture);
-  getWith.mockResolvedValue(fixture);
+  getWith.mockImplementation((endpoint: string) => (
+    endpoint === '/api/reading/diagnostic'
+      ? Promise.resolve({ attempts_considered: 0, skills: [] })
+      : Promise.resolve(fixture)
+  ));
   const view = render(<ReadingReviewWorkspace />);
   await screen.findByText(fixture.title);
   for (const q_num of [21, 22]) {
@@ -61,7 +65,11 @@ it('distinguishes blank, incorrect and correct responses without changing their 
     ],
   };
   const original = JSON.stringify(fixture);
-  getWith.mockResolvedValue(fixture);
+  getWith.mockImplementation((endpoint: string) => (
+    endpoint === '/api/reading/diagnostic'
+      ? Promise.resolve({ attempts_considered: 0, skills: [] })
+      : Promise.resolve(fixture)
+  ));
   const view = render(<ReadingReviewWorkspace />);
   const blank = await screen.findByText('Bỏ trống', { selector: '.rr-card__verdict' });
   expect(blank.closest('.rr-card')?.classList.contains('is-blank')).toBe(true);
@@ -90,7 +98,11 @@ it('filters blank apart from incorrect, splits the totals and keeps the persiste
     ],
   };
   const original = JSON.stringify(fixture);
-  getWith.mockResolvedValue(fixture);
+  getWith.mockImplementation((endpoint: string) => (
+    endpoint === '/api/reading/diagnostic'
+      ? Promise.resolve({ attempts_considered: 0, skills: [] })
+      : Promise.resolve(fixture)
+  ));
   const view = render(<ReadingReviewWorkspace />);
   expect(await screen.findByText(/^1 câu sai · 1 câu bỏ trống · 1 câu đúng\./)).toBeTruthy();
   const filters = within(screen.getByRole('group', { name: 'Lọc kết quả câu hỏi' }));
@@ -118,7 +130,7 @@ it('filters blank apart from incorrect, splits the totals and keeps the persiste
   expect(view.container.querySelector('.rr-topbar-summary__score')?.textContent).toBe('Kết quả1/3 câu');
   expect(JSON.stringify(fixture)).toBe(original);
   expect(post).not.toHaveBeenCalled();
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([url]) => String(url).includes('/review'))).toHaveLength(1);
 });
 
 it('keeps an admin preview without filters or outcome totals', async () => {
