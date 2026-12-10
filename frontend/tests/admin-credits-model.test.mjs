@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+  FIND_LEARNER_HREF,
+  LOW_CREDITS_HREF,
   OTHER_LABEL,
   adjustDraft,
   adjustableCourses,
@@ -91,6 +93,11 @@ test('adjust validation: course in force, positive integer, reason of 10+ charac
   const sub = validateAdjust({ ...base, direction: 'subtract' }, courses);
   assert.equal(sub.body.delta, -5);
   assert.match(sub.confirmText, /^Trừ 5 lượt khỏi khoá/);
+});
+
+test('credit destination constants point to learner search and low-credits directory, never /admin/classes', () => {
+  assert.equal(FIND_LEARNER_HREF, '#cr-search');
+  assert.equal(LOW_CREDITS_HREF, '/admin/learners?attention=low_credits');
 });
 
 test('the page hardcodes no percentage and no skill picker', () => {

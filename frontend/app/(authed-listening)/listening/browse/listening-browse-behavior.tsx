@@ -9,6 +9,21 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const PAGE_LIMIT = 24;
 
+const ACCENT_LABELS: Record<string, string> = {
+  us_general: 'US General',
+  uk_rp: 'UK RP',
+  au: 'Australian',
+  ca: 'Canadian',
+  other: 'Khác',
+};
+
+export function listeningAccentLabel(accent: string | null | undefined): string | null {
+  if (!accent) return null;
+  const key = accent.trim().toLowerCase();
+  if (!key) return null;
+  return Object.hasOwn(ACCENT_LABELS, key) ? ACCENT_LABELS[key] : 'Khác';
+}
+
 const MODE_LINKS = [
   ['dictation', 'Chép chính tả', '/listening/dictation'],
   ['gist', 'Ý chính', '/listening/gist'],
@@ -137,11 +152,9 @@ function FiltersBar({ filters, onChange }: {
         Giọng đọc
         <select id="filter-accent" value={filters.accent} onChange={(event) => onChange('accent', event.target.value)}>
           <option value="">Tất cả</option>
-          <option value="us_general">US</option>
-          <option value="uk_rp">UK</option>
-          <option value="au">AU</option>
-          <option value="ca">CA</option>
-          <option value="other">Khác</option>
+          {Object.entries(ACCENT_LABELS).map(([value, label]) => (
+            <option key={value} value={value}>{label}</option>
+          ))}
         </select>
       </label>
       <label>
@@ -202,13 +215,14 @@ function ModeLinks({ item }: { item: ListeningContent }) {
 }
 
 function ContentCard({ item }: { item: ListeningContent }) {
+  const accentText = listeningAccentLabel(item.accent);
   return (
     <article className="content-card" data-content-id={item.id}>
       <div className="content-card__head"><span>Bài nghe</span>{item.minutes > 0 ? <small>{item.minutes} phút</small> : null}</div>
       <h3>{item.title}</h3>
       <div className="desc">{item.description}</div>
       <div className="meta-row">
-        {item.accent && <span className="meta-pill">{item.accent}</span>}
+        {accentText && <span className="meta-pill">{accentText}</span>}
         {item.cefr && <span className="meta-pill is-brand">{item.cefr}</span>}
         {item.section && <span className="meta-pill">Section {item.section}</span>}
       </div>
