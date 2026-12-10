@@ -466,3 +466,370 @@ describe('native session-result view model — reliability note', () => {
     assert.equal(buildSessionResult({ ...session, results_sealed: true }).reliabilityNote, null);
   });
 });
+
+describe('partial grading notice (tính trên x/y câu)', () => {
+  test('surfaces x/y graded notice for completed partial 1/5 session with overall band', () => {
+    const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
+    const view = buildSessionResult({
+      id: 's-partial-1',
+      status: 'completed',
+      overall_band: 6,
+      questions,
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
+    });
+    assert.equal(view.partialGrading?.graded, 1);
+    assert.equal(view.partialGrading?.total, 5);
+    assert.match(view.partialGrading?.notice || '', /tính trên 1\/5 câu/);
+  });
+
+  test('omits "tính trên x/y câu" when session is incomplete or overall_band is null', () => {
+    const questions = ['q1', 'q2', 'q3'].map((id) => question(id));
+    const inProgress = buildSessionResult({
+      id: 's-partial-ip',
+      status: 'in_progress',
+      overall_band: null,
+      questions,
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
+    });
+    assert.equal(inProgress.partialGrading?.graded, 1);
+    assert.equal(inProgress.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+
+    const noOverall = buildSessionResult({
+      id: 's-partial-null',
+      status: 'completed',
+      overall_band: null,
+      questions,
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
+    });
+    assert.equal(noOverall.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+  });
+
+  test('excludes failed, metadata-only (null band), and pending rows from graded count', () => {
+    const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => question(id));
+    const view = buildSessionResult({
+      id: 's-partial-2',
+      status: 'completed',
+      overall_band: 6,
+      questions,
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', { _failed: true }, { grading_status: 'failed', overall_band: null }),
+        response('q3', { model_used: null, prompt_version: 'speaking-v4', overall_band: 6 }, { overall_band: null }),
+        response('q4', {}, { grading_status: 'pending', overall_band: null }),
+        response('q5', { overall_band: 6 }, { overall_band: 6 }),
+      ],
+    });
+    assert.equal(view.partialGrading?.graded, 2);
+    assert.equal(view.partialGrading?.total, 5);
+    assert.match(view.partialGrading?.notice || '', /tính trên 2\/5 câu/);
+  });
+
+  test('omits "điểm đang tính trên x/y câu" when an unlisted missing-status row still contributes a band', () => {
+    const view = buildSessionResult({
+      id: 's-unlisted-band',
+      status: 'completed',
+      overall_band: 7,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+        response('q2', { overall_band: 9 }, { grading_status: null, overall_band: 9 }),
+      ],
+    });
+    assert.equal(view.partialGrading?.graded, 1);
+    assert.equal(view.partialGrading?.total, 2);
+    assert.equal(view.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+    assert.doesNotMatch(view.partialGrading?.notice || '', /tính trên/);
+  });
+
+  test('omits "điểm đang tính trên x/y câu" when aggregate contributors diverge from counted rows (cases a/b/c)', () => {
+    // Case (a): completed response q3 whose question_id is absent from session.questions still contributes to overall_band.
+    const unlistedQuestionView = buildSessionResult({
+      id: 's-case-a',
+      status: 'completed',
+      overall_band: 7,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5 }, { overall_band: 5 }),
+        response('q3-orphan', { overall_band: 9 }, { overall_band: 9 }),
+      ],
+    });
+    assert.equal(unlistedQuestionView.partialGrading?.graded, 1);
+    assert.equal(unlistedQuestionView.partialGrading?.total, 2);
+    assert.equal(unlistedQuestionView.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+
+    // Case (b): _failed feedback carrying a criterion band still contributes in sessions.py even with overall_band: null.
+    const failedWithCriterionView = buildSessionResult({
+      id: 's-case-b',
+      status: 'completed',
+      overall_band: 7,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 5, band_fc: 5 }, { overall_band: 5 }),
+        response('q2', { _failed: true, band_fc: 9 }, { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.equal(failedWithCriterionView.partialGrading?.graded, 1);
+    assert.equal(failedWithCriterionView.partialGrading?.notice, 'Phiên này mới chấm 1/2 câu.');
+
+    // Case (c): mixed criterion-scored row and overall-only row — sessions.py scores only the criterion row.
+    const mixedCritAndOverallView = buildSessionResult({
+      id: 's-case-c',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: 6.5 }, { overall_band: 6.5 }),
+        response('q2', { overall_band: 6.0 }, { overall_band: 6.0 }),
+      ],
+    });
+    assert.equal(mixedCritAndOverallView.partialGrading?.graded, 2);
+    assert.equal(mixedCritAndOverallView.partialGrading?.total, 3);
+    assert.equal(mixedCritAndOverallView.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu.');
+  });
+
+  test('case (d): final_band_p without valid feedback dict is ignored by sessions.py and keeps exact denominator', () => {
+    const view = buildSessionResult({
+      id: 's-case-d',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', null, { grading_status: 'failed', overall_band: null, final_band_p: 7 }),
+      ],
+    });
+    assert.equal(view.partialGrading?.graded, 1);
+    assert.equal(view.partialGrading?.total, 2);
+    assert.match(view.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+  });
+
+  test('round 5 parity: handles uncertain numbers, non-string array feedback, Python NaN JSON, and {} vs "{}"', () => {
+    const casesExpectShortNotice = [
+      // band_fc: true (Python float(True) === 1.0)
+      { q2Feedback: { band_fc: true }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // band_fc: "1_0" (Python float("1_0") === 10.0)
+      { q2Feedback: { band_fc: '1_0' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // band_fc: [9] (JS Number([9]) === 9, Python raises TypeError)
+      { q2Feedback: { band_fc: [9] }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // band_fc: "0x9" (JS Number("0x9") === 9, Python raises ValueError)
+      { q2Feedback: { band_fc: '0x9' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      // non-JSON Python bare NaN string (Python json.loads extracts band_fc: 6)
+      { q2Feedback: '{"band_fc": 6, "x": NaN}', q2Extra: { grading_status: 'failed', overall_band: null } },
+      // JSON string "{}" is truthy in Python so final_band_p: 7 enters p_vals
+      { q2Feedback: '{}', q2Extra: { grading_status: 'failed', overall_band: null, final_band_p: 7 } },
+      // R6 BOM parity: Python float() rejects \uFEFF (leading, trailing, or standalone) unlike JS trim()
+      { q2Feedback: { band_fc: '\ufeff6.5' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      { q2Feedback: { band_fc: '6.5\ufeff' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+      { q2Feedback: { band_fc: '\ufeff' }, q2Extra: { grading_status: 'failed', overall_band: null } },
+    ];
+    for (const { q2Feedback, q2Extra } of casesExpectShortNotice) {
+      const view = buildSessionResult({
+        id: 's-r5-short',
+        status: 'completed',
+        overall_band: 6,
+        questions: [question('q1'), question('q2'), question('q3')],
+        responses: [
+          response('q1', { band_fc: 6 }, { overall_band: 6 }),
+          response('q2', q2Feedback, q2Extra),
+        ],
+      });
+      assert.equal(view.partialGrading?.graded, 1);
+      assert.equal(view.partialGrading?.total, 3);
+      assert.equal(view.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+    }
+
+    // R6 BOM contributor mismatch: completed q1 with "\ufeff6.5" band_fc is skipped by Python float(),
+    // so overall_band is computed on q2 only (1/3) and JS must NOT claim "tính trên 2/3 câu".
+    const bomCompletedMismatch = buildSessionResult({
+      id: 's-r6-bom-completed',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: '\ufeff6.5' }, { overall_band: 6.5 }),
+        response('q2', { band_fc: 6 }, { overall_band: 6 }),
+      ],
+    });
+    assert.equal(bomCompletedMismatch.partialGrading?.graded, 2);
+    assert.equal(bomCompletedMismatch.partialGrading?.total, 3);
+    assert.equal(bomCompletedMismatch.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu.');
+
+    // R6 Python float() whitespace parity: U+0085 NEL is accepted by Python float() (unlike JS trim())
+    const nelWhitespaceMatch = buildSessionResult({
+      id: 's-r6-nel',
+      status: 'completed',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { band_fc: '\u00856.5\u0085' }, { overall_band: 6.5 }),
+      ],
+    });
+    assert.match(nelWhitespaceMatch.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+
+    // feedback as array ['{"band_fc":9}'] is NOT a string/dict in Python or parseFeedback -> ignored safely
+    assert.equal(parseFeedback(['{"band_fc":9}']), null);
+    const arrayFeedbackView = buildSessionResult({
+      id: 's-r5-arr',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { band_fc: 6 }, { overall_band: 6 }),
+        response('q2', ['{"band_fc":9}'], { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.match(arrayFeedbackView.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+
+    // feedback as empty object {} is falsy in Python (`if not raw: continue`) -> final_band_p ignored
+    const emptyObjView = buildSessionResult({
+      id: 's-r5-empty-obj',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', {}, { grading_status: 'failed', overall_band: null, final_band_p: 7 }),
+      ],
+    });
+    assert.match(emptyObjView.partialGrading?.notice || '', /tính trên 1\/2 câu/);
+
+    // R7 / M1: JSON string "{}" + final_band_p != null diverges between sessions.py
+    // (reads final_band_p) and pronunciation.py (_expected_session_bands skips `{}`),
+    // whereas final_band_p == null is ignored identically by both Python paths.
+    const emptyJsonStrDivergence = buildSessionResult({
+      id: 's-r8-empty-json-str-crit',
+      status: 'completed',
+      overall_band: 5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: 5 }, { grading_status: 'completed', overall_band: 5 }),
+        response('q2', '{}', { grading_status: 'completed', overall_band: 9, final_band_p: 9 }),
+      ],
+    });
+    assert.equal(emptyJsonStrDivergence.partialGrading?.graded, 2);
+    assert.equal(emptyJsonStrDivergence.partialGrading?.total, 3);
+    assert.equal(emptyJsonStrDivergence.partialGrading?.notice, 'Phiên này mới chấm 2/3 câu.');
+
+    const emptyJsonStrNoFinalP = buildSessionResult({
+      id: 's-r8-empty-json-str-null-p',
+      status: 'completed',
+      overall_band: 5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: 5 }, { grading_status: 'completed', overall_band: 5 }),
+        response('q2', '{}', { grading_status: 'failed', overall_band: null, final_band_p: null }),
+      ],
+    });
+    assert.equal(emptyJsonStrNoFinalP.partialGrading?.graded, 1);
+    assert.equal(emptyJsonStrNoFinalP.partialGrading?.total, 3);
+    assert.equal(
+      emptyJsonStrNoFinalP.partialGrading?.notice,
+      'Phiên này mới chấm 1/3 câu — điểm đang tính trên 1/3 câu.',
+    );
+
+    // R9 regression guard: failed q2 with feedback '{}' and final_band_p != null keeps
+    // contributors == [q1] == countedRows, so ONLY `emptyJsonString && final_band_p != null`
+    // triggers the short fallback notice.
+    const emptyJsonStrFailedFinalP = buildSessionResult({
+      id: 's-r9-empty-json-str-failed-final-p',
+      status: 'completed',
+      overall_band: 5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { band_fc: 5 }, { grading_status: 'completed', overall_band: 5 }),
+        response('q2', '{}', { grading_status: 'failed', overall_band: null, final_band_p: 9 }),
+      ],
+    });
+    assert.equal(emptyJsonStrFailedFinalP.partialGrading?.graded, 1);
+    assert.equal(emptyJsonStrFailedFinalP.partialGrading?.total, 3);
+    assert.equal(emptyJsonStrFailedFinalP.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+
+    // R9 M1: scored completed response with empty feedback '{}' and no band_* falls back
+    // to retained overall_band instead of returning empty bandPills.
+    const emptyJsonCompletedCard = buildSessionResult({
+      id: 's-r9-empty-json-completed-card',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1'), question('q2')],
+      responses: [
+        response('q1', '{}', { grading_status: 'completed', overall_band: 6, final_band_p: null }),
+      ],
+    });
+    assert.equal(emptyJsonCompletedCard.cards[0].gradingFailed, false);
+    assert.deepEqual(
+      emptyJsonCompletedCard.cards[0].bandPills,
+      [{ key: 'overall', label: 'Band', value: 6 }],
+    );
+    assert.equal(emptyJsonCompletedCard.cards[1].response, null);
+    assert.deepEqual(emptyJsonCompletedCard.cards[1].bandPills, []);
+
+    // R7 / R8 M2: 60-day content retention nulls feedback + stamps content_purged_at while
+    // retaining overall_band; banner AND responseCards both treat completed scored rows as graded.
+    const purgedView = buildSessionResult({
+      id: 's-r8-content-purged',
+      status: 'completed',
+      overall_band: 6,
+      content_purged_at: '2026-10-01T00:00:00Z',
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', null, { grading_status: 'completed', overall_band: 6 }),
+        response('q2', null, { grading_status: 'failed', overall_band: null }),
+      ],
+    });
+    assert.equal(purgedView.partialGrading?.graded, 1);
+    assert.equal(purgedView.partialGrading?.total, 3);
+    assert.equal(purgedView.partialGrading?.notice, 'Phiên này mới chấm 1/3 câu.');
+    assert.equal(purgedView.cards[0].gradingFailed, false);
+    assert.equal(purgedView.cards[0].contentPurged, true);
+    assert.deepEqual(purgedView.cards[0].bandPills, [{ key: 'overall', label: 'Band', value: 6 }]);
+    assert.equal(purgedView.cards[1].gradingFailed, true);
+    assert.deepEqual(purgedView.cards[1].bandPills, []);
+    assert.equal(purgedView.cards[2].gradingFailed, false);
+    assert.deepEqual(purgedView.cards[2].bandPills, []);
+  });
+
+  test('legacy rows without grading_status=completed do not synthesize canonical criterion bands', () => {
+    const view = buildSessionResult({
+      id: 'legacy-null-status',
+      status: 'completed',
+      overall_band: 6,
+      questions: [question('q1')],
+      responses: [response('q1', { band_fc: 6.5, band_lr: 6.5, band_gra: 6.0 }, { grading_status: null })],
+    });
+    assert.deepEqual(view.bands, { fc: null, lr: null, gra: null, p: null });
+  });
+
+  test('hides partial notice when all questions are graded, zero graded, or sealed', () => {
+    const questions = ['q1', 'q2'].map((id) => question(id));
+    const fullView = buildSessionResult({
+      id: 's-full',
+      status: 'completed',
+      overall_band: 6,
+      questions,
+      responses: [
+        response('q1', { overall_band: 6 }, { overall_band: 6 }),
+        response('q2', { overall_band: 6 }, { overall_band: 6 }),
+      ],
+    });
+    assert.equal(fullView.partialGrading, null);
+
+    const zeroView = buildSessionResult({
+      id: 's-zero',
+      status: 'in_progress',
+      overall_band: null,
+      questions,
+      responses: [],
+    });
+    assert.equal(zeroView.partialGrading, null);
+
+    const sealedView = buildSessionResult({
+      id: 's-sealed',
+      status: 'completed',
+      overall_band: 6,
+      results_sealed: true,
+      questions,
+      responses: [response('q1', { overall_band: 6 }, { overall_band: 6 })],
+    });
+    assert.equal(sealedView.partialGrading, null);
+  });
+});

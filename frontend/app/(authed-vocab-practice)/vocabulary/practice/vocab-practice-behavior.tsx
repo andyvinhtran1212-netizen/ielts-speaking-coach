@@ -246,6 +246,7 @@ export function VocabPracticeBehavior() {
         <div className="vp-state">
           <span className="vp-state__mark" aria-hidden="true">0</span>
           <div><strong>Chưa có bài luyện được mở</strong><p>Quay lại sau khi giáo viên xuất bản bộ từ mới.</p></div>
+          <a href="/vocabulary/hub">Về Trung tâm Từ vựng</a>
         </div>
       )}
 
