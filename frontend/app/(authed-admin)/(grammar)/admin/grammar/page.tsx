@@ -3,8 +3,8 @@ import type { Metadata } from 'next';
 import { AdminAccessGate } from '@/components/admin-access-gate';
 
 export const metadata: Metadata = {
-  title: 'Grammar workspace · Admin',
-  description: 'Điều phối nội dung, analytics và recommendation của Grammar Wiki.',
+  title: 'Grammar workspace · Quản trị',
+  description: 'Điều phối nội dung, thống kê và gợi ý bài viết của Grammar Wiki.',
   robots: { index: false, follow: false },
 };
 
@@ -12,44 +12,44 @@ const destinations = [
   {
     number: '01',
     eyebrow: 'Kho nội dung',
-    title: 'Articles browser',
-    description: 'Tra cứu toàn bộ bài viết, lọc theo danh mục và xem trước bản Markdown đã render.',
-    detail: 'Tìm kiếm · Danh mục · Preview',
+    title: 'Trình duyệt bài viết',
+    description: 'Tra cứu toàn bộ bài viết, lọc theo danh mục và xem trước bản Markdown đã kết xuất.',
+    detail: 'Tìm kiếm · Danh mục · Xem trước',
     href: '/admin/grammar/articles',
-    status: 'READ-ONLY',
+    status: 'CHỈ ĐỌC',
     statusClass: 'is-readonly',
     featured: true,
   },
   {
     number: '02',
     eyebrow: 'Tín hiệu người học',
-    title: 'Analytics',
+    title: 'Thống kê sử dụng',
     description: 'Theo dõi lượt xem, lượt lưu, nội dung nổi bật và những bài chưa có tương tác.',
-    detail: 'Views · Saves · Content gaps',
+    detail: 'Lượt xem · Lượt lưu · Thiếu nội dung',
     href: '/admin/grammar/analytics',
-    status: 'LIVE',
+    status: 'ĐANG CHẠY',
     statusClass: 'is-live',
     featured: false,
   },
   {
     number: '03',
-    eyebrow: 'Kiểm định matcher',
-    title: 'Recommendation tester',
-    description: 'Thử lỗi ngữ pháp mẫu và kiểm tra bài viết, anchor cùng điểm khớp trước khi phát hành.',
-    detail: 'Article · Anchor · Match score',
+    eyebrow: 'Kiểm định gợi ý',
+    title: 'Kiểm thử gợi ý bài viết',
+    description: 'Thử lỗi ngữ pháp mẫu và kiểm tra bài viết, điểm neo cùng điểm khớp trước khi phát hành.',
+    detail: 'Bài viết · Điểm neo · Điểm khớp',
     href: '/admin/grammar/recommend-test',
-    status: 'LIVE',
+    status: 'ĐANG CHẠY',
     statusClass: 'is-live',
     featured: false,
   },
   {
     number: '04',
     eyebrow: 'Ngân hàng luyện tập',
-    title: 'Grammar exercises',
-    description: 'Mở console dùng chung để quản lý chủ đề, ngân hàng câu hỏi và bài luyện Grammar.',
-    detail: 'Topics · Banks · Questions',
+    title: 'Bài luyện Ngữ pháp',
+    description: 'Mở bảng điều khiển dùng chung để quản lý chủ đề, ngân hàng câu hỏi và bài luyện Ngữ pháp.',
+    detail: 'Chủ đề · Ngân hàng · Câu hỏi',
     href: '/admin/vocab/topics?skill_area=grammar',
-    status: 'SHARED CONSOLE',
+    status: 'DÙNG CHUNG',
     statusClass: 'is-new',
     featured: false,
   },
@@ -60,7 +60,7 @@ const destinations = [
     description: 'Mở báo cáo từ bài nộp trong từng lớp để xem bằng chứng theo 14 năng lực và tuyến ôn ưu tiên.',
     detail: 'Bằng chứng khách quan · Không quy đổi điểm IELTS',
     href: '/admin/classes',
-    status: 'BETA',
+    status: 'THỬ NGHIỆM',
     statusClass: 'is-new',
     featured: false,
   },
@@ -90,16 +90,16 @@ export default function AdminGrammarPage() {
             <div className="grh-publishing__intro">
               <span className="adm-status-pill is-readonly">FILE-BASED</span>
               <div>
-                <h2 id="grammar-publishing-title">Nguồn xuất bản nằm trong repository</h2>
+                <h2 id="grammar-publishing-title">Nguồn xuất bản nằm trong kho mã nguồn</h2>
                 <p>
-                  Admin này không sửa trực tiếp bài viết. Nội dung chuẩn nằm tại{' '}
+                  Trang quản trị này không sửa trực tiếp bài viết. Nội dung chuẩn nằm tại{' '}
                   <code>backend/content/&lt;category&gt;/&lt;slug&gt;.md</code>.
                 </p>
               </div>
             </div>
             <ol className="grh-publishing__steps" aria-label="Quy trình xuất bản Grammar">
-              <li><span>1</span><strong>Sửa Markdown</strong><small>trong repository</small></li>
-              <li><span>2</span><strong>Review &amp; commit</strong><small>kiểm metadata và liên kết</small></li>
+              <li><span>1</span><strong>Sửa Markdown</strong><small>trong kho mã nguồn</small></li>
+              <li><span>2</span><strong>Review &amp; commit</strong><small>kiểm siêu dữ liệu và liên kết</small></li>
               <li><span>3</span><strong>Auto-deploy</strong><small>phát hành qua Vercel</small></li>
             </ol>
           </section>
@@ -110,7 +110,7 @@ export default function AdminGrammarPage() {
                 <p className="grh-eyebrow">Công cụ vận hành</p>
                 <h2 id="grammar-workspaces-title">Bạn muốn kiểm tra gì?</h2>
               </div>
-              <p>Chọn đúng workspace để giữ luồng làm việc gọn và có chủ đích.</p>
+              <p>Chọn đúng khu vực làm việc để giữ luồng thao tác gọn và có chủ đích.</p>
             </div>
 
             <div className="grh-grid">

@@ -152,13 +152,14 @@ describe('AdminLearners', () => {
     expect(screen.getByText(/Already exists/)).toBeTruthy();
   });
 
-  it('hands the reminder over with refs only', async () => {
+  it('hides reminder actions in the bulk bar and quick drawer until /admin/notifications is live (K-D52-S027)', async () => {
     render(<AdminLearners />);
     await screen.findByText('Người u-1');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Người u-1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi nhắc đăng ký lại…' }));
-    expect(nav.push).toHaveBeenCalledWith('/admin/notifications?from=learners&template=renewal&ids=u-1');
-    expect(window.sessionStorage.getItem('av-notify-from-learners')).toBe('[{"ref":"u-1","name":"Người u-1"}]');
+    const bar = screen.getByRole('toolbar', { name: 'Thao tác với người đã chọn' });
+    expect(within(bar).queryByRole('button', { name: 'Gửi nhắc đăng ký lại…' })).toBeNull();
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('av-notify-from-learners')).toBeNull();
   });
 
   it('opens "Xem nhanh" with the shared block, closes with Esc and gives focus back', async () => {
@@ -171,6 +172,7 @@ describe('AdminLearners', () => {
     await within(drawer).findByText(/Cần chú ý: Không hoạt động 9 ngày/);
     expect(within(drawer).getByText(/Writing: 6 · 6\.5/)).toBeTruthy();
     expect(within(drawer).getByRole('link', { name: 'Mở hồ sơ' }).getAttribute('href')).toBe('/admin/learners/u-1');
+    expect(within(drawer).queryByRole('link', { name: 'Gửi nhắc' })).toBeNull();
     expect(api.getWith).toHaveBeenCalledWith('/admin/learners/u-1/summary', undefined, undefined);
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
