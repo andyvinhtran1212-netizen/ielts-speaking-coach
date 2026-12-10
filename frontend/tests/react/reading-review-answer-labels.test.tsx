@@ -118,7 +118,7 @@ it('filters blank apart from incorrect, splits the totals and keeps the persiste
   expect(view.container.querySelector('.rr-topbar-summary__score')?.textContent).toBe('Kết quả1/3 câu');
   expect(JSON.stringify(fixture)).toBe(original);
   expect(post).not.toHaveBeenCalled();
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([url]) => String(url).includes('/review'))).toHaveLength(1);
 });
 
 it('keeps an admin preview without filters or outcome totals', async () => {

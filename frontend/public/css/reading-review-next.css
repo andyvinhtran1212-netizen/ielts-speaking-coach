@@ -361,8 +361,158 @@
 .rr-next__btn2:focus-visible { border-color: var(--exam-accent); color: var(--exam-accent); }
 .rr-next__cap { margin: var(--av-space-2) 0 0; color: var(--exam-text-muted); font-size: var(--av-fs-xs); line-height: var(--av-lh-relaxed); }
 
+.rr-multi-weak {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--av-space-2);
+  min-width: 0;
+}
+
+.rr-multi-weak__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-3);
+  border: 1px solid var(--exam-border-default);
+  border-radius: var(--av-radius-pill);
+  background: var(--exam-surface-card);
+  color: var(--exam-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  cursor: pointer;
+}
+
+.rr-multi-weak__toggle:hover,
+.rr-multi-weak__toggle:focus-visible {
+  border-color: var(--exam-accent);
+  color: var(--exam-accent);
+}
+
+.rr-multi-weak__toggle:focus-visible {
+  outline: 2px solid var(--exam-accent);
+  outline-offset: 2px;
+}
+
+.rr-multi-weak__badge {
+  padding: 2px var(--av-space-2);
+  border-radius: var(--av-radius-pill);
+  background: var(--exam-surface-sunken);
+  color: var(--exam-text-secondary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-medium);
+}
+
+.rr-multi-weak__panel {
+  width: min(680px, 100%);
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--av-space-3);
+  border: 1px solid var(--exam-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--exam-surface-card);
+  box-shadow: var(--av-shadow-sm);
+}
+
+.rr-multi-weak__list {
+  display: grid;
+  gap: var(--av-space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rr-multi-weak__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+  padding: var(--av-space-2) var(--av-space-3);
+  border: 1px solid var(--exam-border-default);
+  border-left-width: 3px;
+  border-radius: var(--av-radius-md);
+  background: var(--exam-surface-sunken);
+}
+
+.rr-multi-weak__item.is-weak {
+  border-left-color: var(--av-error);
+}
+
+.rr-multi-weak__item.is-watch {
+  border-left-color: var(--exam-warning);
+}
+
+.rr-multi-weak__item-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rr-multi-weak__skill {
+  color: var(--exam-text-primary);
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-semibold);
+}
+
+.rr-multi-weak__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+  color: var(--exam-text-secondary);
+  font-size: var(--av-fs-xs);
+}
+
+.rr-multi-weak__trend {
+  margin: 0;
+  color: var(--exam-text-muted);
+  font-size: var(--av-fs-xs);
+}
+
+.rr-multi-weak__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-2);
+}
+
+.rr-multi-weak__msg {
+  margin: 0;
+  color: var(--exam-text-secondary);
+  font-size: var(--av-fs-xs);
+  line-height: var(--av-lh-relaxed);
+}
+
+.rr-multi-weak__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 var(--av-space-3);
+  border: 1px solid var(--exam-accent);
+  border-radius: var(--av-radius-pill);
+  background: var(--exam-accent-soft);
+  color: var(--exam-accent);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.rr-multi-weak__action:hover,
+.rr-multi-weak__action:focus-visible {
+  background: var(--exam-accent);
+  color: var(--av-text-on-primary);
+}
+
 @media (max-width: 960px) {
   .rr-topbar__right .rr-skills { display: none; }
+  .rr-multi-weak { align-items: stretch; }
+  .rr-multi-weak__toggle { justify-content: space-between; width: 100%; }
   .exam-split { grid-template-columns: minmax(0, 44%) 1px minmax(0, 1fr); }
   .rr-review-header { align-items: stretch; flex-direction: column; }
 }
@@ -370,6 +520,10 @@
 @media (max-width: 760px) {
   .exam-chrome { height: auto; min-height: 100vh; display: block; padding-bottom: 72px; }
   .rr-topbar { position: sticky; top: 0; z-index: 30; padding-inline: var(--av-space-3); }
+  .rr-multi-weak__panel { max-height: 55vh; overflow-y: auto; }
+  .rr-multi-weak__item { flex-direction: column; align-items: stretch; }
+  .rr-multi-weak__toggle,
+  .rr-multi-weak__action { min-height: 44px; }
   .rr-test-label { display: none; }
   .rr-topbar-summary__band,
   .rr-topbar-summary__score { min-width: 0; }
