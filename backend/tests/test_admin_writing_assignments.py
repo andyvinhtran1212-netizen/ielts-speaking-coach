@@ -908,3 +908,133 @@ def test_fanout_threads_analysis_level_to_rpc():
     args = _rpc_args(mock_db)
     assert args["p_analysis_level"] == 4
     assert args["p_student_ids"] == [_STUDENT_ID, _STUDENT_ID_2]
+
+
+# ── D-074: WR-ADMIN-EXTEND-1 deadline edit guard ────────────────────────
+
+
+def test_patch_deadline_only_on_submitted_returns_409():
+    """PATCH only deadline on a non-editable row rejects with 409 Vietnamese message."""
+    mock_db = MagicMock()
+    update_eq = mock_db.table.return_value.update.return_value.eq.return_value
+    update_eq.in_.return_value.execute.return_value = MagicMock(data=[])
+    select_chain = (mock_db.table.return_value
+                    .select.return_value.eq.return_value.limit.return_value)
+    select_chain.execute.return_value = MagicMock(
+        data=[{"id": _ASSIGN_ID, "status": "submitted"}]
+    )
+
+    with patch("routers.admin_writing_assignments.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_assignments.supabase_admin", mock_db):
+        r = _client().patch(
+            f"/admin/writing/assignments/{_ASSIGN_ID}",
+            json={"deadline": "2026-12-15T19:00:00+07:00"},
+            headers=_ADMIN_AUTH,
+        )
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Bài đã nộp, không đổi hạn"
+    update_eq.in_.assert_called_once_with("status", ["pending", "in_progress"])
+
+
+def test_patch_deadline_and_status_on_submitted_returns_409():
+    """PATCH deadline + status on a submitted row also returns 409 before status transition."""
+    mock_db = _patch_with_current_status("submitted")
+    with patch("routers.admin_writing_assignments.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_assignments.supabase_admin", mock_db):
+        r = _client().patch(
+            f"/admin/writing/assignments/{_ASSIGN_ID}",
+            json={"deadline": "2026-12-15T19:00:00+07:00", "status": "graded"},
+            headers=_ADMIN_AUTH,
+        )
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Bài đã nộp, không đổi hạn"
+    mock_db.table.return_value.update.assert_not_called()
+
+
+def test_patch_instructions_only_on_submitted_remains_allowed():
+    """Instructions-only edit is never blocked by the D-074 deadline status guard."""
+    mock_db = MagicMock()
+    update_eq = mock_db.table.return_value.update.return_value.eq.return_value
+    update_eq.execute.return_value = MagicMock(
+        data=[{"id": _ASSIGN_ID, "status": "submitted", "instructions": "Follow rubric"}]
+    )
+
+    with patch("routers.admin_writing_assignments.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_assignments.supabase_admin", mock_db):
+        r = _client().patch(
+            f"/admin/writing/assignments/{_ASSIGN_ID}",
+            json={"instructions": "Follow rubric"},
+            headers=_ADMIN_AUTH,
+        )
+
+    assert r.status_code == 200
+    assert mock_db.table.return_value.update.call_args[0][0] == {"instructions": "Follow rubric"}
+    update_eq.in_.assert_not_called()
+
+
+def test_patch_deadline_allows_pending_and_in_progress():
+    """PATCH deadline succeeds for pending and in_progress rows."""
+    for status in ("pending", "in_progress"):
+        mock_db = MagicMock()
+        update_eq = mock_db.table.return_value.update.return_value.eq.return_value
+        update_eq.in_.return_value.execute.return_value = MagicMock(
+            data=[{"id": _ASSIGN_ID, "status": status, "deadline": "2026-12-15T19:00:00+07:00"}]
+        )
+        with patch("routers.admin_writing_assignments.require_admin",
+                   new=AsyncMock(return_value=_ADMIN_USER)), \
+             patch("routers.admin_writing_assignments.supabase_admin", mock_db):
+            r = _client().patch(
+                f"/admin/writing/assignments/{_ASSIGN_ID}",
+                json={"deadline": "2026-12-15T19:00:00+07:00"},
+                headers=_ADMIN_AUTH,
+            )
+        assert r.status_code == 200, f"status={status}: {r.text}"
+        update_eq.in_.assert_called_once_with("status", ["pending", "in_progress"])
+
+
+def test_patch_deadline_null_clears_pending_deadline():
+    """PATCH deadline=null on pending clears the deadline."""
+    mock_db = MagicMock()
+    update_eq = mock_db.table.return_value.update.return_value.eq.return_value
+    update_eq.in_.return_value.execute.return_value = MagicMock(
+        data=[{"id": _ASSIGN_ID, "status": "pending", "deadline": None}]
+    )
+
+    with patch("routers.admin_writing_assignments.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_assignments.supabase_admin", mock_db):
+        r = _client().patch(
+            f"/admin/writing/assignments/{_ASSIGN_ID}",
+            json={"deadline": None},
+            headers=_ADMIN_AUTH,
+        )
+
+    assert r.status_code == 200
+    assert mock_db.table.return_value.update.call_args[0][0] == {"deadline": None}
+
+
+def test_patch_deadline_on_missing_assignment_returns_404():
+    """PATCH deadline on non-existent row returns 404 Assignment not found."""
+    mock_db = MagicMock()
+    update_eq = mock_db.table.return_value.update.return_value.eq.return_value
+    update_eq.in_.return_value.execute.return_value = MagicMock(data=[])
+    select_chain = (mock_db.table.return_value
+                    .select.return_value.eq.return_value.limit.return_value)
+    select_chain.execute.return_value = MagicMock(data=[])
+
+    with patch("routers.admin_writing_assignments.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing_assignments.supabase_admin", mock_db):
+        r = _client().patch(
+            f"/admin/writing/assignments/{_ASSIGN_ID}",
+            json={"deadline": "2026-12-15T19:00:00+07:00"},
+            headers=_ADMIN_AUTH,
+        )
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Assignment not found"
