@@ -165,9 +165,12 @@ export function AdminLearners() {
     } finally { setBusy(false); }
   };
 
+  const notifyBulkHref = notifyHref(chosen);
+  const quickNotifyHref = quick ? notifyHref([quick.row]) : null;
   const remind = () => {
+    if (!notifyBulkHref) return;
     try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff(chosen)); } catch { /* names are a convenience */ }
-    router.push(notifyHref(chosen));
+    router.push(notifyBulkHref);
   };
 
   const importCsv = async (file: File | undefined) => {
@@ -282,7 +285,10 @@ export function AdminLearners() {
             {(cohorts ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy} onClick={() => void assign()}>Gán</button>
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+          {/* Hidden until /admin/notifications is live (GOI-11), so it never routes to a 404. */}
+          {notifyBulkHref ? (
+            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+          ) : null}
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled title={COURSES_PENDING_TEXT}>Gia hạn quyền luyện lại…</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => saveCsv(directoryCsv(chosen))}>Xuất danh sách (CSV)</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => setSelected(new Map())}>Bỏ chọn</button>
@@ -368,8 +374,10 @@ export function AdminLearners() {
         actions={quick ? (
           <>
             <a className="adm-btn-primary" href={profileHref(quick.row.ref)}>Mở hồ sơ</a>
-            <a className="adm-btn-secondary" href={notifyHref([quick.row])}
-              onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
+            {quickNotifyHref ? (
+              <a className="adm-btn-secondary" href={quickNotifyHref}
+                onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
+            ) : null}
             {quick.row.student_id && quick.row.cohorts?.length ? (
               <a className="adm-btn-secondary" href={assignmentHref({}, { studentId: quick.row.student_id })}>Giao bài…</a>
             ) : null}

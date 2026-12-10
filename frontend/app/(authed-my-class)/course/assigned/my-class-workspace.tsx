@@ -162,7 +162,7 @@ function TaskCard({
   const state = row.submittedAt && !needsCourseAction
     ? 'done' : row.isMissing ? 'missing' : 'todo';
   const courseStateLabel: Record<string, string> = {
-    start: 'Cần hoàn thành', continue: 'Chưa hoàn tất', retake: 'Chưa đạt · cần revision',
+    start: 'Cần hoàn thành', continue: 'Chưa hoàn tất', retake: 'Chưa đạt · cần ôn lại',
     retry_full: 'Chưa đạt · làm lại toàn bộ',
   };
   const writing = writingReviewCopy(row);

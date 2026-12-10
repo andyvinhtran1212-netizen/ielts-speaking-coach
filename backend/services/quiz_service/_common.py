@@ -317,6 +317,8 @@ def course_mastery_next_action(
     action = mastery_next_action(pct, pass_pct)
     if action != "retake":
         return action
+    if isinstance(sections, dict) and sections and "quiz" not in sections:
+        return "retry_full"
     maximum = _course_max_pct_after_quiz_retake(sections)
     if maximum is not None and maximum < float(pass_pct):
         return "retry_full"
@@ -348,6 +350,10 @@ def _recorded_next_action(attempt: dict | None, pass_pct: int) -> str | None:
         return None
     action = attempt.get("next_action")
     if action in {"passed", "retake", "retry_full", "timed_out", "completed"}:
+        sections = attempt.get("sections")
+        if (action == "retake" and isinstance(sections, dict) and sections
+                and "quiz" not in sections):
+            return "retry_full"
         return action
     return course_mastery_next_action(
         float(attempt.get("pct") or 0), pass_pct, attempt.get("sections"),
@@ -521,11 +527,18 @@ def _assignment_item_for(
         if not rows:
             return None
         owned_by_id = {a["id"]: a for a in owned}
+        def _has_saved_mastery_attempt(row: dict) -> bool:
+            attempts = ((row.get("mastery") or {}).get("attempts")) or []
+            return any(
+                isinstance(a, dict) and (a.get("completed") or a.get("pct") is not None)
+                for a in attempts
+            )
+
         def eligible_for_access(row: dict) -> bool:
             assignment = owned_by_id.get(row.get("assignment_id")) or {}
             if is_accepting_submissions(assignment):
                 return True
-            if allow_submitted_review and row.get("submitted_at"):
+            if allow_submitted_review and (row.get("submitted_at") or _has_saved_mastery_attempt(row)):
                 return True
             # Narrow timed lane: only an explicitly named item whose canonical
             # window was actually opened may cross a passed class deadline.
@@ -991,7 +1004,7 @@ def _course_completion_evidence(
 
     try:
         all_writing_rows = (supabase_admin.table("course_writing_submissions")
-                            .select("id, total, clean, duration_sec, graded_at, attempt_no")
+                            .select("id, total, clean, duration_sec, graded_at, attempt_no, items")
                             .eq("class_assignment_item_id", item_id)
                             .execute().data) or []
         writing_rows = _course_rows_for_attempt(all_writing_rows, attempt_no)
@@ -1014,7 +1027,7 @@ def _course_completion_evidence(
         logger.error("[quiz] read course section results failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi đọc kết quả các phần. Vui lòng thử lại.") from None
 
-    if writing_rows:
+    if writing_rows and not _writing_row_is_broken(writing_rows[0]):
         row = writing_rows[0]
         total = int(row.get("total") or 0)
         clean = int(row.get("clean") or 0)
