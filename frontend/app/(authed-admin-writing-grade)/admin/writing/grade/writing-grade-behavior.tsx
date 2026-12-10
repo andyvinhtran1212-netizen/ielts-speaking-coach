@@ -22,6 +22,7 @@ import {
   adminGradeRequestKey,
   adminGradeTaskLabel,
   applyHumanCriterionBands,
+  canEditMistakeCards,
   classifyInstructorReview,
   computeIeltsOverallFromCriteria,
   extractCriterionBands,
@@ -31,10 +32,27 @@ import {
   parseAdminGradeDraft,
   readAdminGradeQueue,
   selectKeyedAdminState,
+  shiftSentenceRewriteAddresses,
+  updateMistakeEntry,
+  validateMistakeEntry,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { normalizeWritingNavigation, writingNavigationHref, writingQueueSearch } from '@/lib/admin-writing-navigation-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+type MistakeDraftEntry = {
+  id: number;
+  originalIndex: number;
+  removed: boolean;
+  data: Record<string, unknown>;
+  error?: string;
+};
+type MistakeCardInlineEdit = {
+  id: number;
+  original: string;
+  suggestion: string;
+  explanation: string;
+  error: string;
+};
 type TabKey = 'tongquan' | 'loi' | 'nangcao' | 'baimau';
 type InstructorState = ReturnType<typeof classifyInstructorReview>;
 type GradeWorkspace = {
@@ -137,42 +155,147 @@ function FeedbackSection({
   editing,
   editRaw,
   editError,
+  mistakesMode,
+  mistakeEntries,
+  mistakeCardEdit,
   onOpen,
   onRaw,
   onSave,
   onCancel,
+  onSwitchMistakesJson,
+  onStartMistakeEdit,
+  onChangeMistakeEdit,
+  onApplyMistakeEdit,
+  onCancelMistakeEdit,
+  onRemoveMistake,
+  onUndoMistake,
+  onSaveMistakeCards,
 }: {
   section: any;
   value: unknown;
   editing: boolean;
   editRaw: string;
   editError: string;
+  mistakesMode: 'cards' | 'json';
+  mistakeEntries: MistakeDraftEntry[];
+  mistakeCardEdit: MistakeCardInlineEdit | null;
   onOpen: () => void;
   onRaw: (value: string) => void;
   onSave: () => void;
   onCancel: () => void;
+  onSwitchMistakesJson: () => void;
+  onStartMistakeEdit: (entry: MistakeDraftEntry) => void;
+  onChangeMistakeEdit: (patch: Partial<Pick<MistakeCardInlineEdit, 'original' | 'suggestion' | 'explanation'>>) => void;
+  onApplyMistakeEdit: () => void;
+  onCancelMistakeEdit: () => void;
+  onRemoveMistake: (id: number) => void;
+  onUndoMistake: (id: number) => void;
+  onSaveMistakeCards: () => void;
 }) {
+  const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
+  const activeMistakeCount = mistakeEntries.filter((entry) => !entry.removed).length;
   return (
     <section id={`section-${section.key}`} className="grade-section" data-section={section.key}>
-      <header className="section-header"><h2>{section.title}</h2><button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string ? 'Sửa' : 'Sửa JSON'}</button></header>
+      <header className="section-header"><h2>{section.title}</h2><button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes ? 'Sửa' : 'Sửa JSON'}</button></header>
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
-        <div className="section-edit" id={`edit-${section.key}`}>
-          {section.hint ? <p id={`hint-${section.key}`} className="aw-subtitle text-xs mb-2">{section.hint}</p> : null}
-          <textarea
-            autoFocus
-            aria-label={`${section.string ? 'Sửa' : 'Sửa JSON'}: ${section.title.replace(/^\S+\s/, '')}`}
-            aria-describedby={section.hint ? `hint-${section.key}` : undefined}
-            className={section.string ? 'text-edit' : 'json-edit'}
-            rows={section.rows}
-            value={editRaw}
-            onChange={(event) => onRaw(event.target.value)}
-          />
-          <div className="edit-actions">
-            <button className="btn btn-primary" type="button" onClick={onSave}>Lưu vào draft</button>
-            <button className="btn" type="button" onClick={onCancel}>Hủy</button>
-            <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
-          </div>
+        <div className={section.key === 'mistakes' && mistakesMode === 'cards' ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
+          {section.key === 'mistakes' && mistakesMode === 'cards' ? (
+            <>
+              <div className="mistake-edit-toolbar">
+                <span className="mistake-edit-count">Đang giữ {activeMistakeCount}/{mistakeEntries.length} lỗi</span>
+                <button type="button" className="mistake-json-link" onClick={onSwitchMistakesJson}>Sửa JSON</button>
+              </div>
+              <div className="mistake-edit-list">
+                {mistakeEntries.map((entry) => {
+                  if (entry.removed) {
+                    const snippet = String(entry.data.original || '').trim();
+                    return (
+                      <div className="mistake-edit-undo" key={entry.id}>
+                        <span>Đã bỏ lỗi{snippet ? `: "${snippet}"` : ''}</span>
+                        <button type="button" className="btn" onClick={() => onUndoMistake(entry.id)}>Hoàn tác</button>
+                      </div>
+                    );
+                  }
+                  const sevRaw = String(entry.data.severity || 'medium').toLowerCase();
+                  const sev = sevRaw === 'high' || sevRaw === 'low' ? sevRaw : 'medium';
+                  const isEditingCard = mistakeCardEdit?.id === entry.id;
+                  return (
+                    <article className={`mistake-card mistake-${sev} mistake-edit-card`} key={entry.id}>
+                      <div className="mistake-edit-card__top">
+                        <div className="mistake-header">
+                          <span className="mistake-type-badge">{String(entry.data.type || entry.data.mistakeType || 'Other')}</span>
+                          {entry.data.criterion ? <span className="mistake-criterion">{String(entry.data.criterion)}</span> : null}
+                        </div>
+                        {!isEditingCard ? (
+                          <div className="mistake-edit-card__btns">
+                            <button type="button" className="btn" onClick={() => onStartMistakeEdit(entry)}>Sửa</button>
+                            <button type="button" className="btn btn-warn" onClick={() => onRemoveMistake(entry.id)}>Bỏ lỗi này</button>
+                          </div>
+                        ) : null}
+                      </div>
+                      {isEditingCard ? (
+                        <div className="mistake-edit-fields">
+                          <label className="mistake-edit-field">
+                            <span>Câu gốc</span>
+                            <textarea rows={2} value={mistakeCardEdit.original} onChange={(event) => onChangeMistakeEdit({ original: event.target.value })} />
+                          </label>
+                          <label className="mistake-edit-field">
+                            <span>Câu sửa</span>
+                            <textarea rows={2} value={mistakeCardEdit.suggestion} onChange={(event) => onChangeMistakeEdit({ suggestion: event.target.value })} />
+                          </label>
+                          <label className="mistake-edit-field">
+                            <span>Giải thích</span>
+                            <textarea rows={3} value={mistakeCardEdit.explanation} onChange={(event) => onChangeMistakeEdit({ explanation: event.target.value })} />
+                          </label>
+                          {mistakeCardEdit.error ? <p className="mistake-edit-card-error" role="alert">{mistakeCardEdit.error}</p> : null}
+                          <div className="mistake-edit-card__btns">
+                            <button type="button" className="btn btn-primary" onClick={onApplyMistakeEdit}>Xong</button>
+                            <button type="button" className="btn" onClick={onCancelMistakeEdit}>Hủy</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="mistake-diff">
+                            <div className="mistake-original"><span className="diff-label">Gốc</span><code>{String(entry.data.original || '')}</code></div>
+                            <div className="mistake-suggestion"><span className="diff-label">Sửa</span><code>{String(entry.data.suggestion || '')}</code></div>
+                          </div>
+                          {entry.data.explanation ? <p className="mistake-explanation">{String(entry.data.explanation)}</p> : null}
+                          {entry.error ? <p className="mistake-edit-card-error" role="alert">{entry.error}</p> : null}
+                        </>
+                      )}
+                    </article>
+                  );
+                })}
+                {activeMistakeCount === 0 ? (
+                  <p className="mistake-edit-empty">Không còn lỗi nào — bấm Lưu vào draft sẽ lưu danh sách rỗng.</p>
+                ) : null}
+              </div>
+              <div className="edit-actions">
+                <button className="btn btn-primary" type="button" onClick={onSaveMistakeCards}>Lưu vào draft</button>
+                <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+                <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
+              </div>
+            </>
+          ) : (
+            <>
+              {section.hint ? <p id={`hint-${section.key}`} className="aw-subtitle text-xs mb-2">{section.hint}</p> : null}
+              <textarea
+                autoFocus
+                aria-label={`${section.string ? 'Sửa' : 'Sửa JSON'}: ${section.title.replace(/^\S+\s/, '')}`}
+                aria-describedby={section.hint ? `hint-${section.key}` : undefined}
+                className={section.string ? 'text-edit' : 'json-edit'}
+                rows={section.rows}
+                value={editRaw}
+                onChange={(event) => onRaw(event.target.value)}
+              />
+              <div className="edit-actions">
+                <button className="btn btn-primary" type="button" onClick={onSave}>Lưu vào draft</button>
+                <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+                <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
+              </div>
+            </>
+          )}
         </div>
       ) : null}
     </section>
@@ -291,6 +414,9 @@ export function AdminWritingGradeBehavior() {
   const [editing, setEditing] = useState<string | null>(null);
   const [editRaw, setEditRaw] = useState('');
   const [editError, setEditError] = useState('');
+  const [mistakesMode, setMistakesMode] = useState<'cards' | 'json'>('cards');
+  const [mistakeEntries, setMistakeEntries] = useState<MistakeDraftEntry[]>([]);
+  const [mistakeCardEdit, setMistakeCardEdit] = useState<MistakeCardInlineEdit | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [lastSaved, setLastSaved] = useState('');
   const [hideScores, setHideScores] = useState(false);
@@ -491,13 +617,109 @@ export function AdminWritingGradeBehavior() {
   const openEditor = (section: any) => {
     const value = feedback[sectionKeyMap[section.key]];
     setEditing(section.key); setEditError('');
+    setMistakeCardEdit(null);
+    if (section.key === 'mistakes' && canEditMistakeCards(value)) {
+      setMistakesMode('cards');
+      setMistakeEntries((value as unknown[]).map((entry, idx) => ({
+        id: idx + 1,
+        originalIndex: idx,
+        removed: false,
+        data: entry && typeof entry === 'object' && !Array.isArray(entry)
+          ? { ...(entry as Record<string, unknown>) }
+          : {},
+      })));
+      return;
+    }
+    setMistakesMode('json');
+    setMistakeEntries([]);
     setEditRaw(section.string ? String(value ?? '') : value == null ? '' : JSON.stringify(value, null, 2));
+  };
+  const closeMistakeEditor = () => {
+    setEditing(null);
+    setEditError('');
+    setMistakeEntries([]);
+    setMistakeCardEdit(null);
+  };
+  const applyActiveMistakeInlineEdit = (): MistakeDraftEntry[] | null => {
+    if (!mistakeCardEdit) return mistakeEntries;
+    const idx = mistakeEntries.findIndex((entry) => entry.id === mistakeCardEdit.id && !entry.removed);
+    if (idx < 0) {
+      setMistakeCardEdit(null);
+      return mistakeEntries;
+    }
+    const result = updateMistakeEntry([mistakeEntries[idx].data], 0, {
+      original: mistakeCardEdit.original,
+      suggestion: mistakeCardEdit.suggestion,
+      explanation: mistakeCardEdit.explanation,
+    });
+    if (!result.ok) {
+      setMistakeCardEdit((current) => (current ? { ...current, error: result.error } : current));
+      setEditError(result.error);
+      return null;
+    }
+    const updated = mistakeEntries.map((entry, entryIdx) => (
+      entryIdx === idx ? { ...entry, data: result.items[0], error: undefined } : entry
+    ));
+    setMistakeEntries(updated);
+    setMistakeCardEdit(null);
+    setEditError('');
+    return updated;
+  };
+  const saveMistakeCardsDraft = () => {
+    const resolvedEntries = applyActiveMistakeInlineEdit();
+    if (!resolvedEntries) return;
+    let firstError = '';
+    const validatedEntries = resolvedEntries.map((entry) => {
+      if (entry.removed) return entry;
+      const check = validateMistakeEntry(entry.data);
+      if (!check.ok) {
+        if (!firstError) firstError = check.error;
+        return { ...entry, error: check.error };
+      }
+      return entry.error ? { ...entry, error: undefined } : entry;
+    });
+    if (firstError) {
+      setMistakeEntries(validatedEntries);
+      setEditError(firstError);
+      return;
+    }
+    const nextMistakes = validatedEntries.filter((entry) => !entry.removed).map((entry) => entry.data);
+    const removedIndexes = validatedEntries
+      .filter((entry) => entry.removed && entry.originalIndex >= 0)
+      .map((entry) => entry.originalIndex)
+      .sort((a, b) => b - a);
+    updateWorkspace((current) => {
+      let nextSentenceRewrites = current.feedback.sentenceRewrites;
+      if (Array.isArray(nextSentenceRewrites) && removedIndexes.length > 0) {
+        for (const removedIdx of removedIndexes) {
+          nextSentenceRewrites = shiftSentenceRewriteAddresses(nextSentenceRewrites, removedIdx);
+        }
+      }
+      const nextFeedback: Record<string, unknown> = {
+        ...current.feedback,
+        [sectionKeyMap.mistakes]: nextMistakes,
+      };
+      if (Array.isArray(current.feedback.sentenceRewrites)) {
+        nextFeedback.sentenceRewrites = nextSentenceRewrites;
+      }
+      return { ...current, dirty: true, feedback: nextFeedback };
+    });
+    closeMistakeEditor();
+  };
+  const switchMistakesToJson = () => {
+    const activeItems = mistakeEntries
+      .filter((entry) => !entry.removed)
+      .map((entry) => entry.data);
+    setMistakesMode('json');
+    setMistakeCardEdit(null);
+    setEditError('');
+    setEditRaw(JSON.stringify(activeItems, null, 2));
   };
   const saveDraft = (section: any) => {
     const parsed = parseAdminGradeDraft(editRaw, Boolean(section.string));
     if (!parsed.ok) { setEditError(parsed.error || 'JSON không hợp lệ.'); return; }
     updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: parsed.value } }));
-    setEditing(null); setEditError('');
+    closeMistakeEditor();
   };
   const saveNote = async (note: string) => {
     try {
@@ -759,7 +981,47 @@ export function AdminWritingGradeBehavior() {
 
           {!blindActive ? ADMIN_GRADE_TABS.map((tabItem: any) => <div key={tabItem.key} id={`panel-${tabItem.key}`} className={`tab-panel${tab === tabItem.key ? ' is-active' : ''}`} role="tabpanel" aria-labelledby={`tab-${tabItem.key}`} hidden={tab !== tabItem.key}>
             {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
-            {ADMIN_GRADE_SECTIONS.filter((section: any) => section.tab === tabItem.key && !(section.key === 'counterargument' && (feedback.counterargumentAnalysis == null || (typeof feedback.counterargumentAnalysis === 'object' && Object.keys(feedback.counterargumentAnalysis as object).length === 0)))).map((section: any) => <FeedbackSection key={section.key} section={section} value={feedback[sectionKeyMap[section.key]]} editing={editing === section.key} editRaw={editRaw} editError={editing === section.key ? editError : ''} onOpen={() => openEditor(section)} onRaw={setEditRaw} onSave={() => saveDraft(section)} onCancel={() => { setEditing(null); setEditError(''); }} />)}
+            {ADMIN_GRADE_SECTIONS.filter((section: any) => section.tab === tabItem.key && !(section.key === 'counterargument' && (feedback.counterargumentAnalysis == null || (typeof feedback.counterargumentAnalysis === 'object' && Object.keys(feedback.counterargumentAnalysis as object).length === 0)))).map((section: any) => (
+              <FeedbackSection
+                key={section.key}
+                section={section}
+                value={feedback[sectionKeyMap[section.key]]}
+                editing={editing === section.key}
+                editRaw={editRaw}
+                editError={editing === section.key ? editError : ''}
+                mistakesMode={mistakesMode}
+                mistakeEntries={mistakeEntries}
+                mistakeCardEdit={mistakeCardEdit}
+                onOpen={() => openEditor(section)}
+                onRaw={setEditRaw}
+                onSave={() => saveDraft(section)}
+                onCancel={closeMistakeEditor}
+                onSwitchMistakesJson={switchMistakesToJson}
+                onStartMistakeEdit={(entry) => {
+                  setEditError('');
+                  setMistakeCardEdit({
+                    id: entry.id,
+                    original: String(entry.data.original ?? ''),
+                    suggestion: String(entry.data.suggestion ?? ''),
+                    explanation: String(entry.data.explanation ?? ''),
+                    error: '',
+                  });
+                }}
+                onChangeMistakeEdit={(patch) => setMistakeCardEdit((current) => (current ? { ...current, ...patch, error: '' } : current))}
+                onApplyMistakeEdit={() => { void applyActiveMistakeInlineEdit(); }}
+                onCancelMistakeEdit={() => { setMistakeCardEdit(null); setEditError(''); }}
+                onRemoveMistake={(id) => {
+                  if (mistakeCardEdit?.id === id) setMistakeCardEdit(null);
+                  setEditError('');
+                  setMistakeEntries((current) => current.map((entry) => (entry.id === id ? { ...entry, removed: true, error: undefined } : entry)));
+                }}
+                onUndoMistake={(id) => {
+                  setEditError('');
+                  setMistakeEntries((current) => current.map((entry) => (entry.id === id ? { ...entry, removed: false, error: undefined } : entry)));
+                }}
+                onSaveMistakeCards={saveMistakeCardsDraft}
+              />
+            ))}
           </div>) : (
             <section id="blind-feedback-hidden-notice" className="grade-section" role="status">
               <p className="aw-subtitle text-xs">Nhận xét chi tiết và điểm AI đang được ẩn trong chế độ chấm mù. Sau khi nhập đủ 4 điểm tiêu chí và bấm Lưu &amp; duyệt, toàn bộ nhận xét sẽ mở lại.</p>
