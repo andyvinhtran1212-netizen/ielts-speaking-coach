@@ -68,11 +68,13 @@ describe('K-D52-S073 Quick Check naming alignment', () => {
       configurable: true,
       writable: true,
       value: {
-        getWith: vi.fn(async (url: string) => (
-          url.includes('home-summary')
-            ? {}
-            : { sets: [], courses: [], cohorts: [], sessions: [] }
-        )),
+        getWith: vi.fn(async (url: string) => {
+          if (url.includes('home-summary')) return {};
+          if (url.includes('/api/vocabulary/categories')) {
+            return [{ slug: 'education', title: 'Education', article_count: 5, topic_id: 'topic-edu' }];
+          }
+          return { sets: [], courses: [], cohorts: [], sessions: [] };
+        }),
       },
     });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ categories: [] }), { status: 200 })));
@@ -83,8 +85,9 @@ describe('K-D52-S073 Quick Check naming alignment', () => {
       expect(screen.getByRole('link', { name: 'Quick Check theo chủ đề' }).getAttribute('href')).toBe('/vocabulary/practice');
       expect(screen.getByRole('link', { name: 'Lịch sử Quick Check' }).getAttribute('href')).toBe('/quiz/progress?skill_area=vocab');
     } else {
-      await screen.findByRole('heading', { name: 'Quick Check' });
-      expect(screen.getByText('Luyện tập theo chủ đề')).toBeTruthy();
+      await screen.findByRole('heading', { name: 'Tra cứu và thư viện mở' });
+      expect(await screen.findByRole('link', { name: 'Quick Check' })).toBeTruthy();
+      expect(screen.queryByRole('link', { name: 'Chọn chủ đề luyện' })).toBeNull();
     }
     expect(container.textContent).not.toContain('hiện có');
     expect(container.textContent).not.toContain('Quick-Check');
