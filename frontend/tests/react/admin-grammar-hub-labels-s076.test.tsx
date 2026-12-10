@@ -72,9 +72,9 @@ describe('AdminGrammarPage localization (K-D52-S076)', () => {
       {
         href: '/admin/classes',
         status: 'THỬ NGHIỆM',
-        eyebrow: 'MASTER30 thử nghiệm',
+        eyebrow: 'Chẩn đoán ngữ pháp',
         title: 'Diagnostic reports',
-        detail: 'Bằng chứng khách quan · Không quy đổi band',
+        detail: 'Bằng chứng khách quan · Không quy đổi điểm IELTS',
       },
     ];
 
