@@ -25,6 +25,7 @@ vi.mock('@/lib/auth-api', () => ({
   getCurrentUser: vi.fn(async () => ({ id: 'learner-s076', vocab_curated_enabled: auth.curatedEnabled })),
 }));
 
+import GrammarCheckupPage, { metadata as grammarCheckupMetadata } from '@/app/(authed)/course/grammar-checkup/page';
 import { GrammarCheckup } from '@/app/(authed)/course/grammar-checkup/grammar-checkup';
 import { ReviewRoute } from '@/app/(authed)/course/grammar-checkup/review/[routeId]/review-route';
 import { AssignedGrammarLesson } from '@/app/(authed)/course/grammar-lesson/workspace';
@@ -338,5 +339,27 @@ describe('K-D52-S076 hides internal codes and uses Vietnamese labels across Gram
     fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
     expect(await screen.findByText('Học từ có chủ đích vừa tạm đóng. Câu trả lời chưa được lưu.')).toBeTruthy();
     expect(closedUnit.container.textContent).not.toContain('Vocab Curated');
+  });
+
+  it('K-D52-S076-CHECKUP-TITLE omits MASTER30 from /course/grammar-checkup metadata and setup options', async () => {
+    expect(grammarCheckupMetadata.title).toBe('Chẩn đoán ngữ pháp — Aver Learning');
+    expect(String(grammarCheckupMetadata.title)).not.toContain('MASTER30');
+
+    nav.search = new URLSearchParams();
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        get: vi.fn(async (url: string) => {
+          if (url.includes('/availability')) return { assigned_only: false };
+          return {};
+        }),
+      },
+    });
+
+    const view = render(<GrammarCheckup />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Chẩn đoán ngữ pháp & ôn tập thích ứng' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Ôn theo chương trình ngữ pháp' })).toBeTruthy();
+    expect(view.container.textContent).not.toContain('MASTER30');
+    expect(GrammarCheckupPage).toBeTypeOf('function');
   });
 });

@@ -64,7 +64,7 @@ async function RoadmapBody({ searchParams }: { searchParams: SearchParams }) {
   const groupLabel = title || categoryLabel(slug);
   return (
     <SubpageFrame crumbs={[{ label: groupLabel, href: `/grammar?category=${encodeURIComponent(slug)}` }, { label: 'Lộ trình' }]}>
-      <main id="roadmap-container" tabIndex={-1} className={`${styles.main} ${styles.narrow}`}>
+      <div id="roadmap-container" tabIndex={-1} className={`${styles.main} ${styles.narrow}`}>
         <SubpageHeader
           eyebrow="Grammar Wiki · Lộ trình"
           title={`Lộ trình: ${title}`}
@@ -76,7 +76,7 @@ async function RoadmapBody({ searchParams }: { searchParams: SearchParams }) {
         <p className={styles.footer}>
           <Link id="roadmap-cat-link" href={`/grammar?category=${encodeURIComponent(slug)}`}>Xem tất cả bài {title} ›</Link>
         </p>
-      </main>
+      </div>
     </SubpageFrame>
   );
 }
