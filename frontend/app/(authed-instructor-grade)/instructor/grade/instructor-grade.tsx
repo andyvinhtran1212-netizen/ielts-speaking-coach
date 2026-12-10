@@ -61,6 +61,15 @@ const STATUS_LABELS: Record<string, string> = {
   failed: 'Chấm AI thất bại',
 };
 
+const TASK_LABELS: Record<string, string> = {
+  task1_academic: 'Task 1 (Học thuật)',
+  task1_general: 'Task 1 (Tổng quát)',
+  task1: 'Task 1',
+  task_1: 'Task 1',
+  task2: 'Task 2',
+  task_2: 'Task 2',
+};
+
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định.');
 }
@@ -373,7 +382,7 @@ export function InstructorGrade() {
         }
       }
       if (!noteConfirmed) {
-        setBanner({ tone: 'danger', message: 'Nhận xét chưa được lưu canonical nên chưa trả bài. Hệ thống không tự gửi lại mutation.' });
+        setBanner({ tone: 'danger', message: 'Nhận xét chưa được lưu chính thức nên chưa trả bài. Hệ thống không tự gửi lại thao tác ghi.' });
         return;
       }
 
@@ -397,7 +406,7 @@ export function InstructorGrade() {
         } else {
           setBanner({
             tone: deliverError ? 'danger' : 'warning',
-            message: `${deliverError ? `${messageOf(deliverError)} ` : ''}${deliverAck ? 'Server đã ACK nhưng ' : ''}bài chưa ở trạng thái “đã trả”. Không mutation nào được gửi lại.`,
+            message: `${deliverError ? `${messageOf(deliverError)} ` : ''}${deliverAck ? 'Máy chủ đã xác nhận nhưng bài' : deliverError ? 'bài' : 'Bài'} chưa ở trạng thái “đã trả”. Không thao tác ghi nào được gửi lại.`,
           });
         }
       } catch {
@@ -475,7 +484,7 @@ export function InstructorGrade() {
       if (!next) return;
       setBanner({ tone: 'success', message: 'Đã đọc lại và xác nhận trạng thái canonical; có thể thao tác tiếp.' });
     } catch (caught) {
-      if (scopeIsCurrent(scope)) setBanner({ tone: 'warning', message: `${messageOf(caught)} Vẫn chưa xác nhận được trạng thái; không mutation nào được gửi.` });
+      if (scopeIsCurrent(scope)) setBanner({ tone: 'warning', message: `${messageOf(caught)} Vẫn chưa xác nhận được trạng thái; không thao tác ghi nào được gửi.` });
     } finally {
       if (scopeIsCurrent(scope)) setPending(null);
     }
@@ -519,27 +528,27 @@ export function InstructorGrade() {
       </header>
 
       <main className="ig-main">
-        {asInstructor ? <div id="ig-imp" className="ig-banner is-warning" role="status">Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động được backend ghi audit.</div> : null}
+        {asInstructor ? <div id="ig-imp" className="ig-banner is-warning" role="status">Đang xem như giảng viên <strong>{asInstructor}</strong>. Mọi hành động đều được máy chủ ghi nhật ký kiểm soát.</div> : null}
         {banner ? <div id="ig-banner" className={`ig-banner is-${banner.tone}`} role={banner.tone === 'success' ? 'status' : 'alert'}>{banner.message}</div> : <div id="ig-banner" />}
 
         {phase === 'loading' ? <div id="ig-loading" className="ig-state" role="status"><span className="ig-spinner" />Đang tải bài và dữ liệu chấm…</div> : null}
         {phase === 'denied' ? <div className="ig-state is-error" role="alert"><h1>Không có quyền truy cập</h1><p>Bạn không có quyền truy cập trang giảng viên.</p><a href="/home">Về trang học</a></div> : null}
-        {phase === 'error' ? <div className="ig-state is-error" role="alert"><h1>Không mở được bài chấm</h1><p>{loadError}</p><a href="/instructor">Về workspace giảng viên</a></div> : null}
+        {phase === 'error' ? <div className="ig-state is-error" role="alert"><h1>Không mở được bài chấm</h1><p>{loadError}</p><a href="/instructor">Về trang giảng viên</a></div> : null}
 
         {phase === 'ready' && snapshot && essay ? (
           <div id="ig-body">
             <section className="ig-hero" aria-labelledby="ig-title">
               <div>
-                <p className="ig-eyebrow">Writing review workspace</p>
+                <p className="ig-eyebrow">Không gian chấm bài Writing</p>
                 <h1 id="ig-title">{essay.student.fullName}</h1>
-                <p>{essay.student.studentCode || 'Chưa có mã học viên'} · {essay.taskType}{essay.student.targetBand != null ? ` · Mục tiêu ${essay.student.targetBand}` : ''}</p>
+                <p>{essay.student.studentCode || 'Chưa có mã học viên'} · {TASK_LABELS[essay.taskType] || essay.taskType || '—'}{essay.student.targetBand != null ? ` · Mục tiêu ${essay.student.targetBand}` : ''}</p>
               </div>
               <span className={`ig-status is-${essay.status}`}>{STATUS_LABELS[essay.status] || essay.status}</span>
             </section>
 
             {needsReconcile ? (
               <div className="ig-reconcile" role="alert">
-                <div><strong>Đang khóa mutation</strong><span>Trạng thái trước đó chưa được xác nhận. Chỉ đọc lại dữ liệu, không gửi lại thao tác ghi.</span></div>
+                <div><strong>Đang khóa thao tác ghi</strong><span>Trạng thái trước đó chưa được xác nhận. Chỉ đọc lại dữ liệu, không gửi lại thao tác ghi.</span></div>
                 <button type="button" className="av-button av-button-primary ig-action" onClick={() => void reconcile()} disabled={!!pending}>{pending === 'reconcile' ? 'Đang đọc…' : 'Đọc lại trạng thái'}</button>
               </div>
             ) : null}
@@ -562,12 +571,12 @@ export function InstructorGrade() {
                   disabled={!!pending || needsReconcile}
                   placeholder="Nêu điểm làm tốt, điều cần sửa và bước luyện tiếp theo…"
                 />
-                <div className="ig-note-meta"><span>{note.length}/5000</span><span>AI feedback không bị chỉnh sửa</span></div>
+                <div className="ig-note-meta"><span>{note.length}/5000</span><span>Nhận xét AI được giữ nguyên bản</span></div>
                 <div className="ig-actions">
                   <button id="ig-save" type="button" className="av-button av-button-secondary ig-action" onClick={() => void saveNote()} disabled={!dirty || !!pending || needsReconcile}>{pending === 'save' ? 'Đang lưu…' : 'Lưu nhận xét'}</button>
                   <button id="ig-deliver" type="button" className="av-button av-button-primary ig-action" onClick={() => setConfirmation('deliver')} disabled={!reviewDeliverable || !!pending || needsReconcile}>{pending === 'deliver' ? 'Đang trả bài…' : 'Trả bài cho học viên'}</button>
                 </div>
-                {!snapshot.review && essay.status !== 'delivered' ? <p className="ig-inline-warning" role="alert">{snapshot.reviewMismatch ? 'review_id không khớp bài đang mở.' : snapshot.queueError ? 'Chưa xác nhận được review từ hàng chờ.' : 'Không có review đang hoạt động để trả bài.'}</p> : null}
+                {!snapshot.review && essay.status !== 'delivered' ? <p className="ig-inline-warning" role="alert">{snapshot.reviewMismatch ? 'Mã lượt chấm không khớp bài đang mở.' : snapshot.queueError ? 'Chưa xác nhận được review từ hàng chờ.' : 'Không có lượt chấm đang hoạt động để trả bài.'}</p> : null}
 
                 <div className="ig-divider" />
                 <div className="ig-section-heading"><div><p className="ig-step">Công cụ</p><h2>Phiên bản và trạng thái</h2></div>{snapshot.versions ? <strong>{snapshot.versions.budget.liveCount}/{snapshot.versions.budget.max}</strong> : null}</div>
@@ -582,7 +591,7 @@ export function InstructorGrade() {
 
               <div className="ig-content">
                 <section className="ig-card" aria-labelledby="ig-essay-title">
-                  <div className="ig-section-heading"><div><p className="ig-step">Bước 2</p><h2 id="ig-essay-title">Bài viết của học viên</h2></div><span>{essay.taskType}</span></div>
+                  <div className="ig-section-heading"><div><p className="ig-step">Bước 2</p><h2 id="ig-essay-title">Bài viết của học viên</h2></div><span>{TASK_LABELS[essay.taskType] || essay.taskType || '—'}</span></div>
                   <EssayText text={essay.essayText} mistakes={mistakes} />
                 </section>
                 <section className="ig-card" aria-labelledby="ig-ai-title">
