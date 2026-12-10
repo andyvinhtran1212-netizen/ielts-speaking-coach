@@ -465,7 +465,7 @@ export function FullTestResultBehavior() {
         </StatePanel>
       ) : result && !result.ready ? (
         <StatePanel icon="…" title="Kết quả đang được tổng hợp" actionLabel="Quay lại Speaking" tone="neutral">
-          <p>Ba Part chưa có đủ điểm canonical. Hãy đợi ít phút rồi tải lại trang; hệ thống sẽ không hiển thị điểm tạm.</p>
+          <p>Ba Part chưa có đủ điểm chính thức. Hãy đợi ít phút rồi tải lại trang; hệ thống sẽ không hiển thị điểm tạm.</p>
         </StatePanel>
       ) : result?.ready ? (
         <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} />
