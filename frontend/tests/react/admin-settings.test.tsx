@@ -49,15 +49,14 @@ async function editWriting(value: string) {
 }
 
 describe('AdminSettings', () => {
-  it('opens on the threshold table with seven tabs, grouped rows, a fixed row and the log', async () => {
+  it('opens on the threshold table hiding pending tabs, with grouped rows, a fixed row and the log', async () => {
     render(<AdminSettings />);
     await screen.findByLabelText('Bài Writing chờ giáo viên duyệt');
     const tabs = within(screen.getByRole('navigation', { name: 'Các thẻ cài đặt' })).getAllByRole('link');
-    expect(tabs.map((t) => t.getAttribute('href'))).toEqual([
-      '/admin/settings?tab=payment', '/admin/settings?tab=email', '/admin/settings?tab=legal', '/admin/settings?tab=features',
-      '/admin/settings?tab=trial', '/admin/settings?tab=notices', '/admin/settings?tab=thresholds',
-    ]);
-    expect(tabs[6].getAttribute('aria-current')).toBe('page');
+    expect(tabs.map((t) => t.getAttribute('href'))).toEqual(['/admin/settings?tab=thresholds']);
+    expect(tabs[0].textContent).toBe('Ngưỡng vận hành');
+    expect(tabs[0].getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByText('Chưa mở')).toBeNull();
     expect(screen.getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['Quá hạn xử lý', 'Kết quả bài giao', 'Lưu dữ liệu']);
     const fixed = screen.getByText('Giữ bản ghi âm Speaking').closest('tr')!;
     expect(within(fixed).queryByRole('textbox')).toBeNull();
@@ -68,12 +67,25 @@ describe('AdminSettings', () => {
     expect(screen.getByRole('button', { name: 'Lưu…' }).hasAttribute('disabled')).toBe(true);
   });
 
-  it('a pending tab opened by URL says what it waits on and reads no thresholds', async () => {
+  it('a pending tab opened by URL says what it waits on, offers a return link, and reads no thresholds', async () => {
     nav.search = 'tab=email';
     render(<AdminSettings />);
     expect(screen.getByText(/^Chưa mở: cần API đọc và ghi loại thư/).getAttribute('role')).toBe('status');
+    expect(screen.getByRole('link', { name: 'Quay về Ngưỡng vận hành' }).getAttribute('href')).toBe('/admin/settings?tab=thresholds');
+    const tabs = within(screen.getByRole('navigation', { name: 'Các thẻ cài đặt' })).getAllByRole('link');
+    expect(tabs.map((t) => t.getAttribute('href'))).toEqual(['/admin/settings?tab=thresholds']);
+    expect(tabs[0].getAttribute('aria-current')).toBeNull();
     await screen.findByText('Rút ngắn cho đợt thi');
     expect(calls('/admin/settings/thresholds')).toBe(0);
+  });
+
+  it('falls back cleanly to thresholds when ?tab= is unknown', async () => {
+    nav.search = 'tab=unknown-tab';
+    render(<AdminSettings />);
+    await screen.findByLabelText('Bài Writing chờ giáo viên duyệt');
+    const tabs = within(screen.getByRole('navigation', { name: 'Các thẻ cài đặt' })).getAllByRole('link');
+    expect(tabs.map((t) => t.getAttribute('href'))).toEqual(['/admin/settings?tab=thresholds']);
+    expect(tabs[0].getAttribute('aria-current')).toBe('page');
   });
 
   it('field checks stop the save and keep what was typed', async () => {

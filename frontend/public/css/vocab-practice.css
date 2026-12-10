@@ -44,8 +44,8 @@
 .vp-loader { border-color: var(--av-border-default); border-top-color: var(--av-primary); animation: vp-spin .8s linear infinite; }
 .vp-state strong { display: block; color: var(--av-text-primary); font-size: var(--av-fs-sm); }
 .vp-state p { margin: 4px 0 0; color: var(--av-text-muted); font-size: var(--av-fs-xs); }
-.vp-state button { min-height: 44px; margin-left: auto; padding: 0 var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); cursor: pointer; }
-.vp-state button:hover { border-color: var(--av-primary); color: var(--av-primary); }
+.vp-state button, .vp-state a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin-left: auto; padding: 0 var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); text-decoration: none; cursor: pointer; }
+.vp-state button:hover, .vp-state a:hover { border-color: var(--av-primary); color: var(--av-primary); }
 .vp-shell :is(a, button):focus-visible { outline: 3px solid var(--av-border-focus); outline-offset: 3px; }
 @keyframes vp-spin { to { transform: rotate(360deg); } }
 @media (max-width: 760px) {
@@ -59,7 +59,7 @@
   .vp-library-head { align-items: flex-start; flex-direction: column; }
   .vp-bank { min-height: 230px; padding: var(--av-space-6); }
   .vp-state { align-items: flex-start; flex-wrap: wrap; }
-  .vp-state button { width: 100%; margin-left: 0; }
+  .vp-state button, .vp-state a { width: 100%; margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .vp-bank, .vp-bank__arrow { transition: none; }

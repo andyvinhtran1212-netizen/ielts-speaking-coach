@@ -259,15 +259,41 @@ it('no_course: course and activation paths only when live, trial line when known
   const view = mount(payload({ state: 'no_course', trial_today_left: 2 }));
   const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
   expect(within(block).getByText('Chấm thử hôm nay còn 2 bài.')).toBeTruthy();
-  // /courses and /activate are planned, not live: no link to a 404.
+  // /courses and /activate are planned/flagged off: no link to a 404, Luyện tập leads as primary.
   expect(within(block).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
   expect(within(block).queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+  const practiceLink = within(block).getByRole('link', { name: 'Luyện tập' });
+  expect(practiceLink.getAttribute('href')).toBe('/practice');
+  expect(practiceLink.className).toMatch(/primary/);
   expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
   view.unmount();
 
   mount(payload({ state: 'no_course', trial_today_left: null }));
   await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
   expect(screen.queryByText(/Chấm thử hôm nay/)).toBeNull();
+});
+
+it('no_course: when commerce flag is on, Xem các khoá is primary and Luyện tập is secondary (K-D52-S033)', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  vi.resetModules();
+  try {
+    const { TodayV2: TodayWithCommerce } = await import('@/app/(authed-home)/home/today-v2');
+    get = vi.fn(async () => payload({ state: 'no_course', trial_today_left: null }));
+    post = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+    render(<TodayWithCommerce accountId="learner-1" />);
+    const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
+    const coursesLink = within(block).getByRole('link', { name: 'Xem các khoá' });
+    const practiceLink = within(block).getByRole('link', { name: 'Luyện tập' });
+    expect(coursesLink.getAttribute('href')).toBe('/courses');
+    expect(coursesLink.className).toMatch(/primary/);
+    expect(practiceLink.getAttribute('href')).toBe('/practice');
+    expect(practiceLink.className).toMatch(/secondary/);
+    expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });
 
 it('order_pending: order card with a warning and supplement date for needs_info (FR-028)', async () => {
