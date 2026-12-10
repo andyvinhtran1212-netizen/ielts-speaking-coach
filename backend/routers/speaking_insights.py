@@ -28,6 +28,8 @@ MIN_SAMPLE_COUNT = 10
 MIN_PHONEME_SENTENCES = 3
 MAX_ITEMS = 3
 _SESSION_CHUNK_SIZE = 200
+_MARKS_PAGE_SIZE = 1000
+_MAX_MARKS_PAGES = 5
 
 router = APIRouter(prefix="/api/speaking", tags=["speaking-insights"])
 
@@ -47,15 +49,31 @@ class WeakPhonemesResponse(BaseModel):
 
 
 def _fetch_marks(user_id: str, cutoff_iso: str) -> list[dict[str, Any]]:
-    res = (
-        supabase_admin.table("speaking_progress_marks")
-        .select("user_id,session_id,weak_phonemes,recorded_at,class_assignment_item_id")
-        .eq("user_id", user_id)
-        .is_("class_assignment_item_id", "null")
-        .gte("recorded_at", cutoff_iso)
-        .execute()
-    )
-    return list(getattr(res, "data", None) or [])
+    rows: list[dict[str, Any]] = []
+    for page in range(_MAX_MARKS_PAGES):
+        start = page * _MARKS_PAGE_SIZE
+        end = start + _MARKS_PAGE_SIZE - 1
+        res = (
+            supabase_admin.table("speaking_progress_marks")
+            .select("user_id,session_id,weak_phonemes,recorded_at,class_assignment_item_id")
+            .eq("user_id", user_id)
+            .is_("class_assignment_item_id", "null")
+            .gte("recorded_at", cutoff_iso)
+            .order("recorded_at", desc=True)
+            .range(start, end)
+            .execute()
+        )
+        batch = list(getattr(res, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < _MARKS_PAGE_SIZE:
+            break
+    return rows
+
+
+def _cleaned_phonemes(raw_weak: Any) -> list[str]:
+    if not isinstance(raw_weak, list):
+        return []
+    return [s.strip() for s in raw_weak if isinstance(s, str) and s.strip()]
 
 
 def _fetch_sessions(session_ids: list[str]) -> list[dict[str, Any]]:
@@ -115,10 +133,10 @@ def _aggregate_weak_phonemes(
             continue
         if not _within_window(row.get("recorded_at"), cutoff):
             continue
-        weak = row.get("weak_phonemes")
-        if not isinstance(weak, list):
+        cleaned = _cleaned_phonemes(row.get("weak_phonemes"))
+        if not cleaned:
             continue
-        valid_marks.append([s for s in weak if isinstance(s, str)])
+        valid_marks.append(cleaned)
 
     sample_count = len(valid_marks)
     if sample_count < MIN_SAMPLE_COUNT:
@@ -192,7 +210,7 @@ async def get_weak_phonemes(
             continue
         if row.get("class_assignment_item_id") is not None:
             continue
-        if not isinstance(row.get("weak_phonemes"), list):
+        if not _cleaned_phonemes(row.get("weak_phonemes")):
             continue
         sid = row.get("session_id")
         if sid is None:

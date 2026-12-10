@@ -51,6 +51,14 @@ class _FakeTable:
         self._rows = [r for r in self._rows if r.get(field) in allowed]
         return self
 
+    def order(self, field: str, desc: bool = False):
+        self._rows.sort(key=lambda r: r.get(field) or "", reverse=desc)
+        return self
+
+    def range(self, start: int, end: int):
+        self._rows = self._rows[start:end + 1]
+        return self
+
     def execute(self):
         return _Resp(self._rows)
 
@@ -184,6 +192,21 @@ async def test_c_null_weak_phonemes_and_stale_marks_do_not_count_toward_threshol
 
 
 @pytest.mark.asyncio
+async def test_c_empty_weak_phonemes_list_does_not_count_toward_threshold():
+    marks = (
+        [_mark(f"s-{i}", ["th"]) for i in range(9)]
+        + [_mark(f"empty-{i}", []) for i in range(5)]
+    )
+    sessions = (
+        [_session(f"s-{i}") for i in range(9)]
+        + [_session(f"empty-{i}") for i in range(5)]
+    )
+    out, _ = await _call(_FakeDB(marks, sessions))
+    assert out.sample_count == 9
+    assert out.items == []
+
+
+@pytest.mark.asyncio
 async def test_d_and_h_mock_sitting_locked_and_published_are_both_excluded():
     marks = (
         [_mark(f"s-{i}", ["th"]) for i in range(8)]
@@ -203,6 +226,21 @@ async def test_d_and_h_mock_sitting_locked_and_published_are_both_excluded():
 
 
 @pytest.mark.asyncio
+async def test_c_empty_weak_phonemes_list_does_not_count_toward_threshold():
+    marks = (
+        [_mark(f"s-{i}", ["th"]) for i in range(9)]
+        + [_mark(f"empty-{i}", []) for i in range(5)]
+    )
+    sessions = (
+        [_session(f"s-{i}") for i in range(9)]
+        + [_session(f"empty-{i}") for i in range(5)]
+    )
+    out, _ = await _call(_FakeDB(marks, sessions))
+    assert out.sample_count == 9
+    assert out.items == []
+
+
+@pytest.mark.asyncio
 async def test_e_published_class_assignment_marks_and_sessions_are_excluded():
     marks = (
         [_mark(f"s-{i}", ["th"]) for i in range(8)]
@@ -216,6 +254,21 @@ async def test_e_published_class_assignment_marks_and_sessions_are_excluded():
     )
     out, _ = await _call(_FakeDB(marks, sessions))
     assert out.sample_count == 8
+    assert out.items == []
+
+
+@pytest.mark.asyncio
+async def test_c_empty_weak_phonemes_list_does_not_count_toward_threshold():
+    marks = (
+        [_mark(f"s-{i}", ["th"]) for i in range(9)]
+        + [_mark(f"empty-{i}", []) for i in range(5)]
+    )
+    sessions = (
+        [_session(f"s-{i}") for i in range(9)]
+        + [_session(f"empty-{i}") for i in range(5)]
+    )
+    out, _ = await _call(_FakeDB(marks, sessions))
+    assert out.sample_count == 9
     assert out.items == []
 
 
