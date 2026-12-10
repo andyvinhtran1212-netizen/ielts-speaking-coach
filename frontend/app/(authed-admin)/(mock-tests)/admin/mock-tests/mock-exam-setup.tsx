@@ -340,7 +340,7 @@ export function MockExamSetup({ examId: initialId }: { examId: string | null }) 
           Chưa lưu được nháp lúc {saveError.at}: {saveError.message.replace(/[.\s]+$/, '')}. Thay đổi vẫn còn trên trang này; đừng đóng tab.
         </Notice>
       )}
-      {disabled && <Notice kind="warning" title="Danh sách người thi chưa bật">Hệ thống này chưa bật danh sách người thi mới (cờ mock_exam_audiences), nên chưa thêm người thi hay lên lịch được ở đây.</Notice>}
+      {disabled && <Notice kind="warning" title="Danh sách người thi chưa bật">Hệ thống chưa bật danh sách người thi mới, nên chưa thêm người thi hay lên lịch được ở đây.</Notice>}
       {actionError && <Notice kind="error">{actionError}</Notice>}
 
       <nav aria-label="Các bước tổ chức kỳ thi">
