@@ -40,9 +40,10 @@ const shellIds = new Set([...SHELL.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])
 /**
  * Markup của bản legacy — mốc so sánh THẬT.
  *
- * Bản đầu của test này đòi mọi id phải có trong vỏ, và đỏ ở 4 chỗ mà chính bản
- * legacy CŨNG không có: ba container cờ tính năng (chưa từng render — xem
- * `applyVocabBankFlag`) và tiền tố `mtab-` (Sprint 8.1 đã gỡ hàng tab). Ở đó
+ * Bản đầu của test này đòi mọi id phải có trong vỏ, và đỏ ở chỗ chính bản
+ * legacy CŨNG không có: container cờ đã gỡ (`applyVocabBankFlag` giữ làm
+ * no-op). Sau K-D52-S089, `#exercises-link-container`, `#flashcards-link-container`
+ * và `#mtab-*` đã được dọn hẳn khỏi tầng hành vi. Ở chỗ `vocab-bank-link-container`,
  * hành vi legacy cũng no-op, nên bắt lỗi là bắt sai.
  *
  * Bất biến ĐÚNG: hành vi không được với tay vào thứ legacy CÓ mà vỏ ĐÁNH MẤT.
@@ -67,18 +68,16 @@ const inLegacy = (id) => LEGACY_BODY.includes(`id="${id}"`);
  */
 const NO_OP_IN_BOTH = new Map([
   ['vocab-bank-link-container', 'Ví từ vựng cá nhân đã gỡ — legacy giữ hàm làm no-op, markup không có container'],
-  ['exercises-link-container', 'Cờ Exercises chưa từng render container trên trang này'],
-  ['flashcards-link-container', 'Cờ Flashcards chưa từng render container trên trang này'],
 ]);
 
 /**
  * id do CHÍNH tầng hành vi tạo ra lúc chạy (nó tự chèn HTML), nên vỏ không có —
  * và đúng là không nên có.
  */
-const CREATED_AT_RUNTIME = new Set(['flashcards-tab-sub']);
+const CREATED_AT_RUNTIME = new Set();
 
 /** Tiền tố id được ghép động: `$('prefix' + biến)`. */
-const DYNAMIC_PREFIXES = ['mtab-', 'tab-', 'prac-part-', 'prac-tp-part-', 'pbp-card-'];
+const DYNAMIC_PREFIXES = ['tab-', 'prac-part-', 'prac-tp-part-', 'pbp-card-'];
 
 describe('hành vi Speaking — mọi móc DOM đều có thật', () => {
   test('modal chủ đề có semantics và vòng đời focus đầy đủ', () => {

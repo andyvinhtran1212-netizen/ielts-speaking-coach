@@ -135,7 +135,7 @@ function resetPreparation(st: State) {
 // ── Quyền ────────────────────────────────────────────────────────────────────
 
 /**
- * Khoá tab + thẻ mode theo quyền, và CHÈN biểu ngữ khoá vào panel.
+ * Khoá panel + thẻ mode theo quyền, và CHÈN biểu ngữ khoá vào panel.
  *
  * Biểu ngữ là phòng-thủ-nhiều-lớp: chặn bằng giao diện (mờ + không bấm được)
  * có thể đi vòng, nên panel vẫn phải tự nói rõ khi người dùng lọt vào.
@@ -143,15 +143,7 @@ function resetPreparation(st: State) {
 function applyPermissions(st: State) {
   TAB_DEFS.forEach((def: any) => {
     const allowed = hasPermission(st.perms, def.scope);
-    const btn = $('mtab-' + def.tab) as HTMLButtonElement | null;
     const panel = $('tab-' + def.tab);
-
-    if (btn) {
-      btn.disabled = !allowed;
-      btn.title = allowed ? '' : 'Tài khoản không có quyền truy cập ' + def.label;
-      btn.style.opacity = allowed ? '' : '0.4';
-      btn.style.cursor = allowed ? '' : 'not-allowed';
-    }
 
     if (panel && !allowed && !panel.querySelector('.perm-locked-banner')) {
       const banner = document.createElement('div');
@@ -204,58 +196,13 @@ function applyVocabBankFlag() {
   if (c) c.innerHTML = '';
 }
 
-/** Hiện tab Exercises khi d1 HOẶC d3 bật. Mặc-định-từ-chối: thiếu/false/lỗi ⇒ ẩn. */
-function applyExercisesFlag(d1: unknown, d3: unknown) {
-  const c = $('exercises-link-container');
-  if (!c) return;
-  c.innerHTML = (d1 === true || d3 === true)
-    ? '<a href="/exercises" class="main-tab-btn" style="text-decoration:none;">'
-      + '<span class="main-tab-label">🎯 Exercises</span>'
-      + '<span class="main-tab-sub">Bài tập từ vựng ngắn</span>'
-      + '</a>'
-    : '';
-}
-
-/** So sánh `=== true` để một giá trị truthy-nhưng-không-phải-true không lọt qua. */
-function applyFlashcardsFlag(enabled: unknown, api: any, st: State) {
-  const c = $('flashcards-link-container');
-  if (!c) return;
-  if (enabled !== true) { c.innerHTML = ''; return; }
-  c.innerHTML =
-    '<a href="/vocabulary/flashcards" class="main-tab-btn" style="text-decoration:none;">'
-    + '<span class="main-tab-label">📚 Flashcards</span>'
-    + '<span class="main-tab-sub" id="flashcards-tab-sub">Ôn từ vựng theo lịch tự động</span>'
-    + '</a>';
-  refreshFlashcardsBadge(api, st);
-}
-
-/** Không có thẻ đến hạn thì GIỮ chữ tĩnh — fetch hỏng không được để lại huy hiệu cũ. */
-function setFlashcardsBadgeCount(count: unknown) {
-  const n = Number(count || 0);
-  if (n <= 0) return;
-  const sub = $('flashcards-tab-sub');
-  if (!sub) return;
-  sub.textContent = '🔥 ' + n + ' thẻ đến hạn';
-  (sub as HTMLElement).style.color = 'var(--av-accent)';
-}
-
-async function refreshFlashcardsBadge(api: any, st: State) {
-  try {
-    const body = await api.get('/api/flashcards/due/count');
-    if (st.dead) return;
-    setFlashcardsBadgeCount(body && body.count);
-  } catch {
-    // Im lặng — huy hiệu thuần thông tin.
-  }
-}
-
 /**
  * Lời chào + uỷ quyền pill cho `<aver-chrome>.setUser()`.
  *
  * Gọi từ trang là CÓ CHỦ Ý: nó chặn trước lần tự-fetch của component để
  * ngữ cảnh quyền từ `/auth/me` thắng.
  */
-function renderUser(user: any, api: any, st: State) {
+function renderUser(user: any, st: State) {
   const { display, short } = greetingName(user);
   const chrome = document.querySelector('aver-chrome') as any;
   if (chrome && typeof chrome.setUser === 'function') {
@@ -268,8 +215,6 @@ function renderUser(user: any, api: any, st: State) {
   if (perms) st.perms = perms;
   applyPermissions(st);
   applyVocabBankFlag();
-  applyExercisesFlag(user?.d1_enabled, user?.d3_enabled);
-  applyFlashcardsFlag(user?.flashcard_enabled, api, st);
 }
 
 // ── Cue card ────────────────────────────────────────────────────────────────
@@ -852,7 +797,7 @@ export function SpeakingBehavior() {
         const profile = await readAuthMeShared<AuthMeWire>(api);
         if (st.dead || read !== profileRead || st.accountId !== account
             || profile?.id !== account || profile.id !== accountRef.current) return;
-        renderUser(profile, api, st);
+        renderUser(profile, st);
         st.permissionAccount = profile.id;
         st.permissionsReady = Array.isArray(profile.permissions);
         if (edited) {
@@ -1185,14 +1130,14 @@ export function SpeakingBehavior() {
 
       // ── Hai nút còn lại của bản legacy ──────────────────────────────────
       // `switchMainTab('practice')` ở trạng thái rỗng của dashboard, và
-      // `openTopicModal(1, 'practice')` ở CTA của khu ngữ pháp. Cả hai vốn là
-      // handler nội tuyến không có id; vỏ nay gắn id cho chúng.
+      // `openTopicModal(1, 'practice')` ở nút chọn chủ đề trong ô lịch sử rỗng.
+      // Cả hai vốn là handler nội tuyến không có id; vỏ nay gắn id rõ nghĩa.
       //
       // KHÔNG port `startPractice()`: quét toàn bộ markup legacy thì KHÔNG nút
       // nào gọi nó (0 handler). Bản đầu của tệp này tự nghĩ ra một móc
       // `[data-start-part]` cho nó — tức là dựng giao diện chưa từng tồn tại.
       // Đã bỏ. Nếu sau này có đường gọi thật thì thêm cùng với nút thật.
-      on($('grammar-cta-start'), 'click', () => openTopicModal(1, 'practice', st, api));
+      on($('history-empty-start'), 'click', () => openTopicModal(1, 'practice', st, api));
       // ── Quyền + lời chào — SAU KHI đã gắn listener ──────────────────────
       // THỨ TỰ QUAN TRỌNG. Bản đầu `await api.get('/auth/me')` TRƯỚC khi gắn
       // listener, nên trong suốt vòng đi-về đó mọi cú bấm rơi vào hư không —
