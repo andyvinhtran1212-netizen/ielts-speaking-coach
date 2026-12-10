@@ -1130,14 +1130,14 @@ export function SpeakingBehavior() {
 
       // ── Hai nút còn lại của bản legacy ──────────────────────────────────
       // `switchMainTab('practice')` ở trạng thái rỗng của dashboard, và
-      // `openTopicModal(1, 'practice')` ở CTA của khu ngữ pháp. Cả hai vốn là
-      // handler nội tuyến không có id; vỏ nay gắn id cho chúng.
+      // `openTopicModal(1, 'practice')` ở nút chọn chủ đề trong ô lịch sử rỗng.
+      // Cả hai vốn là handler nội tuyến không có id; vỏ nay gắn id rõ nghĩa.
       //
       // KHÔNG port `startPractice()`: quét toàn bộ markup legacy thì KHÔNG nút
       // nào gọi nó (0 handler). Bản đầu của tệp này tự nghĩ ra một móc
       // `[data-start-part]` cho nó — tức là dựng giao diện chưa từng tồn tại.
       // Đã bỏ. Nếu sau này có đường gọi thật thì thêm cùng với nút thật.
-      on($('grammar-cta-start'), 'click', () => openTopicModal(1, 'practice', st, api));
+      on($('history-empty-start'), 'click', () => openTopicModal(1, 'practice', st, api));
       // ── Quyền + lời chào — SAU KHI đã gắn listener ──────────────────────
       // THỨ TỰ QUAN TRỌNG. Bản đầu `await api.get('/auth/me')` TRƯỚC khi gắn
       // listener, nên trong suốt vòng đi-về đó mọi cú bấm rơi vào hư không —

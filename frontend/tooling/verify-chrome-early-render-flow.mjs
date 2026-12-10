@@ -140,7 +140,7 @@ try {
         const toggle = page.locator('aver-chrome #mobile-nav-toggle');
         const clicked = await toggle.click({ timeout: 2_000 }).then(() => true, () => false);
         const opened = clicked && await toggle.getAttribute('aria-expanded') === 'true'
-          && await page.locator('aver-chrome .nav-links').getByRole('link').count() === 8
+          && await page.locator('aver-chrome .nav-links').getByRole('link').count() === 9
           && await page.locator('aver-chrome .nav-links').isVisible();
         const pending = (await headerState(page)).runtimePending;
         check(`${width}px ${path}: hamburger opens before the runtime is ready`, opened && pending);
