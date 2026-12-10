@@ -184,7 +184,7 @@ function readingReturnDestination(library: Library, params?: URLSearchParams | n
   const source = params || undefined;
   return {
     backHref: library === 'vocab' ? readingVocabReturnHref(source) : readingSkillReturnHref(source),
-    backLabel: library === 'vocab' ? 'Trở về thư viện Vocab Reading' : 'Trở về thư viện Skill Practice',
+    backLabel: library === 'vocab' ? 'Trở về thư viện Vocab Reading' : 'Trở về thư viện Luyện theo dạng',
   };
 }
 
@@ -515,7 +515,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
         <ShellTag className="rv-shell rv-detail-shell">
           <div className={`rv-detail${library === 'skill' ? ' rv-detail--skill' : ''}`}>
             <header className="rv-detail__header">
-              <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Skill Practice'}</a>
+              <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Luyện theo dạng'}</a>
               <div className="rv-detail__heading">
                 <div className="rv-detail__copy">
                   <p className="rv-kicker">{kicker}</p>
