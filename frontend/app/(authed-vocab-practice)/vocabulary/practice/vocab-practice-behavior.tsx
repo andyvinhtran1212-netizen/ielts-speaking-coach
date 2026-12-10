@@ -246,6 +246,7 @@ export function VocabPracticeBehavior() {
         <div className="vp-state">
           <span className="vp-state__mark" aria-hidden="true">0</span>
           <div><strong>Chưa có bài luyện được mở</strong><p>Quay lại sau khi giáo viên xuất bản bộ từ mới.</p></div>
+          <a href="/vocabulary/hub">Về Trung tâm Từ vựng</a>
         </div>
       )}
 
@@ -254,10 +255,6 @@ export function VocabPracticeBehavior() {
           Danh sách bài vẫn dùng được, nhưng tiến độ từng bài chưa đồng bộ.
         </p>
       ) : null}
-
-      <a className="vp-progress-link" href="/quiz/progress?skill_area=vocab">
-        <span>Xem câu cần ôn và lịch sử luyện tập</span><span aria-hidden="true">→</span>
-      </a>
     </>
   );
 }

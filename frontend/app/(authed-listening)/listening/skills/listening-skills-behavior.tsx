@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningSkillsShell } from './page-shell';
@@ -36,6 +37,7 @@ interface RawDrill {
   user_best_score?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
+  user_has_resumable_attempt?: unknown;
   user_latest_attempt_id?: unknown;
 }
 
@@ -50,6 +52,7 @@ interface Drill {
   bestScore: string | null;
   attemptCount: number;
   submittedAttemptCount: number;
+  hasResumableAttempt: boolean;
   latestAttemptId: string | null;
 }
 
@@ -90,6 +93,7 @@ function normalizeDrills(items: unknown[]): Drill[] {
       bestScore: raw.user_best_score == null ? null : displayValue(raw.user_best_score),
       attemptCount: nonNegativeInteger(raw.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw.user_submitted_attempt_count),
+      hasResumableAttempt: raw.user_has_resumable_attempt === true,
       latestAttemptId: textValue(raw.user_latest_attempt_id) || null,
     }];
   });
@@ -358,6 +362,12 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                 <div className="ls-drill-list">
                   {selectedDrills.map((drill) => {
                     const attempted = drill.submittedAttemptCount > 0;
+                    const resumable = drill.hasResumableAttempt;
+                    const cardCopy = listeningResumeCardCopy({
+                      resumable,
+                      attempted,
+                      doneStatus: 'Đã luyện',
+                    });
                     return (
                       <article
                         className="ls-drill"
@@ -371,22 +381,23 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
                               {drill.level}{drill.task ? <>·{drill.task}</> : null}
                             </span>
                           ) : <span />}
-                          <span className={`ls-drill-status${attempted ? ' is-done' : ''}`}>
-                            {attempted ? 'Đã luyện' : 'Chưa làm'}
+                          <span className={`ls-drill-status${!resumable && attempted ? ' is-done' : ''}`}>
+                            {cardCopy.statusLabel}
                           </span>
                         </div>
                         <h3 className="ls-drill-title">{displayDrillTitle(drill)}</h3>
                         <div className="ls-drill-stat">
                           {drill.bestScore != null ? (
                             <span>Điểm tốt nhất <strong>{drill.bestScore} điểm</strong></span>
-                          ) : attempted ? <span>Đã có lượt làm</span> : <span>Chưa làm</span>}
+                          ) : !cardCopy.resumeHint ? (attempted ? <span>Đã có lượt làm</span> : <span>Chưa làm</span>) : null}
+                          {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
                         </div>
                         <div className="ls-drill-actions">
                           <a
-                            className={attempted ? 'ls-drill-cta secondary' : 'ls-drill-cta'}
+                            className={attempted && !resumable ? 'ls-drill-cta secondary' : 'ls-drill-cta'}
                             href={admitCorePlayer('listening_test', { id: drill.id })}
                           >
-                            {attempted ? 'Làm lại' : 'Bắt đầu'} <span aria-hidden="true">→</span>
+                            {resumable ? cardCopy.ctaLabel : <>{attempted ? 'Làm lại' : 'Bắt đầu'}</>} <span aria-hidden="true">→</span>
                           </a>
                           <a
                             className="ls-drill-cta secondary"
