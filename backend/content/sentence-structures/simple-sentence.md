@@ -257,7 +257,7 @@ Bạn có thể làm câu đơn giàu thông tin hơn bằng cụm giới từ, 
 Không có từ khóa cố định cho câu đơn; bạn nhận biết dựa vào **số lượng và quan hệ giữa các mệnh đề**:
 
 - **Là câu đơn** khi toàn câu chỉ có **một** mệnh đề độc lập (kể cả khi chủ ngữ ghép hay vị ngữ ghép) và không chứa thêm mệnh đề phụ thuộc nào khác.
-- **Không phải câu đơn** khi có từ hai mệnh đề độc lập nối bằng dấu phẩy + liên từ đẳng lập (*and, but, so...*) hoặc dấu chấm phẩy (;) (câu ghép), hoặc có ít nhất một mệnh đề phụ thuộc, kể cả khi từ nối bị lược như *The book **(that) I bought** arrived* hay *I think **(that) she is right*** (câu phức).
+- **Không phải câu đơn** khi câu có từ hai mệnh đề độc lập và không có mệnh đề phụ thuộc (câu ghép, nối bằng dấu phẩy + liên từ đẳng lập hoặc dấu chấm phẩy), có một mệnh đề độc lập kèm từ một mệnh đề phụ thuộc, kể cả khi lược từ nối như *The book **(that) I bought** arrived* hay *I think **(that) she is right*** (câu phức), hoặc kết hợp từ hai mệnh đề độc lập với từ một mệnh đề phụ thuộc (câu ghép phức).
 
 <!-- anchor: simple-sentence.compare-with -->
 ## So sánh với
@@ -265,7 +265,7 @@ Không có từ khóa cố định cho câu đơn; bạn nhận biết dựa và
 | Loại câu | Thành phần mệnh đề | Ví dụ |
 |----------|-------------------|-------|
 | **Simple** | 1 mệnh đề độc lập | *She studies English every evening.* |
-| **Compound** | Từ 2 mệnh đề độc lập (nối bằng dấu phẩy + liên từ hoặc dấu chấm phẩy) | *She studies English, **and** she practises daily.* / *I called**;** she answered.* |
+| **Compound** | Từ 2 mệnh đề độc lập, không có mệnh đề phụ thuộc (nối bằng dấu phẩy + liên từ hoặc dấu chấm phẩy) | *She studies English, **and** she practises daily.* / *I called**;** she answered.* |
 | **Complex** | 1 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | ***Although** she is busy, she studies.* / *The book **I bought** arrived.* |
 | **Compound-Complex** | Từ 2 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | *She studies hard **because** she wants Band 7, **and** her scores are rising.* |
 

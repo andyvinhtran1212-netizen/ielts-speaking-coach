@@ -155,7 +155,7 @@ learning_blocks:
           before: "If she"
           fix: "comes,"
           after: "I'll let you know."
-        reason_vi: "If đã mang nghĩa điều kiện tương lai nên động từ chia hiện tại đơn."
+        reason_vi: "Trong điều kiện loại 1 thông thường, mệnh đề if chia thì hiện tại đơn, không dùng will."
   - id: conditionals-check-1
     type: check
     kind: microcheck
@@ -181,7 +181,7 @@ learning_blocks:
       - text: planned
         feedback: Sai. "Yesterday" và "wouldn't have missed" chỉ giả định trái với quá khứ (loại 3), cần "had planned".
       - text: would plan
-        feedback: Sai. Không dùng "would" ở mệnh đề "if" trong câu điều kiện loại 2 hay loại 3.
+        feedback: Sai. Trong mẫu điều kiện giả định thông thường loại 2 hay loại 3, không dùng "would" ở mệnh đề "if".
       - text: had planned
         feedback: Đúng. Câu điều kiện loại 3 dùng "had + V3" để giả định điều không xảy ra trong quá khứ.
     correct_index: 2
@@ -191,7 +191,7 @@ learning_blocks:
     kind: microcheck
     eyebrow: Tự kiểm tra · câu 3
     title: Chọn đúng unless và in case
-    prompt: "Always keep a backup copy of your notes beforehand ___ your laptop stops working."
+    prompt: 'Chọn từ nối mang nghĩa “phòng khi” để chuẩn bị trước: "Keep a backup copy of your notes ___ your laptop stops working."'
     options:
       - text: in case
         feedback: Đúng. "In case" nói về việc chuẩn bị trước phòng khi sự cố xảy ra.
@@ -295,7 +295,7 @@ Ngoài *if*, IELTS Writing và Speaking hay dùng bốn từ nối sau để di�
 
 - **Sai:** *If it **will rain** tomorrow, I'll stay home.*
 - **Đúng:** *If it **rains** tomorrow, I'll stay home.*
-- **Vì sao:** Tiếng Việt dùng "nếu... sẽ...", nên người học hay đưa *will* vào vế điều kiện. Trong câu điều kiện dự đoán loại 1, mệnh đề *if* dùng hiện tại đơn (chỉ dùng *will / won't* sau *if* khi diễn đạt sự sẵn lòng, từ chối hoặc yêu cầu lịch sự như *If you will wait a moment...*, *If he won't listen...*).
+- **Vì sao:** Tiếng Việt dùng "nếu... sẽ...", nên người học hay đưa *will* vào vế điều kiện. Trong câu điều kiện dự đoán loại 1 thông thường, mệnh đề *if* chia hiện tại đơn (ngoại lệ dùng *will / won't* sau *if* khi diễn đạt sự sẵn lòng, từ chối, yêu cầu lịch sự như *If you will wait a moment...* hoặc kết quả về sau như *If it will help, I'll call her.*).
 
 Xem đối chiếu hai ví dụ sửa lỗi thêm *will* sau *if* ở [Hình 2](#fig-2).
 
@@ -312,7 +312,7 @@ Xem đối chiếu hai ví dụ sửa lỗi thêm *will* sau *if* ở [Hình 2](
 
 - **Sai:** *If she **would have called**, I would have answered.*
 - **Đúng:** *If she **had called**, I would have answered.*
-- **Vì sao:** Trong câu điều kiện giả định thông thường (loại 2 và 3), mệnh đề *if* lùi về Past Simple hoặc Past Perfect, còn *would* đặt ở mệnh đề kết quả (ngoại lệ hiếm dùng *would* để nói lời yêu cầu lịch sự hoặc sự sẵn lòng).
+- **Vì sao:** Trong mẫu điều kiện giả định thông thường (loại 2 và 3), mệnh đề *if* lùi về Past Simple hoặc Past Perfect, còn *would* đặt ở mệnh đề kết quả (ngoại lệ hiếm dùng *would* trong mệnh đề *if* để nói lời yêu cầu lịch sự, sự sẵn lòng hoặc kết quả về sau).
 
 ### Lỗi 4: Dùng unless kèm phủ định sai nghĩa
 
