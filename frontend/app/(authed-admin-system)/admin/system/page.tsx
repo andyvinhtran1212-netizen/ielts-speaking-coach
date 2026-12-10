@@ -23,20 +23,20 @@ export default function AdminSystemPage() {
 
           <section className="admin-hub-grid" aria-label="System admin sections">
             <a href="/admin/system/ai-usage" className="admin-hub-card">
-              <h3>AI Usage</h3>
+              <h3>Chi phí AI</h3>
               <p className="lede">
-                Theo dõi chi phí AI (Claude / Gemini / Whisper / TTS), filter theo cửa sổ
-                thời gian, breakdown per-user.
+                Theo dõi chi phí AI (Claude / Gemini / Whisper / TTS), lọc theo khoảng
+                thời gian và xem chi tiết theo từng người dùng.
               </p>
-              <div className="meta"><span className="adm-status-pill is-live">LIVE</span></div>
+              <div className="meta"><span className="adm-status-pill is-live">Đang hoạt động</span></div>
             </a>
             <a href="/admin/system/alerts" className="admin-hub-card">
-              <h3>Alerts</h3>
+              <h3>Sự cố chấm bài</h3>
               <p className="lede">
-                Cảnh báo lỗi gần đây — session errors + grading failures. Xem chi tiết,
-                regrade response/session.
+                Cảnh báo lỗi gần đây — lỗi phiên làm bài và bài chưa chấm được. Xem chi
+                tiết, kiểm tra lại phiên hoặc câu trả lời.
               </p>
-              <div className="meta"><span className="adm-status-pill is-live">LIVE</span></div>
+              <div className="meta"><span className="adm-status-pill is-live">Đang hoạt động</span></div>
             </a>
           </section>
         </main>
