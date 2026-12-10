@@ -159,7 +159,7 @@ check('reads the canonical attempt once and preserves the mini-test return',
 const summaryText = (await page.locator('.lr-summary span').allInnerTexts()).join('|');
 check('canonical score, band and weakness summary render',
   summaryText.includes('Không quy đổi band') && summaryText.includes('1/2 câu') && !summaryText.includes('Band')
-    && (await page.getByRole('region', { name: 'Kĩ năng cần luyện' }).innerText()).includes('K2'), summaryText);
+    && (await page.getByRole('region', { name: 'Kỹ năng cần luyện' }).innerText()).includes('K2'), summaryText);
 check('wrong-answer focus is the student default',
   await page.locator('.lr-card').count() === 1
     && await page.getByRole('button', { name: 'Cần xem lại' }).getAttribute('aria-pressed') === 'true');
