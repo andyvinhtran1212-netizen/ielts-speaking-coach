@@ -50,9 +50,15 @@ const payload = (overrides = {}) => ({
 });
 
 test('opens only the canonical assigned Bxx route', () => {
-  const correct = '/grammar-lessons/assigned?assignment_item=grammar-item';
-  assert.deepEqual(normalizeClassStartResponse({ item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar',
-    grammar_lesson_path: correct }, 'grammar-item'), { kind: 'grammar-lesson', url: correct });
+  // LEARNERNAV-0062 FR-012: the new path and the pre-move backend path both
+  // open the page at its new URL; anything else is refused.
+  const correct = '/course/grammar-lesson?assignment_item=grammar-item';
+  for (const sent of [correct, '/grammar-lessons/assigned?assignment_item=grammar-item']) {
+    assert.deepEqual(normalizeClassStartResponse({ item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar',
+      grammar_lesson_path: sent }, 'grammar-item'), { kind: 'grammar-lesson', url: correct });
+  }
+  assert.equal(normalizeClassStartResponse({ item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar',
+    grammar_lesson_path: '/course/grammar-lesson?assignment_item=other-item' }, 'grammar-item'), null);
   assert.equal(normalizeClassStartResponse({ item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar',
     grammar_lesson_path: 'https://other.example/bad' }, 'grammar-item'), null);
 });
@@ -192,17 +198,24 @@ describe('deadline helpers', () => {
 
 describe('assignment start contract', () => {
   test('Grammar assignments open the authenticated diagnostic and completed reports', () => {
-    assert.deepEqual(normalizeClassStartResponse({
+    // LEARNERNAV-0062 FR-012: the pre-move and the new grammar_path both open
+    // the checkup at its new URL; a path for another item is refused.
+    for (const sent of ['/grammar-checkup?assignment_item=grammar-item', '/course/grammar-checkup?assignment_item=grammar-item']) {
+      assert.deepEqual(normalizeClassStartResponse({
+        item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar', grammar_path: sent,
+      }, 'grammar-item'), {
+        kind: 'grammar', url: '/course/grammar-checkup?assignment_item=grammar-item',
+      });
+    }
+    assert.equal(normalizeClassStartResponse({
       item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar',
-      grammar_path: '/grammar-checkup?assignment_item=grammar-item',
-    }, 'grammar-item'), {
-      kind: 'grammar', url: '/grammar-checkup?assignment_item=grammar-item',
-    });
+      grammar_path: '/course/grammar-checkup?assignment_item=other-item',
+    }, 'grammar-item'), null);
     assert.deepEqual(normalizeClassStartResponse({
       item_id: 'grammar-item', assignment_id: 'a', skill: 'grammar',
       grammar_report_session_id: 'session/1',
     }, 'grammar-item'), {
-      kind: 'grammar-report', url: '/grammar-checkup?session=session%2F1&view=report',
+      kind: 'grammar-report', url: '/course/grammar-checkup?session=session%2F1&view=report',
     });
   });
 
@@ -433,14 +446,11 @@ describe('assignment start contract', () => {
     });
   });
 
-  test('Reading and Listening review pages preserve class return paths', () => {
+  test('Reading review preserves class return paths (Listening Next return paths tested in listening-review-next-behavior)', () => {
     const readingReview = readFileSync(new URL('../public/js/reading-review.js', import.meta.url), 'utf8');
-    const listeningReview = readFileSync(new URL('../public/js/listening-review.js', import.meta.url), 'utf8');
 
-    for (const source of [readingReview, listeningReview]) {
-      assert.match(source, /'my-class':\s*\{\s*href:\s*'\/course\/assigned'/);
-      assert.match(source, /admin:\s*\{\s*href:\s*'\/admin\/classes'/);
-    }
+    assert.match(readingReview, /'my-class':\s*\{\s*href:\s*'\/course\/assigned'/);
+    assert.match(readingReview, /admin:\s*\{\s*href:\s*'\/admin\/classes'/);
   });
 
   test('completed Speaking sessions go to canonical result, never a historical player', () => {
@@ -636,7 +646,7 @@ describe('native route ownership', () => {
   const layout = readFileSync(new URL('../app/(authed-my-class)/layout.tsx', import.meta.url), 'utf8');
   const chrome = readFileSync(new URL('../public/js/components/aver-chrome.js', import.meta.url), 'utf8');
   const home = readFileSync(new URL('../app/(authed-home)/home/page-shell.tsx', import.meta.url), 'utf8');
-  const course = readFileSync(new URL('../app/(authed)/course-exercises/page-shell.tsx', import.meta.url), 'utf8');
+  const course = readFileSync(new URL('../app/(authed)/course/exercises/page-shell.tsx', import.meta.url), 'utf8');
   const ledger = readFileSync(new URL('../../docs/ROUTE_LEDGER.md', import.meta.url), 'utf8');
 
   test('React owns the route behavior; rollback JS is not mounted', () => {
@@ -654,8 +664,7 @@ describe('native route ownership', () => {
       'a failed old-account mutation must not toast into the new account');
     assert.match(layout, /\/js\/toast\.js/,
       'start errors must have the global toast implementation the workspace calls');
-    assert.match(workspace, /Hạn nộp đã đóng\. Liên hệ giảng viên nếu bạn cần được mở lại bài\./,
-      'bài quá hạn không có action phải nói rõ bước tiếp theo thay vì kết thúc cụt');
+    // Overdue next-step copy: rendered in tests/react/learner-teacher-wording.test.tsx.
   });
 
   test('all canonical inbound links use the clean route', () => {

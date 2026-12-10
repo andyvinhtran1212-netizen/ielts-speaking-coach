@@ -31,7 +31,7 @@ import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile
@@ -40,6 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services.maintenance_guard import ablock_new_work, ablock_new_work_unless_resuming
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import bind_owned_attempt, observe_operation
 from routers.auth import get_supabase_user
 from services.public_cache import cacheable_json
@@ -52,13 +54,20 @@ from services import essay_service
 from services import core_admission
 from services import test_data_visibility
 from services import retention_policy
+from services import writing_self_practice
 from services.access_code_permissions import (
     get_user_access_code_permissions,
     has_writing_permission,
     student_has_writing_assignment,
 )
 from services.student_service import account_display_name, fetch_linked_student
-from services.file_extract_service import FileExtractError, extract_text
+from services.file_extract_service import (
+    MAX_FILE_SIZE_BYTES,
+    FileExtractError,
+    FileZipBombError,
+    extract_text,
+)
+from services.storage_limits import aread_upload_capped
 from services.spam_detector import detect_flags, format_flag_explanation_vi
 
 logger = logging.getLogger(__name__)
@@ -168,7 +177,7 @@ async def get_current_student(
             status_code=403,
             detail={
                 "code": "student_archived",
-                "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giảng viên.",
+                "message": "Hồ sơ học viên của bạn đã được lưu trữ. Vui lòng liên hệ giáo viên.",
             },
         )
     if not student:
@@ -366,7 +375,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             .select(
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
-                "is_flagged, flag_reasons"
+                "is_flagged, flag_reasons, self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -374,13 +383,36 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             .execute()
         )
     except Exception as e:
-        logger.warning(
-            "[writing-student] list essays failed student=%s: %s",
-            student["id"], e,
-        )
-        raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
+        if writing_self_practice.is_missing_column_error(e, "self_practice_committed"):
+            try:
+                result = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            "id, task_type, prompt_text, status, "
+                            "created_at, delivered_at, student_first_viewed_at, "
+                            "is_flagged, flag_reasons"
+                        )
+                        .eq("student_id", student["id"])
+                        .is_("deleted_at", "null")          # hide soft-deleted essays
+                        .order("created_at", desc=True)
+                        .execute()
+                    )
+                )
+            except Exception as e2:
+                logger.warning(
+                    "[writing-student] list essays failed student=%s: %s",
+                    student["id"], e2,
+                )
+                raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
+        else:
+            logger.warning(
+                "[writing-student] list essays failed student=%s: %s",
+                student["id"], e,
+            )
+            raise HTTPException(status_code=500, detail="Lỗi khi tải danh sách bài viết")
 
-    rows = result.data or []
+    rows = [r for r in (result.data or []) if r.get("self_practice_committed") is not False]
 
     # Sprint 2.5.5 — surface the overall band on delivered essays so
     # the dashboard card can render a band pill.  We re-fetch
@@ -408,6 +440,16 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                 student["id"], exc,
             )
 
+    sp_flags = (
+        await asyncio.to_thread(
+            writing_self_practice.fetch_self_practice_flags_by_essay_ids,
+            [str(r["id"]) for r in rows if r.get("id")],
+            db=supabase_admin,
+        )
+        if rows
+        else {}
+    )
+
     essays: list[dict] = []
     for e in rows:
         prompt = e.get("prompt_text") or ""
@@ -427,6 +469,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "overall_band_score": band_by_essay.get(e["id"]),
             # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet.
             "has_new_feedback":   e["status"] == "delivered" and e.get("student_first_viewed_at") is None,
+            "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
         })
 
     return {
@@ -467,7 +510,14 @@ class MyEssayFeedbackOut(BaseModel):
 class MyEssayDetailOut(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    essay: dict
+    essay: dict = Field(description=(
+        "The essay row. Besides its columns it carries two read-only keys: "
+        "'review_mode' ('ai_instant' = the AI grade is released at once, "
+        "'teacher_review' = a teacher releases it; null = the setting is empty, "
+        "the class/admin flow; the key is absent when it could not be read) and "
+        "'credit_source' ('online' or 'class': where the grading credit came "
+        "from; null when unknown or the essay holds no credit)."
+    ))
     feedback: Optional[MyEssayFeedbackOut]
     instructor_note: Optional[str]
 
@@ -539,10 +589,40 @@ def _band_source(essay_id: str, current: dict) -> BandSource:
     return "teacher"
 
 
+_REVIEW_MODES = ("ai_instant", "teacher_review")
+
+
+_REVIEW_MODE_UNKNOWN = object()
+
+
+def _essay_review_meta(essay_id: str, student_id: str) -> tuple[Any, Optional[str]]:
+    """``(review_mode, credit_source)`` for one of the student's own essays.
+
+    Separate reads on purpose: ``review_mode`` is a migration-384 column, and
+    adding it to the main projection would turn a missing column into a 500.
+    ``review_mode`` is ``None`` only when the column itself is NULL (the class/admin
+    flow, RESULTSHEET-0065 FR-051); on a failed read or an unrecognised value it is
+    ``_REVIEW_MODE_UNKNOWN`` so the caller leaves the key out and the sheet claims
+    no return path. ``credit_source`` is ``None`` when unknown."""
+    review_mode: Any = _REVIEW_MODE_UNKNOWN
+    try:
+        rows = (
+            supabase_admin.table("writing_essays").select("review_mode")
+            .eq("id", essay_id).eq("student_id", student_id).limit(1).execute().data or []
+        )
+        value = rows[0].get("review_mode") if rows else None
+        if rows and (value is None or value in _REVIEW_MODES):
+            review_mode = value
+    except Exception as exc:
+        logger.info("[writing-student] review_mode unavailable essay=%s: %s", essay_id, exc)
+    return review_mode, credits.fetch_writing_credit_source(essay_id)
+
+
 @router.get("/my-essays/{essay_id}", response_model=MyEssayDetailOut)
 async def get_my_essay(
     essay_id: str,
     student: dict = Depends(get_current_student),
+    background_tasks: BackgroundTasks = None,
 ):
     """Return one essay + its feedback (if delivered).
 
@@ -564,7 +644,8 @@ async def get_my_essay(
             .select(
                 "id, task_type, prompt_text, prompt_image_url, essay_text, "
                 "status, created_at, delivered_at, hide_subbands, "
-                "is_flagged, flag_reasons, flagged_at, error_message"
+                "is_flagged, flag_reasons, flagged_at, error_message, "
+                "self_practice_committed"
             )
             .eq("id", essay_id)
             .eq("student_id", student["id"])
@@ -573,18 +654,43 @@ async def get_my_essay(
             .execute()
         )
     except Exception as e:
-        logger.warning(
-            "[writing-student] essay lookup failed student=%s essay=%s: %s",
-            student["id"], essay_id, e,
-        )
-        raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        if writing_self_practice.is_missing_column_error(e, "self_practice_committed"):
+            try:
+                essay_result = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            "id, task_type, prompt_text, prompt_image_url, essay_text, "
+                            "status, created_at, delivered_at, hide_subbands, "
+                            "is_flagged, flag_reasons, flagged_at, error_message"
+                        )
+                        .eq("id", essay_id)
+                        .eq("student_id", student["id"])
+                        .is_("deleted_at", "null")          # soft-deleted → 404
+                        .limit(1)
+                        .execute()
+                    )
+                )
+            except Exception as e2:
+                logger.warning(
+                    "[writing-student] essay lookup failed student=%s essay=%s: %s",
+                    student["id"], essay_id, e2,
+                )
+                raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        else:
+            logger.warning(
+                "[writing-student] essay lookup failed student=%s essay=%s: %s",
+                student["id"], essay_id, e,
+            )
+            raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
 
-    if not essay_result.data:
+    if not essay_result.data or essay_result.data[0].get("self_practice_committed") is False:
         # 404 covers both "doesn't exist" and "exists but not yours"
         # — intentional symmetry to avoid leaking ownership info.
         raise HTTPException(status_code=404, detail="Essay không tìm thấy")
 
-    essay = essay_result.data[0]
+    essay = dict(essay_result.data[0])
+    essay.pop("self_practice_committed", None)
 
     # R2b — opening a delivered essay clears its "Mới" badge. Idempotent
     # (only stamps when still NULL, via the .is_ guard) + best-effort (a
@@ -657,6 +763,34 @@ async def get_my_essay(
                 essay_id, e,
             )
 
+    # FR-051 (read only): how the essay is returned and where its credit came
+    # from, so the result sheet can say so. Offloaded (sync DB reads) and never
+    # fatal: a missing column (migration 384 not applied) or any error -> the review_mode key is left out (the sheet then claims no return path), credit_source null.
+    review_mode, essay["credit_source"] = await asyncio.to_thread(
+        _essay_review_meta, essay_id, student["id"],
+    )
+    if review_mode is not _REVIEW_MODE_UNKNOWN:
+        essay["review_mode"] = review_mode
+
+    retry_meta = await asyncio.to_thread(
+        writing_self_practice.resolve_essay_retry_metadata_sync,
+        essay_id,
+        user_id=str(student.get("user_id") or student["id"]),
+        viewer_email=student.get("email"),
+        db=supabase_admin,
+    )
+    essay.update(retry_meta)
+    if (
+        essay.get("status") == "pending"
+        and retry_meta.get("is_self_practice")
+        and background_tasks is not None
+    ):
+        await asyncio.to_thread(
+            writing_self_practice.ensure_self_practice_job_dispatched,
+            essay_id,
+            background_tasks,
+        )
+
     attach_signed_image_urls([essay])   # ownership checked by the SELECT above
     return {
         "essay":           essay,
@@ -693,7 +827,7 @@ async def export_my_essay_docx(
     try:
         owner_result = (
             supabase_admin.table("writing_essays")
-            .select("status, hide_subbands")
+            .select("status, hide_subbands, self_practice_committed")
             .eq("id", essay_id)
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # soft-deleted → 404 (no export)
@@ -701,19 +835,39 @@ async def export_my_essay_docx(
             .execute()
         )
     except Exception as e:
-        logger.warning(
-            "[writing-student] export ownership lookup failed student=%s essay=%s: %s",
-            student["id"], essay_id, e,
-        )
-        raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        if writing_self_practice.is_missing_column_error(e, "self_practice_committed"):
+            try:
+                owner_result = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select("status, hide_subbands")
+                        .eq("id", essay_id)
+                        .eq("student_id", student["id"])
+                        .is_("deleted_at", "null")          # soft-deleted → 404 (no export)
+                        .limit(1)
+                        .execute()
+                    )
+                )
+            except Exception as e2:
+                logger.warning(
+                    "[writing-student] export ownership lookup failed student=%s essay=%s: %s",
+                    student["id"], essay_id, e2,
+                )
+                raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
+        else:
+            logger.warning(
+                "[writing-student] export ownership lookup failed student=%s essay=%s: %s",
+                student["id"], essay_id, e,
+            )
+            raise HTTPException(status_code=500, detail="Lỗi khi tải bài viết")
 
-    if not owner_result.data:
+    if not owner_result.data or owner_result.data[0].get("self_practice_committed") is False:
         raise HTTPException(status_code=404, detail="Essay không tìm thấy")
 
     if owner_result.data[0].get("status") != "delivered":
         raise HTTPException(
             status_code=403,
-            detail="Bài chưa được giảng viên duyệt — chưa thể tải xuống.",
+            detail="Bài chưa được giáo viên duyệt — chưa thể tải xuống.",
         )
 
     # R2b — downloading the graded .docx counts as "seen" → clear the "Mới"
@@ -920,7 +1074,7 @@ def _submission_receipt(assignment: dict, *, replayed: bool) -> dict:
             "Bạn vui lòng kiểm tra lại bài viết."
         )
         if is_flagged and explanation else
-        "Bài đã nộp nhưng không được chấm. Bạn vui lòng liên hệ giảng viên."
+        "Bài đã nộp nhưng không được chấm. Bạn vui lòng liên hệ giáo viên."
         if is_flagged else
         "Bài viết đã được nộp. Bạn sẽ nhận kết quả sớm."
     )
@@ -1906,6 +2060,39 @@ async def submit_my_assignment(
     if replay is not None:
         return replay
 
+    # Read draft + paste audit before checking AI_KILL_SWITCH or doing any writes
+    # so we only report work_saved=True when the submitted text is already persisted.
+    explicit_essay_text = (body.essay_text or "").strip() if body.essay_text else ""
+    saved_draft_text = ""
+    paste_events: list = []
+    try:
+        d = (
+            supabase_admin.table("writing_drafts")
+            .select("draft_text, paste_events")
+            .eq("assignment_id", str(assignment_id))
+            .limit(1)
+            .execute()
+        )
+        if d.data:
+            saved_draft_text = (d.data[0].get("draft_text") or "").strip()
+            paste_events = d.data[0].get("paste_events") or []
+    except Exception as exc:
+        logger.warning(
+            "[writing-student] draft fallback fetch failed "
+            "assignment=%s: %s",
+            assignment_id, exc,
+        )
+
+    essay_text = explicit_essay_text or saved_draft_text
+    draft_persisted = (
+        (explicit_essay_text == saved_draft_text)
+        if explicit_essay_text
+        else bool(saved_draft_text)
+    )
+
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("writing_grading", work_saved=draft_persisted)
+
     # After the replay: a submission that committed before the archive keeps
     # returning its receipt. The auto-submit comes through here too (D3).
     await asyncio.to_thread(_require_class_accepts_work, assignment)
@@ -1935,30 +2122,7 @@ async def submit_my_assignment(
         # creating an essay row without context.
         raise HTTPException(
             500,
-            "Đề bài của assignment không khả dụng. Vui lòng liên hệ giảng viên.",
-        )
-
-    # Read draft + paste audit before doing any writes — both branches
-    # below (flagged / clean) need this data on the essay row.
-    essay_text = (body.essay_text or "").strip() if body.essay_text else ""
-    paste_events: list = []
-    try:
-        d = (
-            supabase_admin.table("writing_drafts")
-            .select("draft_text, paste_events")
-            .eq("assignment_id", str(assignment_id))
-            .limit(1)
-            .execute()
-        )
-        if d.data:
-            if not essay_text:
-                essay_text = (d.data[0].get("draft_text") or "").strip()
-            paste_events = d.data[0].get("paste_events") or []
-    except Exception as exc:
-        logger.warning(
-            "[writing-student] draft fallback fetch failed "
-            "assignment=%s: %s",
-            assignment_id, exc,
+            "Đề bài của assignment không khả dụng. Vui lòng liên hệ giáo viên.",
         )
 
     # Sprint 2.6.1: an event with char_count >= 50 is the "log" tier
@@ -2422,13 +2586,21 @@ async def get_my_writing_entry(assignment_id: UUID, response: Response,
     return _writing_entry_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/baseline-entry", response_model=WritingEntryResponse)
+def _writing_assignment_started(student_id: str, assignment_id) -> bool:
+    """True when the assignment's clock is already running (a resume, not new work)."""
+    res = (supabase_admin.table("writing_assignments").select("started_at")
+           .eq("id", str(assignment_id)).eq("student_id", student_id).limit(1).execute())
+    return bool(res.data and res.data[0].get("started_at"))
+
+
+@router.post("/my-assignments/{assignment_id}/baseline-entry", response_model=WritingEntryResponse, responses=MAINTENANCE_RESPONSES)
 async def enter_my_writing_baseline(assignment_id: UUID, body: WritingBaselineEnter, response: Response,
                                    student: dict = Depends(require_writing_permission)):
     """Revalidate baseline under locks; never adopt it into an eligible episode."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_enter_writing_baseline", {"p_allow_start": body.allow_start})
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.enter_writing_baseline(UUID(student["user_id"]), UUID(student["id"]),
             assignment_id, body.launch_nonce, body.allow_start)
@@ -2451,7 +2623,7 @@ async def find_my_writing_admission(assignment_id: UUID, launch_nonce: UUID, res
     return {"found": result is not None, "admission": _writing_admission_payload(result) if result is not None else None}
 
 
-@router.post("/my-assignments/{assignment_id}/admissions", response_model=WritingAdmissionResponse)
+@router.post("/my-assignments/{assignment_id}/admissions", response_model=WritingAdmissionResponse, responses=MAINTENANCE_RESPONSES)
 async def prepare_my_writing_admission(
     assignment_id: UUID, body: WritingAdmissionPrepare, response: Response,
     student: dict = Depends(require_writing_permission),
@@ -2464,6 +2636,7 @@ async def prepare_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_prepare_writing_admission")
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.prepare_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, body.launch_nonce)
@@ -2472,7 +2645,7 @@ async def prepare_my_writing_admission(
     return _writing_admission_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/admissions/{command_id}/execute", response_model=WritingAdmissionResponse)
+@router.post("/my-assignments/{assignment_id}/admissions/{command_id}/execute", response_model=WritingAdmissionResponse, responses=MAINTENANCE_RESPONSES)
 async def execute_my_writing_admission(
     assignment_id: UUID, command_id: UUID, body: WritingAdmissionExecute, response: Response,
     student: dict = Depends(require_writing_permission),
@@ -2485,6 +2658,7 @@ async def execute_my_writing_admission(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         core_admission.require_admission_access("fn_execute_writing_admission")
+        await ablock_new_work_unless_resuming(lambda: _writing_assignment_started(student["id"], assignment_id))  # FR-016
         await asyncio.to_thread(_require_class_accepts_admission, student["id"], str(assignment_id))
         result = await core_admission.execute_writing_admission(
             UUID(student["user_id"]), UUID(student["id"]), assignment_id, command_id, body.generation)
@@ -2526,7 +2700,7 @@ async def get_my_writing_admission(
     return _writing_admission_payload(result)
 
 
-@router.post("/my-assignments/{assignment_id}/start")
+@router.post("/my-assignments/{assignment_id}/start", responses=MAINTENANCE_RESPONSES)
 @observe_operation("writing_assignment", "start", correlate_by=("assignment_id",))
 async def start_assignment(
     assignment_id: UUID,
@@ -2582,6 +2756,10 @@ async def start_assignment(
     # was already running before the archive is not a new start.
     await asyncio.to_thread(_require_class_accepts_work, {**row, "id": str(assignment_id)})
     _require_writing_renderer_lease(row)
+    # FR-016 maintenance: a clock that is already running is never paused (re-click
+    # on "Làm bài" is a no-op for it); only the FIRST start of an assignment is new work.
+    if not row.get("started_at"):
+        await ablock_new_work()
 
     update_payload: dict = {}
     if row["status"] == "pending":
@@ -2755,12 +2933,20 @@ async def extract_essay_text(
     # + the linked-student check before we read the upload body.
     _ = student
 
-    file_bytes = await file.read()
+    file_bytes = await aread_upload_capped(
+        file,
+        MAX_FILE_SIZE_BYTES,
+        lambda _size: HTTPException(
+            status_code=400,
+            detail=f"File quá lớn. Tối đa {MAX_FILE_SIZE_BYTES // 1024 // 1024}MB.",
+        ),
+    )
 
     try:
-        text = extract_text(file.filename or "", file_bytes)
+        text = await asyncio.to_thread(extract_text, file.filename or "", file_bytes)
     except FileExtractError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        status_code = 413 if isinstance(exc, FileZipBombError) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc))
     except Exception as exc:
         # Unexpected failure shape — log enough to debug but don't
         # leak the SDK error string to the user.
@@ -2862,8 +3048,75 @@ async def get_published_tip(
 # essay (Phase 1) — a duplicate surfaces as 409.
 
 
+REGRADE_REASON_LABELS = {
+    "score_lower": "Điểm thấp hơn mình nghĩ",
+    "feedback_mismatch": "Nhận xét không khớp bài",
+    "ai_false_flag": "AI bắt lỗi sai",
+    "wrong_submission": "Nộp nhầm bài",
+    "other": "Khác",
+}
+REGRADE_NOTE_MAX = 300
+
+
+def _is_undefined_column(exc: Exception) -> bool:
+    """PostgREST/Postgres 'column does not exist' (42703 / PGRST204) — i.e. the
+    database has not had migration 507 applied yet."""
+    msg = str(exc).lower()
+    return "42703" in msg or "pgrst204" in msg or (
+        "column" in msg and "does not exist" in msg
+    ) or ("could not find" in msg and "column" in msg)
+
+
+def _regrade_422(error_code: str, message: str) -> HTTPException:
+    return HTTPException(422, {"error_code": error_code, "message": message})
+
+
 class RegradeRequestBody(BaseModel):
-    reason: str = Field(..., min_length=50, max_length=500)
+    """Old shape ``{reason}`` (50-500) or new shape ``{reason_code, note?}``.
+
+    Validated by hand in :func:`_resolve_regrade_reason` so every failure uses
+    the ``{"detail": {"error_code", "message"}}`` envelope (RESULTSHEET-0065).
+    """
+
+    reason: Optional[str] = None
+    reason_code: Optional[str] = None
+    note: Optional[str] = None
+
+
+def _resolve_regrade_reason(body: RegradeRequestBody) -> dict:
+    """Return the columns to persist: reason, reason_code, note."""
+    has_old = body.reason is not None
+    has_new = body.reason_code is not None or body.note is not None
+    if has_old == has_new:
+        raise _regrade_422(
+            "regrade_body_ambiguous",
+            "Gửi một trong hai: lý do tự do (reason) hoặc mã lý do (reason_code).",
+        )
+    if has_old:
+        reason = body.reason.strip()
+        if not 50 <= len(reason) <= 500:
+            raise _regrade_422(
+                "regrade_reason_invalid", "Lý do phải từ 50 đến 500 ký tự."
+            )
+        return {"reason": reason}  # old shape: no new columns, works before 507
+    code = body.reason_code
+    if code not in REGRADE_REASON_LABELS:
+        raise _regrade_422("regrade_reason_invalid", "Mã lý do không hợp lệ.")
+    note = (body.note or "").strip() or None
+    if note is not None and len(note) > REGRADE_NOTE_MAX:
+        raise _regrade_422(
+            "regrade_reason_invalid", f"Ghi chú tối đa {REGRADE_NOTE_MAX} ký tự."
+        )
+    if code == "other" and note is None:
+        raise _regrade_422(
+            "regrade_reason_invalid", "Chọn \"Khác\" thì cần nhập ghi chú."
+        )
+    label = REGRADE_REASON_LABELS[code]
+    return {
+        "reason": f"{label}: {note}" if note else label,
+        "reason_code": code,
+        "note": note,
+    }
 
 
 @router.post("/essays/{essay_id}/regrade-request")
@@ -2873,17 +3126,33 @@ async def request_regrade(
     student: dict = Depends(get_current_student),
 ):
     """Submit a re-grade request on the student's own delivered essay."""
+    reason_cols = _resolve_regrade_reason(body)
     # Ownership + precondition: must be this student's essay AND delivered.
-    er = (
-        supabase_admin.table("writing_essays")
-        .select("id, status")
-        .eq("id", str(essay_id))
-        .eq("student_id", student["id"])
-        .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade request)
-        .limit(1)
-        .execute()
-    )
-    if not er.data:
+    try:
+        er = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, self_practice_committed")
+            .eq("id", str(essay_id))
+            .eq("student_id", student["id"])
+            .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade request)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not writing_self_practice.is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        er = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select("id, status")
+                .eq("id", str(essay_id))
+                .eq("student_id", student["id"])
+                .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade request)
+                .limit(1)
+                .execute()
+            )
+        )
+    if not er.data or er.data[0].get("self_practice_committed") is False:
         raise HTTPException(404, "Không tìm thấy bài viết.")
     if er.data[0].get("status") != "delivered":
         raise HTTPException(409, "Chỉ có thể yêu cầu chấm lại sau khi bài đã được trả.")
@@ -2891,11 +3160,18 @@ async def request_regrade(
     payload = {
         "essay_id":   str(essay_id),
         "student_id": student["id"],
-        "reason":     body.reason.strip(),
+        **reason_cols,
     }
     try:
         r = supabase_admin.table("essay_regrade_requests").insert(payload).execute()
     except Exception as exc:
+        if "reason_code" in payload and _is_undefined_column(exc):
+            # Migration 507 is not on this database yet: coded writes stay off.
+            logger.warning("[regrade] coded write before migration 507 essay=%s", essay_id)
+            raise HTTPException(503, {
+                "error_code": "regrade_reason_code_unavailable",
+                "message": "Chưa thể gửi lý do theo mã lúc này. Vui lòng thử lại sau.",
+            })
         msg = str(exc).lower()
         if "23505" in msg or "duplicate" in msg or "unique" in msg:
             raise HTTPException(409, "Bạn đã gửi yêu cầu chấm lại cho bài này rồi.")
@@ -2914,12 +3190,216 @@ async def get_my_regrade_request(
 ):
     """Return this student's regrade request for the essay (or null) so the
     result page can show the right state (button / pending / rejected)."""
-    r = (
-        supabase_admin.table("essay_regrade_requests")
-        .select("id, status, reason, admin_response, created_at")
-        .eq("essay_id", str(essay_id))
-        .eq("student_id", student["id"])
-        .limit(1)
-        .execute()
-    )
+    full_cols = "id, status, reason, reason_code, note, admin_response, created_at"
+    legacy_cols = "id, status, reason, admin_response, created_at"
+    r = None
+    # One execute site on purpose (sync-in-async guard counts call sites).
+    for columns in (full_cols, legacy_cols):
+        try:
+            r = (
+                supabase_admin.table("essay_regrade_requests")
+                .select(columns)
+                .eq("essay_id", str(essay_id))
+                .eq("student_id", student["id"])
+                .limit(1)
+                .execute()
+            )
+            break
+        except Exception as exc:
+            if columns is legacy_cols or not _is_undefined_column(exc):
+                raise
+    if r is not None and r.data and "reason_code" not in r.data[0]:
+        # Pre-507 database: legacy projection, optional fields null.
+        r.data[0]["reason_code"] = None
+        r.data[0]["note"] = None
     return {"request": r.data[0] if r.data else None}
+
+
+# ── Self-practice Writing (WRITINGSELF-0106 / D-020 Option b) ─────────────────
+
+
+class SelfPracticeActiveSessionOut(BaseModel):
+    session_id: str
+    prompt_id: str
+    status: str
+    word_count: int = Field(ge=0)
+    updated_at: Optional[datetime | str] = None
+
+
+class SelfPracticeQuotaOut(BaseModel):
+    limit: int = Field(ge=1)
+    used: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    quota_date: str
+    timezone: Literal["Asia/Saigon"] = "Asia/Saigon"
+    reset_at: str
+
+
+class SelfPracticeEligibilityOut(BaseModel):
+    enabled: bool
+    eligible: bool
+    reason: Optional[str] = None
+    limit: int = Field(ge=1)
+    used: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    quota_date: str
+    timezone: Literal["Asia/Saigon"] = "Asia/Saigon"
+    reset_at: str
+    active_sessions: list[SelfPracticeActiveSessionOut] = Field(default_factory=list)
+
+
+class SelfPracticePromptOut(BaseModel):
+    id: str
+    task_type: Optional[str] = None
+    title: Optional[str] = None
+    prompt_text: Optional[str] = None
+    prompt_image_url: Optional[str] = None
+
+
+class SelfPracticeSessionCreateIn(BaseModel):
+    prompt_id: UUID
+
+
+class SelfPracticeSessionOut(BaseModel):
+    reused: Optional[bool] = None
+    session_id: str
+    prompt_id: str
+    status: str
+    draft_text: str
+    word_count: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)
+    paste_events: list[dict[str, Any]] = Field(default_factory=list)
+    essay_id: Optional[str] = None
+    started_at: Optional[datetime | str] = None
+    submitted_at: Optional[datetime | str] = None
+    updated_at: Optional[datetime | str] = None
+    prompt: Optional[SelfPracticePromptOut] = None
+    quota: SelfPracticeQuotaOut
+
+
+class SelfPracticePasteEventIn(BaseModel):
+    char_count: int = Field(ge=0)
+    timestamp: Optional[str] = None
+
+
+class SelfPracticeDraftPatchIn(BaseModel):
+    draft_text: str = Field(..., max_length=25000)
+    elapsed_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
+    paste_events: Optional[list[SelfPracticePasteEventIn]] = Field(default=None, max_length=200)
+
+
+class SelfPracticeDraftPatchOut(BaseModel):
+    session_id: str
+    word_count: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)
+    updated_at: Optional[datetime | str] = None
+
+
+class SelfPracticeSubmitIn(BaseModel):
+    essay_text: Optional[str] = Field(default=None, max_length=10000)
+    request_id: UUID
+
+
+class SelfPracticeSubmitReceiptOut(BaseModel):
+    session_id: str
+    essay_id: str
+    job_id: Optional[str] = None
+    status: str
+    is_flagged: bool = False
+    flag_reasons: list[str] = Field(default_factory=list)
+    eta_seconds: Optional[int] = None
+    message: str
+    replayed: bool = False
+    quota: SelfPracticeQuotaOut
+
+
+@router.get("/self-practice/eligibility", response_model=SelfPracticeEligibilityOut)
+async def get_writing_self_practice_eligibility(
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.get_eligibility(auth_user)
+
+
+@router.post("/self-practice/sessions", response_model=SelfPracticeSessionOut, responses=MAINTENANCE_RESPONSES)
+async def create_or_resume_writing_self_practice_session(
+    body: SelfPracticeSessionCreateIn,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    await ablock_new_work()
+    return await writing_self_practice.create_or_resume_session(auth_user, str(body.prompt_id))
+
+
+@router.get("/self-practice/sessions/{session_id}", response_model=SelfPracticeSessionOut)
+async def get_writing_self_practice_session(
+    session_id: UUID,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.get_session(auth_user, str(session_id))
+
+
+@router.patch("/self-practice/sessions/{session_id}/draft", response_model=SelfPracticeDraftPatchOut)
+async def save_writing_self_practice_draft(
+    session_id: UUID,
+    body: SelfPracticeDraftPatchIn,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.save_draft(
+        auth_user,
+        str(session_id),
+        draft_text=body.draft_text,
+        elapsed_seconds=body.elapsed_seconds,
+        paste_events=(
+            [e.model_dump(exclude_none=True) for e in body.paste_events]
+            if body.paste_events is not None
+            else None
+        ),
+    )
+
+
+@router.post("/self-practice/sessions/{session_id}/submit", response_model=SelfPracticeSubmitReceiptOut)
+async def submit_writing_self_practice_session(
+    session_id: UUID,
+    body: SelfPracticeSubmitIn,
+    background_tasks: BackgroundTasks,
+    response: Response,
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.submit_session(
+        auth_user,
+        str(session_id),
+        essay_text_in=body.essay_text,
+        request_id=str(body.request_id),
+        background_tasks=background_tasks,
+    )
+
+
+@router.get("/self-practice/sessions/{session_id}/submission", response_model=SelfPracticeSubmitReceiptOut)
+async def get_writing_self_practice_submission(
+    session_id: UUID,
+    background_tasks: BackgroundTasks,
+    response: Response,
+    request_id: UUID = Query(...),
+    authorization: Optional[str] = Header(default=None),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    return await writing_self_practice.get_submission_reconciliation(
+        auth_user,
+        str(session_id),
+        str(request_id),
+        background_tasks=background_tasks,
+    )

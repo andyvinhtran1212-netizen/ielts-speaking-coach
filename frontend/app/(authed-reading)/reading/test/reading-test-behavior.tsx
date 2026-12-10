@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ReadingTestShell } from './page-shell';
@@ -29,11 +30,39 @@ interface ReadingTest {
   testId: string;
   title: string;
   moduleLabel: string | null;
-  passageCount: number;
-  totalQuestions: number;
-  timeLimitMinutes: number;
+  passageCount: number | null;
+  totalQuestions: number | null;
+  timeLimitMinutes: number | null;
   bandTarget: string | null;
 }
+
+interface RecentReadingAttempt {
+  key: string;
+  title: string;
+  kind: string;
+  submittedAt: string;
+  scoreText: string;
+  href: string;
+}
+
+interface ResumeReadingItem {
+  key: string;
+  title: string;
+  startedAtText: string | null;
+  href: string;
+}
+
+const MAX_RESUME_ITEMS = 3;
+
+const RESUME_STARTED_FORMAT = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
 type LoadState =
   | { status: 'loading' }
@@ -42,11 +71,6 @@ type LoadState =
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-function positiveInteger(value: unknown, fallback: number): number {
-  const number = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(number) && number > 0 ? Math.trunc(number) : fallback;
 }
 
 function displayValue(value: unknown): string | null {
@@ -70,9 +94,9 @@ function normalizeTests(payload: unknown): ReadingTest[] {
       testId,
       title: textValue(raw?.title) || 'Full Test',
       moduleLabel: module ? (MODULE_LABEL[module] || module) : null,
-      passageCount: positiveInteger(raw?.passage_count, 3),
-      totalQuestions: positiveInteger(raw?.total_questions, 40),
-      timeLimitMinutes: positiveInteger(raw?.time_limit_minutes, 60),
+      passageCount: positiveReadingInt(raw?.passage_count),
+      totalQuestions: positiveReadingInt(raw?.total_questions),
+      timeLimitMinutes: positiveReadingInt(raw?.time_limit_minutes),
       bandTarget: displayValue(raw?.band_target),
     }];
   });
@@ -84,6 +108,83 @@ function normalizeTotal(payload: unknown, shown: number): number {
   return typeof total === 'number' && Number.isFinite(total) && total >= 0
     ? total
     : shown;
+}
+
+function formatAttemptResult(result: unknown): string {
+  if (!result || typeof result !== 'object') return 'Đã nộp';
+  const raw = result as { band?: unknown; correct?: unknown; total?: unknown };
+  if (typeof raw.band === 'number' && Number.isFinite(raw.band)) {
+    return `Band ${raw.band.toFixed(1)}`;
+  }
+  if (
+    typeof raw.correct === 'number'
+    && Number.isFinite(raw.correct)
+    && typeof raw.total === 'number'
+    && Number.isFinite(raw.total)
+  ) {
+    return `${raw.correct}/${raw.total}`;
+  }
+  return 'Đã nộp';
+}
+
+function safeRelativeHref(value: unknown): string | null {
+  const href = textValue(value);
+  return /^\/(?![/\\])/.test(href) ? href : null;
+}
+
+function formatResumeStartedAt(value: unknown): string | null {
+  const raw = textValue(value);
+  if (!raw) return null;
+  const timestamp = Date.parse(raw);
+  return Number.isFinite(timestamp) ? RESUME_STARTED_FORMAT.format(new Date(timestamp)) : null;
+}
+
+function normalizeResumeItems(payload: unknown): ResumeReadingItem[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const root = payload as { resume?: unknown; degraded?: unknown };
+  if (Array.isArray(root.degraded) && root.degraded.includes('resume')) return [];
+  if (!Array.isArray(root.resume)) return [];
+
+  return root.resume.flatMap((entry, index) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const raw = entry as { title?: unknown; href?: unknown; updated_at?: unknown };
+    const href = safeRelativeHref(raw.href);
+    if (!href) return [];
+    return [{
+      key: `${href}-${index}`,
+      title: textValue(raw.title) || 'Bài Reading',
+      startedAtText: formatResumeStartedAt(raw.updated_at),
+      href,
+    }];
+  }).slice(0, MAX_RESUME_ITEMS);
+}
+
+function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
+  const history = payload && typeof payload === 'object'
+    ? (payload as { history?: unknown }).history
+    : null;
+  if (!Array.isArray(history)) return [];
+
+  return history.flatMap((entry, index) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const raw = entry as {
+      title?: unknown;
+      kind?: unknown;
+      submitted_at?: unknown;
+      result?: unknown;
+      href?: unknown;
+    };
+    const href = textValue(raw.href);
+    if (!href.startsWith('/reading/review?')) return [];
+    return [{
+      key: `${href}-${index}`,
+      title: textValue(raw.title) || 'Bài thi Reading',
+      kind: textValue(raw.kind) || 'Bài đã nộp',
+      submittedAt: textValue(raw.submitted_at).slice(0, 10),
+      scoreText: formatAttemptResult(raw.result),
+      href,
+    }];
+  });
 }
 
 export function ReadingTestBehavior() {
@@ -99,7 +200,10 @@ export function ReadingTestBehavior() {
 
 function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [module, setModule] = useState('');
+  const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [resumeItems, setResumeItems] = useState<ResumeReadingItem[]>([]);
+  const [recentAttempts, setRecentAttempts] = useState<RecentReadingAttempt[]>([]);
 
   useEffect(() => {
     if (!accountKey) {
@@ -145,10 +249,54 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey, module]);
+  }, [accountKey, module, retryToken]);
+
+  useEffect(() => {
+    if (!accountKey) {
+      setResumeItems([]);
+      setRecentAttempts([]);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let disposed = false;
+
+    (async () => {
+      const ready = await whenGlobalReady(
+        () => !!window.api?.getWith,
+        'window.api (reading recent attempts)',
+      );
+      if (!ready || disposed) return;
+
+      try {
+        const payload = await window.api.getWith<unknown>(
+          '/api/student/skill-hub?skill=reading',
+          undefined,
+          { signal: controller.signal },
+        );
+        if (!disposed) {
+          setResumeItems(normalizeResumeItems(payload));
+          setRecentAttempts(normalizeRecentAttempts(payload));
+        }
+      } catch {
+        if (!disposed) {
+          setResumeItems([]);
+          setRecentAttempts([]);
+        }
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [accountKey]);
 
   const shown = state.status === 'ready' ? state.tests.length : 0;
   const total = state.status === 'ready' ? state.total : null;
+  const { structureLabel, durationLabel } = state.status === 'ready'
+    ? summarizeReadingMeta(state.tests)
+    : { structureLabel: '—', durationLabel: '—' };
   const resultText = state.status === 'loading'
     ? 'Đang cập nhật danh sách…'
     : state.status === 'error'
@@ -158,12 +306,42 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         : `${total} đề thi đầy đủ`;
 
   return (
-    <ReadingTestShell totalCount={total ?? '—'}>
+    <ReadingTestShell
+      totalCount={total ?? '—'}
+      structureCount={structureLabel}
+      durationCount={durationLabel}
+    >
+      {resumeItems.length ? (
+        <section className="rv-library rv-resume" id="reading-resume" aria-labelledby="rv-resume-title">
+          <header className="rv-library__toolbar">
+            <div>
+              <p className="rv-kicker">TIẾP TỤC BÀI ĐANG LÀM</p>
+              <h2 id="rv-resume-title">Bài đang làm dở</h2>
+            </div>
+          </header>
+          <div className="rv-resume__list" id="rv-resume-list">
+            {resumeItems.map((item) => (
+              <article className="rv-resume__item" key={item.key}>
+                <div className="rv-resume__copy">
+                  <h3 className="rv-resume__title">{item.title}</h3>
+                  <p className="rv-resume__meta">
+                    {item.startedAtText ? `Bắt đầu lúc ${item.startedAtText}` : 'Đang làm dở'}
+                  </p>
+                </div>
+                <a className="rv-resume__cta" href={item.href}>
+                  Làm tiếp <span aria-hidden="true">→</span>
+                </a>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <section className="rv-library" aria-labelledby="rv-library-title">
         <header className="rv-library__toolbar">
           <div>
             <p className="rv-kicker">ĐỀ THI ĐẦY ĐỦ</p>
-            <h2 id="rv-library-title">Chọn đề và bắt đầu 60 phút</h2>
+            <h2 id="rv-library-title">Chọn đề và bắt đầu làm bài</h2>
             <p className="rv-result-count" id="rv-result-count" aria-live="polite">
               {resultText}
             </p>
@@ -174,7 +352,6 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
               <select id="filter-module" value={module} onChange={(event) => setModule(event.target.value)}>
                 <option value="">Tất cả</option>
                 <option value="academic">Academic</option>
-                <option value="general_training" disabled>General Training (sắp ra mắt)</option>
               </select>
             </label>
             <button
@@ -196,7 +373,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         <div className="rv-empty" id="state-empty">Chưa có bài thi nào.</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại.</div>
+        <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>
       ) : null}
       {state.status === 'ready' && state.tests.length ? (
         <div className="rv-grid rv-grid--tests" id="rv-grid">
@@ -213,13 +390,13 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
               </div>
               <h3>{test.title}</h3>
               <div className="rv-card__facts" aria-label="Cấu trúc đề thi">
-                <span><strong>{test.passageCount}</strong> đoạn văn</span>
-                <span><strong>{test.totalQuestions}</strong> câu hỏi</span>
-                <span><strong>{test.timeLimitMinutes}</strong> phút</span>
+                <span><strong>{test.passageCount ?? '—'}</strong> đoạn văn</span>
+                <span><strong>{test.totalQuestions ?? '—'}</strong> câu hỏi</span>
+                <span><strong>{test.timeLimitMinutes ?? '—'}</strong> phút</span>
               </div>
               <div className="rv-card__footer">
                 <span className="rv-card__code">
-                  {test.bandTarget ? `MỤC TIÊU BAND ${test.bandTarget}` : 'ACADEMIC READING'}
+                  {test.bandTarget ? `MỤC TIÊU BAND ${test.bandTarget}` : (test.moduleLabel === 'General Training' ? 'GENERAL TRAINING' : 'ACADEMIC READING')}
                 </span>
                 <span className="rv-card__cta">Bắt đầu bài thi <span aria-hidden="true">→</span></span>
               </div>
@@ -228,6 +405,38 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         </div>
       ) : null}
       </section>
+
+      {recentAttempts.length ? (
+        <section className="rv-library" id="recent-attempts" aria-labelledby="rv-recent-title">
+          <header className="rv-library__toolbar">
+            <div>
+              <p className="rv-kicker">LỊCH SỬ BÀI LÀM</p>
+              <h2 id="rv-recent-title">Bài đã làm</h2>
+              <p className="rv-result-count">{recentAttempts.length} lượt đã nộp</p>
+            </div>
+          </header>
+          <div className="rv-grid rv-grid--tests" id="rv-recent-grid">
+            {recentAttempts.map((attempt) => (
+              <a
+                aria-label={`Xem lại bài ${attempt.title}`}
+                className="rv-card"
+                href={attempt.href}
+                key={attempt.key}
+              >
+                <div className="rv-card__top">
+                  <span className="rv-card__code">{attempt.submittedAt || 'ĐÃ NỘP'}</span>
+                  <span className="rv-pill is-brand">{attempt.kind}</span>
+                </div>
+                <h3>{attempt.title}</h3>
+                <div className="rv-card__footer">
+                  <span className="rv-card__code">{attempt.scoreText}</span>
+                  <span className="rv-card__cta">Xem bài đã làm <span aria-hidden="true">→</span></span>
+                </div>
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </ReadingTestShell>
   );
 }

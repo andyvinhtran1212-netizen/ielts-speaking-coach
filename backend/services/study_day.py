@@ -1,0 +1,320 @@
+"""Canonical Vietnam study-day (Asia/Ho_Chi_Minh, UTC+7) helpers for streaks and daily quotas.
+
+All learner-facing daily resets and cross-skill streaks share one calendar
+boundary: 00:00 Asia/Ho_Chi_Minh (UTC+7, no DST).
+
+This module is intentionally free of database/config/router imports so both
+service-role paths (home summary, admin learner profile, rate limiters) and
+JWT-scoped paths (dashboard_aggregator, which pins HIGH-1 decoupling from
+supabase_admin) can share the same implementation.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Optional
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+
+# Cross-skill study activity sources keyed by user_id -> (table, timestamp column).
+# Split into learner-JWT-readable sources vs sources whose RLS/column GRANTs
+# restrict `authenticated` SELECT (served via `study_day_restricted`).
+LEARNER_CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    ("sessions", "started_at"),
+    ("article_views", "last_viewed_at"),
+    ("user_vocabulary", "created_at"),
+    ("vocabulary_exercise_attempts", "attempted_at"),
+    ("flashcard_review_log", "reviewed_at"),
+    ("quiz_sessions", "started_at"),
+    ("listening_attempts", "created_at"),
+)
+
+# Mig 306 revokes `submitted_at` from `authenticated` on test attempt tables.
+RESTRICTED_CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    ("reading_test_attempts", "submitted_at"),
+    ("listening_test_attempts", "submitted_at"),
+)
+
+CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    LEARNER_CORE_STUDY_USER_SOURCES + RESTRICTED_CORE_STUDY_USER_SOURCES
+)
+
+# Tables introduced by optional / post-main migrations; pre-migration DBs may
+# omit them without invalidating the learner's streak.
+LEARNER_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    ("course_lesson_progress", "opened_at"),
+)
+
+# Optional tables without direct `authenticated` SELECT RLS (mig 235, mig 515).
+RESTRICTED_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    ("vocab_unit_attempts", "created_at"),
+    ("writing_self_practice_sessions", "submitted_at"),
+)
+
+RESTRICTED_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    RESTRICTED_CORE_STUDY_USER_SOURCES + RESTRICTED_OPTIONAL_STUDY_USER_SOURCES
+)
+
+OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    LEARNER_OPTIONAL_STUDY_USER_SOURCES + RESTRICTED_OPTIONAL_STUDY_USER_SOURCES
+)
+
+STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
+    CORE_STUDY_USER_SOURCES + OPTIONAL_STUDY_USER_SOURCES
+)
+
+# Tables whose primary/ordering key is not `id` (e.g. composite PKs).
+TABLE_KEY_COLUMNS: dict[str, str] = {
+    "course_lesson_progress": "lesson_id",
+}
+
+_PAGE_SIZE = 1000
+
+
+def table_key_column(table: str) -> str:
+    """Return the canonical key column for pagination on `table`."""
+    return TABLE_KEY_COLUMNS.get(table, "id")
+
+
+def parse_utc(value: Any) -> Optional[datetime]:
+    """Parse an ISO-8601 timestamp or datetime into timezone-aware UTC."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def vn_now(now: Optional[datetime] = None) -> datetime:
+    """Return `now` (default current instant) in Asia/Ho_Chi_Minh."""
+    instant = parse_utc(now) if now is not None else datetime.now(timezone.utc)
+    if instant is None:
+        instant = datetime.now(timezone.utc)
+    return instant.astimezone(VN_TZ)
+
+
+def vn_today(now: Optional[datetime] = None) -> date:
+    """Calendar date in Asia/Ho_Chi_Minh."""
+    return vn_now(now).date()
+
+
+def vn_day(value: Any) -> Optional[date]:
+    """Map a timestamp/datetime to its Asia/Ho_Chi_Minh calendar date."""
+    parsed = parse_utc(value)
+    return parsed.astimezone(VN_TZ).date() if parsed is not None else None
+
+
+def vn_day_start_utc(now: Optional[datetime] = None) -> datetime:
+    """Start of today (00:00:00 Asia/Ho_Chi_Minh) expressed in UTC (+00:00).
+
+    Expressing the boundary in UTC preserves the exact instant in PostgreSQL
+    `timestamptz` filters while keeping lexicographical ISO-string comparisons
+    in offline test fakes aligned with `+00:00` timestamps.
+    """
+    day = vn_today(now)
+    return datetime.combine(day, time.min, VN_TZ).astimezone(timezone.utc)
+
+
+def vn_next_midnight(now: Optional[datetime] = None) -> datetime:
+    """Next 00:00:00 in Asia/Ho_Chi_Minh (reset_at for daily quotas)."""
+    day = vn_today(now) + timedelta(days=1)
+    return datetime.combine(day, time.min, VN_TZ)
+
+
+def is_missing_relation_error(exc: Exception) -> bool:
+    """True when PostgREST/PG rejects an optional table or column not yet migrated."""
+    msg = str(exc).lower()
+    return (
+        "does not exist" in msg
+        or "could not find the table" in msg
+        or "could not find the column" in msg
+        or "42p01" in msg
+        or "42703" in msg
+        or "pgrst204" in msg
+        or "pgrst205" in msg
+    )
+
+
+def _fetch_table_days(
+    sb: Any,
+    table: str,
+    owner_col: str,
+    owner_id: str,
+    ts_col: str,
+    *,
+    cutoff_iso: str,
+    page_size: int = _PAGE_SIZE,
+    limit: Optional[int] = None,
+) -> set[date]:
+    days: set[date] = set()
+    step = min(page_size, limit) if limit else page_size
+    offset = 0
+    while True:
+        res = (
+            sb.table(table)
+            .select(ts_col)
+            .eq(owner_col, owner_id)
+            .gte(ts_col, cutoff_iso)
+            .order(ts_col, desc=True)
+            .range(offset, offset + step - 1)
+            .execute()
+        )
+        batch = res.data or []
+        for row in batch:
+            day = vn_day(row.get(ts_col))
+            if day is not None:
+                days.add(day)
+        if len(batch) < step or (limit is not None and offset + len(batch) >= limit):
+            break
+        offset += step
+    return days
+
+
+def collect_user_study_days(
+    sb: Any,
+    user_id: str,
+    *,
+    cutoff_iso: str,
+    limit: Optional[int] = None,
+    include_student_assignments: bool = True,
+    include_restricted_sources: bool = True,
+) -> set[date]:
+    """Collect distinct Vietnam study dates across all skills for `user_id`."""
+    sources = (
+        STUDY_USER_SOURCES
+        if include_restricted_sources
+        else LEARNER_CORE_STUDY_USER_SOURCES + LEARNER_OPTIONAL_STUDY_USER_SOURCES
+    )
+    days: set[date] = set()
+    for table, ts_col in sources:
+        try:
+            days.update(
+                _fetch_table_days(
+                    sb, table, "user_id", user_id, ts_col,
+                    cutoff_iso=cutoff_iso, limit=limit,
+                )
+            )
+        except Exception as exc:
+            logger.debug("study_day source %s failed: %s", table, type(exc).__name__)
+
+    if include_student_assignments:
+        try:
+            s_res = (
+                sb.table("students")
+                .select("id")
+                .eq("user_id", user_id)
+                .limit(1)
+                .execute()
+            )
+            student_rows = s_res.data or []
+            student_id = student_rows[0].get("id") if student_rows else None
+            if student_id:
+                days.update(
+                    _fetch_table_days(
+                        sb, "class_assignment_items", "student_id", str(student_id),
+                        "submitted_at", cutoff_iso=cutoff_iso, limit=limit,
+                    )
+                )
+        except Exception as exc:
+            logger.debug("study_day class_assignment_items failed: %s", type(exc).__name__)
+    return days
+
+
+def streak_cursor(days: set[date], *, today: date) -> date:
+    """Yesterday grace: if nothing is logged today yet, continue from yesterday."""
+    return today if today in days else today - timedelta(days=1)
+
+
+def current_streak_from_days(days: set[date], *, today: date) -> int:
+    """Count consecutive Vietnam days ending today or yesterday (1-day grace)."""
+    cursor = streak_cursor(days, today=today)
+    current = 0
+    while cursor in days:
+        current += 1
+        cursor -= timedelta(days=1)
+    return current
+
+
+def streak_summary(days: set[date], *, today: date) -> dict[str, int]:
+    """Return `current_days` (with yesterday grace) and `longest_days`."""
+    current = current_streak_from_days(days, today=today)
+    longest = 0
+    if days:
+        ordered = sorted(days)
+        run = 1
+        prev = ordered[0]
+        longest = 1
+        for d in ordered[1:]:
+            if (d - prev).days == 1:
+                run += 1
+            else:
+                run = 1
+            if run > longest:
+                longest = run
+            prev = d
+    return {"current_days": current, "longest_days": max(longest, current)}
+
+
+def streak_cutoff_iso(
+    *,
+    now: Optional[datetime] = None,
+    lookback_days: int = 784,
+) -> str:
+    """Earliest UTC timestamp included in streak lookback queries (matches admin 14*8w window)."""
+    return (vn_day_start_utc(now) - timedelta(days=lookback_days)).isoformat()
+
+
+def streak_for_user(
+    sb: Any,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+    lookback_days: int = 784,
+    limit: Optional[int] = None,
+    include_student_assignments: bool = True,
+    include_restricted_sources: bool = True,
+) -> dict[str, int]:
+    """Compute cross-skill Vietnam-day streak summary for `user_id`."""
+    cutoff_iso = streak_cutoff_iso(now=now, lookback_days=lookback_days)
+    days = collect_user_study_days(
+        sb,
+        user_id,
+        cutoff_iso=cutoff_iso,
+        limit=limit,
+        include_student_assignments=include_student_assignments,
+        include_restricted_sources=include_restricted_sources,
+    )
+    return streak_summary(days, today=vn_today(now))
+
+
+def current_streak_for_user(
+    sb: Any,
+    user_id: str,
+    *,
+    now: Optional[datetime] = None,
+    lookback_days: int = 784,
+    limit: Optional[int] = None,
+    include_student_assignments: bool = True,
+    include_restricted_sources: bool = True,
+) -> int:
+    """Return `current_days` for `user_id` using the canonical study-day rules."""
+    return streak_for_user(
+        sb,
+        user_id,
+        now=now,
+        lookback_days=lookback_days,
+        limit=limit,
+        include_student_assignments=include_student_assignments,
+        include_restricted_sources=include_restricted_sources,
+    )["current_days"]

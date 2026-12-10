@@ -73,6 +73,7 @@ async function fixture(options = {}) {
           return route.fulfill(reply(state.status === 200 ? { tips: state.tips } : { detail: 'Synthetic unavailable' }, state.status)).catch(() => {});
         }
         if (url.pathname === '/api/writing/prompt-bank') return route.fulfill(reply({ enabled: state.enabled, prompts: state.enabled ? state.prompts : [] }));
+        if (url.pathname === '/api/writing/self-practice/eligibility') return route.fulfill(reply({ enabled: false, eligible: false, limit: 3, used: 0, remaining: 3 }));
       }
     }
     state.unexpected.push(`${method} ${url.origin}${url.pathname}`);
@@ -97,19 +98,25 @@ try {
   ]) {
     const f = await fixture({ studentError });
     const message = typeof studentError === 'string' ? studentError : studentError.message;
+    const isUnassigned = typeof studentError === 'string';
+    const selector = isUnassigned ? '.wd-empty' : '.wd-inline-error';
     for (const reload of [false, true]) {
       if (reload) await f.page.reload(); else await f.go('?tab=assignments');
       // Reload retains the Essays tab in the URL; wait for the lists to boot
       // before switching back to verify the assignment message visibly.
-      await f.page.locator('#assignments-list .wd-inline-error').waitFor({ state: 'attached' });
+      await f.page.locator(`#assignments-list ${selector}`).waitFor({ state: 'attached' });
       await f.page.locator('#tab-assignments').click();
-      await f.page.locator('#assignments-list .wd-inline-error').getByText(message, { exact: true }).waitFor();
+      await f.page.locator(`#assignments-list ${selector}`).getByText(message, { exact: true }).waitFor();
+      if (isUnassigned) {
+        await f.page.locator(`#assignments-list ${selector}`).getByRole('link', { name: 'Về Hôm nay' }).waitFor();
+        await f.page.locator(`#assignments-list ${selector}`).getByRole('link', { name: 'Khoá học và lượt AI' }).waitFor();
+      }
       await f.page.locator('#tab-essays').click();
-      await f.page.locator('#essays-list .wd-inline-error').getByText(message, { exact: true }).waitFor();
-      check(`Writing 403 shows canonical ${typeof studentError === 'string' ? 'not-linked' : 'archived'} message${reload ? ' after reload' : ''}`,
+      await f.page.locator(`#essays-list ${selector}`).getByText(message, { exact: true }).waitFor();
+      check(`Writing 403 shows canonical ${isUnassigned ? 'not-linked empty state' : 'archived'} message${reload ? ' after reload' : ''}`,
         !await f.page.locator('#error').isVisible()
         && await f.page.locator('#assignments-list, #essays-list').getByText(
-          typeof studentError === 'string' ? /đã được lưu trữ/ : /chưa được xếp lớp/).count() === 0);
+          isUnassigned ? /đã được lưu trữ/ : /chưa được xếp lớp/).count() === 0);
     }
     await f.finish();
   }

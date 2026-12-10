@@ -175,9 +175,19 @@ def _scope_essays(ctx: _Ctx, rows: list[dict], key: str = "id") -> list[dict]:
 def review_essays(ctx: _Ctx) -> list[dict]:
     """``[{id, student_id, status, created_at}]`` awaiting a person, in scope."""
     def read() -> list[dict]:
-        rows = directory._paged(lambda: supabase_admin.table("writing_essays")
-                                .select("id, student_id, status, created_at")
-                                .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null").order("id"))
+        try:
+            rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                    .select("id, student_id, status, created_at, is_self_practice")
+                                    .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null")
+                                    .neq("is_self_practice", True).order("id"))
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                    .select("id, student_id, status, created_at")
+                                    .in_("status", list(_REVIEW_STATUSES)).is_("deleted_at", "null").order("id"))
+        rows = [r for r in rows if not r.get("is_self_practice")]
         return _scope_essays(ctx, rows)
     return ctx.memo("review_essays", read)
 
@@ -253,15 +263,51 @@ def _past_due_assignments(ctx: _Ctx) -> list[dict]:
     return ctx.memo("past_due", read)
 
 
+def _writing_group_key(row: dict) -> str:
+    group_id = row.get("assignment_group_id")
+    prompt_id = row.get("prompt_id")
+    if group_id and prompt_id:
+        return f"writing:{group_id}:{prompt_id}"
+    return f"writing:{row['id']}"
+
+
+def _past_due_writing_assignments(ctx: _Ctx) -> list[dict]:
+    def read() -> list[dict]:
+        if ctx.cohort_ids is not None and not ctx.cohort_ids:
+            return []
+
+        def build():
+            q = supabase_admin.table("writing_assignments").select(
+                "id, student_id, cohort_id, prompt_id, assignment_group_id, deadline")
+            if ctx.cohort_ids is not None:
+                q = q.in_("cohort_id", sorted(ctx.cohort_ids))
+            return q.order("id")
+
+        rows = directory._paged(build)
+        return [
+            r for r in rows
+            if (due := _parse(r.get("deadline"))) is not None and due < ctx.now
+        ]
+    return ctx.memo("past_due_writing", read)
+
+
 def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
     """``learner_attention.class_work`` rows of the past-due assignments,
     grouped by assignment id."""
     def read() -> dict[str, list[dict]]:
-        assignments = {str(a["id"]) for a in _past_due_assignments(ctx) if a.get("id")}
+        class_past_due = _past_due_assignments(ctx)
+        writing_past_due = _past_due_writing_assignments(ctx)
+        assignments = (
+            {str(a["id"]) for a in class_past_due if a.get("id")}
+            | {_writing_group_key(w) for w in writing_past_due if w.get("id")}
+        )
         if not assignments:
             return {}
-        students: set[str] = set()
-        for chunk in _chunks(sorted(assignments)):
+        students: set[str] = {
+            str(w["student_id"]) for w in writing_past_due if w.get("student_id")
+        }
+        class_ids = sorted({str(a["id"]) for a in class_past_due if a.get("id")})
+        for chunk in _chunks(class_ids):
             for item in directory._paged(lambda c=chunk: supabase_admin.table("class_assignment_items")
                                          .select("id, assignment_id, student_id").in_("assignment_id", c).order("id")):
                 if item.get("student_id"):
@@ -270,7 +316,8 @@ def _past_due_work(ctx: _Ctx) -> dict[str, list[dict]]:
         out: dict[str, list[dict]] = {}
         for rows in work.values():
             for row in rows:
-                if row["assignment_id"] in assignments:
+                due = row.get("due_at")
+                if row["assignment_id"] in assignments and due is not None and due < ctx.now:
                     out.setdefault(row["assignment_id"], []).append(row)
         return out
     return ctx.memo("past_due_work", read)
@@ -281,10 +328,13 @@ def q_assignments_overdue(ctx: _Ctx) -> dict[str, Any]:
     dues: list[datetime] = []
     for rows in work.values():
         # An undecided lesson item is neither counted as missing nor as handed in.
-        if any(not r["handed_in"] and not r["unconfirmed"] for r in rows):
-            due = rows[0]["due_at"]
-            if due is not None:
-                dues.append(due)
+        missing_dues = [
+            r["due_at"] for r in rows
+            if not r["handed_in"] and not r["unconfirmed"] and r["due_at"] is not None
+            and r["due_at"] < ctx.now
+        ]
+        if missing_dues:
+            dues.append(min(missing_dues))
     return _queue(len(dues), min(dues) if dues else None, None, ctx.now, overdue=bool(dues))
 
 
@@ -423,7 +473,7 @@ def on_time_rate(ctx: _Ctx) -> Optional[dict[str, Any]]:
     for rows in _past_due_work(ctx).values():
         for r in rows:
             due = r["due_at"]
-            if due is None or due < since or r["unconfirmed"]:
+            if due is None or due < since or due >= ctx.now or r["unconfirmed"] or not r["cohort_id"]:
                 continue
             # A ledger row in state submitted/graded with no submitted_at has
             # no hand-in time to compare; learner_attention counts it as
@@ -460,10 +510,20 @@ def review_wait_median_hours(ctx: _Ctx) -> Optional[float]:
         if key and at is not None and (key not in done or at < done[key]):
             done[key] = at
 
-    for e in directory._paged(lambda: supabase_admin.table("writing_essays")
-                              .select("id, admin_reviewed_at").gte("admin_reviewed_at", since)
-                              .is_("deleted_at", "null").order("id")):
-        keep(e.get("id"), _parse(e.get("admin_reviewed_at")))
+    try:
+        reviewed_rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                         .select("id, admin_reviewed_at, is_self_practice").gte("admin_reviewed_at", since)
+                                         .is_("deleted_at", "null").neq("is_self_practice", True).order("id"))
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_column_error
+        if not is_missing_column_error(exc, "is_self_practice"):
+            raise
+        reviewed_rows = directory._paged(lambda: supabase_admin.table("writing_essays")
+                                         .select("id, admin_reviewed_at").gte("admin_reviewed_at", since)
+                                         .is_("deleted_at", "null").order("id"))
+    for e in reviewed_rows:
+        if not e.get("is_self_practice"):
+            keep(e.get("id"), _parse(e.get("admin_reviewed_at")))
     teacher: dict[str, datetime] = {}
     for r in directory._paged(lambda: supabase_admin.table("instructor_reviews")
                               .select("id, essay_id, delivered_at").eq("status", "delivered")

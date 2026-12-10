@@ -4,7 +4,7 @@
 // synthetic compatibility coverage, not real Safari/iOS certification.
 // @ts-check
 const { test, expect } = require('./fixtures');
-const { PRODUCTION_ORIGINS, primeBypassCookie } = require('./helpers');
+const { PRODUCTION_ORIGINS, primeBypassCookie, gotoWithTlsRetry } = require('./helpers');
 const { automated_projects: automatedProjects } = require('../../tooling/staging-device-matrix.json');
 
 const MATRIX_PROJECTS = new Set(
@@ -38,7 +38,7 @@ test.afterEach(async ({ page }) => {
 // U-03: `/next-probe` is a 404 on staging now, so the Next endpoints of the
 // seam are the always-public native `/login` page.
 test('Next → redirected legacy alias → Next seam keeps origin storage and never calls production', async ({ page }) => {
-  await page.goto('/login');
+  await gotoWithTlsRetry(page, '/login');
   await expect(page.locator('.lx-shell')).toBeVisible();
   await page.evaluate(() => localStorage.setItem('av-theme', 'dark'));
 
@@ -59,7 +59,7 @@ test('Next → redirected legacy alias → Next seam keeps origin storage and ne
 });
 
 test('signed-out private route fails closed and login has no horizontal overflow', async ({ page }) => {
-  await page.goto('/profile');
+  await gotoWithTlsRetry(page, '/profile');
   await page.waitForURL('**/login*', { timeout: 20_000 });
   await expect(page.locator('body')).toContainText(/averlearning|Đăng nhập|Google/i);
 

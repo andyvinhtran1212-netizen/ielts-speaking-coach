@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
+import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { normalizeTodayResume, resumeKindCopy, type TodayResume } from '@/lib/today-v2-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -22,10 +23,10 @@ import styles from './practice-hub.module.css';
 
 /** FR-079: the four skill hubs, in this order; a hub that is not live is not drawn. */
 export const SKILL_CARDS: ReadonlyArray<{ skill: string; title: string; href: string; lead: string }> = [
-  { skill: 'speaking', title: 'Speaking', href: '/speaking', lead: 'Luyện nói Part 1, 2, 3.' },
-  { skill: 'writing', title: 'Writing', href: '/writing/dashboard', lead: 'Viết Task 1 và Task 2.' },
-  { skill: 'listening', title: 'Listening', href: '/listening', lead: 'Luyện nghe và làm đề.' },
-  { skill: 'reading', title: 'Reading', href: '/reading', lead: 'Luyện đọc và làm đề.' },
+  { skill: 'speaking', title: 'Speaking', href: SKILL_HUB_HREFS.speaking, lead: 'Luyện nói Part 1, 2, 3.' },
+  { skill: 'writing', title: 'Writing', href: SKILL_HUB_HREFS.writing, lead: 'Viết Task 1 và Task 2.' },
+  { skill: 'listening', title: 'Listening', href: SKILL_HUB_HREFS.listening, lead: 'Luyện nghe và làm đề.' },
+  { skill: 'reading', title: 'Reading', href: SKILL_HUB_HREFS.reading, lead: 'Luyện đọc và làm đề.' },
 ];
 
 type Phase =
@@ -106,7 +107,7 @@ export function PracticeHubPage({ accountId }: { accountId: string }) {
   });
 
   return (
-    <main className={styles.main} aria-busy={phase.kind === 'loading' ? true : undefined}>
+    <div className={styles.main} aria-busy={phase.kind === 'loading' ? true : undefined}>
       <header className={styles.header}>
         <h1 className={styles.heading}>Luyện tập</h1>
         <p className={styles.lead}>Chọn một kỹ năng để luyện. Bài đang làm dở hiện ở trên cùng.</p>
@@ -125,6 +126,6 @@ export function PracticeHubPage({ accountId }: { accountId: string }) {
           ))}
         </ul>
       </section>
-    </main>
+    </div>
   );
 }

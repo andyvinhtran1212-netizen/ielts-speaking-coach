@@ -2,9 +2,7 @@
 title: Some / Any / No — Phân biệt và cách dùng đúng
 slug: some-any-no
 category: foundations
-summary: 'Some, any và no là ba từ chỉ số lượng không xác định dễ nhầm lẫn nhất trong tiếng Anh. Quy tắc cơ bản: some dùng trong câu khẳng định, any trong câu phủ định và câu hỏi, no thay thế not any. Bài này giải thích đầy đủ các trường hợp ngoại lệ, từ ghép (someone/anyone/no one, something/anything/nothing, somewhere/anywhere/nowhere), và lỗi người Việt hay gặp nhất.
-
-  '
+summary: 'Phân biệt some, any và no cùng các từ ghép someone, anything, nowhere: some thường dùng trong câu khẳng định và lời mời, any trong câu phủ định, câu hỏi và nghĩa "bất kỳ", no thay cho not any với động từ khẳng định. Bài chỉ ra lỗi phủ định kép và cách chia động từ với nobody, nothing.'
 level: intermediate
 tags:
 - foundations
@@ -29,7 +27,7 @@ compare_with:
 - quantifiers
 order: 14
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -50,302 +48,285 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: some-any-no.some.invitations-and-expected-yes
-    location: '### Ngoại lệ: Some trong câu hỏi (mời mọc, đề nghị, kỳ vọng câu trả lời "yes")'
+    location: '### Ngoại lệ: some trong câu hỏi khi mời, đề nghị hoặc mong câu trả lời "có"'
     type: pitfall
   - id: some-any-no.any.negatives-and-questions
-    location: '## PHẦN 2: ANY — Trong câu phủ định và câu hỏi'
+    location: '## Any: câu phủ định và câu hỏi'
     type: concept
   - id: some-any-no.no.double-negative
-    location: '### Lỗi 3: Double negative với "no"'
+    location: '### Lỗi 3: Phủ định kép với no'
     type: pitfall
+learning_blocks:
+  - id: some-any-no-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hay gặp với no và các từ ghép
+    alt_vi: Ba cặp câu sai và đúng. I don't have no time sửa thành I have no time. Noone told me sửa thành No one told me. Nobody have seen it sửa thành Nobody has seen it.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I"
+          error: "don't have no"
+          after: "time"
+        right:
+          before: "I"
+          fix: "have no"
+          after: "time"
+        reason_vi: No đã mang nghĩa phủ định, động từ đi kèm phải ở dạng khẳng định.
+      - wrong:
+          error: "Noone"
+          after: "told me about the meeting"
+        right:
+          fix: "No one"
+          after: "told me about the meeting"
+        reason_vi: No one viết thành hai từ; nobody mới viết liền.
+      - wrong:
+          before: "Nobody"
+          error: "have"
+          after: "seen it"
+        right:
+          before: "Nobody"
+          fix: "has"
+          after: "seen it"
+        reason_vi: Nobody, nothing, no one đi với động từ số ít.
+  - id: some-any-no-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Lời mời
+    prompt: Bạn mời khách uống trà. Câu nào tự nhiên nhất?
+    options:
+      - text: Would you like some tea?
+        feedback: Đúng. Khi mời hoặc đề nghị, ta dùng some dù là câu hỏi, vì mong người nghe nhận lời.
+      - text: Would you like any tea?
+        feedback: Chưa phù hợp. Any nghe như hỏi trung tính xem khách có muốn chút nào không, không giống lời mời thân thiện.
+      - text: Would you like no tea?
+        feedback: Chưa đúng. No không dùng trong câu mời kiểu này.
+    correct_index: 0
+    kp_anchor: some-any-no.some.invitations-and-expected-yes
+  - id: some-any-no-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Câu phủ định
+    prompt: We didn't see ___ tourists at the beach because it was raining.
+    options:
+      - text: "some"
+        feedback: Chưa đúng. Trong câu phủ định với not, ta dùng any.
+      - text: "any"
+        feedback: Đúng. Not ... any nghĩa là không có chút nào.
+      - text: "no"
+        feedback: Chưa đúng. Câu đã có didn't; thêm no sẽ thành phủ định kép.
+    correct_index: 1
+    kp_anchor: some-any-no.any.negatives-and-questions
+  - id: some-any-no-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Phủ định kép
+    prompt: Câu nào đúng?
+    options:
+      - text: I didn't do nothing wrong.
+        feedback: Chưa đúng. Didn't và nothing là hai từ phủ định; tiếng Anh chuẩn chỉ dùng một.
+      - text: I did nothing wrong.
+        feedback: Đúng. Nothing đã phủ định, động từ did ở dạng khẳng định.
+      - text: I did anything wrong.
+        feedback: Chưa đúng. Anything trong câu khẳng định mang nghĩa "bất cứ điều gì", không phải "không làm gì".
+    correct_index: 1
+    kp_anchor: some-any-no.no.double-negative
 ---
 
 <!-- anchor: some-any-no.overview -->
 ## Tóm tắt
 
+Đọc bài này khi bạn phân vân giữa *some* và *any*, hay viết *I don't have no time*. Quy tắc nền: **some** cho câu khẳng định, **any** cho câu phủ định và câu hỏi, **no** thay cho *not any*. Nhưng nên chọn theo nghĩa, không chỉ theo loại câu.
+
 | Từ | Dùng khi | Ví dụ |
-|----|---------|-------|
-| **some** | Khẳng định — có một số/một ít | I have **some** money. |
-| **any** | Phủ định / câu hỏi — không/có không? | I don't have **any** money. / Do you have **any** money? |
-| **no** | Khẳng định về nghĩa phủ định (= not any) | I have **no** money. |
+|----|----------|-------|
+| **some** | Khẳng định: có một số, một ít | *I have **some** money.* |
+| **any** | Phủ định, câu hỏi: không có, có không? | *I don't have **any** money.* / *Do you have **any** money?* |
+| **no** | Động từ khẳng định, nghĩa phủ định (= not any) | *I have **no** money.* |
 
----
+<!-- learning-block: some-any-no-fig-pairs -->
 
-## Tại sao quan trọng
+## Some: câu khẳng định
 
-Some trong câu hỏi đúng khi mong đợi câu trả lời có: “Do you have some ideas for the project?”. Any có cách dùng khẳng định mang nghĩa lựa chọn tự do: “Any student can apply”. Chọn theo nghĩa, không chỉ loại câu. Ngoài ra, các từ ghép như *someone/anyone/no one* thường bị nhầm khi viết (hai từ hay một từ?) và dùng trong ngữ cảnh sai.
-
----
-
-## PHẦN 1: SOME — Trong câu khẳng định
-
-### Dùng với danh từ số nhiều đếm được và danh từ không đếm được:
+### Dùng với danh từ số nhiều đếm được và danh từ không đếm được
 
 ```
-some + plural countable noun
-some + uncountable noun
+some + danh từ đếm được số nhiều
+some + danh từ không đếm được
 ```
 
 **Số nhiều:**
 
-- There are **some** students waiting outside.
-- I bought **some** books at the market.
-- She has **some** interesting ideas.
+- *There are **some** students waiting outside.*
+- *I bought **some** books at the market.*
+- *She has **some** interesting ideas.*
 
 **Không đếm được:**
 
-- Can you give me **some** advice?
-- I need **some** time to think.
-- There is **some** water in the bottle.
+- *I need **some** time to think.*
+- *There is **some** water in the bottle.*
+- *He gave me **some** useful advice.*
 
 <!-- anchor: some-any-no.some.invitations-and-expected-yes -->
-### Ngoại lệ: Some trong câu hỏi (mời mọc, đề nghị, kỳ vọng câu trả lời "yes")
+### Ngoại lệ: some trong câu hỏi khi mời, đề nghị hoặc mong câu trả lời "có"
 
-Khi **mời mọc** hoặc **đề nghị**, dùng "some" dù đó là câu hỏi:
+Khi **mời**, **đề nghị** hoặc **nhờ**, ta dùng some dù đó là câu hỏi, vì mong người nghe đồng ý:
 
-- Would you like **some** coffee? *(mời — kỳ vọng "yes")*
-- Can I have **some** water, please? *(yêu cầu lịch sự)*
-- Could you lend me **some** money? *(kỳ vọng đồng ý)*
+- *Would you like **some** coffee?* (mời)
+- *Can I have **some** water, please?* (xin lịch sự)
+- *Could you lend me **some** money?* (nhờ, mong được đồng ý)
 
 So sánh:
 
-- "Do you have **any** milk?" *(hỏi thật — không biết có không)*
-- "Would you like **some** milk?" *(mời — giả định có)*
-
----
+- *Do you have **any** milk?* (hỏi thật, không biết có hay không)
+- *Would you like **some** milk?* (mời, giả định là có)
 
 <!-- anchor: some-any-no.any.negatives-and-questions -->
-## PHẦN 2: ANY — Trong câu phủ định và câu hỏi
+## Any: câu phủ định và câu hỏi
 
 ### Câu phủ định
 
 ```
-not + any = không có (số lượng)
+not + any = không có chút nào
 ```
 
-- I don't have **any** money. *(Tôi không có tiền.)*
-- She didn't buy **any** vegetables. *(Cô ấy không mua rau.)*
-- There isn't **any** sugar left. *(Không còn đường nữa.)*
-- We don't need **any** help. *(Chúng tôi không cần giúp đỡ.)*
+- *I don't have **any** money.* (Tôi không có đồng nào.)
+- *She didn't buy **any** vegetables.* (Cô ấy không mua rau.)
+- *There isn't **any** sugar left.* (Không còn đường.)
 
-### Câu hỏi thật (không biết câu trả lời)
+### Câu hỏi thật (chưa biết câu trả lời)
 
-```
-Do/Did/Is/Are/Can... + any + noun?
-```
+- *Do you have **any** questions?*
+- *Is there **any** milk in the fridge?*
+- *Have you made **any** progress?*
 
-- Do you have **any** questions?
-- Is there **any** milk in the fridge?
-- Did she bring **any** documents?
-- Have you made **any** progress?
+### Any trong câu khẳng định: nghĩa "bất kỳ"
 
-### Ngoại lệ: Any trong câu khẳng định — nghĩa "bất kỳ"
+Khi any nghĩa là **"bất kỳ ... nào"** (cái nào cũng được), nó dùng được trong câu khẳng định:
 
-Khi "any" có nghĩa **"bất kỳ ... nào"** (không giới hạn, tự do lựa chọn), dùng trong câu khẳng định:
+- *You can sit at **any** table you like.*
+- ***Any** student who needs help should contact the teacher.*
+- *Call me at **any** time.*
 
-```
-any + noun = bất kỳ [noun] nào (= whichever, it doesn't matter which)
-```
+## No: phủ định dứt khoát
 
-- You can sit at **any** table you like. *(bất kỳ bàn nào)*
-- Choose **any** colour from the menu. *(bất kỳ màu nào)*
-- **Any** student who needs help should contact the teacher. *(bất kỳ học sinh nào)*
-- She can speak **any** language in this group fluently. *(bất kỳ ngôn ngữ nào)*
+*No* đứng trước danh từ, nghĩa giống *not any* nhưng mạnh hơn, và động từ giữ dạng **khẳng định**:
 
----
+| no | not any |
+|----|---------|
+| *I have **no** time.* | *I don't have **any** time.* |
+| *There is **no** water.* | *There isn't **any** water.* |
+| *She made **no** mistakes.* | *She didn't make **any** mistakes.* |
 
-## PHẦN 3: NO — Phủ định dứt khoát
+Ví dụ thêm:
 
-"No" trước danh từ = "not any" nhưng **mạnh hơn**, dùng với động từ khẳng định:
+- *There is **no** evidence to support this claim.*
+- ***No** students passed the test.* (không một học sinh nào)
+- *I had **no** idea what was happening.*
 
-```
-no + noun (verb is positive) = not any + noun (verb is negative)
-```
+## Từ ghép với some, any, no
 
-| "no" | "not any" |
-|------|----------|
-| I have **no** time. | I don't have **any** time. |
-| There is **no** water. | There isn't **any** water. |
-| She made **no** mistakes. | She didn't make **any** mistakes. |
-| We have **no** choice. | We don't have **any** choice. |
+Ghép some, any, no với -one, -body, -thing, -where. Cách dùng giống từ gốc.
 
-> **Lưu ý quan trọng:** "No" đứng trước danh từ — **không đứng sau động từ** một mình. ❌ "I have not no money." ✅ "I have no money."
+| Loại | Khẳng định | Phủ định, câu hỏi | Phủ định dứt khoát |
+|------|-----------|-------------------|--------------------|
+| Người | *someone, somebody* | *anyone, anybody* | *no one, nobody* |
+| Vật | *something* | *anything* | *nothing* |
+| Nơi | *somewhere* | *anywhere* | *nowhere* |
 
-**Ví dụ thêm:**
+- ***Someone** called you.* / *Did **anyone** call?* / ***No one** called.*
+- *There's **something** wrong.* / *Is there **anything** I can do?* / ***Nothing** happened.*
+- *She went **somewhere** quiet.* / *Is there **anywhere** to park?* / *He had **nowhere** to go.*
 
-- There is **no** evidence to support this claim.
-- **No** students passed the test. *(không một học sinh nào)*
-- I had **no** idea what was happening.
-- She offered **no** explanation for her absence.
+Cách viết: *someone, anyone, nobody* viết liền; *no one* viết thành **hai từ**. Something cũng dùng trong câu mời: *Would you like **something** to drink?*
 
----
+Khi *nothing, nobody, no one* làm chủ ngữ, động từ chia **số ít** và không thêm *not*: ***Nobody** knows the answer.* / ***Nothing** is wrong.*
 
-## PHẦN 4: TỪ GHÉP — Some-, Any-, No-
+## Lỗi người Việt hay gặp
 
-Các từ ghép được tạo bằng cách ghép some/any/no với -one/-body/-thing/-where.
+### Lỗi 1: Dùng some trong câu phủ định có not
 
-### Người (person)
+- **Sai:** *I didn't have some breakfast this morning.*
+- **Đúng:** *I didn't have **any** breakfast this morning.* / *I had **no** breakfast this morning.*
+- **Vì sao:** Câu phủ định với not dùng any để nói "không có chút nào".
 
-| Someone/Somebody | Anyone/Anybody | No one/Nobody |
-|-----------------|----------------|--------------|
-| **Some**one called you. | Did **any**one call? | **No one** called. |
-| I met **some**body interesting. | Is **any**body here? | **No**body was home. |
+### Lỗi 2: Dùng any trong câu khẳng định khi không có nghĩa "bất kỳ"
 
-> **Viết đúng:**
->
-> - *someone* → **một từ**
-> - *anyone* → **một từ**
-> - *no one* → **hai từ** (khác với nobody — một từ)
-> - *nobody* → **một từ**
-
-### Vật (thing)
-
-| Something | Anything | Nothing |
-|-----------|----------|---------|
-| I need **something** to eat. | Did you find **anything**? | I found **nothing**. |
-| There's **something** wrong. | Is there **anything** I can do? | **Nothing** happened. |
-
-> **Ngoại lệ với "something" trong câu hỏi:**
->
-> - "Would you like **something** to drink?" *(mời mọc)*
-> - "Can I get you **something**?" *(kỳ vọng "yes")*
-
-### Nơi chốn (place)
-
-| Somewhere | Anywhere | Nowhere |
-|-----------|----------|---------|
-| She went **somewhere** quiet. | Have you been **anywhere** nice recently? | He had **nowhere** to go. |
-| I left my keys **somewhere**. | Is there **anywhere** to park? | There is **nowhere** left to hide. |
-
----
-
-## PHẦN 5: BẢNG TỔNG HỢP TỪ GHÉP
-
-| Loại | Khẳng định | Phủ định / Câu hỏi | Phủ định dứt khoát |
-|------|-----------|-------------------|-------------------|
-| Người | **someone** / somebody | **anyone** / anybody | **no one** / nobody |
-| Vật | **something** | **anything** | **nothing** |
-| Nơi | **somewhere** | **anywhere** | **nowhere** |
-
-**Lưu ý ngữ pháp với nothing/nobody/no one:**
-
-Khi chủ ngữ là *nothing, nobody, no one*, dùng hòa hợp **số ít**. Để diễn đạt **một ý phủ định** trong tiếng Anh chuẩn, không thêm "not":
-
-- **Nothing** is wrong. *(không cần "not")*
-- **Nobody** knows the answer.
-- **No one** has called today.
-- Nếu ý đích là **không ai biết**: ✅ "Nobody knows." Hai phủ định có chủ ý trong "Nobody doesn't know" có thể mang nghĩa **ai cũng biết**, nên xóa "doesn't" không giữ nghĩa đó.
-
----
-
-## Lỗi thường gặp
-
-### Chọn "some" hoặc "any" theo kỳ vọng trong câu hỏi
-
-- Hỏi trung tính, chưa biết có vấn đề hay không: "Do you have **any** problems with the assignment?"
-- Khi đã thấy dấu hiệu khó khăn và trông đợi câu trả lời có: "Do you have **some** problems with the assignment?" cũng hợp lệ.
-
-Khi mời hoặc đề nghị, thường dùng some: "Would you like **some** help with that?"
-
-### Lỗi 2: Dùng "any" trong câu khẳng định (không có nghĩa "bất kỳ")
-
-- ❌ "I have **any** questions for you."
-- ✅ "I have **some** questions for you."
+- **Sai:** *I have any questions for you.*
+- **Đúng:** *I have **some** questions for you.*
+- **Vì sao:** Trong câu khẳng định, any chỉ dùng khi muốn nói "cái nào cũng được". Muốn nói "có một vài" thì dùng some.
 
 <!-- anchor: some-any-no.no.double-negative -->
-### Lỗi 3: Double negative với "no"
+### Lỗi 3: Phủ định kép với no
 
-- ❌ "I don't have **no** time."
-- ✅ "I have **no** time." hoặc "I don't have **any** time."
+- **Sai:** *I don't have no time.*
+- **Đúng:** *I have **no** time.* / *I don't have **any** time.*
+- **Vì sao:** Tiếng Anh chuẩn chỉ dùng một từ phủ định trong một mệnh đề. Đã có not thì dùng any; đã có no thì bỏ not.
 
-### Lỗi 4: "No one" viết sai thành "noone"
+### Lỗi 4: Viết noone thành một từ
 
-- ❌ "**Noone** told me about the meeting."
-- ✅ "**No one** told me about the meeting."
-- ✅ "**Nobody** told me about the meeting."
+- **Sai:** *Noone told me about the meeting.*
+- **Đúng:** ***No one** told me about the meeting.* / ***Nobody** told me about the meeting.*
+- **Vì sao:** No one viết rời, nobody viết liền.
 
-### Lỗi 5: Động từ số nhiều với "nothing" / "nobody"
+### Lỗi 5: Chia động từ số nhiều sau nothing, nobody
 
-- ❌ "**Nothing** are wrong."
-- ✅ "**Nothing** is wrong."
-- ❌ "**Nobody** have seen it."
-- ✅ "**Nobody** has seen it."
+- **Sai:** *Nothing are wrong.* / *Nobody have seen it.*
+- **Đúng:** ***Nothing is** wrong.* / ***Nobody has** seen it.*
+- **Vì sao:** Các từ này làm chủ ngữ số ít.
 
-### Lỗi 6: Dùng "no" như trạng từ trước tính từ
+### Lỗi 6: Dùng no thay cho not trước tính từ
 
-- ❌ "She is **no** happy about this."
-- ✅ "She is **not** happy about this."
-Trong vai trò **định từ** đang học, no đứng trước cụm danh từ. Ngoài phạm vi này còn có cách dùng như **no better**, **no longer**; chúng không cho phép "no happy".
+- **Sai:** *She is no happy about this.*
+- **Đúng:** *She is **not** happy about this.*
+- **Vì sao:** No đứng trước danh từ. Trước tính từ để phủ định, dùng not. (No còn xuất hiện trong các cụm so sánh như *no better*, *no longer*, nhưng không có *no happy*.)
 
----
+## Dùng trong IELTS
 
-## Ứng dụng trong IELTS
+### Speaking Part 1
 
-### Speaking Part 1 — câu trả lời tự nhiên:
+- *I don't have **any** particular hobbies, but I enjoy reading.*
+- *There are **some** things I'd like to change about my daily routine.*
+- *I can't think of **anywhere** I'd rather live than my hometown.*
 
-- "I don't have **any** particular hobbies, but I enjoy reading."
-- "**Someone** in my family is a teacher, which probably influenced me."
-- "There are **some** things I'd like to change about my daily routine."
-- "I can't think of **anywhere** I'd rather live than my hometown."
+### Speaking Part 2
 
-### Speaking Part 2 — mô tả:
+- *There was **something** special about the atmosphere, but I can't quite explain it.*
+- *I didn't have **any** experience with this kind of activity before.*
+- ***Nobody** in the group had met before, so we were all strangers.*
 
-- "There was **something** special about the atmosphere — I can't quite explain it."
-- "I didn't have **any** experience with this kind of activity before."
-- "**Nobody** in the group had met before, so we were all strangers."
+### Writing Task 2
 
-### Writing Task 2 — lập luận:
+- ***Some** governments have introduced policies to address this issue.*
+- *There is **no** evidence to suggest that this approach is effective.*
+- ***Anyone** who has experienced poverty will understand the urgency of this issue.*
 
-- "**Some** governments have introduced policies to address this issue."
-- "There is **no** evidence to suggest that this approach is effective."
-- "**Anyone** who has experienced poverty first-hand will understand the urgency of this issue."
-- "**Nothing** short of systemic change will resolve this problem."
+## Tự kiểm tra
 
----
+<!-- learning-block: some-any-no-check-1 -->
 
-## Bài tập luyện
+<!-- learning-block: some-any-no-check-2 -->
 
-### Điền some, any, no, none, hoặc một từ ghép phù hợp (anywhere, anybody, something, nowhere)
+<!-- learning-block: some-any-no-check-3 -->
 
-1. I'd like ___ information about the course.
-2. Do you have ___ spare time this evening?
-3. There is ___ point in arguing — the decision has been made.
-4. Would you like ___ more tea?
-5. She didn't make ___ mistakes in the exam.
-6. I can sit ___ — it doesn't matter to me.
-7. ___ of the students passed: not a single student succeeded.
-8. Is there ___ in the office right now?
-9. He said ___ that really made me think.
-10. There is ___ to park near the station: every space is occupied.
+**Câu 4. Điền some, any, no, none hoặc một từ ghép (anywhere, anybody, something, nowhere). Viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+1. *I'd like ___ information about the course.*
+2. *There is ___ point in arguing. The decision has been made.*
+3. *I can sit ___. It doesn't matter to me.*
+4. *___ of the students passed. Not a single student succeeded.*
+5. *Is there ___ in the office right now?*
+6. *There is ___ to park near the station. Every space is taken.*
 
-1. some | 2. any (some nếu có kỳ vọng câu trả lời có) | 3. no | 4. some | 5. any | 6. anywhere | 7. None | 8. anybody | 9. something | 10. nowhere
-
----
+Đáp án: 1. *some* (câu khẳng định, nói điều mình muốn) | 2. *no* (động từ is khẳng định) | 3. *anywhere* (nghĩa "chỗ nào cũng được") | 4. *None* (đứng một mình thay cho danh từ) | 5. *anybody* (câu hỏi thật) | 6. *nowhere* (động từ khẳng định, nghĩa phủ định)
 
 ## Tóm tắt nhanh
 
-```
-SOME:
-  → Câu khẳng định: I have some time.
-  → Câu hỏi khi mời/kỳ vọng "yes": Would you like some coffee?
-
-ANY:
-  → Câu phủ định: I don't have any time.
-  → Câu hỏi thật: Do you have any questions?
-  → Câu khẳng định = "bất kỳ": Take any seat you like.
-
-NO:
-  → Thay "not any" với động từ khẳng định: I have no time.
-  → Mạnh, dứt khoát hơn "not any"
-
-TỪ GHÉP:
-  some- → khẳng định: someone, something, somewhere
-  any-  → phủ định / câu hỏi: anyone, anything, anywhere
-  no-   → phủ định dứt khoát: no one, nothing, nowhere
-
-  LƯU Ý: nothing/nobody/no one hòa hợp số ít.
-  Với một ý phủ định trong tiếng Anh chuẩn, không thêm "not".
-  Quá khứ went dùng cùng hình thức cho chủ ngữ số ít và số nhiều.
-```
+- **Some**: câu khẳng định, và câu hỏi khi mời hoặc nhờ (*Would you like some coffee?*).
+- **Any**: câu phủ định và câu hỏi thật; trong câu khẳng định nghĩa là "bất kỳ" (*Take any seat you like*).
+- **No**: thay cho *not any*, động từ giữ dạng khẳng định (*I have no time*).
+- Từ ghép theo cùng quy tắc: *someone, anything, nowhere*. *No one* viết rời.
+- *Nobody, nothing, no one* chia động từ số ít và không đi với *not*.

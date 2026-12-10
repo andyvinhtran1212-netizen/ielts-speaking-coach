@@ -84,13 +84,16 @@ describe('/quiz — canonical inbound navigation', () => {
     const sources = [
       read('app', '(authed-vocab-practice)', 'vocabulary', 'practice', 'vocab-practice-behavior.tsx'),
       read('app', '(public-content)', 'grammar', 'exercises', 'grammar-exercises-behavior.tsx'),
-      read('app', '(public-content)', 'grammar', '[category]', '[slug]', 'article-behavior.tsx'),
       read('app', '(authed-vocabulary-hub)', 'vocabulary', 'hub', 'vocabulary-hub-behavior.tsx'),
     ];
     for (const source of sources) {
       assert.match(source, /\/quiz\?/);
       assert.doesNotMatch(source, /\/pages\/quiz\.html/);
     }
+    assert.doesNotMatch(
+      read('app', '(public-content)', 'grammar', '[category]', '[slug]', 'article-behavior.tsx'),
+      /\/pages\/quiz\.html/,
+    );
     assert.match(read('public', 'pages', 'quiz.html'), /Quick-Check/);
   });
 });

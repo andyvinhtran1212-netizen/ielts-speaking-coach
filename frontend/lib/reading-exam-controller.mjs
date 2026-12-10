@@ -16,6 +16,19 @@ const WORD_LIMITS = new Set([
   'NO MORE THAN THREE WORDS AND/OR A NUMBER',
 ]);
 
+/** EXAMREAD-0067 FR-010: an unconfirmed automatic submit is tried again at most this many times. */
+export const AUTO_SUBMIT_RETRY_LIMIT = 3;
+
+/**
+ * EXAMREAD-0067 FR-004: the room gate is the server's `reading_tests.test_type`; `from=full` in the URL never decides it,
+ * and an embedded mock or an admin preview is never a full-test gate.
+ * @param {{ testType?: string | null, mockEmbed?: boolean, adminPreview?: boolean }} [input]
+ * @returns {boolean}
+ */
+export function isFullTestRoom({ testType, mockEmbed = false, adminPreview = false } = {}) {
+  return testType === 'full' && !mockEmbed && !adminPreview;
+}
+
 export function readingExamParams(search) {
   const params = new URLSearchParams(search || '');
   const testId = (params.get('test_id') || '').trim();
@@ -98,6 +111,7 @@ export function normalizeReadingBoot(payload, fallbackTestId = null) {
       renderer_affinity: inProgress.renderer_affinity ?? null,
       ...('attempt_purpose' in inProgress ? { attempt_purpose: inProgress.attempt_purpose } : {}),
       ...('mock_sitting_id' in inProgress ? { mock_sitting_id: inProgress.mock_sitting_id } : {}),
+      ...('submit_deadline_passed' in inProgress ? { submit_deadline_passed: inProgress.submit_deadline_passed === true } : {}),
       ...('paper_revision' in inProgress ? { paper_revision: inProgress.paper_revision } : {}),
       ...('policy_revision' in inProgress ? { policy_revision: inProgress.policy_revision } : {}),
     } : null,
@@ -120,6 +134,28 @@ export function readingRemainingSeconds(startedAt, limitMinutes, now = Date.now(
   if (!Number.isFinite(started)) throw new Error('invalid-reading-start-time');
   const limit = positiveInteger(limitMinutes, 60) * 60;
   return Math.max(0, limit - Math.max(0, Math.floor((now - started) / 1000)));
+}
+
+/**
+ * EXAMREAD-0067 FR-015: what a tab shows after it takes the write right back.
+ * `pending` holds the answers this tab has queued but the server has not acked.
+ * A pending answer is kept (and stays queued) only while the server still holds
+ * the value it was typed over (`base`); if another tab changed it meanwhile, the
+ * server's value wins and the queued write is discarded, never sent over it.
+ * @param {{ server: Map<number, string>, base: Map<number, string>, pending: Iterable<number>, local: Map<number, string> }} input
+ * @returns {{ answers: Map<number, string>, keep: number[], discard: number[] }}
+ */
+export function reconcileReadingReload({ server, base, pending, local }) {
+  const answers = new Map(server);
+  const keep = [];
+  const discard = [];
+  for (const qNum of pending) {
+    if ((server.get(qNum) ?? '') !== (base.get(qNum) ?? '')) { discard.push(qNum); continue; }
+    keep.push(qNum);
+    const mine = local.get(qNum);
+    if (mine) answers.set(qNum, mine); else answers.delete(qNum);
+  }
+  return { answers, keep, discard };
 }
 
 export function consecutiveReadingQuestionRuns(questions) {
@@ -271,7 +307,7 @@ export function readingReviewHref(attemptId, { anonId = null, from = null, sitti
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */
 export function readingLibraryHref(from, sittingId = null) {
   if (from === 'mini') return '/reading/mini-test';
-  if (from === 'mock' && sittingId) return `/mock/result?sitting=${encodeURIComponent(String(sittingId))}`;
+  if (from === 'mock' && sittingId) return `/tests/mock/result?sitting=${encodeURIComponent(String(sittingId))}`;
   return '/reading/test';
 }
 
@@ -409,6 +445,16 @@ export function createReadingSaveCoordinator({
     }
   }
 
+  /** Drops a queued answer without sending it (another tab changed the question). */
+  function discard(qNum) {
+    const normalizedQ = Number(qNum);
+    cancelTimer(debounceTimers, normalizedQ);
+    cancelTimer(retryTimers, normalizedQ);
+    generations.set(normalizedQ, (generations.get(normalizedQ) || 0) + 1);
+    values.delete(normalizedQ);
+    status(normalizedQ, null);
+  }
+
   function seed(seedValues) {
     values.clear();
     for (const [qNum, value] of seedValues || []) values.set(Number(qNum), String(value ?? ''));
@@ -428,7 +474,7 @@ export function createReadingSaveCoordinator({
     listeners.clear();
   }
 
-  return { update, flush, retryFailed, seed, subscribe, snapshot, dispose };
+  return { update, flush, retryFailed, seed, discard, subscribe, snapshot, dispose };
 }
 
 function positiveInteger(value, fallback) {

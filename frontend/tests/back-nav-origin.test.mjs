@@ -71,7 +71,7 @@ describe('reading-review — back follows the entry point', () => {
   });
   test('mock taker goes back to THEIR sitting, not a test shelf', () => {
     assert.equal(reviewBack('?attempt_id=A&from=mock&sitting=S9').href,
-      '/mock/result?sitting=S9');
+      '/tests/mock/result?sitting=S9');
   });
   test('a legacy link with no origin still lands on a page that EXISTS', () => {
     // The bug: this used to be /pages/reading.html, which is a 404.
@@ -112,79 +112,11 @@ describe('reading-exam — back follows the library you came from', () => {
   });
 });
 
-// ── listening mirrors reading: same dual library + mock, same fix ────
-const LREVIEW_JS = read('public', 'js', 'listening-review.js');
-const LPLAYER_JS = read('public', 'js', 'listening-test-player.js');
-
-const lReviewSrc = lift(
-  LREVIEW_JS,
-  /var BACK_TARGETS = \{[\s\S]*?el\.textContent = t\.label; \}\n  \}/,
-  'listening-review wireBack',
-);
-function lReviewBack(search) {
-  const el = { href: null, textContent: null };
-  const $ = (id) => (id === 'lr-back' ? el : null);
-  const win = { location: { search } };
-  new Function('$', 'window', 'URLSearchParams', 'encodeURIComponent',
-    `${lReviewSrc}\nwireBack();`)($, win, URLSearchParams, encodeURIComponent);
-  return el;
-}
-
-const lPlayerSrc = lift(
-  LPLAYER_JS,
-  /const BACK_TARGETS = \{[\s\S]*?a\.href = href; \}\);\n\}/,
-  'listening player wireBack',
-);
-function lPlayerBack(search) {
-  const links = [{ href: 'x' }, { href: 'x' }, { href: 'x' }];
-  const doc = { querySelectorAll: () => links };
-  const win = { location: { search } };
-  new Function('document', 'window', 'URLSearchParams',
-    `${lPlayerSrc}\nwireBack();`)(doc, win, URLSearchParams);
-  return [...new Set(links.map((l) => l.href))];
-}
-
-describe('listening-review — back follows the entry point', () => {
-  test('mini-test taker goes back to the MINI library', () => {
-    assert.equal(lReviewBack('?attempt_id=A&from=mini').href, '/listening/mini-test');
-  });
-  test('mock taker goes back to THEIR sitting, not a test shelf', () => {
-    assert.equal(lReviewBack('?attempt_id=A&from=mock&sitting=S9').href,
-      '/mock/result?sitting=S9');
-  });
-  test('legacy link with no origin → the full library (unchanged behaviour)', () => {
-    assert.equal(lReviewBack('?attempt_id=A').href, '/listening/tests');
-  });
-  test('?from= is allowlisted — never navigated to raw', () => {
-    for (const evil of ['//evil.com', 'javascript:alert(1)', 'https://evil.com']) {
-      assert.equal(lReviewBack(`?attempt_id=A&from=${encodeURIComponent(evil)}`).href,
-        '/listening/tests', `raw ?from=${evil} must not survive`);
-    }
-  });
-});
-
-describe('listening player — back follows the library you came from', () => {
-  test('mini library entry backs to the mini library', () => {
-    assert.deepEqual(lPlayerBack('?id=T&from=mini'), ['/listening/mini-test']);
-  });
-  test('practice library entry backs to Luyện nhanh', () => {
-    // Before `practice` was in the allowlist this fell through to Full Tests,
-    // dumping a trap-drill learner onto the Cambridge shelf.
-    assert.deepEqual(lPlayerBack('?id=T&from=practice'), ['/listening/practice']);
-  });
-  test('skill-drill entry backs to Luyện kĩ năng', () => {
-    assert.deepEqual(lPlayerBack('?id=T&from=drill'), ['/listening/skills']);
-  });
-  test('full library entry backs to the full library', () => {
-    assert.deepEqual(lPlayerBack('?id=T&from=full'), ['/listening/tests']);
-  });
-  test('the mock embed (no ?from=) is unaffected — defaults to full', () => {
-    assert.deepEqual(lPlayerBack('?id=T&sitting_id=S&mock_embed=1'), ['/listening/tests']);
-  });
-  test('?from= is allowlisted here too', () => {
-    assert.deepEqual(lPlayerBack('?id=T&from=//evil.com'), ['/listening/tests']);
-  });
-});
+// LEGACYJS-0075 W5c/K-52f: listening-review.js and listening-test-player.js
+// are retired; Next listening ?from= allowlists and review origin stamping are
+// verified in listening-review-next-behavior.test.mjs,
+// listening-test-native-controller.test.mjs, and
+// tests/react/listening-{w5c-behavior,player-parity}.test.tsx.
 
 describe('the callers stamp the origin', () => {
   test('both reading libraries tag their link into the exam', () => {
@@ -194,13 +126,10 @@ describe('the callers stamp the origin', () => {
   test('the exam carries the origin through to the review page', () => {
     assert.match(EXAM_JS, /\/reading\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);
   });
-  test('both listening libraries tag their link into the player', () => {
-    assert.match(read('public', 'js', 'listening-tests-list.js'), /listening-test\.html\?id=\$\{[^}]+\}&from=full/);
-    assert.match(read('public', 'js', 'listening-mini-test.js'), /listening-test\.html\?id=\$\{[^}]+\}&from=mini/);
-  });
-  test('the listening player carries the origin through to its review page', () => {
-    assert.match(LPLAYER_JS, /\/listening\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);
-  });
+  // LEGACYJS-0075 W5b+W5c/K-52f: listening-tests-list.js, listening-mini-test.js,
+  // and listening-test-player.js are deleted; ?from=full, ?from=mini, and review
+  // origin stamping on Next routes are verified in
+  // tests/react/listening-{w5b-behavior,player-parity}.test.tsx.
   test('the mock result tags BOTH its reviews with the sitting to return to', () => {
     // Logic của trang đã TÁCH sang `/js/mock-result.js` khi port sang Next: bản Next
     // phải chạy CHÍNH mã đó chứ không chép lại. Khẳng định ở đây là "nguồn trang có

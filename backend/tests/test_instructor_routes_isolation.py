@@ -17,6 +17,7 @@ accessor that forgot its owner filter would FAIL these tests.
 
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 import contextlib
 import re
 import uuid
@@ -234,6 +235,8 @@ ROUTES = [
     ("POST",   "/instructor/search",                   "search", "SA", None, None),
     # G09-T06: Việc của tôi through services/staff_scope.
     ("GET",    "/instructor/attention",                "attention", None, None, None),
+    # K-G12-A2: Class repeat errors across classes assigned to the instructor.
+    ("GET",    "/instructor/repeat-errors",            "repeat_errors", None, None, None),
 ]
 
 
@@ -256,6 +259,8 @@ def _as(me, store):
         "services.admin_search.supabase_admin",
         "services.staff_attention.supabase_admin",
         "services.test_data_visibility.supabase_admin",
+        "routers.cohorts.supabase_admin",
+        "services.kp_evidence.supabase_admin",
     ]
 
     async def role_row(uid):
@@ -287,7 +292,7 @@ def test_meta_gate_every_instructor_route_has_isolation_coverage():
     from main import app
     registry = {(m, _norm(p)) for (m, p, *_rest) in ROUTES}
     live = set()
-    for r in app.routes:
+    for r in iter_app_routes(app):
         path = getattr(r, "path", "")
         if not path.startswith("/instructor"):
             continue
@@ -330,6 +335,15 @@ def test_matrix_B_cannot_touch_A(method, path, kind, a_id, body, a_marker):
 
     if kind == "attention":
         _assert_attention_hides_a(resp)
+        return
+
+    if kind == "repeat_errors":
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert isinstance(body.get("classes"), list)
+        text = str(body)
+        for marker in ("Lop A", CA, SA):
+            assert marker not in text, f"LEAK: B's /instructor/repeat-errors returned A's {marker}"
         return
 
     if kind == "list":

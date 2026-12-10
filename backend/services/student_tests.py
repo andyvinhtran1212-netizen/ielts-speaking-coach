@@ -245,7 +245,7 @@ def reading_results(sb, user_id: str, before) -> List[Dict[str, Any]]:
 
 
 def _reading_rows(sb, attempts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    tests = _tests_by_id(sb, "reading_tests", "id, title, test_type, total_questions",
+    tests = _tests_by_id(sb, "reading_tests", "id, title, test_type, total_questions, module",
                          sorted({str(a["test_id"]) for a in attempts if a.get("test_id")}))
     out = []
     for a in attempts:
@@ -262,7 +262,14 @@ def _reading_rows(sb, attempts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         title = test.get("title") or _KIND_TITLES["reading"]
         if test_type == "full":
             band = _band(a.get("band_estimate")) if total == 40 else None
-            out.append(_result("reading_full", str(a["id"]), title, ts, href, band=band))
+            if band is None and test.get("module") == "general_training":
+                correct = _int(a.get("score"))
+                ok = bool(total) and total > 0 and correct is not None
+                out.append(_result("reading_full", str(a["id"]), title, ts, href,
+                                   band=None, correct=correct if ok else None,
+                                   total=total if ok else None))
+            else:
+                out.append(_result("reading_full", str(a["id"]), title, ts, href, band=band))
         else:
             correct = _int(a.get("score"))
             ok = bool(total) and total > 0 and correct is not None

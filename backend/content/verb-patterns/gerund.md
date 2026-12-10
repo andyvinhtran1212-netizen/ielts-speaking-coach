@@ -1,13 +1,8 @@
 ---
-title: Gerund (V-ing dùng như danh từ)
+title: Gerund — V-ing dùng như danh từ
 slug: gerund
 category: verb-patterns
-summary: 'Gerund là động từ thêm -ing và được dùng như một danh từ trong câu — làm
-  chủ ngữ, tân ngữ, hoặc đứng sau giới từ. Đây là cấu trúc cực kỳ phổ biến trong IELTS
-  Speaking và Writing nhưng hay bị người học Việt Nam nhầm với Present Continuous
-  hoặc thay bằng infinitive.
-
-  '
+summary: 'Gerund là V-ing đóng vai danh từ: làm chủ ngữ, đứng sau giới từ (kể cả to trong look forward to) và trong các cụm như worth, spend time, have difficulty. Bài này giúp bạn nhận ra gerund theo vị trí trong câu, tách nó khỏi Present Continuous và tránh lỗi dùng V nguyên mẫu sau giới từ.'
 level: intermediate
 tags:
 - verb-patterns
@@ -27,7 +22,7 @@ related_pages:
 compare_with: []
 order: 1
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -51,358 +46,254 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: gerund.usage
-  location: '## Cách dùng phổ biến'
+  location: '## Bốn vị trí của gerund'
   type: section
 - id: gerund.recognition
-  location: '## Dấu hiệu nhận biết'
+  location: '## Nhận ra gerund'
   type: concept
 - id: gerund.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: gerund.compare-with-infinitive
-  location: '## So sánh với'
+  location: '## So sánh với to V'
   type: compare-with
+learning_blocks:
+  - id: gerund-fig-two-ing
+    type: figure
+    figure: sentence-anatomy
+    title: Cùng đuôi -ing, khác vai trong câu
+    caption_vi: gerund làm chủ ngữ như một danh từ; còn trong Present Continuous, V-ing đi sau be và là động từ chính
+    alt_vi: Hai câu được tách thành từng phần. Câu một, Swimming keeps me healthy, swimming là chủ ngữ, đóng vai danh từ. Câu hai, She is swimming now, is swimming là động từ chính ở thì hiện tại tiếp diễn.
+    lang: en
+    rows:
+      - formula: gerund làm chủ ngữ
+        parts:
+          - text: Swimming
+            role: S
+            label_vi: gerund
+          - text: keeps
+            role: V
+          - text: me
+            role: O
+          - text: healthy
+            role: C
+      - formula: Present Continuous
+        parts:
+          - text: She
+            role: S
+          - text: is swimming
+            role: V
+            label_vi: be + V-ing
+          - text: now
+            role: A
+  - id: gerund-fig-errors
+    type: figure
+    figure: error-pair
+    title: Sau giới từ là V-ing
+    alt_vi: Ba cặp câu sai và đúng. Một, I'm interested in learn photography sửa thành interested in learning photography. Hai, I look forward to see you sửa thành look forward to seeing you. Ba, She left without say goodbye sửa thành without saying goodbye.
+    lang: en
+    pairs:
+      - wrong: {before: "I'm interested in", error: "learn", after: "photography."}
+        right: {before: "I'm interested in", fix: "learning", after: "photography."}
+        reason_vi: In là giới từ, sau giới từ dùng V-ing.
+      - wrong: {before: "I look forward to", error: "see", after: "you."}
+        right: {before: "I look forward to", fix: "seeing", after: "you."}
+        reason_vi: To trong look forward to là giới từ.
+      - wrong: {before: "She left without", error: "say", after: "goodbye."}
+        right: {before: "She left without", fix: "saying", after: "goodbye."}
+        reason_vi: Without là giới từ.
+  - id: gerund-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sau giới từ
+    prompt: I'm thinking of ___ a part-time job this summer.
+    options:
+      - text: taking
+        feedback: "Đúng. Of là giới từ, nên động từ sau nó ở dạng V-ing."
+      - text: to take
+        feedback: "Chưa đúng. Không dùng to V sau giới từ of."
+      - text: take
+        feedback: "Chưa đúng. Sau giới từ không dùng V nguyên mẫu."
+    correct_index: 0
+    kp_anchor: gerund.usage
+  - id: gerund-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: To là giới từ
+    prompt: When it comes to ___ English, regular practice matters more than talent.
+    options:
+      - text: learn
+        feedback: "Chưa đúng. To trong when it comes to là giới từ, không phải to của to V."
+      - text: learning
+        feedback: "Đúng. When it comes to + V-ing hoặc danh từ."
+      - text: be learned
+        feedback: "Chưa đúng. Câu không cần bị động, và sau giới từ cần V-ing."
+    correct_index: 1
+    kp_anchor: gerund.common-mistakes
+  - id: gerund-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Gerund làm chủ ngữ
+    prompt: ___ a second language takes a lot of time and patience.
+    options:
+      - text: Learn
+        feedback: "Chưa đúng. Động từ nguyên mẫu không đứng đầu câu làm chủ ngữ."
+      - text: Learns
+        feedback: "Chưa đúng. Chủ ngữ cần một danh từ hoặc gerund, không phải động từ đã chia."
+      - text: Learning
+        feedback: "Đúng. Gerund làm chủ ngữ, và động từ theo sau chia số ít (takes)."
+    correct_index: 2
+    kp_anchor: gerund.recognition
 ---
 
 <!-- anchor: gerund.overview -->
 ## Tóm tắt
 
-Gerund là **động từ + -ing** dùng như **danh từ** — nó *trông* giống Present Continuous nhưng hoạt động hoàn toàn khác: thay vì diễn tả hành động đang xảy ra, nó *đặt tên* cho một hành động hoặc hoạt động.
+Đọc bài này khi bạn muốn biến một hành động thành "sự việc" để nói về nó: *Swimming is fun*, *interested in learning*. Gerund là V-ing đóng vai danh từ. Nó trông giống Present Continuous nhưng không chỉ việc đang xảy ra; nó gọi tên một hoạt động. Cách nhận ra là nhìn vị trí của nó trong câu.
 
-## Tại sao quan trọng
+## Gerund khác Present Continuous thế nào
 
-Gerund xuất hiện ở khắp nơi trong tiếng Anh tự nhiên:
+Cả hai đều có đuôi -ing, nhưng làm hai việc khác nhau.
 
-- Sau nhiều động từ thông dụng: *enjoy, avoid, consider, suggest, finish, mind, keep*
-- Sau mọi giới từ: *interested **in** learning*, *good **at** speaking*, *instead **of** worrying*
-- Làm chủ ngữ câu: ***Learning** a language takes time.*
+- *She **is reading** a novel.* Đây là Present Continuous: is reading là động từ chính, nói việc đang xảy ra.
+- ***Reading** novels helps me relax.* Đây là gerund: reading là chủ ngữ, giống như một danh từ.
 
-Trong IELTS Speaking:
+<!-- learning-block: gerund-fig-two-ing -->
 
-- **Part 1:** "I enjoy *reading* in the evenings."
-- **Part 2:** "One thing I really appreciate is *spending* time with my family."
-- **Part 3:** "Avoiding *using* single-use plastic is becoming more common."
+Gerund có thể có tân ngữ và trạng từ đi kèm như một động từ: *Reading **novels** **before bed** helps me relax.* Cả cụm đó vẫn làm một chủ ngữ.
 
-Người học Việt Nam hay gặp lỗi ở đây vì tiếng Việt không phân biệt gerund và infinitive — "Tôi thích **học**" dùng được cho cả hai.
+Gerund cũng có dạng phủ định và bị động:
 
-## Định nghĩa
-
-**Gerund** = Động từ + **-ing**, hoạt động như **danh từ**.
-
-So sánh nhanh:
-
-- **Present Continuous:** She **is reading**. → *Cô ấy đang đọc* (hành động xảy ra lúc này)
-- **Gerund:** **Reading** is fun. → *Đọc sách thật vui* (tên gọi của hoạt động, làm chủ ngữ)
-
-Cả hai đều có hình thức -ing, nhưng chức năng hoàn toàn khác nhau.
-
-## Cấu trúc
-
-Gerund được tạo thành bằng cách thêm **-ing** vào động từ — đúng như quy tắc Present Continuous:
-
-| Động từ | Gerund |
-|---------|--------|
-| learn | learn**ing** |
-| study | study**ing** |
-| swim | swimm**ing** *(nhân đôi phụ âm)* |
-| make | mak**ing** *(bỏ -e)* |
-| travel | travel**l**ing *(tiếng Anh Anh)* |
-
-Gerund **không thay đổi** theo chủ ngữ hay thời — nó luôn là **V-ing**.
+- Phủ định: *She's proud of **not giving up**.*
+- Bị động: *I hate **being interrupted**.*
 
 <!-- anchor: gerund.usage -->
-## Cách dùng phổ biến
+## Bốn vị trí của gerund
 
-### 1. Gerund làm chủ ngữ (Subject)
+### Làm chủ ngữ
 
-Đặt gerund ở đầu câu để *đặt tên* cho một hoạt động như thể nó là một danh từ.
+- ***Cooking** at home saves a lot of money.*
+- ***Travelling** alone can be both scary and exciting.*
 
-```
-V-ing + verb phrase...
-```
+Một cụm gerund làm chủ ngữ đi với động từ số ít: *Reading books **is** my favourite hobby.*
 
-- **Swimming** every morning keeps me healthy.
-- **Learning** a new language takes patience.
-- **Travelling** alone can be both scary and exciting.
-- **Eating** well is one of the best things you can do for your health.
+### Sau giới từ
 
-**Lưu ý:** Gerund làm chủ ngữ luôn đi với động từ chia theo ngôi thứ ba số ít:
+Khi một động từ đứng ngay sau giới từ (in, of, at, about, for, by, without, before, after, instead of…), động từ đó ở dạng V-ing.
 
-- **Reading** books **is** my favourite hobby. *(không phải "are")*
+- *She's good **at solving** problems.*
+- *You can improve your listening **by watching** films with English subtitles.*
+- ***Before going** out, check the weather forecast.*
 
-### 2. Gerund làm tân ngữ (Object) — sau động từ
+### Sau to khi to là giới từ
 
-Nhiều động từ tiếng Anh **bắt buộc** đi với gerund (không dùng infinitive):
+Một số cụm có to là giới từ, không phải to của to V. Sau chúng là V-ing hoặc danh từ.
 
-```
-Verb + V-ing (object)
-```
+- *look forward to, be used to, get used to, object to, when it comes to, be committed to*
+- *I'm **looking forward to starting** my new job.*
+- *The company **is committed to reducing** waste.*
 
-**Động từ hay gặp nhất đi với gerund:**
+Mẹo thử: nếu thay được một danh từ vào sau to (*look forward to **the holiday***), thì to là giới từ.
 
-| Động từ | Ví dụ |
-|---------|-------|
-| enjoy | I **enjoy cooking** at home. |
-| avoid | She **avoids eating** fast food. |
-| consider | We **considered moving** to a new city. |
-| suggest | He **suggested going** by train. |
-| finish | I've just **finished reading** this book. |
-| keep | She **keeps making** the same mistake. |
-| mind | Do you **mind waiting** a moment? |
-| miss | I **miss seeing** my old friends. |
-| quit / give up | He **quit smoking** last year. |
-| practise | You should **practise speaking** every day. |
-| admit | She **admitted making** a mistake. |
-| deny | He **denied stealing** the money. |
-| delay | They **delayed announcing** the results. |
-| recommend | I'd **recommend visiting** the old town. |
-| can't help | I **can't help laughing** at that. |
-| can't stand *(cũng có to-infinitive, như cannot stand to see/hear)* | She **can't stand waiting** in queues. |
-| imagine | **Imagine living** in Paris! |
-| involve | The job **involves travelling** a lot. |
+### Sau một số cụm cố định
 
-- ❌ SAI: I enjoy **to cook** at home.
-- ✅ ĐÚNG: I enjoy **cooking** at home.
+- *It's worth **visiting** the old town.*
+- *There's no point **worrying** about it now.*
+- *I have difficulty **remembering** names.*
+- *She spends two hours a day **practising** the piano.*
 
-### 3. Gerund sau giới từ (After Prepositions)
-
-Sau phần lớn giới từ (in, on, at, of, for, about, by, without, instead of...), nếu dùng động từ làm bổ ngữ thì thường dùng gerund. Giới từ cũng đi với cụm danh từ; to giới từ khác to của nguyên mẫu.
-
-```
-Preposition + V-ing
-```
-
-**Cụm giới từ phổ biến + gerund:**
-
-| Cụm từ | Ví dụ |
-|--------|-------|
-| interested in | I'm interested **in learning** photography. |
-| good at | She's very good **at speaking** English. |
-| bad at | I'm terrible **at remembering** names. |
-| keen on | He's keen **on travelling** abroad. |
-| worried about | She's worried **about making** mistakes. |
-| tired of | I'm tired **of doing** the same thing. |
-| instead of | Try cycling **instead of driving**. |
-| before / after | **Before going** out, I checked the weather. |
-| without | He left **without saying** goodbye. |
-| by | You can improve **by practising** every day. |
-| for | Thank you **for helping** me. |
-| look forward to | I look forward **to meeting** you. |
-| used to *(adj)* | I'm used **to waking** up early. |
-
-> **Bẫy thường gặp:** *look forward **to** + gerund* — chữ "to" ở đây là giới từ, không phải dấu hiệu infinitive!
->
-> - ❌ SAI: I look forward **to see** you.
-> - ✅ ĐÚNG: I look forward **to seeing** you.
-
-### 4. Gerund sau cụm danh từ (Noun + preposition)
-
-- There's no point **in worrying** about things you can't control.
-- I had difficulty **finding** the right words.
-- What's the use of **complaining**?
-- She has experience **in managing** large teams.
+Gerund còn làm tân ngữ sau nhiều động từ như *enjoy, avoid, finish, suggest*. Danh sách đó và cách phân biệt với nhóm động từ đi với to V nằm ở bài [Gerund vs. Infinitive](/grammar/verb-patterns/gerund-vs-infinitive).
 
 <!-- anchor: gerund.recognition -->
-## Dấu hiệu nhận biết
+## Nhận ra gerund
 
-Khi nào cần dùng gerund:
+| Vị trí | Ví dụ |
+|--------|-------|
+| Đầu câu, trước động từ chính | ***Learning** a language takes time.* |
+| Ngay sau giới từ | *interested **in learning*** |
+| Sau to giới từ | *used **to waking** up early* |
+| Sau worth, no point, have difficulty, spend time | *worth **trying*** |
+| Sau be, là động từ chính | không phải gerund: *She **is learning**.* |
 
-| Tình huống | Dấu hiệu |
-|-----------|---------|
-| Sau các động từ: enjoy, avoid, mind, suggest, consider... | Xem danh sách ở trên |
-| Sau bất kỳ giới từ nào | in, on, at, for, about, of, by, without, instead of, before, after... |
-| Làm chủ ngữ của câu | Câu bắt đầu bằng V-ing |
-| Sau "look forward to", "be used to" | to = giới từ |
-| Sau "it's no use / it's no good / it's worth" | worth **trying**, no use **arguing** |
-
-## Ví dụ
-
-### Ví dụ giao tiếp tự nhiên
-
-- A: Do you enjoy **cooking**?
-- B: I love it! **Trying** new recipes is my favourite thing to do on weekends.
-
-- A: How do you deal with stress?
-- B: I usually go for a run. **Exercising** really helps me clear my head.
-
-- A: What do you think about **working** from home?
-- B: I'm all for it. Instead of **wasting** time commuting, I can spend that time **being** productive.
-
-### Ví dụ IELTS
-
-**(Speaking Part 1)** "I really enjoy **reading** in the evenings. It's a great way of **switching off** after a busy day. I'm particularly interested **in reading** historical fiction."
-
-**(Speaking Part 2)** "I'd like to talk about a hobby that I took up a few years ago — **photography**. I started by just **taking** pictures on my phone, but now I can't imagine **travelling** without my camera."
-
-**(Speaking Part 3)** "**Encouraging** young people to volunteer is one way of **building** a stronger community. **Giving** people a sense of purpose is just as important as providing financial support."
-
-**(Writing Task 2)** "**Reducing** carbon emissions requires a combination of **investing** in renewable energy and **changing** individual behaviour. **Relying** solely on government policy is unlikely to be sufficient."
-
-<!-- anchor: gerund.common-mistakes -->
-## Lỗi thường gặp
-
-### Lỗi 1: Dùng infinitive thay gerund sau động từ "enjoy/avoid/mind..."
-
-- ❌ SAI: I enjoy **to read** books.
-- ✅ ĐÚNG: I enjoy **reading** books.
-- ❌ SAI: She avoids **to eat** late at night.
-- ✅ ĐÚNG: She avoids **eating** late at night.
-- **TẠI SAO:** Các động từ như enjoy, avoid, mind, consider, suggest, finish chỉ đi với gerund — đây là quy tắc cần học thuộc.
-
-### Lỗi 2: Dùng động từ nguyên thể sau giới từ
-
-- ❌ SAI: I'm interested in **learn** English.
-- ✅ ĐÚNG: I'm interested in **learning** English.
-- ❌ SAI: She left without **say** goodbye.
-- ✅ ĐÚNG: She left without **saying** goodbye.
-- ❌ SAI: Before **go** out, check the forecast.
-- ✅ ĐÚNG: Before **going** out, check the forecast.
-- **TẠI SAO:** Khi bổ ngữ sau giới từ là động từ, thường dùng gerund. Tiếng Việt không có quy tắc này nên người học hay quên.
-
-### Lỗi 3: Nhầm "to" infinitive với "to" giới từ
-
-- ❌ SAI: I look forward **to see** you.
-- ✅ ĐÚNG: I look forward **to seeing** you.
-- ❌ SAI: I'm used **to wake** up early.
-- ✅ ĐÚNG: I'm used **to waking** up early.
-- **TẠI SAO:** Trong "look forward to", "be used to", "object to", "in addition to" — "to" là giới từ, không phải phần của infinitive. Sau giới từ → gerund.
-
-### Lỗi 4: Dùng gerund khi cần infinitive (sau "want/hope/plan/decide")
-
-- ❌ SAI: I want **going** abroad next year.
-- ✅ ĐÚNG: I want **to go** abroad next year.
-- ❌ SAI: She hopes **finding** a better job.
-- ✅ ĐÚNG: She hopes **to find** a better job.
-- **TẠI SAO:** want, hope, plan, decide, expect, promise, refuse, agree đi với **infinitive** (to + V), không phải gerund.
-
-### Lỗi 5: Nhầm gerund với Present Continuous
-
-- "**Swimming** is great exercise." → Gerund (chủ ngữ, nói về hoạt động nói chung)
-- "She **is swimming** in the pool." → Present Continuous (hành động đang xảy ra)
-- **TẠI SAO:** Cùng hình thức -ing nhưng chức năng hoàn toàn khác — hãy xem nó đứng ở vị trí nào trong câu.
+Dòng cuối để so: V-ing đi sau be và làm động từ chính là Present Continuous, không phải gerund.
 
 <!-- anchor: gerund.compare-with-infinitive -->
-## So sánh với
+## So sánh với to V
 
-### Gerund vs. Infinitive (to + V)
+| | Gerund | to V |
+|--|--------|------|
+| Làm chủ ngữ | *Swimming is fun.* (tự nhiên) | *To swim is fun.* (đúng nhưng nghe trang trọng, ít dùng khi nói) |
+| Sau giới từ | *good at **swimming*** | không dùng |
+| Chỉ mục đích | không dùng | *I swim **to stay** fit.* |
+| Sau tính từ | *worth **visiting*** | *easy **to learn**, important **to know*** |
 
-Đây là sự phân biệt quan trọng nhất và cũng gây lỗi nhiều nhất.
+Muốn biết to V dùng ở đâu, xem [To-Infinitive](/grammar/verb-patterns/infinitive). Các động từ đổi nghĩa khi đi với V-ing hay to V (remember, stop, try) nằm ở [Gerund vs. Infinitive](/grammar/verb-patterns/gerund-vs-infinitive).
 
-| | Gerund (V-ing) | Infinitive (to + V) |
-|--|----------------|---------------------|
-| **Sau động từ** | enjoy, avoid, mind, finish, suggest, consider, keep | want, hope, plan, decide, expect, promise, agree, refuse, offer |
-| **Ví dụ** | I enjoy **reading**. | I want **to read**. |
-| **Làm chủ ngữ** | **Swimming** is fun. | **To swim** is fun. *(ít tự nhiên hơn)* |
-| **Bổ ngữ động từ sau giới từ** | Thường dùng gerund | To-infinitive thường không dùng |
+<!-- anchor: gerund.common-mistakes -->
+## Lỗi người Việt hay gặp
 
-**Một số động từ dùng được cả hai** — nhưng nghĩa thay đổi:
+### Lỗi 1: Dùng V nguyên mẫu sau giới từ
 
-| Động từ | + Gerund | + Infinitive |
-|---------|----------|--------------|
-| **remember** | I remember **locking** the door. *(Tôi nhớ là mình đã khoá)* | Remember **to lock** the door. *(Nhớ khoá cửa nhé — trong tương lai)* |
-| **forget** | I'll never forget **meeting** you. *(Tôi không bao giờ quên lần gặp)* | Don't forget **to call** me. *(Đừng quên gọi nhé)* |
-| **stop** | He stopped **smoking**. *(Anh ấy bỏ thuốc lá)* | He stopped **to smoke**. *(Anh ấy dừng lại để hút thuốc)* |
-| **try** | Try **adding** more salt. *(Thử thêm muối xem sao)* | Try **to finish** it today. *(Cố gắng hoàn thành hôm nay)* |
+- **Sai:** *I'm interested in learn photography.* / *She left without say goodbye.*
+- **Đúng:** *I'm interested in **learning** photography.* / *She left without **saying** goodbye.*
+- **Vì sao:** Tiếng Việt "thích học", "đi mà không chào" không đổi dạng động từ. Tiếng Anh cần V-ing ngay sau giới từ.
 
-## Lưu ý cho người học Việt Nam
+### Lỗi 2: Coi to giới từ là to của to V
 
-Trong tiếng Việt, bạn có thể nói:
+- **Sai:** *I look forward to see you.* / *I'm used to wake up early.*
+- **Đúng:** *I look forward to **seeing** you.* / *I'm used to **waking** up early.*
+- **Vì sao:** To trong look forward to, be used to là giới từ, nên sau nó là V-ing.
 
-- "Tôi **học** rất thú vị." (Học = danh từ, không cần thay đổi hình thức)
+### Lỗi 3: Dùng to V sau giới từ
 
-Trong tiếng Anh, khi động từ đóng vai trò danh từ, bạn cần dùng **gerund**:
+- **Sai:** *I'm worried about to make mistakes.*
+- **Đúng:** *I'm worried about **making** mistakes.*
+- **Vì sao:** Giới từ không đi với to V. Bỏ to và dùng V-ing.
 
-- "**Learning** is very interesting."
+### Lỗi 4: Chia động từ số nhiều sau gerund
 
-**Mẹo quyết định nhanh:**
+- **Sai:** *Reading books are my favourite hobby.*
+- **Đúng:** *Reading books **is** my favourite hobby.*
+- **Vì sao:** Chủ ngữ là một cụm hoạt động *reading books*, tính là một việc, nên động từ chia số ít.
 
-1. Động từ đứng sau giới từ? → **Gerund** (thường dùng khi động từ làm bổ ngữ)
-2. Động từ làm chủ ngữ câu? → **Gerund** (tự nhiên hơn)
-3. Sau enjoy, avoid, mind, suggest, finish, keep, consider, miss, practise? → **Gerund**
-4. Sau want, hope, plan, decide, agree, refuse, promise? → **Infinitive**
-5. Sau "look forward to / be used to / object to"? → **Gerund** (to = giới từ)
+### Lỗi 5: Dùng to V sau have difficulty, spend time
 
-## Ứng dụng trong IELTS
+- **Sai:** *I have difficulty to concentrate in the morning.* / *I spend an hour to cook dinner.*
+- **Đúng:** *I have difficulty **concentrating** in the morning.* / *I spend an hour **cooking** dinner.*
+- **Vì sao:** Hai cụm này đi với V-ing. "Khó khăn khi làm gì", "dành thời gian làm gì" dịch sát dễ dẫn tới to V.
 
-### IELTS Speaking — Mẫu câu hữu ích
+<!-- learning-block: gerund-fig-errors -->
 
-**Nói về sở thích:**
+## Dùng trong IELTS
 
-- "I'm passionate about **travelling** and **discovering** new cultures."
-- "One of my favourite things is **spending** time outdoors."
-- "I'm not very good at **sitting** still — I prefer **doing** something active."
+### Speaking Part 1 · sở thích
 
-**Nói về thói quen:**
+- *I'm really into **cooking**, especially **trying** recipes from other countries.*
+- ***Going** for a walk after dinner helps me switch off.*
 
-- "Instead of **watching** TV in the evenings, I usually read."
-- "I find that **exercising** in the morning helps me focus for the rest of the day."
+### Speaking Part 3 · nêu ý kiến
 
-**Nói về ý kiến và quan điểm:**
+- *There's no point **banning** phones in schools if teachers don't explain why.*
+- *When it comes to **choosing** a career, young people listen to their parents a lot.*
 
-- "I think **reducing** screen time is important, especially for children."
-- "There's no point **worrying** about things you can't control."
-- "It's worth **considering** all the options before making a decision."
+### Writing Task 2 · chủ ngữ là một hành động
 
-### IELTS Writing — Gerund cho câu văn học thuật
+- ***Reducing** car use in city centres would improve air quality.*
+- ***Investing** in teacher training is more effective than **building** new schools.*
 
-- "**Implementing** stricter regulations could help reduce pollution."
-- "**Encouraging** public transport use is one approach to tackling congestion."
-- "**Raising** awareness is the first step towards solving this problem."
+## Tự kiểm tra
 
-## Bài tập luyện
+<!-- learning-block: gerund-check-1 -->
 
-### Điền đúng dạng: Gerund hay Infinitive?
+<!-- learning-block: gerund-check-2 -->
 
-1. She enjoys _____ (read) mystery novels.
-2. I want _____ (visit) Japan next year.
-3. He's good at _____ (solve) complex problems.
-4. They suggested _____ (take) the train instead.
-5. Don't forget _____ (call) her tomorrow.
-6. I avoid _____ (eat) junk food during the week.
-7. She stopped _____ (smoke) two years ago and has not smoked since.
-8. I look forward to _____ (see) you at the event.
+<!-- learning-block: gerund-check-3 -->
 
-### Sửa lỗi
+**Câu 4. Sửa hai lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. I'm interested in learn English more effectively.
-2. She left without to say anything.
-3. Swimming are great exercise.
-4. I enjoy to cook traditional food.
-5. They decided moving to a bigger house.
+*I'm not used to wake up early, and I have difficulty to concentrate in the morning.*
 
-### Viết câu hoàn chỉnh dùng gerund
-
-1. (your hobby) → Start with "I enjoy..."
-2. (a bad habit) → Start with "I've been trying to avoid..."
-3. (a skill) → Start with "I've always been interested in..."
-
-### Đáp án
-
-**Điền đúng dạng:**
-
-1. **reading** (sau enjoy → gerund)
-2. **to visit** (sau want → infinitive)
-3. **solving** (sau at → giới từ → gerund)
-4. **taking** (sau suggested → gerund)
-5. **to call** (sau forget → infinitive, hành động trong tương lai)
-6. **eating** (sau avoid → gerund)
-7. **smoking** (sau stopped → gerund, nghĩa: bỏ hút thuốc)
-8. **seeing** (sau "look forward to" → to = giới từ → gerund)
-
-**Sửa lỗi:**
-
-1. interested in **learning**
-2. without **saying**
-3. Swimming **is** great exercise
-4. I enjoy **cooking**
-5. They decided **to move**
-
-## Tóm tắt nhanh
-1. Gerund = **V-ing dùng như danh từ** — không phải Present Continuous
-2. **Làm chủ ngữ:** *Swimming* is fun.
-3. **Làm tân ngữ** sau: enjoy, avoid, mind, finish, keep, suggest, consider, miss, practise...
-4. **Sau mọi giới từ:** interested *in* **learning**, good *at* **speaking**, without **saying**...
-5. "look forward **to** + gerund", "be used **to** + gerund" — "to" ở đây là giới từ
-6. Sau want, hope, plan, decide, agree → **Infinitive** (to + V), không phải gerund
-
-> **Need:** “I need to wash the car” có chủ ngữ thực hiện hành động; “The car needs washing / needs to be washed” có chủ ngữ nhận hành động. Need không thuộc nhóm chỉ dùng to-infinitive.
+Đáp án: *I'm not used to **waking** up early, and I have difficulty **concentrating** in the morning.* To trong be used to là giới từ; have difficulty đi với V-ing.

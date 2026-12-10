@@ -10,7 +10,9 @@ import { clearForeignLocalCopies, clearLocalCopy } from '@/lib/exam-room/local-c
 import { clearSplitRatio, pruneSplitRatios } from '@/lib/exam-room/split-ratio.mjs';
 import { clockTime, submitButtonState, submitOutcomeModel } from '@/lib/exam-room/submit-guard.mjs';
 import { createTabGuard } from '@/lib/exam-room/tab-guard.mjs';
+import { fullTestEntryDecision } from '@/lib/full-test-device-gate.mjs';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 
 type TabGuardChannel = { postMessage(m: unknown): void; close(): void; onmessage: ((e: { data: unknown }) => void) | null };
 
@@ -21,6 +23,7 @@ import { FocusShell, FocusStatus, FocusTimer, type FocusLeaveCopy } from '../ui/
 import { AbandonDialog } from './abandon-dialog';
 import { ConnectionBanner } from './connection-banner';
 import styles from './exam-room.module.css';
+import { FullTestNarrowNotice } from './full-test-narrow-notice';
 import { OtherTabNotice, type TabGuardState } from './other-tab-notice';
 import { QuestionNavigator } from './question-navigator';
 import { SaveStatus } from './save-status';
@@ -71,7 +74,7 @@ function safeLocalStorage(): Storage | null {
 
 export function ExamRoomShell(props: ExamRoomShellProps) {
   const {
-    mode, surface, embedded = false, bare = false, isFullTest = false, attemptKey, title, subtitle, timer = null, saveStatus,
+    mode, surface, embedded = false, bare = false, isFullTest = false, toolbar, attemptKey, title, subtitle, timer = null, saveStatus,
     sections = [], questions = [], currentQ, onJump, onToggleFlag, flagsReady, layout, submit, exit,
     onSessionExpired, onSessionConflict, timeUpChoice, session = 'active', tabGuard, viewportWidth, ownerKey,
   } = props;
@@ -80,6 +83,15 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const trackRef = useRef(track);
   trackRef.current = track;
   const width = useViewportWidth(viewportWidth);
+  const fullTestGate = useFullTestGate({ attemptActive: true });
+  const showFullTestNarrowNotice = Boolean(
+    mode === 'test'
+      && isFullTest
+      && !embedded
+      && (viewportWidth != null
+        ? fullTestEntryDecision({ width: viewportWidth, min: fullTestGate.minViewportPx }) === 'blocked'
+        : fullTestGate.narrowDuringAttempt),
+  );
   const lang = strings.lang === 'en' ? 'en' : 'vi';
 
   const unsaved = unsavedCount(saveStatus, questions);
@@ -164,6 +176,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   }, [guardState]);
   // `releasing` may still save (the hand-over flush does) but the learner may not type.
   useEffect(() => { tabGuardRef.current?.onWriteRightChange?.(canWrite || guardState === 'releasing'); }, [canWrite, guardState]);
+  useEffect(() => { tabGuardRef.current?.onGuardStateChange?.(guardState); }, [guardState]);
 
   // ---- timer (FR-018, FR-019) ------------------------------------------
   const remaining = timer?.kind === 'countdown' ? timer.remainingSeconds : null;
@@ -304,6 +317,13 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
 
   // ---- leave (FR-011) --------------------------------------------------
   const [leaveUnsaved, setLeaveUnsaved] = useState<number | null>(null);
+  // A jump from the navigator (cell, section chip, review sheet, ‹ ›) brings the
+  // questions tab to the front when the room is narrow (EXAMROOM-0066).
+  const [revealQuestions, setRevealQuestions] = useState(0);
+  const jumpTo = useCallback((q: number) => {
+    setRevealQuestions((n) => n + 1);
+    onJump?.(q);
+  }, [onJump]);
   // A proctor lock (exit.locked) also closes the abandon box, unless an abandon is already running.
   useEffect(() => { if (exit.locked && !abandoning) setAbandonOpen(false); }, [exit.locked, abandoning]);
   const hasUnsavedWork = useCallback(() => unsavedRef.current > 0 || exitRef.current.losesWork(), []);
@@ -365,6 +385,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
         rightLabel={layout.rightLabel}
         separatorLabel={`${layout.leftLabel} / ${layout.rightLabel}`}
         locked={inputsLocked}
+        revealRight={revealQuestions}
       />
     )
     : <div className={styles.single}><fieldset className={styles.work} disabled={inputsLocked}>{layout.body}</fieldset></div>;
@@ -388,6 +409,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
   const room = (
     <div className={styles.root} data-exam-room="" data-mode={mode} data-surface={surface} lang={strings.lang}>
       <div className={styles.banners}>
+        {showFullTestNarrowNotice ? <FullTestNarrowNotice open minWidth={fullTestGate.minViewportPx} /> : null}
         <ConnectionBanner state={connection} strings={strings} savedUpTo={savedUpTo} />
         {guardOn ? (
           <OtherTabNotice
@@ -462,7 +484,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           currentQ={currentQ}
           width={width}
           strings={strings}
-          onJump={onJump}
+          onJump={onJump ? jumpTo : undefined}
           onToggleFlag={inputsLocked ? undefined : onToggleFlag}
           flagsReady={flagsReady}
         />
@@ -524,7 +546,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
       detail={subtitle}
       exitHref={exit.href}
       hasUnsavedWork={hasUnsavedWork}
-      right={<span className={styles.barRight}>{phone ? null : saveNode}{timerNode}</span>}
+      right={<span className={styles.barRight}>{toolbar}{phone ? null : saveNode}{timerNode}</span>}
       subline={phone ? saveNode : undefined}
       bottom={bottom}
       onAbandon={abandon && !exit.locked ? () => setAbandonOpen(true) : undefined}

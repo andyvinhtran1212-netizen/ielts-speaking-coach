@@ -18,6 +18,7 @@ with require_admin. Uses service-role `supabase_admin`.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import uuid
@@ -42,6 +43,7 @@ from services.gemini_writing_grader import (
     get_grader,
     summary_flags_missing_image,
 )
+from services.rate_limit import PaidAIQuotaRefused
 from services.writing_feedback_grounding import UngroundedWritingFeedbackError
 from services.writing_image_access import attach_signed_image_urls, canonical_image_ref
 from services.writing_history import (
@@ -250,24 +252,35 @@ def _schedule_requeue(
         try:
             await asyncio.sleep(delay)
             await _bg_grade_essay(
-                essay_id, job_id, restore_status_on_fail=restore_status,
+                essay_id, job_id, restore_status_on_fail=restore_status, cas_queued=True,
             )
         except Exception:  # noqa: BLE001 — a requeue crash must not kill the loop
             logger.exception("[grade %s] requeue run failed", essay_id)
     asyncio.create_task(_run())
 
 
+_UNSET = object()
+
+
+def _apply_started_at_filter(q, expected_started_at):
+    if expected_started_at is _UNSET:
+        return q
+    if expected_started_at is None:
+        return q.is_("started_at", "null")
+    return q.eq("started_at", expected_started_at)
+
+
 async def _handle_grade_failure(
     essay_id: str, job_id: str, exc: Exception, *,
     kind: str, attempt_no: int, max_attempts: int, model: str,
     restore_status: str | None,
+    expected_started_at: str | None = None,
+    enforce_cas: bool = False,
 ) -> None:
     """Job-level failure policy for a TRANSIENT/HARD grading failure (not a
     safety block). Records the attempt, then either requeues (attempts remain —
     the next attempt may switch to the fallback model) or marks terminal-failed
     (exhausted) so the admin UI stops showing a perpetual 'đang chấm'."""
-    # Lease guard — a superseded (reaper-requeued) worker must not record/requeue/
-    # terminal-fail: that would clobber the authoritative retry's outcome.
     if not _owns_job(job_id, attempt_no):
         logger.warning(
             "[grade %s] attempt %d superseded by a newer attempt — abandoning failure",
@@ -280,15 +293,23 @@ async def _handle_grade_failure(
             "[grade %s] attempt %d/%d failed (%s) — requeueing",
             essay_id, attempt_no, max_attempts, kind,
         )
-        # Keep the essay in-flight ('grading') from the user's view; reset the
-        # job to 'queued' and bump started_at so the reaper's staleness window
-        # restarts (no double-requeue during the backoff). Best-effort: if this
-        # write itself fails, the reaper will still recover the job later — a
-        # failure here must never escape the BG task.
         try:
-            supabase_admin.table("writing_jobs").update(
-                {"status": "queued", "started_at": _now()}
-            ).eq("id", job_id).execute()
+            upd_q = (
+                supabase_admin.table("writing_jobs")
+                .update({"status": "queued", "started_at": _now()})
+                .eq("id", job_id)
+                .eq("status", "running")
+                .eq("attempt_count", attempt_no)
+            )
+            if expected_started_at is not None:
+                upd_q = upd_q.eq("started_at", expected_started_at)
+            upd_res = upd_q.execute()
+            if enforce_cas and not (upd_res.data or []):
+                logger.warning(
+                    "[grade %s] attempt %d CAS lost on requeue — skipping schedule",
+                    essay_id, attempt_no,
+                )
+                return
             _schedule_requeue(
                 essay_id, job_id,
                 delay=_JOB_REQUEUE_BACKOFF_S * (2 ** (attempt_no - 1)),
@@ -302,7 +323,17 @@ async def _handle_grade_failure(
             "[grade %s] attempt %d/%d failed (%s) — attempts exhausted, terminal",
             essay_id, attempt_no, max_attempts, kind,
         )
-        _mark_failed(essay_id, job_id, exc, kind=kind, restore_status=restore_status)
+        _mark_failed(
+            essay_id,
+            job_id,
+            exc,
+            kind=kind,
+            restore_status=restore_status,
+            expected_job_status="running",
+            expected_attempt_count=attempt_no,
+            expected_started_at=expected_started_at if expected_started_at is not None else _UNSET,
+            enforce_cas=enforce_cas,
+        )
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
@@ -348,6 +379,10 @@ _OPTIONAL_ESSAY_FIELDS = (
     # Non-null for a promoted 4-skill mock Writing essay (mig 148) — lets the
     # grading queue tell mock essays apart from normal self-submit ones.
     "sitting_id",
+    # WRITINGSELF-0106 (mig 515): Option (b) self-practice provenance.
+    "is_self_practice",
+    "self_practice_prompt_id",
+    "self_practice_committed",
 )
 
 
@@ -639,15 +674,37 @@ async def reserve_writing_credit(
     )
 
 
-def _settle_writing_credit_after_grade(essay_id: str) -> None:
+def _settle_writing_credit_after_grade(
+    essay_id: str,
+    *,
+    is_self_practice_hint: Optional[bool] = None,
+) -> None:
     """After every grade write: commit the essay's open hold, then deliver an
-    ``ai_instant`` essay at once. No hold and no mode → nothing happens, and
-    with the flag off no query runs at all (FR-018). Never raises: the grade
-    is already saved and a credit error must not mark it failed."""
+    ``ai_instant`` essay at once. Already-submitted self-practice ``ai_instant``
+    essays still auto-deliver even when credit metering or the self-practice
+    intake flag is off (WRITINGSELF-0106).
+    Never raises: the grade is already saved and a settle error must not fail it."""
     try:
-        if not credits._metering_on_or_unknown():
-            return
-        credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
+        metering_on = credits._metering_on_or_unknown()
+        if not metering_on:
+            if is_self_practice_hint is False:
+                return
+            if is_self_practice_hint is None:
+                try:
+                    sp_rows = (
+                        supabase_admin.table("writing_essays").select("is_self_practice")
+                        .eq("id", essay_id).limit(1).execute()
+                    ).data or []
+                except Exception as exc:
+                    from services.writing_self_practice import is_missing_column_error
+                    if is_missing_column_error(exc, "is_self_practice"):
+                        return
+                    raise
+                if not sp_rows or not sp_rows[0].get("is_self_practice"):
+                    return
+        else:
+            credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
+
         rows = (
             supabase_admin.table("writing_essays").select("review_mode")
             .eq("id", essay_id).limit(1).execute()
@@ -849,6 +906,28 @@ def feedback_unchanged(current_feedback_json, feedback: WritingFeedback) -> bool
 _MIX_CRITERIA = ("mainCriterion", "coherenceCohesion", "lexicalResource", "grammaticalRange")
 
 
+def _guard_blind_version_access(essay_id: str) -> None:
+    """Block version-compare/compose while a mock essay is in active blind grading."""
+    rows = (
+        supabase_admin.table("writing_essays")
+        .select("id, status, sitting_id")
+        .eq("id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if rows and is_mock_blind_grading_active(rows[0]):
+        raise HTTPException(
+            409,
+            detail={
+                "error_code": "blind_grading_active",
+                "message": (
+                    "Chế độ chấm mù đang bật cho bài thi thử này; cần chấm và "
+                    "lưu điểm trước khi xem hoặc trộn phiên bản."
+                ),
+            },
+        )
+
+
 def get_live_versions(essay_id: str) -> list[dict]:
     """F2 compare-data: the LIVE versions (current + ancestor chain) as
     compare-shaped rows for side-by-side per-criterion display, newest first.
@@ -857,6 +936,7 @@ def get_live_versions(essay_id: str) -> list[dict]:
     exactly as they will be persisted.  The previous criteria-only response
     made that preview silently incomplete even though compose_version itself
     correctly read the full server-side feedback payload."""
+    _guard_blind_version_access(essay_id)
     live = _ancestor_versions(essay_id)
     if not live:
         return []
@@ -891,6 +971,7 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     Reuses upsert_composed_version → AI versions stay immutable,
     budget (Option A) + advance inherited.
     """
+    _guard_blind_version_access(essay_id)
     live = _ancestor_versions(essay_id)
     needed = {base_version, *picks.values()}
     if not live or not needed.issubset(live):
@@ -929,10 +1010,28 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     return upsert_composed_version(essay_id, feedback, provenance=provenance)
 
 
+def _fence_running_job_for_persist(
+    job_id: str, attempt_no: int, claim_started_at: str, persist_ts: str
+) -> bool:
+    """Refresh running job started_at under (status, attempt_count, started_at)
+    before committing writing_essays so a reaped/reclaimed attempt loses CAS."""
+    fence_res = (
+        supabase_admin.table("writing_jobs")
+        .update({"started_at": persist_ts})
+        .eq("id", job_id)
+        .eq("status", "running")
+        .eq("attempt_count", attempt_no)
+        .eq("started_at", claim_started_at)
+        .execute()
+    )
+    return bool(fence_res.data or [])
+
+
 # ── Async BG grader task ─────────────────────────────────────────────
 
 async def _bg_grade_essay(
     essay_id: str, job_id: str, *, restore_status_on_fail: str | None = None,
+    cas_queued: bool = False,
 ) -> None:
     """FastAPI BackgroundTask: load essay, call Gemini grader, persist feedback.
 
@@ -963,14 +1062,20 @@ async def _bg_grade_essay(
     restore_status = restore_status_on_fail
     usage_run_id = str(uuid.uuid4())
 
+    claim_started_at = _now()
+    has_claimed_row = False
     try:
         jrow = (
             supabase_admin.table("writing_jobs")
-            .select("attempt_count, max_attempts, job_payload")
+            .select("status, attempt_count, max_attempts, started_at, job_payload")
             .eq("id", job_id).limit(1).execute()
         ).data
+        observed_attempt_count = None
+        observed_started_at: Any = _UNSET
         if jrow:
-            attempt_no = int(jrow[0].get("attempt_count") or 0) + 1
+            observed_attempt_count = jrow[0].get("attempt_count")
+            observed_started_at = jrow[0].get("started_at")
+            attempt_no = int(observed_attempt_count or 0) + 1
             max_attempts = int(jrow[0].get("max_attempts") or max_attempts)
             if restore_status is None:
                 jp = jrow[0].get("job_payload") or {}
@@ -978,11 +1083,24 @@ async def _bg_grade_essay(
                     restore_status = jp.get("restore_status")
 
         # Mark in-flight (and persist the incremented attempt counter).
-        supabase_admin.table("writing_jobs").update({
+        job_claim_q = supabase_admin.table("writing_jobs").update({
             "status":        "running",
-            "started_at":    _now(),
+            "started_at":    claim_started_at,
             "attempt_count": attempt_no,
-        }).eq("id", job_id).execute()
+        }).eq("id", job_id)
+        if cas_queued:
+            job_claim_q = job_claim_q.eq("status", "queued")
+            if observed_attempt_count is not None:
+                job_claim_q = job_claim_q.eq("attempt_count", observed_attempt_count)
+            job_claim_q = _apply_started_at_filter(job_claim_q, observed_started_at)
+        claim_res = job_claim_q.execute()
+        has_claimed_row = bool(claim_res.data)
+        if cas_queued and not has_claimed_row:
+            logger.info(
+                "[grade %s] skipping dispatch: job=%s already claimed/completed",
+                essay_id, job_id,
+            )
+            return
         supabase_admin.table("writing_essays").update({
             "status": "grading",
         }).eq("id", essay_id).execute()
@@ -992,15 +1110,32 @@ async def _bg_grade_essay(
         # constructing GraderConfig. Sprint 2.7a: also pull
         # grading_tier so the grader picks the right model + prompt
         # variant + response schema.
-        er = (
-            supabase_admin.table("writing_essays")
-            .select("task_type, prompt_text, prompt_image_url, prompt_image_analysis, "
-                    "essay_text, analysis_level, form_of_address, selected_model, "
-                    "grading_tier, instructor_ai_tier, student_id")
-            .eq("id", essay_id)
-            .limit(1)
-            .execute()
+        _essay_cols = (
+            "task_type, prompt_text, prompt_image_url, prompt_image_analysis, "
+            "essay_text, analysis_level, form_of_address, selected_model, "
+            "grading_tier, instructor_ai_tier, student_id"
         )
+        try:
+            er = (
+                supabase_admin.table("writing_essays")
+                .select(f"{_essay_cols}, is_self_practice")
+                .eq("id", essay_id)
+                .limit(1)
+                .execute()
+            )
+        except Exception as exc:
+            from services.writing_self_practice import is_missing_column_error
+            if not is_missing_column_error(exc, "is_self_practice"):
+                raise
+            er = await asyncio.to_thread(
+                lambda: (
+                    supabase_admin.table("writing_essays")
+                    .select(_essay_cols)
+                    .eq("id", essay_id)
+                    .limit(1)
+                    .execute()
+                )
+            )
         if not er.data:
             raise RuntimeError(f"essay {essay_id} disappeared mid-flight")
         essay = er.data[0]
@@ -1173,6 +1308,25 @@ async def _bg_grade_essay(
             "provenance":               _grading_provenance(
                 job_id, primary_model, model, result),
         }
+        # [M2-feedback-cas] Fence running job ownership BEFORE mutating or GCing
+        # writing_feedback so a superseded worker can never alter feedback versions.
+        persist_ts = _now()
+        if has_claimed_row:
+            still_owner = await asyncio.to_thread(
+                _fence_running_job_for_persist,
+                job_id,
+                attempt_no,
+                claim_started_at,
+                persist_ts,
+            )
+            if not still_owner:
+                logger.warning(
+                    "[grade %s] attempt %d CAS lost before feedback persist — abandoning result",
+                    essay_id, attempt_no,
+                )
+                return
+            claim_started_at = persist_ts
+
         # GV-1b — versioned write. First grade → version 1; regrade → next
         # version (kept, NOT overwriting prior versions, so they stay
         # compare-able). Idempotent on job_id: a re-invoked BG task for the same
@@ -1224,10 +1378,26 @@ async def _bg_grade_essay(
         supabase_admin.table("writing_essays").update(
             {"current_version": version},
         ).eq("id", essay_id).execute()
-        supabase_admin.table("writing_jobs").update({
-            "status":       "completed",
-            "completed_at": _now(),
-        }).eq("id", job_id).execute()
+        comp_q = (
+            supabase_admin.table("writing_jobs")
+            .update({
+                "status":       "completed",
+                "completed_at": _now(),
+            })
+            .eq("id", job_id)
+            .eq("status", "running")
+            .eq("attempt_count", attempt_no)
+        )
+        if has_claimed_row:
+            comp_q = comp_q.eq("started_at", persist_ts)
+        comp_res = comp_q.execute()
+        if has_claimed_row and not (comp_res.data or []):
+            logger.warning(
+                "[grade %s] job=%s lost completion fence before assignment/credit/review side effects",
+                essay_id,
+                job_id,
+            )
+            return
 
         # W-ASSIGN-STATUS — the linked assignment follows the essay to
         # 'graded' (+ graded_at). Called only after every grade write above
@@ -1240,7 +1410,11 @@ async def _bg_grade_essay(
         # COURSEACCESS-0055 plan 5.6: commit the credit (and deliver an
         # ai_instant essay) only after the pointer and job writes above, so a
         # write that fails and requeues never commits a grade that is retried.
-        await asyncio.to_thread(_settle_writing_credit_after_grade, essay_id)
+        await asyncio.to_thread(
+            _settle_writing_credit_after_grade,
+            essay_id,
+            is_self_practice_hint=bool(essay.get("is_self_practice")),
+        )
 
         # Sprint 2.7d.1 — Instructor tier: post-grading hook creates
         # an instructor_reviews queue row so the admin queue page
@@ -1268,28 +1442,33 @@ async def _bg_grade_essay(
             result.tokens_input, result.tokens_output, result.cost_usd,
         )
 
-    except AISafetyBlockError as exc:
-        # Safety blocks are content-driven, not transient — re-running (even on a
-        # different model) almost certainly re-blocks. Fail terminally, no
-        # requeue: don't burn attempts on un-gradeable content. Lease-guarded so a
-        # superseded worker can't clobber the authoritative retry.
+    except (PaidAIQuotaRefused, AISafetyBlockError) as exc:
+        failure_kind = (
+            "AIKillSwitchPaused" if isinstance(exc, PaidAIQuotaRefused) else "AISafetyBlockError"
+        )
         if not _owns_job(job_id, attempt_no):
             logger.warning(
-                "[grade %s] attempt %d superseded — abandoning safety-block failure",
-                essay_id, attempt_no,
+                "[grade %s] attempt %d superseded — abandoning %s",
+                essay_id, attempt_no, failure_kind,
             )
         else:
             _record_attempt_failure(job_id, attempt_no=attempt_no, model=model,
-                                    kind="AISafetyBlockError", exc=exc)
-            _mark_failed(essay_id, job_id, exc, kind="AISafetyBlockError",
-                         restore_status=restore_status)
+                                    kind=failure_kind, exc=exc)
+            _mark_failed(
+                essay_id, job_id, exc, kind=failure_kind,
+                restore_status=restore_status,
+                expected_job_status="running",
+                expected_attempt_count=attempt_no,
+                expected_started_at=claim_started_at,
+                enforce_cas=has_claimed_row,
+            )
     except (APIRetryFailedError, InvalidJSONError, UngroundedWritingFeedbackError) as exc:
-        # API/response validation failure — requeue if attempts remain (final attempt
-        # switches to the fallback model), else terminal.
         await _handle_grade_failure(
             essay_id, job_id, exc, kind=type(exc).__name__,
             attempt_no=attempt_no, max_attempts=max_attempts, model=model,
             restore_status=restore_status,
+            expected_started_at=claim_started_at,
+            enforce_cas=has_claimed_row,
         )
     except Exception as exc:  # noqa: BLE001 — last-resort failure capture
         logger.exception("[grade %s] unexpected failure", essay_id)
@@ -1297,6 +1476,8 @@ async def _bg_grade_essay(
             essay_id, job_id, exc, kind="UnexpectedError",
             attempt_no=attempt_no, max_attempts=max_attempts, model=model,
             restore_status=restore_status,
+            expected_started_at=claim_started_at,
+            enforce_cas=has_claimed_row,
         )
 
 
@@ -1312,39 +1493,86 @@ _RESTORABLE_STATUSES = {"graded", "reviewed", "delivered"}
 def _mark_failed(
     essay_id: str, job_id: str, exc: Exception, *, kind: str,
     restore_status: str | None = None,
-) -> None:
+    expected_job_status: str | None = None,
+    expected_attempt_count: int | None = None,
+    expected_started_at: Any = _UNSET,
+    enforce_cas: bool | None = None,
+) -> bool:
     """Idempotent failure-state writer. Best-effort — never re-raises.
 
-    regrade-resilience: when `restore_status` is a valid prior good state, the
-    essay is restored to it (a failed REGRADE keeps its delivered/reviewed/graded
-    prior version instead of stranding in 'failed'); otherwise → 'failed'
-    (first-grade, or an unexpected capture). error_message is always set for
-    diagnosis; regrade_count is NOT touched (already bumped — D1 attempts incl.
-    failures). The writing_jobs row is always marked 'failed'.
-
-    Sprint W-MM: error_log is NOT written here — the per-attempt failure history
-    is appended by `_record_attempt_failure` (called before every _mark_failed),
-    so the full attempt ledger survives the terminal write instead of being
-    overwritten by a single entry."""
+    When ``enforce_cas`` is True, fences ownership on ``writing_jobs`` via a
+    ``started_at`` CAS update (keeping ``status`` reaper-eligible) BEFORE
+    mutating ``writing_essays``, and marks ``writing_jobs.status = 'failed'``
+    LAST so an essay write failure never strands an essay out of reaper scope.
+    """
     msg = f"{kind}: {exc}"[:1000]  # truncate to keep error_message bounded
     essay_status = restore_status if restore_status in _RESTORABLE_STATUSES else "failed"
+    has_cas = (
+        expected_job_status is not None
+        or expected_attempt_count is not None
+        or expected_started_at is not _UNSET
+    )
+    if enforce_cas is None:
+        enforce_cas = has_cas
+    fence_ts = _now()
     try:
+        if enforce_cas and has_cas:
+            fence_q = supabase_admin.table("writing_jobs").update({
+                "started_at": fence_ts,
+            }).eq("id", job_id)
+            if expected_job_status:
+                fence_q = fence_q.eq("status", expected_job_status)
+            if expected_attempt_count is not None:
+                fence_q = fence_q.eq("attempt_count", expected_attempt_count)
+            fence_q = _apply_started_at_filter(fence_q, expected_started_at)
+            fence_res = fence_q.execute()
+            if not (fence_res.data or []):
+                return False
+
         supabase_admin.table("writing_essays").update({
             "status":        essay_status,
             "error_message": msg,
         }).eq("id", essay_id).execute()
-        supabase_admin.table("writing_jobs").update({
+
+        final_q = supabase_admin.table("writing_jobs").update({
             "status":       "failed",
             "completed_at": _now(),
-        }).eq("id", job_id).execute()
+        }).eq("id", job_id)
+        if enforce_cas and has_cas:
+            if expected_job_status:
+                final_q = final_q.eq("status", expected_job_status)
+            if expected_attempt_count is not None:
+                final_q = final_q.eq("attempt_count", expected_attempt_count)
+            final_q = final_q.eq("started_at", fence_ts)
+        final_res = final_q.execute()
+        if enforce_cas and has_cas and not (final_res.data or []):
+            return False
     except Exception as inner:
         logger.error("[grade %s] failure-state write also failed: %s", essay_id, inner)
-        return
+        return False
     # COURSEACCESS-0055 plan 5.6: a terminal failure returns the credit. A
     # restored regrade keeps its earlier grade and holds nothing to return.
     # The RPC settles an open hold once, so a second terminal write is a no-op.
     if essay_status == "failed":
+        writing_assignment_status_sync.revert_assignment_to_submitted(essay_id)
         credits.release_for_resource(WRITING_CREDIT_RESOURCE, essay_id, "grader_failed")
+        try:
+            sp_rows = (
+                supabase_admin.table("writing_essays")
+                .select("is_self_practice")
+                .eq("id", essay_id)
+                .limit(1)
+                .execute()
+            ).data or []
+            if sp_rows and sp_rows[0].get("is_self_practice"):
+                supabase_admin.rpc("fn_writing_self_practice_release", {
+                    "p_request_id": None,
+                    "p_lease_generation": None,
+                    "p_essay_id": essay_id,
+                }).execute()
+        except Exception as sp_exc:  # noqa: BLE001
+            logger.warning("[grade %s] self-practice quota release failed: %s", essay_id, sp_exc)
+    return True
 
 
 # ── Stuck-job reaper (Sprint W-MM) ───────────────────────────────────
@@ -1374,6 +1602,221 @@ def _parse_ts(value) -> datetime | None:
         return None
 
 
+def _reap_uncommitted_self_practice_orphans_sync(now: datetime) -> None:
+    """M1: sweep aged (>15m) uncommitted provisional self-practice rows.
+
+    Arbitrates commit-vs-reap under the DB advisory/row locks first via
+    ``fn_writing_self_practice_reap_orphan`` (which tombstones ``deleted_at``
+    when reap wins). Only releases credits after DB confirms ``reaped``, and
+    keeps the tombstoned row for retry on the next sweep if credit release
+    fails or returns ``None``.
+    """
+    from services.writing_self_practice import _unwrap_rpc, is_missing_column_error
+
+    orphan_cutoff = (now - timedelta(minutes=15)).isoformat()
+    try:
+        orphan_rows = (
+            supabase_admin.table("writing_essays")
+            .select("id, is_self_practice, self_practice_committed")
+            .eq("is_self_practice", True)
+            .eq("self_practice_committed", False)
+            .lt("created_at", orphan_cutoff)
+            .order("created_at")
+            .limit(50)
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001 — pre-515 DBs or transient error must not fail reaper
+        if (
+            not is_missing_column_error(exc, "is_self_practice")
+            and not is_missing_column_error(exc, "self_practice_committed")
+        ):
+            logger.warning("[writing-reaper] uncommitted self-practice sweep skipped: %s", exc)
+        return
+
+    for orow in orphan_rows:
+        oid = orow.get("id")
+        if not (
+            oid
+            and orow.get("is_self_practice") is True
+            and orow.get("self_practice_committed") is False
+        ):
+            continue
+        try:
+            reap_raw = supabase_admin.rpc("fn_writing_self_practice_reap_orphan", {
+                "p_essay_id": str(oid),
+                "p_cutoff": orphan_cutoff,
+            }).execute().data
+            if _unwrap_rpc(reap_raw).get("status") != "reaped":
+                continue
+            rel_status = credits.release_for_resource_verified(
+                WRITING_CREDIT_RESOURCE, str(oid), "request_failed",
+            )
+            if rel_status == "failed":
+                logger.warning(
+                    "[writing-reaper] credit release failed for reaped orphan essay=%s; keeping tombstone for retry",
+                    oid,
+                )
+                continue
+            (
+                supabase_admin.table("writing_essays")
+                .delete()
+                .eq("id", str(oid))
+                .eq("is_self_practice", True)
+                .eq("self_practice_committed", False)
+                .execute()
+            )
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc).lower()
+            if (
+                "fn_writing_self_practice_reap_orphan" in msg
+                and ("does not exist" in msg or "could not find" in msg or "pgrst202" in msg or "42883" in msg)
+            ):
+                break
+            logger.warning("[writing-reaper] orphan cleanup skipped essay=%s: %s", oid, exc)
+
+    # [M1/R3-prestage] Sweep expired 'reserved' quota_events (including pre-stage crashes
+    # where provisional_essay_id IS NULL) under the same DB advisory lock.
+    try:
+        pre_res = supabase_admin.rpc("fn_writing_self_practice_reap_expired_reservations", {
+            "p_limit": 50,
+        }).execute().data
+        pre_data = _unwrap_rpc(pre_res)
+        for pid in (pre_data.get("essay_ids") or []):
+            if not pid:
+                continue
+            rel_status = credits.release_for_resource_verified(
+                WRITING_CREDIT_RESOURCE, str(pid), "request_failed",
+            )
+            if rel_status != "failed":
+                (
+                    supabase_admin.table("writing_essays")
+                    .delete()
+                    .eq("id", str(pid))
+                    .eq("is_self_practice", True)
+                    .eq("self_practice_committed", False)
+                    .execute()
+                )
+    except Exception as exc:  # noqa: BLE001 — pre-515 DBs stay safe
+        msg = str(exc).lower()
+        if not (
+            "fn_writing_self_practice_reap_expired_reservations" in msg
+            and ("does not exist" in msg or "could not find" in msg or "pgrst202" in msg or "42883" in msg)
+        ):
+            logger.warning("[writing-reaper] expired reservation sweep skipped: %s", exc)
+
+
+def _reap_failed_self_practice_quota_sync(page_size: int = 100, max_releases: int = 100) -> None:
+    """R5-M2: Compensating reconciliation for committed self-practice essays whose
+    AI grading already transitioned to terminal status='failed' (including
+    writing_jobs='failed') while the best-effort fn_writing_self_practice_release
+    RPC in _mark_failed failed transiently.
+
+    Paginates across failed essays so max_releases caps ONLY outstanding quota
+    refunds rather than stopping after 100 already-refunded historical essays."""
+    from services.writing_self_practice import is_missing_column_error
+
+    seen_essay_ids: set[str] = set()
+    released_eids: set[str] = set()
+    offset = 0
+
+    while len(released_eids) < max_releases:
+        try:
+            q = (
+                supabase_admin.table("writing_essays")
+                .select("id, is_self_practice, self_practice_committed, status, deleted_at")
+                .eq("is_self_practice", True)
+                .eq("self_practice_committed", True)
+                .eq("status", "failed")
+                .is_("deleted_at", "null")
+                .order("created_at", desc=True)
+            )
+            q = q.limit(page_size) if offset == 0 else q.range(offset, offset + page_size - 1)
+            failed_rows = q.execute().data or []
+        except Exception as exc:  # noqa: BLE001 — pre-515 DBs or transient error must not fail reaper
+            if (
+                not is_missing_column_error(exc, "is_self_practice")
+                and not is_missing_column_error(exc, "self_practice_committed")
+            ):
+                logger.warning("[writing-reaper] failed self-practice essay scan skipped: %s", exc)
+            return
+
+        if not failed_rows:
+            break
+
+        page_new_ids: list[str] = []
+        page_new_seen = False
+        for row in failed_rows:
+            eid = row.get("id")
+            if not eid:
+                continue
+            eid_str = str(eid)
+            if eid_str in seen_essay_ids:
+                continue
+            seen_essay_ids.add(eid_str)
+            page_new_seen = True
+            if (
+                row.get("is_self_practice") is True
+                and row.get("self_practice_committed") is True
+                and row.get("status") == "failed"
+                and row.get("deleted_at") is None
+            ):
+                page_new_ids.append(eid_str)
+
+        if not page_new_seen:
+            break
+
+        if page_new_ids:
+            page_id_set = set(page_new_ids)
+            try:
+                pending_evts = (
+                    supabase_admin.table("writing_self_practice_quota_events")
+                    .select("request_id, essay_id, state")
+                    .eq("state", "committed")
+                    .in_("essay_id", page_new_ids)
+                    .execute()
+                ).data or []
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc).lower()
+                if not (
+                    "writing_self_practice_quota_events" in msg
+                    and ("does not exist" in msg or "could not find" in msg or "pgrst205" in msg or "42p01" in msg)
+                ):
+                    logger.warning("[writing-reaper] committed quota_events lookup skipped: %s", exc)
+                return
+
+            for evt in pending_evts:
+                if len(released_eids) >= max_releases:
+                    break
+                eid = evt.get("essay_id")
+                if evt.get("state") != "committed" or not eid:
+                    continue
+                eid_str = str(eid)
+                if eid_str not in page_id_set or eid_str in released_eids:
+                    continue
+                released_eids.add(eid_str)
+                try:
+                    supabase_admin.rpc("fn_writing_self_practice_release", {
+                        "p_request_id": None,
+                        "p_lease_generation": None,
+                        "p_essay_id": eid_str,
+                    }).execute()
+                except Exception as exc:  # noqa: BLE001
+                    msg = str(exc).lower()
+                    if (
+                        "fn_writing_self_practice_release" in msg
+                        and ("does not exist" in msg or "could not find" in msg or "pgrst202" in msg or "42883" in msg)
+                    ):
+                        return
+                    logger.warning(
+                        "[writing-reaper] compensating quota release failed essay=%s: %s",
+                        eid_str, exc,
+                    )
+
+        if len(failed_rows) < page_size:
+            break
+        offset += page_size
+
+
 async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     """Recover grading jobs orphaned by a process death (Railway restart / OOM /
     hard timeout). A BG task killed mid-grade leaves the job 'running'/'queued'
@@ -1400,7 +1843,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
     try:
         candidates = (
             supabase_admin.table("writing_jobs")
-            .select("id, essay_id, created_at, started_at, attempt_count, "
+            .select("id, essay_id, status, created_at, started_at, attempt_count, "
                     "max_attempts, job_payload")
             .in_("status", list(_REAPER_INFLIGHT_STATUSES))
             .lt("created_at", std_cutoff.isoformat())   # necessary (created ≤ started); refined below
@@ -1420,7 +1863,7 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
         try:
             er = (
                 supabase_admin.table("writing_essays")
-                .select("status, grading_tier, selected_model, deleted_at")
+                .select("status, grading_tier, selected_model, deleted_at, error_message")
                 .eq("id", essay_id).limit(1).execute()
             ).data
             essay = er[0] if er else {}
@@ -1430,7 +1873,21 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
             if essay.get("deleted_at"):
                 summary["skipped"] += 1
                 continue
-            if essay.get("status") not in _REAPER_RECOVERABLE_ESSAY_STATUSES:
+            essay_status = essay.get("status")
+            jp = job.get("job_payload") or {}
+            job_restore = jp.get("restore_status") if isinstance(jp, dict) else None
+            is_recoverable_inflight = essay_status in _REAPER_RECOVERABLE_ESSAY_STATUSES
+            # [M2-terminal-cas] Reconcile interrupted terminal failure where
+            # _mark_failed updated writing_essays but final_q failed/dropped.
+            is_interrupted_terminal = (
+                essay_status == "failed"
+                or (
+                    job_restore in _RESTORABLE_STATUSES
+                    and essay_status == job_restore
+                    and bool(essay.get("error_message"))
+                )
+            )
+            if not is_recoverable_inflight and not is_interrupted_terminal:
                 summary["skipped"] += 1          # resolved between query and now
                 continue
             # Precise staleness on the latest claim time (started_at, refreshed on
@@ -1445,13 +1902,35 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
 
             attempt_no = int(job.get("attempt_count") or 0)
             max_attempts = int(job.get("max_attempts") or settings.WRITING_GRADING_MAX_ATTEMPTS)
+            if is_interrupted_terminal:
+                stuck_exc = RuntimeError(
+                    essay.get("error_message")
+                    or "reconciling interrupted terminal writing job failure"
+                )
+                marked = await asyncio.to_thread(
+                    _mark_failed,
+                    essay_id,
+                    job_id,
+                    stuck_exc,
+                    kind="InterruptedTerminal",
+                    restore_status=job_restore if essay_status != "failed" else None,
+                    expected_job_status=job.get("status"),
+                    expected_attempt_count=attempt_no if job.get("attempt_count") is not None else None,
+                    expected_started_at=job["started_at"] if "started_at" in job else _UNSET,
+                    enforce_cas=True,
+                )
+                if not marked:
+                    summary["skipped"] += 1
+                    continue
+                observed_essays.add(essay_id)
+                summary["failed"] += 1
+                continue
+
             # Attribute the StuckTimeout to the model the stuck attempt ACTUALLY
             # ran — a final attempt would have switched to the fallback model, so
             # logging the primary here would skew the per-model failure metrics.
             primary_model = essay.get("selected_model") or ""
             model = _model_for_attempt(primary_model, max(attempt_no, 1), max_attempts)
-            jp = job.get("job_payload") or {}
-            job_restore = jp.get("restore_status") if isinstance(jp, dict) else None
             stuck_exc = RuntimeError(
                 "grading job stuck past timeout (process likely died mid-grade)"
             )
@@ -1465,9 +1944,21 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                     "[writing-reaper] requeue stuck job essay=%s (attempt %d/%d)",
                     essay_id, attempt_no, max_attempts,
                 )
-                supabase_admin.table("writing_jobs").update(
-                    {"status": "queued", "started_at": _now()}
-                ).eq("id", job_id).execute()
+                upd_q = (
+                    supabase_admin.table("writing_jobs")
+                    .update({"status": "queued", "started_at": _now()})
+                    .eq("id", job_id)
+                )
+                if job.get("status"):
+                    upd_q = upd_q.eq("status", job["status"])
+                if job.get("attempt_count") is not None:
+                    upd_q = upd_q.eq("attempt_count", attempt_no)
+                if "started_at" in job:
+                    upd_q = _apply_started_at_filter(upd_q, job.get("started_at"))
+                upd_res = upd_q.execute()
+                if not (upd_res.data or []):
+                    summary["skipped"] += 1
+                    continue
                 observed_essays.add(essay_id)
                 _schedule_requeue(essay_id, job_id, delay=0.0, restore_status=None)
                 summary["requeued"] += 1
@@ -1479,13 +1970,28 @@ async def reap_stuck_grading_jobs(*, now: datetime | None = None) -> dict:
                 # regrade-resilience: restore the pre-regrade good status persisted
                 # on the job (job_payload.restore_status) instead of stranding a
                 # previously graded/reviewed/delivered essay in 'failed'.
+                marked = _mark_failed(
+                    essay_id,
+                    job_id,
+                    stuck_exc,
+                    kind="StuckTimeout",
+                    restore_status=job_restore,
+                    expected_job_status=job.get("status"),
+                    expected_attempt_count=attempt_no if job.get("attempt_count") is not None else None,
+                    expected_started_at=job["started_at"] if "started_at" in job else _UNSET,
+                    enforce_cas=True,
+                )
+                if not marked:
+                    summary["skipped"] += 1
+                    continue
                 observed_essays.add(essay_id)
-                _mark_failed(essay_id, job_id, stuck_exc, kind="StuckTimeout",
-                             restore_status=job_restore)
                 summary["failed"] += 1
         except Exception as exc:  # noqa: BLE001 — one bad job must not stop the sweep
             logger.exception("[writing-reaper] recovery failed essay=%s: %s", essay_id, exc)
             summary["skipped"] += 1
+
+    await asyncio.to_thread(_reap_uncommitted_self_practice_orphans_sync, now)
+    await asyncio.to_thread(_reap_failed_self_practice_quota_sync)
 
     # Snapshot after ALL recovery attempts: no delay to this sweep's writes.
     # Reporting still extends total sweep duration by its bounded async work.
@@ -1516,6 +2022,7 @@ def list_essays(
     cohort_id: Optional[str] = None,
     owner_id: Optional[str] = None,
     mock: Optional[bool] = None,
+    self_practice: Optional[bool] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> list[dict]:
@@ -1552,6 +2059,7 @@ def list_essays(
         supabase_admin.table("writing_essays")
         .select(_QUEUE_SELECT)
         .is_("deleted_at", "null")          # hide soft-deleted essays
+        .eq("self_practice_committed", True)  # hide uncommitted provisional self-practice rows
         .order("created_at", desc=True)
     )
     # Mock filter: the mock-writing review lives in its own queue tab, so the
@@ -1560,6 +2068,11 @@ def list_essays(
         q = q.not_.is_("sitting_id", "null")
     elif mock is False:
         q = q.is_("sitting_id", "null")
+    # WRITINGSELF-0106 (FR-008): teacher/class queues never leak self-practice essays.
+    if owner_id is not None or cohort_id is not None:
+        q = q.eq("is_self_practice", False)
+    elif self_practice is not None:
+        q = q.eq("is_self_practice", self_practice)
     if status:
         q = q.eq("status", status)
     if student_id:
@@ -1581,7 +2094,36 @@ def list_essays(
             return []
         q = q.in_("id", owned_ids)
 
-    r = q.range(offset, offset + limit - 1).execute()
+    try:
+        r = q.range(offset, offset + limit - 1).execute()
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_column_error
+        if (
+            not is_missing_column_error(exc, "is_self_practice")
+            and not is_missing_column_error(exc, "self_practice_committed")
+        ):
+            raise
+        if self_practice is True and owner_id is None and cohort_id is None:
+            return []
+        q_fb = (
+            supabase_admin.table("writing_essays")
+            .select(_QUEUE_SELECT)
+            .is_("deleted_at", "null")
+            .order("created_at", desc=True)
+        )
+        if mock is True:
+            q_fb = q_fb.not_.is_("sitting_id", "null")
+        elif mock is False:
+            q_fb = q_fb.is_("sitting_id", "null")
+        if status:
+            q_fb = q_fb.eq("status", status)
+        if student_id:
+            q_fb = q_fb.eq("student_id", student_id)
+        if cohort_id:
+            q_fb = q_fb.in_("student_id", cohort_student_ids)
+        if owner_id is not None:
+            q_fb = q_fb.in_("id", owned_ids)
+        r = q_fb.range(offset, offset + limit - 1).execute()
     rows = r.data or []
     if not rows:
         return rows
@@ -1594,6 +2136,7 @@ def list_essays_page(
     status: Optional[str] = None,
     cohort_id: Optional[str] = None,
     mock: Optional[bool] = None,
+    self_practice: Optional[bool] = None,
     query: Optional[str] = None,
     overdue: bool = False,
     limit: int = 25,
@@ -1608,7 +2151,8 @@ def list_essays_page(
     if status and status not in _ALLOWED_STATUSES:
         raise HTTPException(400, f"Invalid status: {clip_user_value(status)!r}")
 
-    receipt = supabase_admin.rpc("fn_admin_writing_queue_page", {
+    rpc_name = "fn_admin_writing_queue_page" if self_practice is None else "fn_admin_writing_queue_page_v2"
+    rpc_params: dict = {
         "p_status": status,
         "p_cohort_id": cohort_id,
         "p_mock": mock,
@@ -1616,12 +2160,30 @@ def list_essays_page(
         "p_overdue": bool(overdue),
         "p_limit": limit,
         "p_offset": offset,
-    }).execute().data
+    }
+    if self_practice is not None:
+        rpc_params["p_self_practice"] = self_practice
+    try:
+        receipt = supabase_admin.rpc(rpc_name, rpc_params).execute().data
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_rpc_error
+        if self_practice is None or not is_missing_rpc_error(exc, "fn_admin_writing_queue_page_v2"):
+            raise
+        if self_practice is True:
+            return {
+                "items": [],
+                "total": 0,
+                "limit": limit,
+                "offset": offset,
+                "total_complete": True,
+            }
+        v1_params = {k: v for k, v in rpc_params.items() if k != "p_self_practice"}
+        rpc_name = "fn_admin_writing_queue_page"
+        receipt = supabase_admin.rpc(rpc_name, v1_params).execute().data
     if isinstance(receipt, list) and len(receipt) == 1:
         receipt = receipt[0]
-    if (isinstance(receipt, dict)
-            and set(receipt) == {"fn_admin_writing_queue_page"}):
-        receipt = receipt["fn_admin_writing_queue_page"]
+    if isinstance(receipt, dict) and set(receipt) == {rpc_name}:
+        receipt = receipt[rpc_name]
     if not isinstance(receipt, dict):
         raise RuntimeError("Writing queue page receipt is unavailable.")
     essay_ids = receipt.get("essay_ids")
@@ -1706,17 +2268,34 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
             if eid not in deadline_map or dl < deadline_map[eid]:
                 deadline_map[eid] = dl
 
+    sp_map: dict[str, bool] = {}
+    if essay_ids and any("is_self_practice" not in e for e in rows):
+        from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
+        sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
+
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in rows
+    )
+    hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
+
     for e in rows:
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
             e["student_full_name"] = stu.get("full_name")
             e["student_code"]      = stu.get("student_code")
-        e["band"]              = band_map.get(e["id"])
+        is_blind_row = (
+            hide_unreviewed_mock_band
+            and e.get("sitting_id") is not None
+            and e.get("status") == "graded"
+        )
+        e["band"]              = None if is_blind_row else band_map.get(e["id"])
         if not scope_snapshot:
             e["deadline"] = deadline_map.get(e["id"])
         # True only for a task1_academic essay whose current grade carries the
         # D7 "graded without image" caveat. Absent/False everywhere else.
         e["task1_image_missing"] = bool(image_missing_map.get(e["id"], False))
+        e["is_self_practice"] = bool(e["is_self_practice"]) if "is_self_practice" in e else bool(sp_map.get(str(e["id"]), False))
     return rows
 
 
@@ -1737,6 +2316,32 @@ def _feedback_flags_missing_image(feedback_json) -> bool:
     return summary_flags_missing_image(feedback_json.get("overallBandScoreSummary"))
 
 
+def _source_prompt_id_for_essay(essay_id: str) -> Optional[str]:
+    """Resolve source prompt_id from writing_assignments, falling back to self_practice_prompt_id."""
+    a = (
+        supabase_admin.table("writing_assignments")
+        .select("prompt_id")
+        .eq("essay_id", essay_id)
+        .limit(1)
+        .execute()
+    ).data
+    if a and a[0].get("prompt_id"):
+        return str(a[0]["prompt_id"])
+    try:
+        e = (
+            supabase_admin.table("writing_essays")
+            .select("self_practice_prompt_id")
+            .eq("id", essay_id)
+            .limit(1)
+            .execute()
+        ).data
+        if e and e[0].get("self_practice_prompt_id"):
+            return str(e[0]["self_practice_prompt_id"])
+    except Exception:  # noqa: BLE001 — test mocks without writing_essays table stay safe
+        return None
+    return None
+
+
 def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
     """The source prompt image for an essay with no submit-time snapshot.
 
@@ -1744,19 +2349,13 @@ def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
     chart A. Returns None when the link/image is unavailable and never raises.
     """
     try:
-        a = (
-            supabase_admin.table("writing_assignments")
-            .select("prompt_id")
-            .eq("essay_id", essay_id)
-            .limit(1)
-            .execute()
-        ).data
-        if not a or not a[0].get("prompt_id"):
+        prompt_id = _source_prompt_id_for_essay(essay_id)
+        if not prompt_id:
             return None
         p = (
             supabase_admin.table("writing_prompts")
             .select("prompt_image_url")
-            .eq("id", a[0]["prompt_id"])
+            .eq("id", prompt_id)
             .limit(1)
             .execute()
         ).data
@@ -1770,25 +2369,17 @@ def current_prompt_image_for_essay(essay_id: str) -> Optional[str]:
 
 def reviewed_prompt_facts_for_essay(essay_id: str) -> Optional[dict]:
     """The REVIEWED Task 1 answer key currently on the source prompt for this
-    essay, via writing_assignments(essay_id) → writing_prompts. Fallback for an
-    essay with no snapshot (submitted before the feature, or admin-created via a
-    path that didn't snapshot). Returns None unless the prompt's analysis is
-    approved (`prompt_image_analysis_reviewed=true`) — un-reviewed extraction
-    never grades. Never raises."""
+    essay, via writing_assignments(essay_id) or writing_essays.self_practice_prompt_id
+    -> writing_prompts. Fallback for an essay with no snapshot. Returns None
+    unless the prompt's analysis is approved (`prompt_image_analysis_reviewed=true`)."""
     try:
-        a = (
-            supabase_admin.table("writing_assignments")
-            .select("prompt_id")
-            .eq("essay_id", essay_id)
-            .limit(1)
-            .execute()
-        ).data
-        if not a or not a[0].get("prompt_id"):
+        prompt_id = _source_prompt_id_for_essay(essay_id)
+        if not prompt_id:
             return None
         p = (
             supabase_admin.table("writing_prompts")
             .select("prompt_image_analysis, prompt_image_analysis_reviewed")
-            .eq("id", a[0]["prompt_id"])
+            .eq("id", prompt_id)
             .limit(1)
             .execute()
         ).data
@@ -1819,6 +2410,336 @@ def resolve_prompt_facts_for_grading(essay_id: str, essay: dict) -> Optional[dic
     return reviewed_prompt_facts_for_essay(essay_id)
 
 
+MOCK_BLIND_GRADING_FLAG = "mock_writing_blind_grading"
+_BLIND_SUMMARY_PLACEHOLDER = (
+    "Điểm AI đang ẩn ở chế độ chấm mù. Hãy nhập 4 điểm tiêu chí và lưu để xem đánh giá đầy đủ."
+)
+_CRITERIA_SLOTS = (
+    "mainCriterion",
+    "coherenceCohesion",
+    "lexicalResource",
+    "grammaticalRange",
+)
+
+
+def is_mock_blind_trial_active(now: Optional[datetime] = None) -> bool:
+    """True when the D-054 2-week mock Writing blind-grading trial is explicitly enabled.
+
+    Requires BOTH the runtime flag (default False when absent) AND a valid,
+    unexpired MOCK_WRITING_BLIND_TRIAL_UNTIL cutoff so the trial can never run
+    indefinitely if toggled on without a 2-week end timestamp.
+    """
+    from services import runtime_flags
+
+    if not runtime_flags.is_enabled(MOCK_BLIND_GRADING_FLAG, default=False, on_error=True):
+        return False
+    until_raw = getattr(settings, "MOCK_WRITING_BLIND_TRIAL_UNTIL", None)
+    if not isinstance(until_raw, str) or not until_raw.strip():
+        return False
+    try:
+        cutoff = datetime.fromisoformat(until_raw.strip().replace("Z", "+00:00"))
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        if current > cutoff:
+            return False
+    except ValueError:
+        logger.warning("[writing-blind] invalid MOCK_WRITING_BLIND_TRIAL_UNTIL=%r", until_raw)
+        return False
+    return True
+
+
+def is_mock_blind_grading_active(essay: dict, *, now: Optional[datetime] = None) -> bool:
+    """True when a mock Writing essay is in blind-grading mode (D-054 2-week trial).
+
+    AI scores remain hidden until the human reviewer enters and saves their own
+    scores (transitioning status from 'graded' to 'reviewed'/'delivered').
+    """
+    if essay.get("sitting_id") is None or essay.get("status") != "graded":
+        return False
+    return is_mock_blind_trial_active(now=now)
+
+
+_BLIND_BAND_MENTION_RE = None
+
+
+def _strip_band_claims(text: object, *, empty_fallback: str = "") -> str:
+    """Remove sentences/lines containing numeric AI band scores while keeping qualitative notes."""
+    global _BLIND_BAND_MENTION_RE
+    if not isinstance(text, str) or not text.strip():
+        return empty_fallback
+    import re
+    from services.gemini_writing_grader import MISSING_IMAGE_CAVEAT_MARKER, summary_flags_missing_image
+    from services.writing_band_consistency import _SENTENCE_START, _WARNING, _as_sentence, _without_stale_claim
+
+    if _BLIND_BAND_MENTION_RE is None:
+        _BLIND_BAND_MENTION_RE = re.compile(
+            r"(?:\b(?:ielts\s*)?(?:overall\s*)?(?:band|score|điểm(?:\s*số)?)\s*(?:score\s*)?"
+            r"(?:is|are|was|were|around|at|of|là|đạt|khoảng|tầm|=|:|\s){0,3}\s*[0-9](?:\.[05])?\b"
+            r"|\b[0-9](?:\.[05])?\s*/\s*9(?:\.0)?\b)",
+            re.IGNORECASE,
+        )
+
+    body = text.strip()
+    leading = []
+    while summary_flags_missing_image(body):
+        body = body.lstrip()[len(_WARNING):]
+        marker = body.index(MISSING_IMAGE_CAVEAT_MARKER)
+        start = max(
+            (match.end() for match in _SENTENCE_START.finditer(body[:marker])), default=0
+        )
+        if body[:start].strip():
+            leading.append(_as_sentence(body[:start]))
+        marker_end = marker + len(MISSING_IMAGE_CAVEAT_MARKER)
+        end = re.search(r"[.!?](?:\s|$)|[\r\n]", body[marker_end:])
+        body = body[marker_end + end.end():].lstrip() if end else ""
+    body = " ".join(part for part in [*leading, body] if part)
+
+    def _clean_line(line: str) -> str:
+        parts = [s for s in re.split(r"(?<=[.!?])[ \t]+", line) if s.strip()]
+        kept: list[str] = []
+        changed = False
+        for sentence in parts:
+            cleaned = _without_stale_claim(sentence, -1.0)
+            if cleaned is None or not cleaned.strip():
+                changed = True
+                continue
+            if _BLIND_BAND_MENTION_RE.search(cleaned):
+                changed = True
+                continue
+            if cleaned.strip() != sentence.strip():
+                changed = True
+            kept.append(cleaned.strip())
+        if not changed:
+            return line
+        return " ".join(kept)
+
+    paragraphs = re.split(r"\r?\n[ \t]*\r?\n", body)
+    cleaned_paragraphs: list[str] = []
+    for paragraph in paragraphs:
+        lines = re.split(r"\r?\n", paragraph)
+        cleaned_lines = [c for c in (_clean_line(ln) for ln in lines) if c.strip()]
+        if cleaned_lines:
+            cleaned_paragraphs.append("\n".join(cleaned_lines))
+    return "\n\n".join(cleaned_paragraphs) if cleaned_paragraphs else empty_fallback
+
+
+def _redact_summary_text(summary: object) -> str:
+    """Strip AI score-bearing sentences/clauses while keeping qualitative advice."""
+    return _strip_band_claims(summary, empty_fallback=_BLIND_SUMMARY_PLACEHOLDER)
+
+
+def _redact_prose_tree(value: object) -> object:
+    """Recursively strip AI band claims from nested criterion/summary strings."""
+    if isinstance(value, str):
+        return _strip_band_claims(value, empty_fallback="")
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            redacted = _redact_prose_tree(item)
+            if isinstance(redacted, str) and not redacted.strip():
+                continue
+            out.append(redacted)
+        return out
+    if isinstance(value, dict):
+        return {
+            key: (None if key == "bandScore" else _redact_prose_tree(val))
+            for key, val in value.items()
+        }
+    return value
+
+
+def _redact_feedback_scores(feedback: dict) -> dict:
+    """Return a copy of the current feedback with AI numeric band scores and
+    score-bearing summary/criterion prose hidden."""
+    redacted = copy.deepcopy(dict(feedback))
+    for col in (
+        "overall_band_score",
+        "band_main_criterion",
+        "band_coherence_cohesion",
+        "band_lexical_resource",
+        "band_grammatical_range",
+    ):
+        redacted[col] = None
+    fj = redacted.get("feedback_json")
+    if isinstance(fj, dict):
+        fj["overallBandScore"] = None
+        fj["overallBandScoreSummary"] = _redact_summary_text(fj.get("overallBandScoreSummary"))
+        fj["bandTrajectoryAnalysis"] = None
+        for prose_key in ("keyTakeaways", "nextSteps", "improvedEssay"):
+            if fj.get(prose_key) is not None:
+                fj[prose_key] = _redact_prose_tree(fj[prose_key])
+        criteria = fj.get("criteriaFeedback")
+        if isinstance(criteria, dict):
+            for slot in _CRITERIA_SLOTS:
+                entry = criteria.get(slot)
+                if isinstance(entry, dict):
+                    criteria[slot] = _redact_prose_tree(entry)
+    return redacted
+
+
+def _compute_review_timing(
+    essay: dict,
+    feedback: Optional[dict],
+) -> tuple[Optional[int], Optional[float]]:
+    """Return (active_seconds, minutes) from provenance or essay timestamps."""
+    prov = feedback.get("provenance") if isinstance(feedback, dict) else None
+    if isinstance(prov, dict):
+        raw_sec = prov.get("review_active_seconds")
+        if isinstance(raw_sec, (int, float)) and not isinstance(raw_sec, bool):
+            sec = max(0, min(86400, int(raw_sec)))
+            return sec, round(sec / 60.0, 2)
+    started = essay.get("admin_review_started_at")
+    reviewed = essay.get("admin_reviewed_at")
+    if isinstance(started, str) and isinstance(reviewed, str):
+        try:
+            start_dt = datetime.fromisoformat(started.replace("Z", "+00:00"))
+            rev_dt = datetime.fromisoformat(reviewed.replace("Z", "+00:00"))
+            sec = max(0, min(86400, int((rev_dt - start_dt).total_seconds())))
+            return sec, round(sec / 60.0, 2)
+        except (ValueError, TypeError):
+            pass
+    return None, None
+
+
+def _ai_original_bands_for_essay(essay_id: str) -> Optional[dict]:
+    """Best-effort read of the original AI bands for post-review comparison."""
+    try:
+        rows = (
+            # version-management: inspect earliest AI version alongside composed version.
+            supabase_admin.table("writing_feedback")
+            .select(
+                "overall_band_score, band_main_criterion, "
+                "band_coherence_cohesion, band_lexical_resource, "
+                "band_grammatical_range, source, version"
+            )
+            .eq("essay_id", essay_id)
+            .order("version")
+            .limit(5)
+            .execute()
+        ).data or []
+    except Exception:  # noqa: BLE001 — optional comparison telemetry
+        return None
+    if not rows:
+        return None
+    picked = next(
+        (r for r in rows if isinstance(r, dict) and str(r.get("source") or "").startswith("ai_")),
+        rows[0] if isinstance(rows[0], dict) else None,
+    )
+    if not isinstance(picked, dict) or picked.get("overall_band_score") is None:
+        return None
+    return {
+        "overall_band_score": picked.get("overall_band_score"),
+        "band_main_criterion": picked.get("band_main_criterion"),
+        "band_coherence_cohesion": picked.get("band_coherence_cohesion"),
+        "band_lexical_resource": picked.get("band_lexical_resource"),
+        "band_grammatical_range": picked.get("band_grammatical_range"),
+    }
+
+
+def has_explicit_four_criterion_bands(edits: dict) -> bool:
+    """True when edits includes explicit integer bands (0..9) for all 4 IELTS criteria."""
+    if not isinstance(edits, dict) or edits.get("overallBandScore") is None:
+        return False
+    criteria = edits.get("criteriaFeedback")
+    if not isinstance(criteria, dict):
+        return False
+    for slot in _CRITERIA_SLOTS:
+        entry = criteria.get(slot)
+        if not isinstance(entry, dict):
+            return False
+        score = entry.get("bandScore")
+        if isinstance(score, bool) or not isinstance(score, int) or not (0 <= score <= 9):
+            return False
+    return True
+
+
+def get_essay_review_meta(
+    essay_id: str,
+    *,
+    status: Optional[str] = None,
+    db=None,
+) -> dict:
+    """Fail-closed metadata lookup for update_feedback (status + sitting_id + start timestamp + blind flag).
+
+    Raises LookupError if the essay row does not exist (or is soft-deleted /
+    uncommitted self-practice) and propagates DB errors so blind grading checks
+    can never degrade to blind_grading_active=False.
+    """
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    client = db if db is not None else supabase_admin
+    try:
+        rows = (
+            client.table("writing_essays")
+            .select("id, status, sitting_id, admin_review_started_at, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        rows = (
+            client.table("writing_essays")
+            .select("id, status, sitting_id, admin_review_started_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        ).data or []
+    rows = filter_committed_essays(rows)
+    if not rows or not isinstance(rows[0], dict):
+        raise LookupError(f"Essay {essay_id} metadata not found")
+    row = dict(rows[0])
+    effective_status = row.get("status") or status
+    blind_trial = is_mock_blind_trial_active() if row.get("sitting_id") is not None else False
+    row["blind_trial_active"] = blind_trial
+    row["blind_grading_active"] = bool(
+        blind_trial and row.get("sitting_id") is not None and effective_status == "graded"
+    )
+    return row
+
+
+def mark_admin_review_started(essay_id: str) -> dict:
+    """Stamp admin_review_started_at once when an admin opens a graded essay."""
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    try:
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, admin_review_started_at, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, admin_review_started_at")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    rows = filter_committed_essays(r.data or [])
+    if not rows:
+        raise HTTPException(404, "Essay not found")
+    row = rows[0]
+    started_at = row.get("admin_review_started_at")
+    if row.get("status") == "graded" and not started_at:
+        now_iso = _now()
+        supabase_admin.table("writing_essays").update(
+            {"admin_review_started_at": now_iso},
+        ).eq("id", essay_id).is_("admin_review_started_at", "null").execute()
+        started_at = now_iso
+    return {"essay_id": essay_id, "admin_review_started_at": started_at}
+
+
 def get_essay_with_feedback(essay_id: str) -> dict:
     """Return one essay row + feedback (when graded) + student summary."""
     er = (
@@ -1832,6 +2753,8 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     if not er.data:
         raise HTTPException(404, "Essay not found")
     essay = dict(er.data[0])
+    if essay.get("self_practice_committed") is False:
+        raise HTTPException(404, "Essay not found")
 
     # Legacy rows created before image snapshotting may borrow the source
     # prompt's current image. Once a snapshot exists it is immutable evidence:
@@ -1867,6 +2790,23 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     # rating preloaded (the prior run's stars don't leak onto the new grade).
     cur_version = (essay.get("feedback") or {}).get("version")
     essay["grade_rating"] = get_grade_rating(essay_id, cur_version)
+
+    blind_active = is_mock_blind_grading_active(essay)
+    essay["blind_grading_active"] = blind_active
+    essay["track_review_timing"] = bool(
+        essay.get("sitting_id") is not None and essay.get("status") == "graded"
+    )
+    review_seconds, review_minutes = _compute_review_timing(essay, essay.get("feedback"))
+    if review_seconds is not None:
+        essay["review_active_seconds"] = review_seconds
+        essay["review_minutes"] = review_minutes
+
+    if blind_active and isinstance(essay.get("feedback"), dict):
+        essay["feedback"] = _redact_feedback_scores(essay["feedback"])
+    elif essay.get("sitting_id") is not None and essay.get("status") in ("reviewed", "delivered"):
+        orig_bands = _ai_original_bands_for_essay(essay_id)
+        if orig_bands:
+            essay["ai_original_bands"] = orig_bands
 
     return essay
 
@@ -2000,19 +2940,29 @@ def get_essay_render_context(essay_id: str) -> dict:
         }
     Raises 404 when essay or feedback row is missing.
     """
-    er = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, student_id, task_type, prompt_text, essay_text, status"
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    er = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(
+                f"id, student_id, sitting_id, task_type, prompt_text, essay_text, status{extra}"
+            )
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
+            .limit(1)
+            .execute()
         )
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")          # soft-deleted → 404 (no render/export)
-        .limit(1)
-        .execute()
     )
-    if not er.data:
+    er_rows = filter_committed_essays(er.data or [])
+    if not er_rows:
         raise HTTPException(404, "Essay not found")
-    essay = er.data[0]
+    essay = er_rows[0]
+    if is_mock_blind_grading_active(essay):
+        raise HTTPException(
+            409,
+            "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí và lưu trước khi sao chép hoặc tải .docx.",
+        )
 
     fr = (
         supabase_admin.table("writing_feedback_current")   # GV-1a: current version
@@ -2070,20 +3020,25 @@ def get_essay_status(essay_id: str) -> dict:
     status page can show "đã thử lại N lần" and which model failed — the
     per-essay reliability data persisted by the reaper / requeue path.
     """
-    er = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, status, error_message, analysis_level, "
-            "selected_model, grading_tier, created_at"
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    er = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(
+                f"id, status, error_message, analysis_level, "
+                f"selected_model, grading_tier, created_at{extra}"
+            )
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")          # soft-deleted → 404
+            .limit(1)
+            .execute()
         )
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")          # soft-deleted → 404
-        .limit(1)
-        .execute()
     )
-    if not er.data:
+    er_rows = filter_committed_essays(er.data or [])
+    if not er_rows:
         raise HTTPException(404, "Essay not found")
-    essay = er.data[0]
+    essay = er_rows[0]
 
     grading_tier = essay.get("grading_tier") or "standard"
     eta = estimate_eta_seconds(
@@ -2155,24 +3110,31 @@ def get_student_summary(student_id: str) -> dict:
         raise HTTPException(404, "Student not found")
     student = sr.data[0]
 
-    essays_resp = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, status, is_flagged, task_type, created_at, delivered_at, "
-            "regrade_count, last_regraded_at, "
-            # GV-1a: embed the CURRENT version via the view; aliased back to the
-            # `writing_feedback` key so the to-one result (a dict, not an array)
-            # flows to existing consumers (this fn's avg-band calc + the admin
-            # students FE _bandFromEssay) unchanged — both already handle a dict.
-            "writing_feedback:writing_feedback_current(overall_band_score)"
-        )
-        .eq("student_id", str(student_id))
-        .is_("deleted_at", "null")
-        .order("created_at", desc=True)
-        .limit(20)
-        .execute()
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
     )
-    essays = essays_resp.data or []
+
+    essays_resp = run_committed_essay_filtered(
+        lambda extra, flt: (
+            apply_committed_essay_filter(
+                supabase_admin.table("writing_essays")
+                .select(
+                    "id, status, is_flagged, task_type, sitting_id, created_at, delivered_at, "
+                    f"regrade_count, last_regraded_at{extra}, "
+                    "writing_feedback:writing_feedback_current(overall_band_score)"
+                )
+                .eq("student_id", str(student_id))
+                .is_("deleted_at", "null"),
+                flt,
+            )
+            .order("created_at", desc=True)
+            .limit(20)
+            .execute()
+        )
+    )
+    essays = filter_committed_essays(essays_resp.data or [])[:20]
 
     assignments_resp = (
         supabase_admin.table("writing_assignments")
@@ -2186,14 +3148,31 @@ def get_student_summary(student_id: str) -> dict:
         .execute()
     )
 
+    has_unreviewed_mock = any(
+        e.get("sitting_id") is not None and e.get("status") == "graded"
+        for e in essays
+    )
+    hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
+
     flagged_count = sum(1 for e in essays if e.get("is_flagged"))
     graded_count  = sum(
         1 for e in essays
         if not e.get("is_flagged") and e.get("status") in ("graded", "reviewed", "delivered")
     )
 
+    if hide_unreviewed_mock_band:
+        for e in essays:
+            if e.get("sitting_id") is not None and e.get("status") == "graded":
+                e["writing_feedback"] = []
+
     valid_bands: list[float] = []
     for e in essays:
+        if (
+            hide_unreviewed_mock_band
+            and e.get("sitting_id") is not None
+            and e.get("status") == "graded"
+        ):
+            continue
         if e.get("is_flagged"):
             continue
         fb = e.get("writing_feedback") or []

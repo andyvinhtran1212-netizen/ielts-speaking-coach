@@ -180,9 +180,7 @@ jobs:
               - 'frontend/public/css/ds.css'
               - 'frontend/public/js/vocab-modules/**'
               - 'frontend/app/(authed-vocab-exam)/**'
-              - 'frontend/app/(authed)/grammar-checkup/**'
-              - 'frontend/app/(authed)/course-exercises/**'
-              - 'frontend/app/(authed)/grammar-lessons/**'
+              - 'frontend/app/(authed)/course/**'
               - 'frontend/app/next-probe/**'
               - 'frontend/app/(spike)/**'
               - 'frontend/lib/quiz-player-model.mjs'
@@ -190,15 +188,12 @@ jobs:
               - 'frontend/tooling/verify-error-states-flow.mjs'
               - 'frontend/app/(authed-advanced-vocab)/**'
               - 'frontend/tooling/verify-learner-route-auth-boot-flow.mjs'
-              - 'frontend/app/(authed-exam)/**'
               - 'frontend/lib/exam-player-model.mjs'
               - 'frontend/public/pages/exam.html'
               - 'frontend/public/js/exam-player.js'
               - 'frontend/public/js/kp-stepper.js'
               - 'frontend/public/css/exam-player-next.css'
-              - 'frontend/tests/exam-player-next-behavior.test.mjs'
               - 'frontend/tests/exam-player-next-model.test.mjs'
-              - 'frontend/tooling/verify-exam-flow.mjs'
               - 'frontend/app/(authed-full-test)/**'
               - 'frontend/app/(authed-mock-exam)/**'
               - 'frontend/lib/mock-exam-model.mjs'
@@ -246,19 +241,10 @@ jobs:
               - 'frontend/public/pages/listening.html'
               - 'frontend/public/pages/listening-browse.html'
               - 'frontend/public/pages/listening-analytics.html'
-              - 'frontend/public/js/listening-landing.js'
-              - 'frontend/public/js/listening-browse.js'
-              - 'frontend/public/js/listening-analytics.js'
               - 'frontend/public/js/reading-vocab.js'
               - 'frontend/public/js/reading-skill.js'
               - 'frontend/public/js/reading-test.js'
               - 'frontend/public/js/reading-mini-test.js'
-              - 'frontend/public/js/listening-tests-list.js'
-              - 'frontend/public/js/listening-list-paging.js'
-              - 'frontend/public/js/listening-mini-test.js'
-              - 'frontend/public/js/listening-skills.js'
-              - 'frontend/public/js/listening-practice.js'
-              - 'frontend/public/js/listening-practice-run.js'
               - 'frontend/public/pages/listening-mini-test.html'
               - 'frontend/public/pages/listening-skills.html'
               - 'frontend/public/pages/listening-practice-run.html'
@@ -270,7 +256,6 @@ jobs:
               - 'frontend/app/(authed-listening-review)/**'
               - 'frontend/lib/listening-review-model.mjs'
               - 'frontend/public/pages/listening-review.html'
-              - 'frontend/public/js/listening-review.js'
               - 'frontend/public/css/listening-review.css'
               - 'frontend/public/css/listening-review-next.css'
               - 'frontend/tests/listening-review-next-behavior.test.mjs'
@@ -633,6 +618,10 @@ jobs:
               - 'frontend/components/chrome-navigation-bridge.tsx'
               - 'frontend/lib/v2-routes.mjs'
               - 'frontend/tooling/verify-chrome-staff-link-race-flow.mjs'
+              - 'frontend/components/learner/**'
+              - 'frontend/styles/av2/**'
+              - 'frontend/lib/skill-program-v2-model.mjs'
+              - 'frontend/tooling/verify-skill-program-v2-flow.mjs'
               - 'frontend/public/js/theme-toggle.js'
               - 'frontend/public/js/user-pill.js'
               - 'frontend/public/js/components/perf-hints.js'
@@ -707,13 +696,9 @@ jobs:
               - 'frontend/tooling/write-flows/**'
               - 'frontend/public/css/listening-standalone-next.css'
               - 'frontend/public/pages/listening-mcq.html'
-              - 'frontend/public/js/listening-mcq.js'
               - 'frontend/public/pages/listening-tf.html'
-              - 'frontend/public/js/listening-tf.js'
               - 'frontend/public/pages/listening-gist.html'
-              - 'frontend/public/js/listening-gist.js'
               - 'frontend/public/pages/listening-dictation.html'
-              - 'frontend/public/js/listening-dictation.js'
               - 'frontend/public/js/components/audio-player.js'
               - 'frontend/public/js/components/media-segment-stop.js'
               - 'frontend/public/js/feedback-widgets.js'
@@ -748,6 +733,7 @@ jobs:
               - 'frontend/tooling/nonce-route-table.mjs'
               - 'frontend/tooling/runtime-origins.mjs'
               - 'frontend/playwright.reading-native.config.js'
+              - 'frontend/tests/reading-native/**'
               - 'frontend/playwright.visual.config.js'
               - 'frontend/styles/**'
               - 'frontend/package-lock.json'
@@ -800,10 +786,10 @@ jobs:
         run: |
           echo "no matching paths: this PR touches none of the Next-native gate globs; browser steps skipped."
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         if: env.RUN_BROWSER == 'true'
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: env.RUN_BROWSER == 'true'
         with:
           node-version: '24'
@@ -934,10 +920,6 @@ jobs:
           ADMIN_GRAMMAR_BROWSER_EVIDENCE: /tmp/admin-grammar-revision-browser.json
         run: node tooling/verify-admin-grammar-revision-flow.mjs "http://localhost:$TEST_PORT"
 
-      - name: Kiểm luồng Exam player native
-        if: env.RUN_BROWSER == 'true'
-        run: node tooling/verify-exam-flow.mjs "http://localhost:$TEST_PORT"
-
       # `/mock-exam` điều phối clock chung, iframe L/R và Writing autosave.
       # Parity tĩnh chỉ thấy nhánh thiếu identity; fixture này khóa create
       # reconciliation, retake assignment, flush order và final-submit lost ACK.
@@ -985,7 +967,7 @@ jobs:
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-next-responsive-flow.mjs "http://localhost:$TEST_PORT"
 
-      # PC-J13 (U-16/BL-01/BL-08/BL-13): /quiz, /mock-exam, /grammar-lessons/assigned
+      # PC-J13 (U-16/BL-01/BL-08/BL-13): /quiz, /mock-exam, /course/grammar-lesson
       # thiếu tham số phải giải thích + chỉ có nút quay lại; 404 của trang debug
       # mang title chung; /grammar-checkup theo tài khoản đổi ở tab khác; modal
       # kích hoạt trên /login có Đăng xuất.
@@ -1177,6 +1159,12 @@ jobs:
       - name: Kiểm luồng Listening Review native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-listening-review-flow.mjs "http://localhost:$TEST_PORT"
+
+      # SkillProgramV2: real compiled CSS cascade at 375px mobile & 1280px desktop,
+      # dark/light av2 tokens, .av2-root shell wrapping and single /auth/me read.
+      - name: Kiểm luồng Chương trình kỹ năng v2 native
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-skill-program-v2-flow.mjs "http://localhost:$TEST_PORT"
 
       # Dictation player owns multi-section practice and a durable completion
       # receipt. The fixture commits then drops the POST acknowledgement and
@@ -1735,9 +1723,9 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm

@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { ContentSkillPage } from '@/components/admin/content/content-skill-page';
 
 export const metadata: Metadata = {
-  title: 'Writing operations · Admin',
+  title: 'Writing workspace · Quản trị',
   description: 'Điều phối nội dung, hàng chờ chấm và bài giao Writing.',
   robots: { index: false, follow: false },
 };
@@ -17,19 +19,18 @@ const groups = [
     items: [
       { title: 'Gửi bài chấm', detail: 'Nhập bài thay học viên · Đối chiếu kết quả gửi', href: '/admin/writing/new', status: 'Quản lý', statusClass: 'is-live' },
       { title: 'Thư viện prompt', detail: 'Đề bài · Hình Task 1 · Đáp án', href: '/admin/writing/prompts', status: 'Quản lý', statusClass: 'is-live' },
-      { title: 'Mẹo viết', detail: 'Markdown · Phát hành · Đối chiếu sau import', href: '/admin/writing/tips', status: 'Quản lý', statusClass: 'is-live' },
+      { title: 'Mẹo viết', detail: 'Markdown · Phát hành · Đối chiếu sau khi nhập', href: '/admin/writing/tips', status: 'Quản lý', statusClass: 'is-live' },
     ],
   },
   {
     step: '02',
     eyebrow: 'Chấm & trả',
     title: 'Kiểm soát chất lượng',
-    description: 'Đưa bài qua đúng lane, xử lý yêu cầu chấm lại và chỉ phát feedback đã được kiểm tra.',
+    description: 'Đưa bài qua đúng luồng, xử lý yêu cầu chấm lại và chỉ trả nhận xét đã được kiểm tra.',
     items: [
-      { title: 'Hàng chờ chấm', detail: 'Duyệt · Chấm · Trả bài', href: '/admin/writing/queue', status: 'Quản lý', statusClass: 'is-live' },
+      { title: 'Hàng chờ chấm', detail: 'Duyệt · Chấm · Trả bài · Không gian chấm 13 phần', href: '/admin/writing/queue', status: 'Quản lý', statusClass: 'is-live' },
       { title: 'Yêu cầu chấm lại', detail: 'Duyệt yêu cầu · Đối chiếu quyết định', href: '/admin/writing/regrade-requests', status: 'Quản lý', statusClass: 'is-live' },
-      { title: 'Hàng đợi Instructor', detail: 'Nhận bài chấm · Đối chiếu người phụ trách', href: '/admin/writing/instructor-queue', status: 'Quản lý', statusClass: 'is-live' },
-      { title: 'Workspace chấm bài', detail: 'Chọn bài từ hàng chờ · Mở workspace 13 phần', href: '/admin/writing/queue', status: 'Quản lý', statusClass: 'is-live' },
+      { title: 'Hàng chờ giáo viên', detail: 'Nhận bài chấm · Đối chiếu người phụ trách', href: '/admin/writing/instructor-queue', status: 'Quản lý', statusClass: 'is-live' },
     ],
   },
   {
@@ -46,17 +47,28 @@ const groups = [
 ] as const;
 
 export default function AdminWritingPage() {
+  if (process.env.ADMIN_FRAME_V2 === '1') {
+    return (
+      <aver-admin-chrome active="writing">
+        <AdminAccessGate>
+          <Suspense fallback={<div className="adm-access-state adm-access-state--loading" role="status">Đang mở nội dung Writing…</div>}>
+            <ContentSkillPage skill="writing" />
+          </Suspense>
+        </AdminAccessGate>
+      </aver-admin-chrome>
+    );
+  }
   return (
     <aver-admin-chrome active="writing">
       <AdminAccessGate>
         <main className="wth-shell">
           <header className="wth-hero">
             <div className="wth-hero__copy">
-              <p className="wth-eyebrow">Writing · Operations</p>
+              <p className="wth-eyebrow">Writing · Vận hành</p>
               <h1>Writing workspace</h1>
               <p className="wth-subtitle">
                 Một điểm vào để chuẩn bị nội dung, kiểm soát chất lượng chấm và theo dõi
-                bài giao — theo đúng thứ tự feedback đi từ hệ thống đến học viên.
+                bài giao — theo đúng thứ tự nhận xét đi từ hệ thống đến học viên.
               </p>
             </div>
             <a className="wth-preview-link" href="/writing/dashboard">
@@ -68,7 +80,7 @@ export default function AdminWritingPage() {
             <span className="adm-status-pill is-live">LUỒNG VẬN HÀNH</span>
             <div>
               <h2 id="writing-principle-title">Chuẩn bị → Chấm → Giao & theo dõi</h2>
-              <p>Chọn workspace theo công việc cần làm; kiểm tra kết quả đã lưu trước khi chuyển sang bước tiếp theo.</p>
+              <p>Chọn khu vực theo công việc cần làm; kiểm tra kết quả đã lưu trước khi chuyển sang bước tiếp theo.</p>
             </div>
           </section>
 

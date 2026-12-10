@@ -61,3 +61,20 @@ test('overdue uses the server rule: missing or past deadline (FR-022)', () => {
   ], now);
   assert.deepEqual(rows.map((r) => r.overdue), [true, true, false]);
 });
+
+test('completed_course normalizes safely and hides when next_lesson is present', () => {
+  const done = normalizeToday({
+    ...base,
+    next_lesson: null,
+    completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: 'https://evil.example' },
+  });
+  assert.deepEqual(done.completedCourse, {
+    courseCode: 'W1', courseName: 'Khoá Writing nền tảng', lessonCount: 12, href: '/course',
+  });
+  const active = normalizeToday({
+    ...base,
+    next_lesson: { title: 'Bài 1', href: '/course/learn/C2/B01' },
+    completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
+  });
+  assert.equal(active.completedCourse, null);
+});

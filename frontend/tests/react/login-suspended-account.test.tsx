@@ -90,7 +90,7 @@ it('maps a direct /auth/activate 403 account_suspended to the same message', asy
   // The suspension lands between the boot read and the activation.
   me = () => new Response(JSON.stringify({ id: 'inst-1', is_active: false, onboarding_completed: true, suspended: true }), { status: 200 });
   activate = () => new Response(JSON.stringify({ detail: { code: 'account_suspended', message: MESSAGE } }), { status: 403 });
-  fireEvent.change(within(dialog).getByLabelText('Access Code'), { target: { value: 'ielts-code-01' } });
+  fireEvent.change(within(dialog).getByLabelText('Mã kích hoạt'), { target: { value: 'ielts-code-01' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Kích hoạt' }));
   const alert = await screen.findByTestId('login-suspended');
   expect(alert.textContent).toContain(MESSAGE);
@@ -106,7 +106,7 @@ it('keeps the suspended message when the readback after the 403 fails', async ()
   const dialog = await screen.findByRole('dialog', { name: 'Kích hoạt tài khoản' });
   me = () => new Response(JSON.stringify({ detail: 'boom' }), { status: 500 });
   activate = () => new Response(JSON.stringify({ detail: { code: 'account_suspended', message: MESSAGE } }), { status: 403 });
-  fireEvent.change(within(dialog).getByLabelText('Access Code'), { target: { value: 'IELTS-CODE-02' } });
+  fireEvent.change(within(dialog).getByLabelText('Mã kích hoạt'), { target: { value: 'IELTS-CODE-02' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Kích hoạt' }));
   await waitFor(() => expect(screen.getByTestId('login-suspended').textContent).toContain(MESSAGE));
   expect(screen.queryByText(/boom/)).toBeNull();

@@ -12,9 +12,16 @@ from html import escape
 import re
 from typing import Any
 
+from services.grammar_figures import (
+    ALLOWED_FIGURES,
+    MAX_FIGURES_PER_ARTICLE,
+    render_figure_block,
+    validate_figure_block,
+)
+
 
 BLOCK_MARKER_RE = re.compile(r"<!--\s*learning-block:\s*([\w.\-]+)\s*-->")
-ALLOWED_TYPES = frozenset({"check", "visual", "repair", "transfer", "takeaways"})
+ALLOWED_TYPES = frozenset({"check", "visual", "repair", "transfer", "takeaways", "figure"})
 ALLOWED_VISUALS = frozenset({"decision-tree", "timeline", "sentence-xray", "chart-map", "flow"})
 ALLOWED_KINDS = frozenset({"precheck", "microcheck"})
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9.\-]*$")
@@ -35,6 +42,7 @@ def validate_learning_blocks(raw_blocks: Any, body: str = "") -> tuple[list[dict
     blocks: list[dict] = []
     errors: list[str] = []
     seen: set[str] = set()
+    figure_count = 0
     for index, raw in enumerate(raw_blocks):
         prefix = f"learning_blocks[{index}]"
         if not isinstance(raw, dict):
@@ -134,6 +142,17 @@ def validate_learning_blocks(raw_blocks: Any, body: str = "") -> tuple[list[dict
                 errors.append(f"{prefix}.items must not be empty")
                 items_raw = []
             block["items"] = [_text(item) for item in items_raw if _text(item)]
+        elif block_type == "figure":
+            if figure_count >= MAX_FIGURES_PER_ARTICLE:
+                errors.append(
+                    f"{prefix}: max {MAX_FIGURES_PER_ARTICLE} figure blocks per article; '{block_id}' skipped"
+                )
+                continue
+            fig_errors = validate_figure_block(raw, block, prefix)
+            errors.extend(fig_errors)
+            if not block["title"] or fig_errors:
+                continue
+            figure_count += 1
 
         blocks.append(block)
 
@@ -160,10 +179,12 @@ def _header(block: dict) -> str:
     )
 
 
-def render_learning_block(block: dict, *, article_slug: str) -> str:
+def render_learning_block(block: dict, *, article_slug: str, figure_number: int = 1) -> str:
     """Render one already-normalized block using only escaped values."""
     block_id = escape(block["id"], quote=True)
     block_type = block["type"]
+    if block_type == "figure":
+        return render_figure_block(block, figure_number=figure_number)
     common = (
         f'<section class="gw-lab gw-lab--{escape(block_type)}" '
         f'data-learning-block="{block_id}" aria-labelledby="{block_id}-title">'
@@ -220,12 +241,83 @@ def render_learning_block(block: dict, *, article_slug: str) -> str:
     return f"{common}{header}{body}</section>"
 
 
+_CHECK_SECTION_RE = re.compile(
+    r'(<h2\b[^>]*\bid="tu-kiem-tra"[^>]*>.*?</h2>)(.*?)(?=(?:<a\s+id="[^"]+"\s+class="grammar-anchor"\s*></a>\s*)*<h2\b|\Z)',
+    re.DOTALL,
+)
+_CHECK_BLOCK_SEQ_RE = re.compile(
+    r'(?:<section class="gw-lab gw-lab--check"[\s\S]*?</section>\s*)+',
+)
+_OPEN_ANSWER_RE = re.compile(
+    r'<p>(?:<strong>\s*(?:Đáp án(?:\s+gợi\s+ý)?|Gợi ý)\s*(?::\s*</strong>|</strong>\s*:)|(?:Đáp án(?:\s+gợi\s+ý)?|Gợi ý)\s*:).*?</p>(?:\s*<(?:ol|ul)>.*?</(?:ol|ul)>)?',
+    re.DOTALL,
+)
+
+
+def enhance_self_check_section(html: str, *, article_slug: str) -> str:
+    """Group `Tự kiểm tra` microchecks for batch grading and wrap open-ended answers.
+
+    Prechecks outside `#tu-kiem-tra` keep their single-click grading behavior.
+    Inside `#tu-kiem-tra`, check cards are wrapped in `.gw-check-cluster` with
+    "Kiểm tra" / "Làm lại" controls, and `Đáp án:` / `Gợi ý:` blocks are
+    wrapped behind a "Xem đáp án" disclosure button.
+    """
+    slug_attr = escape(article_slug, quote=True)
+
+    def transform_section(section_match: re.Match) -> str:
+        heading, body = section_match.group(1), section_match.group(2)
+
+        def wrap_checks(check_match: re.Match) -> str:
+            items_html = check_match.group(0).strip()
+            return (
+                '<div class="gw-check-cluster" data-check-cluster="tu-kiem-tra">'
+                f'<div class="gw-check-cluster-items">{items_html}</div>'
+                '<div class="gw-check-cluster-controls">'
+                '<button type="button" class="gw-cluster-submit">Kiểm tra</button>'
+                '<button type="button" class="gw-cluster-retry" hidden>Làm lại</button>'
+                '<p class="gw-cluster-status" role="status" aria-live="polite"></p>'
+                '</div></div>\n'
+            )
+
+        updated = _CHECK_BLOCK_SEQ_RE.sub(wrap_checks, body, count=1)
+
+        answer_index = 0
+
+        def wrap_open_answer(ans_match: re.Match) -> str:
+            nonlocal answer_index
+            answer_index += 1
+            answer_id = f"{slug_attr}-open-answer-{answer_index}"
+            return (
+                f'<div class="gw-open-answer" data-open-answer="{answer_index}">'
+                f'<button type="button" class="gw-open-answer-toggle" aria-expanded="false" aria-controls="{answer_id}">Xem đáp án</button>'
+                f'<div id="{answer_id}" class="gw-open-answer-body" hidden>{ans_match.group(0)}</div>'
+                '</div>'
+            )
+
+        updated = _OPEN_ANSWER_RE.sub(wrap_open_answer, updated)
+        return f"{heading}{updated}"
+
+    return _CHECK_SECTION_RE.sub(transform_section, html, count=1)
+
+
 def inject_learning_blocks(html: str, blocks: list[dict], *, article_slug: str) -> str:
     """Replace known markers in rendered Markdown; leave no executable input."""
     by_id = {block["id"]: block for block in blocks}
+    figure_number = 0
+    seen_figure_ids: set[str] = set()
 
     def replace(match: re.Match) -> str:
-        block = by_id.get(match.group(1))
-        return render_learning_block(block, article_slug=article_slug) if block else ""
+        nonlocal figure_number
+        block_id = match.group(1)
+        block = by_id.get(block_id)
+        if not block:
+            return ""
+        if block["type"] == "figure":
+            if block_id in seen_figure_ids or figure_number >= MAX_FIGURES_PER_ARTICLE:
+                return ""
+            seen_figure_ids.add(block_id)
+            figure_number += 1
+            return render_learning_block(block, article_slug=article_slug, figure_number=figure_number)
+        return render_learning_block(block, article_slug=article_slug)
 
     return BLOCK_MARKER_RE.sub(replace, html)

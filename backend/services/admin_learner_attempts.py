@@ -55,7 +55,7 @@ from typing import Any, Callable, Optional
 from urllib.parse import quote
 
 from database import supabase_admin
-from services import grammar_weak_areas, writing_history
+from services import grammar_weak_areas, kp_evidence, writing_history
 from services.admin_learner_directory import Person
 from services.listening_test_grader import score_fields
 
@@ -153,12 +153,30 @@ def _speaking(person: Person) -> list[dict]:
 
 
 def _writing(person: Person, student_ids: list[str]) -> list[dict]:
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
+
     out = []
     for chunk in _chunks(student_ids):
-        for e in _paged(lambda c=chunk: supabase_admin.table("writing_essays")
-                        .select("id, task_type, status, is_flagged, created_at, delivered_at, "
-                                "writing_feedback:writing_feedback_current(overall_band_score)")
-                        .in_("student_id", c).is_("deleted_at", "null").is_("sitting_id", "null")):
+        rows = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt, c=chunk: _paged(
+                    lambda c=c, flt=flt: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            f"id, task_type, status, is_flagged, created_at, delivered_at{extra}, "
+                            "writing_feedback:writing_feedback_current(overall_band_score)"
+                        )
+                        .in_("student_id", c).is_("deleted_at", "null").is_("sitting_id", "null"),
+                        flt,
+                    )
+                )
+            )
+        )
+        for e in rows:
             state = _WRITING_STATE.get(str(e.get("status") or ""), "other")
             result = None
             if state == "done" and not e.get("is_flagged"):
@@ -238,8 +256,27 @@ def _repeated_errors(person: Person) -> Optional[list[dict]]:
     if not person.student_id:
         return None
     sid = person.student_id
-    essays = [str(e["id"]) for e in _paged(lambda: supabase_admin.table("writing_essays").select("id")
-                                           .eq("student_id", sid).is_("deleted_at", "null")) if e.get("id")]
+    from services.writing_self_practice import (
+        apply_committed_essay_filter,
+        filter_committed_essays,
+        run_committed_essay_filtered,
+    )
+
+    essays = [
+        str(e["id"])
+        for e in filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: _paged(
+                    lambda flt=flt: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays").select(f"id{extra}")
+                        .eq("student_id", sid).is_("deleted_at", "null"),
+                        flt,
+                    )
+                )
+            )
+        )
+        if e.get("id")
+    ]
     rows: list[dict] = []
     for chunk in _chunks(essays):
         rows.extend(_paged(lambda c=chunk: supabase_admin.table("writing_feedback_current")   # GV-1a: current only
@@ -253,17 +290,24 @@ def _repeated_errors(person: Person) -> Optional[list[dict]]:
 
 
 def _weak_grammar(person: Person, now: datetime) -> Optional[list[dict]]:
-    from datetime import timedelta
-
     from services.grammar_content import grammar_service
 
     if not person.user:
         return None
     uid = str(person.user["id"])
-    since = (now - timedelta(days=grammar_weak_areas.WINDOW_DAYS)).isoformat()
-    rows = _paged(lambda: supabase_admin.table("grammar_recommendations")
-                  .select("id, recommended_slug, created_at").eq("user_id", uid).gte("created_at", since))
-    return grammar_weak_areas.weak_areas(rows, grammar_service.get_article_by_slug)
+    areas, _rows = grammar_weak_areas.load_weak_areas_for_user(
+        supabase_admin,
+        uid,
+        now=now,
+        fetch_rows=lambda since: _paged(
+            lambda: supabase_admin.table("grammar_recommendations")
+            .select("id, recommended_slug, created_at")
+            .eq("user_id", uid)
+            .gte("created_at", since)
+        ),
+        get_article=grammar_service.get_article_by_slug,
+    )
+    return areas
 
 
 def _encode(item: dict) -> str:

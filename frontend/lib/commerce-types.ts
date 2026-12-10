@@ -105,3 +105,13 @@ export interface Order {
   credits_granted: number | null;
   transfer: OrderTransfer | null;
 }
+
+/** `GET /api/courses/{slug}/preview/{lesson_code}` (COURSELESSON-0064 FR-049): one public preview lesson. */
+export interface PreviewLesson {
+  title: string;
+  stage: { stage_no: number | null; title: string | null };
+  body_md: string | null;
+  video: { source: string; ref: string | null; seconds: number | null; available: boolean } | null;
+  /** Only when the caller sends a token and already has the course. */
+  learner_href?: string;
+}

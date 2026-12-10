@@ -19,6 +19,8 @@ import {
 } from '@/lib/listening-practice-run-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain';
 type AudioPlayerElement = HTMLElement & {
@@ -81,6 +83,7 @@ export function ListeningPracticeRun() {
 function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: string }) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [test, setTest] = useState<any>(null);
   const [windows, setWindows] = useState<Map<number, any>>(new Map());
   const [windowsUnavailable, setWindowsUnavailable] = useState(false);
@@ -97,6 +100,8 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
   const [pendingCheck, setPendingCheck] = useState<PendingCheck | null>(null);
   const [summary, setSummary] = useState<any>(null);
   const [submitRetrySafe, setSubmitRetrySafe] = useState(false);
+  const [runNonce, setRunNonce] = useState(0);
+  const [nextPractice, setNextPractice] = useState<NextListeningTestLink | null>(null);
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const generationRef = useRef(0);
   const accountRef = useRef(accountId);
@@ -141,14 +146,14 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
     ), numbers)
   ), [get, testId]);
 
-  const ensureAttempt = useCallback(async (numbers: number[], signal: AbortSignal) => {
+  const ensureAttempt = useCallback(async (numbers: number[], signal: AbortSignal, freshAttempt = false) => {
     const open = await readOpenAttempt(numbers, signal);
     if (open) return open;
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
     if (!startPromiseRef.current) {
       const path = `/api/listening/tests/${encodeURIComponent(testId)}/attempts`;
       startPromiseRef.current = coreOperationRequest({
-        accountId, method: 'POST', path, input: {},
+        accountId, method: 'POST', path, input: {}, fresh: freshAttempt,
         acknowledged: (value: any) => Boolean(value?.attemptId),
       }, async (headers: Record<string, string>) => {
         try {
@@ -218,7 +223,7 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
     const controller = new AbortController();
     const generation = ++generationRef.current;
     const current = () => generationRef.current === generation && accountRef.current === accountId;
-    setPhase('loading'); setError('');
+    setPhase('loading'); setError(''); setCambridgeBlocked(false);
 
     void (async () => {
       const ready = await whenGlobalReady(
@@ -246,7 +251,7 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
         if (!current()) return;
         setWindows(normalizedWindows); setWindowsUnavailable(false);
       }
-      const attempt = await ensureAttempt(numbers, controller.signal);
+      const attempt = await ensureAttempt(numbers, controller.signal, runNonce > 0);
       if (!current()) return;
       setAttemptId(attempt.attemptId);
       const restored = new Map<number, boolean>();
@@ -270,12 +275,52 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
       if ((caught as Error)?.message === 'practice-run-start-uncertain') {
         setError('Chưa xác nhận được lượt làm bài đã được tạo hay chưa. Hệ thống sẽ không tự tạo lại để tránh xóa tiến độ.');
         setPhase('start-uncertain');
+      } else if (isCambridgeCohortDeniedError(caught)) {
+        setCambridgeBlocked(true);
+        setPhase('error');
       } else {
         setError(loadCopy(caught)); setPhase('error');
       }
     });
     return () => { controller.abort(); generationRef.current += 1; };
-  }, [accountId, applySubmitOutcome, checkQuestion, ensureAttempt, get, submitWithReconciliation, testId]);
+  }, [accountId, applySubmitOutcome, checkQuestion, ensureAttempt, get, runNonce, submitWithReconciliation, testId]);
+
+  useEffect(() => {
+    if (phase !== 'summary' || !testId) {
+      setNextPractice(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    void fetchNextListeningTest({
+      fetchPage: get,
+      currentId: testId,
+      testType: 'practice',
+      from: 'practice',
+      signal: controller.signal,
+    }).then((resolved) => {
+      if (!controller.signal.aborted) setNextPractice(resolved);
+    });
+    return () => controller.abort();
+  }, [get, phase, testId]);
+
+  const restartPractice = useCallback(() => {
+    audioRef.current?.pause?.();
+    startPromiseRef.current = null;
+    setSummary(null);
+    setResult(null);
+    setIndex(0);
+    setAnswer('');
+    setVerdicts(new Map());
+    setWrongTries(0);
+    setSettled(false);
+    setWholeClip(false);
+    setInlineError('');
+    setPendingCheck(null);
+    setSubmitRetrySafe(false);
+    setError('');
+    setNextPractice(null);
+    setRunNonce((value) => value + 1);
+  }, []);
 
   useEffect(() => {
     setAnswer(''); setResult(null); setWrongTries(0); setSettled(false);
@@ -338,6 +383,13 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
   };
 
   if (phase === 'loading') return <main className="lpr-next-shell"><p className="lpr-next-state" role="status">Đang tải bài luyện…</p></main>;
+  if (phase === 'error' && cambridgeBlocked) {
+    return (
+      <main className="lpr-next-shell">
+        <CambridgeCohortNotice skill="listening" backHref="/listening/practice" backLabel="← Quay lại Luyện nhanh" />
+      </main>
+    );
+  }
   if (phase === 'error' || phase === 'start-uncertain' || phase === 'submit-uncertain') {
     return <main className="lpr-next-shell">
       <a className="lpr-next-back" href="/listening/practice">← Quay lại Luyện nhanh</a>
@@ -358,7 +410,14 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
         <ul>{summary.perQuestion.map((row: any) => <li className={row.correct ? 'is-correct' : 'is-wrong'} key={row.qNum}>
           <span aria-hidden="true">{row.correct ? '✓' : '✗'}</span><span><strong>Câu {row.qNum}</strong> — {row.expected}</span>
         </li>)}</ul>
-        <a className="lpr-next-button" href="/listening/practice">Về thư viện Luyện nhanh</a>
+        <section className="lpr-next-next" aria-labelledby="lpr-next-title">
+          <h2 id="lpr-next-title">Làm gì tiếp</h2>
+          <div className="lpr-next-actions">
+            <button className="lpr-next-button is-secondary" type="button" onClick={restartPractice}>Làm lại</button>
+            {nextPractice ? <a className="lpr-next-button" href={nextPractice.href}>Bài kế: {nextPractice.title} <span aria-hidden="true">→</span></a> : null}
+            <a className="lpr-next-button is-secondary" href="/listening/practice">Về thư viện Luyện nhanh</a>
+          </div>
+        </section>
       </section>
     </main>;
   }

@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
 
 import { Breadcrumb } from '@/components/ui';
-import { PublicShell } from '@/components/ui/shell/public-shell';
 
 import styles from './legal.module.css';
+import { PublicV2Frame } from './public-frame';
 
 /**
- * Shared head of the four public pages (G02-T13, PhapLy.dc.html): the public
- * shell, "Trang chủ › {title}", the title, an optional lead, and the "Bản tạm"
- * note that stays until legal sign-off.
+ * Shared head of the four public pages (G02-T13, PhapLy.dc.html): auth-aware
+ * shell (PublicShell for guests, LearnerShell when signed in per S-063),
+ * "Trang chủ › {title}", the title, an optional lead, and the "Bản tạm" note.
  */
 export function LegalPage({ title, lead, meta, aside, children }: {
   title: string;
@@ -20,7 +20,7 @@ export function LegalPage({ title, lead, meta, aside, children }: {
   children: ReactNode;
 }) {
   return (
-    <PublicShell>
+    <PublicV2Frame>
       <Breadcrumb items={[{ label: 'Trang chủ', href: '/' }, { label: title }]} className={styles.crumbs} />
       <div className={styles.column}>
         <div className={aside ? styles.headWithAside : undefined}>
@@ -32,10 +32,10 @@ export function LegalPage({ title, lead, meta, aside, children }: {
           {aside}
         </div>
         <p className={styles.draft} role="note">
-          <strong>Bản tạm</strong>, đang chờ duyệt pháp lý. Nội dung ghi XXX là phần chưa có.
+          <strong>Bản tạm</strong>, đang chờ duyệt pháp lý.
         </p>
         {children}
       </div>
-    </PublicShell>
+    </PublicV2Frame>
   );
 }

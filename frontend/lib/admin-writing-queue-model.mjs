@@ -25,10 +25,11 @@ export function writingQueueFetchKey(filters) {
     cohortId: filters?.cohortId,
     overdue: filters?.overdue,
     queueStatus: filters?.queueStatus,
+    selfPractice: filters?.selfPractice,
     query: filters?.query,
     page: filters?.page,
   });
-  return `${normalized.lane}\u0000${normalized.cohortId}\u0000${normalized.queueStatus}\u0000${normalized.overdue ? '1' : '0'}\u0000${normalized.query}`;
+  return `${normalized.lane}\u0000${normalized.cohortId}\u0000${normalized.queueStatus}\u0000${normalized.selfPractice}\u0000${normalized.overdue ? '1' : '0'}\u0000${normalized.query}`;
 }
 
 export function writingQueueApiQuery(filters, options = {}) {
@@ -38,6 +39,7 @@ export function writingQueueApiQuery(filters, options = {}) {
     cohortId: filters?.cohortId,
     overdue: filters?.overdue,
     queueStatus: filters?.queueStatus,
+    selfPractice: filters?.selfPractice,
     query: filters?.query,
   });
   const limit = Math.min(100, Math.max(1, Number(options.limit) || 25));
@@ -46,6 +48,8 @@ export function writingQueueApiQuery(filters, options = {}) {
   if (normalized.queueStatus) params.set('status', normalized.queueStatus);
   else if (!['all', 'mock'].includes(normalized.lane)) params.set('status', normalized.lane);
   if (normalized.cohortId) params.set('cohort_id', normalized.cohortId);
+  if (normalized.selfPractice === 'only') params.set('self_practice', 'true');
+  else if (normalized.selfPractice === 'exclude') params.set('self_practice', 'false');
   const query = options.query === undefined ? normalized.query : stringOf(options.query).slice(0, 100);
   if (query) params.set('q', query);
   if (normalized.overdue) params.set('overdue', 'true');
@@ -127,6 +131,7 @@ export function normalizeWritingQueueRow(raw) {
     deliveredAt,
     errorMessage: nullableString(row.error_message),
     sittingId: nullableString(row.sitting_id),
+    isSelfPractice: row.is_self_practice === true,
     gradingSkippedAt,
     band,
     deadline,

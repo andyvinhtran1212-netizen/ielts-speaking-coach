@@ -20,6 +20,7 @@ from fastapi import (
 )
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
+from services.maintenance_guard import ablock_new_work
 from services import listening_blackeye as blackeye
 from starlette.concurrency import run_in_threadpool
 from config import settings
@@ -44,6 +45,7 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services import cambridge_access_gate
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends
 from models.listening_dictation import (
@@ -170,6 +172,12 @@ async def get_listening_test_dictation(
     if blackeye.is_blackeye(test):
         raise HTTPException(422, "Black Eye dictation requires separate release.")
     _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False)
+    await run_in_threadpool(
+        cambridge_access_gate.require_active_cohort_for_cambridge,
+        supabase_admin,
+        test,
+        _user.get("id"),
+    )
 
     config = None
     done = {}
@@ -320,6 +328,7 @@ def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | 
     if blackeye.is_blackeye(res.data[0]):
         raise HTTPException(422, "Black Eye dictation requires separate release.")
     _assert_listening_exam_content_allowed(res.data[0], user_id, class_item, allow_public=False)
+    cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, res.data[0], user_id)
     if class_item:
         _class_drill_dictation_config(user_id, class_item, test_id)
     return res.data[0]
@@ -612,6 +621,7 @@ async def start_dictation_attempt(
     if previous and is_resume_active(previous):
         bind_owned_attempt(previous)
         return {**_dictation_attempt_response(previous), "created": False}
+    await ablock_new_work()  # FR-016: the resume branch above already returned; from here the attempt is NEW
     requested_version = body.grading_version if body else None
     if requested_version == LEXICAL_POLICY_VERSION and not settings.DICTATION_LEXICAL_V2_ENABLED:
         raise HTTPException(503, {"error_code": "dictation_new_policy_disabled",

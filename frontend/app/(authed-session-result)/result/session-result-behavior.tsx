@@ -1,6 +1,10 @@
 'use client';
 
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -12,10 +16,19 @@ import {
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
+import { Notice } from '@/components/ui/notice';
+import { ResultNextSteps, type ResultExit } from '@/components/ui/result/result-next-steps';
+import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson';
+import styles from '@/components/ui/result/result-sheet.module.css';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { getBrowserJson } from '@/lib/browser-api';
+import { openClassAssignment } from '@/lib/class-assignment-open';
 import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
+import { resultExits } from '@/lib/result-next-step-model.mjs';
+import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import {
   bandClass,
   buildSessionResult,
@@ -151,7 +164,7 @@ function SealedState() {
       <p className="result-error-msg text-sm mb-6">
         Bài thi đang được niêm phong. Điểm và nhận xét sẽ xuất hiện trên trang kết quả thi thử sau khi giám khảo công bố.
       </p>
-      <a href="/full-test" className="btn-primary">Xem trạng thái bài thi</a>
+      <a href="/tests" className="btn-primary">Xem trạng thái bài thi</a>
     </div>
   );
 }
@@ -806,6 +819,27 @@ function Pronunciation({ response }: { response: any }) {
   );
 }
 
+const hasTextValue = (val: unknown) => (typeof val === 'string' ? val.trim().length > 0 : Boolean(val));
+const hasArrayItems = (val: unknown) => Array.isArray(val) && val.length > 0;
+
+function hasDetailedFeedback(feedback: any): boolean {
+  if (!feedback || typeof feedback !== 'object') return false;
+  return Boolean(
+    hasTextValue(feedback.fc_feedback)
+    || hasTextValue(feedback.lr_feedback)
+    || hasTextValue(feedback.gra_feedback)
+    || hasTextValue(feedback.p_feedback)
+    || hasArrayItems(feedback.strengths)
+    || hasArrayItems(feedback.improvements)
+    || hasTextValue(feedback.improved_response)
+    || hasArrayItems(feedback.grammar_issues)
+    || hasArrayItems(feedback.vocabulary_issues)
+    || hasArrayItems(feedback.pronunciation_issues)
+    || hasArrayItems(feedback.corrections)
+    || hasTextValue(feedback.sample_answer),
+  );
+}
+
 function QuestionFeedback({ card }: { card: any }) {
   const feedback = card.feedback;
   return (
@@ -824,6 +858,8 @@ function QuestionFeedback({ card }: { card: any }) {
       <GrammarCheck groups={card.grammarGroups} moreCount={card.grammarMoreCount} />
       {card.gradingFailed ? (
         <div className="text-sm result-acc-failed italic">{card.statusMessage}</div>
+      ) : card.contentPurged && !feedback ? (
+        <p className="text-sm italic" style={{ color: 'var(--av-text-secondary)' }}>{card.statusMessage}</p>
       ) : card.isPractice ? (
         <>
           <p className="text-xs italic mb-2" style={{ color: 'var(--av-text-secondary)' }}>
@@ -844,7 +880,7 @@ function QuestionFeedback({ card }: { card: any }) {
             </div>
           ) : null}
         </>
-      ) : feedback ? (
+      ) : hasDetailedFeedback(feedback) ? (
         <>
           <p className="text-xs italic mb-2" style={{ color: 'var(--av-text-secondary)' }}>
             Chế độ thi thử — chấm theo 4 tiêu chí IELTS (Fluency &amp; Coherence, Lexical, Grammar, Phát âm).
@@ -871,6 +907,10 @@ function QuestionFeedback({ card }: { card: any }) {
             </div>
           ) : null}
         </>
+      ) : feedback ? (
+        <p className="text-sm italic" style={{ color: 'var(--av-text-secondary)' }}>
+          Chưa có nhận xét chi tiết cho câu trả lời này.
+        </p>
       ) : null}
       <Pronunciation response={card.response} />
     </>
@@ -914,11 +954,15 @@ function QuestionAccordion({
                 </span>
               )) : card.gradingFailed ? (
                 <span className="text-xs result-acc-failed">Chấm điểm không thành công</span>
-              ) : (
+              ) : !card.response ? (
                 <span className="text-xs av-text-faint">Chưa có câu trả lời</span>
+              ) : (
+                <span className="text-xs av-text-faint">Đã ghi nhận câu trả lời</span>
               )}
               {card.isPractice && card.bandPills.length ? (
                 <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Chế độ luyện tập</span>
+              ) : card.contentPurged && !card.feedback ? (
+                <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Đã xoá nhận xét (hết hạn lưu trữ)</span>
               ) : null}
             </span>
           </span>
@@ -953,23 +997,103 @@ function QuestionAccordion({
   });
 }
 
-function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requestKey: string; vocabBankEnabled: boolean }) {
+function ResultContent({
+  view,
+  requestKey,
+  vocabBankEnabled,
+  learnerV2Enabled,
+}: {
+  view: any;
+  requestKey: string;
+  vocabBankEnabled: boolean;
+  learnerV2Enabled: boolean;
+}) {
   const [toast, setToast] = useState<ToastState>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
+  const [openingNext, setOpeningNext] = useState(false);
+  const [retryRateLimit, setRetryRateLimit] = useState<SpeakingRateLimitNotice | null>(null);
   const [activeAudio, setActiveAudio] = useState('');
+  const [classAssignmentsState, setClassAssignmentsState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    rows: any[] | null;
+  }>({ status: 'idle', rows: null });
+  const [classAssignmentsAttempt, setClassAssignmentsAttempt] = useState(0);
+  const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrls = useRef(new Set<string>());
   const actionControllers = useRef(new Set<AbortController>());
   const audioDownloads = useRef(new Set<string>());
   const pdfInFlight = useRef(false);
   const retryInFlight = useRef(false);
+  const openingNextInFlight = useRef(false);
   const retryRequestId = useRef('');
   const alive = useRef(true);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
   }, []);
+
+  const reloadClassAssignments = useCallback(() => {
+    setClassAssignmentsAttempt((attempt) => attempt + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!view.isClassTask) {
+      setClassAssignmentsState({ status: 'idle', rows: null });
+      return undefined;
+    }
+    const abort = new AbortController();
+    setClassAssignmentsState((prev) => ({ status: 'loading', rows: prev.rows }));
+    (async () => {
+      try {
+        const raw = await getBrowserJson('/api/class/me', undefined, abort.signal);
+        const parsed = normalizeMyClassResponse(raw);
+        if (abort.signal.aborted) return;
+        if (!parsed) {
+          setClassAssignmentsState({ status: 'error', rows: null });
+          return;
+        }
+        if (!parsed.hasClass) {
+          setClassAssignmentsState({ status: 'ready', rows: [] });
+          return;
+        }
+        if (
+          parsed.warnings?.includes('assignments')
+          || parsed.warnings?.includes('assignments_contract')
+          || !Array.isArray(parsed.assignments)
+        ) {
+          setClassAssignmentsState({ status: 'error', rows: null });
+          return;
+        }
+        setClassAssignmentsState({
+          status: 'ready',
+          rows: parsed.assignments.filter((row: any) => row && row.itemId !== view.classTaskItemId),
+        });
+      } catch {
+        if (!abort.signal.aborted) setClassAssignmentsState({ status: 'error', rows: null });
+      }
+    })();
+    return () => abort.abort();
+  }, [view.isClassTask, view.classTaskItemId, classAssignmentsAttempt]);
+
+  const openNextAssignment = useCallback(async (row: any) => {
+    if (openingNextInFlight.current) return;
+    openingNextInFlight.current = true;
+    setOpeningNext(true);
+    try {
+      await openClassAssignment(row, {
+        router: { push: (href: string) => { window.location.assign(href); } },
+        isCurrent: () => alive.current,
+      });
+    } catch (caught) {
+      if (!alive.current) return;
+      showToast(`Không mở được bài tiếp theo: ${messageOf(caught)}`);
+    } finally {
+      openingNextInFlight.current = false;
+      if (alive.current) setOpeningNext(false);
+    }
+  }, [showToast]);
 
   useEffect(() => {
     alive.current = true;
@@ -1096,6 +1220,8 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
     }
     retryInFlight.current = true;
     setRetryBusy(true);
+    setRetryRateLimit(null);
+    setToast(null);
     const storageKey = `aver:result-retry:${requestKey}`;
     if (!retryRequestId.current) {
       try {
@@ -1126,6 +1252,14 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
       if (alive.current) {
         retryInFlight.current = false;
         setRetryBusy(false);
+        const rateLimit = speakingRateLimitNotice(caught);
+        if (rateLimit) {
+          // Keep retryRequestId + sessionStorage intact on 429 so a lost-response
+          // first attempt followed by 429 resolves the same client_session_id once
+          // quota recovers instead of opening a duplicate session.
+          setRetryRateLimit(rateLimit);
+          return;
+        }
         showToast('Chưa xác nhận được phiên mới. Bấm lại sẽ kiểm tra cùng một yêu cầu, không tạo trùng.');
       }
     }
@@ -1164,6 +1298,12 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
             </p>
           ) : null}
         </div>
+        {view.partialGrading ? (
+          <div className="ds-warning-banner mb-4" role="status">
+            <span className="ds-warning-icon" aria-hidden="true">ℹ️</span>
+            <p className="ds-warning-message">{view.partialGrading.notice}</p>
+          </div>
+        ) : null}
         {view.reliabilityNote ? (
           <div className="ds-warning-banner mb-4" role="status">
             <span className="ds-warning-icon" aria-hidden="true">🎙️</span>
@@ -1229,14 +1369,102 @@ function ResultContent({ view, requestKey, vocabBankEnabled }: { view: any; requ
           ↓ {pdfBusy ? 'Đang tạo PDF…' : 'Tải báo cáo PDF'}
         </button>
         <Link href={view.returnHref} className="btn-secondary result-icon-btn">▦ {view.returnLabel}</Link>
-        {view.mode === 'test_full' ? (
-          <a href="/full-test" className="btn-secondary result-icon-btn">↻ Làm lại Full Test</a>
-        ) : (
-          <button className="btn-secondary result-icon-btn" disabled={retryBusy} onClick={retry} type="button">
-            ↻ {retryBusy ? 'Đang tạo phiên…' : 'Luyện lại chủ đề này'}
-          </button>
-        )}
+        {view.mode === 'test_full' && !view.isMockSitting ? (
+          <Link href="/speaking?tab=fulltest" className="btn-secondary result-icon-btn">↻ Làm lại Thi thử Speaking 3 Part (AI chấm)</Link>
+        ) : null}
       </div>
+
+      {(() => {
+        const retryAlert = retryRateLimit ? (
+          <Notice
+            kind="warning"
+            title={retryRateLimit.message}
+            action={(
+              <>
+                {retryRateLimit.links.map((link, index) => (
+                  <Fragment key={link.href}>
+                    {index > 0 ? ' · ' : null}
+                    <Link href={link.href}>{link.label}</Link>
+                  </Fragment>
+                ))}
+              </>
+            )}
+          />
+        ) : null;
+
+        const classAssignmentsErrorNotice = view.isClassTask && classAssignmentsState.status === 'error' ? (
+          <Notice
+            kind="warning"
+            title="Không tải được danh sách bài tập tiếp theo của lớp."
+            action={(
+              <button
+                type="button"
+                className="underline font-medium"
+                onClick={reloadClassAssignments}
+              >
+                Thử lại
+              </button>
+            )}
+          />
+        ) : null;
+
+        const classAssignments = view.isClassTask ? classAssignmentsState.rows : null;
+        const assignmentHref = (row: { itemId?: string }) => (
+          row?.itemId ? `/course/assigned?item=${encodeURIComponent(row.itemId)}` : null
+        );
+        const baseExits = (resultExits({
+          skill: 'speaking',
+          hasAnnotations: false,
+          retryHref: null,
+          assignments: classAssignments,
+          assignmentHref: view.isClassTask ? assignmentHref : undefined,
+          nextLesson: view.isClassTask ? null : nextLesson,
+          returnHref: view.returnHref,
+          hideHub: view.isClassTask,
+        }) as Array<ResultExit & { source?: string }>).map((exit) => {
+          if (exit.source !== 'assignment' || !Array.isArray(classAssignments)) return exit;
+          const row = classAssignments.find((item: any) => assignmentHref(item) === exit.href);
+          if (!row) return exit;
+          return {
+            key: exit.key,
+            label: exit.label,
+            detail: exit.detail,
+            onClick: () => void openNextAssignment(row),
+            disabled: openingNext,
+            loading: openingNext,
+            loadingLabel: 'Đang mở…',
+          } satisfies ResultExit;
+        });
+        const exits: ResultExit[] = view.mode === 'test_full'
+          ? baseExits
+          : [
+              {
+                key: 'retry',
+                label: 'Luyện lại chủ đề này',
+                onClick: retry,
+                disabled: retryBusy,
+                loading: retryBusy,
+                loadingLabel: 'Đang tạo phiên…',
+              },
+              ...baseExits,
+            ];
+
+        if (exits.length === 0) {
+          return retryAlert || classAssignmentsErrorNotice ? (
+            <div className={`av2-root ${styles.embed} pb-8 space-y-3`}>
+              {retryAlert}
+              {classAssignmentsErrorNotice}
+            </div>
+          ) : null;
+        }
+
+        return (
+          <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}>
+            <ResultNextSteps exits={exits} retryExtra={retryAlert} />
+            {classAssignmentsErrorNotice}
+          </div>
+        );
+      })()}
 
       {toast ? (
         <div className="result-toast" role="alert" style={{
@@ -1264,6 +1492,11 @@ export function SessionResultBehavior() {
   const vocabBankEnabled = useSyncExternalStore(
     subscribeAuthMeProfile,
     () => status === 'signed-in' && getAuthMeProfile(user?.id || null)?.vocab_bank_enabled === true,
+    () => false,
+  );
+  const learnerV2Enabled = useSyncExternalStore(
+    subscribeAuthMeProfile,
+    () => status === 'signed-in' && getAuthMeProfile(user?.id || null)?.learner_v2_enabled === true,
     () => false,
   );
   const searchParams = useSearchParams();
@@ -1383,7 +1616,7 @@ export function SessionResultBehavior() {
       />
       {loading ? <LoadingFrame>Đang tải kết quả…</LoadingFrame> : null}
       {error ? <ErrorState message={error} /> : null}
-      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} /> : null}
+      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} learnerV2Enabled={learnerV2Enabled} /> : null}
     </>
   );
 }

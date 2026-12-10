@@ -4,11 +4,14 @@
 //   Speaking  GET /sessions?status=completed&page=1&page_size=5
 //   Writing   GET /api/writing/my-essays
 //   Listening GET /api/listening/overview
+//   Reading   GET /api/student/skill-hub?skill=reading
 //   Từ vựng   GET /api/quiz/progress?skill_area=vocab
-// A band is printed only under the FR-077 rule (a graded Speaking session or a
-// delivered Writing essay that carries one). Listening attempts here have no
-// band from the server, so the row shows "Đúng a trên b câu" (b > 0). Nothing
+//   Grammar   GET /api/quiz/progress?skill_area=grammar
+// A band is printed only under the FR-077 rule (a graded Speaking session, a
+// delivered Writing essay, or a full Reading test that carries one). Listening,
+// Vocabulary and Grammar attempts show "Đúng a trên b câu" (b > 0). Nothing
 // is guessed: no "0/0", no lone dash, no internal codes.
+import { normalizeSkillHub, resultCopy } from './skill-hub-model.mjs';
 
 const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const formatBand = (v) => `Band ${v.toFixed(1)}`;
@@ -63,8 +66,31 @@ export function listeningRow(raw) {
   return raw.partial_data === true ? { ...facts, warning: 'Một phần số liệu Listening chưa tải được, số trên có thể thiếu.' } : facts;
 }
 
-/** `GET /api/quiz/progress?skill_area=vocab` → row facts. */
-export function vocabRow(raw) {
+/** `GET /api/student/skill-hub?skill=reading` → row facts. */
+export function readingRow(raw) {
+  const hub = normalizeSkillHub(raw, 'reading');
+  if (!hub) return null;
+  if (hub.degraded.has('catalog') && hub.catalog.length === 0 && hub.history.length === 0) return null;
+  const done = hub.catalog.reduce((sum, g) => sum + count(g.done), 0);
+  const catalogUnavailable = hub.degraded.has('catalog') && done === 0;
+  const latest = hub.history.find((h) => resultCopy(h?.result));
+  const facts = {
+    done: catalogUnavailable
+      ? 'Chưa đọc được số bài đã làm'
+      : done
+        ? `${done} bài đã làm`
+        : hub.history.length > 0
+          ? 'Chưa làm bài công khai nào'
+          : 'Chưa làm bài nào',
+    result: latest ? resultCopy(latest.result) : null,
+  };
+  return hub.degraded.size > 0
+    ? { ...facts, warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.' }
+    : facts;
+}
+
+/** `GET /api/quiz/progress?skill_area=vocab|grammar` → row facts. */
+function quizProgressRow(raw) {
   if (!raw || typeof raw !== 'object' || !raw.totals || typeof raw.totals !== 'object') return null;
   const done = count(raw.totals.sessions);
   const sessions = Array.isArray(raw.recent_sessions) ? raw.recent_sessions : [];
@@ -74,6 +100,12 @@ export function vocabRow(raw) {
     result: latest ? `Đúng ${count(latest.total_correct)} trên ${count(latest.total_questions)} câu` : null,
   };
 }
+
+/** `GET /api/quiz/progress?skill_area=vocab` → row facts. */
+export const vocabRow = quizProgressRow;
+
+/** `GET /api/quiz/progress?skill_area=grammar` → row facts. */
+export const grammarRow = quizProgressRow;
 
 /** Saved goal from `/auth/me`, as the form's string values. */
 export function goalFromMe(me) {

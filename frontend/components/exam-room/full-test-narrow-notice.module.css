@@ -1,0 +1,6 @@
+/* PHONEGATE-0081 FR-052: non-blocking narrow-screen banner above the active attempt. */
+.strip {
+  width: 100%;
+  color: var(--av2-ink, var(--av-text-primary));
+  font-family: var(--av2-font-sans, var(--av-font-sans));
+}

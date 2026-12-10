@@ -6,6 +6,14 @@
  */
 
 body:has(.shell:not([data-demo])) { margin: 0; }
+/* The top bar is sticky and the window scrolls: a heading scrolled to the top of the window (scrollIntoView
+   block:start, an anchor) would stop under the bar and its exit button, so the window keeps the bar's height clear. */
+html:has(.shell:not([data-demo])) { scroll-padding-top: var(--av2-row); }
+/* .exam .bar is taller than the practice bar (--av2-space-12), so the exam room clears that height instead. */
+html:has(.shell.exam:not([data-demo])) { scroll-padding-top: var(--av2-space-12); }
+/* The sticky bottom strip is as tall as its content wraps; FocusShell publishes that height. One rule width more:
+   the window snaps a scroll to whole pixels, which can leave a fractional overlap with the strip. */
+html:has(.shell:not([data-demo])) { scroll-padding-bottom: calc(var(--av2-focus-bottom-h, 0px) + var(--av2-rule-w)); }
 
 .shell {
   position: relative;
@@ -202,6 +210,22 @@ body:has(.shell:not([data-demo])) { margin: 0; }
   /* Room for the title: plain statuses and the timer label leave the bar (the sheet's phone bar). */
   .end .status:not(.recording),
   .timerLabel { display: none; }
+  /*
+   * An optional test shows two buttons on the left (Leave + Abandon; the bar carries data-two-buttons, no :has() so iOS 15.0-15.3 get it too). With the timer and
+   * tools they are wider than the phone, so the page scrolled sideways and the timer was
+   * cut ("13:5"). Two rows instead: the buttons, then the title (gives way with "…") and
+   * the right slot. One-button bars keep the single row.
+   */
+  .bar[data-two-buttons] {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "start start" "title end";
+    row-gap: var(--av2-space-3);
+    padding-block: var(--av2-space-3);
+  }
+  .bar[data-two-buttons] .start { grid-area: start; flex-wrap: wrap; min-width: 0; }
+  .bar[data-two-buttons] .title.title { grid-area: title; text-align: start; }
+  .bar[data-two-buttons] .end { grid-area: end; }
   .subline.subline {
     display: block;
     flex-shrink: 0;

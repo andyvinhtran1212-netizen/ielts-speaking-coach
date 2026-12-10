@@ -150,12 +150,70 @@
   font-size: var(--av2-fs-15);
 }
 
+.emptyCard {
+  display: grid;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-3);
+}
+
+.resourceGrid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av2-space-3);
+}
+
+.resourceCard {
+  display: grid;
+  gap: var(--av2-space-1);
+  min-height: var(--av2-row);
+  padding: var(--av2-space-4);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  text-decoration: none;
+}
+
+.resourceCard:hover {
+  border-color: var(--av2-ink);
+}
+
+.resourceCard:focus-visible {
+  outline: var(--av2-focus);
+  outline-offset: var(--av2-focus-offset);
+}
+
+.resourceTitle {
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
 @media (max-width: 767px) {
   .main {
     padding: var(--av2-space-4) var(--av2-space-4) calc(var(--av2-space-10) + var(--av2-bottombar-h));
   }
 
-  .columns {
+  .columns,
+  .resourceGrid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -2,12 +2,13 @@
 // /login or the landing page to send to /auth/me.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import {
   SIGNED_OUT_SESSION_KEY,
   clearPersistedAuthSession,
+  clearWritingLocalDrafts,
   forgetSignedOutSession,
   isSignedOutSession,
   rememberSignedOutSession,
@@ -54,6 +55,17 @@ test('purges every supabase-js session key and nothing else', () => {
   assert.deepEqual(store.keys(), ['av-theme', 'sb-unrelated', 'awa-pending-receipt:A']);
 });
 
+test('clearWritingLocalDrafts purges sessionStorage aver:writing-local-draft:v1:* keys and keeps others', () => {
+  const tab = memoryStorage({
+    'aver:writing-local-draft:v1:u1:a1': '{"text":"secret"}',
+    'aver:writing-local-draft:v1:u2:a2': '{"text":"other"}',
+    [SIGNED_OUT_SESSION_KEY]: 'sid-1',
+    'aver-other': 'keep',
+  });
+  clearWritingLocalDrafts(tab);
+  assert.deepEqual(tab.keys(), [SIGNED_OUT_SESSION_KEY, 'aver-other']);
+});
+
 test('storage denied by privacy settings: helpers degrade instead of throwing from the storage getters', async () => {
   // Browsers that block Web Storage throw SecurityError from the
   // window.localStorage / window.sessionStorage getters themselves, so the
@@ -71,6 +83,7 @@ test('storage denied by privacy settings: helpers degrade instead of throwing fr
     assert.equal(isSignedOutSession(jwt({ session_id: 'sid-1' })), false);
     assert.doesNotThrow(() => forgetSignedOutSession());
     assert.doesNotThrow(() => clearPersistedAuthSession());
+    assert.doesNotThrow(() => clearWritingLocalDrafts());
   } finally {
     if (hadWindow) globalThis.window = previous; else delete globalThis.window;
   }
@@ -118,10 +131,15 @@ test('other sign-out paths purge too; /login skips /auth/me for a signed-out ses
 });
 
 test("the chrome's '/' destination never sends a token to /auth/me", () => {
-  // The landing loads no Supabase client and makes only public calls, so a
-  // stale persisted token cannot reach /auth/me there.
-  for (const file of ['layout.tsx', 'page.tsx', 'landing-behavior.tsx']) {
+  // The home page reads the browser session (AuthProvider) only to swap the top
+  // bar (G05-T03), and makes no authenticated call of its own: no /auth/me, no
+  // profile read, no Authorization header. A stale persisted token therefore
+  // cannot reach /auth/me from the page every sign-out lands on.
+  const dir = join(ROOT, 'app', '(marketing)');
+  const files = readdirSync(dir).filter((name) => /\.(tsx|ts)$/.test(name));
+  assert.ok(files.includes('layout.tsx') && files.includes('page.tsx') && files.includes('home-frame.tsx'));
+  for (const file of files) {
     const source = read('app', '(marketing)', file);
-    assert.doesNotMatch(source, /\/auth\/me|getSupabase|SupabaseRuntimeBoundary|Authorization/, file);
+    assert.doesNotMatch(source, /\/auth\/me|getCurrentUser|Authorization/, file);
   }
 });

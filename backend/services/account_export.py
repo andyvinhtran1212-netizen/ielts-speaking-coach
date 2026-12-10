@@ -337,6 +337,13 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
             conn, {e.table for e in entries} | set(inventory.CHILD_TABLES) | {"course_open_alerts"}
         )
         students = await _student_ids(conn, user_id)
+        has_sp_committed = False
+        if "writing_essays" in present:
+            has_sp_committed = (await conn.execute(text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'writing_essays' "
+                "  AND column_name = 'self_practice_committed' LIMIT 1"
+            ))).first() is not None
         parent_ids: dict[str, list[str]] = {}
         for e in entries:
             if e.table not in present:
@@ -349,7 +356,14 @@ async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]]
             else:
                 if not ids:
                     continue
-                sql = f'SELECT * FROM public."{e.table}" WHERE "{e.column}"::text = ANY(:ids)'
+                if e.table == "writing_essays" and has_sp_committed:
+                    sql = (
+                        f'SELECT * FROM public."writing_essays" '
+                        f'WHERE "{e.column}"::text = ANY(:ids) '
+                        f'  AND self_practice_committed IS TRUE'
+                    )
+                else:
+                    sql = f'SELECT * FROM public."{e.table}" WHERE "{e.column}"::text = ANY(:ids)'
                 rows = (await conn.execute(text(sql), {"ids": ids})).mappings().all()
             data[f"{e.table}.{e.column}"] = [dict(r) for r in rows]
             parent_ids.setdefault(e.table, []).extend(str(r["id"]) for r in rows if "id" in r)

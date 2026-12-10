@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 from services import student_today as today
+from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
 
 logger = logging.getLogger(__name__)
 
@@ -135,13 +136,17 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
     for kind, table, extra in today._RESUME_SOURCES:
         if kind not in kinds:
             continue
-        rows = (
+        q = (
             sb.table(table)
             .select(f"id, status, started_at, resume_expires_at, {extra}")
             .eq("user_id", user_id)
             .eq("status", "in_progress")
             .gt("resume_expires_at", today._iso(now))
-            .order("started_at", desc=True)
+        )
+        if table in today._RESUME_HAS_SITTING_ID:
+            q = q.is_("sitting_id", "null")
+        rows = (
+            q.order("started_at", desc=True)
             .limit(RESUME_LIMIT)
             .execute()
         ).data or []
@@ -253,10 +258,26 @@ def _attempts_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         student_ids = _student_ids(sb, user_id)
         if not student_ids:
             return out
-        rows = _paged(lambda: (
-            sb.table("writing_essays").select("id, task_type, created_at")
-            .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
-            .order("created_at")))
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
+        rows = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: _paged(
+                    lambda: (
+                        apply_committed_essay_filter(
+                            sb.table("writing_essays").select(f"id, task_type, created_at{extra}")
+                            .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null"),
+                            flt,
+                        )
+                        .order("created_at")
+                    )
+                )
+            )
+        )
         for r in rows:
             group = "task2" if r.get("task_type") == "task2" else "task1"
             out.append({"group": group, "at": today._parse_ts(r.get("created_at")), "key": str(r["id"])})
@@ -288,7 +309,7 @@ def _test_types(sb, skill: str, ids) -> Dict[str, str]:
 # ── catalog (FR-114) ──────────────────────────────────────────────────────────
 
 
-def _catalog_groups(sb, skill: str) -> List[Dict[str, Any]]:
+def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str, Any]]:
     """Group, label, paper count and href, read with the list page's filters.
 
     `keys` (internal, never sent) is the set of papers the group counts, in the
@@ -307,8 +328,8 @@ def _catalog_groups(sb, skill: str) -> List[Dict[str, Any]]:
             keys = topics(p)
             groups.append({"group": f"part{p}", "label": f"Part {p}", "count": len(keys),
                            "href": SPEAKING_ALL, "keys": keys})
-        groups.append({"group": "full_test", "label": "Full test", "count": None, "href": "/full-test",
-                       "keys": None})
+        groups.append({"group": "full_test", "label": "Thi thử Speaking 3 Part (AI chấm)",
+                       "count": None, "href": "/full-test", "keys": None})
         return groups
     if skill == "writing":
         from config import settings
@@ -327,20 +348,27 @@ def _catalog_groups(sb, skill: str) -> List[Dict[str, Any]]:
              "keys": None, "no_done": True},
         ]
     groups = []
+    cam_cohort_checked: Optional[bool] = None
     for test_type in ("full", "mini"):
         if skill == "listening":
             from routers.listening.student_fulltest import _AUDIO_READY_OR
 
             def build(test_type=test_type):
-                return (sb.table("listening_public_practice_catalog").select("id")
+                return (sb.table("listening_public_practice_catalog").select("id, test_id, metadata")
                         .eq("status", "published").eq("is_public", True).or_(_AUDIO_READY_OR)
                         .eq("scoring_policy", "diagnostic").eq("test_type", test_type).order("id"))
         else:
             def build(test_type=test_type):
-                return (sb.table("reading_public_practice_catalog").select("id")
+                return (sb.table("reading_public_practice_catalog").select("id, test_id, metadata")
                         .eq("status", "published").eq("is_public", True).eq("test_type", test_type)
                         .order("id"))
-        keys = {str(r["id"]) for r in _paged(build)}
+        rows = _paged(build)
+        if any(is_cambridge_paper(r) for r in rows):
+            if cam_cohort_checked is None:
+                cam_cohort_checked = learner_cambridge_cohort_status(sb, user_id) == "active"
+            if not cam_cohort_checked:
+                rows = [r for r in rows if not is_cambridge_paper(r)]
+        keys = {str(r["id"]) for r in rows}
         groups.append({"group": test_type, "label": _TEST_TYPE_LABEL[test_type], "count": len(keys),
                        "href": _TEST_TYPE_HREF[skill][test_type], "keys": keys})
     return groups
@@ -503,11 +531,28 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
         student_ids = _student_ids(sb, user_id)
         if not student_ids:
             return []
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
         # "*" so the history still reads before migration 384 adds review_mode
         # on a database (absent column = the review flow, like NULL).
-        rows = (sb.table("writing_essays").select("*")
-                .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null")
-                .order("created_at", desc=True).limit(HISTORY_LIMIT).execute()).data or []
+        raw_rows = (
+            run_committed_essay_filtered(
+                lambda _extra, flt: (
+                    apply_committed_essay_filter(
+                        sb.table("writing_essays").select("*")
+                        .in_("student_id", student_ids).is_("deleted_at", "null").is_("sitting_id", "null"),
+                        flt,
+                    )
+                    .order("created_at", desc=True).limit(HISTORY_LIMIT).execute()
+                )
+            ).data
+            or []
+        )
+        rows = filter_committed_essays(raw_rows)[:HISTORY_LIMIT]
         delivered = [str(r["id"]) for r in rows if r.get("status") == "delivered"]
         bands: Dict[str, float] = {}
         if delivered:
@@ -606,7 +651,7 @@ async def get_skill_hub_concurrent(
         "assigned": lambda: today._visible_assignments_for(
             user_id, account_name, now, read_only=True
         ),
-        "groups": lambda: _catalog_groups(make_sb(), skill),
+        "groups": lambda: _catalog_groups(make_sb(), skill, user_id),
         "attempts": lambda: _attempts_for(make_sb(), user_id, skill),
         "history": lambda: _history_for(make_sb(), user_id, skill),
     }

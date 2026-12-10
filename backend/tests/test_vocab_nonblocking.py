@@ -111,7 +111,7 @@ def test_start_keeps_loop_responsive_and_rpc_order(monkeypatch, slow_at):
     def rpc(_db, name, payload):
         assert name == "fn_start_vocabulary_session"
         assert payload["p_user"] == "learner"
-        assert payload["p_payload"] == body.model_dump(mode="json")
+        assert payload["p_payload"] == body.model_dump(mode="json", exclude_none=True)
         step("rpc")
         return {"id": str(body.client_id), "set_id": str(set_id), "title": "Test set",
                 "revision": 1, "mode": "learn", "items": payload["p_items"],

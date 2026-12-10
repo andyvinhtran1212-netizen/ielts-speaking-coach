@@ -117,12 +117,12 @@ check('authored title được React escape', await page.getByRole('heading', { 
 await page.getByRole('button', { name: /Section 1/ }).click();
 await page.getByLabel('Câu trả lời câu 1').fill('Hello there.');
 await page.getByRole('button', { name: 'Kiểm tra câu' }).click();
-await page.getByText('100% · 2/2 token theo cách chấm cũ').waitFor();
+await page.getByText('100% · 2/2 từ đúng (cách chấm cũ)').waitFor();
 await page.getByRole('button', { name: 'Câu tiếp theo →' }).click();
 check('timing và proper-noun hint đổi theo câu', await page.getByText('Brighton', { exact: true }).count() === 1 && await page.locator('audio-player').getAttribute('segment-start') === '3');
 await page.getByLabel('Câu trả lời câu 2').fill('The address is bright.');
 await page.getByRole('button', { name: 'Kiểm tra câu' }).click();
-await page.getByText('80% · 4/5 token theo cách chấm cũ').waitFor();
+await page.getByText('80% · 4/5 từ đúng (cách chấm cũ)').waitFor();
 // Confirmation replaces the URL, then reads the owned report. Observe that
 // final read/render before asserting stats or invoking explicit feedback.
 const ownedReport = page.waitForResponse((response) => response.request().method() === 'GET'

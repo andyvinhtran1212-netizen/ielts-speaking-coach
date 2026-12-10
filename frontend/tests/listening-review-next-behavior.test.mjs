@@ -25,9 +25,9 @@ const PAGE = read('app', '(authed-listening-review)', 'listening', 'review', 'pa
 const REVIEW_CONTEXT = read('components', 'review-attempt-context.tsx');
 const NEXT_CSS = read('public', 'css', 'listening-review-next.css');
 const LEGACY_HTML = read('tests', 'fixtures', 'legacy-html-retired', 'pages', 'listening-review.html');
-const LEGACY_JS = read('public', 'js', 'listening-review.js');
-const PLAYER = read('public', 'js', 'listening-test-player.js');
-const MOCK = read('app', '(authed-mock-result)', 'mock', 'result', 'mock-result-behavior.tsx');
+// LEGACYJS-0075 W5c/K-52f: listening-review.js & listening-test-player.js
+// retired; Next owns /listening/review and /listening/test/session.
+const MOCK = read('app', '(authed-mock-result)', 'tests', 'mock', 'result', 'mock-result-behavior.tsx');
 const WEB_PANEL = read('components', 'web-explanation-panel.tsx');
 const WEB_PANEL_CSS = read('public', 'css', 'web-explanation-panel.css');
 
@@ -185,7 +185,7 @@ describe('Listening review native model', () => {
     const hostile = listeningReviewParams('?attempt_id=a&from=https://evil.test&sitting=x');
     assert.equal(hostile.from, 'full');
     assert.deepEqual(listeningReviewBackTarget(hostile), { href: '/listening/tests', label: '← Bài thi Listening' });
-    assert.equal(listeningReviewBackTarget(listeningReviewParams('?attempt_id=a&from=mock&sitting=s%2F1')).href, '/mock/result?sitting=s%2F1');
+    assert.equal(listeningReviewBackTarget(listeningReviewParams('?attempt_id=a&from=mock&sitting=s%2F1')).href, '/tests/mock/result?sitting=s%2F1');
     assert.deepEqual(listeningReviewBackTarget(listeningReviewParams('?attempt_id=a&from=my-class')), {
       href: '/course/assigned', label: '← Lớp học của tôi',
     });
@@ -329,16 +329,12 @@ describe('Listening review route ownership and rollback', () => {
   });
 
   test('all completion/result entry points now use the clean native URL', () => {
-    assert.match(PLAYER, /\/listening\/review\?attempt_id=/);
     assert.match(MOCK, /`\/listening\/review\?attempt_id=/);
-    assert.doesNotMatch(PLAYER, /\/pages\/listening-review\.html\?attempt_id=/);
     assert.doesNotMatch(MOCK, /\/pages\/listening-review\.html\?attempt_id=/);
   });
 
-  test('retired legacy HTML fixture and JS remain explicit parity targets', () => {
+  test('retired legacy HTML fixture remains an explicit parity target', () => {
     assert.match(LEGACY_HTML, /id="lr-transcript-pane"/);
-    assert.match(LEGACY_HTML, /src="\/js\/listening-review\.js"/);
-    assert.match(LEGACY_JS, /\/api\/listening\/tests\/attempts\//);
   });
 });
 

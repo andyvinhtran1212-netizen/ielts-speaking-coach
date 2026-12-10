@@ -12,7 +12,9 @@ import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { removeAckedFromCopy } from '@/lib/exam-room/local-copy.mjs';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
-import { configuredMockSections, mockWordCount, submittedAtFor } from '@/lib/mock-exam-model.mjs';
+import {
+  configuredMockSections, formatMockTime, mockWordCount, selfPacedEntry, selfPacedPrevious, selfPacedView, submittedAtFor,
+} from '@/lib/mock-exam-model.mjs';
 
 import type { ConnectionState, MockState, Section } from './mock-exam-runner';
 
@@ -60,6 +62,13 @@ export interface MockExamRoomProps {
   /** FR-013: this tab holds the write right of the sitting. */
   canWrite: boolean;
   onWriteRightChange(canWrite: boolean): void;
+  /**
+   * The tab guard's own state. While it is `pending` or `acquiring` the tab has not
+   * lost the right to anyone, so the room says it is opening rather than "another
+   * tab". Omitted: treated as settled (a read-only tab shows the other-tab notice).
+   */
+  guardState?: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported';
+  onGuardStateChange?(state: 'pending' | 'writer' | 'read-only' | 'releasing' | 'acquiring' | 'stuck' | 'unsupported'): void;
   reloadFromServer(): Promise<unknown>;
   starting: Section | null;
   startError: string | null;
@@ -69,6 +78,12 @@ export interface MockExamRoomProps {
   outcome: MockRoomOutcome | null;
   onRetrySubmit(): void;
   flushForExit(): Promise<{ unsaved: number }>;
+  /** FR-014 self-paced only: "Submit section" early; the next section starts at once. */
+  onSubmitSection?(section: Section): Promise<void>;
+  /** FR-014 gap > 0: seconds until the next section opens, counted by the runner. */
+  gapRemaining?: number | null;
+  /** FR-014: the embedded Reading/Listening page's questions, for the submit box. */
+  frameQuestions?: ReadonlyArray<{ q: number; answered: boolean }> | null;
   /** Writing text typed but not yet acked, debounce included (FR-012 loss guard). */
   losesWork?(): boolean;
 }
@@ -89,6 +104,7 @@ export const MOCK_ROOM_COPY = {
   upcoming: 'Not started',
   strip: 'Test sections',
   exitHref: '/home',
+  resultsHref: '/tests',
   /** FR-007: HH:MM only from the server's own marks, never this device's clock. */
   closed: (closedAt: string | null, savedUpTo: string | null) =>
     (closedAt ? `This section was closed by our server at ${closedAt}.` : 'This section was closed by our server.')
@@ -108,17 +124,40 @@ export const MOCK_ROOM_COPY = {
   retake: { en: 'Select a section to start. Each section has its own timer and is submitted automatically when time runs out.', vi: 'Chọn một phần để bắt đầu. Mỗi phần có đồng hồ riêng và tự nộp khi hết giờ.' },
   collected: { en: 'Test collected', vi: 'Bài thi đã được thu' },
   collectedBody: (days: number) => ({
-    en: `Your answers have been received. Results are expected in ${days} days and will appear on the home page.`,
-    vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang chủ.`,
+    en: `Your answers have been received. Results are expected in ${days} days and will appear on the Mock Tests page.`,
+    vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
   }),
   speaking: { en: 'Complete the three-part Speaking section to finish the test.', vi: 'Hãy làm phần Speaking ba phần để hoàn thành bài thi.' },
   awaitingReview: { en: 'Your results are awaiting examiner review.', vi: 'Kết quả đang chờ giám khảo chấm.' },
   cancelled: { en: 'This test has been cancelled. Contact your examiner for a new attempt.', vi: 'Lượt thi này đã bị huỷ. Hãy liên hệ giám khảo để được cấp lượt mới.' },
   error: { en: 'Unable to open the test', vi: 'Không mở được bài thi.' },
   unavailable: { en: 'Content for this section is unavailable. Contact your invigilator.', vi: 'Chưa mở được nội dung phần này. Hãy báo giám thị.' },
+  opening: { en: 'Opening the test…', vi: 'Đang mở bài thi…' },
   otherTab: { en: 'This test is open in another tab. Continue there, or take over from the notice above.', vi: 'Bài thi đang mở ở một tab khác. Bạn làm tiếp ở tab đó, hoặc giành quyền ở dòng thông báo phía trên.' },
   signIn: { en: 'Your session has expired. Sign in again to continue the test.', vi: 'Phiên đăng nhập đã hết. Bạn đăng nhập lại để làm tiếp.' },
   writingDone: 'Time is up. Your test has been submitted.',
+  /** FR-014: back-to-back self-paced sittings (MOCKORG-0086 plan 5.5). */
+  selfPaced: {
+    total: (minutes: number) => ({ en: `This test takes ${minutes} minutes.`, vi: `Bài thi kéo dài ${minutes} phút.` }),
+    notice: {
+      en: 'Once you start, the sections run back to back. You cannot pause between sections.',
+      vi: 'Khi đã bắt đầu, các phần chạy liền nhau. Bạn không thể dừng giữa các phần.',
+    },
+    closes: (at: string) => ({
+      en: `This test closes at ${at}. If you start now, the last section may still be running then; it carries on until its own time is up.`,
+      vi: `Kỳ thi đóng lúc ${at}. Nếu bắt đầu bây giờ, phần cuối có thể vẫn đang chạy lúc đó; phần ấy vẫn chạy tới hết giờ của nó.`,
+    }),
+    start: 'Start test',
+    next: (section: string) => `Section submitted. Next: ${section}`,
+    between: { en: 'Section submitted. Opening the next section…', vi: 'Đã nộp phần thi. Đang mở phần tiếp theo…' },
+    gap: (section: string, clock: string) => ({
+      en: `Section submitted. Next: ${section} starts in ${clock}.`,
+      vi: `Đã nộp phần thi. Phần ${section} bắt đầu sau ${clock}.`,
+    }),
+    closing: { en: 'Time is up. Your last section is being submitted…', vi: 'Hết giờ. Phần cuối đang được nộp…' },
+    missed: { en: 'The window for this test has closed. Contact your teacher if you need a make-up test.', vi: 'Kỳ thi đã đóng. Bạn liên hệ giáo viên nếu cần thi bù.' },
+    submitted: { en: 'Test submitted', vi: 'Đã nộp bài thi' },
+  },
   writingCounts: (t1: number, t2: number) => `Task 1: ${t1} words · Task 2: ${t2} words`,
 } as const;
 
@@ -213,6 +252,17 @@ export function MockExamRoom(props: MockExamRoomProps) {
   const { state, view, outcome } = props;
   const [writingSave, setWritingSave] = useState<ExamRoomSaveStatus>({ state: 'idle' });
   const onWritingSave = useCallback((status: ExamRoomSaveStatus) => setWritingSave(status), []);
+  // FR-014: "Section submitted. Next: <section>" when a self-paced section
+  // follows a submitted one; a status line for a few seconds, never a stop.
+  const [nextBanner, setNextBanner] = useState<Section | null>(null);
+  const bannerSection = state?.selfPaced && view === 'section' && props.section
+    && selfPacedPrevious(state, props.section) ? props.section : null;
+  useEffect(() => {
+    if (!bannerSection) return undefined;
+    setNextBanner(bannerSection);
+    const timer = window.setTimeout(() => setNextBanner(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [bannerSection]);
   // FR-010: once the server holds the Writing submit, a copy entry goes only
   // when the server holds exactly that text. A closed section whose last save
   // was not confirmed (closed_unconfirmed) keeps a different device text
@@ -241,7 +291,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
           title={MOCK_ROOM_COPY.error.en}
           body={<>{props.fatal}<Vi>{MOCK_ROOM_COPY.error.vi}</Vi></>}
           action={props.linkError
-            ? <Button href="/full-test">Back to Full Test</Button>
+            ? <Button href="/tests">Back to Mock Tests</Button>
             : <Button onClick={props.onReload}>Retry</Button>}
         />
       </Screen>
@@ -256,6 +306,54 @@ export function MockExamRoom(props: MockExamRoomProps) {
     );
   }
   const examName = state.exam.readingTitle || props.code || 'IELTS';
+  const sp = selfPacedView(state);
+
+  if ((sp === 'entry' || sp === 'missed' || sp === 'between' || sp === 'gap' || sp === 'closing') && !props.collecting) {
+    const entry = selfPacedEntry(state);
+    const copy = MOCK_ROOM_COPY.selfPaced;
+    const closes = entry?.closesAt ? copy.closes(serverClock(entry.closesAt) || entry.closesAt) : null;
+    return (
+      <Screen>
+        <section className="me-card me-status-card" data-mock-self-paced={sp}>
+          <h1 className="me-h1">{`${MOCK_ROOM_COPY.titlePrefix} · ${examName}`}</h1>
+          {props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
+          {props.session === 'expired' ? <SignInNotice /> : null}
+          <ClosedNotice outcome={outcome} />
+          {props.startError ? <Notice kind="error" lang="en" live="alert">{props.startError}</Notice> : null}
+          {sp === 'missed' ? <p className="me-muted" role="status">{copy.missed.en}<Vi>{copy.missed.vi}</Vi></p> : null}
+          {sp === 'between' ? <p className="me-muted" role="status">{copy.between.en}<Vi>{copy.between.vi}</Vi></p> : null}
+          {sp === 'closing' ? <p className="me-muted" role="status">{copy.closing.en}<Vi>{copy.closing.vi}</Vi></p> : null}
+          {sp === 'gap' && state.selfPaced?.currentSection ? (() => {
+            const line = copy.gap(
+              MOCK_ROOM_SECTION_NAMES[state.selfPaced.currentSection],
+              formatMockTime(props.gapRemaining ?? state.selfPaced.startsInSeconds),
+            );
+            // role="timer": read on demand, not announced every second.
+            return <p role="timer" data-mock-gap="">{line.en}<Vi>{line.vi}</Vi></p>;
+          })() : null}
+          {sp === 'entry' && entry ? (
+            <>
+              <p>{copy.total(entry.totalMinutes).en}<Vi>{copy.total(entry.totalMinutes).vi}</Vi></p>
+              <Notice kind="info" lang="en">{copy.notice.en}<Vi>{copy.notice.vi}</Vi></Notice>
+              {closes ? <Notice kind="warning" lang="en">{closes.en}<Vi>{closes.vi}</Vi></Notice> : null}
+            </>
+          ) : null}
+          <MockSectionStrip state={state} current={null} />
+          {sp === 'entry' && entry?.firstSection ? (
+            <Button
+              disabled={Boolean(props.starting)}
+              loading={Boolean(props.starting)}
+              loadingLabel="Opening…"
+              onClick={() => props.onStart(entry.firstSection as Section)}
+            >
+              {copy.start}
+            </Button>
+          ) : null}
+          {sp === 'missed' ? <Button variant="secondary" href={MOCK_ROOM_COPY.exitHref}>Back to home</Button> : null}
+        </section>
+      </Screen>
+    );
+  }
 
   if ((view === 'waiting' || view === 'retake-menu') && !props.collecting) {
     const retake = state.examMode === 'retake';
@@ -297,7 +395,9 @@ export function MockExamRoom(props: MockExamRoomProps) {
     return (
       <Screen>
         <section className="me-card me-status-card">
-          <h1 className="me-h1">{MOCK_ROOM_COPY.collected.en}<Vi>{MOCK_ROOM_COPY.collected.vi}</Vi></h1>
+          {state.selfPaced
+            ? <h1 className="me-h1">{MOCK_ROOM_COPY.selfPaced.submitted.en}<Vi>{MOCK_ROOM_COPY.selfPaced.submitted.vi}</Vi></h1>
+            : <h1 className="me-h1">{MOCK_ROOM_COPY.collected.en}<Vi>{MOCK_ROOM_COPY.collected.vi}</Vi></h1>}
           {props.session === 'expired' ? <SignInNotice /> : null}
           <ClosedNotice outcome={outcome} />
           <WritingConfirmed state={state} outcome={outcome} />
@@ -310,7 +410,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
               </Button>
             </div>
           ) : <p className="me-muted me-submitted-extra">{MOCK_ROOM_COPY.awaitingReview.en}<Vi>{MOCK_ROOM_COPY.awaitingReview.vi}</Vi></p>}
-          <Button variant="secondary" href={MOCK_ROOM_COPY.exitHref}>Back to home</Button>
+          <Button variant="secondary" href={MOCK_ROOM_COPY.resultsHref}>Back to Mock Tests</Button>
         </section>
       </Screen>
     );
@@ -324,6 +424,9 @@ export function MockExamRoom(props: MockExamRoomProps) {
   const body = (
     <div data-mock-section={section || ''}>
       <MockSectionStrip state={state} current={section} />
+      {nextBanner && nextBanner === section
+        ? <Notice kind="success" lang="en" live="status">{MOCK_ROOM_COPY.selfPaced.next(MOCK_ROOM_SECTION_NAMES[nextBanner])}</Notice>
+        : null}
       <PreviousClosedNotice outcome={outcome} section={section} />
       {props.collecting ? <Notice kind="info" lang="en" live="status">{MOCK_ROOM_COPY.collecting}</Notice> : null}
       {props.connection ? <Notice kind="warning" lang="en">{MOCK_ROOM_COPY.connection[props.connection]}</Notice> : null}
@@ -333,7 +436,11 @@ export function MockExamRoom(props: MockExamRoomProps) {
       <div inert={props.collecting || undefined} aria-busy={props.collecting || undefined}>
         {section === 'writing'
           ? props.renderWriting(onWritingSave)
-          : !props.canWrite
+          : !props.canWrite && (props.guardState === 'pending' || props.guardState === 'acquiring')
+            // FR-013: the guard has not decided yet: this tab has not lost the right to
+            // anyone, so no "other tab" claim and no child yet.
+            ? <p className="me-muted" role="status" aria-busy="true">{MOCK_ROOM_COPY.opening.en}<Vi>{MOCK_ROOM_COPY.opening.vi}</Vi></p>
+            : !props.canWrite
             // FR-013: a read-only tab does not load the child (it keeps its own lock).
             ? <Notice kind="info" lang="en">{MOCK_ROOM_COPY.otherTab.en}<Vi>{MOCK_ROOM_COPY.otherTab.vi}</Vi></Notice>
             : props.frameSrc
@@ -356,9 +463,22 @@ export function MockExamRoom(props: MockExamRoomProps) {
       timer={props.timerLive ? { kind: 'countdown', remainingSeconds: props.remaining, onExpire: () => {} } : null}
       saveStatus={section === 'writing' ? writingSave : { state: 'idle' }}
       layout={{ kind: 'single', body }}
+      // FR-014: the box lists blank questions of the embedded Reading/Listening
+      // page (reported by the page itself); no navigator, since no sections.
+      questions={state.selfPaced && section && section !== 'writing' && props.frameQuestions
+        ? props.frameQuestions.map((item) => ({ q: item.q, sectionId: section, answered: item.answered, flagged: false }))
+        : undefined}
       // FR-004: no manual submit in sequential, live and retake; the shell gets
-      // `submit` only to show the runner's outcome (FR-007).
-      submit={shellResult !== 'idle' ? {
+      // `submit` only to show the runner's outcome (FR-007). FR-014: a
+      // self-paced sitting has "Submit section" through the frame's box.
+      submit={state.selfPaced && section && props.onSubmitSection ? {
+        label: 'Submit section',
+        onSubmit: () => props.onSubmitSection!(section),
+        outcome: shellResult,
+        closedAt: serverClock(outcome?.closedAt) ?? undefined,
+        savedUpTo: outcome?.savedUpTo ?? undefined,
+        onRetry: props.onRetrySubmit,
+      } : shellResult !== 'idle' ? {
         label: 'Submit section',
         onSubmit: () => Promise.resolve(),
         outcome: shellResult,
@@ -371,7 +491,7 @@ export function MockExamRoom(props: MockExamRoomProps) {
       ownerKey={props.ownerKey}
       session={props.session}
       onSessionExpired={{ saveLocalCopy: props.saveLocalCopy, returnUrl: returnHere() }}
-      tabGuard={{ reloadFromServer: props.reloadFromServer, onWriteRightChange: props.onWriteRightChange }}
+      tabGuard={{ reloadFromServer: props.reloadFromServer, onWriteRightChange: props.onWriteRightChange, onGuardStateChange: props.onGuardStateChange }}
     />
   );
 }

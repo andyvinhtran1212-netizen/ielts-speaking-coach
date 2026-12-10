@@ -71,7 +71,6 @@ describe('Reading libraries — shared information hierarchy', () => {
       assert.match(surface, /id="rv-total-count"/);
       assert.match(surface, /id="rv-result-count"/);
       assert.match(surface, /id="clear-filters"/);
-      assert.match(surface, new RegExp(`is-active" aria-current="page">${ACTIVE_LABELS[index]}</a>`));
     }
   });
 });

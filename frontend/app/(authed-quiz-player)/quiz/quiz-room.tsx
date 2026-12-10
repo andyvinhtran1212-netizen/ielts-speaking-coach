@@ -14,12 +14,16 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
+import { wordCardSavePayload } from '@/lib/review-vocab-save.mjs';
+import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { VocabularyAudioButton } from '@/components/vocabulary-audio-button';
 import {
   displayItemKey,
   displayPointLabel,
   quizAdmissionAllowed,
+  quizCorrectedBankHref,
   quizCounterText,
   safeQuizLink,
   stripAudioToken,
@@ -62,6 +66,8 @@ export interface QuizRoomProps {
   review: boolean;
   masteryRetained: boolean;
   saveUnconfirmed: boolean;
+  canRetryEnd?: boolean;
+  retryingEnd?: boolean;
   saveStatus: ExamRoomSaveStatus;
   /** Answers not yet acknowledged by the server: queued, in flight or failed. */
   pending: number;
@@ -80,6 +86,7 @@ export interface QuizRoomProps {
   onContinueLegacy(): void;
   onReview(): void;
   onReset(): Promise<void> | void;
+  onRetryEnd?: () => Promise<void> | void;
   flush(): Promise<{ unsaved: number }>;
   nextButtonRef: RefObject<HTMLButtonElement | null>;
   reopenButtonRef: RefObject<HTMLButtonElement | null>;
@@ -123,6 +130,9 @@ export function QuizRoom(props: QuizRoomProps) {
   const label = (key: string) => (area.grammar ? displayPointLabel(bank, key) : displayItemKey(key, false));
   const openCard = (key: string, target: HTMLElement) => { cardReturn.current = target; setCardKey(key); };
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
+  const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
+  const vocabBank = useReviewVocabBank(hasWordCards, props.ownerKey);
+  const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
   const visibleReviews = wrongOnly ? props.reviewRows.filter((row) => row.wrongCount > 0) : props.reviewRows;
   const legacy = Boolean(bank?.managed && !bank.managed.isCurrent);
 
@@ -155,7 +165,7 @@ export function QuizRoom(props: QuizRoomProps) {
             ? <Button loading={props.startBusy} loadingLabel="Đang tạo phiên…" disabled={props.resetBusy || !quizAdmissionAllowed(bank, true)} onClick={props.onReview}>Ôn tập lại</Button> : null}
           {progress.remaining === 0 && !legacy
             ? <Button variant="secondary" loading={props.resetBusy} loadingLabel="Đang xác nhận…" disabled={props.startBusy || Boolean(bank?.managed && !bank.grammar?.new_starts_enabled)} aria-haspopup="dialog" onClick={() => setResetOpen(true)}>Làm lại từ đầu</Button> : null}
-          {legacy ? <Button variant="secondary" href={`/quiz?bank=${encodeURIComponent(bank!.managed.currentBankId)}`}>Mở bản đã sửa</Button> : null}
+          {legacy ? <Button variant="secondary" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button> : null}
           {progress.remaining > 0 && bank?.managed?.isCurrent ? <Button variant="secondary" onClick={props.onReopen}>Mở lại bài</Button> : null}
         </div>
         {props.message ? <Notice kind="error" action={<Button variant="secondary" onClick={() => setResetOpen(true)}>Thử lại</Button>}>{props.message}</Notice> : null}
@@ -167,7 +177,7 @@ export function QuizRoom(props: QuizRoomProps) {
       <section className={styles.panel} aria-label={title}>
         {bank?.managed?.isCurrent ? <p className={styles.muted}>Bản đã sửa</p> : null}
         {props.review && bank?.managed ? <p role="status" className={styles.muted}>Ôn tập: các câu trả lời trong lượt này không thay đổi tiến độ đã lưu.</p> : null}
-        {legacy ? <p className={styles.muted}>Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với bản đã sửa. <Button variant="text" href={`/quiz?bank=${encodeURIComponent(bank!.managed.currentBankId)}`}>Mở bản đã sửa</Button></p> : null}
+        {legacy ? <p className={styles.muted}>Bạn đang tiếp tục bản trước. Tiến độ được giữ riêng với bản đã sửa. <Button variant="text" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button></p> : null}
         {props.masteryRetained ? <p role="status" className={styles.muted}>Các câu trả lời của lượt này được ghi vào lịch sử. Tiến độ đã hoàn tất từ lượt khác được giữ nguyên; số đếm ở đây là phần bạn đang làm trong lượt này.</p> : null}
         {props.saveUnconfirmed ? <Notice kind="warning">Chưa lưu được phần vừa làm. Bạn vẫn làm tiếp được; bài sẽ thử lưu lại.</Notice> : null}
         <article className={styles.question}>
@@ -271,9 +281,27 @@ export function QuizRoom(props: QuizRoomProps) {
             )) : <p className={styles.muted}>Không sai câu nào trong phiên này.</p>}
           </div>
         ) : null}
-        {!result.saved ? <Notice kind="warning" title="Chưa xác nhận lưu hết tiến độ.">Một phần tiến độ chưa được máy chủ xác nhận. Bạn tải lại trang thống kê trước khi làm lại.</Notice> : null}
+        {!result.saved ? (
+          <Notice
+            kind="warning"
+            title="Chưa xác nhận lưu hết tiến độ."
+            action={props.canRetryEnd ? (
+              <Button
+                variant="secondary"
+                loading={props.retryingEnd}
+                loadingLabel="Đang lưu lại…"
+                onClick={() => { void props.onRetryEnd?.(); }}
+              >
+                Thử lưu lại
+              </Button>
+            ) : undefined}
+          >
+            Một phần tiến độ chưa được máy chủ xác nhận. Bạn có thể thử lưu lại hoặc tải lại trang thống kê trước khi làm lại.
+          </Notice>
+        ) : null}
         <div className={styles.actions}>
-          <Button href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Luyện tập'}</Button>
+          {area.lessonBackHref ? <Button href={area.lessonBackHref}>{area.lessonBackLabel}</Button> : null}
+          <Button variant={area.lessonBackHref ? 'secondary' : 'primary'} href={area.backHref}>{area.grammar ? 'Về Grammar' : 'Về Quick Check'}</Button>
           <Button variant="secondary" href={area.statsHref}>Thống kê của tôi</Button>
         </div>
       </section>
@@ -324,7 +352,14 @@ export function QuizRoom(props: QuizRoomProps) {
             <p className={styles.muted}>{[selectedCard.part_of_speech, selectedCard.level, selectedCard.register].filter(Boolean).join(' · ')}</p>
             {selectedCard.definition_vi || selectedCard.gloss_vi ? <p>{T(selectedCard.definition_vi || selectedCard.gloss_vi)}</p> : null}
             {selectedCard.definition_en ? <p lang="en">{T(selectedCard.definition_en)}</p> : null}
-            <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="Nghe phát âm" className="av-button av-button-secondary av-button-sm">Nghe phát âm</VocabularyAudioButton>
+            <div className={styles.actions}>
+              <VocabularyAudioButton url={safeQuizLink(selectedCard.audio_headword)} say={selectedCard.headword || cardKey} label="Nghe phát âm" className="av-button av-button-secondary av-button-sm">Nghe phát âm</VocabularyAudioButton>
+              <ReviewVocabSaveButton
+                bank={vocabBank}
+                entry={selectedCardSave.entry}
+                contextSentence={selectedCardSave.contextSentence}
+              />
+            </div>
             {selectedCard.example ? <div><h3 className={styles.subheading}>Ví dụ</h3><p lang="en">{T(selectedCard.example)}</p></div> : null}
             {([['Cụm từ thường gặp', selectedCard.collocations], ['Đồng nghĩa', selectedCard.synonyms], ['Trái nghĩa', selectedCard.antonyms], ['Họ từ', selectedCard.word_family], ['Từ liên quan', selectedCard.related_words]] as const).map(([heading, value]) => {
               const rows = props.stringList(value);

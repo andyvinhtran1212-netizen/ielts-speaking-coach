@@ -1,4 +1,5 @@
 """BLACKEYE-0052 C1/C2/F11: synthetic HTTP capability and privacy matrix."""
+from tests._route_inventory import iter_app_routes
 import asyncio
 from copy import deepcopy
 import json
@@ -30,6 +31,8 @@ SIDES = [
     ("post", "renderer-affinity", {"renderer_affinity": "next"}, 503),
     ("post", "playback-started", {"playback_claim_id": "00000000-0000-0000-0000-000000000001"}, 503),
     ("post", "abandon", None, 409),
+    ("post", "write-lease", None, 404),
+    ("post", "write-lease/renew", {"lease_token": "00000000-0000-0000-0000-000000000009"}, 404),
     ("post", "post-test-capture", {"items": []}, 422),
     ("post", "items/1/events", {"event_id": "00000000-0000-0000-0000-000000000002", "event_name": "correction_result_seen"}, 422),
 ]
@@ -244,7 +247,7 @@ def inventory_path(path):
 def test_route_inventory_new_identifier_routes_require_classification():
     from main import app
     expected = set(ROUTE_INVENTORY.splitlines()) | set(INDEPENDENT_DOMAIN_ROUTES.splitlines())
-    actual = {f"{method} {route.path}" for route in app.routes for method in getattr(route, "methods", ())
+    actual = {f"{method} {route.path}" for route in iter_app_routes(app) for method in getattr(route, "methods", ())
               if inventory_path(route.path)}
     assert actual == expected
     # Black Eye uses the positive routes in plan.md. Every other entry is a
@@ -332,6 +335,8 @@ POST /api/listening/tests/attempts/{attempt_id}/playback-started
 POST /api/listening/tests/attempts/{attempt_id}/questions/{q_num}/reveal
 POST /api/listening/tests/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/attempts/{attempt_id}/submit
+POST /api/listening/tests/attempts/{attempt_id}/write-lease
+POST /api/listening/tests/attempts/{attempt_id}/write-lease/renew
 POST /api/listening/tests/dictation/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}
 POST /api/listening/tests/{test_id}/attempts
@@ -641,6 +646,7 @@ POST /admin/reading/content/tests/{test_id}/lock
 POST /admin/reading/content/tests/{test_id}/share
 POST /api/exams/{test_id}/attempts
 POST /api/exercises/d1/{exercise_id}/attempt
+POST /api/reading/test/attempts/{attempt_id}/abandon
 POST /api/reading/test/attempts/{attempt_id}/renderer-affinity
 POST /api/reading/test/attempts/{attempt_id}/submit
 POST /api/reading/test/{test_id}/attempts

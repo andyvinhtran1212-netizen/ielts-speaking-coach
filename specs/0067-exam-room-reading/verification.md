@@ -51,5 +51,9 @@
 
 ## Release evidence
 
-- Staging SHA and checks: PENDING.
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001–T003 đã merge qua #2774/#2775/#2807/#2820/#2829/#2831/#2837/#2844/#2846/#2847/#2857/#2871/#2874):
+  - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`, gồm `reading-exam-room*.test.tsx`): `458/458` passed (`452/452` cho riêng `0066..0073`).
+  - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
+  - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`, gồm `test_reading_abandon_attempt.py`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do chưa cấu hình PostgreSQL cục bộ).
+- Staging SHA and checks: PENDING (chờ bật cờ `exam_room=on` cho `reading` và chạy `NT` trên staging).
 - Production verification: PENDING (chỉ sau khi anh Andy cho bật).

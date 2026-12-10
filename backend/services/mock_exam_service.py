@@ -32,6 +32,7 @@ in — regardless of order.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -399,6 +400,51 @@ def is_sealed(sitting_id: UUID | str) -> bool:
     if not sitting:
         return True
     return bool(sitting.get("sealed"))
+
+
+def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
+    """Batch fail-closed seal check for history/dashboard sitting IDs.
+
+    Queries ``mock_exam_sittings`` once with ``IN (...)`` instead of issuing one
+    query per sitting. Any linked sitting whose row is missing, unreadable, or
+    does not explicitly carry ``sealed is False`` stays sealed.
+    """
+    ids = sorted({str(s) for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return set()
+    client = db if db is not None else supabase_admin
+    try:
+        resp = (
+            client.table("mock_exam_sittings")
+            .select("id, sealed")
+            .in_("id", ids)
+            .execute()
+        )
+        rows = resp.data or []
+    except Exception:
+        return set(ids)
+    unsealed = {
+        str(row["id"])
+        for row in rows
+        if row.get("id") is not None and row.get("sealed") is False
+    }
+    return {sid for sid in ids if sid not in unsealed}
+
+
+_SEALED_SESSION_BAND_COLS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
+
+
+def redact_sealed_session_rows(rows, sealed_sittings: set[str]) -> None:
+    """In-place redaction of graded band fields for rows linked to sealed sittings."""
+    if not rows or not sealed_sittings:
+        return
+    for row in rows:
+        sid = row.get("sitting_id")
+        if sid and str(sid) in sealed_sittings:
+            row["results_sealed"] = True
+            for band_col in _SEALED_SESSION_BAND_COLS:
+                if band_col in row:
+                    row[band_col] = None
 
 
 # C3 — statuses that mean "this student is ACTIVELY SEATED right now".
@@ -984,13 +1030,19 @@ def self_paced_state(sitting: dict, exam: dict, timeline) -> dict:
     """Learner-facing per-section state of a chain sitting (FR-014)."""
     released = sitting.get("status") == "released"
     current = timeline.current_section
+    now = _now()
+    starts_in = 0
     sections = []
     for w in timeline.sections:
         if w.submitted_at is not None:
             status = "released" if released else "submitted"
         elif w.section == current:
             status = "in_progress"
-        elif w.deadline <= _now():
+            # Only with MOCK_SELF_PACED_GAP_SECONDS > 0: the current section
+            # opens after the gap. Relative seconds, so the runner's countdown
+            # does not depend on the device clock.
+            starts_in = max(0, math.ceil((w.starts_at - now).total_seconds()))
+        elif w.deadline <= now:
             status = "submitted"  # time ran out; the server collects it
         else:
             status = "not_started"
@@ -1005,6 +1057,7 @@ def self_paced_state(sitting: dict, exam: dict, timeline) -> dict:
         "expected_end_at": timeline.expected_end_at.isoformat() if timeline.expected_end_at else None,
         "current_section": current,
         "section_time_left_seconds": timeline.section_time_left_seconds,
+        "starts_in_seconds": starts_in,
         "gap_seconds": _self_paced_gap_seconds(),
         "open_until": sitting.get("retake_open_until"),
         "total_seconds": sum(_section_duration_seconds(exam, s) for s in _sitting_sections(sitting, exam)),
@@ -1050,6 +1103,11 @@ def create_sitting(user_id: str, code: str) -> dict:
         if row.get("assigned_skills") == ["speaking"] and row["status"] in ("registered", "lrw_in_progress"):
             row = _reconcile_terminal(row["id"], exam)
         return {**row, "created": False}
+
+    # FR-016 maintenance: only a NEW sitting is refused. The resume branch above
+    # already returned, so a mid-exam learner is never locked out.
+    from services.maintenance_guard import block_new_work
+    block_new_work()
 
     # FR-014 (flag on, exam with audience rows): the list decides who may sit;
     # someone not on it gets the unknown-code 404. One sitting per learner:
@@ -1698,6 +1756,8 @@ def lr_skill_states(sitting: dict) -> list:
       self_check_only — reference-answer review, no auto-scored questions
       mixed_no_band — scored and reference-answer questions, no official band
       no_band      — a paper without exactly 40 auto-scored questions
+      general_training_raw — Reading General Training (no Phase-1 band table yet;
+                             surface raw score instead of "below table")
       below_table  — answered some, scored too low for the published table
                      (e.g. 3/40): a real attempt, just no band to give
 
@@ -1723,9 +1783,12 @@ def lr_skill_states(sitting: dict) -> list:
             out.append({"skill": skill, "state": "no_attempt",
                         "score": None, "max": None, "answered": None})
             continue
-        rows = supabase_admin.table(table).select(
-            "score, band_estimate, grading_details",
-        ).eq("id", str(aid)).limit(1).execute().data
+        cols = (
+            "test_id, score, band_estimate, grading_details"
+            if skill == "reading"
+            else "score, band_estimate, grading_details"
+        )
+        rows = supabase_admin.table(table).select(cols).eq("id", str(aid)).limit(1).execute().data
         if not rows:
             # The sitting points at an attempt that isn't there — broken data, not
             # a blank paper. "Never received" is the honest thing to say.
@@ -1736,6 +1799,20 @@ def lr_skill_states(sitting: dict) -> list:
         gd = r.get("grading_details") or []
         answered = sum(1 for q in gd if str(q.get("user_answer") or "").strip())
         mode = score_mode(gd) if skill == "listening" else "scored"
+        module = None
+        if skill == "reading" and mode == "scored" and r.get("band_estimate") is None and answered > 0:
+            test_id = r.get("test_id")
+            if test_id:
+                t_rows = (
+                    supabase_admin.table("reading_tests")
+                    .select("module")
+                    .eq("id", str(test_id))
+                    .limit(1)
+                    .execute()
+                    .data
+                )
+                if t_rows and isinstance(t_rows[0], dict):
+                    module = t_rows[0].get("module")
         if mode == "self_check_only":
             state = "self_check_only"
         elif mode == "mixed":
@@ -1746,6 +1823,8 @@ def lr_skill_states(sitting: dict) -> list:
             state = "scored"
         elif answered == 0:
             state = "no_answers"
+        elif module == "general_training":
+            state = "general_training_raw"
         else:
             state = "below_table"
         out.append({

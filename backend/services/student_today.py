@@ -23,9 +23,10 @@ import asyncio
 import logging
 import math
 import re
+import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,13 @@ _RESUME_SOURCES = (
     ("dictation", "dictation_attempts", "test_id, section_num, class_assignment_item_id"),
 )
 
+# Tables in _RESUME_SOURCES that carry a `sitting_id` column (`dictation_attempts` does not).
+_RESUME_HAS_SITTING_ID = frozenset({
+    "sessions",
+    "reading_test_attempts",
+    "listening_test_attempts",
+})
+
 
 def _titles(sb, table: str, ids: List[str]) -> Dict[str, str]:
     if not ids:
@@ -164,13 +172,17 @@ def _reading_codes(sb, ids: List[str]) -> Dict[str, str]:
 def build_resume(sb, user_id: str, now: datetime) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     for kind, table, extra in _RESUME_SOURCES:
-        rows = (
+        q = (
             sb.table(table)
             .select(f"id, status, started_at, resume_expires_at, {extra}")
             .eq("user_id", user_id)
             .eq("status", "in_progress")
             .gt("resume_expires_at", _iso(now))
-            .order("started_at", desc=True)
+        )
+        if table in _RESUME_HAS_SITTING_ID:
+            q = q.is_("sitting_id", "null")
+        rows = (
+            q.order("started_at", desc=True)
             .limit(RESUME_LIMIT)
             .execute()
         ).data or []
@@ -266,17 +278,30 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
     student_ids = [str(r["id"]) for r in (
         sb.table("students").select("id").eq("user_id", user_id).execute().data or [])]
     if student_ids:
-        essays = (
-            sb.table("writing_essays")
-            .select("id, task_type, delivered_at")
-            .in_("student_id", student_ids)
-            .eq("status", "delivered")
-            .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
-            .gte("delivered_at", _iso(floor))
-            .order("delivered_at")
-            .limit(NEW_RESULTS_SCAN)
-            .execute()
-        ).data or []
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
+        essays = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: (
+                    apply_committed_essay_filter(
+                        sb.table("writing_essays")
+                        .select(f"id, task_type, delivered_at{extra}")
+                        .in_("student_id", student_ids)
+                        .eq("status", "delivered")
+                        .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
+                        .gte("delivered_at", _iso(floor)),
+                        flt,
+                    )
+                    .order("delivered_at")
+                    .limit(NEW_RESULTS_SCAN)
+                    .execute()
+                ).data or []
+            )
+        )
         for e in essays:
             ts = _parse_ts(e.get("delivered_at"))
             if ts is None:
@@ -379,12 +404,121 @@ def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080
     return None
 
 
-def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 error book
-    return None
+_today_thread = threading.local()
+
+
+def _run_with_today_context(db: Any, now: datetime, fn: Callable[[], Any]) -> Any:
+    prev_db = getattr(_today_thread, "db", None)
+    prev_now = getattr(_today_thread, "now", None)
+    _today_thread.db = db
+    _today_thread.now = now
+    try:
+        return fn()
+    finally:
+        _today_thread.db = prev_db
+        _today_thread.now = prev_now
+
+
+def _repeat_error_for(user_id: str) -> Optional[Dict[str, Any]]:  # GOI-12 / G12-A1
+    from services import grammar_weak_areas
+    from services.grammar_content import grammar_service
+
+    db = getattr(_today_thread, "db", None)
+    if db is None:
+        from database import supabase_admin as db
+    now = getattr(_today_thread, "now", None) or datetime.now(timezone.utc)
+    areas, rec_rows = grammar_weak_areas.load_weak_areas_for_user(
+        db, user_id, now=now, get_article=grammar_service.get_article_by_slug, practice_db=db,
+    )
+    if not areas:
+        return None
+    top = areas[0]
+    slug = str(top.get("tag") or "").strip()
+    article = grammar_service.get_article_by_slug(slug) if slug else None
+    if not article:
+        return None
+    category = str(article.get("category") or top.get("category") or "").strip()
+    review_href = (
+        f"/grammar/{quote(category, safe='')}/{quote(slug, safe='')}"
+        if category and slug
+        else None
+    )
+    remaining = max(0, int(top["occurrence_count"]))
+    since = (now - timedelta(days=grammar_weak_areas.WINDOW_DAYS)).isoformat()
+    completed_sess_ids: set[str] = set()
+    try:
+        sess_rows = (
+            db.table("sessions")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .gte("completed_at", since)
+            .execute()
+        ).data or []
+        completed_sess_ids.update(r["id"] for r in sess_rows if r.get("id"))
+    except Exception:  # noqa: BLE001 — fall back to recommendation session count
+        pass
+    error_count, total_count = grammar_weak_areas.recent_session_ratio(
+        rec_rows, slug, remaining, completed_sess_ids,
+    )
+    if not error_count:
+        return None
+    return {
+        "label": str(article.get("title") or top.get("label_vi") or slug),
+        "count": error_count,
+        "of": total_count,
+        "review_href": review_href,
+        "total_errors": len(areas),
+    }
+
+
+def _format_next_lesson(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not found:
+        return None
+    return {
+        "course_code": found["course_code"],
+        "course_name": found["course_title"],
+        "stage_no": found["stage_no"],
+        "lesson_code": found["lesson_code"],
+        "lesson_no": found["lesson_no"],
+        "lesson_count": found["lesson_count"],
+        "title": found["title"],
+        "video_seconds": found["video_seconds"],
+        "practice_items": found["practice_items"],
+        "resume_seconds": found["video_position_seconds"],
+        "href": f"/course/learn/{found['course_code']}/{found['lesson_code']}",
+    }
+
+
+def _format_completed_course(found: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not found:
+        return None
+    code = found.get("course_code")
+    title = str(found.get("course_title") or code or "").strip()
+    if not title:
+        return None
+    return {
+        "course_code": code,
+        "course_name": title,
+        "lesson_count": int(found.get("lesson_count") or 0),
+        "href": f"/course?{urlencode({'course': code})}" if code else "/course",
+    }
 
 
 def _next_lesson_for(user_id: str) -> Optional[Dict[str, Any]]:  # COURSELESSON-0064
-    return None
+    """The only adapter between ``course_outline.next_lesson`` and the 0063
+    contract (plan 5.3): renames fields and builds ``href``; no extra query.
+    A failed read raises; ``assemble_today`` logs it and hides the card
+    (``take`` records it as a failed part, the page still renders)."""
+    from services import course_outline
+    return _format_next_lesson(course_outline.next_lesson(user_id))
+
+
+def _course_state_for(user_id: str) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    from services import course_outline
+    nxt, completed = course_outline.today_course_state(user_id)
+    next_card = _format_next_lesson(nxt)
+    return next_card, (_format_completed_course(completed) if next_card is None else None)
 
 
 def _open_surveys_for(user_id: str) -> List[Dict[str, Any]]:  # GOI-13
@@ -482,6 +616,10 @@ async def get_today_concurrent(
             "assigned": lambda: _visible_assignments_for(user_id, account_name, now),
             "resume": lambda: build_resume(make_sb(), user_id, now),
             "new_results": lambda: build_new_results(make_sb(), user_id, now),
+            "course_state": lambda: _course_state_for(user_id),
+            "repeat_error": lambda: _run_with_today_context(
+                make_sb(), now, lambda: _safe_repeat_error(user_id),
+            ),
         })
     outcomes = await asyncio.gather(*(asyncio.to_thread(fn) for fn in parts.values()),
                                     return_exceptions=True)
@@ -523,6 +661,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         return {
             "student": {"name": name},
             "next_lesson": None,
+            "completed_course": None,
             **assigned,
             "resume": [],
             "state": state,
@@ -539,9 +678,17 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
             "mock_exams": [],
             "degraded": [key for key in _DEGRADABLE if key in degraded],
         }
+    if "course_state" in results:
+        next_lesson_val, completed_course_val = take("course_state", (None, None))
+    else:
+        next_lesson_val = take("next_lesson", None)
+        completed_course_val = take("completed_course", None) if next_lesson_val is None else None
+    if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
+        state = "learning"
     return {
         "student": {"name": name},
-        "next_lesson": _next_lesson_for(user_id),
+        "next_lesson": next_lesson_val,
+        "completed_course": completed_course_val,
         **assigned,
         "resume": take("resume", []),
         "state": state,
@@ -552,7 +699,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         "goal": take("goal", None),
         "new_results": new["new_results"],
         "new_results_cursor": new["new_results_cursor"],
-        "repeat_error": _safe_repeat_error(user_id),
+        "repeat_error": results.get("repeat_error") if isinstance(results.get("repeat_error"), dict) else None,
         "trial_today_left": _trial_today_left_for(user_id) if state == "no_course" else None,
         "open_surveys": _open_surveys_for(user_id),
         "mock_exams": _mock_exams_for(user_id),

@@ -1,0 +1,38 @@
+/* Trang bài giảng (COURSELESSON-0064 T19b). Tokens only (`--av2-*`); the video area is
+   dark in both themes (it lives inside VideoFrame / video-player). */
+.main { box-sizing: border-box; max-width: 1040px; margin: 0 auto; padding: var(--av2-space-6) var(--av2-space-4) var(--av2-space-10); display: grid; gap: var(--av2-space-6); color: var(--av2-ink); }
+.header { display: grid; gap: var(--av2-space-2); }
+.kicker.kicker { margin: 0; font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
+.heading { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-24); line-height: var(--av2-lh-tight); font-weight: var(--av2-fw-strong); }
+.done.done { margin: 0; font-size: var(--av2-fs-14); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+
+.layout { display: grid; gap: var(--av2-space-6); grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1024px) { .layout { grid-template-columns: 220px minmax(0, 1fr); align-items: start; } }
+
+.toc { border: var(--av2-rule-w) solid var(--av2-ink); padding: var(--av2-space-5); background: var(--av2-surface); }
+.tocTitle.tocTitle { margin: 0 0 var(--av2-space-3); font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); }
+.tocList { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--av2-space-2); font-size: var(--av2-fs-14); }
+.tocSub { padding-left: var(--av2-space-4); }
+.tocList a { color: var(--av2-ink); }
+
+.body { min-width: 0; font-size: var(--av2-fs-16); line-height: var(--av2-lh-body); overflow-wrap: anywhere; }
+.body h2, .body h3 { font-family: var(--av2-font-serif); line-height: var(--av2-lh-tight); scroll-margin-top: var(--av2-space-8); }
+.body img, .body table { max-width: 100%; }
+.body pre { overflow-x: auto; }
+
+.markRead { display: flex; }
+
+.pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--av2-space-5); border-top: var(--av2-rule-w) solid var(--av2-ink); padding-top: var(--av2-space-5); }
+.pagerLink { display: grid; gap: var(--av2-space-1); max-width: 48%; min-width: 0; color: var(--av2-ink); text-decoration: none; font-weight: var(--av2-fw-strong); overflow-wrap: anywhere; }
+.pagerNext { margin-left: auto; text-align: right; }
+.pagerLabel { font-size: var(--av2-fs-13); letter-spacing: 0.08em; text-transform: uppercase; color: var(--av2-muted); font-weight: normal; }
+
+.completed { display: grid; gap: var(--av2-space-3); padding: var(--av2-space-5) var(--av2-space-6); background: var(--av2-tint); border-top: var(--av2-rule-w) solid var(--av2-accent); border-bottom: var(--av2-rule-w) solid var(--av2-accent); }
+.completedTitle.completedTitle { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+.completedSummary.completedSummary { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-ink); }
+.completedActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-1); }
+
+.practice { display: grid; gap: var(--av2-space-3); padding: var(--av2-space-5) var(--av2-space-6); border: var(--av2-rule-w) solid var(--av2-ink); background: var(--av2-surface); }
+.practiceTitle.practiceTitle { margin: 0; font-family: var(--av2-font-serif); font-size: var(--av2-fs-18); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
+.practiceMeta.practiceMeta { margin: 0; font-size: var(--av2-fs-14); color: var(--av2-muted); }
+.practiceActions { display: flex; flex-wrap: wrap; gap: var(--av2-space-4); margin-top: var(--av2-space-1); }

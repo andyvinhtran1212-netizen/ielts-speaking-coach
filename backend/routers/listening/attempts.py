@@ -10,8 +10,11 @@ this module (see __init__.py).
 
 from __future__ import annotations
 
+from services.maintenance_guard import ablock_new_work_unless_resuming
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.listening_test_grader import score_fields as listening_score_fields
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -30,6 +33,7 @@ from models.listening_blackeye import (
 )
 from services import listening_blackeye as blackeye
 from starlette.concurrency import run_in_threadpool
+from config import settings
 from database import supabase_admin
 from services.core_attempt_observation import (
     admit_start, bind_owned_attempt, note_abandoned_dictation_attempt, note_abandoned_exam_attempts, note_persisted_exam_result, observe_operation,
@@ -42,6 +46,7 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services import cambridge_access_gate
 from services.class_archive_service import require_class_attempt_accepts_work
 from services.pg_search import ilike_or_filter
 from models.admin_listening_attempts import (
@@ -72,6 +77,9 @@ from ._common import (
     _require_auth, _rows_by_id, admin_router, logger, require_admin, user_router,
 )
 from .student_fulltest import (
+    ListeningAttemptAbandonRequest, ListeningAttemptSubmitRequest,
+    ListeningWriteLeaseRenewRequest, ListeningWriteLeaseRenewResponse,
+    ListeningWriteLeaseTakeResponse,
     PracticeCheckRequest, TestAttemptAnswerPatchRequest,
     _ListeningAttemptPlaybackStartedRequest, _ListeningAttemptRendererAffinityRequest,
     _ListeningAttemptStartRequest, _assert_listening_exam_content_allowed,
@@ -368,11 +376,37 @@ async def get_in_progress_listening_attempt(
             "renderer_affinity": row.get("renderer_affinity"),
             "resume_expires_at": row.get("resume_expires_at"),
             "playback_started_at": row.get("playback_started_at"),
+            # LISTENLEASE-0105 FR-009: a guarded attempt always opens in the
+            # guard-aware room, whatever the page-load room flag says.
+            "write_guarded": await run_in_threadpool(_attempt_write_guarded, str(row["id"])),
         }
     }
 
 
-@user_router.post("/tests/{test_id}/attempts", response_model=BlackEyeAttemptState | dict[str, Any])
+def _has_resumable_programme_attempt(user_id: str, test_id: str) -> bool:
+    """The rows ``fn_acquire_listening_programme_attempt`` (migration 295) resumes instead of replacing:
+    this learner's own standalone, unexpired, report-only ``in_progress`` attempt at the test. An expired
+    row is abandoned and replaced by that function, so it is NEW work here, not a resume."""
+    res = (supabase_admin.table("listening_test_attempts").select("id")
+           .eq("user_id", user_id).eq("test_id", test_id).eq("status", "in_progress")
+           .eq("scoring_policy", "report_only")
+           .is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+           .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
+           .limit(1).execute())
+    return bool(res.data)
+
+
+def _has_blackeye_attempt(user_id: str, test_id: str) -> bool:
+    """``fn_acquire_blackeye_attempt`` (migration 376) keeps ONE standalone attempt per learner and test:
+    any such row, in progress or already submitted, is returned as is; only the absence of one is a create."""
+    res = (supabase_admin.table("listening_test_attempts").select("id")
+           .eq("user_id", user_id).eq("test_id", test_id)
+           .is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+           .limit(1).execute())
+    return bool(res.data)
+
+
+@user_router.post("/tests/{test_id}/attempts", response_model=BlackEyeAttemptState | dict[str, Any], responses=MAINTENANCE_RESPONSES)
 @observe_operation("listening_test", "start", correlate_by=("test_id", "body", "class_item"))
 async def start_listening_test_attempt(
     test_id: uuid.UUID,
@@ -400,7 +434,7 @@ async def start_listening_test_attempt(
     # Verify the test is published + has audio.
     test_res = (
         supabase_admin.table("listening_tests")
-        .select("id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
+        .select("id,test_id,status,exam_only,is_public,public_practice_enabled,full_audio_storage_path,"
                 "assembled_audio_storage_path,scoring_policy,content_package_id,test_type,programme_id,metadata")
         .eq("id", test_id)
         .limit(1)
@@ -410,6 +444,8 @@ async def start_listening_test_attempt(
         raise HTTPException(404, "Test bundle not found or not published")
     test_row = test_res.data[0]
     if blackeye.is_blackeye(test_row):
+        # FR-016: Black Eye start is resume-or-create; only a CREATE is refused.
+        await ablock_new_work_unless_resuming(lambda: _has_blackeye_attempt(user["id"], test_id))
         # Reuse the trusted row; no second test read or generic assembler.
         result = await run_in_threadpool(blackeye.start, supabase_admin, test_row, user["id"], body.blackeye_binding if body else None,
             standalone=standalone, class_item=class_item, purpose=body.purpose if body else None,
@@ -423,6 +459,12 @@ async def start_listening_test_attempt(
     decision = _assert_listening_exam_content_allowed(test_row, user.get("id"), class_item,
         purpose=body.purpose if body and body.purpose else "delivery",
         sitting_id=body.mock_sitting_id if body else None, allow_admission=True)
+    await run_in_threadpool(
+        cambridge_access_gate.require_active_cohort_for_cambridge,
+        supabase_admin,
+        test_row,
+        user.get("id"),
+    )
     if not (test_row.get("full_audio_storage_path")
             or test_row.get("assembled_audio_storage_path")):
         raise HTTPException(422, "Test chưa có audio sẵn sàng.")
@@ -438,6 +480,14 @@ async def start_listening_test_attempt(
             "user_id": user["id"], "status": admitted["status"]}, started=not admitted.get("acquired_existing"))
         from services.mock_attempt_flags import review_flag_state
         return {**admitted, **review_flag_state(supabase_admin, "listening", {"id": admitted["attempt_id"]})}
+
+    # FR-016 maintenance: the mock_delivery branch above is part of a running
+    # sitting and already returned. Standalone programme forms resume-or-create,
+    # so only a CREATE is refused; every other path starts (or restarts) an attempt.
+    await ablock_new_work_unless_resuming(
+        lambda: standalone and _has_resumable_programme_attempt(user["id"], test_id)
+        and test_row.get("scoring_policy") == "report_only"
+    )
 
     # Imported programme forms have one canonical standalone resume-or-create
     # path. The legacy start-over path abandons the previous row before its
@@ -528,24 +578,32 @@ async def start_listening_test_attempt(
         }
 
     # Abandon any open attempts for this (user, test).
-    abandon_query = (
-        supabase_admin.table("listening_test_attempts")
-        .update({"status": "abandoned"})
-        .eq("user_id", user["id"])
-        .eq("test_id", test_id)
-        .eq("status", "in_progress")
-    )
-    if standalone:
-        abandon_query = (
-            abandon_query
-            .is_("class_assignment_item_id", "null")
-            .is_("sitting_id", "null")
-        )
-    if test_row.get("test_type") == "drill":
-        abandon_query = (abandon_query.eq("class_assignment_item_id", class_item) if class_item
-                         else abandon_query.is_("class_assignment_item_id", "null"))
-        abandon_query = abandon_query.is_("sitting_id", "null")
+    def _open_scope(query):
+        query = query.eq("user_id", user["id"]).eq("test_id", test_id).eq("status", "in_progress")
+        if standalone:
+            query = query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+        if test_row.get("test_type") == "drill":
+            query = (query.eq("class_assignment_item_id", class_item) if class_item
+                     else query.is_("class_assignment_item_id", "null"))
+            query = query.is_("sitting_id", "null")
+        return query
+
+    # LISTENLEASE-0105 FR-006: starting over closes the open attempt, which a
+    # tab without the lease must not do to a guarded one (its pending answers
+    # would become unsavable). Only abandon with the token ends a guarded
+    # attempt, so refuse here and leave it open; legacy attempts restart as
+    # before. The bulk UPDATE below also requires "not guarded" so an attempt
+    # that becomes guarded after this check is left alone too.
+    column_known, guarded_open = await asyncio.to_thread(_open_guarded_attempts, _open_scope)
+    if guarded_open:
+        raise _lease_conflict("attempt_guarded")
+    abandon_query = _open_scope(
+        supabase_admin.table("listening_test_attempts").update({"status": "abandoned"}))
+    if column_known:
+        abandon_query = abandon_query.is_("write_guard_at", "null")
     abandoned_result = abandon_query.execute()
+    if column_known and (await asyncio.to_thread(_open_guarded_attempts, _open_scope))[1]:
+        raise _lease_conflict("attempt_guarded")
     note_abandoned_exam_attempts(abandoned_result, test_id=test_id, user_id=user["id"])
 
     attempt_id = str(uuid.uuid4())
@@ -797,6 +855,292 @@ def _mock_sealed(attempt: dict) -> bool:
     return mock_exam_service.is_sealed(sitting_id)
 
 
+# ── LISTENLEASE-0105: per-attempt write lease and compare-and-set ────────────
+# An attempt is "guarded" from the first time its owner takes a write lease
+# until it is submitted or abandoned (write_guard_at, set once, server side).
+# A guarded attempt accepts a save only with the current lease token and the
+# expected stored value (base_value), checked and written in ONE statement
+# (fn_upsert_listening_answer_cas, migration 512). An attempt that never took a
+# lease is legacy: base_value / lease_token are ignored and nothing changes.
+
+
+def _lease_conflict(reason: str, **extra: Any) -> HTTPException:
+    return HTTPException(409, {"reason": reason, **extra}, headers={"Cache-Control": "private, no-store"})
+
+
+def _attempt_is_guarded(attempt: dict) -> bool:
+    return bool(attempt.get("write_guard_at"))
+
+
+def _parse_lease_token(value: Any, *, strict: bool) -> str | None:
+    """The token as a canonical UUID string. A malformed value (wrong type or
+    not a UUID) is a 422 only where the attempt is guarded (strict); elsewhere
+    it is simply not used."""
+    if value is None:
+        return None
+    try:
+        if not isinstance(value, str):
+            raise TypeError("lease_token must be a string")
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        if strict:
+            raise HTTPException(422, "lease_token không hợp lệ.")
+        return None
+
+
+def _lease_digest(token: str) -> str:
+    """What the column stores: hex SHA-256 of the canonical token text. The raw
+    token is never stored, because the owner can read their own attempt row."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _log_lease(attempt_id: str, q_num: int | None, outcome: str) -> None:
+    # FR-008: attempt, question and outcome only. Never the answer text,
+    # base_value or the token.
+    logger.info("[listening-lease] attempt=%s q=%s outcome=%s", attempt_id, q_num, outcome)
+
+
+def _lease_ttl_seconds() -> int:
+    return max(5, min(int(settings.LISTENING_WRITE_LEASE_SECONDS or 60), 600))
+
+
+def _attempt_write_guarded(attempt_id: str) -> bool:
+    """Whether this attempt is in guarded mode, for readers that select an
+    explicit column list. Tolerates a database without migration 512 (the
+    column is absent: the attempt cannot be guarded)."""
+    try:
+        rows = (supabase_admin.table("listening_test_attempts")
+                .select("write_guard_at").eq("id", attempt_id).limit(1).execute().data or [])
+    except Exception:  # noqa: BLE001
+        logger.warning("[listening-lease] write_guard_at unreadable attempt=%s", attempt_id)
+        return False
+    return bool(rows and rows[0].get("write_guard_at"))
+
+
+def _require_current_lease_token(attempt: dict, token: str | None) -> None:
+    """First submit / abandon of a guarded attempt: the token must be the
+    stored one. Expired but not replaced is accepted (expiry is not takeover)."""
+    if token is None:
+        raise _lease_conflict("lease_required")
+    if str(attempt.get("write_lease_token_sha256") or "") != _lease_digest(token):
+        raise _lease_conflict("lease_lost")
+
+
+def _legacy_bound(attempt: dict) -> bool:
+    """The attempt was read as NOT guarded on a database that has migration 512
+    (the row carries the column). The settling UPDATE of such an attempt must
+    still require it to be unguarded at write time, or a takeover between the
+    read and the write would let a legacy settle drop answers another tab holds.
+    Without 512 the column is absent: nothing to bind, nothing can be guarded."""
+    return "write_guard_at" in attempt and not attempt.get("write_guard_at")
+
+
+def _raise_if_became_guarded(fresh: dict) -> None:
+    """A legacy-bound settling UPDATE missed on a still-open attempt that is
+    now guarded: another tab took a lease after the read. The caller sent no
+    token (it believed the attempt legacy), so say so."""
+    if _attempt_is_guarded(fresh) and fresh.get("status") == "in_progress":
+        raise _lease_conflict("lease_required")
+
+
+def _open_guarded_attempts(scope) -> tuple[bool, list]:
+    """(column known, open guarded attempts) inside ``scope`` (the start-over
+    scope). Only attempts still inside their resume window count: an expired one
+    can no longer be saved, submitted or abandoned, so it must not block a new
+    start (it is left untouched, its answers unchanged). A database without migration 512 has no column: ``(False, [])``,
+    nothing can be guarded and the start-over is unchanged."""
+    try:
+        rows = (scope(supabase_admin.table("listening_test_attempts").select("id"))
+                .not_.is_("write_guard_at", "null")
+                .gt("resume_expires_at", datetime.now(timezone.utc).isoformat())
+                .execute().data or [])
+    except APIError as exc:
+        if "write_guard_at" in str(exc):
+            return False, []
+        raise
+    return True, rows
+
+
+def _lease_end_columns(guarded: bool) -> dict:
+    """Submit and abandon end the lease: the token and its expiry are cleared in
+    the same UPDATE that settles the status. Legacy attempts write nothing new."""
+    return {"write_lease_token_sha256": None, "write_lease_expires_at": None} if guarded else {}
+
+
+def _raise_if_lease_replaced(fresh: dict, token: str | None) -> None:
+    """A settling UPDATE bound to ``token`` missed on a still-open guarded
+    attempt: say it was the lease (another tab took it) rather than a generic
+    change, so the client shows the other-tab notice and keeps its answers."""
+    if token is not None and _attempt_is_guarded(fresh) \
+            and str(fresh.get("write_lease_token_sha256") or "") != _lease_digest(token):
+        raise _lease_conflict("lease_lost")
+
+
+def _mock_section_deadline_passed(attempt: dict) -> bool:
+    """True only for an attempt of a mock sitting whose authoritative Listening
+    section clock is at zero. A standalone test has no server timer (0070
+    FR-004/FR-010): the resume expiry or recording length is never a deadline.
+    Fails closed: any doubt means the token is still required."""
+    sitting_id = attempt.get("sitting_id")
+    if not sitting_id:
+        return False
+    try:
+        from services import mock_exam_service as svc
+        sitting = svc.get_sitting(sitting_id)
+        if not sitting:
+            return False
+        exam = svc.get_published_exam_by_id(sitting["mock_exam_id"])
+        if not exam:
+            return False
+        if svc.is_retake(exam):
+            remaining = svc.retake_time_remaining_seconds(sitting, exam, "listening")
+        else:
+            remaining = svc.section_time_remaining_seconds(exam, "listening")
+    except Exception:  # noqa: BLE001
+        logger.warning("[listening-lease] deadline unreadable attempt=%s", attempt.get("id"))
+        return False
+    return remaining is not None and remaining <= 0
+
+
+def _raise_not_open(attempt_id: str, user_id: str) -> None:
+    """The CAS function said the attempt is not open: answer as the save route
+    always did (410 past the resume expiry, 422 once submitted or abandoned)."""
+    fresh = _fetch_attempt_or_404(attempt_id, user_id)
+    require_resume_active(fresh)
+    raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
+
+
+def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswerPatchRequest) -> dict:
+    token = _parse_lease_token(body.lease_token, strict=True)
+    if token is not None:
+        if "base_value" not in body.model_fields_set:
+            raise HTTPException(422, "base_value là bắt buộc khi lưu có lease_token.")
+        if body.base_value is not None and not isinstance(body.base_value, str):
+            raise HTTPException(422, "base_value phải là chuỗi hoặc null.")
+    res = supabase_admin.rpc("fn_upsert_listening_answer_cas", {
+        "p_attempt_id":  attempt_id,
+        "p_user_id":     str(attempt.get("user_id")),
+        "p_q_num":       body.q_num,
+        "p_user_answer": body.user_answer,
+        "p_base_value":  body.base_value,
+        "p_token":       token,
+        "p_ttl_seconds": _lease_ttl_seconds(),
+    }).execute()
+    out = res.data or {}
+    if out.get("ok"):
+        _log_lease(attempt_id, body.q_num, "ok")
+        return out
+    reason = out.get("reason")
+    if reason == "not_found":
+        raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
+    if reason == "not_open":
+        _raise_not_open(attempt_id, str(attempt.get("user_id")))
+    if reason == "answer_conflict":
+        _log_lease(attempt_id, body.q_num, "answer_conflict")
+        raise _lease_conflict("answer_conflict", stored_value=out.get("stored_value"))
+    if reason in ("lease_required", "lease_lost", "lease_expired"):
+        _log_lease(attempt_id, body.q_num, reason)
+        raise _lease_conflict(reason)
+    raise _lease_conflict("attempt_changed")
+
+
+@user_router.post(
+    "/tests/attempts/{attempt_id}/write-lease",
+    response_model=ListeningWriteLeaseTakeResponse,
+)
+async def take_listening_write_lease(
+    attempt_id: uuid.UUID,
+    authorization: str | None = Header(default=None),
+):
+    """LISTENLEASE-0105 FR-002/FR-003: take (or re-take) the write lease.
+
+    Only the owner's in-progress, self-saving Listening test attempt. The first
+    take puts the attempt in guarded mode, which only
+    ``LISTENING_WRITE_GUARD_ENABLED`` admits: with the setting off an attempt
+    that is not yet guarded answers 404 and stays legacy, while a guarded one
+    can always re-take. A new token replaces any earlier one."""
+    attempt_id = str(attempt_id)
+    user = await _require_auth(authorization)
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
+    bind_owned_attempt(attempt)
+    not_found = HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
+    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+        raise not_found
+    if attempt.get("status") != "in_progress":
+        raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
+    require_resume_active(attempt)
+    guarded = _attempt_is_guarded(attempt)
+    admission = bool(settings.LISTENING_WRITE_GUARD_ENABLED)
+    if not guarded and not admission:
+        raise not_found
+    await asyncio.to_thread(
+        require_class_attempt_accepts_work, supabase_admin, attempt, surface="listening")
+    if ((attempt.get("scoring_policy") or "diagnostic") == "diagnostic"
+            and await asyncio.to_thread(_attempt_test_type, attempt) == "practice"):
+        raise not_found     # a Luyện nhanh run never saves through PATCH
+    ttl = _lease_ttl_seconds()
+    res = await asyncio.to_thread(lambda: supabase_admin.rpc("fn_listening_take_write_lease", {
+        "p_attempt_id": attempt_id, "p_user_id": str(user["id"]),
+        "p_ttl_seconds": ttl, "p_allow_new": admission,
+    }).execute())
+    out = res.data
+    if not out:
+        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
+        if fresh.get("status") == "in_progress":
+            require_resume_active(fresh)
+        raise HTTPException(
+            422 if fresh.get("status") != "in_progress" else 404,
+            "Attempt đã submit hoặc abandoned — không thể edit."
+            if fresh.get("status") != "in_progress" else "Attempt not found",
+            headers={"Cache-Control": "private, no-store"})
+    _log_lease(attempt_id, None, "lease_taken")
+    from starlette.responses import JSONResponse
+    return JSONResponse(
+        {"lease_token": str(out["lease_token"]), "expires_in_seconds": ttl},
+        headers={"Cache-Control": "private, no-store"})
+
+
+@user_router.post(
+    "/tests/attempts/{attempt_id}/write-lease/renew",
+    response_model=ListeningWriteLeaseRenewResponse,
+)
+async def renew_listening_write_lease(
+    attempt_id: uuid.UUID,
+    body: ListeningWriteLeaseRenewRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Renew succeeds only while the caller's token is still the stored one,
+    even if it expired. Once another tab took the lease the old token never
+    renews: 409 ``lease_lost``."""
+    attempt_id = str(attempt_id)
+    user = await _require_auth(authorization)
+    attempt = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
+    bind_owned_attempt(attempt)
+    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+        raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
+    if attempt.get("status") != "in_progress":
+        raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
+    require_resume_active(attempt)
+    if not _attempt_is_guarded(attempt):
+        raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
+    token = _parse_lease_token(body.lease_token, strict=True)
+    ttl = _lease_ttl_seconds()
+    res = await asyncio.to_thread(lambda: supabase_admin.rpc("fn_listening_renew_write_lease", {
+        "p_attempt_id": attempt_id, "p_user_id": str(user["id"]),
+        "p_token": token, "p_ttl_seconds": ttl,
+    }).execute())
+    if not res.data:
+        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
+        if fresh.get("status") == "in_progress":
+            require_resume_active(fresh)
+        else:
+            raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
+        _log_lease(attempt_id, None, "lease_lost")
+        raise _lease_conflict("lease_lost")
+    from starlette.responses import JSONResponse
+    return JSONResponse({"expires_in_seconds": ttl}, headers={"Cache-Control": "private, no-store"})
+
+
 @user_router.patch("/tests/attempts/{attempt_id}/answers", response_model=BlackEyeSaveAck | dict[str, Any])
 # This shared route accepts Black Eye answers: retry correlation must never
 # retain an answer-derived digest. The client operation ID scopes each intent.
@@ -847,6 +1191,22 @@ async def patch_listening_test_attempt_answer(
             "Luyện nhanh chấm từng câu theo lần trả lời đầu — dùng POST .../check.",
         )
 
+    if _attempt_is_guarded(attempt):
+        out = await asyncio.to_thread(_save_guarded_answer, attempt_id, attempt, body)
+        recorded = False
+        if out.get("applied"):
+            from services import mock_correction_service
+            recorded = await asyncio.to_thread(
+                mock_correction_service.record_answer_commit,
+                "listening", attempt_id, attempt.get("user_id"), body.q_num,
+                body.user_answer or "",
+            )
+        return {
+            "attempt_id": attempt_id,
+            "answer_count": out.get("answer_count"),
+            "performance_event_recorded": recorded,
+        }
+
     res = supabase_admin.rpc("fn_upsert_listening_answer", {
         "p_attempt_id":  attempt_id,
         "p_q_num":       body.q_num,
@@ -854,6 +1214,13 @@ async def patch_listening_test_attempt_answer(
     }).execute()
     count = res.data
     if count is None:
+        # LISTENLEASE-0105: the legacy function refuses an attempt that became
+        # guarded after the read above (its write is NULL, nothing stored): a
+        # guard-unaware writer must not overwrite, so say lease_required.
+        fresh = await asyncio.to_thread(_fetch_attempt_or_404, attempt_id, user["id"])
+        if (_attempt_is_guarded(fresh) and fresh.get("status") == "in_progress"
+                and is_resume_active(fresh)):
+            raise _lease_conflict("lease_required")
         # The RPC also enforces status='in_progress', so a NULL here means the
         # attempt was submitted between the check above and the write — a real
         # race, and the honest answer is that the edit did not land.
@@ -1307,6 +1674,7 @@ async def check_listening_practice_answer(
 @observe_operation("listening_test", "submit", correlate_by=("attempt_id",))
 async def submit_listening_test_attempt(
     attempt_id: uuid.UUID,
+    body: ListeningAttemptSubmitRequest | None = None,
     authorization: str | None = Header(default=None),
 ):
     """Finalize a student attempt: load the test's answer key, grade
@@ -1376,6 +1744,16 @@ async def submit_listening_test_attempt(
     if attempt.get("status") != "in_progress":
         raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
     require_resume_active(attempt)
+    # LISTENLEASE-0105 FR-006: the first submit of a guarded attempt needs the
+    # current lease token, bound into the settling UPDATE below. Only a timed
+    # mock attempt whose authoritative section deadline passed settles without
+    # one. A legacy attempt is untouched (no token, no extra column written).
+    lease_bind: str | None = None
+    guarded_submit = _attempt_is_guarded(attempt)
+    legacy_bound = _legacy_bound(attempt)
+    if guarded_submit and not await asyncio.to_thread(_mock_section_deadline_passed, attempt):
+        lease_bind = _parse_lease_token(body.lease_token if body else None, strict=True)
+        _require_current_lease_token(attempt, lease_bind)
     graded_answers = attempt.get("answers") or []
 
     # Pull the test's exercises + extract the answer key.
@@ -1425,17 +1803,25 @@ async def submit_listening_test_attempt(
                 "trap_analytics": {},
                 "result_summary": summary,
                 "submitted_at": now_iso,
+                **_lease_end_columns(guarded_submit),
             })
             .eq("id", attempt_id)
             .eq("status", "in_progress")
             .eq("answers", json.dumps(graded_answers))
             .gt("resume_expires_at", now_iso)
-            .execute()
         )
+        if lease_bind is not None:
+            finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
+        elif legacy_bound:
+            finalized = finalized.is_("write_guard_at", "null")
+        finalized = finalized.execute()
         if not finalized.data:
             fresh = _fetch_attempt_or_404(attempt_id, user["id"])
             if fresh.get("status") == "in_progress":
                 require_resume_active(fresh)
+                _raise_if_lease_replaced(fresh, lease_bind)
+                if legacy_bound:
+                    _raise_if_became_guarded(fresh)
             raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
         return {
             "attempt_id": attempt_id,
@@ -1465,17 +1851,25 @@ async def submit_listening_test_attempt(
             "trap_analytics":  result["trap_analytics"],
             "band_estimate":   result["band_estimate"],
             "submitted_at":    now_iso,
+            **_lease_end_columns(guarded_submit),
         })
         .eq("id", attempt_id)
         .eq("status", "in_progress")
         .eq("answers", json.dumps(graded_answers))
         .gt("resume_expires_at", now_iso)
-        .execute()
     )
+    if lease_bind is not None:
+        finalized = finalized.eq("write_lease_token_sha256", _lease_digest(lease_bind))
+    elif legacy_bound:
+        finalized = finalized.is_("write_guard_at", "null")
+    finalized = finalized.execute()
     if not finalized.data:
         fresh = _fetch_attempt_or_404(attempt_id, user["id"])
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
+            _raise_if_lease_replaced(fresh, lease_bind)
+            if legacy_bound:
+                _raise_if_became_guarded(fresh)
         raise HTTPException(409, "Attempt đã thay đổi; hãy tải lại trạng thái.")
 
     note_persisted_exam_result(finalized.data[0], expected_questions=answer_key)
@@ -1536,7 +1930,9 @@ def _abandon_conflict(reason: str) -> HTTPException:
     return HTTPException(409, {"reason": reason}, headers=_NO_STORE)
 
 
-def _abandon_listening_attempt(attempt_id: str, user_id: str) -> tuple[dict, list, str]:
+def _abandon_listening_attempt(
+    attempt_id: str, user_id: str, lease_token: str | None = None,
+) -> tuple[dict, list, str]:
     """One conditional UPDATE (CAS on status), then a re-read to explain a miss.
 
     Only the learner's own self-selected attempt closes: no class item, no
@@ -1555,17 +1951,33 @@ def _abandon_listening_attempt(attempt_id: str, user_id: str) -> tuple[dict, lis
         # submitted); it is not a self-selected exam-room test.
         raise _abandon_conflict("not_self_selected")
     now_iso = datetime.now(timezone.utc).isoformat()
-    closed = (
+    # LISTENLEASE-0105 FR-006: abandoning a still-open guarded attempt needs the
+    # current lease token (bound into the UPDATE). A repeat on an already
+    # abandoned attempt stays tokenless, and a mock/class attempt keeps its own
+    # not_self_selected answer.
+    guarded = (_attempt_is_guarded(attempt) and attempt.get("status") == "in_progress"
+               and not attempt.get("sitting_id") and not attempt.get("class_assignment_item_id")
+               and is_resume_active(attempt))
+    bind: str | None = None
+    if guarded:
+        bind = _parse_lease_token(lease_token, strict=True)
+        _require_current_lease_token(attempt, bind)
+    query = (
         supabase_admin.table("listening_test_attempts")
-        .update({"status": "abandoned", "updated_at": now_iso})
+        .update({"status": "abandoned", "updated_at": now_iso, **_lease_end_columns(guarded)})
         .eq("id", attempt_id)
         .eq("user_id", user_id)
         .eq("status", "in_progress")
         .is_("sitting_id", "null")
         .is_("class_assignment_item_id", "null")
         .gt("resume_expires_at", now_iso)
-        .execute().data or []
     )
+    legacy_bound = (not guarded) and _legacy_bound(attempt)
+    if bind is not None:
+        query = query.eq("write_lease_token_sha256", _lease_digest(bind))
+    elif legacy_bound:
+        query = query.is_("write_guard_at", "null")
+    closed = query.execute().data or []
     body = {"attempt_id": attempt_id, "status": "abandoned"}
     if closed:
         return body, closed, str(attempt.get("test_id"))
@@ -1579,6 +1991,9 @@ def _abandon_listening_attempt(attempt_id: str, user_id: str) -> tuple[dict, lis
         raise _abandon_conflict("not_self_selected")
     if status == "in_progress" and not is_resume_active(fresh):
         raise _abandon_conflict("resume_expired")
+    _raise_if_lease_replaced(fresh, bind)
+    if legacy_bound and _attempt_is_guarded(fresh) and status == "in_progress":
+        raise _abandon_conflict("lease_required")
     raise _abandon_conflict("attempt_changed")
 
 
@@ -1588,6 +2003,7 @@ def _abandon_listening_attempt(attempt_id: str, user_id: str) -> tuple[dict, lis
 )
 async def abandon_listening_test_attempt(
     attempt_id: uuid.UUID,
+    body: ListeningAttemptAbandonRequest | None = None,
     authorization: str | None = Header(default=None),
 ):
     """EXAMLISTENT-0070 FR-012: abandon a self-selected Listening test.
@@ -1599,7 +2015,8 @@ async def abandon_listening_test_attempt(
     "Start test" creates a new attempt.
     """
     user = await _require_auth(authorization)
-    result, closed, test_id = await asyncio.to_thread(_abandon_listening_attempt, str(attempt_id), user["id"])
+    result, closed, test_id = await asyncio.to_thread(
+        _abandon_listening_attempt, str(attempt_id), user["id"], body.lease_token if body else None)
     if closed:
         # The same core-evidence receipt as the start-over path
         # (note_abandoned_exam_attempts), written after the committed write.
@@ -1712,7 +2129,12 @@ async def get_listening_test_attempt_review(
                 409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
             )
 
-    review = _assemble_listening_review(attempt, attempt_id)
+    review = _assemble_listening_review(
+        attempt,
+        attempt_id,
+        viewer_user_id=user["id"],
+        enforce_cambridge_gate=not is_admin,
+    )
     # LEARNERCORE-0063 FR-109: the questions the caller already flagged here.
     from services.review_notes import my_flagged_q_nums
     review["my_flagged_q_nums"] = await asyncio.to_thread(

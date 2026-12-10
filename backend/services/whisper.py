@@ -40,8 +40,17 @@ import httpx
 from openai import AsyncOpenAI
 
 from config import settings
+from services.model_retirement import ModelRetiredError, guard_model
 
 logger = logging.getLogger(__name__)
+
+
+def _guard_stt_model(model: str) -> None:
+    try:
+        guard_model(model)
+    except ModelRetiredError:
+        logger.error("[stt] config_invalid model=%s", model)
+        raise
 
 _STT_TIMEOUT_SECONDS = 120.0
 
@@ -70,8 +79,10 @@ def _probe_duration_seconds(*, audio_bytes: bytes | None = None, path: str | Non
     non-verbose_json model). Returns 0.0 if ffprobe is unavailable or fails —
     the caller then treats duration as unknown, exactly as before.
     """
+    whitelist = "file" if path is not None else "pipe"
     cmd = [
         "ffprobe", "-v", "error",
+        "-protocol_whitelist", whitelist,
         "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1",
     ]
@@ -147,11 +158,16 @@ async def transcribe_audio(audio_file_path: str) -> dict:
     if not os.path.isfile(audio_file_path):
         raise FileNotFoundError(f"File không tồn tại: {audio_file_path}")
 
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("speaking_stt")
+
+    model = _stt_model()
+    _guard_stt_model(model)
+
     client = _get_client()
 
     logger.info("Whisper: bắt đầu transcribe %s", audio_file_path)
 
-    model = _stt_model()
     with open(audio_file_path, "rb") as f:
         response = await client.audio.transcriptions.create(
             model=model,
@@ -214,10 +230,11 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
     Returns:
         Same schema as :func:`transcribe_audio`.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("speaking_stt")
     from services import provider_fixtures
     if provider_fixtures.fixture_mode_enabled():
         return provider_fixtures.fixture_transcription(filename)
-    client = _get_client()
 
     size_mb = len(audio_bytes) / (1024 * 1024)
     logger.info("Whisper: transcribe_from_bytes — %.2f MB, filename=%s", size_mb, filename)
@@ -228,9 +245,12 @@ async def transcribe_from_bytes(audio_bytes: bytes, filename: str = "audio.webm"
             "Whisper API giới hạn 25 MB mỗi request."
         )
 
+    model = _stt_model()
+    _guard_stt_model(model)
+
+    client = _get_client()
     buffer = io.BytesIO(audio_bytes)
 
-    model = _stt_model()
     # audit #8 — request word-level timestamps when enabled (verbose_json only).
     # MUST include "segment" too: the API returns ONLY the requested granularities,
     # so asking for word alone would drop response.segments — which the reliability
@@ -290,6 +310,8 @@ async def transcribe_from_url(audio_url: str) -> dict:
         httpx.HTTPError: Nếu download thất bại.
         RuntimeError: Nếu OPENAI_API_KEY chưa cấu hình.
     """
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("speaking_stt")
     from services import provider_fixtures
     if provider_fixtures.fixture_mode_enabled():
         return provider_fixtures.fixture_transcription()

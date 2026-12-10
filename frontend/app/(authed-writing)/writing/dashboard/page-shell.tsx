@@ -88,7 +88,7 @@ export function WritingShell() {
               <strong className="wd-preview-banner__title block mb-1">Chế độ xem trước</strong>
               <p className="wd-preview-banner__body">
                 Quyền Writing chưa được kích hoạt cho tài khoản này. Bạn vẫn có thể xem
-                các bài đã nộp trước đây — liên hệ giảng viên để được kích hoạt
+                các bài đã nộp trước đây — liên hệ giáo viên để được kích hoạt
                 tính năng nộp bài mới.
               </p>
             </div>
@@ -104,6 +104,7 @@ export function WritingShell() {
               <button id="tab-essays" type="button" className="tab-btn">
                 📝 Bài đã nộp
                 <span id="essays-count" className="ml-1 text-xs text-gray-500"></span>
+                <span id="essays-new-badge" className="essay-new-badge ml-1 hidden"></span>
               </button>
               <button id="tab-tips" type="button" className="tab-btn">
                 💡 Mẹo viết
@@ -136,7 +137,13 @@ export function WritingShell() {
             <div id="assignments-empty" className="wd-empty hidden">
               <div className="wd-empty__icon" aria-hidden="true">📋</div>
               <p className="wd-empty__title">Bạn chưa có bài giao nào</p>
-              <p className="wd-empty__hint">Khi giảng viên giao đề, bạn sẽ thấy ở đây.</p>
+              <p className="wd-empty__hint">Khi giáo viên giao đề, bạn sẽ thấy ở đây.</p>
+              <div className="wd-empty__actions">
+                <button id="assignments-empty-prompt-bank" type="button" className="btn-primary hidden" hidden>
+                  Chọn từ Kho đề
+                </button>
+                <a className="btn-secondary" href="/grammar">Ôn Grammar Wiki</a>
+              </div>
             </div>
           </section>
 
@@ -166,7 +173,7 @@ export function WritingShell() {
             <div id="empty-state" className="wd-empty hidden">
               <div className="wd-empty__icon" aria-hidden="true">📝</div>
               <p className="wd-empty__title">Bạn chưa có bài viết nào</p>
-              <p className="wd-empty__hint">Hãy nộp bài đầu tiên qua thẻ "Bài giao" hoặc qua giảng viên của bạn.</p>
+              <p className="wd-empty__hint">Hãy nộp bài đầu tiên qua thẻ "Bài giao" hoặc qua giáo viên của bạn.</p>
             </div>
             <div id="filter-empty-state" className="wd-empty wd-empty--compact hidden">
               <p className="wd-empty__hint">Không có bài nào trong nhóm này.</p>
@@ -214,7 +221,7 @@ export function WritingShell() {
             <div id="tips-empty" className="wd-empty hidden">
               <div className="wd-empty__icon" aria-hidden="true">💡</div>
               <p className="wd-empty__title">Chưa có mẹo nào</p>
-              <p className="wd-empty__hint">Giảng viên sẽ đăng mẹo viết sớm — bạn quay lại sau nhé.</p>
+              <p className="wd-empty__hint">Giáo viên sẽ đăng mẹo viết sớm — bạn quay lại sau nhé.</p>
             </div>
             <div id="tips-error" className="wd-empty wd-empty--compact hidden" role="alert">
               <p className="wd-empty__hint" id="tips-error-msg">Không tải được mẹo viết.</p>
@@ -222,8 +229,9 @@ export function WritingShell() {
             </div>
           </section>
 
-          {/* Tab 4 — Kho đề (R1: public prompt-bank browse, flag-gated). Browse-only. */}
+          {/* Tab 4 — Kho đề (R1: public prompt-bank browse + D-020 self-practice when enabled). */}
           <section id="content-prompt-bank" className="hidden">
+            <div id="pb-self-practice-banner" className="wd-self-practice-banner hidden" role="status"></div>
             <nav id="pb-filter-tabs" className="flex gap-1 mb-4 border-b border-white/5 pb-1 overflow-x-auto"
                  aria-label="Lọc đề theo loại task">
               <button type="button" className="essay-filter-btn is-active" data-pb-filter="all">
@@ -241,6 +249,7 @@ export function WritingShell() {
             </nav>
             <div id="pb-list" className="space-y-3"></div>
           </section>
+          <div id="writing-delivered-notice" className="wd-submit-notice wd-delivered-notice is-success hidden" role="status"></div>
         </div>
       </main>
 
@@ -259,6 +268,7 @@ export function WritingShell() {
             </button>
           </header>
           <div id="tip-modal-body" className="md-body"></div>
+          <div id="tip-modal-footer" className="wd-tip-modal__footer hidden"></div>
         </div>
       </div>
 
@@ -318,7 +328,7 @@ export function WritingShell() {
 
                 {/* Optional admin instructions */}
                 <div id="modal-instructions" className="wd-modal-instructions hidden">
-                  <strong>Lưu ý từ giảng viên</strong>
+                  <strong>Lưu ý từ giáo viên</strong>
                   <span id="modal-instructions-text"></span>
                 </div>
                 <div className="wd-prompt-checklist" aria-label="Các bước trước khi nộp">

@@ -187,6 +187,8 @@ export function normalizeListeningResume(payload) {
     started_at: requiredText(attempt.started_at, 'invalid-listening-start-time'),
     answers: Array.isArray(attempt.answers) ? attempt.answers : [],
     renderer_affinity: rendererAffinity,
+    // LISTENLEASE-0105 FR-009: a guarded attempt must always open in the guard-aware room.
+    write_guarded: attempt.write_guarded === true,
     ...('attempt_purpose' in attempt ? { attempt_purpose: attempt.attempt_purpose } : {}),
     ...('mock_sitting_id' in attempt ? { mock_sitting_id: attempt.mock_sitting_id } : {}),
     ...('paper_revision' in attempt ? { paper_revision: attempt.paper_revision } : {}),
@@ -249,7 +251,7 @@ export function listeningLibraryHref(from, sittingId = null) {
   if (from === 'mini') return '/listening/mini-test';
   if (from === 'drill') return '/listening/skills';
   if (from === 'practice') return '/listening/practice';
-  if (from === 'mock' && sittingId) return `/mock/result?sitting=${encodeURIComponent(String(sittingId))}`;
+  if (from === 'mock' && sittingId) return `/tests/mock/result?sitting=${encodeURIComponent(String(sittingId))}`;
   return '/listening/tests';
 }
 
@@ -491,8 +493,9 @@ export const LISTENING_ABANDONED_MESSAGE = 'This attempt was abandoned and was n
  * - 'results': show the result (or the sealed MockHook path when `sealed`);
  * - 'reread': re-read the attempt, then call this again with `reread`;
  * - 'retry': re-read and resubmit automatically once `waitFor` is met
- *   ('online', 'signin' or null = after the usual backoff);
- * - 'manual': stop retrying; "Try again" resubmits;
+ *   ('online' or null = after the usual backoff);
+ * - 'manual': stop retrying; "Try again" resubmits (`waitFor: 'signin'` on a
+ *   401, while the shell asks the learner to sign in again);
  * - 'resubmit': the attempt is still open; unlock and let the learner submit;
  * - 'back': terminal, show `message` with "Back".
  *
@@ -502,19 +505,27 @@ export const LISTENING_ABANDONED_MESSAGE = 'This attempt was abandoned and was n
  *
  * @param {{
  *   attemptId: string,
+ *   sittingId?: string | null,
  *   reply?: any,
  *   error?: any,
- *   reread?: { status?: string } | null,
+ *   reread?: { status?: string, signin?: boolean } | null,
  *   autoRetries?: number,
  *   online?: boolean,
  * }} input
  */
-export function listeningSubmitOutcome({ attemptId, reply, error, reread = null, autoRetries = 0, online = true }) {
+export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, reread = null, autoRetries = 0, online = true }) {
   const id = requiredText(attemptId, 'missing-listening-attempt');
   const status = error ? Number(error.status) : NaN;
   const hasStatus = !!error && error.status !== undefined && error.status !== null;
 
   if (reread && typeof reread === 'object') {
+    if (reread.status === 'unknown') {
+      // The re-read itself failed, so it is no answer about the attempt (CR
+      // #2557 F4): keep the automatic tries while they last; signed out, wait
+      // for the learner.
+      if (reread.signin) return submitState('unconfirmed_manual', 'manual', { waitFor: 'signin' });
+      return transient(autoRetries, online === false ? 'online' : null);
+    }
     if (reread.status === 'submitted') return submitState('confirmed', 'results');
     if (reread.status === 'abandoned') {
       return submitState('abandoned', 'back', { message: LISTENING_ABANDONED_MESSAGE, clearLocalCopy: true });
@@ -531,7 +542,13 @@ export function listeningSubmitOutcome({ attemptId, reply, error, reread = null,
 
   if (!error) {
     // Sealed first: a sealed receipt with a capture envelope also carries attempt_id.
-    if (reply?.received === true && reply?.sealed === true) return submitState('confirmed', 'results', { sealed: true });
+    if (reply?.sealed === true) {
+      if (reply.received === true && sittingId && reply.sitting_id === sittingId &&
+          (reply.attempt_id == null || reply.attempt_id === id)) {
+        return submitState('confirmed', 'results', { sealed: true });
+      }
+      return transient(autoRetries, online ? null : 'online');
+    }
     if (reply?.attempt_id === id) return submitState('confirmed', 'results');
     // A reply without a matching acknowledgement is a lost response.
     return transient(autoRetries, online ? null : 'online');
@@ -540,8 +557,12 @@ export function listeningSubmitOutcome({ attemptId, reply, error, reread = null,
   // Already submitted (422 replay) or changed under us (409): read the truth.
   if (hasStatus && (status === 409 || status === 422) && !reread) return submitState('unconfirmed', 'reread');
   if (status === 410) return submitState('expired', 'back', { message: errorMessage(error) });
-  if (!hasStatus || online === false) return transient(autoRetries, 'online');
-  if (status === 401) return transient(autoRetries, 'signin');
+  // Wait for the `online` event only while offline: a POST cut off on a live
+  // connection may never see one (CR #2557), so it backs off and re-reads.
+  if (!hasStatus || online === false) return transient(autoRetries, online === false ? 'online' : null);
+  // Signed out: no automatic retry can succeed, so "Try again" stays on screen
+  // while the shell asks the learner to sign in again (CR #2557 F1).
+  if (status === 401) return submitState('unconfirmed_manual', 'manual', { waitFor: 'signin' });
   if ([408, 425, 429].includes(status) || status >= 500) return transient(autoRetries, null);
   // Any other refusal is deterministic: no automatic retry, no full-page error.
   return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
@@ -565,4 +586,131 @@ function errorMessage(error) {
   if (typeof detail === 'string' && detail.trim()) return detail;
   if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message;
   return typeof error?.message === 'string' && error.message.trim() ? error.message : null;
+}
+
+export const LISTENING_NOTHING_SAVED_AFTER_MS = 45000;
+export const LISTENING_NOTHING_SAVED_CHECK_MS = 10000;
+
+/**
+ * Fires only when a learner has attempted at least one save and the server has
+ * not confirmed any answer for the attempt after 45s. Resumed attempts with
+ * existing server answers set `serverHasOne = true` to avoid false alarms.
+ * @param {{
+ *   triedSaveAt: number | null | undefined,
+ *   serverHasOne: boolean,
+ *   submitting?: boolean,
+ *   adminPreview?: boolean,
+ *   now?: number,
+ *   thresholdMs?: number,
+ * }} state
+ */
+export function isListeningNothingSavedOverdue({
+  triedSaveAt,
+  serverHasOne,
+  submitting = false,
+  adminPreview = false,
+  now = Date.now(),
+  thresholdMs = LISTENING_NOTHING_SAVED_AFTER_MS,
+}) {
+  if (adminPreview || serverHasOne || submitting || triedSaveAt === null || triedSaveAt === undefined) {
+    return false;
+  }
+  return (now - triedSaveAt) >= thresholdMs;
+}
+
+export function validListeningQNum(value) {
+  if (value == null || value === '' || typeof value === 'boolean') return null;
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function collectSegmentListQNums(segments, rendered) {
+  for (const segment of Array.isArray(segments) ? segments : []) {
+    if (segment && typeof segment === 'object') {
+      const qNum = validListeningQNum(segment.q_num);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  }
+}
+
+function collectNoteItemQNums(items, rendered) {
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== 'object') continue;
+    const qNum = validListeningQNum(item.q_num);
+    if (qNum !== null) rendered.add(qNum);
+    if (Array.isArray(item.items)) collectNoteItemQNums(item.items, rendered);
+  }
+}
+
+export function listeningTemplateRenderedQNums(kind, template) {
+  const rendered = new Set();
+  const tpl = template && typeof template === 'object' ? template : {};
+
+  if (kind === 'form_completion') {
+    for (const row of Array.isArray(tpl.rows) ? tpl.rows : []) {
+      if (!row || typeof row !== 'object' || row.example != null) continue;
+      if (Array.isArray(row.segments)) {
+        collectSegmentListQNums(row.segments, rendered);
+      } else {
+        const qNum = validListeningQNum(row.q_num);
+        if (qNum !== null) rendered.add(qNum);
+      }
+    }
+  } else if (kind === 'table_completion') {
+    for (const row of Array.isArray(tpl.rows) ? tpl.rows : []) {
+      for (const cell of Array.isArray(row) ? row : []) {
+        if (Array.isArray(cell)) {
+          collectSegmentListQNums(cell, rendered);
+        } else if (cell && typeof cell === 'object') {
+          const qNum = validListeningQNum(cell.q_num);
+          if (qNum !== null) rendered.add(qNum);
+        }
+      }
+    }
+  } else if (kind === 'notes_completion') {
+    for (const group of Array.isArray(tpl.groups) ? tpl.groups : []) {
+      if (!group || typeof group !== 'object') continue;
+      collectSegmentListQNums(group.heading_segments, rendered);
+      collectNoteItemQNums(group.items, rendered);
+    }
+  } else if (kind === 'summary_completion') {
+    const paragraph = String(tpl.paragraph || '');
+    for (const match of paragraph.matchAll(/\{\{Q(\d+)\}\}/g)) {
+      const qNum = validListeningQNum(match[1]);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  } else if (kind === 'sentence_completion') {
+    for (const sentence of Array.isArray(tpl.sentences) ? tpl.sentences : []) {
+      const qNum = validListeningQNum(sentence?.q_num);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  } else if (kind === 'flow_chart_completion') {
+    for (const step of Array.isArray(tpl.steps) ? tpl.steps : []) {
+      const qNum = validListeningQNum(step?.q_num);
+      if (qNum !== null) rendered.add(qNum);
+    }
+  }
+  return rendered;
+}
+
+/**
+ * Verify a structured listening template actually renders at least one input
+ * gap AND covers every question in the exercise. Non-empty templates without
+ * gaps (e.g. text-only notes, prose summaries, partial coverage) fall back to
+ * `QuestionRows` so no question is ever silently hidden.
+ *
+ * @param {string} kind
+ * @param {any} template
+ * @param {any[]} questions
+ * @returns {boolean}
+ */
+export function listeningTemplateCoversQuestions(kind, template, questions) {
+  const rendered = listeningTemplateRenderedQNums(kind, template);
+  if (rendered.size === 0) return false;
+  const expected = [];
+  for (const question of Array.isArray(questions) ? questions : []) {
+    const qNum = validListeningQNum(question?.q_num);
+    if (qNum !== null) expected.push(qNum);
+  }
+  return expected.every((qNum) => rendered.has(qNum));
 }

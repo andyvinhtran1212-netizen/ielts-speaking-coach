@@ -18,7 +18,10 @@ import {
   listeningResumeOffsetSeconds,
   listeningReviewHref,
   listeningTableCellLines,
+  listeningTemplateCoversQuestions,
+  listeningTemplateRenderedQNums,
   listeningTestParams,
+  validListeningQNum,
   normalizeListeningResume,
   normalizeListeningTest,
   splitListeningGapPrompt,
@@ -76,7 +79,7 @@ describe('native Listening test controller', () => {
     assert.equal(isPracticeListeningTest({ test_type: 'mini' }), true);
     assert.equal(isPracticeListeningTest({ test_type: 'full' }), false);
     assert.equal(listeningLibraryHref('drill'), '/listening/skills');
-    assert.equal(listeningLibraryHref('mock', 's/1'), '/mock/result?sitting=s%2F1');
+    assert.equal(listeningLibraryHref('mock', 's/1'), '/tests/mock/result?sitting=s%2F1');
     assert.equal(listeningLibraryHref('https://evil.test'), '/listening/tests');
     assert.equal(listeningReviewHref('a 1', 'mini'), '/listening/review?attempt_id=a+1&from=mini');
     assert.equal(listeningReviewHref('a1', 'https://evil.test'), '/listening/review?attempt_id=a1&from=full');
@@ -326,7 +329,7 @@ describe('native Listening test route contract', () => {
 
   test('summarizes the completed test before sending answer detail to review', () => {
     assert.match(layout, /exam-result-next\.css/);
-    assert.match(page, /LISTENING · FULL TEST COMPLETE/);
+    assert.match(page, /LISTENING · HOÀN THÀNH FULL TEST/);
     assert.match(page, /exam-result-part-grid/);
     assert.match(page, /exam-result-question-map/);
     assert.match(page, /listeningReviewHref\(attempt\.attempt_id, from\)/);
@@ -352,4 +355,19 @@ describe('native Listening test route contract', () => {
 test('text band outcomes use a scoped compact style without changing numeric bands', () => {
   const css = read('frontend/public/css/listening-test-next.css');
   assert.match(css, /\.listening-next-result \.exam-result-band strong\.listening-next-band-label\s*\{[^}]*font-size:\s*var\(--av-fs-xl\);[^}]*line-height:\s*var\(--av-lh-snug\)/);
+});
+
+test('listeningTemplateCoversQuestions rejects text-only and partial templates while accepting full coverage', () => {
+  const qs = [{ q_num: 1 }, { q_num: 2 }];
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ items: [{ text: 'Plain note' }] }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ items: [{ q_num: 1 }] }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ heading_segments: [{ q_num: 1 }], items: [{ indent: 0, q_num: 2 }] }] }, qs), true);
+  assert.equal(listeningTemplateCoversQuestions('summary_completion', { paragraph: 'Only {{Q1}}.' }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('summary_completion', { paragraph: 'Both {{Q1}} and {{Q2}}.' }, qs), true);
+  assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ text: 'No gap' }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ q_num: 1 }, { q_num: 2 }] }, qs), true);
+  assert.deepEqual([...listeningTemplateRenderedQNums('flow_chart_completion', { steps: [{ q_num: 1 }, { text: 'gapless' }] })], [1]);
+  assert.equal(validListeningQNum(''), null);
+  assert.equal(validListeningQNum(0), null);
+  assert.equal(validListeningQNum(2), 2);
 });

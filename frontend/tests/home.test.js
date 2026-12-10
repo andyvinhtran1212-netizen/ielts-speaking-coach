@@ -90,7 +90,6 @@ function makeStatElement(extraClasses = []) {
 function makeFakeDocument() {
   const elems = {
     'greeting-name':  makeElement(),
-    'hero-streak':    makeStatElement(['hero-stat', 'streak']),
     'hero-sessions':  makeStatElement(['hero-stat']),
     'hero-essays':    makeStatElement(['hero-stat']),
     'error-banner':   makeElement(),
@@ -113,6 +112,7 @@ function makeFakeDocument() {
       const m = sel.match(/^\[data-skill="(\w+)"\]$/);
       return m ? skillCards[m[1]] || null : null;
     },
+    querySelectorAll() { return []; },
     _elems: elems,
     _skillCards: skillCards,
   };
@@ -120,7 +120,7 @@ function makeFakeDocument() {
 
 // ── Load js/home.js into an isolated context ────────────────────────
 
-function loadHome(doc) {
+function loadHome(doc, apiGet = async () => null) {
   const scriptPath = path.join(__dirname, '..', 'js', 'home.js');
   const code = fs.readFileSync(scriptPath, 'utf8');
   const alertCalls = [];
@@ -131,11 +131,9 @@ function loadHome(doc) {
     console,
     alert: (msg) => { alertCalls.push(msg); },
     window: {
-      // Stub the API to return null — loadHome short-circuits on falsy
-      // payloads (the production flow uses that branch for the 401
-      // redirect). These tests bypass the bootstrap and hit the
-      // rendering layer directly via window.__home.
-      api: { get: async () => null },
+      // Stub the API to return null by default — loadHome short-circuits on falsy
+      // payloads (the production flow uses that branch for the 401 redirect).
+      api: { get: apiGet },
       location: { href: '' },
       __alertCalls: alertCalls,
     },
@@ -191,7 +189,7 @@ test('METRIC_FORMATTERS produce expected shapes for each skill', () => {
   assert.equal(w.primary.value, '6.5');
   assert.equal(w.primary.unit, 'band');
   assert.match(w.sub, /3 bài đã nộp/);
-  assert.match(w.sub, /1 đang chờ/);
+  assert.match(w.sub, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"[^>]*>.*1 đang chờ<\/a>/);
 
   // Writing — no data: shows "Chưa có bài nào".
   const wEmpty = formatters.writing({});
@@ -258,6 +256,57 @@ test('renderSkillCard wires a click handler that navigates to primary_cta_url', 
   // Click handler should redirect.
   card.dispatchEvent({ type: 'click' });
   assert.equal(win.location.href, '/pages/writing-dashboard.html');
+});
+
+test('renderSkillCard with essays_in_progress exposes pending link and still navigates card on card click', () => {
+  const doc = makeFakeDocument();
+  const win = loadHome(doc);
+  const card = doc._skillCards.writing;
+  card.setAttribute('role', 'link');
+  card.tabIndex = 0;
+
+  // Simulate pre-existing pending anchor & .js-cta child in patch mode
+  const pendingChild = makeElement('a', { href: '/writing/dashboard?tab=essays&filter=pending' });
+  pendingChild.classList.add('home-pending-link');
+  const ctaChild = makeElement('span', {});
+  ctaChild.classList.add('js-cta');
+  const removedAttrs = [];
+  card.removeAttribute = (k) => { removedAttrs.push(k); delete card.attributes[k]; };
+  const origQS = card.querySelector.bind(card);
+  card.querySelector = (sel) => {
+    if (sel === '.home-pending-link') return pendingChild;
+    if (sel === '.js-cta') return ctaChild;
+    return origQS(sel);
+  };
+
+  win.__home.renderSkillCard('writing', {
+    status: 'active',
+    last_band: 6.5,
+    essays_count: 3,
+    essays_in_progress: 2,
+    last_activity_at: new Date().toISOString(),
+    primary_cta: 'Nộp bài viết mới',
+    primary_cta_url: '/writing/dashboard',
+  });
+
+  assert.ok(removedAttrs.includes('role'), 'removes role="link" when inner anchor exists');
+  assert.ok(removedAttrs.includes('tabindex'), 'removes tabindex when inner anchor exists');
+  assert.match(card.innerHTML, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"/);
+
+  // Clicking the pending link stops propagation & skips card-level redirect
+  let stopped = false;
+  win.location.href = '__before__';
+  card.dispatchEvent({
+    type: 'click',
+    target: { closest: (s) => (s === 'a[href]' ? pendingChild : null) },
+  });
+  assert.equal(win.location.href, '__before__');
+  pendingChild.dispatchEvent({ type: 'click', stopPropagation: () => { stopped = true; } });
+  assert.equal(stopped, true);
+
+  // Clicking non-link card area redirects to primary_cta_url
+  card.dispatchEvent({ type: 'click', target: { closest: () => null } });
+  assert.equal(win.location.href, '/writing/dashboard');
 });
 
 test('renderSkillCard renders coming_soon variant without click handler', () => {
@@ -373,4 +422,33 @@ test('renderSkillCard ignores permissions for non-Writing skills', () => {
   assert.ok(!card.classList.contains('coming-soon'));
   card.dispatchEvent({ type: 'click' });
   assert.equal(win.location.href, '/pages/speaking.html');
+});
+
+test('loadHome updates Speaking sessions and Writing essays without #hero-streak', async () => {
+  const doc = makeFakeDocument();
+  loadHome(doc, async (url) => {
+    if (url === '/api/student/home-summary') {
+      return {
+        student: { name: 'Minh Anh' },
+        streak: { current_days: 9 },
+        totals: { speaking_sessions: 4, writing_essays: 2 },
+        skills: {
+          writing: { status: 'coming_soon' },
+          speaking: { status: 'coming_soon' },
+          grammar: { status: 'coming_soon' },
+          vocabulary: { status: 'coming_soon' },
+          reading: { status: 'coming_soon' },
+          listening: { status: 'coming_soon' },
+        },
+      };
+    }
+    if (url === '/api/student/permissions') return { writing: true };
+    return null;
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(doc._elems['greeting-name'].textContent, 'Minh Anh');
+  assert.equal(doc._elems['hero-sessions'].querySelector('.value-num').textContent, '4');
+  assert.equal(doc._elems['hero-essays'].querySelector('.value-num').textContent, '2');
+  assert.equal(doc.getElementById('hero-streak'), null);
 });

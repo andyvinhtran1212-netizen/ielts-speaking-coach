@@ -100,20 +100,42 @@ def test_forward_policy_and_readme():
 
 
 def _tracked(prefix: str) -> list[Path]:
-    result = subprocess.run(["git", "ls-files", prefix], cwd=REPO,
-                            capture_output=True, text=True, check=True)
-    return [REPO / line for line in result.stdout.splitlines()]
+    result = subprocess.run(["git", "ls-files", "-z", prefix], cwd=REPO,
+                            capture_output=True, text=False, check=True)
+    return [
+        REPO / part.decode("utf-8", errors="surrogateescape")
+        for part in result.stdout.split(b"\x00")
+        if part
+    ]
+
+
+def _frontend_rpc_hits(files: list[Path]) -> list[str]:
+    filtered = [path for path in files
+                if path.suffix in {".js", ".mjs", ".ts", ".tsx", ".jsx", ".html"}
+                and "tests" not in path.parts and "e2e" not in path.parts]
+    names = "(?:" + "|".join(FUNCTIONS) + ")"
+    pattern = re.compile(r"\.rpc\s*\(\s*['\"`]" + names + r"['\"`]|/rest/v1/rpc/" + names + r"\b")
+    return [str(path.relative_to(REPO)) for path in filtered if path.is_file()
+            and pattern.search(path.read_text(encoding="utf-8", errors="ignore"))]
 
 
 def test_step0_frontend_has_no_dashboard_rpc_calls():
-    files = [path for path in _tracked("frontend")
-             if path.suffix in {".js", ".mjs", ".ts", ".tsx", ".jsx", ".html"}
-             and "tests" not in path.parts and "e2e" not in path.parts]
+    files = _tracked("frontend")
     assert len(files) > 100
-    names = "(?:" + "|".join(FUNCTIONS) + ")"
-    pattern = re.compile(r"\.rpc\s*\(\s*['\"`]" + names + r"['\"`]|/rest/v1/rpc/" + names + r"\b")
-    assert not [str(path.relative_to(REPO)) for path in files if path.is_file()
-                and pattern.search(path.read_text(encoding="utf-8", errors="ignore"))]
+    assert not _frontend_rpc_hits(files)
+
+
+def test_step0_tracked_includes_quoted_non_ascii_and_tab_paths(tmp_path: Path, monkeypatch):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    quoted_rel = "frontend/lib/bảng\tnháp.ts"
+    target = tmp_path / quoted_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("export const leak = () => supabase.rpc('fn_dashboard_visitors');\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", quoted_rel], cwd=tmp_path, check=True)
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    files = _tracked("frontend")
+    assert files == [target]
+    assert _frontend_rpc_hits(files) == [quoted_rel]
 
 
 def test_step0_only_admin_dashboard_calls_via_supabase_admin():

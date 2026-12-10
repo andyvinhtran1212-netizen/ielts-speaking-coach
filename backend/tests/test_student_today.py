@@ -61,6 +61,7 @@ class _Q:
         return self
 
     def is_(self, f, _v):
+        self.db.is_filters.append((self.table, f, _v))
         self.filters.append(lambda r, f=f: r.get(f) is None)
         return self
 
@@ -116,6 +117,7 @@ class _DB:
         self.tables = {k: [dict(r) for r in v] for k, v in (tables or {}).items()}
         self.fail = set(fail)
         self.updates = []
+        self.is_filters = []
 
     def table(self, name):
         return _Q(self, name)
@@ -307,6 +309,43 @@ def test_homework_resume_links_keep_the_class_item():
         "/core-player/launch?surface=listening_test&id=lt1&class_item=item-7",
         "/core-player/launch?surface=reading_exam&test_id=cam18-t1&class_item=item-5",
     ]
+
+
+def test_resume_excludes_mock_sitting_attempts_without_filtering_dictation():
+    future = _iso(NOW + timedelta(hours=5))
+    tables = {
+        "sessions": [
+            {"id": "s-mock", "user_id": "u-1", "status": "in_progress", "part": 1,
+             "sitting_id": "sit-1", "started_at": _iso(NOW), "resume_expires_at": future},
+            {"id": "s-free", "user_id": "u-1", "status": "in_progress", "part": 2,
+             "sitting_id": None, "started_at": _iso(NOW - timedelta(minutes=2)), "resume_expires_at": future},
+        ],
+        "reading_test_attempts": [
+            {"id": "r-mock", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
+             "sitting_id": "sit-1", "started_at": _iso(NOW), "resume_expires_at": future},
+            {"id": "r-free", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
+             "started_at": _iso(NOW - timedelta(minutes=1)), "resume_expires_at": future},
+        ],
+        "listening_test_attempts": [
+            {"id": "l-mock", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
+             "sitting_id": "sit-1", "started_at": _iso(NOW), "resume_expires_at": future},
+            {"id": "l-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
+             "sitting_id": None, "started_at": _iso(NOW - timedelta(minutes=3)), "resume_expires_at": future},
+        ],
+        "dictation_attempts": [
+            {"id": "d-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
+             "section_num": 1, "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
+        ],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+    }
+    db = _DB(tables)
+    items = st.build_resume(db, "u-1", NOW)
+    assert [i["kind"] for i in items] == ["reading", "speaking", "listening", "dictation"]
+    assert ("sessions", "sitting_id", "null") in db.is_filters
+    assert ("reading_test_attempts", "sitting_id", "null") in db.is_filters
+    assert ("listening_test_attempts", "sitting_id", "null") in db.is_filters
+    assert ("dictation_attempts", "sitting_id", "null") not in db.is_filters
 
 
 # ── goal (FR-070) ─────────────────────────────────────────────────────────────
@@ -517,8 +556,32 @@ def test_get_route_matches_response_model(monkeypatch, api):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["state"] == "no_course" and body["student"]["name"] == "a"
+    assert body["completed_course"] is None
     assert res.headers["cache-control"] == "private, no-store"
     assert db.updates == []
+
+
+def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
+    client, student_home = api
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (
+        None,
+        {"course_code": "W1", "course_name": "Khoá Writing nền tảng", "lesson_count": 12, "href": "/course?course=W1"},
+    ))
+    res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["state"] == "learning"
+    assert body["next_lesson"] is None
+    assert body["completed_course"] == {
+        "course_code": "W1",
+        "course_name": "Khoá Writing nền tảng",
+        "lesson_count": 12,
+        "href": "/course?course=W1",
+    }
+    assert st._format_completed_course({"course_code": "W 1&x", "course_title": "A", "lesson_count": 1})["href"] == "/course?course=W+1%26x"
 
 
 def test_resume_view_reads_only_the_current_learner_without_reconciling(monkeypatch, api):

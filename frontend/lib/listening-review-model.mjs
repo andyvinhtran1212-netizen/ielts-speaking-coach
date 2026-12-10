@@ -50,15 +50,24 @@ export function listeningReviewParams(search) {
   return Object.freeze({ attemptId, adminTestId, from, sittingId });
 }
 
+/**
+ * Return the explicit allowlisted `from` query parameter, or null when omitted/invalid,
+ * so review next-step lookups can probe across catalogs while keeping `back` fallback.
+ */
+export function listeningReviewRequestedOrigin(search) {
+  const requestedOrigin = text(new URLSearchParams(search || '').get('from'));
+  return ORIGINS.has(requestedOrigin) ? requestedOrigin : null;
+}
+
 export function listeningReviewBackTarget(params) {
   if (params?.from === 'mini') return { href: '/listening/mini-test', label: '← Mini tests' };
-  if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kĩ năng' };
+  if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kỹ năng' };
   if (params?.from === 'practice') return { href: '/listening/practice', label: '← Luyện nhanh' };
   if (params?.from === 'my-class') return { href: '/course/assigned', label: '← Lớp học của tôi' };
   if (params?.from === 'admin') return { href: '/admin/classes', label: '← Quản lý lớp' };
   if (params?.from === 'mock' && params?.sittingId) {
     return {
-      href: `/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
+      href: `/tests/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
       label: '← Kết quả thi thử',
     };
   }
@@ -337,4 +346,88 @@ export function listeningReviewClipClock(raw) {
   const tenths = Math.max(0, Math.round((Number(raw) || 0) * 10));
   const seconds = Math.floor(tenths / 10);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${tenths % 10}`;
+}
+
+const LISTENING_SKILL_PRACTICE_HREFS = {
+  K1: '/listening/skills?skill=form',
+  K3: '/listening/practice#trap',
+  K4: '/listening/practice#trap',
+  K8: '/listening/skills?skill=map',
+};
+
+/**
+ * Map a Listening K1-K8 weakness code to an exact matching practice route,
+ * or null when no dedicated exercise matches (keep rendered as plain chip).
+ */
+export function listeningSkillPracticeHref(code) {
+  const key = String(code ?? '').trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(LISTENING_SKILL_PRACTICE_HREFS, key)
+    ? LISTENING_SKILL_PRACTICE_HREFS[key]
+    : null;
+}
+
+/** Primary CTA route for the "Kỹ năng cần luyện" panel based on matched skills. */
+export function listeningSkillsPrimaryHref(skills) {
+  for (const skill of Array.isArray(skills) ? skills : []) {
+    const href = listeningSkillPracticeHref(skill?.code);
+    if (href) return href;
+  }
+  return '/listening/skills';
+}
+
+const TRAP_SKILL_COPY = {
+  K4: 'Luyện bẫy nói rồi sửa →',
+  K3: 'Luyện bẫy chuyển ý & đảo cực →',
+};
+
+const K4_TRAP_MECHANISM_RE = /\b(?:missed[_\s-]?)?(?:self|number)[_\s-]?correction\b/i;
+const K3_TRAP_MECHANISM_RE = /\bpolarity[_\s-]?flip\b/i;
+
+/**
+ * Match a Listening review question's "Bẫy" section to `/listening/practice#trap`
+ * when a matching trap drill exists (K4 self-correction / number-correction,
+ * K3 signpost / polarity flip), or null when the trap must remain plain text.
+ * @param {any} item
+ * @returns {{ href: string; label: string } | null}
+ */
+export function listeningTrapPracticeLink(item) {
+  if (!item || typeof item !== 'object') return null;
+  const solution = item.solution && typeof item.solution === 'object' ? item.solution : {};
+  const webObj = item.web_explanation_object && typeof item.web_explanation_object === 'object'
+    ? item.web_explanation_object
+    : {};
+  const explanation = webObj.explanation && typeof webObj.explanation === 'object' ? webObj.explanation : {};
+  const trapText = text(solution.trap) || text(explanation.trap);
+  if (!trapText || /^không có bẫy\b/i.test(trapText)) return null;
+
+  const mechSources = [
+    solution.trap_mechanisms,
+    item.trap_mechanisms,
+    webObj.error_subtypes,
+    webObj.trap_mechanisms,
+    explanation.trap_mechanisms,
+  ]
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .map((value) => String(value ?? ''))
+    .join('\n');
+
+  if (K4_TRAP_MECHANISM_RE.test(mechSources) || K4_TRAP_MECHANISM_RE.test(trapText)) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K4, label: TRAP_SKILL_COPY.K4 };
+  }
+  if (K3_TRAP_MECHANISM_RE.test(mechSources) || K3_TRAP_MECHANISM_RE.test(trapText)) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K3, label: TRAP_SKILL_COPY.K3 };
+  }
+
+  const explicitTrapCodes = trapText.match(/K[1-8]/gi) || [];
+  const candidateCodes = explicitTrapCodes.length
+    ? explicitTrapCodes.map((c) => c.toUpperCase())
+    : (String(solution.skills || '').match(/K[1-8]/gi) || []).map((c) => c.toUpperCase());
+
+  if (candidateCodes.includes('K4')) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K4, label: TRAP_SKILL_COPY.K4 };
+  }
+  if (candidateCodes.includes('K3')) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K3, label: TRAP_SKILL_COPY.K3 };
+  }
+  return null;
 }

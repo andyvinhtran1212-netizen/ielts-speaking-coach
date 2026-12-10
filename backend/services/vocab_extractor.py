@@ -94,6 +94,8 @@ async def extract_vocab(
         )
         return None
 
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("vocabulary_feedback")
     model = settings.VOCAB_ANALYSIS_MODEL or _DEFAULT_MODEL
 
     msg = None

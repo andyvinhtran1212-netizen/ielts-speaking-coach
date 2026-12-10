@@ -5,16 +5,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  collectVocabLookupTerms,
   grammarKnowledgeHref,
   normalizeReadingReview,
   readingEvidenceMatchesTarget,
+  readingKnowledgeHref,
   readingReviewBackTarget,
   readingReviewAnswerStatus,
   readingReviewMatchesFilter,
+  readingReviewNextActions,
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
   readingReviewTotals,
+  readingSkillPracticeHref,
   splitReviewProse,
 } from '../lib/reading-review-model.mjs';
 
@@ -110,13 +114,62 @@ describe('native Reading review model', () => {
     assert.deepEqual(readingReviewBackTarget(readingReviewParams('?from=https://evil.test')), {
       href: '/reading/test', label: '← Thư viện',
     });
-    assert.equal(readingReviewBackTarget(readingReviewParams('?from=mock&sitting=s%2F1')).href, '/mock/result?sitting=s%2F1');
+    assert.equal(readingReviewBackTarget(readingReviewParams('?from=mock&sitting=s%2F1')).href, '/tests/mock/result?sitting=s%2F1');
     assert.deepEqual(readingReviewBackTarget(readingReviewParams('?from=my-class')), {
       href: '/course/assigned', label: '← Lớp học của tôi',
     });
     assert.deepEqual(readingReviewBackTarget(readingReviewParams('?from=admin')), {
       href: '/admin/classes', label: '← Quản lý lớp',
     });
+  });
+
+  test('exposes standalone retry only for self-practice-eligible reviews and preserves full vs mini origin', () => {
+    const publicPaper = normalizeReadingReview(payload({ test_id: 'RD-1', self_practice_eligible: true }));
+    assert.deepEqual(
+      readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=full')),
+      {
+        retry: {
+          href: '/core-player/launch?surface=reading_exam&test_id=RD-1&from=full',
+          label: 'Làm lại bài này',
+          note: 'Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.',
+        },
+        back: { href: '/reading/test', label: 'Về danh sách đề' },
+      },
+    );
+    assert.equal(
+      readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=mini'))?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-1&from=mini',
+    );
+    // D-017 Medium #2: mini-test opened from Reading history (without ?from=) preserves mini origin,
+    // while explicit ?from=full / ?from=mini overrides stay respected.
+    const miniPaper = normalizeReadingReview(payload({ test_id: 'RD-MINI', test_type: 'mini', self_practice_eligible: true }));
+    assert.equal(
+      readingReviewNextActions(miniPaper, readingReviewParams('?attempt_id=a1'))?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-MINI&from=mini',
+    );
+    assert.equal(
+      readingReviewNextActions(miniPaper, null)?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-MINI&from=mini',
+    );
+    assert.equal(
+      readingReviewNextActions(miniPaper, readingReviewParams('?attempt_id=a1&from=full'))?.retry?.href,
+      '/core-player/launch?surface=reading_exam&test_id=RD-MINI&from=full',
+    );
+
+    // Private class paper (or missing eligibility flag) hides retry regardless of ?from=.
+    const privateClassPaper = normalizeReadingReview(payload({ test_id: 'RD-PRIV', self_practice_eligible: false }));
+    assert.deepEqual(
+      readingReviewNextActions(privateClassPaper, readingReviewParams('?attempt_id=a1&from=my-class')),
+      { retry: null, back: { href: '/course/assigned', label: 'Về Lớp học của tôi' } },
+    );
+    assert.equal(
+      readingReviewNextActions(privateClassPaper, readingReviewParams('?attempt_id=a1&from=full'))?.retry,
+      null,
+    );
+    // Even if the underlying paper is public, class, mock, admin, or anon reviews never leak a standalone retry.
+    assert.equal(readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=my-class'))?.retry, null);
+    assert.equal(readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&from=mock&sitting=s1'))?.retry, null);
+    assert.equal(readingReviewNextActions(publicPaper, readingReviewParams('?attempt_id=a1&anon=cap'))?.retry, null);
   });
 
   test('normalizes canonical answer-key truth and sorts it deterministically', () => {
@@ -274,5 +327,31 @@ describe('native Reading review route contract', () => {
     assert.match(NEXT_CSS, /@media \(prefers-reduced-motion: reduce\)/);
     assert.doesNotMatch(NEXT_CSS, /#[0-9a-fA-F]{3,8}\b|(?:color|background(?:-color)?):\s*(?:white|black)\b/);
     assert.doesNotMatch(WEB_PANEL_CSS, /#[0-9a-fA-F]{3,8}\b|(?:color|background(?:-color)?):\s*(?:white|black)\b/);
+  });
+
+  test('resolves skill, curated vocab, and grammar knowledge chips without emitting dead links', () => {
+    assert.equal(readingKnowledgeHref({ type: 'grammar', category: 'clauses', slug: 'relative', anchor: 'clauses.intro' }), '/grammar/clauses/relative#clauses.intro');
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: 'scanning' }), '/reading/skill?skill=scanning');
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: 'writer_view_YNNG' }), '/reading/skill?skill=writer_view_TFNG');
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: 'scan' }), null);
+    assert.equal(readingKnowledgeHref({ type: 'skill', slug: '../evil' }), null);
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'prefer-x-to-y', unit_slug: 'prefer-x-to-y', title: 'Prefer X to Y' }), '/vocabulary/learn/prefer-x-to-y');
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'evil', unit_slug: '../admin' }), null);
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'mitigate', title: 'Mitigate' }, { vocabUnits: { mitigate: 'mitigate-vs-alleviate' } }), '/vocabulary/learn/mitigate-vs-alleviate');
+    assert.equal(readingKnowledgeHref({ type: 'vocab', slug: 'obscure-word', title: 'Obscure Word' }, { vocabUnits: { mitigate: 'mitigate-vs-alleviate' } }), null);
+    assert.equal(readingSkillPracticeHref('scanning'), '/reading/skill?skill=scanning');
+    assert.equal(readingSkillPracticeHref('writer_view_YNNG'), '/reading/skill?skill=writer_view_TFNG');
+    assert.equal(readingSkillPracticeHref('unknown_future_skill'), '/reading/skill');
+
+    const exact160 = 'a'.repeat(160);
+    const terms = collectVocabLookupTerms([
+      {
+        stepper: {
+          steps: [{ kp_refs: [{ type: 'vocab', slug: 'mitigate', title: 'Mitigate' }, { type: 'vocab', slug: 'direct', unit_slug: 'direct-unit' }, { type: 'vocab', slug: 'exact-160', title: exact160 }, { type: 'vocab', slug: 'too-long', title: 'x'.repeat(161) }, { type: 'skill', slug: 'scanning' }] }],
+          distractors: [{ kp_refs: [{ type: 'vocab', slug: 'carbon-footprint' }, { type: 'vocab', slug: 'mitigate', title: 'mitigate' }] }],
+        },
+      },
+    ]);
+    assert.deepEqual(terms, ['Mitigate', exact160, 'carbon footprint']);
   });
 });

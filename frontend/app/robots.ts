@@ -2,21 +2,20 @@ import type { MetadataRoute } from 'next';
 
 const PRIVATE_PREFIXES = [
   '/account',
+  '/activate',
   '/admin',
   '/api',
   '/core-player',
-  '/course-exercises',
   '/course/',
-  '/exam',
+  '/courses/*/enroll', // G05-T16: under the allowed /courses; the page is noindex too
+  '/enroll',
   '/exercises',
-  '/full-test',
-  '/full-test-result',
   '/help',
   '/home',
   '/instructor',
   '/listening',
   '/login',
-  '/mock',
+  '/mock-exam', // G07-T11: '/mock' bỏ theo spec; '/mock-exam' giữ tới đợt 7b (T12b) vì tiền tố '/mock' từng chặn cả nó
   '/next-probe',
   '/onboarding',
   '/pages/',
@@ -30,6 +29,7 @@ const PRIVATE_PREFIXES = [
   '/result',
   '/speaking',
   '/start',
+  '/tests',
   '/vocabulary/exam',
   '/vocabulary/fill-in',
   '/vocabulary/flashcards',
@@ -42,7 +42,7 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: '*',
-      allow: ['/', '/grammar/', '/vocabulary', '/library'],
+      allow: ['/', '/grammar/', '/vocabulary', '/library', '/courses', '/terms', '/privacy', '/contact', '/about'],
       disallow: PRIVATE_PREFIXES,
     },
     sitemap: 'https://www.averlearning.com/sitemap.xml',

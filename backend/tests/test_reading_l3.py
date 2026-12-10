@@ -273,6 +273,13 @@ def test_band_estimate_general_training_is_phase_b_none():
     # Phase-B gate per Sprint 20.5 commission: GT returns None until its own
     # table ships, so the API surfaces the gap rather than mis-estimating.
     assert band_estimate(35, module="general_training") is None
+    assert band_estimate(38, module="general_training") is None
+    key = [{"q_num": i, "answer": "A", "skill_tag": "detail", "passage_order": 1} for i in range(1, 41)]
+    ans = [{"q_num": i, "user_answer": "A" if i <= 38 else "B"} for i in range(1, 41)]
+    graded = grade_attempt(ans, key, module="general_training")
+    assert graded["score"] == 38
+    assert graded["max_score"] == 40
+    assert graded["band_estimate"] is None
 
 
 # ── Grader: rollups + grade_attempt ───────────────────────────────────
@@ -686,6 +693,9 @@ def test_l3_boot_returns_test_and_resume_payload_without_answer_keys():
         }],
         "time_limit_minutes": 60,
         "renderer_affinity": None,
+        # EXAMREAD-0067 FR-005: attempt started 2026-05-28 with a 60 min limit,
+        # long past limit + the 5 minute grace, as `submit` would judge it.
+        "submit_deadline_passed": True,
     }
     # The attempts query must remain user-scoped (RLS/application guard).
     assert any(c.args == ("user_id", _USER["id"]) for c in chain.eq.call_args_list)

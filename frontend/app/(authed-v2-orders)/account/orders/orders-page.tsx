@@ -30,6 +30,8 @@ const PAGE = 20;
 const resolve = (href: string) => liveHref({ href, today: null });
 const COURSES = resolve('/courses');
 const ACTIVATE = resolve('/activate');
+const LIBRARY = resolve('/library');
+const HELP = resolve('/help');
 
 type State =
   | { kind: 'loading' }
@@ -132,10 +134,12 @@ function OrdersContent() {
       {state.kind === 'ready' && state.items.length === 0 ? (
         <section className={styles.empty} aria-labelledby="orders-empty-title">
           <h2 id="orders-empty-title" className={styles.emptyTitle}>Bạn chưa đăng ký khoá nào.</h2>
-          {COURSES || ACTIVATE ? (
+          {COURSES || ACTIVATE || LIBRARY || HELP ? (
             <div className={styles.emptyActions}>
               {COURSES ? <Button variant="primary" href={COURSES}>Xem các khoá online</Button> : null}
               {ACTIVATE ? <Button variant="secondary" href={ACTIVATE}>Nhập mã kích hoạt của lớp</Button> : null}
+              {LIBRARY ? <Button variant={COURSES ? 'secondary' : 'primary'} href={LIBRARY}>Đọc Thư viện</Button> : null}
+              {HELP ? <Button variant="secondary" href={HELP}>Trợ giúp</Button> : null}
             </div>
           ) : null}
         </section>

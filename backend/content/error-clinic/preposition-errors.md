@@ -1,10 +1,8 @@
 ---
-title: Lỗi dùng giới từ — Preposition Errors
+title: Preposition Errors — Lỗi dùng giới từ
 slug: preposition-errors
 category: error-clinic
-summary: 'Giới từ (prepositions) là một trong những phần khó nhất và hay bị dùng sai nhất trong tiếng Anh. Người Việt thường dịch trực tiếp từ tiếng Việt ("phụ thuộc vào" → depend "on" không phải "to"), hoặc nhầm giữa các giới từ thời gian (at/on/in), giới từ vị trí (at/on/in), và các collocations cố định. Đây là nguồn lỗi phổ biến thứ 2 sau article errors trong IELTS Writing.
-
-  '
+summary: 'Các lỗi giới từ người Việt hay mắc: nhầm at, on, in khi nói thời gian và nơi chốn; dịch sát từ tiếng Việt nên dùng sai giới từ sau động từ, tính từ và danh từ như depend to, interested about, reason of. Bài chỉ cách học theo cụm cố định và sửa sáu lỗi hay gặp.'
 level: intermediate
 tags:
 - error-clinic
@@ -27,7 +25,7 @@ related_pages:
 compare_with: []
 order: 3
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -50,319 +48,217 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: preposition-errors.time.at-on-in
-    location: '## Phần 1: Giới từ thời gian — at / on / in'
+    location: '## Giới từ thời gian: at, on, in'
     type: section
   - id: preposition-errors.verb-preposition-collocations
-    location: '## Phần 3: Verb + Preposition Collocations'
+    location: '## Động từ đi với giới từ'
     type: section
   - id: preposition-errors.adjective-preposition-collocations
-    location: '## Phần 4: Adjective + Preposition Collocations'
+    location: '## Tính từ đi với giới từ'
     type: section
+learning_blocks:
+  - id: preposition-errors-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba lỗi giới từ do dịch sát tiếng Việt
+    alt_vi: Ba cặp câu sai và đúng. This depends to the weather sửa thành This depends on the weather. She is interested about history sửa thành She is interested in history. Technology has an impact to society sửa thành Technology has an impact on society.
+    lang: en
+    pairs:
+      - wrong:
+          before: "This"
+          error: "depends to"
+          after: "the weather"
+        right:
+          before: "This"
+          fix: "depends on"
+          after: "the weather"
+        reason_vi: Phụ thuộc vào là depend on, không dịch chữ vào thành to.
+      - wrong:
+          before: "She is"
+          error: "interested about"
+          after: "history"
+        right:
+          before: "She is"
+          fix: "interested in"
+          after: "history"
+        reason_vi: Interested đi với in trước danh từ.
+      - wrong:
+          before: "Technology has an"
+          error: "impact to"
+          after: "society"
+        right:
+          before: "Technology has an"
+          fix: "impact on"
+          after: "society"
+        reason_vi: Impact, effect, influence đi với on.
+  - id: preposition-errors-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Động từ đi với giới từ
+    prompt: The success of the project depends ___ the weather.
+    options:
+      - text: "on"
+        feedback: Đúng. Depend đi với on (upon là dạng trang trọng hơn).
+      - text: "to"
+        feedback: Chưa đúng. Đây là lỗi dịch sát chữ "vào". Depend đi với on.
+      - text: "of"
+        feedback: Chưa đúng. Có tính từ independent of, nhưng động từ depend đi với on.
+    correct_index: 0
+    kp_anchor: preposition-errors.verb-preposition-collocations
+  - id: preposition-errors-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Ngày tháng cụ thể
+    prompt: She was born ___ 15 April 2005.
+    options:
+      - text: "in"
+        feedback: Chưa đúng. In dùng cho tháng hoặc năm đứng riêng (in April, in 2005). Có ngày cụ thể thì dùng on.
+      - text: "on"
+        feedback: Đúng. Ngày cụ thể dùng on.
+      - text: "at"
+        feedback: Chưa đúng. At dùng cho giờ (at 7 pm), không dùng cho ngày.
+    correct_index: 1
+    kp_anchor: preposition-errors.time.at-on-in
+  - id: preposition-errors-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Tính từ đi với giới từ
+    prompt: Many people are not aware ___ the risks of smoking.
+    options:
+      - text: "about"
+        feedback: Chưa đúng. Aware đi với of.
+      - text: "with"
+        feedback: Chưa đúng. With đi với familiar, satisfied; aware đi với of.
+      - text: "of"
+        feedback: Đúng. Be aware of something là cụm cố định.
+    correct_index: 2
+    kp_anchor: preposition-errors.adjective-preposition-collocations
 ---
 
 <!-- anchor: preposition-errors.overview -->
 ## Tóm tắt
 
-Giới từ trong tiếng Anh thường phải học theo **collocation** (cụm từ cố định) vì không có quy tắc logic hoàn toàn. Các lỗi phổ biến nhất là:
+Đọc bài này khi bài chấm báo sai giới từ, hoặc bạn hay dịch "phụ thuộc vào" thành *depend to*. Giới từ đi sau động từ, tính từ và danh từ phần lớn là cụm cố định, không suy ra được từ tiếng Việt. Hãy học cả cụm: *depend on*, *interested in*, *impact on*.
 
-1. Nhầm giới từ thời gian: at/on/in
-2. Nhầm giới từ vị trí: at/on/in
-3. Sai giới từ theo sau động từ: depend **on** (không phải "to")
-4. Sai giới từ theo sau tính từ: interested **in** (không phải "about")
-5. Sai giới từ theo sau danh từ: reason **for** (không phải "of")
-
-## Tại sao quan trọng
-
-Giới từ sai tạo ra "unnatural English" — câu đúng nghĩa nhưng nghe lạ tai. IELTS examiners đánh giá collocational accuracy như một phần của Lexical Resource (LR) và Grammatical Accuracy (GRA).
+<!-- learning-block: preposition-errors-fig-pairs -->
 
 <!-- anchor: preposition-errors.time.at-on-in -->
-## Phần 1: Giới từ thời gian — at / on / in
+## Giới từ thời gian: at, on, in
 
 | Giới từ | Dùng cho | Ví dụ |
-|---------|---------|-------|
-| **at** | Giờ cụ thể, buổi, thời điểm | at 7pm, at noon, at midnight, at the weekend (BrE) |
-| **on** | Ngày, thứ, ngày đặc biệt | on Monday, on 15 April, on New Year's Day, on my birthday |
-| **in** | Tháng, năm, thế kỷ, thập kỷ, buổi (morning/afternoon/evening) | in May, in 2020, in the 21st century, in the morning |
+|---------|----------|-------|
+| **at** | giờ, thời điểm | *at 7 pm*, *at noon*, *at night* |
+| **on** | thứ, ngày, ngày đặc biệt | *on Monday*, *on 15 April*, *on my birthday* |
+| **in** | tháng, năm, mùa, buổi trong ngày | *in May*, *in 2020*, *in the morning* |
 
-**Ngoại lệ cần nhớ:**
+Cần nhớ thêm: *on Monday morning* (có thứ thì dùng on), *at Christmas* (cả dịp lễ), *at the weekend* (Anh) hay *on the weekend* (Mỹ).
 
-- at night (không phải "in the night" khi nói chung chung)
-- at the weekend (British) / on the weekend (American)
-- in the morning / afternoon / evening → NHƯNG: **on** Monday morning
-- at Christmas / at Easter (dịp lễ)
+- **Sai:** *The meeting is in Monday.* **Đúng:** *The meeting is **on** Monday.*
+- **Sai:** *He moved here on 2019.* **Đúng:** *He moved here **in** 2019.*
 
-### Lỗi thường gặp — thời gian:
-
-- ❌ She was born **in** 15 April.
-- ✅ She was born **on** 15 April.
-- ❌ I'll see you **on** the morning.
-- ✅ I'll see you **in** the morning.
-- ❌ He arrived **on** 2019.
-- ✅ He arrived **in** 2019.
-- ❌ The meeting is **in** Monday.
-- ✅ The meeting is **on** Monday.
-
-## Phần 2: Giới từ vị trí — at / on / in
+## Giới từ nơi chốn: at, on, in
 
 | Giới từ | Dùng cho | Ví dụ |
-|---------|---------|-------|
-| **at** | Điểm cụ thể, địa chỉ, địa điểm (được nhìn là điểm) | at the bus stop, at the corner, at 15 Oxford Street, at school (chức năng) |
-| **on** | Bề mặt, tầng, phương tiện (xe buýt, máy bay) | on the table, on the second floor, on the bus, on the wall |
-| **in** | Không gian bên trong, thành phố/quốc gia | in the room, in a box, in London, in Vietnam, in the car |
+|---------|----------|-------|
+| **at** | một điểm, địa chỉ có số nhà | *at the bus stop*, *at 25 Le Loi Street* |
+| **on** | bề mặt, tầng, xe buýt, tàu, máy bay | *on the shelf*, *on the second floor*, *on the bus* |
+| **in** | bên trong, thành phố, quốc gia, ô tô | *in the kitchen*, *in Da Nang*, *in a taxi* |
 
-**Ngoại lệ quan trọng:**
-
-- in/on the bus: **on** the bus (đang ở trên xe) vs get **in** the car (bước vào xe)
-- at/in school: **at school** (đang học, chức năng) vs **in** the school (bên trong tòa nhà)
-- at/in the corner: **at the corner** (ngoài góc đường) vs **in the corner** (góc trong phòng)
-
-### Lỗi thường gặp — vị trí:
-
-- ❌ She is **on** the kitchen.
-- ✅ She is **in** the kitchen.
-- ❌ The book is **in** the shelf.
-- ✅ The book is **on** the shelf.
-- ❌ I live **in** 10 Downing Street.
-- ✅ I live **at** 10 Downing Street.
-- ❌ He's studying **on** Oxford University.
-- ✅ He's studying **at** Oxford University.
+- **Sai:** *The book is in the shelf.* **Đúng:** *The book is **on** the shelf.*
 
 <!-- anchor: preposition-errors.verb-preposition-collocations -->
-## Phần 3: Verb + Preposition Collocations
+## Động từ đi với giới từ
 
-### Các động từ hay bị dùng sai giới từ:
+| Giới từ | Động từ |
+|---------|---------|
+| **on** | depend, rely, focus, concentrate, insist |
+| **from** | suffer, benefit, result (xuất phát từ) |
+| **in** | result (dẫn tới), succeed, invest |
+| **to** | contribute, respond, belong |
+| **for** | apply (xin việc, học bổng), search, apologise |
 
-| Verb | Preposition đúng | Lỗi thường gặp |
-|------|-----------------|----------------|
-| depend **on** | on | ❌ depend to/from/of |
-| rely **on** | on | ❌ rely to |
-| consist **of** (gồm thành phần) | of | consist in là nghĩa “cốt ở”: The benefit consists in lower costs |
-| result **in** (gây ra kết quả) | in | ❌ result to |
-| result **from** (xuất phát từ) | from | ❌ result of |
-| contribute **to** | to | ❌ contribute for |
-| suffer **from** | from | ❌ suffer of/with |
-| benefit **from** | from | ❌ benefit of/by |
-| respond **to** | to | ❌ respond on |
-| agree **with** (người) | with | ❌ agree to someone |
-| agree **to** (chấp thuận đề xuất) | to | agree with a plan cũng được khi đồng tình với nội dung |
-| disagree **with** | with | ❌ disagree to |
-| concentrate **on** | on | ❌ concentrate in |
-| focus **on** | on | ❌ focus in |
-| insist **on** | on | ❌ insist to |
-| apologise **for** | for | ❌ apologise about |
-| search **for** | for | ❌ search about |
-| apply **for** (xin việc) | for | ❌ apply to a job |
-| apply **to** (nộp vào trường) | to | apply to university |
-| aim | aim **to achieve** (V), aim **at improving** (V), aim **for a target** (V); the aim **of** the project / its aim is **to** help (N) | Theo vai trò và nghĩa |
-
-**Ví dụ đúng:**
-
-- The success of the project **depends on** several factors.
-- This **results in** greater inequality.
-- Poverty **results from** a combination of factors.
-- Many people **suffer from** stress in the workplace.
-- Young people can **benefit from** mentoring programmes.
-- The government **contributed to** the problem by cutting funding.
-- She **concentrated on** her studies for the final exam.
+*Result in* và *result from* ngược chiều nhau: *Poor diet **results in** health problems.* = *Health problems **result from** poor diet.*
 
 <!-- anchor: preposition-errors.adjective-preposition-collocations -->
-## Phần 4: Adjective + Preposition Collocations
+## Tính từ đi với giới từ
 
-| Adjective | Preposition | Ví dụ |
-|-----------|-------------|-------|
-| interested **in** | in | She is interested **in** environmental issues. |
-| good/bad **at** | at | He is good **at** mathematics. |
-| responsible **for** | for | Who is responsible **for** this decision? |
-| aware **of** | of | Many people are not aware **of** the risks. |
-| capable **of** | of | She is capable **of** achieving great things. |
-| proud **of** | of | They are proud **of** their achievements. |
-| afraid **of** | of | He is afraid **of** failure. |
-| similar **to** | to | This approach is similar **to** the one used in Finland. |
-| different **from** | from | British English is different **from** American English. |
-| dependent **on** | on | Children are dependent **on** their parents. |
-| typical **of** | of | This is typical **of** the problems in the region. |
-| relevant **to** | to | This is directly relevant **to** the argument. |
-| concerned **about** | about | Many people are concerned **about** climate change. |
-| enthusiastic **about** | about | She is enthusiastic **about** learning. |
-| familiar **with** | with | Are you familiar **with** this approach? |
-| satisfied **with** | with | Consumers are not satisfied **with** the service. |
-| associated **with** | with | Smoking is associated **with** many diseases. |
-| involved **in** | in | She is involved **in** several projects. |
-| dedicated **to** | to | He is dedicated **to** improving education. |
+| Giới từ | Tính từ | Ví dụ |
+|---------|---------|-------|
+| **in** | interested, involved | *She is interested **in** design.* |
+| **at** | good, bad | *He is good **at** maths.* |
+| **of** | aware, proud, afraid, capable | *They are proud **of** their team.* |
+| **to** | similar, relevant, dedicated | *This idea is similar **to** mine.* |
+| **with** | familiar, satisfied | *Are you familiar **with** this app?* |
+| **about** | worried, concerned | *I'm worried **about** the test.* |
 
-### Lỗi thường gặp — adjective + preposition:
+*Different from* là cách an toàn nhất trong bài viết. *Different than* (hay gặp ở Mỹ) và *different to* (hay gặp ở Anh) cũng là cách dùng chuẩn, nhưng *different from* được chấp nhận rộng nhất.
 
-- ❌ She is interested **about** history.
-- ✅ She is interested **in** history.
-- ❌ He is good **in** sports.
-- ✅ He is good **at** sports.
-- ❌ The results are different **with** what we expected.
-- ✅ The results are different **from** what we expected.
-- ❌ She is proud **about** her achievements.
-- ✅ She is proud **of** her achievements.
+Danh từ cũng có giới từ riêng: *reason for*, *solution to*, *access to*, *increase in*, *impact on*.
 
-## Phần 5: Noun + Preposition Collocations
+## Lỗi người Việt hay gặp
 
-| Noun | Preposition | Ví dụ |
-|------|-------------|-------|
-| reason **for** | for | The main reason **for** this problem is... |
-| solution **to** | to | There is no easy solution **to** this issue. |
-| answer **to** | to | The answer **to** this question is... |
-| increase **in** | in | There has been an increase **in** crime. |
-| decrease **in** | in | A decrease **in** funding led to... |
-| rise **in** | in | The rise **in** temperatures is alarming. |
-| fall **in** | in | A significant fall **in** unemployment |
-| demand **for** | for | There is growing demand **for** renewable energy. |
-| need **for** | for | There is an urgent need **for** change. |
-| impact **on** | on | Technology has a significant impact **on** our lives. |
-| effect **on** | on | What effect does stress have **on** health? |
-| influence **on** | on | Parents have a strong influence **on** children. |
-| approach **to** | to | A new approach **to** education |
-| attitude **towards** | towards | The attitude **towards** immigrants has changed. |
-| relationship **between** | between | The relationship **between** diet and health |
-| access **to** | to | Access **to** education should be universal. |
-| advantage **of/over** | of/over | The advantage **of** online learning is flexibility. |
+### Lỗi 1: Dịch sát giới từ tiếng Việt
 
-### Lỗi thường gặp — noun + preposition:
+- **Sai:** *This depends to many factors.*
+- **Đúng:** *This depends **on** many factors.*
+- **Vì sao:** Chữ "vào" trong "phụ thuộc vào" không tương ứng với to. Depend, rely đi với on.
 
-- ❌ The reason **of** this problem is inequality.
-- ✅ The reason **for** this problem is inequality.
-- “There is no solution **for** this problem” có thể gặp theo ngữ cảnh; solution to a problem là mặc định học thuật an toàn, không cấm tuyệt đối for.
-- ✅ There is no solution **to** this problem.
-- ❌ Technology has a great impact **to** our society.
-- ✅ Technology has a great impact **on** our society.
-- ❌ The increase **of** pollution is worrying.
-- ✅ The increase **in** pollution is worrying.
-- ❌ We need better access **of** healthcare.
-- ✅ We need better access **to** healthcare.
+### Lỗi 2: Viết "result to"
 
-## Lỗi thường gặp (tổng hợp)
+- **Sai:** *Smoking results to many diseases.*
+- **Đúng:** *Smoking results **in** many diseases.* / *Many diseases result **from** smoking.*
+- **Vì sao:** Result in là dẫn tới kết quả; result from là bắt nguồn từ nguyên nhân. Không có result to.
 
-### Lỗi 1: Dịch sát từ tiếng Việt
+### Lỗi 3: Sai giới từ sau tính từ
 
-Tiếng Việt: "phụ thuộc vào" — người học dùng "depend to"
+- **Sai:** *She is interested about history.* / *He is good in English.*
+- **Đúng:** *She is interested **in** history.* / *He is good **at** English.*
+- **Vì sao:** Tính từ chọn giới từ theo cụm cố định, phải học kèm.
 
-- ❌ This **depends to** many factors.
-- ✅ This **depends on** many factors.
+### Lỗi 4: Dùng "of" cho mọi danh từ
 
-Tiếng Việt: "quan tâm đến" — người học dùng "care to"
+- **Sai:** *The reason of this problem is cost.* / *We need better access of clean water.*
+- **Đúng:** *The reason **for** this problem is cost.* / *We need better access **to** clean water.*
+- **Vì sao:** Tiếng Việt nói "lý do của", nhưng reason đi với for, access đi với to.
 
-- ❌ She **cares to** the environment.
-- ✅ She **cares about** the environment.
+### Lỗi 5: "Married with"
 
-### Lỗi 2: Nhầm "result in" và "result from"
+- **Sai:** *She is married with a doctor.*
+- **Đúng:** *She is married **to** a doctor.*
+- **Vì sao:** "Cưới với ai" là married to someone.
 
-- “Poverty **results in** poor policies” đúng cấu trúc, nhưng đảo hướng so với mệnh đề nguồn giả định “Poor policies cause poverty”.
-- ✅ Poor policies **result in** poverty. (result in = gây ra)
-- ✅ Poverty **results from** poor policies. (result from = xuất phát từ)
+### Lỗi 6: "Arrive to"
 
-### Lỗi 3: "Different from" (không phải "than" hay "to")
+- **Sai:** *We arrived to Hanoi at midnight.*
+- **Đúng:** *We arrived **in** Hanoi at midnight.* / *We arrived **at** the airport.*
+- **Vì sao:** Arrive in đi với thành phố, quốc gia; arrive at đi với một địa điểm cụ thể.
 
-- ❌ My opinion is different **than** yours.
-- ❌ My opinion is different **to** yours. (British dùng được nhưng ít formal)
-- ✅ My opinion is different **from** yours. (academic writing — standard)
+## Dùng trong IELTS
 
-### Lỗi 4: "Married to" (không phải "with")
+### Writing Task 2
 
-- ❌ She is married **with** a doctor.
-- ✅ She is married **to** a doctor.
+- *There has been a sharp **increase in** the cost of housing.*
+- *Governments should improve **access to** healthcare in rural areas.*
+- *Social media has a strong **influence on** young people.*
 
-### Lỗi 5: "Arrive at/in" (không phải "arrive to")
+### Speaking
 
-- ❌ We arrived **to** London.
-- ✅ We arrived **in** London. (thành phố/quốc gia)
-- ✅ We arrived **at** the airport. (địa điểm cụ thể)
+- *I'm really **interested in** photography, but I'm not very **good at** it yet.*
+- *It **depends on** the weather, to be honest.*
 
-## Ứng dụng trong IELTS
+## Tự kiểm tra
 
-### Writing Task 2 — các collocations quan trọng:
+<!-- learning-block: preposition-errors-check-1 -->
 
-**Môi trường:**
+<!-- learning-block: preposition-errors-check-2 -->
 
-- The increase **in** carbon emissions has led **to** global warming.
-- Governments must find solutions **to** environmental problems.
-- This policy will have a significant impact **on** the environment.
-- Many species are **at** risk **of** extinction.
+<!-- learning-block: preposition-errors-check-3 -->
 
-**Giáo dục:**
+**Câu 4. Sửa hai lỗi giới từ trong câu sau.**
 
-- Access **to** quality education should be guaranteed **for** all children.
-- There is an urgent need **for** educational reform.
-- Investment **in** education is essential **for** economic development.
-- Students **benefit from** a structured learning environment.
+*Many people suffer of stress, and the main reason of this is long working hours.*
 
-**Xã hội:**
-
-- The reason **for** rising inequality is complex.
-- Technology has changed our attitude **towards** work.
-- Young people are particularly concerned **about** their career prospects.
-- The relationship **between** education and employment is well-established.
-
-### Speaking — collocations tự nhiên:
-
-- "I'm quite interested **in** environmental issues..."
-- "I think the main reason **for** this is..."
-- "This has had a really positive impact **on** my life..."
-- "I'm not very good **at** cooking, to be honest..."
-- "It depends **on** the situation, I suppose..."
-
-## Bài tập luyện
-
-### Điền giới từ đúng
-
-1. The success of any policy depends ___ strong implementation.
-2. There has been a significant increase ___ the number of people studying abroad.
-3. She is very interested ___ environmental science.
-4. Technology has had a profound impact ___ modern communication.
-5. The rise ___ unemployment resulted ___ the economic crisis.
-6. He arrived ___ the station just in time.
-7. She is dedicated ___ helping disadvantaged communities.
-8. This is different ___ what we discussed previously.
-
-### Sửa lỗi
-
-1. Many people suffer of stress in their daily lives.
-2. The reason of climate change is human activity.
-3. We need better access of clean water in rural areas.
-4. She is married with a teacher who works at the local school.
-5. The effect to pollution on health is well documented.
-
-### Đáp án
-
-**Điền giới từ:**
-
-1. on | 2. in | 3. in | 4. on | 5. in / from | 6. at | 7. to | 8. from
-
-**Sửa lỗi:**
-
-1. Many people suffer **from** stress in their daily lives.
-2. The reason **for** climate change is human activity.
-3. We need better access **to** clean water in rural areas.
-4. She is married **to** a teacher who works at the local school.
-5. The effect **of** pollution **on** health is well documented.
-
-## Tóm tắt nhanh
-
-**Giới từ thời gian:**
-
-- **at** + giờ (7pm, noon, midnight)
-- **on** + ngày, thứ, ngày đặc biệt
-- **in** + tháng, năm, thập kỷ, buổi (morning/afternoon/evening)
-
-**Giới từ vị trí:**
-
-- **at** + điểm cụ thể, địa chỉ, địa điểm (là điểm)
-- **on** + bề mặt, tầng
-- **in** + không gian bên trong, thành phố/quốc gia
-
-**Collocations quan trọng nhất:**
-
-- depend/rely/focus/concentrate/insist **on**
-- result/suffer/benefit/different **from**
-- contribute/respond/similar/dedicated **to**
-- consist/proud/aware/capable/typical **of**
-- impact/effect/influence **on** | reason/demand/need **for**
-- solution/access/answer/attitude **to/towards**
-- increase/decrease/rise/fall **in**
-
-**Quy tắc vàng:** Học giới từ theo **cụm từ cố định** (collocations), không học rời từng giới từ. Khi nghi ngờ, hỏi: "Động từ/tính từ/danh từ này thường đi với giới từ gì?"
+Đáp án: *Many people suffer **from** stress, and the main reason **for** this is long working hours.* Suffer đi với from; reason đi với for.

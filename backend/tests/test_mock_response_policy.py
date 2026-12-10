@@ -83,6 +83,12 @@ def test_literal_has_only_reviewed_forms_no_plural_synonym_or_optional_word_rule
     assert not policy_answer_matches("food consumption", policy("literal", ["(food) consumption"]))
     assert policy_answer_matches("hairs", policy("literal", ["hair", "hairs"]))
     assert policy_answer_matches("two-dimensional material", policy("literal", ["2D material", "two-dimensional material"]))
+    assert policy_answer_matches("25 St. Mary's", policy("literal", ["25 St. Mary\u2019s"]))
+    assert policy_answer_matches("30 King\u2019s Road, Leeds", policy("literal", ["30 King's Road, Leeds"]))
+    assert policy_answer_matches("students\u2019", policy("literal", ["students'"]))
+    assert not policy_answer_matches("\u2018travel'", policy("literal", ["travel"]))
+    assert not policy_answer_matches("can't", policy("literal", ["don't know"]))
+    assert not policy_answer_matches("don\u2019t know", policy("literal", ["do not know"]))
 
 
 def test_date_acceptance_is_explicit_unambiguous_and_same_calendar_value():

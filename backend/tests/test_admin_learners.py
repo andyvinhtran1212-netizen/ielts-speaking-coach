@@ -510,8 +510,12 @@ def test_an_unreadable_directory_is_503(db):
 def test_profile_ref_of_a_person_with_an_account_points_to_the_account(db):
     out = asyncio.run(mod.get_learner(f"s-{S_LAN}", "Bearer x"))
     assert out["ref"] == f"s-{S_LAN}" and out["canonical_ref"] == f"u-{U_LAN}"
+    assert out["student_id"] == S_LAN
+    assert out["account"]["user_id"] == U_LAN and out["account"]["is_active"] is True
+    assert out["account"]["role"] == next(u["role"] for u in db.rows["users"] if u["id"] == U_LAN)
     offline = asyncio.run(mod.get_learner(f"s-{S_OFFLINE}", "Bearer x"))
     assert offline["canonical_ref"] == f"s-{S_OFFLINE}"
+    assert offline["student_id"] == S_OFFLINE and offline["account"] is None
     for ref in ("x-123", f"u-{S_OFFLINE}", "u-not-a-uuid"):
         with pytest.raises(HTTPException) as caught:
             asyncio.run(mod.get_learner(ref, "Bearer x"))
@@ -580,6 +584,8 @@ def test_teacher_sees_only_learners_of_their_classes(db, monkeypatch):
     _as(monkeypatch, db, U_TEACH)
     out = asyncio.run(mod.get_instructor_learner(f"u-{U_LAN}", "Bearer x"))
     assert out["summary"]["name"] == "Nguyễn Thị Lan"
+    # The account and profile ids are admin detail only (G09-T11b).
+    assert "account" not in out and "student_id" not in out
     assert asyncio.run(mod.get_learner_summary(f"s-{S_OFFLINE}", "Bearer x"))["name"] == "Đỗ Anh Đức"
     for call in (mod.get_instructor_learner, mod.get_learner_summary):
         for ref in (f"u-{U_MINH}", f"u-{U_ONLY}"):   # another class; no class at all
@@ -644,3 +650,46 @@ def test_teacher_scope_that_cannot_be_read_fails_closed(db, monkeypatch):
     with pytest.raises(HTTPException) as caught:
         asyncio.run(mod.get_learner_summary(f"u-{U_LAN}", "Bearer x"))
     assert caught.value.status_code == 503
+
+
+def test_writing_assignments_overdue_feeds_learner_attention_with_teacher_scope(db, monkeypatch):
+    """4.7: Overdue writing_assignments feed learner overdue summary & late_streak
+    with prompt-title fallback, excluding archived classes & cross-teacher rows."""
+    db.rows["writing_prompts"] = [{"id": "wp-1", "title": "Task 2 · Climate"}]
+    db.rows["writing_assignments"] = [
+        # Minh has 0 class assignments overdue; give him 2 past-due Writing assignments
+        # -> hits late_streak_count=2, newest uses prompt title fallback.
+        {"id": "w-m1", "student_id": S_MINH, "cohort_id": C_B, "prompt_id": "wp-1",
+         "assignment_group_id": "g-m1", "name": "Essay 1", "deadline": _ago(days=3),
+         "submitted_at": None, "status": "pending"},
+        {"id": "w-m2", "student_id": S_MINH, "cohort_id": C_B, "prompt_id": "wp-1",
+         "assignment_group_id": "g-m2", "name": None, "deadline": _ago(days=1),
+         "submitted_at": None, "status": "in_progress"},
+        # Lan has an individual overdue writing assignment (newest over class items for admin,
+        # but hidden from Cohort A teacher U_TEACH).
+        {"id": "w-l-ind", "student_id": S_LAN, "cohort_id": None, "prompt_id": "wp-1",
+         "assignment_group_id": "g-ind", "name": "Essay Riêng", "deadline": _ago(hours=2),
+         "submitted_at": None, "status": "pending"},
+    ]
+
+    minh = asyncio.run(mod.get_learner(f"u-{U_MINH}", "Bearer x"))["summary"]
+    assert minh["overdue"] == {"count": 2, "latest_title": "Task 2 · Climate"}
+    assert [r["code"] for r in minh["status"]["reasons"] if r["code"] == "late_streak"] == ["late_streak"]
+
+    # Teacher of Cohort A sees Lan's Cohort A class overdue (2), never Essay Riêng (cohort_id=None).
+    _as(monkeypatch, db, U_TEACH)
+    lan_teacher = asyncio.run(mod.get_learner_summary(f"u-{U_LAN}", "Bearer x"))
+    assert lan_teacher["overdue"] == {"count": 2, "latest_title": "Buổi 10 · Listening"}
+    assert "Essay Riêng" not in repr(lan_teacher)
+
+    # Admin sees Lan's individual overdue writing assignment on top (newest deadline).
+    _as(monkeypatch, db, U_ADMIN)
+    lan_admin = asyncio.run(mod.get_learner(f"u-{U_LAN}", "Bearer x"))["summary"]
+    assert lan_admin["overdue"] == {"count": 3, "latest_title": "Essay Riêng"}
+
+    # Archiving Cohort B removes Minh's cohorted writing overdue work.
+    for c in db.rows["cohorts"]:
+        if c["id"] == C_B:
+            c.update(is_active=False, archived_at=_ago(days=1))
+    minh_archived = asyncio.run(mod.get_learner(f"u-{U_MINH}", "Bearer x"))["summary"]
+    assert minh_archived["overdue"] == {"count": 0, "latest_title": None}

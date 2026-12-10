@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { AssignedGrammarLesson } from '@/app/(authed)/grammar-lessons/assigned/workspace';
+import { AssignedGrammarLesson } from '@/app/(authed)/course/grammar-lesson/workspace';
 import { GrammarLessonReport } from '@/app/(authed-admin)/(grammar)/admin/grammar-lessons/report';
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('assignment_item=item-1&attempt=attempt-1') }));
@@ -43,7 +43,7 @@ it('starts an assigned lesson, persists an answer, and reloads the same correcti
   });
   Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
   const view = render(<AssignedGrammarLesson />);
-  expect(await screen.findByRole('heading', { name: 'M30-B04 · Articles' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Bài 4 · Articles' })).toBeTruthy();
   expect(screen.getByRole('link', { name: /Mở Articles/ }).getAttribute('href')).toBe('/grammar/foundations/articles');
   expect(post).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu luyện tập' }));
@@ -88,12 +88,12 @@ it('waits for authenticated bootstrap and hides the lesson immediately on logout
   Object.defineProperty(window, 'api', { configurable: true, value: { get } });
   auth.status = 'signed-in'; auth.user = { id: 'learner-one', email: null };
   view.rerender(<AssignedGrammarLesson />);
-  expect(await screen.findByRole('heading', { name: 'M30-B04 · Articles' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Bài 4 · Articles' })).toBeTruthy();
   expect(get).toHaveBeenCalledOnce();
   auth.status = 'signed-out'; auth.user = null;
   view.rerender(<AssignedGrammarLesson />);
   expect(screen.getByRole('link', { name: 'Đăng nhập' })).toBeTruthy();
-  expect(screen.queryByRole('heading', { name: 'M30-B04 · Articles' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Bài 4 · Articles' })).toBeNull();
 });
 
 it('rejects an older response after the authenticated learner changes', async () => {
@@ -106,10 +106,10 @@ it('rejects an older response after the authenticated learner changes', async ()
   await waitFor(() => expect(get).toHaveBeenCalledOnce());
   auth.user = { id: 'learner-two', email: null };
   view.rerender(<AssignedGrammarLesson />);
-  expect(await screen.findByRole('heading', { name: 'M30-B04 · Current learner lesson' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: 'Bài 4 · Current learner lesson' })).toBeTruthy();
   await act(async () => { resolveOld(base); });
-  expect(screen.queryByRole('heading', { name: 'M30-B04 · Articles' })).toBeNull();
-  expect(screen.getByRole('heading', { name: 'M30-B04 · Current learner lesson' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Bài 4 · Articles' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Bài 4 · Current learner lesson' })).toBeTruthy();
 });
 
 const report = { attempt_id: 'attempt-1', assignment_item_id: 'item-1',

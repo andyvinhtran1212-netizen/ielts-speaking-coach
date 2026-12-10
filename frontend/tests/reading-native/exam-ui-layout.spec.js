@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { cors, installReadingHarness } = require('./reading-native-harness');
+const { ROOM_ON, cors, installReadingHarness } = require('./reading-native-harness');
 
 const standfirst = 'Between two dates, the sisters assembled a substantial collection of paintings that would later become an important public collection for people throughout their country.';
 const paragraphs = ['A', 'B', 'C', 'D', 'E', 'F'].map(label => `${label} This paragraph discusses the collection and its history. ` + 'The evidence is available in the text. '.repeat(12)).join('\n\n');
@@ -55,6 +55,11 @@ test('Cambridge 21 Test 1 source: standfirst, paragraph labels and all three pas
 for (const skill of ['reading', 'listening']) {
   for (const width of [1440, 1180, 820, 390]) {
     test(`${skill} full test: parts, answers, review and layout at ${width}px`, async ({ page }, testInfo) => {
+      // With the `reading` exam-room flag on, Reading runs in the room, which has no Part palette or
+      // Part regions. Its counterpart for the same journey and widths is exam-room-layout.spec.js
+      // (three passages, answer kept across passages, review mark, viewport, no overflow, no
+      // writes); the old assertions below stay in force for the flag-off branch and for Listening.
+      test.skip(skill === 'reading' && ROOM_ON, 'Reading runs in the exam room: see exam-room-layout.spec.js');
       await page.setViewportSize({ width, height: width === 390 ? 844 : width === 1180 ? 768 : 900 });
       const state = await openPreview(page, skill);
       await page.addStyleTag({ content: 'nextjs-portal { display: none; }' });

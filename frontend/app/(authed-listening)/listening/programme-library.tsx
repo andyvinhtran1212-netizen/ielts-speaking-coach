@@ -25,7 +25,7 @@ interface Lesson {
 interface IeltsModeCounts { practice: number; drill: number; mini: number; full: number }
 type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; lessons: Lesson[]; partial: boolean };
 type OverviewState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; counts: IeltsModeCounts; sourceAvailable: boolean | null };
-type LibraryProps = { programmeId: string; title: string; description: string; showIeltsModes?: boolean };
+type LibraryProps = { programmeId: string; title: string; description: string; showIeltsModes?: boolean; embedded?: boolean };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -43,7 +43,7 @@ const FILTERS: Array<[Filter, string]> = [
 
 const IELTS_MODES = [
   { key: 'practice', href: '/listening/practice', title: 'Luyện nhanh', contract: 'Phản hồi từng câu · không phải Full Test' },
-  { key: 'drill', href: '/listening/skills', title: 'Luyện kĩ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
+  { key: 'drill', href: '/listening/skills', title: 'Luyện kỹ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
   { key: 'mini', href: '/listening/mini-test', title: 'Mini Test', contract: 'Một section · có điểm và band ước tính' },
   { key: 'full', href: '/listening/tests', title: 'Full Test', contract: 'Bốn section · có điểm và band ước tính' },
 ] as const;
@@ -57,7 +57,7 @@ export function ListeningProgrammeLibrary(props: LibraryProps) {
   return <ProgrammeLibraryData {...props} accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes = false, accountKey }: LibraryProps & { accountKey: string | null }) {
+function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes = false, embedded = false, accountKey }: LibraryProps & { accountKey: string | null }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [overview, setOverview] = useState<OverviewState>({ status: 'loading' });
   const [revision, setRevision] = useState(0);
@@ -147,8 +147,9 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
     return () => { cancelAnimationFrame(frame); window.removeEventListener('scroll', rememberScroll); window.removeEventListener('pagehide', rememberScroll); };
   }, [state.status, scrollKey]);
 
+  const ShellTag = embedded ? 'div' : 'main';
   return (
-    <main className="shell listening-library">
+    <ShellTag className="shell listening-library">
       <a className="listening-back" href="/listening">← Luyện nghe</a>
       <header className="listening-library__hero">
         <p className="listening-kicker">Chương trình</p>
@@ -186,6 +187,6 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
         })}
       </div> : null}
 
-    </main>
+    </ShellTag>
   );
 }

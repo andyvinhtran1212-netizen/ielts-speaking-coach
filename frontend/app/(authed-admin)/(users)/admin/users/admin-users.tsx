@@ -44,7 +44,7 @@ export function AdminUsers() {
         <div>
           <p className="au-eyebrow">Quản trị tài khoản</p>
           <h1>Người dùng</h1>
-          <p>Quản lý vai trò, hồ sơ học viên và quyền truy cập từ cùng một nguồn dữ liệu backend.</p>
+          <p>Quản lý tài khoản đăng nhập, phân quyền và bảo mật phiên từ cùng một nguồn dữ liệu backend.</p>
         </div>
         <div className="au-header__meta">
           <span>Admin đang thao tác</span>
@@ -52,7 +52,7 @@ export function AdminUsers() {
         </div>
       </header>
 
-      <p className="au-related-link">Mã kích hoạt nằm ở trang riêng: <a href="/admin/activation-codes">Mở sổ tra cứu mã kích hoạt</a></p>
+      <p className="au-related-link">Mã kích hoạt nằm ở trang riêng: <a href="/admin/activation-codes">Mở sổ tra cứu mã kích hoạt</a> · Hồ sơ học viên, xếp lớp và nhập CSV nằm ở trang riêng: <a href="/admin/students">Mở danh bạ học viên</a></p>
 
       <AdminUsersPanel profileId={profile.id} cohorts={cohorts} cohortsError={cohortsError} />
     </main>

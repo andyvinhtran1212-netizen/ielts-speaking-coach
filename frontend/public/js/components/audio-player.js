@@ -171,7 +171,7 @@ const STYLE = /* css */ `
   letter-spacing: var(--av-tracking-widest);
 }
 
-/* OPT-IN compact variant (listening-review bottom chrome): collapse the two
+/* OPT-IN compact variant (listening review bottom chrome): collapse the two
    stacked rows into ONE low row and blend into the host surface — roughly
    halves the player height. Default (no [compact]) is unchanged, so every other
    caller (the live test player, etc.) keeps the full two-row layout. */
@@ -354,7 +354,7 @@ export class AverAudioPlayer extends HTMLElement {
     // produces — so looping was ON by default and removeAttribute('auto-loop')
     // did nothing. Every caller reads that call as "stop looping": the practice
     // runner uses it to keep a question from repeating before it is answered,
-    // and listening-test-dictation uses it to stop a settled segment. Both were
+    // and the dictation session uses it to stop a settled segment. Both were
     // silently looping anyway.
     const raw = this.getAttribute('auto-loop');
     if (raw === null) return false;

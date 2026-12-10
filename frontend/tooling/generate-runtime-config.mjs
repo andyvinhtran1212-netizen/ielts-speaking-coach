@@ -50,6 +50,8 @@ const config = {
   // and backend flag. Never infer activation from optional observation flags.
   writingAdmissionEnabled: process.env.AVER_WRITING_ADMISSION_ENABLED === 'true',
   examRoomSurfaces,
+  // PHONEGATE-0081 FR-050: minimum CSS viewport width (px) to start a full test.
+  fullTestMinViewportPx: 768,
 };
 
 if (vercelEnv && vercelEnv !== 'production') {

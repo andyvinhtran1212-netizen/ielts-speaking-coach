@@ -70,6 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_course_lesson_progress_user_opened
 Quyền:
 - RLS bật cả hai bảng; `REVOKE ALL … FROM PUBLIC, anon`.
 - `course_lessons`: policy `course_lessons_admin_all` FOR ALL TO authenticated USING/WITH CHECK `public.is_current_user_admin()`, theo mẫu mig 176/344. **Không** có policy đọc cho học viên.
+  - **Sửa đổi khi viết T18 (verifier SA 01/12):** không có policy nào trên `course_lessons`, cũng không GRANT SELECT cho `authenticated`. Mig 108 đã thu EXECUTE của `is_current_user_admin()` từ client và 344 đã gỡ mọi policy kiểu này, nên policy admin sẽ luôn lỗi 42501 trên prod. Admin đọc/ghi bài qua route backend (service_role).
 - `course_lesson_progress`: policy SELECT `user_id = auth.uid()` cho authenticated. Không có policy ghi; backend ghi bằng service role.
 
 Ràng buộc `course_lessons_preview_published` thực thi FR-048 ở DB.
@@ -84,17 +85,17 @@ Ràng buộc `course_lessons_preview_published` thực thi FR-048 ở DB.
 | Method · path | Response 200 | Lỗi |
 |---|---|---|
 | `GET /api/course/{course_code}/lessons` | `{"course":{"code","title","access":{"expires_at"\|null,"can_renew":bool}},"coming_soon":bool,"stages":[{"stage_no","title","lessons":[{"lesson_id","lesson_code","lesson_no","title","kind","video_seconds"\|null,"has_practice":bool,"state":"done\|current\|next\|todo"}]}]}` | 404 `course_not_found`; 403 `course_access_required` / `course_access_expired`; 503 `course_access_unavailable` |
-| `GET /api/course/{course_code}/lessons/{lesson_code}` | `{"lesson_id","lesson_code","title","stage":{"stage_no","title"},"body_md"\|null,"video":{"source","ref"\|null,"seconds","available":bool}\|null,"practice":null,"progress":{"video_position_seconds","completed":bool},"prev":{"lesson_code","title"}\|null,"next":{…}\|null}` | như trên; 404 `lesson_not_found` (không có hoặc chưa `is_published`) |
+| `GET /api/course/{course_code}/lessons/{lesson_code}` | `{"lesson_id","lesson_code","title","stage":{"stage_no","title"},"body_md"\|null,"video":{"source","ref"\|null,"seconds","available":bool}\|null,"practice":{"bank_slug","question_count","last_score":{"score","total","attempted_at"}\|null}\|null,"progress":{"video_position_seconds","completed":bool},"prev":{"lesson_code","title"}\|null,"next":{…}\|null}` | như trên; 404 `lesson_not_found` (không có hoặc chưa `is_published`) |
 | `PATCH /api/course/lessons/{lesson_id}/progress` body `{video_position_seconds, completed?, opened?}` | `{"video_position_seconds","max_position_seconds","completed":bool}` | 404 `lesson_not_found`; 403; 422 `position_invalid`; 503 |
 
 Quy tắc:
 - **Thứ tự kiểm:** tra `courses.code` (404) → `has_course_access` (lỗi → 503, sai → 403) → tra bài (404). Mã khoá hoặc bài lạ cho 404 trước 403 chỉ ở mức khoá. Với bài, kiểm quyền trước rồi mới tra bài, nên người không có quyền không dò được bài nào tồn tại.
 - **Phân biệt hết hạn:** `course_access_expired` khi `list_access` có quyền cho khoá đó nhưng đã quá `expires_at`. Khi đó trả kèm `can_renew`, tính bằng `entitlements.can_renew(...)` từ `status`/`expires_at` của `list_access` và sản phẩm của khoá, như `me_access.py` đang làm. `AccessItem` không có trường `can_renew`.
-- **`practice`:** luôn `null` cho tới khi có spec đường tự học (câu hỏi mở 2). `has_practice` chỉ để Lộ trình hiện biểu tượng.
+- **`practice` (`D-022`, FR-040):** chỉ trả `{"bank_slug","question_count","last_score":{"score","total","attempted_at"}|null}` khi bài có `practice_bank_id` là bộ câu mở được (`is_published = true` và loại khác `'course'`); bộ chưa xuất bản, loại `'course'` hoặc không có bộ câu thì trả `practice: null` (và `has_practice: false` trên Lộ trình). Khi mở từ bài giảng, trình quiz nhận đường dẫn nội bộ để hiện `"Về bài giảng"` ở màn tổng kết.
 - **Ghi tiến độ:**
   - `GET` chỉ đọc, không ghi gì (pytest đếm lời gọi ghi = 0). Mốc "đã mở" (`opened_at`) do frontend gửi sau khi trang bài đã vẽ: `PATCH` với `{video_position_seconds: <vị trí hiện tại>, opened: true}` đặt `opened_at = now()` (upsert dòng). Request bị huỷ trước khi vẽ thì không đổi `current`;
   - `PATCH` kẹp `video_position_seconds` vào `[0, video_seconds]` (bài không có video → `0`), đặt `max_position_seconds = greatest(cũ, mới)`;
-  - đặt `completed_at = coalesce(completed_at, now())` khi đủ ngưỡng FR-046;
+  - đặt `completed_at = coalesce(completed_at, now())` khi đủ ngưỡng FR-046 (và với bài không có video khi hoàn thành một lượt luyện của bộ câu mở được, theo FR-040 `D-022`);
   - toàn bộ trong một `UPDATE … RETURNING` hoặc một hàm RPC nhỏ, để hai tab không ghi đè `max`.
 - **Video riêng tắt ở server:** `video_available(lesson) = (video_source == 'youtube')`. Với `private_host`, mọi API (bài học, bài thử, admin xem trước) trả `ref: null, available: false`; không có biến cấu hình nào làm lộ `video_ref` của nguồn này. `PATCH` progress dùng cùng hàm: video không phát được thì nhận `completed: true` như bài đọc.
 - **Không log** `body_md`, `video_ref`, email.
@@ -112,7 +113,7 @@ Quy tắc:
   - **Chọn bài:** bài `current`, không có thì bài `next`. Khoá chưa mở bài nào thì là bài `is_published` đầu tiên theo `lesson_no`, với `video_position_seconds = 0`;
   - **Khoá đã xong hết** mọi bài `is_published`: bỏ qua, xét khoá kế tiếp theo cùng thứ tự;
   - **Trả `None`** khi không có khoá online còn hạn nào có bài `is_published` chưa xong (đã học xong mọi khoá cũng là `None`, FR-021 ẩn thẻ);
-  - `practice_items` = số câu của `practice_bank_id` (đếm câu của bộ câu theo cách `quiz_banks` hiện dùng, `CHƯA KIỂM` tên bảng câu ở T19b); không có bộ câu thì `null`;
+  - `practice_items` = số câu của `practice_bank_id` (hàm `_count_questions` chỉ đếm khi bộ câu mở được: `is_published = true` và loại khác `'course'`, theo FR-040 `D-022`); không có bộ câu, bộ chưa xuất bản hoặc loại `'course'` thì trả `null` để Hôm nay không hiện `"N câu luyện"`;
   - lỗi thì ném lỗi; `student_today` của LEARNERCORE-0063 đưa phần `next_lesson` vào `degraded`.
 - **Bộ chuyển cho LEARNERCORE-0063.** Hợp đồng `next_lesson` của 0063 (plan dòng 50) dùng tên trường khác. `_next_lesson_for` trong `student_today` là bộ chuyển duy nhất, không truy vấn thêm:
   - `course_name` ← `course_title`; `resume_seconds` ← `video_position_seconds`;
@@ -153,7 +154,7 @@ Trang `app/(public-commerce)/courses/[slug]/preview/[lessonCode]/page.tsx`: `not
 Front-matter của bài:
 - `lesson_code`, `lesson_no`, `title`, `summary?`. `lesson_no` đánh số liên tục trên **cả khoá**, không đánh lại từ 1 ở mỗi chặng (UNIQUE `(course_id, lesson_no)`; thứ tự bài = `lesson_no`, `stage_no` chỉ để nhóm);
 - `video: {source: youtube|private_host, ref, seconds}?`;
-- `practice_bank_slug?`, tra ra `quiz_banks.id`; không thấy thì lỗi dòng đó.
+- `practice_bank_slug?`, tra ra `quiz_banks.id`; không thấy thì lỗi dòng đó; nếu bộ câu là loại `'course'` hoặc chưa `is_published` thì cảnh báo rõ khi nhập (`D-022`).
 
 Script:
 - kiểm cùng ràng buộc như DB trước khi ghi;

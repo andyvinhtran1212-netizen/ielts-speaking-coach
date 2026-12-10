@@ -133,7 +133,7 @@ export function SearchResultCards({ articles, query }: { articles?: Article[]; q
           Không tìm thấy kết quả cho &quot;<strong className="text-white/80">{query}</strong>&quot;
         </p>
         <p className="text-white/30 text-sm">
-          Thử từ khóa khác:{' '}
+          Thử từ khoá khác:{' '}
           <Link href="/grammar/search?q=present+perfect" className="text-teal-light hover:underline">present perfect</Link>,{' '}
           <Link href="/grammar/search?q=conditionals" className="text-teal-light hover:underline">conditionals</Link>,{' '}
           <Link href="/grammar/search?q=passive" className="text-teal-light hover:underline">passive voice</Link>

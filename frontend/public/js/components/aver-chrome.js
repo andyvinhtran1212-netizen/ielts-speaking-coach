@@ -55,7 +55,7 @@
 import { bindToggleButton } from '/js/theme-toggle.js';
 import { canonicalInitials } from '/js/user-pill.js';
 import { installPerfResourceHints } from '/js/components/perf-hints.js';
-import { clearPersistedAuthSession, rememberSignedOutSession } from '/js/auth-sign-out-state.js';
+import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '/js/auth-sign-out-state.js';
 import { sharedAuthMe } from '/js/auth-me-single-flight.js';
 
 
@@ -66,7 +66,7 @@ import { sharedAuthMe } from '/js/auth-me-single-flight.js';
 // and Grammar (DEBT-LISTENING-MODULE foundation 1/5). Page shell lives
 // at /pages/listening.html; user-facing routes (dictation, gist, T/F,
 // MCQ, mini test) land in Sprint 11.2-11.4.
-const VALID_ACTIVE = ['home', 'writing', 'class', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading'];
+const VALID_ACTIVE = ['home', 'writing', 'class', 'speaking', 'listening', 'grammar', 'vocabulary', 'reading', 'mock'];
 
 // Supabase polling — ~3s ceiling matches Sprint 7.8-hotfix bootstrap
 // pattern. 50ms tick × 60 tries.
@@ -198,6 +198,7 @@ const STYLE = /* css */ `
   font-weight: var(--av-fw-medium);
   color: var(--av-text-muted);
   text-decoration: none;
+  white-space: nowrap;
   transition:
     color var(--av-duration-fast) var(--av-easing-default),
     background var(--av-duration-fast) var(--av-easing-default);
@@ -309,7 +310,8 @@ const STYLE = /* css */ `
   position: absolute;
   top: calc(100% + var(--av-space-2));
   right: 0;
-  min-width: 180px;
+  min-width: 196px;
+  max-width: calc(100vw - 24px);
   background: var(--av-surface-elevated);
   border: 1px solid var(--av-border-default);
   border-radius: var(--av-radius-md);
@@ -324,6 +326,7 @@ const STYLE = /* css */ `
   display: none;
 }
 .user-menu-item {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--av-space-2);
@@ -360,7 +363,7 @@ const STYLE = /* css */ `
 
 .mobile-nav-toggle { display: none; }
 
-/* U-20: the full eight-link row needs ~1045px beside the brand and the named
+/* U-20: the full nine-link row needs >1100px beside the brand and the named
    user pill, so it wrapped to 2-3 rows anywhere from 721px to ~1180px. Below
    1025px the links move behind the disclosure; 1025-1279.98px keeps the row
    but compacts it; >=1280px is the untouched desktop layout. The .98 upper
@@ -446,6 +449,7 @@ const TEMPLATE = /* html */ `
       <a href="/grammar" data-tab="grammar">Grammar</a>
       <a href="/vocabulary" data-tab="vocabulary">Vocabulary</a>
       <a href="/reading/vocab" data-tab="reading">Reading</a>
+      <a href="/tests" data-tab="mock">Thi thử</a>
     </div>
 
     <div class="topnav-right">
@@ -473,7 +477,10 @@ const TEMPLATE = /* html */ `
           <span id="user-pill-name">…</span>
         </button>
         <div class="user-menu-dropdown" role="menu" hidden>
+          <a href="/progress" class="user-menu-item" role="menuitem">Tiến độ</a>
+          <a href="/account" class="user-menu-item" role="menuitem">Khoá học và lượt AI</a>
           <a href="/profile" class="user-menu-item" role="menuitem">Hồ sơ</a>
+          <a href="/help" class="user-menu-item" role="menuitem">Trợ giúp</a>
           <!-- W-6b / Q-40 / ADMINIA-0074 FR-003, FR-004: the role links
                "Sang khu giáo viên" (#instructor-link, instructor/admin) and
                "Sang khu quản trị" (#admin-link, admin only) are NOT in this
@@ -807,7 +814,7 @@ export class AverChrome extends HTMLElement {
     const target = VALID_ACTIVE.includes(value) ? value : null;
     links.forEach((a) => {
       const isActive = target && a.dataset.tab === target;
-      // Preserve the desktop highlight roster; mark all eight current
+      // Preserve the desktop highlight roster; mark all nine current
       // destinations semantically and visually in the mobile panel.
       a.classList.toggle('active', Boolean(isActive));
       if (a.dataset.tab === value) a.setAttribute('aria-current', 'page');
@@ -942,6 +949,7 @@ export class AverChrome extends HTMLElement {
       // persisted — possibly already revoked server-side. Fail closed locally
       // before announcing, so no page can boot it and send it to /auth/me.
       clearPersistedAuthSession();
+      clearWritingLocalDrafts();
       try { window.api && window.api.clearAuthCache && window.api.clearAuthCache(); } catch (e) { /* page is leaving */ }
       this.dispatchEvent(new CustomEvent('av-chrome-signed-out', {
         bubbles: true,

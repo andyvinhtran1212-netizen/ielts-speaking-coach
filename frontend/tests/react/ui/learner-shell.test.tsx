@@ -316,7 +316,7 @@ describe('live links only (registry Q53)', () => {
   it('the five sections are all shown, each on a page of its own section', () => {
     expect(LEARNER_NAV.map((s) => [s.label, s.href])).toEqual([
       ['Hôm nay', '/home'], ['Lộ trình', '/course'], ['Luyện tập', '/practice'],
-      ['Thi thử', '/full-test'], ['Thư viện', '/library'],
+      ['Thi thử', '/tests'], ['Thư viện', '/library'],
     ]);
     for (const s of LEARNER_NAV) expect(routeFor(s.href)?.section).toBe(s.id);
   });
@@ -325,11 +325,9 @@ describe('live links only (registry Q53)', () => {
     expect(liveHref({ href: '/library', today: '/home' })).toBe('/library');
     expect(liveHref({ href: '/course', today: '/my-class' })).toBe('/course');  // live since 0063 T15
     expect(liveHref({ href: '/practice', today: '/speaking' })).toBe('/practice');  // live since 0063 T16
-    expect(liveHref({ href: '/tests', today: '/full-test' })).toBe('/full-test');  // still planned: the stand-in
+    expect(liveHref({ href: '/tests', today: '/full-test' })).toBe('/tests');  // live since LEARNERNAV-0062 đợt 7a
     expect(liveHref({ href: '/help', today: null })).toBe('/help');
     expect(liveHref({ href: '/progress', today: null })).toBe('/progress');
-    expect(liveHref({ href: '/tests', today: null })).toBeNull();
-    expect(liveHref({ href: '/tests', today: '/nowhere' })).toBeNull();
   });
 
   it('/courses is linked only while the build flag AVER_PUBLIC_COMMERCE is on (FR-029)', () => {

@@ -34,7 +34,7 @@ from typing import Literal, Optional
 Action = Literal["delete", "anonymize", "keep", "staff_actor", "staff_only"]
 ACTIONS: frozenset[str] = frozenset({"delete", "anonymize", "keep", "staff_actor", "staff_only"})
 
-INVENTORY_VERSION = "2026-11-27.6"
+INVENTORY_VERSION = "2026-12-01.5"
 
 
 @dataclass(frozen=True)
@@ -97,6 +97,8 @@ _DELETE_EXPORT = _many(
     article_views.user_id saved_articles.user_id library_marks.user_id review_notes.user_id
     user_feedback.created_by
     learner_goal_events.user_id learner_goal_events.student_id
+    course_lesson_progress.user_id
+    writing_self_practice_sessions.student_id writing_self_practice_sessions.user_id
     """,
     export=True,
 )
@@ -112,7 +114,10 @@ _DELETE_INTERNAL = _many(
     account_data_exports.user_id
     learner_care_notes.student_id learner_care_notes.user_id learner_active_sessions.user_id
     mock_exam_audiences.student_id mock_exam_audiences.user_id
-    course_open_alerts.user_id
+    course_open_alerts.user_id contact_messages.user_id
+    trial_accounts.user_id trial_usage.user_id
+    trial_writing_submissions.user_id trial_speaking_results.user_id
+    writing_self_practice_daily_quota.user_id writing_self_practice_quota_events.user_id
     """,
     note="internal operational rows, not part of the download",
 )
@@ -182,6 +187,7 @@ _STAFF_ACTOR = _many(
     writing_assignment_requests.assigned_by writing_assignments.assigned_by
     writing_essays.last_edited_by writing_essays.last_regraded_by
     writing_essays.submitted_by_admin writing_prompts.created_by writing_tips.created_by
+    writing_score_pairs.reviewer_id
     """,
 )
 
@@ -189,6 +195,7 @@ _STAFF_ACTOR = _many(
 # export bucket is swept by prefix ``<user_id>/`` (FR-005 b, FR-014).
 _STORAGE = {
     ("sessions", "user_id"): "audio-responses",
+    ("trial_speaking_results", "user_id"): "trial-audio",
 }
 
 _DELETE_STORAGE = [
@@ -250,6 +257,28 @@ TEXT_COLUMNS: tuple[TextColumn, ...] = (
     TextColumn("class_lifecycle_audit", "reason", "keep", "staff reason"),
 )
 
+@dataclass(frozen=True)
+class EmailKeyed:
+    """Rows with no user column that belong to a learner by verified email.
+
+    ``fn_account_erase_learner`` (migration 513) handles them itself, so the
+    plan builder never sees them and the FR-006 scanner does not list them.
+    """
+
+    table: str
+    column: str
+    action: Action
+    note: str = ""
+
+
+EMAIL_KEYED: tuple[EmailKeyed, ...] = (
+    EmailKeyed("contact_messages", "email", "anonymize",
+               "anonymous /contact messages (user_id IS NULL) whose address equals the learner's verified "
+               "Auth email under lower(trim(...))): address and sender name become tombstones and ip_hash is "
+               "cleared (514), the message text stays because a public form's address does not prove authorship (Andy 2026-12-01); "
+               "rows with a user_id follow contact_messages.user_id"),
+)
+
 # Columns from tables older than the migration system. FR-006: listed by
 # hand, reconciled with a read-only staging catalog query (T001 gate 2).
 PRE_MIGRATION: frozenset[tuple[str, str]] = frozenset(
@@ -283,7 +312,7 @@ CHILD_TABLES: dict[str, str] = {
 # appears in migrations while still listed here.
 UPCOMING: tuple[Entry, ...] = ()
 
-BUCKETS: frozenset[str] = frozenset({"audio-responses", "account-exports"})
+BUCKETS: frozenset[str] = frozenset({"audio-responses", "account-exports", "trial-audio"})
 
 _INDEX: dict[tuple[str, str], Entry] = {}
 for _e in INVENTORY:

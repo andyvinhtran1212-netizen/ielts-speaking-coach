@@ -11,9 +11,10 @@ inline, matching the established convention in routers/admin.py.
 from __future__ import annotations
 
 import asyncio
+import copy
 import io
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Annotated, Optional
 from uuid import UUID
 
 import logging
@@ -26,15 +27,18 @@ from database import supabase_admin
 from models.admin_writing_queue import AdminWritingQueuePageOut, AdminWritingQueueRowOut
 from models.writing_feedback import WritingFeedback
 from routers.admin import require_admin
-from services import essay_service, instructor_workflow, writing_assignment_status_sync
+from services import essay_service, instructor_workflow, writing_assignment_status_sync, writing_score_pairs
 from services.core_attempt_outcomes import observe_writing_batch
 from services.core_writing_observation import note_writing_mutation, observe_writing_partial_failure
 from services.errors import clip_user_value, validation_error_details
 from services.file_extract_service import (
     MAX_EXTRACTED_CHARS,
+    MAX_FILE_SIZE_BYTES,
     FileExtractError,
+    FileZipBombError,
     extract_text,
 )
+from services.storage_limits import aread_upload_capped
 from services.access_code_permissions import (
     get_student_access_code_permissions,
     has_writing_permission,
@@ -122,12 +126,8 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _fetch_status_or_404(essay_id: str) -> str:
-    """Return the current status of an essay, or raise 404 when missing.
-    Soft-deleted essays (deleted_at set) are treated as gone → 404, so admin
-    mutations (feedback / mark-delivered / instructor-note / regrade) refuse to
-    act on a deleted essay."""
-    r = (
+def _fetch_status_legacy(essay_id: str):
+    return (
         supabase_admin.table("writing_essays")
         .select("status")
         .eq("id", essay_id)
@@ -135,12 +135,40 @@ def _fetch_status_or_404(essay_id: str) -> str:
         .limit(1)
         .execute()
     )
-    if not r.data:
+
+
+def _fetch_status_or_404(essay_id: str) -> str:
+    """Return the current status of an essay, or raise 404 when missing.
+    Soft-deleted essays (deleted_at set) and uncommitted provisional self-practice
+    rows are treated as gone → 404, so admin mutations refuse to act on them."""
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    try:
+        r = (
+            supabase_admin.table("writing_essays")
+            .select("status, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        r = _fetch_status_legacy(essay_id)
+    rows = filter_committed_essays(r.data or [])
+    if not rows:
         raise HTTPException(404, "Essay not found")
-    return r.data[0]["status"]
+    return rows[0]["status"]
 
 
-def _deliver_essay(essay_id: str, method: str, hide_subbands: bool = False) -> dict:
+def _deliver_essay(
+    essay_id: str,
+    method: str,
+    hide_subbands: bool = False,
+    *,
+    actor_id: str | None = None,
+) -> dict:
     """Core reviewed→delivered transition for ONE essay — the single source of the
     deliver guard, shared by the per-essay endpoint and the bulk endpoint.
 
@@ -170,6 +198,16 @@ def _deliver_essay(essay_id: str, method: str, hide_subbands: bool = False) -> d
         # W-ASSIGN-STATUS — linked assignment → 'delivered'. Shared by
         # mark_delivered and bulk_mark_delivered; best-effort, never raises.
         writing_assignment_status_sync.mark_assignment_delivered(essay_id)
+        # SCOREPAIR-0102 — best-effort score pair record; never fails deliver.
+        try:
+            writing_score_pairs.record_delivery(
+                essay_id,
+                reviewer_id=actor_id,
+                reviewer_role="admin",
+                delivery_path=writing_score_pairs.DELIVERY_PATH_ADMIN_MARK_DELIVERED,
+            )
+        except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
+            _logger.warning("[score-pair] failed essay=%s: %s", essay_id, exc)
         return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
     reason = result.get("reason")
     return {
@@ -196,17 +234,22 @@ def _revoke_essay(essay_id: str) -> dict:
          "reason": None | 'not_found' | 'not_delivered'}
     Only `delivered` → `reviewed` is allowed. Raises only on real DB failure.
     """
-    row = (
-        supabase_admin.table("writing_essays")
-        .select("status")
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")
-        .limit(1)
-        .execute()
+    from services.writing_self_practice import filter_committed_essays, run_committed_essay_query
+
+    row = run_committed_essay_query(
+        lambda extra: (
+            supabase_admin.table("writing_essays")
+            .select(f"status{extra}")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
     )
-    if not row.data:
+    rows = filter_committed_essays(row.data or [])
+    if not rows:
         return {"essay_id": essay_id, "ok": False, "status": None, "reason": "not_found"}
-    current = row.data[0]["status"]
+    current = rows[0]["status"]
     if current != "delivered":
         return {"essay_id": essay_id, "ok": False, "status": current, "reason": "not_delivered"}
 
@@ -327,16 +370,42 @@ async def start_grading(
     unchanged — this endpoint only does the one missing step."""
     await require_admin(authorization)
 
-    row = (
-        supabase_admin.table("writing_essays")
-        .select("id, status")
-        .eq("id", essay_id)
-        .is_("deleted_at", "null")
-        .limit(1)
-        .execute()
+    from services.writing_self_practice import (
+        filter_committed_essays,
+        is_missing_column_error,
+        run_committed_essay_query,
     )
-    if not row.data:
+
+    try:
+        row = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, is_self_practice, self_practice_committed")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "is_self_practice") and not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        row = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select("id, status")
+                .eq("id", essay_id)
+                .is_("deleted_at", "null")
+                .limit(1)
+                .execute()
+            )
+        )
+    visible_rows = filter_committed_essays(row.data or [])
+    if not visible_rows:
         raise HTTPException(404, "Essay không tồn tại.")
+    if visible_rows[0].get("is_self_practice"):
+        raise HTTPException(
+            409,
+            "Bài tự luyện tự động chấm theo lượt, không dùng endpoint start-grading.",
+        )
     if row.data[0]["status"] != "pending":
         raise HTTPException(
             409,
@@ -367,12 +436,13 @@ async def start_grading(
     return {"essay_id": essay_id, **job_info, "status": "queued"}
 
 
-@router.get("/essays", response_model=list[AdminWritingQueueRowOut])
+@router.get("/essays", response_model=list[AdminWritingQueueRowOut], response_model_exclude_unset=True)
 async def list_essays(
     status: Optional[str]      = Query(default=None, max_length=32),
     student_id: Optional[UUID] = Query(default=None),
     cohort_id: Optional[UUID]  = Query(default=None),
     mock: Optional[bool]       = Query(default=None),
+    self_practice: Optional[bool] = Query(default=None),
     limit:  int                = Query(default=50, ge=1, le=200),
     offset: int                = Query(default=0, ge=0),
     authorization: str | None  = Header(None),
@@ -383,6 +453,7 @@ async def list_essays(
     `mock`: True → only 4-skill mock Writing essays (their own review tab);
     False → exclude them from the regular tabs; omitted → no filter."""
     await require_admin(authorization)
+    extra = {"self_practice": self_practice} if self_practice is not None else {}
     return essay_service.list_essays(
         status=status,
         student_id=str(student_id) if student_id else None,
@@ -390,14 +461,16 @@ async def list_essays(
         mock=mock,
         limit=limit,
         offset=offset,
+        **extra,
     )
 
 
-@router.get("/essay-queue", response_model=AdminWritingQueuePageOut)
+@router.get("/essay-queue", response_model=AdminWritingQueuePageOut, response_model_exclude_unset=True)
 async def list_essay_queue(
     status: Optional[str]      = Query(default=None, max_length=32),
     cohort_id: Optional[UUID]  = Query(default=None),
     mock: Optional[bool]       = Query(default=None),
+    self_practice: Optional[bool] = Query(default=None),
     q: Optional[str]           = Query(default=None, max_length=100),
     overdue: bool              = Query(default=False),
     limit: int                 = Query(default=25, ge=1, le=100),
@@ -410,6 +483,7 @@ async def list_essay_queue(
     their array contract while the admin queue gets a truthful total.
     """
     await require_admin(authorization)
+    extra = {"self_practice": self_practice} if self_practice is not None else {}
     return essay_service.list_essays_page(
         status=status,
         cohort_id=str(cohort_id) if cohort_id else None,
@@ -418,6 +492,7 @@ async def list_essay_queue(
         overdue=overdue,
         limit=limit,
         offset=offset,
+        **extra,
     )
 
 
@@ -470,11 +545,54 @@ async def grade_ratings_summary(authorization: str | None = Header(None)):
 _EDITS_INVALID_MESSAGE = "Edits không đúng schema"
 
 
+@router.post("/essays/{essay_id}/review-start")
+async def mark_essay_review_start(
+    essay_id: UUID,
+    authorization: str | None = Header(None),
+):
+    """Idempotently record when an admin begins reviewing a graded essay."""
+    await require_admin(authorization)
+    return await asyncio.to_thread(essay_service.mark_admin_review_started, str(essay_id))
+
+
+def _restore_blind_redacted_prose(submitted: dict, original: dict, redacted: dict) -> None:
+    """Restore DB prose/trajectory fields stripped by blind redaction when unmodified on save."""
+    if submitted.get("bandTrajectoryAnalysis") is None and original.get("bandTrajectoryAnalysis") is not None:
+        submitted["bandTrajectoryAnalysis"] = copy.deepcopy(original["bandTrajectoryAnalysis"])
+    if (
+        "overallBandScoreSummary" in original
+        and "overallBandScoreSummary" in redacted
+        and submitted.get("overallBandScoreSummary") == redacted.get("overallBandScoreSummary")
+    ):
+        submitted["overallBandScoreSummary"] = copy.deepcopy(original["overallBandScoreSummary"])
+    for key in ("keyTakeaways", "nextSteps", "improvedEssay"):
+        if key in original and key in redacted and submitted.get(key) == redacted.get(key):
+            submitted[key] = essay_service._redact_prose_tree(original[key])
+    orig_criteria = original.get("criteriaFeedback")
+    red_criteria = redacted.get("criteriaFeedback")
+    sub_criteria = submitted.get("criteriaFeedback")
+    if isinstance(orig_criteria, dict) and isinstance(red_criteria, dict) and isinstance(sub_criteria, dict):
+        for slot, sub_entry in sub_criteria.items():
+            orig_entry = orig_criteria.get(slot)
+            red_entry = red_criteria.get(slot)
+            if not (isinstance(sub_entry, dict) and isinstance(orig_entry, dict) and isinstance(red_entry, dict)):
+                continue
+            for field, orig_val in orig_entry.items():
+                if field == "bandScore":
+                    continue
+                if sub_entry.get(field) == red_entry.get(field):
+                    if isinstance(orig_val, str):
+                        sub_entry[field] = essay_service._strip_band_claims(orig_val, empty_fallback="")
+                    else:
+                        sub_entry[field] = essay_service._redact_prose_tree(orig_val)
+
+
 @router.patch("/essays/{essay_id}/feedback")
 @observe_writing_partial_failure
 async def update_feedback(
     essay_id: UUID,
     edits: dict,
+    review_active_seconds: Annotated[Optional[int], Query(ge=0, le=86400)] = None,
     authorization: str | None = Header(None),
 ):
     """Persist admin edits over the AI feedback.
@@ -496,6 +614,29 @@ async def update_feedback(
     try:
         validated = WritingFeedback(**edits)
     except ValidationError as exc:
+        if isinstance(edits, dict) and not essay_service.has_explicit_four_criterion_bands(edits):
+            try:
+                meta = await asyncio.to_thread(
+                    essay_service.get_essay_review_meta, str(essay_id), db=supabase_admin,
+                )
+            except LookupError:
+                raise HTTPException(404, "Essay not found")
+            except Exception:
+                raise HTTPException(
+                    503,
+                    detail={
+                        "error_code": "review_meta_unavailable",
+                        "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
+                    },
+                )
+            if meta.get("blind_grading_active"):
+                raise HTTPException(
+                    422,
+                    detail={
+                        "error_code": "blind_scores_required",
+                        "message": "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí (0–9) trước khi lưu.",
+                    },
+                )
         raise HTTPException(422, detail={
             "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
             "errors": validation_error_details(exc),
@@ -505,7 +646,29 @@ async def update_feedback(
             "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
         })
 
-    current_status = _fetch_status_or_404(str(essay_id))
+    try:
+        review_meta = await asyncio.to_thread(
+            essay_service.get_essay_review_meta, str(essay_id), db=supabase_admin,
+        )
+    except LookupError:
+        raise HTTPException(404, "Essay not found")
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "review_meta_unavailable",
+                "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
+            },
+        )
+    current_status = review_meta.get("status")
+    if not isinstance(current_status, str):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error_code": "review_meta_unavailable",
+                "message": "Không đọc được thông tin bài viết để kiểm tra chấm mù. Vui lòng thử lại.",
+            },
+        )
     if current_status not in ("graded", "reviewed"):
         raise HTTPException(
             status_code=409,
@@ -515,9 +678,15 @@ async def update_feedback(
             ),
         )
 
-    # WRITINGBAND-0050: normalize BEFORE no-op detection so an unchanged
-    # resave repairs stale composed totals, but a canonical retry stays a no-op.
-    validated = essay_service.normalize_reviewed_feedback(validated)
+    blind_mode_active = bool(review_meta.get("blind_grading_active"))
+    if blind_mode_active and not essay_service.has_explicit_four_criterion_bands(edits):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "blind_scores_required",
+                "message": "Chế độ chấm mù: cần nhập đủ 4 điểm tiêu chí (0–9) trước khi lưu.",
+            },
+        )
 
     # BL-22 — "Lưu & duyệt" without edits re-sends the current feedback. That is
     # an approval, not an edit: no composed version, no "✏ Đã sửa" badge.
@@ -528,22 +697,67 @@ async def update_feedback(
         .limit(1)
         .execute()
     ).data or [{}]
-    edited = not essay_service.feedback_unchanged(current[0].get("feedback_json"), validated)
+    current_fj = current[0].get("feedback_json")
+
+    if blind_mode_active and isinstance(current_fj, dict):
+        merged_edits = copy.deepcopy(edits)
+        redacted_fj = essay_service._redact_feedback_scores(
+            {"feedback_json": current_fj}
+        ).get("feedback_json")
+        if isinstance(redacted_fj, dict):
+            _restore_blind_redacted_prose(merged_edits, current_fj, redacted_fj)
+        if current_fj.get("overallBandScore") is not None:
+            # Seed model's original band so align_overall_band_feedback() detects
+            # band changes against the human's 4 criterion bands and updates summary/trajectory.
+            merged_edits["overallBandScore"] = current_fj["overallBandScore"]
+        try:
+            validated = WritingFeedback(**merged_edits)
+        except ValidationError as exc:
+            raise HTTPException(422, detail={
+                "error_code": "edits_invalid", "message": _EDITS_INVALID_MESSAGE,
+                "errors": validation_error_details(exc),
+            })
+
+    # WRITINGBAND-0050: normalize BEFORE no-op detection so an unchanged
+    # resave repairs stale composed totals, but a canonical retry stays a no-op.
+    validated = essay_service.normalize_reviewed_feedback(validated)
+
+    edited = not essay_service.feedback_unchanged(current_fj, validated)
 
     # GV-1c: the human edit becomes a COMPOSED version (single source of truth =
     # current_version), NOT the legacy admin_edits_json overlay. First edit on an
     # AI-current → new composed version (AI version stays immutable); editing an
     # already-composed current → in-place update (no new slot). A full budget
     # raises 409 from here.
+    active_seconds = (
+        review_active_seconds
+        if current_status == "graded"
+        and isinstance(review_active_seconds, int)
+        and not isinstance(review_active_seconds, bool)
+        else None
+    )
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
     if edited:
-        essay_service.upsert_composed_version(str(essay_id), validated, edited_by=admin["id"])
+        upsert_kwargs: dict = {"edited_by": admin["id"]}
+        if active_seconds is not None:
+            upsert_kwargs["provenance"] = {
+                "edited_by": admin["id"],
+                "edited_at": now_iso,
+                "review_active_seconds": active_seconds,
+                "review_minutes": round(active_seconds / 60.0, 2),
+            }
+        essay_service.upsert_composed_version(str(essay_id), validated, **upsert_kwargs)
 
     # Audit/badge fields stay on writing_essays (orthogonal to the version):
     # is_manually_edited drives the "✏ Đã sửa thủ công" badge; last_edited_*
     # give a per-essay trail without joining writing_feedback. An approval
     # leaves them as they are (an earlier real edit keeps its badge).
-    now_iso = _now_iso()
     essay_update = {"admin_reviewed_at": now_iso, "status": "reviewed"}
+    if active_seconds is not None and not review_meta.get("admin_review_started_at"):
+        essay_update["admin_review_started_at"] = (
+            now_dt - timedelta(seconds=active_seconds)
+        ).isoformat()
     if edited:
         essay_update.update({
             "is_manually_edited": True,
@@ -570,6 +784,13 @@ async def update_feedback(
     try:
         from services import mock_review_workflow
         mock_review_workflow.sync_writing_band_for_essay(str(essay_id))
+        if active_seconds is not None:
+            await asyncio.to_thread(
+                mock_review_workflow.record_writing_review_timing,
+                str(essay_id),
+                active_seconds=active_seconds,
+                admin_id=admin["id"],
+            )
     except Exception:  # noqa: BLE001
         _logger.warning("[admin-writing] mock writing-band sync skipped essay=%s",
                         essay_id, exc_info=True)
@@ -578,11 +799,15 @@ async def update_feedback(
     await observe_writing_batch([str(essay_id)])
     # The badge state the essay row now holds, so the grade page shows it
     # without guessing from its own dirty flag.
-    return {
+    resp = {
         "essay_id":           str(essay_id),
         "status":             "reviewed",
         "is_manually_edited": edited or bool(r.data[0].get("is_manually_edited")),
     }
+    if active_seconds is not None:
+        resp["review_active_seconds"] = active_seconds
+        resp["review_minutes"] = round(active_seconds / 60.0, 2)
+    return resp
 
 
 @router.post("/essays/{essay_id}/mark-delivered")
@@ -599,7 +824,7 @@ async def mark_delivered(
     delivered essays cannot be re-delivered (immutable until Phase 1.5
     reopen).
     """
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
 
     if body.method not in _ALLOWED_DELIVERY_METHODS:
         raise HTTPException(
@@ -610,7 +835,10 @@ async def mark_delivered(
 
     # Reuse the shared transition guard; map its outcome back to the existing
     # HTTP contract (404 missing / 409 not-reviewed / 200 delivered).
-    outcome = _deliver_essay(str(essay_id), body.method, body.hide_subbands)
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
+    outcome = _deliver_essay(
+        str(essay_id), body.method, body.hide_subbands, actor_id=actor_id,
+    )
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
     if outcome["reason"] == "not_reviewed":
@@ -676,7 +904,8 @@ async def bulk_mark_delivered(
     manual review/save first). Order/atomicity isn't required — each essay's
     transition is independent and idempotent under the guard.
     """
-    await require_admin(authorization)
+    admin = await require_admin(authorization)
+    actor_id = str(admin["id"]) if isinstance(admin, dict) and admin.get("id") else None
 
     if body.method not in _ALLOWED_DELIVERY_METHODS:
         raise HTTPException(
@@ -694,7 +923,7 @@ async def bulk_mark_delivered(
             if sid in seen:          # de-dupe a repeated id defensively
                 continue
             seen.add(sid)
-            outcome = _deliver_essay(sid, body.method)
+            outcome = _deliver_essay(sid, body.method, actor_id=actor_id)
             if outcome["ok"]:
                 delivered.append(sid)
             else:
@@ -814,13 +1043,28 @@ async def get_writing_stats(authorization: str | None = Header(None)):
     now = datetime.now(timezone.utc)
     cutoff_7d = (now - timedelta(days=7)).isoformat()
 
-    # ── live essays (the join base for everything; deleted excluded) ──────────
-    live = (
-        supabase_admin.table("writing_essays")
-        .select("id, status, student_id, created_at, admin_reviewed_at")
-        .is_("deleted_at", "null")
-        .execute()
-    ).data or []
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    # ── live essays (the join base for everything; deleted & uncommitted SP excluded) ──
+    try:
+        live_res = (
+            supabase_admin.table("writing_essays")
+            .select("id, status, student_id, created_at, admin_reviewed_at, self_practice_committed")
+            .is_("deleted_at", "null")
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        live_res = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select("id, status, student_id, created_at, admin_reviewed_at")
+                .is_("deleted_at", "null")
+                .execute()
+            )
+        )
+    live = filter_committed_essays(live_res.data or [])
     live_ids = [e["id"] for e in live]
 
     by_status: dict[str, int] = {}
@@ -1021,22 +1265,40 @@ async def trigger_regrade(
     """
     admin = await require_admin(authorization)
 
-    er = (
-        supabase_admin.table("writing_essays")
-        .select(
-            "id, student_id, prompt_text, prompt_image_url, essay_text, "
-            "task_type, analysis_level, form_of_address, selected_model, "
-            "is_flagged, status, regrade_count, is_manually_edited, "
-            "last_regraded_at, last_regraded_by"
-        )
-        .eq("id", str(essay_id))
-        .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade)
-        .limit(1)
-        .execute()
+    from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+    _regrade_cols = (
+        "id, student_id, prompt_text, prompt_image_url, essay_text, "
+        "task_type, analysis_level, form_of_address, selected_model, "
+        "is_flagged, status, regrade_count, is_manually_edited, "
+        "last_regraded_at, last_regraded_by"
     )
-    if not er.data:
+    try:
+        er = (
+            supabase_admin.table("writing_essays")
+            .select(f"{_regrade_cols}, self_practice_committed")
+            .eq("id", str(essay_id))
+            .is_("deleted_at", "null")          # soft-deleted → 404 (no regrade)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        if not is_missing_column_error(exc, "self_practice_committed"):
+            raise
+        er = await asyncio.to_thread(
+            lambda: (
+                supabase_admin.table("writing_essays")
+                .select(_regrade_cols)
+                .eq("id", str(essay_id))
+                .is_("deleted_at", "null")
+                .limit(1)
+                .execute()
+            )
+        )
+    er_rows = filter_committed_essays(er.data or [])
+    if not er_rows:
         raise HTTPException(404, "Essay not found")
-    essay = er.data[0]
+    essay = er_rows[0]
 
     if essay.get("is_flagged"):
         raise HTTPException(
@@ -1260,15 +1522,22 @@ async def extract_essay_file(
     cap, all enforced inside extract_text(). Admin-gated."""
     await require_admin(authorization)
 
-    file_bytes = await file.read()
+    file_bytes = await aread_upload_capped(
+        file,
+        MAX_FILE_SIZE_BYTES,
+        lambda _size: HTTPException(
+            status_code=400,
+            detail=f"File quá lớn. Tối đa {MAX_FILE_SIZE_BYTES // 1024 // 1024}MB.",
+        ),
+    )
     filename = file.filename or ""
 
     try:
-        text = extract_text(filename, file_bytes)
+        text = await asyncio.to_thread(extract_text, filename, file_bytes)
     except FileExtractError as exc:
-        # Size / extension / empty / decode failures → 400 with the
-        # service's Vietnamese message intact.
-        raise HTTPException(status_code=400, detail=str(exc))
+        # Size / extension / empty / decode failures → 400; zip-bomb → 413.
+        status_code = 413 if isinstance(exc, FileZipBombError) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc))
     except Exception as exc:
         _logger.error("[admin-writing] extract-text failed filename=%s: %s", filename, exc)
         raise HTTPException(status_code=500, detail="Lỗi xử lý file. Vui lòng thử lại.")

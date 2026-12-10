@@ -20,13 +20,21 @@ import {
   listeningReviewClipClock,
   listeningReviewMatchesFilter,
   listeningReviewParams,
+  listeningReviewRequestedOrigin,
   listeningReviewSection,
   listeningReviewTotals,
+  listeningSkillPracticeHref,
+  listeningSkillsPrimaryHref,
   listeningSkillsToPractise,
   listeningTranscriptDisplayText,
   listeningTranscriptParagraphs,
+  listeningTrapPracticeLink,
   normalizeListeningReview,
 } from '@/lib/listening-review-model.mjs';
+import {
+  fetchListeningReviewNextSteps,
+  type ListeningReviewNextSteps,
+} from '@/lib/next-library-item.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
   ReviewAnswerChoiceText,
@@ -38,6 +46,14 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
 import { ReviewNote, useReviewNotes } from '@/components/review-v2/review-note';
+import {
+  extractReviewContextSentence,
+  hasAnyReviewVocab,
+  parseReviewVocabEntry,
+  splitReviewVocabRows,
+} from '@/lib/review-vocab-save.mjs';
+import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type Filter = 'wrong' | 'blank' | 'all' | 'correct';
@@ -83,10 +99,6 @@ function inlineNodes(value: unknown): ReactNode[] {
       }
       return <span key={`${index}-${part}`}>{part}</span>;
     });
-}
-
-function bulletRows(value: unknown) {
-  return String(value ?? '').split(/\n+|;\s+/).map((row) => row.trim().replace(/^[-•]\s*/, '')).filter(Boolean);
 }
 
 function SolutionSection({ label, className = '', children }: {
@@ -164,12 +176,14 @@ function FeedbackCardBridge({ cardRef, topRef, item, attemptId, preview, flagged
 }) {
   useEffect(() => {
     if (preview || !attemptId) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.attachCardFlag === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.attachCardFlag === 'function',
       'AverFeedback (Listening review card)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && cardRef.current && topRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && cardRef.current && topRef.current) {
         (window as any).AverFeedback.attachCardFlag({
           card: cardRef.current,
           top: topRef.current,
@@ -181,16 +195,20 @@ function FeedbackCardBridge({ cardRef, topRef, item, attemptId, preview, flagged
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [attemptId, cardRef, flagged, item.q_num, preview, topRef]);
   return null;
 }
 
-function QuestionCard({ item, expanded, selected, preview, attemptId, webExplanationAccess, flagged, note, onToggle, onLocate, onListenContinuously, onOpenSharedSolution, getAudioPosition }: {
+function QuestionCard({ item, expanded, selected, preview, attemptId, webExplanationAccess, flagged, note, vocabBank, onToggle, onLocate, onListenContinuously, onOpenSharedSolution, getAudioPosition }: {
   item: any;
   flagged: boolean;
   /** LEARNERCORE-0063 FR-106: the new tree's note box, under the solution. */
   note: ReactNode;
+  vocabBank?: ReviewVocabBankController | null;
   expanded: boolean;
   selected: boolean;
   preview: boolean;
@@ -209,7 +227,8 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
   const answerState = item.self_check ? 'self_check' : preview ? (item.correct ? 'correct' : 'incorrect') : listeningReviewAnswerState(item);
   const neutral = answerState === 'self_check';
   const webExplanation = item.self_check ? null : item.web_explanation_object;
-  const vocab = bulletRows(solution.vocab_focus || solution.vocab);
+  const trapPracticeLink = item.self_check ? null : listeningTrapPracticeLink(item);
+  const vocab = splitReviewVocabRows(solution.vocab_focus || solution.vocab);
   const hasSolutionDetail = Boolean(solution.translation_vi || vocab.length || solution.paraphrase
     || solution.why_correct || solution.script || solution.trap || webExplanation);
   const win = item.audio_window;
@@ -281,14 +300,29 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
             replayWindow={win}
             getAudioPosition={getAudioPosition}
             correctionRequired={item.correct === false}
+            vocabBank={vocabBank}
+            script={solution.script}
+            trapPracticeLink={trapPracticeLink}
           />
         : hasSolutionDetail ? <>
         <SolutionSection label="Dịch đoạn chứa đáp án">{solution.translation_vi ? <p>{inlineNodes(solution.translation_vi)}</p> : null}</SolutionSection>
-        <SolutionSection label="Từ vựng">{vocab.length ? <ul className="lr-sol__bullets">{vocab.map((row) => <li key={row}>{inlineNodes(row)}</li>)}</ul> : null}</SolutionSection>
+        <SolutionSection label="Từ vựng">{vocab.length ? <ul className="lr-sol__bullets">{vocab.map((row, index) => {
+          const entry = parseReviewVocabEntry(row);
+          const rowContext = extractReviewContextSentence(entry.headword, { script: solution.script });
+          return <li key={`${index}-${row}`} className={vocabBank && entry.headword ? 'lr-sol__vocab-row' : undefined}>
+            <span>{inlineNodes(row)}</span>
+            <ReviewVocabSaveButton
+              key={`${entry.headword}-${rowContext || ''}`}
+              bank={vocabBank}
+              entry={entry}
+              contextSentence={rowContext}
+            />
+          </li>;
+        })}</ul> : null}</SolutionSection>
         <SolutionSection label="Paraphrase">{solution.paraphrase ? <p>{inlineNodes(solution.paraphrase)}</p> : null}</SolutionSection>
         <SolutionSection label="Vì sao đúng">{solution.why_correct ? <WhyCorrect value={solution.why_correct} /> : null}</SolutionSection>
         <SolutionSection label="Script" className="lr-sol__sec--script">{solution.script ? <p><ScriptBlock value={solution.script} /></p> : null}</SolutionSection>
-        <SolutionSection label="Bẫy" className="lr-sol__sec--trap">{solution.trap ? <p>{inlineNodes(solution.trap)}</p> : null}</SolutionSection>
+        <SolutionSection label="Bẫy" className="lr-sol__sec--trap">{solution.trap ? <p>{inlineNodes(solution.trap)}{trapPracticeLink ? <> <a className="lr-trap-link" href={trapPracticeLink.href}>{trapPracticeLink.label}</a></> : null}</p> : null}</SolutionSection>
       </> : <p className="lr-sol__empty">{reviewExplanationUnavailableReason(webExplanationAccess)}</p>}
       {note}
     </div>
@@ -334,6 +368,7 @@ export function ListeningReviewWorkspace() {
   const { status, user } = useAuth();
   const v2 = useReviewV2().enabled;
   const [params, setParams] = useState<ReturnType<typeof listeningReviewParams> | null>(null);
+  const [explicitOrigin, setExplicitOrigin] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
   const [snapshot, setSnapshot] = useState<{ ownerKey: string; data: any } | null>(null);
@@ -342,11 +377,16 @@ export function ListeningReviewWorkspace() {
   const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<Filter>('all');
+  const [nextSteps, setNextSteps] = useState<ListeningReviewNextSteps>({ retry: null, next: null, error: false });
+  const [nextStepsRetryCount, setNextStepsRetryCount] = useState(0);
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const requestRef = useRef(0);
 
-  useEffect(() => { setParams(listeningReviewParams(window.location.search)); }, []);
+  useEffect(() => {
+    setParams(listeningReviewParams(window.location.search));
+    setExplicitOrigin(listeningReviewRequestedOrigin(window.location.search));
+  }, []);
   useEffect(() => {
     const previous = document.body.dataset.textSize;
     document.body.dataset.textSize = 'medium';
@@ -385,7 +425,12 @@ export function ListeningReviewWorkspace() {
     setPhase('loading');
     void (async () => {
       try {
-        const ready = await whenGlobalReady(() => Boolean(window.api?.getWith), 'window.api (Listening review)');
+        const ready = await whenGlobalReady(
+          () => typeof window !== 'undefined' && Boolean(window.api?.getWith),
+          'window.api (Listening review)',
+          { signal: controller.signal },
+        );
+        if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
         const path = params.adminTestId
           ? `/admin/listening/tests/${encodeURIComponent(params.adminTestId)}/preview`
@@ -432,19 +477,24 @@ export function ListeningReviewWorkspace() {
   useEffect(() => {
     const host = surveyRef.current;
     if (!host || !data?.attemptId || data.preview) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.mountSurvey === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.mountSurvey === 'function',
       'AverFeedback (Listening review survey)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && surveyRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && surveyRef.current) {
         (window as any).AverFeedback.mountSurvey(surveyRef.current, {
           skill: 'listening', attemptId: data.attemptId, hasAudio: true,
           anonId: null, qNums: data.review.map((item: any) => item.q_num),
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [data]);
 
   // FR-105: the new tree writes the filter into `?only=wrong` (replace, no history entry).
@@ -459,6 +509,11 @@ export function ListeningReviewWorkspace() {
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview;
   const notes = useReviewNotes('listening', notesEnabled ? data!.attemptId : null, notesEnabled);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
+  const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
+  const vocabBank = useReviewVocabBank(
+    phase === 'ready' && Boolean(data) && !data?.preview && status === 'signed-in' && hasVocab,
+    user?.id ?? null,
+  );
 
   // The new tree sits inside LearnerShell, which owns the page's <main> and banner.
   const MainTag = v2 ? 'div' : 'main';
@@ -466,7 +521,44 @@ export function ListeningReviewWorkspace() {
   const selfCheckCount = data?.review.filter((item: any) => listeningReviewAnswerState(item) === 'self_check').length || 0;
   const wrongCount = totals.incorrect + totals.unanswered;
   const skills = useMemo(() => listeningSkillsToPractise(data?.review, K_LABELS), [data]);
+  const skillsPrimaryHref = useMemo(() => listeningSkillsPrimaryHref(skills), [skills]);
+  const showNextActions = Boolean(
+    data
+    && !data.preview
+    && params
+    && !params.adminTestId
+    && !params.sittingId
+    && params.from !== 'mock'
+    && params.from !== 'admin'
+    && params.from !== 'my-class',
+  );
   const visibleItems = useMemo(() => (data?.review || []).filter((item: any) => listeningReviewMatchesFilter(item, filter)), [data, filter]);
+
+  useEffect(() => {
+    if (phase !== 'ready' || !showNextActions || !data?.testId || !params || status === 'signed-out') {
+      setNextSteps({ retry: null, next: null, error: false });
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.api?.getWith !== 'function') {
+      setNextSteps({ retry: null, next: null, error: false });
+      return;
+    }
+    const controller = new AbortController();
+    setNextSteps({ retry: null, next: null, error: false });
+    void fetchListeningReviewNextSteps({
+      fetchPage: (path, signal) => window.api!.getWith(path, undefined, { noRedirect: true, signal }),
+      currentCatalogId: data.testId,
+      from: explicitOrigin,
+      adminPreview: Boolean(params.adminTestId),
+      sittingId: params.sittingId,
+      signal: controller.signal,
+    }).then((resolved) => {
+      if (!controller.signal.aborted) setNextSteps(resolved);
+    }).catch(() => {
+      if (!controller.signal.aborted) setNextSteps({ retry: null, next: null, error: true });
+    });
+    return () => controller.abort();
+  }, [data?.testId, explicitOrigin, nextStepsRetryCount, params, phase, showNextActions, status]);
 
   const locate = useCallback((item: any, continuously = false) => {
     const win = item.audio_window;
@@ -505,7 +597,7 @@ export function ListeningReviewWorkspace() {
     </header>
 
     {phase === 'loading' ? <MainTag className="exam-state-shell"><p className="exam-state-msg" role="status">Đang tải chữa bài…</p></MainTag> : null}
-    {phase === 'empty' ? <MainTag className="exam-state-shell"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p></MainTag> : null}
+    {phase === 'empty' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error"><p className="exam-state-msg">Không tìm thấy bài làm để chữa.</p><div className="lr-empty-actions"><a className="lr-next__btn" href={back.href}>{back.label}</a>{back.href !== '/listening' ? <a className="lr-next__btn2" href="/listening">Về trang Listening</a> : null}</div></div></MainTag> : null}
     {phase === 'error' ? <MainTag className="exam-state-shell"><div className="listening-review-next-error" role="alert"><p className="exam-state-msg exam-state-msg--error">{error}</p><a href={back.href}>{back.label}</a></div></MainTag> : null}
 
     {phase === 'ready' && data ? <>
@@ -519,11 +611,17 @@ export function ListeningReviewWorkspace() {
               ? `${data.review.length} câu trong đề · Xem đáp án, transcript và lời giải trước khi xuất bản.`
               : `${totals.incorrect} câu sai · ${totals.unanswered} câu bỏ trống · ${totals.correct} câu đúng.${selfCheckCount ? ` ${selfCheckCount} câu tự đối chiếu.` : ''} ${wrongCount ? 'Bắt đầu từ các câu sai, nghe lại rồi mở lời giải.' : selfCheckCount ? 'Đối chiếu câu trả lời với đáp án tham khảo và lời giải.' : 'Bạn đã trả lời đúng toàn bộ bài này.'}`}
           </p></div>{!data.preview ? <div className="lr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
-            ['wrong', 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
-          ] as [Filter, string][]).map(([value, label]) => <button type="button" className={`lr-filter__button${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(value)} key={value}>{label}</button>)}{v2 ? <button type="button" className={`lr-filter__button lr-filter__only-wrong${filter === 'wrong' ? ' is-active' : ''}`} aria-pressed={filter === 'wrong'} onClick={() => setFilter(filter === 'wrong' ? 'all' : 'wrong')}>Chỉ câu sai</button> : null}</div> : null}</header>
+            ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
+          ] as [Filter, string][]).map(([value, label]) => <button type="button" className={`lr-filter__button${v2 && value === 'wrong' ? ' lr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null}</header>
           <div className="lr-review">
             {!data.preview ? <div className="exam-review-guide" aria-label="Cách chữa bài hiệu quả"><span><b>1</b><span><small>Nghe</small>Đúng đoạn đáp án</span></span><span><b>2</b><span><small>Đối chiếu</small>Transcript và tín hiệu</span></span><span><b>3</b><span><small>Rút kinh nghiệm</small>Paraphrase và bẫy</span></span></div> : null}
-            {skills.length && filter !== 'correct' && !data.preview ? <section className="lr-skills-panel" aria-label="Kĩ năng cần luyện"><div><p className="lr-skills-panel__eyebrow">TỪ CÁC CÂU SAI</p><h3 className="lr-skills-panel__title">Kĩ năng cần luyện</h3><p className="lr-skills-panel__sub">Ưu tiên kĩ năng xuất hiện nhiều nhất trong bài này.</p></div><div className="lr-skills-panel__chips">{skills.map((skill) => <span className="lr-skill-chip" title={skill.label} key={skill.code}><span className="lr-skill-chip__code">{skill.code}</span><span className="lr-skill-chip__label">{skill.label}</span><span className="lr-skill-chip__count">×{skill.count}</span></span>)}</div><a className="lr-skills-panel__cta" href="/listening">Luyện nghe thêm →</a></section> : null}
+            {skills.length && filter !== 'correct' && !data.preview ? <section className="lr-skills-panel" aria-label="Kỹ năng cần luyện"><div><p className="lr-skills-panel__eyebrow">TỪ CÁC CÂU SAI</p><h3 className="lr-skills-panel__title">Kỹ năng cần luyện</h3><p className="lr-skills-panel__sub">Ưu tiên kỹ năng xuất hiện nhiều nhất trong bài này.</p></div><div className="lr-skills-panel__chips">{skills.map((skill) => {
+              const practiceHref = listeningSkillPracticeHref(skill.code);
+              const chipBody = <><span className="lr-skill-chip__code">{skill.code}</span><span className="lr-skill-chip__label">{skill.label}</span><span className="lr-skill-chip__count">×{skill.count}</span></>;
+              return practiceHref
+                ? <a className="lr-skill-chip lr-skill-chip--link" href={practiceHref} title={skill.label} key={skill.code}>{chipBody}</a>
+                : <span className="lr-skill-chip" title={skill.label} key={skill.code}>{chipBody}</span>;
+            })}</div><a className="lr-skills-panel__cta" href={skillsPrimaryHref}>Luyện nghe thêm →</a></section> : null}
             {visibleItems.map((item: any) => <QuestionCard
               item={item}
               expanded={expanded.has(item.q_num)}
@@ -532,6 +630,7 @@ export function ListeningReviewWorkspace() {
               attemptId={data.attemptId}
               webExplanationAccess={data.webExplanationAccess}
               flagged={flaggedSet.has(item.q_num)}
+              vocabBank={vocabBank}
               note={notesEnabled && (notes.status === 'loading' || notes.status === 'ready')
                 ? <ReviewNote skill="listening" attemptId={data.attemptId} qNum={item.q_num}
                   stored={notes.notes.get(item.q_num) ?? null} loading={notes.status === 'loading'}
@@ -561,6 +660,17 @@ export function ListeningReviewWorkspace() {
               ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="lr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>
               : <p className="exam-review-empty">Không có câu nào trong bộ lọc này.</p>) : null}
             <div className="lr-review-feedback" ref={surveyRef} />
+            {showNextActions ? <section className="lr-next" aria-labelledby="lr-next-title">
+              <h2 className="lr-next__title" id="lr-next-title">Làm gì tiếp</h2>
+              {nextSteps.error ? <p className="lr-next__error" role="status">Không tải được gợi ý làm lại hoặc đề tiếp. Đáp án đã chấm vẫn xem bình thường ở trên.</p> : null}
+              <div className="lr-next__actions">
+                {nextSteps.next ? <a className="lr-next__btn" href={nextSteps.next.href}>Đề tiếp: {nextSteps.next.title}</a> : null}
+                {nextSteps.retry ? <a className={nextSteps.next ? 'lr-next__btn2' : 'lr-next__btn'} href={nextSteps.retry.href}>Làm lại đề</a> : null}
+                {nextSteps.error ? <button type="button" className="lr-next__btn2" onClick={() => setNextStepsRetryCount((count) => count + 1)}>Thử lại</button> : null}
+                <a className="lr-next__btn2" href={back.href}>{back.href === '/listening' ? 'Về trang Listening' : 'Về danh sách đề'}</a>
+              </div>
+              {nextSteps.retry ? <p className="lr-next__cap">Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.</p> : null}
+            </section> : null}
           </div>
         </section>
       </MainTag>

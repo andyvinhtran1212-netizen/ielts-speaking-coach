@@ -1,7 +1,7 @@
 // EXAMMOCK-0071 T002 (G08-T16): the exam-room branch of the mock runner draws
 // the runner's own state; it never calls an API, a clock of its own or a browser dialog.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -414,6 +414,40 @@ describe('session, other tab, dialogs (FR-012, FR-013, FR-017)', () => {
     render(<MockExamRoom {...props({ canWrite: false })} />);
     expect(document.querySelector('iframe')).toBeNull();
     expect(screen.getByText(/This test is open in another tab/)).toBeTruthy();
+  });
+
+  it.each(['pending', 'acquiring'] as const)('a tab whose guard is still %s says it is opening: no other-tab claim and no child yet', (guardState) => {
+    render(<MockExamRoom {...props({ canWrite: false, guardState })} />);
+    expect(screen.queryByText(/This test is open in another tab/)).toBeNull();
+    expect(screen.queryByText(/Bài thi đang mở ở một tab khác/)).toBeNull();
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.getByText(/Opening the test/)).toBeTruthy();
+  });
+
+  it('read-only and stuck still say the test is open in another tab; the writer loads the child', () => {
+    for (const guardState of ['read-only', 'stuck'] as const) {
+      const { unmount } = render(<MockExamRoom {...props({ canWrite: false, guardState })} />);
+      expect(screen.getByText(/This test is open in another tab/)).toBeTruthy();
+      expect(document.querySelector('iframe')).toBeNull();
+      unmount();
+    }
+    render(<MockExamRoom {...props({ canWrite: true, guardState: 'writer' })} />);
+    expect(screen.queryByText(/This test is open in another tab/)).toBeNull();
+    expect(document.querySelector('iframe')).toBeTruthy();
+  });
+
+  it('the real tab guard reports its state to the host: opening first, then the child, never the other-tab line for the tab that wins', async () => {
+    const seen: string[] = [];
+    function Host() {
+      const [canWrite, setCanWrite] = useState(false);
+      const [guardState, setGuardState] = useState<MockExamRoomProps['guardState']>('pending');
+      seen.push(`${canWrite ? 'W' : '-'}:${guardState}:${document.body.textContent?.includes('open in another tab') ? 'OTHER' : 'ok'}`);
+      return <MockExamRoom {...props({ canWrite, onWriteRightChange: setCanWrite, guardState, onGuardStateChange: setGuardState })} />;
+    }
+    render(<Host />);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+    expect(screen.queryByText(/This test is open in another tab/)).toBeNull();
+    expect(seen.some((line) => line.endsWith(':OTHER'))).toBe(false);
   });
 
   it('the Writing confirmation with word counts shows only after a confirmed submit', () => {

@@ -237,11 +237,28 @@ def test_a_question_with_no_usable_answer_returns_None():
 
 
 def test_time_totals_come_from_the_SAME_set_as_the_median():
-    """`active_sec`/`idle_sec` đếm mọi lượt trong khi trung vị chỉ đếm lượt đầu
-    ⇒ một chặng làm lại được tính hai lần, và hai con số cạnh nhau tự mâu thuẫn."""
-    src = _src()
-    assert "for a in first.values()" in src
-    assert "for a in attempts]" not in src
+    """`active_sec`/`idle_sec` chỉ đếm lượt đầu tiên của mỗi câu thuộc `rows`
+    (không đếm lượt làm lại và không đếm `qid` đã bị gỡ khỏi bộ đề)."""
+    attempts = [
+        {"session_id": "s1", "qid": "q0", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 200000,
+         "created_at": "2026-08-06T00:01:00+00:00"},
+        {"session_id": "s1", "qid": "q0", "is_correct": True,
+         "answer_given": "1", "response_time_ms": 300000,
+         "created_at": "2026-08-06T00:02:00+00:00"},
+        {"session_id": "s1", "qid": "q1", "is_correct": True,
+         "answer_given": "1", "response_time_ms": 5000,
+         "created_at": "2026-08-06T00:03:00+00:00"},
+        {"session_id": "s1", "qid": "B01-retired", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 50000,
+         "created_at": "2026-08-06T00:04:00+00:00"},
+    ]
+    d = _report(passed=True, assignment_id="a1", attempts=attempts)
+    # q0 capped at 180s active + 20s idle; q1 = 5s; retry on q0 (300s) & retired qid ignored
+    assert d["totals"]["answered"] == 2
+    assert d["totals"]["active_sec"] == 185
+    assert d["totals"]["idle_sec"] == 20
+    assert d["totals"]["median_sec"] == 200.0
 
 
 # ── Xem lại bài CHỈ mở sau khi ĐÃ ĐẠT ───────────────────────────────────────
@@ -570,7 +587,7 @@ def test_the_mastery_BANK_payload_still_ships_every_mcq_answer():
     Chốt này giữ rõ hành vi legacy để thay đổi single-attempt không vô tình làm
     hỏng phản hồi tức thì của mastery.
     """
-    src = inspect.getsource(qs)
+    src = inspect.getsource(qs.get_bank_for_play)
     i = src.index('if q.get("type") == "writing":')
     seg = src[i:i + 400]
     assert 'q["explain"] = None' in seg
@@ -578,3 +595,48 @@ def test_the_mastery_BANK_payload_still_ships_every_mcq_answer():
     # …nhưng CHỈ cho câu tự luận. Câu trắc nghiệm đi nguyên.
     assert 'if q.get("type") == "writing":' in src, \
         "nếu điều kiện này đổi thì lời hứa ở `course_answer_report` phải đổi theo"
+
+
+def test_retired_qids_preserve_mastery_summary_without_crashing():
+    """D5(b): old C1-B01 attempts whose qid no longer exists in quiz_questions
+    must degrade safely without 500s while keeping mastery summary and history."""
+    current_qs = _bank(1)  # only q0 in current bank
+    current_qs[0]["qid"] = "TM20-B01-01"
+    stale_attempts = [
+        {"session_id": "s1", "qid": "B01-01", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 12000,
+         "created_at": "2026-08-06T00:01:00+00:00"},
+    ]
+    d = _report(passed=True, assignment_id="a1",
+                questions=current_qs, attempts=stale_attempts)
+    assert d["stale"] is False
+    assert d["questions"] == []
+    assert d["totals"]["answered"] == 0
+    assert d["totals"]["correct"] == 0
+    assert d["totals"]["median_sec"] is None
+    assert d["totals"]["active_sec"] == 0
+    assert d["summary"]["latest_pct"] == 70.0
+    assert d["summary"]["latest_action"] == "retake"
+    assert d["summary"]["baseline_quiz_pct"] is None
+    assert len(d["history"]) == 1
+
+
+def test_partial_retired_qids_exclude_dropped_question_time_from_active_sec():
+    current_qs = _bank(1)
+    current_qs[0]["qid"] = "TM20-B01-01"
+    mixed_attempts = [
+        {"session_id": "s1", "qid": "B01-01", "is_correct": False,
+         "answer_given": "0", "response_time_ms": 12000,
+         "created_at": "2026-08-06T00:01:00+00:00"},
+        {"session_id": "s1", "qid": "TM20-B01-01", "is_correct": True,
+         "answer_given": "1", "response_time_ms": 5000,
+         "created_at": "2026-08-06T00:02:00+00:00"},
+    ]
+    d = _report(passed=True, assignment_id="a1",
+                questions=current_qs, attempts=mixed_attempts)
+    assert [q["qid"] for q in d["questions"]] == ["TM20-B01-01"]
+    assert d["totals"]["answered"] == 1
+    assert d["totals"]["correct"] == 1
+    assert d["totals"]["active_sec"] == 5
+    assert d["totals"]["median_sec"] == 5.0
+    assert d["summary"]["latest_pct"] == 70.0

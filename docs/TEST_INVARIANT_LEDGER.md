@@ -34,6 +34,16 @@ by `next.config.ts` before public-file serving and are guarded by the compiled
 config and 139-rule golden tests in `gate-f-retirement-redirects.test.mjs`.
 Both HTML URL redirects were also verified with production GET requests.
 
+PUBLICSITE-0059 G05-T16 changed the `/pricing` contract on purpose: with the
+build flag `AVER_PUBLIC_COMMERCE='1'` the Next owner now answers 307 to
+`/courses`; with it off (default) it still answers 307 to `/`.
+`pricing-next-behavior.test.mjs` replaced its single `redirect('/')` source
+assertion and single-target execution test with per-flag execution tests of the
+real page (off values undefined/''/'0'/'true' → `/`, '1' → `/courses`) plus a
+verifier test for both targets, and its ledger-row regex follows the new row
+text. `verify-pricing-redirect-flow.mjs` takes the expected target from
+`AVER_PUBLIC_COMMERCE`.
+
 The two dedicated suites also pass in an isolated checkout without `public`.
 Wave 5 also moves only the Pricing inputs in the shared anti-flash, theme and
 payment-copy suites to the same archive; all 209 cases and other source reads
@@ -68,6 +78,127 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
+
+## K-REMOVE-OLD-HOME-STREAK (#2982, D-062 #2) — 2026-12-07
+
+Removes the old `"chuỗi ngày"` (`#hero-streak`) stat card from the `/home` hero (`HomeShell`, `HomeBehavior`, `frontend/public/js/home.js`, `frontend/public/css/home.css`) without touching `.home-pending-link` or `/progress` streak, and replaces the two broken source-text test checks with behavioral tests (`TESTPOLICY-0057`).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/home-stats-loading.test.mjs` | Replaced `assert.match(JS, /setStat\(streakEl.../)` source-regex check with JSDOM execution of `frontend/js/home.js` verifying `is-loading` removal, `'0'` zero-count sweep, `'—'` error fallback, and absence of `#hero-streak`. | `frontend/tests/home-stats-loading.test.mjs` + `frontend/tests/home.test.js` + `frontend/tests/react/home-hero-no-streak.test.tsx` |
+| `frontend/tests/home-redesign.test.mjs` | Replaced `home.css` `repeat(3, ...)` CSS source-regex checks in `describe('home.css / U-20 ...')` with behavioral CSSOM cascade assertions across `1440px`, `1279px`, `1024px`, and `480px` verifying 2-column desktop/tablet `.hero-stats` grid (`1fr` on mobile) and `.greeting` stacking. | `frontend/tests/home-redesign.test.mjs` (`home.css / U-20 hero stats two-column & responsive layout (behavioral CSSOM)`) |
+
+## K-P5 (#2949) — 2026-12-06
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/quiz-player-next-behavior.test.mjs` | Removed `.tsx` source regex `assert.match(..., /\/quiz\?/)` for `article-behavior.tsx` after delegating CTA URL construction to `grammarArticleExerciseHref` (`lib/grammar-navigation-context.mjs`); retained negative `/pages/quiz.html` check. | `frontend/tests/grammar-navigation-context.test.mjs` + `frontend/tests/react/grammar-wiki-navigation-links.test.tsx` (`S-011` Grammar article quick-check `return_to` & quiz return link) |
+
+## K-P7 (#2948) — 2026-12-06
+
+Removes the brittle `.tsx` source-regex assertion in `frontend/tests/full-test-next-behavior.test.mjs` (`TESTPOLICY-0057`) after `frontend/app/(authed-full-test)/tests/full-test-behavior.tsx` wrapped `ordered` in `exams ? [...exams].sort(...) : []` so published mock results render even when `exams` is empty or pending. Total test files updated: `2 <= 30`.
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/full-test-next-behavior.test.mjs` | Removed `.tsx` source-regex assertion `assert.match(BEHAVIOR, /const ordered = \[\.\.\.exams\]\.sort/)` (`TESTPOLICY-0057`); kept all behavioral/routing/error/XSS checks. | `frontend/tests/react/tests-published-list.test.tsx` (`orders open exams with an active my_sitting_id ahead of unstarted open exams`) |
+
+## LEGACYJS-0075 K-52f (W5c completion) — 2026-12-06
+
+Completes `T006` by implementing the `>= 45s` `nothingSaved` mid-test alarm + `answers.length > 0` resume guard on Next `listening-test-session.tsx` / `listening-test-room.tsx` / `lib/listening-test-controller.mjs` and retiring the final student Listening legacy script `frontend/public/js/listening-test-player.js` (`2,097` lines). **Preserves** `frontend/public/js/course-listening.js` (live in `app/(authed)/course/exercises/course-behavior.tsx`). Zero `.tsx` source-regex assertions were added (`TESTPOLICY-0057`), and `sentence-split-no-lookbehind.test.mjs` / `listening-paper-layout.test.mjs` import `lib/listening-test-controller.mjs` directly without reading `.mjs` source. Total test files touched/added/retired in `K-52f`: `20 <= 30` (`15` `.test.mjs` updated + `1` `.test.mjs` retired + `2` `.test.tsx` updated + `2` Vitest files added).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-listening-tests-detail.test.mjs` | Removed `listening-test-player.js` `renderPlanLabel` regex assertions; kept `.ielts-map-rendered` CSS clamp & admin upload checks. | `tests/react/listening-player-parity.test.tsx` (`SelectTemplate` `map_svg`, `map_image_url`, unavailable notice, `map_description` suppression) |
+| `frontend/tests/back-nav-origin.test.mjs` | Removed `listening-test-player.js` `BACK_TARGETS` `new Function` & origin-stamping checks; kept Reading, Mock result, Admin Writing & Admin Mock report checks. | `listening-review-next-behavior.test.mjs` + `listening-test-native-controller.test.mjs` + `tests/react/listening-player-parity.test.tsx` |
+| `frontend/tests/class-homework-link.test.mjs` | Removed `listening-test-player.js` `class_item` / `sitting_id` regex checks; kept Reading + My Class checks. | `tests/react/listening-player-parity.test.tsx` (`?class_item=` / `?sitting_id=` forwarded on test GET, `/attempts/in-progress`, and `/attempts` POST) |
+| `frontend/tests/exam-nothing-saved-alarm.test.mjs` | Replaced `listening-test-player.js` regex checks with direct behavioral tests on `LISTENING_NOTHING_SAVED_AFTER_MS` & `isListeningNothingSavedOverdue`; kept `listening-test.html` host/CSS token & Reading `reading-exam.js` checks. | `tests/react/listening-nothing-saved-alarm.test.tsx` (idle silent, `>= 45s` assertive alert, single `POST /api/error-logs`, `Gửi lại toàn bộ` recovery, `answers.length > 0` resume guard on both room & non-room surfaces) |
+| `frontend/tests/listening-landing-counts.test.mjs` | Removed `listening-test-player.js` `practice` scrub & `BACK_TARGETS` regex checks; kept `173_listening_tests_practice_type.sql` & backend `types` checks. | `listening-test-native-controller.test.mjs` + `tests/react/listening-player-parity.test.tsx` |
+| `frontend/tests/listening-mini-test.test.mjs` | Removed `listening-test-player.js` `computeTestShape` / `mdInline` / `renderGapPrompt` regex checks; kept `listening-test.html` denominator & hub/admin shell checks. | `tests/react/listening-player-parity.test.tsx` (`section_num=3` 1-section mini, XSS-safe markdown, inline gap, `{letter, text}` MCQ) |
+| `frontend/tests/listening-paper-layout.test.mjs` | Replaced `listening-test-player.js` `new Function` / regex checks with direct imports of `listeningTableCellLines` and `listeningInstructionParts` from `lib/listening-test-controller.mjs`; kept `ielts-test-paper.css` & `listening-test-next.css` checks. | `frontend/tests/listening-paper-layout.test.mjs` |
+| `frontend/tests/listening-player-durability.test.mjs` | Removed `listening-test-player.js` durability/autosave regexes; kept shared `mock-exam-hook.js` (`sectionElapsedSeconds`, `#ft-resume-btn`) & retired HTML shell checks. | `listening-test-native-controller.test.mjs` + `tests/react/listening-test-room*.test.tsx` |
+| `frontend/tests/listening-resume-audio-anchor.test.mjs` | Removed `listening-test-player.js` audio resume & mock-restart regexes; kept Reading `reading-exam.js` checks. | `listening-test-native-controller.test.mjs` (`listeningResumeOffsetSeconds`) + `tests/react/listening-player-parity.test.tsx` (`MockHook.sectionElapsedSeconds`, no Start button under `mock_embed=1`) |
+| `frontend/tests/listening-review-next-behavior.test.mjs` | Removed `listening-test-player.js` URL check; kept Next model, component contract, `mock-result-behavior.tsx`, `web-explanation-panel.tsx`, and retired HTML fixture checks. | `tests/react/listening-player-parity.test.tsx` (`/listening/review?attempt_id=...`) |
+| `frontend/tests/listening-review-ui.test.mjs` | Removed `listening-test-player.js` regexes; kept HTML shell, shared `<audio-player>`, `listening-review.css`, backend router `audio_window` / `transcript_anchor`, and Next `listeningReviewBackTarget` origin checks. | `frontend/tests/listening-review-ui.test.mjs` + `tests/react/listening-player-parity.test.tsx` |
+| `frontend/tests/listening-supabase-bootstrap.test.mjs` | **Retired** (`git rm`): scanned `public/js/listening-*.js` with `scripts.length >= 1`; `0` `listening-*.js` files remain after `K-52f` (`course-listening.js` starts with `course-`; Next routes bootstrap auth via `useAuth`). | `frontend/lib/auth/auth-provider.tsx` + Next listening tests |
+| `frontend/tests/listening-test-dictation.test.mjs` | Removed `listening-test-player.js` `#res-dictation` regex check; kept retired HTML state/token/report checks and admin dictation report checks. | `frontend/app/(authed-listening-player)/listening/test/session/listening-test-session.tsx` (`ResultView`) + `tests/react/listening-dictation-*.test.tsx` |
+| `frontend/tests/listening-test-player.test.mjs` | Removed `listening-test-player.js` source regex/`new Function` checks; kept HTML shell, `ielts-test-paper.css` layout/dark-mode/MCQ/plan-notice CSS, backend `strip_map_description`, and `listening-segment-templates.json` fixture shape check. | `listening-test-native-controller.test.mjs` + `tests/react/listening-test-room*.test.tsx` + `tests/react/listening-player-parity.test.tsx` |
+| `frontend/tests/mock-child-flush-origin.test.mjs` | Removed `listening-test-player.js` `mock-flush` harness; kept `reading-exam.js`. | `tests/react/listening-player-parity.test.tsx` (`mock-flush` accepts same-origin `window.parent` & rejects cross-origin/non-parent) |
+| `frontend/tests/sentence-split-no-lookbehind.test.mjs` | Replaced `listening-test-player.js` regex extraction with direct import of `listeningInstructionParts` from `lib/listening-test-controller.mjs` (`0` source reads). | `frontend/tests/sentence-split-no-lookbehind.test.mjs` |
+| `frontend/tests/react/listening-keep-change.test.tsx` | Replaced `new Function(listening-test-player.js)` test with Next `<ListeningTestSession />` resumed `KEEP`/`CHANGE:` restore, edit, and `patchWith` payload assertions. | `frontend/tests/react/listening-keep-change.test.tsx` |
+| `frontend/tests/react/mock-exam-self-paced.test.tsx` | Removed `listening-test-player.js` check from `mock-answers` source loop (kept `reading-exam.js`). | `tests/react/listening-player-parity.test.tsx` (`mock-answers-request` -> `{ type: 'mock-answers', section: 'listening', questions }` to `window.parent`) |
+| `frontend/tests/react/listening-nothing-saved-alarm.test.tsx` | Added `3` `vi.useFakeTimers()` behavioral tests verifying `>= 45s` `nothingSaved` alarm, single `POST /api/error-logs`, `Gửi lại toàn bộ` recovery, and `answers.length > 0` resume guard on both exam-room and non-exam-room surfaces. | `npm --prefix frontend run test:react` |
+| `frontend/tests/react/listening-player-parity.test.tsx` | Added `3` Vitest/jsdom behavioral parity tests covering `from`/`class_item`/`sitting_id`, `mock_embed`/`mock-flush`/`mock-answers`, `section_num=3` mini, markdown, `{letter,text}` MCQ, `plan_label` maps, and table/form segments. | `npm --prefix frontend run test:react` |
+
+## LEGACYJS-0075 W5c — 2026-12-06
+
+Retires 2 student Listening legacy scripts (`1,410` lines total): `frontend/public/js/listening-review.js` (`601`) and `frontend/public/js/listening-test-dictation.js` (`809`). **Preserves** `frontend/public/js/course-listening.js` (live in `app/(authed)/course/exercises/course-behavior.tsx`) and `frontend/public/js/listening-test-player.js` (deferred to `K-52f` / `HOLD FR-002`: Next `listening-test-session.tsx` lacks the `>= 45s` `nothingSaved` mid-test alarm & resume guard). Zero `.tsx` source-regex assertions were added (`TESTPOLICY-0057`). Total test files touched/added in W5c: `11 <= 30` (`1` backend `test_admin_exam_preview.py` updated + `9` `.test.mjs` updated + `1` Vitest file `frontend/tests/react/listening-w5c-behavior.test.tsx` added).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `backend/tests/test_admin_exam_preview.py` | Removed `listening-review.js` string-match branch (`reading-review.js`, backend preview grader, CSS, and retired HTML checks kept). | `tests/react/listening-w5c-behavior.test.tsx` (`ListeningReviewWorkspace` `admin_test_id` preview banner, `.is-exam-preview`, neutral cards) + `listening-review-next-behavior.test.mjs` |
+| `frontend/tests/back-nav-origin.test.mjs` | Removed `listening-review.js` `BACK_TARGETS` `new Function` check; kept `listening-test-player.js`, Reading, Mock result, Admin Writing & Admin Mock report checks. | `listening-review-next-behavior.test.mjs` + `tests/react/listening-w5c-behavior.test.tsx` |
+| `frontend/tests/feedback-widgets.test.mjs` | Removed `listening-review.js` `AverFeedback` regex & `<script>` load-order check; kept `reading-review.js`, `listening-review.html` `feedback.css`, `layout.tsx`, and CSS token checks. | `tests/react/listening-w5c-behavior.test.tsx` (`AverFeedback.mountSurvey` + `attachCardFlag` on student review; suppressed in `admin_test_id` preview) |
+| `frontend/tests/listening-mini-test.test.mjs` | Removed `listening-review.js` prose formatter regexes; kept `listening-test-player.js` & HTML/admin shell checks. | `tests/react/listening-w5c-behavior.test.tsx` (`*italic*` emphasis & section palette separator `.lr-palette-sep`) + `listening-review-next-behavior.test.mjs` |
+| `frontend/tests/listening-review-next-behavior.test.mjs` | Removed `listening-review.js` parity check; kept `listening-test-player.js`, Next model, component contract, `mock-result-behavior.tsx`, `web-explanation-panel.tsx`, and retired HTML fixture checks. | `frontend/tests/listening-review-next-behavior.test.mjs` |
+| `frontend/tests/listening-review-ui.test.mjs` | Removed `listening-review.js` regexes; kept `listening-test-player.js` `BACK_TARGETS` parity against `lib/listening-review-model.mjs`, HTML shell, shared `<audio-player>`, `listening-review.css` tokens, and backend router `audio_window` / `transcript_anchor` checks. | `listening-review-next-behavior.test.mjs` + `tests/react/listening-w5c-behavior.test.tsx` (`Man 1:`/`Man 2:`/`Woman:` script formatting) |
+| `frontend/tests/listening-supabase-bootstrap.test.mjs` | Lowered `public/js/listening-*.js` threshold from `>= 3` to `>= 1` (`listening-test-player.js` stays live; `listening-review.js` & `listening-test-dictation.js` retired). | `frontend/tests/listening-supabase-bootstrap.test.mjs` + `frontend/lib/auth/auth-provider.tsx` |
+| `frontend/tests/listening-test-dictation.test.mjs` | Removed `listening-test-dictation.js` regexes; kept `listening-test-player.js` `#res-dictation`, retired HTML state/token/report checks, and admin dictation report checks. | `tests/react/listening-dictation-*.test.tsx` + `tests/react/listening-w5c-behavior.test.tsx` (multi-section picker, segment timing, inline error, `.is-filler`, session submit) + `tooling/verify-listening-dictation-session-flow.mjs` |
+| `frontend/tests/mock-result-next-behavior.test.mjs` | Removed `listening-review.js` caller check; kept `home-behavior`, `home-mock-tiles`, `mock-exam-runner`, `reading-review`, `speaking-result`. | `tests/react/listening-w5c-behavior.test.tsx` (`from=mock&sitting=S9` -> `/tests/mock/result?sitting=S9`) |
+| `frontend/tests/my-class-next-behavior.test.mjs` | Removed `listening-review.js` return-path check; kept `reading-review.js` + My Class snapshot/start contract. | `listening-review-next-behavior.test.mjs` (`my-class` -> `/course/assigned`, `admin` -> `/admin/classes`) |
+| `frontend/tests/react/listening-w5c-behavior.test.tsx` | Added `2` Vitest/jsdom behavioral parity tests covering `ListeningReviewWorkspace` and `ListeningDictationSession` for the retired W5c contracts. | `npm --prefix frontend run test:react` |
+
+## LEGACYJS-0075 W5b — 2026-12-05
+
+Retires the 8 student Listening hub/list/analytics/skills/practice legacy scripts (`1,429` lines) while preserving `course-listening.js` (live in `app/(authed)/course/exercises/course-behavior.tsx`) and W5c player/review/dictation scripts (`listening-review.js`, `listening-test-dictation.js`, `listening-test-player.js`). No `.tsx` source-regex assertions were added (`TESTPOLICY-0057`). Total test files touched/added in W5b: `15 <= 30` (`14` `.test.mjs` updated + `1` Vitest file `frontend/tests/react/listening-w5b-behavior.test.tsx` added).
+
+Known Next UI parity notes verified against live React components (kept as implemented, not masked):
+- `ListeningSkillsBehavior`: renders `disabled` skill buttons and `'—'` empty count instead of legacy `'Sắp có'` text.
+- `ListeningMiniTestBehavior`: omits duplicated subtitle using `'Mini test · <test_id>'` fallback instead of legacy `'Mini Listening Test'`.
+- `ListeningBrowseBehavior`: renders `'Chưa có dạng luyện nào cho bài này'` / `'Chưa đồng bộ được dạng luyện'` without trailing periods.
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-listening-reporting-wave2.test.mjs` | Removed legacy `listening-analytics.js` mode-label, weighted completion, and status-text source regex block; kept admin overview & dictation report checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-analytics-flow.mjs` |
+| `frontend/tests/back-nav-origin.test.mjs` | Removed `listening-tests-list.js` & `listening-mini-test.js` `?from=full`/`?from=mini` regex test; kept reading + `listening-test-player.js` origin propagation checks. | `tests/react/listening-w5b-behavior.test.tsx` (`?from=full`, `?from=mini`) |
+| `frontend/tests/listening-analytics-next-behavior.test.mjs` | Removed `LEGACY_JS` regex checks (`Không tải được thống kê...`, `aria-pressed`, `data-label`, safe error) on deleted `listening-analytics.js`; kept Next parity gate + HTML checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-analytics-flow.mjs` |
+| `frontend/tests/listening-browse-next-behavior.test.mjs` | Removed `LEGACY` regex check (`available_modes`, safe error) on deleted `listening-browse.js`; kept Next parity gate checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-browse-flow.mjs` |
+| `frontend/tests/listening-landing-counts.test.mjs` | Removed imports & DOM/unit tests of deleted `listening-{landing,browse,list-paging,practice,skills,tests-list,analytics}.js` (incl. `throws rather than silently truncating at the guard`); kept `173_listening_tests_practice_type.sql`, router `types`, and W5c `listening-test-player.js` (`BACK_TARGETS`, practice scrub) checks. | `tests/react/listening-w5b-behavior.test.tsx` (`ListeningTestsBehavior` max-pages `20x100` guard boundary error + paging/counts) + `tests/react/listening-library-loading-navigation.test.tsx` + `tooling/verify-listening-*-flow.mjs` |
+| `frontend/tests/listening-landing-next-behavior.test.mjs` | Removed `LEGACY` regex fallback check on deleted `listening-landing.js`; kept Next parity gate checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tests/react/listening-library-loading-navigation.test.tsx` + `tooling/verify-listening-landing-flow.mjs` |
+| `frontend/tests/listening-mcq-sessions-pages.test.mjs` | Removed `BROWSE_JS` and `ANALYTICS_JS` source regex assertions on deleted scripts; kept HTML/CSS + admin contract checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-{browse,analytics}-flow.mjs` |
+| `frontend/tests/listening-mini-test.test.mjs` | Removed `MINI_JS` and `LIST_JS` regex assertions (`test_type=mini`, `/40`, submitted-only completion, `fetchAllTests('full')`); kept HTML hierarchy & W5c player/review/hub link checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-{mini-test,tests}-flow.mjs` |
+| `frontend/tests/listening-page-shell.test.mjs` | Removed `LANDING_JS` `/api/listening/overview` regex test on deleted `listening-landing.js`; kept `listening.html` shell & CSS decouple checks. | `tests/react/listening-library-loading-navigation.test.tsx` + `tooling/verify-listening-landing-flow.mjs` |
+| `frontend/tests/listening-practice-next-behavior.test.mjs` | Removed `LEGACY` regex rollback checks on deleted `listening-practice.js`; kept Next parity gate checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-practice-flow.mjs` |
+| `frontend/tests/listening-skills.test.mjs` | Removed `JS` regex checks (`test_type=drill`, 11 `SKILLS`, paging, submitted attempts, labelled dictation); kept `listening-skills.html` structure & token checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-skills-flow.mjs` |
+| `frontend/tests/listening-supabase-bootstrap.test.mjs` | Lowered remaining `listening-*.js` threshold from `>= 10` to `>= 3` (`listening-{review,test-dictation,test-player}.js` left for W5c). | `tests/listening-supabase-bootstrap.test.mjs` |
+| `frontend/tests/listening-test-dictation.test.mjs` | Removed `listening-{tests-list,mini-test,skills}.js` `DICT_HREF` checks; kept `listening-test.html#res-dictation`, dictation page/API, and admin dictation report checks. | `tests/react/listening-w5b-behavior.test.tsx` |
+| `frontend/tests/listening-tests-list.test.mjs` | Removed `JS` regex assertions (`listening-tests-list.js`, `listening-list-paging.js`); kept `listening-tests.html` + `listening-tests.css` shell & status-filter button checks. | `tests/react/listening-w5b-behavior.test.tsx` + `tooling/verify-listening-tests-flow.mjs` |
+| `frontend/tests/react/listening-w5b-behavior.test.tsx` | Added `7` Vitest/jsdom behavioral parity tests covering `ListeningAnalyticsBehavior`, `ListeningTestsBehavior` (incl. max-pages `20x100` guard boundary rejection), `ListeningMiniTestBehavior`, `ListeningSkillsBehavior`, `ListeningPracticeBehavior`, `ListeningLandingBehavior`, and `ListeningBrowseBehavior`. | `npm --prefix frontend run test:react` |
+
+## LEGACYJS-0075 W5a — 2026-12-05
+
+Spec `specs/0075-legacy-public-js-retirement` T006 (G10-T07-W5a) deletes 5
+student Listening drill scripts in `frontend/public/js/` (1,659 lines):
+`listening-practice-run.js` (505), `listening-dictation.js` (459),
+`listening-mcq.js` (248), `listening-tf.js` (242) and `listening-gist.js`
+(205). Their learner pages are owned by Next routes under
+`frontend/app/(authed-listening)/listening/(standalone-exercises)/{dictation,mcq,tf,gist}`
+and `frontend/app/(authed-listening-practice-run)/listening/practice-run/` with
+`lib/listening-standalone-dictation-model.mjs`,
+`lib/listening-standalone-exercise-model.mjs` and
+`lib/listening-practice-run-model.mjs`; no Next code or kept `public/js` file
+loads these scripts (`listening-test-dictation.js:5-6` header comment reworded
+to avoid naming `listening-dictation.js`). `.github/workflows/next-native-browser.yml`
+drops the 5 deleted script paths from its workflow path filters. Retired HTML
+fixtures stay (ADR-005); assertions on them are kept where not coupled to the
+deleted script. One row per test edited or retired (FR-002):
+
+| Test file | Assertions removed (only those reading a deleted script) | Disposition | Replacement that holds the invariant now |
+|---|---|---|---|
+| `listening-dictation.test.mjs` | `JS_PATH`/`JS` and `Sprint 11.2 — dictation JS contract` (`?content_id`, `/boot`, `POST /api/listening/attempts`, `listen_count`, 4 diff ops, `escapeHtml`, Supabase ref, segment bounds, `referenceFromDiff`, completion tabs) | port | Next standalone dictation route + `lib/listening-standalone-dictation-model.mjs`, pinned in `listening-standalone-dictation-next-behavior.test.mjs` and `verify-listening-standalone-dictation-flow.mjs`; static HTML page/DOM assertions kept |
+| `listening-gist-tf-pages.test.mjs` | `USER_GIST_JS`/`USER_TF_JS` and JS assertions (`mode=gist`, `ai_used`/`keyword`, `mode=true_false`, `T`/`F`/`NG`, client answer stripping, per-statement paint, all-answered check) | port | Next standalone Gist & T/F routes + `lib/listening-standalone-exercise-model.mjs`, pinned in `listening-standalone-next-behavior.test.mjs` and `verify-listening-standalone-flow.mjs`; user/admin HTML assertions kept |
+| `listening-mcq-sessions-pages.test.mjs` | `USER_MCQ_JS` and user-MCQ JS assertions (`mode=mcq`, client `answer_idx` strip, `escapeHtml`, Supabase ref) | port | Next standalone MCQ route + `lib/listening-standalone-exercise-model.mjs`, pinned in `listening-standalone-next-behavior.test.mjs` and `verify-listening-standalone-flow.mjs`; user/admin MCQ HTML + Browse + Analytics assertions kept |
+| `listening-practice-run.test.mjs` | entire file retired (imported `listening-practice-run.js` helpers, regexed JS runner wiring, pinned `listening-practice-run.html` `<script src="/js/listening-practice-run.js">` & static DOM IDs) | retire (Next owner) | `app/(authed-listening-practice-run)/listening/practice-run/practice-run-player.tsx` + `lib/listening-practice-run-model.mjs`, verified in `listening-practice-run-next-model.test.mjs` (ported `isChoicePracticeQuestion` and malformed-bundle contract checks), `listening-practice-run-next-behavior.test.mjs`, `tests/react/listening-practice-run-audio-scope.test.tsx` (Q1 whole-clip toggle → Q2 segment restoration, `reset()` rewind, `auto-loop` disabled), and `verify-listening-practice-run-flow.mjs` (covers both miss-loop and whole-clip-Q1 → scoped/rewound/non-looping Q2 browser check) |
+| `feedback-widgets.test.mjs` | `read('js', 'listening-{mcq,tf,gist,dictation}.js')` page-level flag regexes | port | `tests/react/listening-standalone-feedback-flag.test.tsx` renders `ListeningStandaloneWorkspace` (`mcq`, `true_false`, `gist`) and `ListeningStandaloneDictation` with mocked `window.AverFeedback.attachCardFlag` asserting `skill: 'listening'`, `contentId`, and `label: 'Báo lỗi bài này'`; HTML widget checks kept |
 
 ## LEGACYJS-0075 W4b — 2026-11-23
 
@@ -525,7 +656,7 @@ fulltest-import, gist, mcq, segments, tests-detail, tests-list, tf). Every
 | `cue-card-length-warning.test.mjs` | ✗ | `frontend/js/cue-card-length-warning.js` | Warning: shows if prep time <1 min; dismissable | source-string-pin | keep-until-route-retired |
 | `cue-card-part-router.test.mjs` | ✗ | `frontend/js/cue-card-part-router.js` | Router: map session_id + part → cue card; no cross-part leakage | dom-behavior | replace-by-types |
 | `cue-card-ui-wiring.test.mjs` | ✗ | `frontend/js/cue-card-ui-wiring.js` | Wiring: cue card loads on practice start, displays in sidebar, updates on part change | source-string-pin | keep-until-route-retired |
-| `exam-player.test.mjs` + `exam-player-next-{model,behavior}.test.mjs` + `verify-exam-flow.mjs` | ✓ | `/exam`; `frontend/pages/exam.html` retained for parity/rollback | Native player: canonical question identity/order, explicit unanswered values, serialized submit, caller-owned review retry, KP stepper/micro-check, auth/account stale guards and responsive containment | model/source + fixture-backed browser | legacy source-string test remains only while rollback renderer is live |
+| `exam-player.test.mjs` + `exam-player-next-model.test.mjs` | ✓ | `/exam` retired in LEARNERNAV-0062 batch 7a (307 → `/tests`); `frontend/pages/exam.html` archived | Pure player model (`lib/exam-player-model.mjs`) and legacy source strings only; the native page, `exam-player-next-behavior.test.mjs` and `verify-exam-flow.mjs` left with the route | model/source | remove with the model and archive at G07-T24 |
 | `mock-exam-next-{model,behavior}.test.mjs` + `verify-mock-exam-flow.mjs` + backend mock workflow/reconciliation tests | ✓ | `/mock-exam`; `frontend/pages/mock-exam.html` retained for parity/rollback | Native runner: exact sitting/owner state, server clock, admin collection pause, retake assignment, same-origin parent/iframe flush, sealed Reading/Listening lost-ACK receipts, local + server Writing autosave and immutable final payload reconciliation | backend + model/source + fixture-backed browser | native route owner; legacy runner remains rollback-only until Gate E/F |
 
 ### Miscellaneous (60 files, 25 in CI)
@@ -776,3 +907,214 @@ API/endpoint-integration → `replace-by-e2e`, pure response-schema →
 `replace-by-types`, DOM/page rendering (fragile source-pin) →
 `port-to-component-test`, legacy-structure / doc-audit → `keep-until-route-retired`
 (retire after the owning route cuts over, not before).
+
+## Wording replacement — 2026-12-02 (G02-T03 / H90)
+
+Two source-reading assertions pinned learner copy by regex over TSX text. The
+copy changed from "giảng viên" to "giáo viên", so they were replaced in the same
+PR by rendering tests in `frontend/tests/react/learner-teacher-wording.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `admin-writing-assignment-entrypoints.test.mjs`: Writing empty hint "Khi … giao đề" | `WritingShell` shows "Khi giáo viên giao đề, bạn sẽ thấy ở đây." |
+| `my-class-next-behavior.test.mjs`: overdue next step "Hạn nộp đã đóng…" | `MyClassWorkspace` with an overdue task shows "Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài."; with no tasks shows the empty-state sentence |
+
+`my-class-page.test.mjs` already renders `itemRow(...)` HTML, so it stays.
+
+## Wording replacement — 2026-12-03 (D-017)
+
+Two source-reading assertions pinned Reading library tab labels and Grammar search empty copy by regex over TSX text. The copy normalized to Vietnamese library labels (`Đọc theo từ vựng`, `Luyện theo dạng`, `Đề đầy đủ`, `Đề ngắn`) and `"khoá"`, so those source regexes were removed and replaced in the same PR (`#2881`) by component rendering tests in `frontend/tests/react/reading-libraries-and-search-labels.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `reading-libraries-redesign.test.mjs`: active-tab regex over Next Reading `.rv-libnav` TSX | `ReadingVocabShell`, `ReadingSkillShell`, `ReadingTestShell`, `ReadingMiniTestShell` render all four Vietnamese tabs and mark only the current tab with `aria-current="page"` and `.is-active` |
+| `grammar-search-next-behavior.test.mjs`: `"Nhập từ khoá để tìm kiếm."` regex over `grammar/search/page.tsx` | `SearchResults` (awaited with real `searchParams`) & `GrammarSearchBody` render `"Nhập từ khoá để tìm kiếm."` on empty query, `"Từ khoá"` label, and `"Thử từ khoá khác:"` when no results match |
+| `grammar-learning-workspace.test.mjs`: `<form method="get"`, `name="level"`, `name="use"`, `params.level/use` regex over `grammar/search/page.tsx` | `SearchResults` filters mocked `getSearch` articles by `q`/`level`/`use` from `searchParams`, renders `<form method="get" action="/grammar/search">` with `name="q"`, `name="level"`, `name="use"` values and `"Xóa bộ lọc"` link in `reading-libraries-and-search-labels.test.tsx` |
+
+## Speaking result & Full Test navigation replacement — 2026-12-06 (K-P2 / S-004 + S-005)
+
+One source-reading regex over `session-result-behavior.tsx` checked the Full Test retry link target (`/tests`). `K-P2` moved that link to `/speaking?tab=fulltest`, retired the `.tsx` source regex (`TESTPOLICY-0057`), and covered rendered link behavior in `frontend/tests/react/speaking-d023-next-step.test.tsx`:
+
+| Removed assertion | Replacement (renders the screen) |
+|---|---|
+| `speaking-session-result-native-route.test.mjs`: `view.mode === 'test_full' ... href="/tests" ... Làm lại Full Test` regex over `session-result-behavior.tsx` | `SessionResultBehavior` with `mode: 'test_full'` renders `Làm lại Full Test` linking to `/speaking?tab=fulltest` and omits duplicate `/speaking` `"Bài tiếp"` (`speaking-d023-next-step.test.tsx`); `SpeakingShell` + `SpeakingBehavior` on `/speaking?tab=fulltest` activates `#tab-fulltest` across auth/draft hydration |
+
+## Admin class progress unsubmitted summary replacement — 2026-12-06 (K-P8 / #2951 / S-055)
+
+One `.tsx` source-reading regex in `frontend/tests/admin-classes-progress.test.mjs` pinned `{row.homework.missing} chưa nộp` directly inside `admin-class-detail.tsx`. `K-P8` replaced that JSX fragment with `unsubmittedHomeworkCount(row.homework)` (`assigned - submitted`) rendering a single summary (`{unsubmitted} chưa nộp` or `{unsubmitted} chưa nộp ({missing} quá hạn)`), retired the stale `.tsx` regex (`TESTPOLICY-0057`), and covered rendered behavior in `frontend/tests/react/admin-class-detail-progress-sort.test.tsx`:
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/admin-classes-progress.test.mjs` | Removed `.tsx` source-regex assertion `<strong>{row.homework.on_time_pct}%</strong>{row.homework.missing > 0 && <span>{row.homework.missing} chưa nộp</span>}` (`TESTPOLICY-0057`); kept `<th>Nộp đúng hạn</th>` and null/unknown checks. | `frontend/tests/react/admin-class-detail-progress-sort.test.tsx` (`3 chưa nộp (1 quá hạn)`, `2 chưa nộp (2 quá hạn)`, `1 chưa nộp`, no duplicate `missing` pill) |
+
+## Curated availability rollout guard behavioral replacement — 2026-12-06 (K-G4-9 / #2953 / S-106)
+
+`test_all_curated_admin_routes_use_rollout_guard` in `backend/tests/test_post_flip_hardening.py` previously asserted `_require_curated_admin(authorization)` in `inspect.getsource(route.endpoint)` for every `/admin/` route on `vocab_units.router`. Under `K-G4-9`, the readiness probe `GET /admin/vocabulary/curated-availability` intentionally uses `_probe_curated_admin_availability(authorization)` so absent migrations return `200 {"available": false}` without `503` noise while operational `/admin/` routes stay `503`-guarded. Per `TESTPOLICY-0057`, source inspection was dropped for `/admin/vocabulary/curated-availability` (retained for every other `/admin/` route) and replaced by HTTP behavioral coverage:
+
+| Removed assertion | Replacement (exercises HTTP endpoint & UI behavior) |
+|---|---|
+| `test_post_flip_hardening.py`: `inspect.getsource` substring check `_require_curated_admin(authorization)` on `GET /admin/vocabulary/curated-availability` | `test_curated_availability.py` exercises real `TestClient(app)` HTTP gates: `401` unauthenticated, `403` non-admin, and `403 mfa_required` for AAL1 admin without touching schema (`test_staff_guard_inventory.py` also AST-checks guard-first ordering); `200 {"available": false}` with `0` `error_logs` inserts when migrations `234..239` are absent; `503 feature_unavailable` when `_schema_migrations` lookup raises; `curated-availability.test.tsx` verifies `{ available: false }` -> `"Chưa khả dụng"` and `503 feature_unavailable` / malformed shapes -> `"Không kiểm tra được khả dụng"` |
+
+## Course answer report active-time behavioral replacement — 2026-12-07 (K-QA-D5-QID-TESTS / D5(b))
+
+`test_time_totals_come_from_the_SAME_set_as_the_median` in `backend/tests/test_course_answer_report.py` previously asserted `"for a in first.values()" in inspect.getsource(qs.course_answer_report)`. Under `K-QA-D5-QID-TESTS`, `course_answer_report` filters `secs` to `matched_qids` (`{r["qid"] for r in rows}`) so dropped/retired `qid`s no longer inflate `active_sec`/`idle_sec`, and the source-text check was replaced (`TESTPOLICY-0057`) by an executable `_report(...)` behavioral test:
+
+| Removed assertion | Replacement (exercises `course_answer_report`) |
+|---|---|
+| `test_course_answer_report.py`: `inspect.getsource` check `"for a in first.values()"` | `test_time_totals_come_from_the_SAME_set_as_the_median` invokes `_report(...)` with an initial 200s attempt (`q0`), a 300s retry on `q0`, a 5s attempt (`q1`), and a 50s retired-`qid` attempt (`B01-retired`), asserting `answered == 2`, `active_sec == 185` (`IDLE_CUTOFF_SEC=180 + 5`), `idle_sec == 20`, and `median_sec == 200.0` (retries & retired `qid`s excluded) |
+
+## Reading full-test dependency & retry behavioral replacement — 2026-12-07 (K-D52-S045 / PR #2989)
+
+`frontend/tests/reading-test-next-behavior.test.mjs` previously asserted the literal dependency array `[accountKey, module]` in `reading-test-behavior.tsx` by regex. Under `K-D52-S045`, adding `retryToken` for the `#state-error` `"Thử lại"` action altered that dependency array, so the source-regex check was retired (`TESTPOLICY-0057`) and replaced by executable React component tests in `frontend/tests/react/reading-test-retry.test.tsx`:
+
+| Removed assertion | Replacement (renders `ReadingTestBehavior`) |
+|---|---|
+| `reading-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /\[accountKey, module\]/)` | `reading-test-retry.test.tsx` renders `ReadingTestBehavior` across load failure -> `"Thử lại"` click (preserving `module=academic` and hiding raw error details), plus module filter switch and `authState.user` account switch verifying `AbortSignal.aborted` and stale late response isolation |
+
+## Speaking AI 3-Part test label replacement — 2026-12-07 (K-D52-S065)
+
+Under `K-D52-S065`, user-facing Speaking AI 3-Part labels on `/speaking`, `/result`, and `/speaking/full-test/result` changed from `"Full Test"` / `"IELTS Mock Test"` to `"Thi thử Speaking 3 Part (AI chấm)"` so learners can distinguish AI Speaking 3-part runs from the 4-skill human-examiner mock exam (`"Thi thử Full Test 4 kỹ năng"`). Archived retired HTML fixtures (`public/pages/speaking.html`, `full-test-result.html`) stay untouched; broken TSX source assertions over `page-shell.tsx` and `speaking-behavior.tsx` were retired (`TESTPOLICY-0057`) rather than replaced by new TSX regexes, and rendered DOM / start-error CTA recovery behavior is verified by React tests in `frontend/tests/react/speaking-fulltest-label-s065.test.tsx` and `frontend/tests/react/speaking-d023-next-step.test.tsx`.
+
+| Retired / updated source check | Replacement (renders the Next.js screen) |
+|---|---|
+| `speaking-shell-fidelity.test.mjs` (`Full Test`, `🏆 Bắt đầu Full Test` in `SHELL`), `speaking-copy.test.mjs` (`🏆 Bắt đầu Full Test` in `NEXT_SIDE`), `speaking-practice-results-ui.test.mjs` (`aria-label="Thông tin chế độ Full Test"` in `nextSpeaking`, plus moving shared orientation facts to `legacySpeaking`), `speaking-stats.test.mjs` (`MODE_BADGE.test_full.label`) | `speaking-fulltest-label-s065.test.tsx` renders `SpeakingShell`, `SpeakingBehavior`, `SpeakingStats`, and `FullTestResultBehavior`, asserting the 6 `SpeakingShell` orientation facts (`Luyện tập`, `Luyện từng Part`, `Ngay sau khi nói`, `Tổng kết cuối phiên`, `Khoảng 11–14 phút`, and `Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)`), `#ft-start` initial and post-error recovery label, `test_full` vs 4-skill mock history badge, `TAB_DEFS`, and `FullTestResultBehavior` heading/`document.title` discrimination (`Kết quả Speaking` loading, `Kết quả Thi thử Speaking 3 Part (AI chấm)` for standalone AI, `Kết quả phần Speaking · Thi thử 4 kỹ năng` without `(AI chấm)` for sealed/released 4-skill mock); `speaking-d023-next-step.test.tsx` verifies `"↻ Làm lại Thi thử Speaking 3 Part (AI chấm)"` on `/result`; `tests-empty-open-exams.test.tsx` verifies `/tests` empty CTA |
+
+## Speaking history Full Test link behavioral replacement — 2026-12-07 (K-D52-S016 / PR #3001)
+
+`frontend/tests/speaking-session-result-native-route.test.mjs` previously matched `href="/result?id=${encodeURIComponent(s.id)}"` in `speaking-stats.tsx` by regex. Under `K-D52-S016`, `speaking-stats.tsx` routes history rows via `resolveSpeakingHistoryAction` (`frontend/lib/speaking-stats.mjs`) so verified 3-part `test_full` chains link to `/speaking/full-test/result?session_id=<p1Id>`, legacy/incomplete `test_full` and single-part rows link to `/result?id=<id>`, and sealed 4-skill mock rows gate behind `Chờ công bố` -> `/tests/mock/result?sitting=...`. Per `TESTPOLICY-0057`, the `.tsx` href source regex was retired (retaining only the negative `/pages/result.html` guard) and replaced by pure unit + React DOM execution tests:
+
+| Removed assertion | Replacement (executes `resolveSpeakingHistoryAction` & renders `SpeakingStats`) |
+|---|---|
+| `speaking-session-result-native-route.test.mjs`: `assert.match(STATS, /href="\/result\?id=\$\{encodeURIComponent\(s\.id\)\}"/)` | `frontend/tests/speaking-stats.test.mjs` (`buildFullTestP1Map`, `resolveSpeakingHistoryAction`), `frontend/tests/speaking-session-result-native-route.test.mjs` (direct `resolveSpeakingHistoryAction` assertions), and `frontend/tests/react/speaking-history-and-failed-row.test.tsx` (renders `<SpeakingShell /><SpeakingStats />` and verifies `#history-tbody` rendered anchor `href` values for `practice`, complete 3-part `test_full`, legacy/partial `test_full`, and sealed mock rows) |
+
+## Listening analytics mode-level label behavioral replacement — 2026-12-07 (K-D52-S070 / PR #3007)
+
+`frontend/tests/listening-analytics-next-behavior.test.mjs` previously matched two source-text strings (`Dạng cần luyện thêm` and `Không cộng vào điểm trung bình hoặc dạng yếu nhất`) inside `listening-analytics-behavior.tsx` by regex. Under `K-D52-S070`, those labels were aligned with the mode-level breakdown (`Loại bài cần luyện thêm`, `Theo loại bài`, `Không cộng vào điểm trung bình hoặc loại bài yếu nhất`). Per `TESTPOLICY-0057`, the two stale `.tsx` source regexes were removed and replaced by executable React rendering assertions in `frontend/tests/react/listening-w5b-behavior.test.tsx`:
+
+| Removed assertion | Replacement (renders `ListeningAnalyticsBehavior`) |
+|---|---|
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Dạng cần luyện thêm/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` with `weakest_mode: 'drill'` and asserts `'Loại bài cần luyện thêm'`, weakest-mode explanation `'Đây là loại bài có điểm trung bình thấp nhất...'`, `'Theo loại bài'` table heading + `'Loại bài'` column header, and absence of `'Dạng cần luyện thêm'` / `'Theo dạng bài'` / `'đúng điểm yếu'` |
+| `listening-analytics-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /Không cộng vào điểm trung bình hoặc dạng yếu nhất/)` | `listening-w5b-behavior.test.tsx` renders `ListeningAnalyticsBehavior` and asserts visible `'Không cộng vào điểm trung bình hoặc loại bài yếu nhất'` caption inside the report-only panel |
+
+## Quick Check naming alignment behavioral updates — 2026-12-07 (K-D52-S073 / D-052)
+
+`K-D52-S073` aligns learner-facing Quick Check naming across `/vocabulary/hub` and `/quiz` (`Quick Check`, replacing hyphenated `Quick-Check`, English `Mastery`, and `"Luyện tập"` back-button text in `quizAreaModel` / `QuizRoom` plus `"hiện có"` internal headings on `/vocabulary/hub`). Two existing test assertions were updated to match the intentional copy change without relaxing behavioral coverage (`TESTPOLICY-0057`), and new Vitest RTL assertions in `frontend/tests/react/vocab-quick-check-labels-s073.test.tsx` verify rendered output across `VocabularyHubBehavior`, `QuizPlayer` (gate/play/summary), and `QuizRoom`:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/quiz.html': 'Quick Check'` to `TITLE_EQUALITY_EXCEPTIONS` (`archived pages/quiz.html` stays immutable) | Ensures `frontend/app/(authed-quiz-player)/quiz/page.tsx` exports `metadata.title === 'Quick Check'` instead of silent drift |
+| `frontend/tests/react/quiz-room.test.tsx` | Updated summary area-back link assertion from `'Về Luyện tập'` to `'Về Quick Check'` | Preserves exact `href="/vocabulary/practice"` and `return_to` `"Về bài giảng"` precedence assertions for `QuizRoom` |
+
+## Quiz progress unfiltered mixed route alignment — 2026-12-07 (K-D52-S075 / PR #3008 R2)
+
+`K-D52-S075` R2 aligns unfiltered/mixed `/quiz/progress` navigation (`COPY_BY_AREA.mixed` and `quizProgressChromeTab`) with `frontend/lib/route-registry.mjs:148` (`parent: '/grammar/exercises'`) instead of defaulting unfiltered or mixed (`grammar` + `course`) histories to `/vocabulary/practice` and `active="vocabulary"`. One existing assertion in `frontend/tests/react/quiz-progress-actions.test.tsx:165` (which tests mixed `course` + `grammar` + `vocab` mistakes with no `skill_area` param) was updated to match (`TESTPOLICY-0057`):
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/react/quiz-progress-actions.test.tsx` | Updated line 165 secondary CTA expectation from `'/vocabulary/practice'` to `'/grammar/exercises'` (`COPY_BY_AREA.mixed.practiceHref`) | Preserves primary retry button (`/quiz?bank=vocab-bank-2`), secondary `'Chọn bài luyện'` fallback, and Course/paused isolation |
+| `frontend/tests/quiz-progress-copy.test.mjs` & `quiz-progress-skill-area-s075.test.tsx` | Updated `quizProgressChromeTab('')` from `'vocabulary'` to `'grammar'` and added mixed (`grammar` + `course`), empty-payload, repeated `skill_area`, uppercase normalization, and `Suspense` fallback assertions | Verifies `mixed` routing to `/grammar/exercises`, `<aver-chrome active="grammar">`, and normalized `/api/quiz/progress?skill_area=grammar` requests |
+| `frontend/tests/vocab-practice-next-behavior.test.mjs` | Retired `.tsx` regex `/\/vocabulary\/practice/` on `quiz-progress-behavior.tsx` in favor of `quizProgressCopy('vocab')` (`backHref` / `practiceHref` = `'/vocabulary/practice'`) while retaining the `/pages/vocab-practice.html` guard | Preserves canonical `/vocabulary/practice` back/CTA navigation for `skill_area=vocab` alongside rendered DOM assertions in `quiz-progress-skill-area-s075.test.tsx` |
+
+## Admin student search picker behavioral replacement — 2026-12-08 (K-D52-S056 / PR #3013)
+
+`frontend/tests/sprint-18-1-ia.test.mjs` previously matched two `.tsx` source regexes in `admin-class-detail.tsx`: `<Field label="Học viên"[^>]*><select autoFocus value=\{selectedStudent\}/` and `window.api.get<unknown>('/admin/students?limit=200')`. Under `K-D52-S056`, the `"Thêm học viên vào lớp"` dialog adds a debounced `"Tìm theo tên hoặc mã"` search `<input autoFocus>` above `<Field label="Học viên">` and routes both initial and filtered lookups through `adminStudentsSearchPath(searchTerm)` (`frontend/lib/admin-student-search.mjs`). Per `TESTPOLICY-0057`, those two stale `.tsx` source regexes were retired (keeping `normalizeStudentOptions(value)` and `<Field label="Học viên"` coverage in `sprint-17-5-reassignment.test.mjs`) and replaced by executable pure + React DOM tests:
+
+| Removed assertion | Replacement (executes `adminStudentsSearchPath` & renders `AdminClassDetail` / `AdminWritingNew`) |
+|---|---|
+| `sprint-18-1-ia.test.mjs`: `assert.match(COHORTS_JS, /<Field label="Học viên"[^>]*><select autoFocus value=\{selectedStudent\}/)` and `assert.match(COHORTS_JS, /window\.api\.get<unknown>\('\/admin\/students\?limit=200'\)/)` | `frontend/tests/admin-student-search.test.mjs` (`adminStudentsSearchPath`, `mergeSelectedStudentOption`) and `frontend/tests/react/admin-student-search-s056.test.tsx` (renders `<AdminClassDetail />` & `<AdminWritingNew />`, asserts initial `GET /admin/students?limit=200`, dialog focus + search input preceding `<select>` `"Học viên"` bound to `selectedStudent`, disabled submit until selected, 250ms debounce + stale/A-before-B cancellation, `Enter` submit prevention, and strict-mode `getAllByLabelText(/Học viên/i)` uniqueness) |
+
+## Reading test/mini-test dynamic metadata & filter cleanup — 2026-12-07 (K-D52-S072)
+
+Under `K-D52-S072`, `/reading/test` and `/reading/mini-test` stopped hardcoding `"3 đoạn / 40 câu / 60 phút"` in `ReadingTestShell` / `ReadingTestBehavior` defaults (`positiveInteger(..., 3/40/60)`, `"Chọn đề và bắt đầu 60 phút"`) and removed the hardcoded disabled `<option value="general_training" disabled>General Training (sắp ra mắt)</option>` from `#filter-module` on both pages. Per `TESTPOLICY-0057`, the broken `.tsx` source regex assertions in `reading-test-next-behavior.test.mjs` and `reading-mini-test-next-behavior.test.mjs` were retired and replaced by unit tests in `frontend/tests/reading-test-meta.test.mjs` and rendered React DOM tests in `frontend/tests/react/reading-test-meta-s072.test.tsx`.
+
+| Retired source check | Replacement (executes `reading-test-meta.mjs` & renders `/reading/test` + `/reading/mini-test`) |
+|---|---|
+| `reading-test-next-behavior.test.mjs` (`positiveInteger(raw?.passage_count, 3)`, `total_questions, 40`, `time_limit_minutes, 60`, `value="general_training" disabled`), `reading-mini-test-next-behavior.test.mjs` (`positiveInteger` / `durationCounts = new Map` / `value="general_training" disabled`) | `frontend/tests/reading-test-meta.test.mjs` (`positiveReadingInt`, `summarizeReadingMeta`) + `frontend/tests/react/reading-test-meta-s072.test.tsx` asserting dynamic `#rv-structure-count` & `#rv-duration-count` across loading (`—`), mixed test metadata (`2–3 đoạn · 26–40 câu`, `40–60 phút`, missing `—` fallback), uniform 60-minute sets, mini-test duration ranges (`15–25 phút`), and `#filter-module` options (`['', 'academic']`, no disabled General Training option) |
+
+## Learner Vietnamese label cleanup (`Grammar Check-up`, `Assigned Grammar Lesson`, `Vocab Curated`) — 2026-12-07 (K-D52-S076)
+
+Under `K-D52-S076`, internal identifiers and snake_case/English labels (`priority.attribute_id`, `routeId`, `lesson.lesson_id`, `MASTER30 · {lesson}`, `{question.id} · {question.format_code}`, `"Reference Wiki"`, `"Vocab Curated"`, `"learning unit"`, `task.dimension`, and `result.mastery.state`) were replaced by shared Vietnamese labels in `frontend/lib/learning-labels.mjs`. Per `TESTPOLICY-0057`, the `"Reference Wiki"` and `"Vocab Curated vừa tạm đóng"` source checks in `vocab-curated-next-behavior.test.mjs` were retired and replaced by pure helper assertions (`frontend/tests/learning-labels.test.mjs`) and rendered React component tests (`frontend/tests/react/learning-labels-s076.test.tsx`).
+
+| Retired source check | Replacement (executes `learning-labels.mjs` & renders Grammar/Vocab routes) |
+|---|---|
+| `vocab-curated-next-behavior.test.mjs`: `assert.match(HOME_PAGE, /Reference Wiki/)` & `assert.match(LESSON, /Vocab Curated vừa tạm đóng/)` | `frontend/tests/learning-labels.test.mjs` (`vocabDimensionLabel`, `vocabDimensionReviewReason`, `vocabMasteryStateLabel`, `grammarLessonLabel`, `grammarLessonSourcesText`, `grammarQuestionFormatLabel`) + `frontend/tests/react/learning-labels-s076.test.tsx` asserting Vietnamese `"Từ điển từ vựng"` / `"← Kho từ vựng"` links, `"Bài 4 · Articles"`, absence of `M03`/`M09`/`route-m03-1`/`MASTER30 ·`/`M30-B04`/`B04-A1-01`/`usage_control`/`transfer_ready`/`Vocab Curated`/`learning unit`, and rendered Vietnamese labels + locked/error/503 states across `GrammarCheckup`, `ReviewRoute`, `AssignedGrammarLesson`, `VocabCuratedPage`, `VocabCuratedHome`, and `VocabUnitLesson` |
+
+## Vocabulary fill-in return links behavioral replacement — 2026-12-07 (K-D52-S090)
+
+`frontend/tests/d1-exercise-next-behavior.test.mjs` previously matched `href="/exercises"` and `>Về trang bài luyện</a>` in `d1-exercise-player.tsx` (`attemptRateLimited`, `rate_limited`, and `summary` exit links). Under `K-D52-S090`, all four `/vocabulary/fill-in` exit links target `/vocabulary/hub?view=review` directly (`"Về Từ vựng"` / `"Rời phiên"`), skipping the `/exercises` redirect hop. Per `TESTPOLICY-0057`, the `.tsx` source regexes were retired and replaced by executable React DOM tests in `frontend/tests/react/d1-fill-in-back-links-s090.test.tsx`:
+
+| Retired assertion | Replacement (renders `D1ExercisePlayer`) |
+|---|---|
+| `d1-exercise-next-behavior.test.mjs`: `attemptRateLimited` `href="/exercises"`, `rate_limited` `>Về trang bài luyện<`, and `3x >Về trang bài luyện</a>` regexes | `frontend/tests/react/d1-fill-in-back-links-s090.test.tsx` renders `<D1ExercisePlayer />` across `disabled` (`d1_enabled: false`), `rate_limited` (`429` start), active `attemptRateLimited` (`429` attempt), and `summary` (`complete` `200`), verifying `"Về Từ vựng"` / `"Rời phiên"` links go directly to `"/vocabulary/hub?view=review"` without `"/exercises"` or `"Về trang bài luyện"` |
+
+## Admin Writing hub card deduplication & queue naming behavioral replacement — 2026-12-07 (K-D52-S101)
+
+`frontend/tests/admin-writing-next-behavior.test.mjs` previously asserted `10` cards in `admin/writing/page.tsx` including the duplicate `"Workspace chấm bài"` card pointing to `/admin/writing/queue` and `CHROME` regexes for the Writing `"Hàng chờ giáo viên"` sidebar item, while `frontend/tests/admin-writing-instructor-queue-next-behavior.test.mjs` matched `"Hàng đợi Instructor"` in the hub card and the `CHROME` sidebar regex in `aver-admin-chrome.js`. Under `K-D52-S101`, the duplicate `"Workspace chấm bài"` card was removed (leaving `9` unique destination cards) and `"Hàng đợi Instructor"` was renamed `"Hàng chờ giáo viên"` in both `admin/writing/page.tsx` and `aver-admin-chrome.js`. Per `TESTPOLICY-0057`, the `.tsx` count/duplicate-card regexes and the two `CHROME` source-text assertions were retired and replaced by executable React/DOM assertions in `frontend/tests/react/admin-writing-hub-s101.test.tsx` and `frontend/tests/react/admin-chrome-navigation.test.tsx`:
+
+| Retired assertion | Replacement (renders `AdminWritingPage` & `<aver-admin-chrome>`) |
+|---|---|
+| `admin-writing-next-behavior.test.mjs`: `10` `href:` / `status: 'Quản lý'` regex counts and `Workspace chấm bài` regex; `admin-writing-instructor-queue-next-behavior.test.mjs`: `Hàng đợi Instructor` hub regex | `frontend/tests/react/admin-writing-hub-s101.test.tsx` renders `<AdminWritingPage />` and asserts 9 unique `a.wth-card[href]` cards, a single `/admin/writing/queue` card (`"Hàng chờ chấm"`), `"Hàng chờ giáo viên"` -> `/admin/writing/instructor-queue`, and zero `"Workspace chấm bài"` / `"Hàng đợi Instructor"` |
+| `admin-writing-next-behavior.test.mjs` & `admin-writing-instructor-queue-next-behavior.test.mjs`: `CHROME` regexes (`slug: 'instructor-queue'`, `label: 'Hàng chờ giáo viên'`, `href: '/admin/writing/instructor-queue'`) | `frontend/tests/react/admin-chrome-navigation.test.tsx` mounts `<aver-admin-chrome section="writing">` (and `subsection="instructor-queue"`) and asserts the rendered `a[data-section="writing"][data-subsection="instructor-queue"]` link label/`aria-label` (`"Hàng chờ giáo viên"`), `href="/admin/writing/instructor-queue"`, and a single active `a[aria-current="page"]` item |
+
+## Listening resumable-attempt card & submitted-attempt counts behavioral replacement — 2026-12-09 (LIS-RESUME-CARD-1 / D-070 / PR #3062)
+
+`frontend/tests/listening-tests-next-behavior.test.mjs` and `frontend/tests/listening-mini-test-next-behavior.test.mjs` previously matched `assert.match(BEHAVIOR, /test\.attemptCount > 0/)` inside `listening-tests-behavior.tsx` and `listening-mini-test-behavior.tsx`. Under `LIS-RESUME-CARD-1` (`D-070`), unfinished/abandoned attempts no longer turn cards into `"Đã làm"` or inflate completed-attempt counts (`test.submittedAttemptCount` drives `attempted`, while `test.hasResumableAttempt` surfaces `"Đang làm dở"` / `"Có bài làm dở, chưa nộp"` / `"Làm tiếp →"` via `listeningResumeCardCopy`). Per `TESTPOLICY-0057`, the broken `test.attemptCount > 0` source-reading assertions (temporarily rewritten to duplicate `test.submittedAttemptCount > 0`) are retired rather than kept duplicated and replaced by pure + rendered React DOM tests in `frontend/tests/react/listening-resume-card-d070.test.tsx`:
+
+| Retired source check | Replacement (executes `listeningResumeCardCopy` & renders Listening list pages) |
+|---|---|
+| `listening-mini-test-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /test\.attemptCount > 0/)` | `frontend/tests/react/listening-resume-card-d070.test.tsx` tests `listeningResumeCardCopy` and renders `<ListeningMiniTestBehavior />` (`user_attempt_count: 3, user_submitted_attempt_count: 0, user_has_resumable_attempt: true` vs `user_attempt_count: 4, user_submitted_attempt_count: 2`), verifying `"Đang làm dở"`, `"Có bài làm dở, chưa nộp"`, `data-status="new"` / `"done"`, `"Đã làm: 2 lần"` (excluding `3`/`4` unsubmitted attempts), and `"Làm tiếp →"` / `"Làm lại"` actions |
+| `listening-tests-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /test\.attemptCount > 0/)` | `frontend/tests/react/listening-resume-card-d070.test.tsx` renders `<ListeningTestsBehavior />` (`user_attempt_count: 2, user_submitted_attempt_count: 0, user_has_resumable_attempt: true` vs `user_attempt_count: 5, user_submitted_attempt_count: 2`) alongside `<ListeningSkillsBehavior />`, verifying `"Đang làm dở"`, `data-status`, `"2 lượt làm"` (excluding `2`/`5` unsubmitted attempts), `"Đã luyện"` filter isolation, and `"Làm tiếp →"` / `"Làm lại"` destinations |
+
+## Public-content LibraryFrame migration behavioral replacements — 2026-12-09 (K-D52-S062 / PR #3068)
+
+Under `K-D52-S062`, the `(public-content)` layout (`/grammar`, `/grammar/*`, `/vocabulary`) moved from legacy `<aver-chrome>` + legacy CSS (`tokens.css` / `components.css` / `vocab-wiki.css` / `tailwind.build.css`) onto `LibraryFrame` (`PublicShell` for guests, `LearnerShell` for signed-in visitors) plus `av2`-native `<PublicRedirectNotice />` (`RedirectNotice` parity for `?notice=` redirects). Per `TESTPOLICY-0057`, broken `<aver-chrome>` / legacy-CSS source-reading assertions across the five modified Node test suites were retired (retaining only negative `<aver-chrome>` / duplicate-stylesheet guards) rather than rewritten as new `.tsx` JSX string checks, and rendered shell/notice/404/loading invariants are enforced by executable React DOM tests in `frontend/tests/react/public-content-library-frame-s062.test.tsx`:
+
+| Retired source check | Replacement (renders `PublicContentLayout` & public-content routes) |
+|---|---|
+| `phase3-grammar-home.test.mjs`: `<aver-chrome active="grammar"` & `aver-chrome.js` CORS `<Script` check; `shared-runtime-client-navigation.test.mjs`: `(public-content)/layout.tsx` `<Script type="module" src="/js/components/aver-chrome.js"` check | `frontend/tests/react/public-content-library-frame-s062.test.tsx` mounts `<PublicContentLayout>` and asserts `0` `<aver-chrome>` elements, `PublicShell` (`Khu công khai` nav + `Đăng nhập`) for guests, `LearnerShell` (`Mục chính` nav + account menu) for signed-in learners, single `<main>` across SSR & CSR, and `<PublicRedirectNotice />` across missing-slug `/grammar/compare` -> `/grammar?notice=lien-ket-thieu` and `/grammar/exercises?notice=lien-ket-thieu` |
+| `vocabulary-next-behavior.test.mjs`: `LAYOUT.indexOf('/css/vocab-wiki.css') < LAYOUT.indexOf('/css/tailwind.build.css')` | `frontend/tests/react/public-content-library-frame-s062.test.tsx` renders `<PublicContentLayout><VocabularyPage ... /></PublicContentLayout>` & `<ArticleShell />` verifying `LibraryFrame` ownership (`0` `<aver-chrome>`, `1` `<main>`, active `Thư viện` nav) while `vocabulary-next-behavior.test.mjs` enforces absence of `/css/tailwind.build.css`, `/css/vocab-wiki.css`, and `<aver-chrome` |
+| `grammar-article-loading-next-behavior.test.mjs`: `LOADING` `<aver-chrome active="grammar"` check; `grammar-article-not-found.test.mjs`: `not-found.tsx` re-export regex + `tokens.css` check in `layout.tsx` | `frontend/tests/react/public-content-library-frame-s062.test.tsx` renders `<PublicContentLayout><ArticleLoading /></PublicContentLayout>` (`Đang tải bài Grammar`, `1` `<main>`, `0` `<aver-chrome>`) and `<PublicContentLayout><GrammarNotFound /></PublicContentLayout>` (`1` `<main>`, `#not-found-title`), while `grammar-article-not-found.test.mjs` keeps duplicate-stylesheet isolation guards |
+
+## Vocabulary hub and practice link deduplication — 2026-12-08 (K-D52-S092)
+
+Under `K-D52-S092`, four same-destination duplicate links across `/vocabulary/hub` and `/vocabulary/practice` were removed: `SetTile`'s secondary `"Mở bộ từ →"` button in `frontend/components/vocabulary-workspace.tsx` (retaining the set title `<Link>`), the recent-session `"Mở phiên"` button and the `view=lookup` `"Chọn chủ đề luyện"` card in `frontend/app/(authed-vocabulary-hub)/vocabulary/hub/vocabulary-hub-behavior.tsx` (retaining the session title `<Link>` and `view=review`'s `"Quick Check theo chủ đề"`), and the bottom `.vp-progress-link` in `frontend/app/(authed-vocab-practice)/vocabulary/practice/vocab-practice-behavior.tsx` (retaining `.vp-hero__link` in `page.tsx`). Per `TESTPOLICY-0057` / `ADR-005`, the two stale `.tsx` source regexes against `vocab-practice-behavior.tsx` and the removed `view=lookup` duplicate card assertion were retired/updated in favor of React DOM verification in `frontend/tests/react/vocab-workspace-dedup-s092.test.tsx`:
+
+| Retired / updated assertion | Replacement (renders `<VocabularyHubBehavior />` and `<VocabPracticePage />`) |
+|---|---|
+| `vocab-practice-next-behavior.test.mjs`: `assert.match(BEHAVIOR, /href="\/quiz\/progress\?skill_area=vocab"/)` & `quiz-progress-next-behavior.test.mjs`: `assert.match(practice, /href="\/quiz\/progress\?skill_area=vocab"/)` on `vocab-practice-behavior.tsx` | Retains negative `/pages/quiz-progress.html` source guards on both `page.tsx` and `vocab-practice-behavior.tsx`; `frontend/tests/react/vocab-workspace-dedup-s092.test.tsx` renders `<VocabPracticePage />` and asserts exactly one `a[href="/quiz/progress?skill_area=vocab"]` (`"Xem toàn bộ tiến độ →"`) and absence of the removed `"Xem câu cần ôn và lịch sử luyện tập"` link (keeping `.vp-progress-link` CSS for legacy compatibility) |
+| `frontend/tests/react/vocab-quick-check-labels-s073.test.tsx`: `view=lookup` assertion expecting the removed duplicate `"Quick Check"` / `"Luyện tập theo chủ đề"` tile | Updated `view=lookup` branch to assert `<TopicLibrary />` `Quick Check` link + absence of `"Chọn chủ đề luyện"`, while `vocab-workspace-dedup-s092.test.tsx` verifies single `a[href="/vocabulary/sets/..."]` on `view=sets`, single `a[href="/vocabulary/study/..."]` + `"Quick Check theo chủ đề"` on `view=review`, and `0` `/vocabulary/practice` links on `view=lookup` |
+
+## Primary chrome "Thi thử" (`mock`) active-tab behavioral replacement — 2026-12-08 (K-D52-S008 / PR #3078)
+
+Under `K-D52-S008`, `frontend/public/js/components/aver-chrome.js` adds `'mock'` to `VALID_ACTIVE` and `<a href="/tests" data-tab="mock">Thi thử</a>` (with `white-space: nowrap` on `.nav-links a, .nav-links span`) so `/tests` (`<aver-chrome active="mock" />`) lights the `"Thi thử"` tab on both desktop and mobile menus. Per `TESTPOLICY-0057`, the two affected source-reading tests in `frontend/tests/chrome-unification-canonical.test.mjs` (`VALID_ACTIVE` enum regex and `data-tab="..."` regex, previously broken by adding `'mock'`) were retired (while keeping all unaffected source guards intact) and replaced by Shadow DOM rendered assertions in `frontend/tests/react/chrome-active-tab.test.tsx`, alongside 9-link count parity in the runtime/layout checks:
+
+| Retired source check / updated expectation | Replacement (renders `<aver-chrome>` Shadow DOM & `<FullTestPage />`) |
+|---|---|
+| `frontend/tests/chrome-unification-canonical.test.mjs`: retired `VALID_ACTIVE enum lists every primary learner destination` and `shadow tree contains all 7 skill links with data-tab attrs` (`data-tab="..."` regex) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` Shadow DOM across all 9 canonical tabs (`home`, `writing`, `class`, `speaking`, `listening`, `grammar`, `vocabulary`, `reading`, `mock`), asserting exact `data-tab`, `href`, and label for all 9 links, single `.active` + `aria-current="page"` per tab, `0` active/current tabs for unknown `active`, and `<FullTestPage />` (`/tests`) lighting `'mock'` (`"Thi thử"` -> `/tests`); unaffected `aver-chrome.js` source guards remain intact |
+| `frontend/tests/react/chrome-early-render.test.tsx`, `frontend/tests/staging-e2e/mobile-navigation.spec.js`, `frontend/tooling/verify-chrome-early-render-flow.mjs`, `verify-chrome-nav-width-flow.mjs` | Updated primary link count expectations from `8` to `9` (preserving immediate pre-runtime rendering, single-row layout at `1025–1280px`, and `>=44px` mobile disclosure targets across all 9 links) |
+
+## Speaking empty-state CTA labels & Part 1 modal distinction behavioral replacement — 2026-12-09 (K-D52-S066 / PR #3082)
+
+Under `K-D52-S066`, the two generic Speaking empty-state CTAs in `frontend/app/(authed-speaking)/speaking/page-shell.tsx` and `speaking-behavior.tsx` were given distinct action-accurate labels and semantic IDs: `#dashboard-empty`'s `#dash-empty-start` (`"Luyện tập ngay →"` -> `"Mở chế độ Luyện tập →"`) switches to `#tab-practice` without opening `#topic-modal`, while `#history-empty`'s `#history-empty-start` (renamed from `#grammar-cta-start`, `"Bắt đầu ngay →"` -> `"Chọn chủ đề Part 1 →"`) opens `#topic-modal` for Part 1 topic selection without activating `#tab-practice`. Per `TESTPOLICY-0057`, the two legacy-text parity checks in `frontend/tests/speaking-shell-fidelity.test.mjs` (`RETIRED_TO_REACT_TESTS`) were retired rather than rewritten as `.tsx` source regexes and replaced by rendered React DOM tests in `frontend/tests/react/speaking-start-buttons-s066.test.tsx`:
+
+| Retired check (`speaking-shell-fidelity.test.mjs`) | Replacement (renders `<SpeakingShell /><SpeakingBehavior />`) |
+|---|---|
+| `RETIRED_TO_REACT_TESTS`: legacy-to-shell parity check for `'Luyện tập ngay →'` (`#dash-empty-start`) | `frontend/tests/react/speaking-start-buttons-s066.test.tsx` renders `<SpeakingShell /><SpeakingBehavior />`, verifies button `#dash-empty-start` (`"Mở chế độ Luyện tập →"`) inside `#dashboard-empty`, and asserts clicking it activates `#tab-practice` (`classList.contains('active')`) while keeping `#topic-modal` hidden (`hidden === true`) |
+| `RETIRED_TO_REACT_TESTS`: legacy-to-shell parity check for `'Bắt đầu ngay →'` (formerly `#grammar-cta-start`, now `#history-empty-start`) | `frontend/tests/react/speaking-start-buttons-s066.test.tsx` verifies `#grammar-cta-start` is absent, button `#history-empty-start` (`"Chọn chủ đề Part 1 →"`) sits inside `#history-empty`, and clicking it opens `#topic-modal` (`.open`, `hidden === false`, `#modal-subtitle` containing `'Part 1'`) without activating `#tab-practice` |
+
+## Listening landing library shortcuts & dictation filter behavioral replacement — 2026-12-08 (K-D52-S095 / D-052)
+
+`frontend/tests/listening-landing-next-behavior.test.mjs` previously matched `assert.doesNotMatch(BEHAVIOR, /href=["']\/listening\/practice["']/)` in `listening-landing-behavior.tsx` while exam shelves stayed inside `programme-library.tsx`. Under `K-D52-S095`, `#section-library` on `/listening` exposes `Kho bài nghe` (`/listening/browse`), `Luyện nhanh` (`/listening/practice`), and `Chép chính tả` (`/listening/browse?mode=dictation` — avoiding the bare `/listening/dictation` dead end without `?content_id=`) alongside clearer `/listening/ielts` vs `/listening/browse` copy. Per `TESTPOLICY-0057`, the retired `/listening/practice` exclusion on `listening-landing-behavior.tsx` is removed (keeping all unaffected exam-shelf, `programme-library.tsx`, `/listening/browse`, `/listening/analytics`, and bare content-mode guards intact) and replaced by rendered React DOM assertions in `frontend/tests/react/listening-landing-library-cards-s095.test.tsx`:
+
+| Retired assertion | Replacement (renders `ListeningLandingBehavior` & `ListeningBrowseBehavior`) |
+|---|---|
+| `listening-landing-next-behavior.test.mjs`: `assert.doesNotMatch(BEHAVIOR, /href=["']\/listening\/practice["']/)` | `frontend/tests/react/listening-landing-library-cards-s095.test.tsx` renders `<ListeningLandingBehavior />` and `<ListeningBrowseBehavior />`, verifying `#section-library` renders `Kho bài nghe` (`/listening/browse`), `Luyện nhanh` (`/listening/practice`), and `Chép chính tả` (`/listening/browse?mode=dictation`) when `playable_content > 0` / `exercise_modes.dictation > 0` (and hides them when `0`), distinct from `/listening/ielts`, plus SSR hydration parity and `<select>` reset on `/listening/browse?mode=dictation` |
+
+## Listening & Reading label/title alignment — 2026-12-08 (K-D52-S071 / D-052)
+
+`K-D52-S071` unifies `"kĩ năng"` to `"kỹ năng"` across Listening (`programme-library.tsx`, `listening/skills/*`, `listening/review/listening-review-workspace.tsx`, `lib/listening-review-model.mjs`) and aligns Reading Skill/Full Test titles and `ReadingDetail` back links with the canonical Vietnamese library names (`Luyện theo dạng`, `Đề đầy đủ`). Per `TESTPOLICY-0057`, existing test expectations were updated cleanly without mutating archived HTML fixtures, and new behavioral assertions in `frontend/tests/react/reading-listening-labels-s071.test.tsx` verify rendered DOM output and exported Next route metadata:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/listening-skills.html': 'Listening — Luyện kỹ năng — Aver Learning'`, `'/pages/reading-skill.html': 'Luyện theo dạng — Aver Learning'`, and `'/pages/reading-test.html': 'Đề đầy đủ — Aver Learning'` to `TITLE_EQUALITY_EXCEPTIONS` | Pins intentional `D-052` `metadata.title` updates on the Next pages while keeping archived HTML predecessors immutable |
+| `frontend/tests/react/listening-library-loading-navigation.test.tsx`, `listening-review-next-steps.test.tsx`, `reading-detail-return-href.test.tsx`, `reading-practice-support.test.tsx`, `reading-detail-next-retry-s046.test.tsx` | Updated rendered text assertions from `'Luyện kĩ năng'` / `'Kĩ năng cần luyện'` / `'Skill Practice'` to `'Luyện kỹ năng'` / `'Kỹ năng cần luyện'` / `'Luyện theo dạng'` | Preserves exact route navigation (`href="/listening/skills"`, `href="/reading/skill?..."`), skill-chip filtering, and retry recovery coverage alongside `reading-listening-labels-s071.test.tsx` |

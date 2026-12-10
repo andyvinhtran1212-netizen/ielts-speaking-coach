@@ -57,9 +57,28 @@ def test_grader_match_hyphenated_word_counts_as_one():
 
 
 def test_grader_match_rejects_contractions():
-    # Andy's marking guide rejects contractions even if expanded form matches.
+    # Unauthored contractions (both straight ' and curly ’/‘) must not match expanded forms,
+    # and distinct contractions must never collide on a shared sentinel.
+    assert grader.normalize_answer("don't know") == "don't know"
+    assert grader.normalize_answer("don\u2019t know") == "don't know"
     assert not grader.answer_matches("don't know", "do not know", [])
+    assert not grader.answer_matches("don\u2019t know", "do not know", [])
+    assert not grader.answer_matches("it\u2019s fine", "it is fine", [])
+    assert not grader.answer_matches("can't", "don't know", [])
+    assert not grader.answer_matches("can\u2019t", "don\u2019t know", [])
+    assert not grader.answer_matches("I'm", "it's", [])
+    assert grader.answer_matches("don\u2019t know", "don't know", [])
     assert grader.answer_matches("do not know", "do not know", [])
+
+
+def test_grader_match_normalizes_curly_apostrophes_bidirectionally():
+    # Live AVER-U1-A02 Q4 & Q10 keys store curly U+2019; keyboard straight ' must match.
+    assert grader.answer_matches("25 St. Mary's", "25 St. Mary\u2019s", [])
+    assert grader.answer_matches("30 King's Road, Leeds", "30 King\u2019s Road, Leeds", [])
+    # Reverse: DB keys with straight ' match iOS/macOS smart punctuation ’ and ‘.
+    assert grader.answer_matches("winner\u2019s curse", "winner's curse", [])
+    assert grader.answer_matches("1 o\u2019clock", "1 o'clock", [])
+    assert grader.answer_matches("King\u2018s", "Kings", ["King's"])
 
 
 def test_grader_match_case_insensitive_and_punctuation_trimmed():
@@ -233,7 +252,15 @@ class _Q:
     # PostgREST `.is_(col, "null")` — how the standalone resume lookup excludes
     # mock attempts. Modelled rather than stubbed so the test exercises the real
     # filter: an absent key and an explicit None both count as NULL.
-    def is_(self, c, v): self._is.append((c, v)); return self
+    def is_(self, c, v):
+        if getattr(self, "_negate", False):
+            self._negate = False
+            self._is.append((c, "__not_null__" if str(v).lower() == "null" else v))
+        else:
+            self._is.append((c, v))
+        return self
+    @property
+    def not_(self): self._negate = True; return self
     def gt(self, c, v): self._gt.append((c, v)); return self
     # Mig 157 — the list endpoint filters eq("test_type", ...) on the real
     # column; seed rows carry test_type='full' so the eq-match keeps them.
@@ -259,6 +286,10 @@ class _Q:
                 return False
         for c, v in self._is:
             is_null = r.get(c) is None
+            if v == "__not_null__":
+                if is_null:
+                    return False
+                continue
             if str(v).lower() == "null" and not is_null:
                 return False
             if str(v).lower() != "null" and is_null:
@@ -589,6 +620,87 @@ def test_list_tests_carries_total_and_submitted_attempt_counts(monkeypatch):
     assert item["user_best_score"] == 35
     assert item["user_attempt_count"] == 2
     assert item["user_submitted_attempt_count"] == 1
+    assert item["user_latest_attempt_id"] == "a1"
+
+
+def test_list_tests_picks_latest_submitted_attempt_id_ignoring_newer_unsubmitted(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "sub-old", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 38, "submitted_at": "2026-12-01T10:00:00Z"},
+        {"id": "sub-new", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 31, "submitted_at": "2026-12-06T09:30:00Z"},
+        {"id": "draft-newer", "test_id": test["id"], "user_id": "user-1",
+         "status": "in_progress", "score": None, "created_at": "2026-12-07T12:00:00Z"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_best_score"] == 38
+    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_latest_attempt_id"] == "sub-new"
+
+
+def test_list_tests_prefers_older_self_practice_over_newer_sealed_mock(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "self-old", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 32, "submitted_at": "2026-12-01T10:00:00Z"},
+        {"id": "mock-new-sealed", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 39, "submitted_at": "2026-12-07T08:00:00Z",
+         "sitting_id": "sit-sealed"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_best_score"] == 39
+    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_latest_attempt_id"] == "self-old"
+
+
+def test_list_tests_hides_review_cta_when_only_sealed_mock_exists(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    fake.tables["mock_exam_sittings"] = [{"id": "sit-sealed", "sealed": True}]
+    fake.tables["listening_test_attempts"].append(
+        {"id": "mock-only-sealed", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 34, "submitted_at": "2026-12-07T08:00:00Z",
+         "sitting_id": "sit-sealed"},
+    )
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_submitted_attempt_count"] == 1
+    assert item["user_latest_attempt_id"] is None
+
+
+def test_list_tests_skips_attempt_pending_confidence_capture(monkeypatch):
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake, web_explanation_mode="always")
+    fake.tables["web_explanation_objects"] = [
+        {"listening_test_id": test["id"], "is_current": True},
+    ]
+    fake.tables["mock_post_test_captures"] = [
+        {"listening_attempt_id": "sub-captured"},
+    ]
+    fake.tables["listening_test_attempts"].extend([
+        {"id": "sub-captured", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 30, "submitted_at": "2026-12-05T10:00:00Z"},
+        {"id": "sub-uncaptured", "test_id": test["id"], "user_id": "user-1",
+         "status": "submitted", "score": 37, "submitted_at": "2026-12-07T09:00:00Z"},
+    ])
+    out = _run(listening_router.list_published_listening_tests(
+        limit=20, offset=0, authorization=authz,
+    ))
+    item = out["items"][0]
+    assert item["user_submitted_attempt_count"] == 2
+    assert item["user_latest_attempt_id"] == "sub-captured"
 
 
 def test_list_tests_does_not_mark_unsubmitted_attempts_complete(monkeypatch):
@@ -608,6 +720,7 @@ def test_list_tests_does_not_mark_unsubmitted_attempts_complete(monkeypatch):
     assert item["user_attempt_count"] == 2
     assert item["user_submitted_attempt_count"] == 0
     assert item["user_best_score"] is None
+    assert item["user_latest_attempt_id"] is None
 
 
 # ── GET /api/listening/tests/{id} ──────────────────────────────────────────

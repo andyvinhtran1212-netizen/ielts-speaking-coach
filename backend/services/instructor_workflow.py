@@ -42,7 +42,7 @@ from uuid import UUID
 
 from database import supabase_admin
 from services.core_writing_observation import note_writing_mutation
-from services import writing_assignment_status_sync
+from services import writing_assignment_status_sync, writing_score_pairs
 from models.instructor_review import (
     InstructorQueueItem,
     InstructorReview,
@@ -346,6 +346,22 @@ def deliver(
     # 'delivered' (+ delivered_at, graded_at back-filled). Best-effort and
     # idempotent, so the identical-retry path above is safe too.
     writing_assignment_status_sync.mark_assignment_delivered(delivered.essay_id)
+
+    # SCOREPAIR-0102 — record AI vs released-teacher score pair before Step 3
+    # mutates prompt_version. Best-effort and flag-gated; never breaks deliver.
+    try:
+        writing_score_pairs.record_delivery(
+            delivered.essay_id,
+            reviewer_id=instructor_id,
+            reviewer_role=None,
+            delivery_path=writing_score_pairs.DELIVERY_PATH_INSTRUCTOR_REVIEW,
+            delivery_key=writing_score_pairs.review_delivery_key(
+                delivered.id, delivered.delivered_at,
+            ),
+            delivered_at=delivered.delivered_at,
+        )
+    except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
+        logger.warning("[score-pair] failed essay=%s: %s", delivered.essay_id, exc)
 
     # Step 3: stamp the feedback row. Idempotent — fetch current
     # version, append '-instructor' if missing.

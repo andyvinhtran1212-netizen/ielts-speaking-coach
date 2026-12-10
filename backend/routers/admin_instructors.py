@@ -16,6 +16,8 @@ writing grading does NOT write ai_usage_logs (§0b⑤), so that source would be 
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Header
 
 from database import supabase_admin
@@ -58,9 +60,25 @@ async def list_instructor_metrics(authorization: str | None = Header(None)):
         tokens = 0
         cost = 0.0
         if owned:
-            essays = (supabase_admin.table("writing_essays")
-                      .select("id, status, regrade_count")
-                      .in_("id", owned).execute()).data or []
+            from services.writing_self_practice import filter_committed_essays, is_missing_column_error
+
+            try:
+                essays_res = (
+                    supabase_admin.table("writing_essays")
+                    .select("id, status, regrade_count, self_practice_committed")
+                    .in_("id", owned).execute()
+                )
+            except Exception as exc:
+                if not is_missing_column_error(exc, "self_practice_committed"):
+                    raise
+                essays_res = await asyncio.to_thread(
+                    lambda: (
+                        supabase_admin.table("writing_essays")
+                        .select("id, status, regrade_count")
+                        .in_("id", owned).execute()
+                    )
+                )
+            essays = filter_committed_essays(essays_res.data or [])
             n_graded = sum(1 for e in essays if e.get("status") == "delivered")
             n_regraded = sum(1 for e in essays if (e.get("regrade_count") or 0) > 0)
             regrade_events = sum((e.get("regrade_count") or 0) for e in essays)

@@ -31,6 +31,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { isSpeakingApiReady } from '@/lib/speaking-api-readiness.mjs';
 import { createSpeakingStartController, clearSpeakingStartIntents } from '@/lib/speaking-start-intent.mjs';
 import { coreOperationHeaders } from '@/lib/core-operation-intent.mjs';
+import { speakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import { createLearnerTabDrafts, clearLearnerTabDraftAccount, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
 import {
   CUE_CARD_HINT_DEFAULT_HTML, CUE_CARD_HINT_PART2_HTML,
@@ -158,7 +159,8 @@ function applyPermissions(st: State) {
       banner.style.cssText = 'margin:32px auto;max-width:400px;text-align:center;padding:28px 20px;border-radius:16px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
       banner.innerHTML = '<div style="font-size:2rem;margin-bottom:8px;">🔒</div>'
         + '<p style="font-weight:700;margin-bottom:6px;">' + def.label + ' không khả dụng</p>'
-        + '<p style="font-size:13px;color:var(--av-text-muted);">Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.</p>';
+        + '<p style="font-size:13px;color:var(--av-text-muted);margin-bottom:10px;">Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.</p>'
+        + '<p style="font-size:13px;margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
       panel.insertAdjacentElement('afterbegin', banner);
     }
   });
@@ -169,7 +171,28 @@ function applyPermissions(st: State) {
   const lock = (sel: string) => document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
     el.style.pointerEvents = 'none';
     el.style.opacity = '0.4';
+    el.setAttribute('aria-disabled', 'true');
   });
+  const anyLocked = !hasPermission(st.perms, 'practice_single')
+    || !hasPermission(st.perms, 'practice_part')
+    || !hasPermission(st.perms, 'practice_full');
+  const modesSection = document.querySelector('.speaking-modes');
+  const existingDashBanner = modesSection?.querySelector('.perm-locked-dashboard-banner');
+  if (modesSection) {
+    if (anyLocked && !existingDashBanner) {
+      const banner = document.createElement('div');
+      banner.className = 'perm-locked-dashboard-banner';
+      banner.setAttribute('role', 'status');
+      banner.style.cssText = 'margin:0 0 16px;padding:14px 16px;border-radius:12px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
+      banner.innerHTML = '<p style="font-weight:700;margin:0 0 4px;">Một số chế độ Speaking chưa mở trong gói hiện tại</p>'
+        + '<p style="font-size:13px;color:var(--av-text-muted);margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
+      const grid = modesSection.querySelector('.modes-grid');
+      if (grid) modesSection.insertBefore(banner, grid);
+      else modesSection.appendChild(banner);
+    } else if (!anyLocked && existingDashBanner) {
+      existingDashBanner.remove();
+    }
+  }
   if (!hasPermission(st.perms, 'practice_single')) lock('.mode-card[data-mode="practice"]');
   if (!hasPermission(st.perms, 'practice_part')) lock('.mode-card[data-mode="partbpart"]');
   if (!hasPermission(st.perms, 'practice_full')) lock('.mode-card[data-mode="fulltest"], .btn-fulltest');
@@ -272,6 +295,16 @@ function evaluateCueCardWarning(textareaId: string, warningId: string, partNum: 
 }
 
 // ── Điều hướng panel ────────────────────────────────────────────────────────
+
+const URL_MAIN_TABS = new Set(['practice', 'partbpart', 'fulltest']);
+
+function readRequestedMainTab(): string | null {
+  if (typeof window === 'undefined') return null;
+  const queryTab = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase() || '';
+  if (URL_MAIN_TABS.has(queryTab)) return queryTab;
+  const hashTab = window.location.hash.replace(/^#tab-/, '').trim().toLowerCase();
+  return URL_MAIN_TABS.has(hashTab) ? hashTab : null;
+}
 
 function loadMainTabData(tab: string, st: State, api: any) {
   if (tab === 'practice') loadTopicsInto('prac-topic-select', st.pracTopicPart, api, st);
@@ -389,6 +422,30 @@ function getStarter(st: State, api: any) {
 
 function showStartError(errEl: HTMLElement | null, error: any, st: State, slot: string) {
   if (!errEl || st.dead) return;
+  if (typeof errEl.setAttribute === 'function') errEl.setAttribute('role', 'alert');
+  const rateLimit = speakingRateLimitNotice(error);
+  if (rateLimit) {
+    errEl.textContent = '';
+    const messageEl = document.createElement('span');
+    messageEl.textContent = rateLimit.message + ' ';
+    errEl.appendChild(messageEl);
+    rateLimit.links.forEach((link, index) => {
+      if (index > 0) {
+        const sep = document.createElement('span');
+        sep.textContent = ' · ';
+        errEl.appendChild(sep);
+      }
+      const anchor = document.createElement('a');
+      anchor.href = link.href;
+      anchor.textContent = link.label;
+      if (anchor.style) {
+        anchor.style.color = 'var(--av-primary)';
+        anchor.style.textDecoration = 'underline';
+      }
+      errEl.appendChild(anchor);
+    });
+    return;
+  }
   errEl.textContent = 'Lỗi: ' + (error?.message || 'Không thể tạo buổi luyện.');
   if (!error?.canDiscardStart || !st.starter) return;
   const button = document.createElement('button');
@@ -625,6 +682,7 @@ export function SpeakingBehavior() {
     let edited = false;
     let initialConfirmation = true;
     let profileRead = 0;
+    let requestedTab = readRequestedMainTab();
     const pendingEdits = new Map<string, { base: any; patch: Record<string, any> }>();
     const syncDraftControls = () => {
       const modalOpen = Boolean($('topic-modal')?.classList.contains('open'));
@@ -724,6 +782,11 @@ export function SpeakingBehavior() {
     };
     const restoreDraft = () => {
       if (edited || !st.accountId || !st.permissionsReady || st.permissionAccount !== st.accountId || st.dead) return;
+      if (requestedTab) {
+        st.restoreMode(requestedTab);
+        switchMainTab(requestedTab, st, runtimeApi, cleanups);
+        return;
+      }
       const panel = draft('panel')?.read();
       // Nothing to restore is not an unsaved edit. Unqualified browsers report
       // `unavailable` on every read; the notice belongs to `st.saveDraft`.
@@ -758,20 +821,27 @@ export function SpeakingBehavior() {
       st.drafts.forEach(handle => handle.dispose()); st.drafts.clear();
       st.accountId = null;
       if (!keepFreshPreparation) { pendingEdits.clear(); resetPreparation(st); edited = false; }
-      if (previous && previous !== next && (next || statusRef.current === 'signed-out')) clearLearnerTabDraftAccount(previous);
+      if (previous && previous !== next) {
+        requestedTab = null;
+        if (next || statusRef.current === 'signed-out') clearLearnerTabDraftAccount(previous);
+      }
       st.accountId = next;
       syncDraftControls();
       if (next) {
         ['panel', 'practice', 'partbpart', 'fulltest', ...['practice', 'test_part'].flatMap(mode => [1, 2, 3].map(part => `modal:${mode}:${part}`))].forEach(draft);
         if (keepFreshPreparation) st.saveDraft();
         else restoreDraft();
+        if (requestedTab && !keepFreshPreparation) switchMainTab(requestedTab, st, runtimeApi, cleanups);
         if (runtimeApi && st.permissionAccount !== next) void loadProfile(runtimeApi);
+      } else if (requestedTab && !keepFreshPreparation) {
+        switchMainTab(requestedTab, st, runtimeApi, cleanups);
       }
     };
     syncDraftRef.current = syncDraftIdentity;
     // Clear browser-filled values before any optional draft reads.
     resetPreparation(st);
     syncDraftIdentity(accountRef.current);
+    if (requestedTab) switchMainTab(requestedTab, st, runtimeApi, cleanups);
     const loadProfile = async (api: any) => {
       const account = st.accountId;
       if (!account) return;
@@ -881,6 +951,7 @@ export function SpeakingBehavior() {
     document.querySelectorAll<HTMLElement>('.mode-card[data-mode]').forEach((card) => {
       on(card, 'click', (e: Event) => {
         e.preventDefault();
+        requestedTab = null;
         switchMainTab(card.dataset.mode || 'dashboard', st, runtimeApi, cleanups);
         st.saveDraft();
       });
@@ -889,12 +960,14 @@ export function SpeakingBehavior() {
       const back = e.target?.closest?.('[data-action="back-to-dashboard"]');
       if (back && back.closest('#tab-practice, #tab-partbpart, #tab-fulltest')) {
         e.preventDefault();
+        requestedTab = null;
         switchMainTab('dashboard', st, runtimeApi, cleanups);
         st.saveDraft();
       }
     });
     on($('dash-empty-start'), 'click', (e: Event) => {
       e.preventDefault();
+      requestedTab = null;
       switchMainTab('practice', st, runtimeApi, cleanups);
       st.saveDraft();
     });
@@ -1081,6 +1154,7 @@ export function SpeakingBehavior() {
 
       // ── Full Test ───────────────────────────────────────────────────────
       on($('ft-start'), 'click', async (e: any) => {
+        if (e?.currentTarget?.closest?.('[data-fulltest-blocked="true"]')) return;
         const errEl = $('ft-error');
         if (errEl) errEl.textContent = '';
         const btn = e.currentTarget as HTMLButtonElement;
@@ -1105,20 +1179,20 @@ export function SpeakingBehavior() {
         } catch (err: any) {
           if (st.dead) return;
           showStartError(errEl, err, st, 'full');
-          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Full Test';
+          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)';
         }
       });
 
       // ── Hai nút còn lại của bản legacy ──────────────────────────────────
       // `switchMainTab('practice')` ở trạng thái rỗng của dashboard, và
-      // `openTopicModal(1, 'practice')` ở CTA của khu ngữ pháp. Cả hai vốn là
-      // handler nội tuyến không có id; vỏ nay gắn id cho chúng.
+      // `openTopicModal(1, 'practice')` ở nút chọn chủ đề trong ô lịch sử rỗng.
+      // Cả hai vốn là handler nội tuyến không có id; vỏ nay gắn id rõ nghĩa.
       //
       // KHÔNG port `startPractice()`: quét toàn bộ markup legacy thì KHÔNG nút
       // nào gọi nó (0 handler). Bản đầu của tệp này tự nghĩ ra một móc
       // `[data-start-part]` cho nó — tức là dựng giao diện chưa từng tồn tại.
       // Đã bỏ. Nếu sau này có đường gọi thật thì thêm cùng với nút thật.
-      on($('grammar-cta-start'), 'click', () => openTopicModal(1, 'practice', st, api));
+      on($('history-empty-start'), 'click', () => openTopicModal(1, 'practice', st, api));
       // ── Quyền + lời chào — SAU KHI đã gắn listener ──────────────────────
       // THỨ TỰ QUAN TRỌNG. Bản đầu `await api.get('/auth/me')` TRƯỚC khi gắn
       // listener, nên trong suốt vòng đi-về đó mọi cú bấm rơi vào hư không —

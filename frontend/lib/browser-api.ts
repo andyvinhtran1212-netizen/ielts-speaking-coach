@@ -70,14 +70,17 @@ export function postBrowserJsonAt<Path extends ApiPostPath>(
   return window.api.post<ApiPostJson<Path>>(endpoint, body);
 }
 
-/** Typed PATCH response for a concrete URL bound to an OpenAPI path template. */
+/**
+ * Typed PATCH response for a concrete URL bound to an OpenAPI path template.
+ * `keepalive` lets a save started while the page is being left finish.
+ */
 export function patchBrowserJsonAt<Path extends ApiPatchPath>(
   _contractPath: Path,
   endpoint: string,
   body: unknown = {},
-  options?: { noRedirect?: boolean },
+  options?: { noRedirect?: boolean; keepalive?: boolean; signal?: AbortSignal },
 ): Promise<ApiPatchJson<Path>> {
-  if (options?.noRedirect) {
+  if (options && (options.noRedirect || options.keepalive || options.signal)) {
     return window.api.patchWith<ApiPatchJson<Path>>(endpoint, body, undefined, options);
   }
   return window.api.patch<ApiPatchJson<Path>>(endpoint, body);
@@ -97,13 +100,17 @@ export function postBrowserJsonAtWith<Path extends ApiPostPath>(
   return window.api.postWith<ApiPostSuccessJson<Path>>(endpoint, body, undefined, opts);
 }
 
-/** Typed DELETE with a JSON body (e.g. a mail-link token that must stay out of the URL). */
+/** Typed DELETE. `rejectUnauthorized` rejects a 401 after the usual login redirect. */
 export function deleteBrowserJsonAt<Path extends ApiDeletePath>(
   _contractPath: Path,
   endpoint: string,
-  body: unknown = {},
-  { noRedirect = false, signal }: { noRedirect?: boolean; signal?: AbortSignal } = {},
+  body?: unknown,
+  { noRedirect = false, rejectUnauthorized = false, signal }: {
+    noRedirect?: boolean; rejectUnauthorized?: boolean; signal?: AbortSignal;
+  } = {},
 ): Promise<ApiDeleteJson<Path>> {
-  const opts = signal || noRedirect ? { signal, noRedirect } : undefined;
+  const opts = signal || noRedirect || rejectUnauthorized
+    ? { signal, noRedirect, ...(rejectUnauthorized ? { rejectUnauthorized } : {}) }
+    : undefined;
   return window.api.deleteWith<ApiDeleteJson<Path>>(endpoint, body, undefined, opts);
 }

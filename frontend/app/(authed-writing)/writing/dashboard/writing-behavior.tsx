@@ -31,12 +31,21 @@
 // window.WC?.escapeHtml, window.lucide được cung cấp bởi các script mà layout
 // nạp. Không import, không gọi initSupabase() — AuthedShell đã làm rồi.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, createElement, type ComponentType } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
+import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { createWritingRoomController, type RoomHost, type WritingRoomController } from './writing-exam-room-controller';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { createWritingAdmissionController, clearWritingAdmissionIntents, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 import { admitCorePlayer, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
+import {
+  isWritingUnassignedProfileError,
+  renderWritingUnassignedProfileHtml,
+} from '@/lib/writing-empty-profile.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import { normalizeWritingContentList } from '@/lib/writing-content-navigation.mjs';
@@ -51,6 +60,28 @@ import {
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
+import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
+import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
+import {
+  clearForeignLocalDrafts,
+  clearLocalDraft,
+  keepLocalDraft,
+  listLocalDrafts,
+  localDraftDecision,
+  readLocalDraft,
+  settleSubmittedLocalDraft,
+} from '@/lib/writing-local-draft.mjs';
+import {
+  fetchSelfPracticeEligibility,
+  openSelfPracticeSession,
+  recordSelfPracticePaste,
+  renderSelfPracticeBanner,
+  saveSelfPracticeDraft,
+  submitSelfPracticeFromModal,
+  type SelfPracticeEligibility,
+  type SelfPracticeModalSession,
+  type SelfPracticeUiHooks,
+} from './writing-self-practice-behavior';
 
 /** Trạng thái toàn trang — giữ trong object để cleanup dứt điểm. */
 type ModalState = {
@@ -65,6 +96,15 @@ type ModalState = {
   openGeneration: number;
   workspaceReady: boolean;
   admission: ReturnType<typeof createWritingAdmissionController> | null;
+  /** EXAMWRITE-0068: the exam-room editor while one is open (flag on); null otherwise. */
+  room: { controller: WritingRoomController; root: Root; host: HTMLElement } | null;
+  /** `updated_at` of the server draft the textarea text is based on (R119). */
+  draftBase: string | null;
+  /** An unchosen tab copy must survive while the editor displays different text. */
+  draftRecovery: 'offered' | 'receipt_pending' | null;
+  selfPractice: SelfPracticeModalSession | null;
+  composeScratchpad: boolean;
+  elapsedInterval: NodeJS.Timeout | null;
 };
 
 type PageState = {
@@ -77,12 +117,15 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  selfPractice: SelfPracticeEligibility | null;
+  selfPracticeLoading: boolean;
   writingPermitted: boolean;
   dead: boolean;
   generation: number;
   tipsRequest: number;
   promptRequest: number;
   contentNavigation: ReturnType<typeof createWritingContentDialog> | null;
+  dismissedDeliveredIds: Set<string>;
 };
 
 type ListenerRegistrar = (el: Element | Document | null, ev: string, fn: any) => void;
@@ -96,8 +139,8 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', writingPermitted: true, dead: false, generation: 0,
-    tipsRequest: 0, promptRequest: 0, contentNavigation: null,
+    pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
 
@@ -106,21 +149,24 @@ function createModalState(page: PageState): ModalState {
     page,
     assignmentId: null, accountId: null, autoSaveTimer: null,
     countdownInterval: null, allowSoftCheck: false, returnFocus: null,
-    dead: false, openGeneration: 0, workspaceReady: false, admission: null,
+    dead: false, openGeneration: 0, workspaceReady: false, admission: null, room: null,
+    draftBase: null, draftRecovery: null, selfPractice: null, composeScratchpad: false, elapsedInterval: null,
   };
 }
 
 /** Status mapping (Sprint 19.1A): 6 backend states → 4 UI states. */
-const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean }> = {
-  pending:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  submitted: { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  grading:   { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  graded:    { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  reviewed:  { text: '⏳ Chờ chấm', pill: 'pill-wait',  clickable: false },
-  delivered: { text: '✓ Đã chấm',  pill: 'pill-green', clickable: true  },
-  failed:    { text: '⚠ Lỗi, liên hệ giảng viên', pill: 'pill-red', clickable: false },
-  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: false },
+const STATUS_CONFIG: Record<string, { text: string; pill: string; clickable: boolean; pendingList?: boolean }> = {
+  pending:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  submitted: { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  grading:   { text: '⏳ Chờ chấm',   pill: 'pill-wait',  clickable: true, pendingList: true },
+  graded:    { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  reviewed:  { text: '⏳ Đang duyệt', pill: 'pill-wait',  clickable: true  },
+  delivered: { text: '✓ Đã chấm',    pill: 'pill-green', clickable: true  },
+  failed:    { text: 'Chưa chấm được', pill: 'pill-amber', clickable: false },
+  flagged:   { text: '⚠ Bị đánh dấu', pill: 'pill-amber', clickable: true  },
 };
+
+const PENDING_ESSAYS_LIST_HREF = '/writing/dashboard?tab=essays&filter=pending';
 
 const TASK_LABELS: Record<string, string> = {
   task1_academic: 'Task 1 (Academic)',
@@ -227,24 +273,190 @@ function showTimerToast(message: string) {
   setTimeout(() => { toast.remove(); }, 5000);
 }
 
+function isPromptBankAvailable(): boolean {
+  const tabBtn = $('tab-prompt-bank') as HTMLButtonElement | null;
+  return Boolean(tabBtn && !tabBtn.hidden);
+}
+
+function syncPromptBankEntrypoints(available: boolean) {
+  const tabBtn = $('tab-prompt-bank') as HTMLButtonElement | null;
+  if (tabBtn) tabBtn.hidden = !available;
+  const emptyBtn = $('assignments-empty-prompt-bank') as HTMLButtonElement | null;
+  if (emptyBtn) {
+    emptyBtn.hidden = !available;
+    emptyBtn.classList.toggle('hidden', !available);
+  }
+  const noticePbBtn = $('writing-submit-notice')?.querySelector?.<HTMLButtonElement>(
+    '[data-notice-action="prompt-bank"]',
+  );
+  if (noticePbBtn) {
+    noticePbBtn.hidden = !available;
+    noticePbBtn.classList.toggle('hidden', !available);
+  }
+}
+
 function showSubmissionNotice(kind: 'success' | 'warning' | 'error', message: string) {
   const notice = $('writing-submit-notice');
   if (!notice) return;
   notice.className = 'wd-submit-notice is-' + kind;
   notice.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-  notice.textContent = message;
+  notice.textContent = '';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'wd-submit-notice__text';
+  textEl.textContent = message;
+  notice.appendChild(textEl);
+
+  if (kind === 'success') {
+    const actions = document.createElement('div');
+    actions.className = 'wd-notice-actions';
+
+    const grammarLink = document.createElement('a');
+    grammarLink.className = 'wd-notice-action';
+    grammarLink.href = '/grammar';
+    grammarLink.textContent = 'Ôn Grammar Wiki';
+    actions.appendChild(grammarLink);
+
+    const pbBtn = document.createElement('button');
+    pbBtn.type = 'button';
+    pbBtn.className = 'wd-notice-action';
+    pbBtn.dataset.noticeAction = 'prompt-bank';
+    pbBtn.textContent = 'Chọn từ Kho đề';
+    const pbAvailable = isPromptBankAvailable();
+    pbBtn.hidden = !pbAvailable;
+    pbBtn.classList.toggle('hidden', !pbAvailable);
+    pbBtn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+    actions.appendChild(pbBtn);
+
+    notice.appendChild(actions);
+  }
+
   notice.classList.remove('hidden');
 }
 
 function hideSubmissionNotice() {
   const notice = $('writing-submit-notice');
-  if (notice) notice.classList.add('hidden');
+  if (!notice) return;
+  notice.classList.add('hidden');
+  notice.textContent = '';
+}
+
+function hideDeliveredNotice() {
+  const notice = $('writing-delivered-notice');
+  if (!notice) return;
+  notice.classList.add('hidden');
+  notice.textContent = '';
+}
+
+function openDeliveredEssaysFilter(ps: PageState) {
+  $('tab-essays')?.click();
+  const deliveredBtn = document.querySelector<HTMLElement>('.essay-filter-btn[data-filter="delivered"]');
+  if (deliveredBtn) {
+    deliveredBtn.click();
+    return;
+  }
+  ps.currentFilter = 'delivered';
+  renderEssays(ps.allEssays, ps);
+}
+
+function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
+  const notice = $('writing-delivered-notice');
+  if (!notice) return;
+  const unviewed = (essays || [])
+    .filter((e: any) => Boolean(e?.has_new_feedback) && !e?.is_flagged && (!e?.status || e.status === 'delivered'))
+    .slice()
+    .sort((a: any, b: any) => String(b?.delivered_at || b?.created_at || '').localeCompare(String(a?.delivered_at || a?.created_at || '')));
+  const undismissed = unviewed.filter((e: any) => {
+    const id = typeof e?.id === 'string' ? e.id.trim() : '';
+    return !id || !ps.dismissedDeliveredIds.has(id);
+  });
+  if (!undismissed.length) {
+    hideDeliveredNotice();
+    return;
+  }
+
+  const dismissCurrent = () => {
+    for (const item of undismissed) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (id) ps.dismissedDeliveredIds.add(id);
+    }
+    hideDeliveredNotice();
+  };
+
+  notice.className = 'wd-submit-notice wd-delivered-notice is-success';
+  notice.setAttribute('role', 'status');
+  notice.textContent = '';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'wd-submit-notice__text';
+  if (undismissed.length === 1) {
+    const first = undismissed[0];
+    const hasBand = first?.overall_band_score != null
+      && Number.isFinite(Number(first.overall_band_score));
+    textEl.textContent = 'Bạn có 1 bài viết đã được chấm và trả kết quả'
+      + (hasBand ? ' (Band ' + String(first.overall_band_score) + ').' : '.');
+  } else {
+    textEl.textContent = 'Bạn có ' + undismissed.length + ' bài viết mới được chấm và trả kết quả.';
+  }
+  notice.appendChild(textEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'wd-notice-actions';
+  const latestId = typeof undismissed[0]?.id === 'string' && undismissed[0].id.trim()
+    ? undismissed[0].id.trim()
+    : '';
+
+  const buildFilterButton = (label: string) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'wd-notice-action';
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      dismissCurrent();
+      openDeliveredEssaysFilter(ps);
+    });
+    return btn;
+  };
+
+  if (undismissed.length === 1) {
+    if (latestId) {
+      const resultLink = document.createElement('a');
+      resultLink.className = 'wd-notice-action';
+      resultLink.href = '/writing/result?essay_id=' + encodeURIComponent(latestId);
+      resultLink.textContent = 'Xem kết quả ngay →';
+      actions.appendChild(resultLink);
+    }
+    actions.appendChild(buildFilterButton('Mở danh sách đã chấm'));
+  } else {
+    actions.appendChild(buildFilterButton('Xem ' + undismissed.length + ' bài đã chấm →'));
+    if (latestId) {
+      const latestLink = document.createElement('a');
+      latestLink.className = 'wd-notice-action';
+      latestLink.href = '/writing/result?essay_id=' + encodeURIComponent(latestId);
+      latestLink.textContent = 'Mở bài mới nhất';
+      actions.appendChild(latestLink);
+    }
+  }
+
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.className = 'wd-notice-action';
+  dismissBtn.textContent = 'Đóng';
+  dismissBtn.setAttribute('aria-label', 'Đóng thông báo');
+  dismissBtn.addEventListener('click', dismissCurrent);
+  actions.appendChild(dismissBtn);
+
+  notice.appendChild(actions);
+  notice.classList.remove('hidden');
 }
 
 // The submit modal is full-screen, so the page-level notice above sits behind
 // it. A blocked paste is reported in the in-modal notice above the textarea
 // (where the learner just pasted); it is cleared on every open/close.
-function showModalNotice(kind: 'warning' | 'error', message: string) {
+function showModalNotice(kind: 'success' | 'warning' | 'error', message: string) {
   const notice = $('modal-notice');
   if (!notice) return;
   notice.className = 'wd-submit-notice is-' + kind;
@@ -278,6 +490,107 @@ function hideDraftSaveError() {
   el.textContent = '';
 }
 
+// R119 (ENROLL-0060 FR-052): the tab-local copy of text the server has not
+// acknowledged yet. See lib/writing-local-draft.mjs for the rules.
+function draftStorage(): Storage | null {
+  try { return window.sessionStorage; } catch { return null; }
+}
+
+const SCRATCHPAD_DRAFT_ID = '__library_compose__';
+
+/** Keeps the textarea text locally; a blank editor keeps nothing. */
+function keepModalLocalDraft(ms: ModalState): boolean {
+  // The exam-room editor (flag on) keeps its own device copy (exam-room/local-copy); a second copy here would be orphaned.
+  const draftTargetId = ms.assignmentId || (ms.composeScratchpad ? SCRATCHPAD_DRAFT_ID : null);
+  if (ms.room || ms.dead || !ms.workspaceReady || !draftTargetId || !ms.accountId || ms.draftRecovery) return false;
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const text = textarea ? textarea.value || '' : '';
+  const storage = draftStorage();
+  if (!text.trim()) {
+    clearLocalDraft(storage, ms.accountId, draftTargetId);
+    return false;
+  }
+  // A refused write (too long, quota) keeps the previous copy: it is the best
+  // text this tab still holds and may lack only the newest edits. `false` tells
+  // the sign-out path nothing new was kept, so no draft is claimed as saved.
+  return keepLocalDraft(storage, {
+    accountId: ms.accountId, assignmentId: draftTargetId, text, base: ms.draftBase,
+  });
+}
+
+/** After a server ack: drop the copy if it is that text (unless a pending receipt covers older text), else rebase it. */
+function settleModalLocalDraft(ms: ModalState, assignmentId: string, savedText: string, updatedAt: unknown) {
+  if (typeof updatedAt === 'string' && updatedAt) ms.draftBase = updatedAt;
+  const storage = draftStorage();
+  const pendingReceipt = (window as any).WritingSubmitReceipt?.read?.(ms.accountId, assignmentId);
+  const local = readLocalDraft(storage, ms.accountId, assignmentId);
+  if (!local) {
+    if (
+      pendingReceipt
+      && pendingReceipt.essayText !== savedText
+      && savedText.trim()
+      && (!($('modal-essay-textarea')) || ms.assignmentId !== assignmentId || ($('modal-essay-textarea') as HTMLTextAreaElement).value === savedText)
+    ) {
+      keepLocalDraft(storage, {
+        accountId: ms.accountId, assignmentId, text: savedText, base: ms.draftBase,
+      });
+    }
+    return;
+  }
+  if (local.text === savedText && (!pendingReceipt || pendingReceipt.essayText === local.text)) {
+    clearLocalDraft(storage, ms.accountId, assignmentId);
+  } else {
+    keepLocalDraft(storage, {
+      accountId: ms.accountId, assignmentId, text: local.text, base: ms.draftBase,
+    });
+  }
+}
+
+/** The server draft changed after the local copy: offer it, never apply it silently. */
+function offerLocalDraft(ms: ModalState, text: string) {
+  const notice = $('modal-notice');
+  if (!notice) return;
+  showModalNotice(
+    'warning',
+    'Bài này đã được lưu ở nơi khác sau lần bạn viết trên máy này. Chọn bản bạn muốn tiếp tục sửa.',
+  );
+  const generation = ms.openGeneration;
+  const accountId = ms.accountId;
+  const assignmentId = ms.assignmentId;
+  const actions = document.createElement('div');
+  actions.className = 'wd-notice-actions';
+  const addChoice = (label: string, useLocal: boolean) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'wd-notice-action';
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      if (button.disabled || ms.dead || !ms.workspaceReady || ms.openGeneration !== generation || ms.draftRecovery !== 'offered'
+          || ms.accountId !== accountId || ms.assignmentId !== assignmentId) return;
+      const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+      if (!textarea) return;
+      ms.draftRecovery = null;
+      textarea.readOnly = false;
+      $('modal-btn-save')?.classList.remove('hidden');
+      $('modal-btn-submit')?.classList.remove('hidden');
+      hideModalNotice();
+      if (useLocal) {
+        textarea.value = text;
+        updateModalWordCount();
+        keepModalLocalDraft(ms);
+        scheduleModalAutoSave(ms);
+      } else {
+        clearLocalDraft(draftStorage(), accountId, assignmentId);
+      }
+      textarea.focus();
+    });
+    actions.appendChild(button);
+  };
+  addChoice('Dùng bản viết dở trên máy này', true);
+  addChoice('Tiếp tục với bản đã lưu', false);
+  notice.appendChild(actions);
+}
+
 function statusCode(err: any): number | null {
   const value = Number(err && err.status);
   return Number.isFinite(value) ? value : null;
@@ -298,15 +611,17 @@ function isDefinitiveSubmitRejection(err: any): boolean {
   return status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
-async function reconcileSubmission(receipt: any, api: any): Promise<any | null> {
+async function reconcileSubmission(receipt: any, api: any, requestOptions: Record<string, unknown> = {}): Promise<any | null> {
   const helper = (window as any).WritingSubmitReceipt;
   try {
     const raw = await getWithTimeout(api,
       '/api/writing/my-assignments/' + encodeURIComponent(receipt.assignmentId) +
-      '/submission?request_id=' + encodeURIComponent(receipt.requestId)
+      '/submission?request_id=' + encodeURIComponent(receipt.requestId),
+      { requestOptions }
     );
     const ack = helper?.normalizeAck(raw, receipt.assignmentId);
     if (!ack) throw new Error('Biên nhận nộp bài không khớp assignment.');
+    settleSubmittedLocalDraft(draftStorage(), receipt.account, receipt.assignmentId, receipt.essayText);
     helper.remove(receipt.account, receipt.assignmentId);
     return ack;
   } catch (err: any) {
@@ -455,8 +770,11 @@ function renderEssays(essays: any[], ps: PageState) {
     const task = TASK_LABELS[e.task_type] || 'Bài viết';
     const date = formatDate(e.created_at);
     const clickable = status.clickable;
+    const cardHref = clickable
+      ? (status.pendingList ? PENDING_ESSAYS_LIST_HREF : '/writing/result?essay_id=' + encodeURIComponent(e.id))
+      : '';
     const cardClass = 'essay-card' + (clickable ? ' clickable' : '');
-    const openAttrs = clickable ? ' role="link" tabindex="0"' : '';
+    const openAttrs = clickable ? ' role="link" tabindex="0" data-card-href="' + escapeHtml(cardHref) + '"' : '';
     const arrow = clickable ? '<span class="essay-card__view">Xem →</span>' : '';
     const essayIdAttr = ' data-essay-id="' + escapeHtml(e.id) + '"';
 
@@ -474,6 +792,24 @@ function renderEssays(essays: any[], ps: PageState) {
     const newBadge = e.has_new_feedback
       ? '<span class="essay-new-badge" title="Bạn có nhận xét mới chưa xem">Mới</span>'
       : '';
+    const spBadge = e.is_self_practice
+      ? '<span class="essay-sp-badge" title="Bài tự luyện từ Kho đề">Tự luyện</span>'
+      : '';
+
+    const isFailed = !e.is_flagged && e.status === 'failed';
+    const showFailedPromptBankAction = isFailed && Boolean(e.is_self_practice) && isPromptBankAvailable();
+    const failedNote = isFailed
+      ? '<p class="essay-card__failed-note">' +
+          (e.is_self_practice
+            ? 'Lần chấm này bị lỗi, không phải do bài của bạn. Nếu lượt chấm đã bị tính, hệ thống sẽ hoàn lại. Bạn có thể chọn đề khác trong Kho đề.'
+            : 'Lần chấm này bị lỗi, không phải do bài của bạn. Hãy nhắn giáo viên của bạn để được chấm lại.') +
+        '</p>' +
+        (showFailedPromptBankAction
+          ? '<div class="essay-card__failed-actions">' +
+              '<button type="button" class="essay-card__failed-action" data-failed-action="prompt-bank">Chọn từ Kho đề</button>' +
+            '</div>'
+          : '')
+      : '';
 
     const footerLeft = bandPill;
     const hasFooter = footerLeft || dlBtn || arrow;
@@ -483,11 +819,13 @@ function renderEssays(essays: any[], ps: PageState) {
         '<div class="flex items-center justify-between gap-3 mb-2">' +
           '<span class="text-xs text-gray-300 font-medium">' + escapeHtml(task) + ' · ' + escapeHtml(date) + '</span>' +
           '<div class="flex items-center gap-1">' +
+            spBadge +
             newBadge +
             '<span class="pill ' + status.pill + '">' + escapeHtml(status.text) + '</span>' +
           '</div>' +
         '</div>' +
         '<p class="text-sm text-gray-200 mb-2 line-clamp-2">' + escapeHtml(e.prompt_preview || '') + '</p>' +
+        failedNote +
         (hasFooter
           ? '<div class="flex items-center justify-between gap-2 mt-1">' +
               footerLeft +
@@ -500,12 +838,28 @@ function renderEssays(essays: any[], ps: PageState) {
 
   attachEssayCardClickListeners();
   attachEssayDownloadListeners();
+  attachEssayFailedPromptBankListeners();
+}
+
+function attachEssayFailedPromptBankListeners() {
+  const buttons = document.querySelectorAll<HTMLButtonElement>('#essays-list .essay-card__failed-action[data-failed-action="prompt-bank"]');
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!isPromptBankAvailable()) return;
+      $('tab-prompt-bank')?.click();
+    });
+  });
 }
 
 function attachEssayCardClickListeners() {
   const cards = document.querySelectorAll<HTMLElement>('.essay-card.clickable');
   cards.forEach((card) => {
     const goToDetail = () => {
+      const targetHref = card.getAttribute('data-card-href');
+      if (targetHref && !targetHref.startsWith('/writing/result?')) {
+        window.location.href = targetHref;
+        return;
+      }
       const essayId = card.getAttribute('data-essay-id');
       if (!essayId) return;
       try {
@@ -516,7 +870,7 @@ function attachEssayCardClickListeners() {
           }).catch(() => {});
         }
       } catch {}
-      window.location.href = '/writing/result?essay_id=' + encodeURIComponent(essayId);
+      window.location.href = targetHref || ('/writing/result?essay_id=' + encodeURIComponent(essayId));
     };
     card.addEventListener('click', goToDetail);
     card.addEventListener('keydown', (ev: KeyboardEvent) => {
@@ -576,7 +930,7 @@ function attachEssayDownloadListeners() {
 }
 
 function wireEssayFilterTabs(ps: PageState, on: ListenerRegistrar) {
-  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn');
+  const btns = document.querySelectorAll<HTMLElement>('.essay-filter-btn[data-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       const f = btn.getAttribute('data-filter');
@@ -735,6 +1089,8 @@ function renderTipModal(tip: any) {
   const body = renderTipBody(tip.body_markdown, getTipRenderer());
   const bodyEl = $('tip-modal-body');
   if (bodyEl) bodyEl.innerHTML = head + body.html;
+  const footerEl = $('tip-modal-footer');
+  if (footerEl) { footerEl.classList.add('hidden'); footerEl.replaceChildren(); }
   if ((window as any).lucide && (window as any).lucide.createIcons) (window as any).lucide.createIcons();
   if (!body.markdown) {
     void upgradeTipWhenRendererArrives(getTipRenderer, () => tipModalShowing(tip.id), () => renderTipModal(tip));
@@ -752,7 +1108,7 @@ function tipModalShowing(id: string) {
     && modal.dataset.contentState === 'ready');
 }
 
-async function loadPromptBank(api: any, ps: PageState) {
+async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
   const generation = ps.generation;
   const request = ++ps.promptRequest;
   try {
@@ -763,9 +1119,16 @@ async function loadPromptBank(api: any, ps: PageState) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = normalizeWritingContentList('prompt', data);
     const enabled = Boolean(data && typeof data === 'object' && 'enabled' in data && data.enabled === true);
-    const btn = $('tab-prompt-bank');
-    if (btn) btn.hidden = !enabled || ps.allPrompts.length === 0;
-    renderPromptBank(ps);
+    syncPromptBankEntrypoints(enabled && ps.allPrompts.length > 0);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
+    renderPromptBank(ps, ms);
+    if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
+      void fetchSelfPracticeEligibility($, ps).then((elig) => {
+        if (!ps.dead && ps.generation === generation && ps.pbRendered && elig) renderPromptBank(ps, ms);
+      });
+    }
     if (!enabled) {
       const list = $('pb-list');
       if (list) list.textContent = 'Kho đề hiện chưa được bật.';
@@ -774,14 +1137,43 @@ async function loadPromptBank(api: any, ps: PageState) {
   } catch (err) {
     if (ps.dead || ps.generation !== generation || request !== ps.promptRequest) return { items: [], enabled: false };
     ps.allPrompts = []; ps.pbRendered = false;
+    syncPromptBankEntrypoints(false);
+    if (ps.allEssays.some((essay: any) => !essay?.is_flagged && essay?.status === 'failed' && essay?.is_self_practice)) {
+      renderEssays(ps.allEssays, ps);
+    }
     const list = $('pb-list');
     if (list) list.textContent = 'Không tải được kho đề. Vui lòng thử lại.';
     throw err;
   }
 }
 
-function renderPromptBank(ps: PageState) {
+function spHooks(): SelfPracticeUiHooks {
+  return {
+    $,
+    escapeHtml,
+    countWords,
+    statusCode,
+    showSubmissionNotice,
+    showModalNotice,
+    hideModalNotice,
+    hideDraftSaveError,
+    showDraftSaveError,
+    updateModalWordCount,
+    applyModalPromptImage,
+    closeModal,
+    reloadLists: (api, ms) => Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]),
+    onEligibilityChange: (targetMs) => {
+      if (targetMs?.page && !targetMs.page.dead && targetMs.page.pbRendered) {
+        renderPromptBank(targetMs.page, targetMs);
+      }
+    },
+    taskLabels: TASK_LABELS,
+  };
+}
+
+function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
+  renderSelfPracticeBanner($, ps.selfPractice);
   const list = $('pb-list');
   if (!list) return;
   const filtered = ps.pbFilter === 'all'
@@ -791,43 +1183,59 @@ function renderPromptBank(ps: PageState) {
     list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
     return;
   }
+  const sp = ps.selfPractice;
+  const canPractice = Boolean(sp && sp.enabled && sp.eligible);
+  const activeMap = new Map((sp?.activeSessions || []).map((s: any) => [s.promptId, s]));
   list.innerHTML = filtered.map((p: any) => {
     const taskPill = '<span class="pill pill-wait">' + escapeHtml(PB_TASK_LABELS[p.task_type] || p.task_type) + '</span>';
     const diff = p.difficulty ? '<span class="tip-card__cat">' + escapeHtml(p.difficulty) + '</span>' : '';
     const imgFlag = p.prompt_image_url || p.has_prompt_image ? ' 🖼️' : '';
+    const existing = activeMap.get(String(p.id));
+    const writeBtn = canPractice
+      ? '<button type="button" class="pb-write-btn" data-pb-write-id="' + escapeHtml(p.id) + '"' +
+          (sp!.remaining <= 0 ? ' disabled title="Hôm nay bạn đã viết đủ suất tự luyện"' : '') + '>' +
+          (existing ? 'Tiếp tục nháp' : 'Viết đề này') + '</button>'
+      : '';
     return (
-      '<div class="essay-card tip-card clickable" role="button" aria-haspopup="dialog" tabindex="0"' +
-          ' data-pb-id="' + escapeHtml(p.id) + '">' +
-        '<div class="flex items-center justify-between gap-3 mb-2">' +
-          '<h3 class="tip-card__title font-semibold">' + escapeHtml(p.title || '(Đề bài)') + imgFlag + '</h3>' +
-          '<div class="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">' + diff + taskPill + '</div>' +
-        '</div>' +
-        '<p class="tip-card__preview text-sm text-gray-300 line-clamp-2">' + escapeHtml(p.prompt_text || '') + '</p>' +
-        '<div class="flex justify-end mt-2"><span class="essay-card__view">Đọc đề →</span></div>' +
+      '<div class="essay-card tip-card pb-card-wrap">' +
+        '<button type="button" class="pb-read-btn clickable" aria-haspopup="dialog"' +
+            ' data-pb-id="' + escapeHtml(p.id) + '">' +
+          '<div class="flex items-center justify-between gap-3 mb-2">' +
+            '<h3 class="tip-card__title font-semibold">' + escapeHtml(p.title || '(Đề bài)') + imgFlag + '</h3>' +
+            '<div class="flex items-center gap-1 flex-shrink-0 flex-wrap justify-end">' + diff + taskPill + '</div>' +
+          '</div>' +
+          '<p class="tip-card__preview text-sm text-gray-300 line-clamp-2">' + escapeHtml(p.prompt_text || '') + '</p>' +
+          '<span class="essay-card__view pb-card__read-link">Đọc đề →</span>' +
+        '</button>' +
+        (writeBtn ? '<div class="pb-card__actions">' + writeBtn + '</div>' : '') +
       '</div>'
     );
   }).join('');
 
-  list.querySelectorAll<HTMLElement>('.tip-card').forEach((card) => {
-    const go = () => {
-      const id = card.getAttribute('data-pb-id');
+  list.querySelectorAll<HTMLButtonElement>('[data-pb-write-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-pb-write-id');
+      if (!id || !activeMs) return;
+      void openSelfPracticeSession(id, (window as any).api, activeMs, spHooks(), btn);
+    });
+  });
+
+  list.querySelectorAll<HTMLButtonElement>('[data-pb-id]').forEach((readBtn) => {
+    readBtn.addEventListener('click', () => {
+      const id = readBtn.getAttribute('data-pb-id');
       const p = ps.allPrompts.find((x: any) => String(x.id) === id);
-      openPromptModal(p, ps, card);
-    };
-    card.addEventListener('click', go);
-    card.addEventListener('keydown', (ev: KeyboardEvent) => {
-      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+      openPromptModal(p, ps, readBtn);
     });
   });
 }
 
-function wirePromptFilterTabs(ps: PageState, on: ListenerRegistrar) {
+function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistrar) {
   const btns = document.querySelectorAll<HTMLElement>('[data-pb-filter]');
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
       btns.forEach((b) => b.classList.toggle('is-active', b === btn));
-      renderPromptBank(ps);
+      renderPromptBank(ps, ms);
     });
   });
 }
@@ -860,23 +1268,36 @@ function renderPromptModal(p: any) {
       : '';
   const bodyEl = $('tip-modal-body');
   if (bodyEl) bodyEl.innerHTML = img + '<p class="pb-modal-text">' + escapeHtml(p.prompt_text || '') + '</p>';
+  const footerEl = $('tip-modal-footer');
+  if (footerEl) {
+    footerEl.replaceChildren();
+    footerEl.classList.add('hidden');
+  }
+}
+
+function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
+  const sp = ms.page.selfPractice;
+  const footerEl = $('tip-modal-footer');
+  if (!footerEl || !p || !sp || !sp.enabled || !sp.eligible) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pb-write-btn';
+  const existing = sp.activeSessions.some((s: any) => s.promptId === String(p.id));
+  btn.textContent = existing ? 'Tiếp tục nháp' : 'Viết đề này';
+  if (sp.remaining <= 0) {
+    btn.disabled = true;
+    btn.title = 'Hôm nay bạn đã viết đủ suất tự luyện';
+  }
+  btn.addEventListener('click', () => {
+    ms.page.contentNavigation?.close();
+    void openSelfPracticeSession(String(p.id), (window as any).api, ms, spHooks(), btn);
+  });
+  footerEl.replaceChildren(btn);
+  footerEl.classList.remove('hidden');
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
-  if (!iso) return null;
-  const t = new Date(iso).getTime();
-  if (isNaN(t)) return null;
-  const diffHrs = (t - Date.now()) / 3600000;
-  if (diffHrs < 0) {
-    const od = Math.floor(-diffHrs / 24);
-    return { urgency: 'overdue', label: od >= 1 ? 'Quá hạn ' + od + ' ngày' : 'Quá hạn hôm nay' };
-  }
-  if (diffHrs < 24) {
-    const h = Math.max(1, Math.round(diffHrs));
-    return { urgency: 'urgent', label: 'Còn ' + h + ' giờ' };
-  }
-  const days = Math.ceil(diffHrs / 24);
-  return { urgency: diffHrs < 72 ? 'soon' : 'normal', label: 'Còn ' + days + ' ngày' };
+  return formatWritingDeadline(iso);
 }
 
 function renderDeadlines(assignments: any[]) {
@@ -888,7 +1309,7 @@ function renderDeadlines(assignments: any[]) {
 
   const withDeadline = (assignments || [])
     // Khối này có tên “sắp đến hạn”. Bài đã quá hạn vẫn xuất hiện ở thẻ bài
-    // chính với trạng thái riêng; trộn nó vào đây khiến tiêu đề nói sai.
+    // chính với nhãn quá hạn ở dòng hạn; trộn nó vào đây khiến tiêu đề nói sai.
     .filter((a: any) => {
       if (!a.deadline) return false;
       const deadline = new Date(a.deadline).getTime();
@@ -941,9 +1362,7 @@ function buildAssignmentCardHtml(a: any): string {
       (a.draft_word_count || 0) + ' từ' + escapeHtml(rel) + '</p>';
   }
 
-  const deadlineLine = a.deadline
-    ? '<span class="text-xs text-amber-300">Hạn: ' + formatDate(a.deadline) + '</span>'
-    : '';
+  const deadlineLine = buildAssignmentDeadlineHtml(a.deadline);
 
   const startLabel = a.has_draft ? 'Tiếp tục làm bài' : 'Làm bài';
 
@@ -983,6 +1402,92 @@ function listedAsArchived(assignmentId: string): boolean {
     return !!card && card.getAttribute('data-assignment-id') === assignmentId
       && card.getAttribute('data-class-archived') === 'true';
   });
+}
+
+const RETAINED_DRAFTS_ID = 'retained-drafts';
+
+/**
+ * H99: unsent Writing text that outlived its assignment (auto-submit while a
+ * competing copy was unchosen, or typing after an ambiguous submit). Read-only:
+ * it never reopens the submitted assignment. Only this account's copies, only
+ * for assignments that are no longer open and have no pending receipt.
+ */
+function renderRetainedDrafts(ms: ModalState, assignments: any[]) {
+  document.getElementById(RETAINED_DRAFTS_ID)?.remove();
+  const accountId = ms.accountId;
+  const list = $('assignments-list');
+  if (!accountId || !list?.parentElement) return;
+  const helper = (window as any).WritingSubmitReceipt;
+  const byId = new Map<string, any>((assignments || []).map((a: any) => [String(a.id), a]));
+  const items = listLocalDrafts(draftStorage(), accountId).filter((copy) => {
+    if (copy.assignmentId === SCRATCHPAD_DRAFT_ID) return false;
+    const listed = byId.get(copy.assignmentId);
+    if (listed && ACTIVE_ASSIGNMENT_STATES.includes(listed.status)) return false;
+    return !helper?.read(accountId, copy.assignmentId);
+  });
+  if (!items.length) return;
+
+  const panel = document.createElement('section');
+  panel.id = RETAINED_DRAFTS_ID;
+  panel.className = 'wd-submit-notice is-warning';
+  panel.setAttribute('aria-labelledby', 'retained-drafts-title');
+  const title = document.createElement('h3');
+  title.id = 'retained-drafts-title';
+  title.textContent = 'Bản viết dở chưa được nộp';
+  panel.appendChild(title);
+  const hint = document.createElement('p');
+  hint.textContent = 'Bài đã được nộp, nhưng máy này còn giữ đoạn chữ bên dưới. Hãy sao chép nếu bạn cần.';
+  panel.appendChild(hint);
+
+  items.forEach((copy, index) => {
+    const listed = byId.get(copy.assignmentId);
+    const block = document.createElement('div');
+    block.className = 'wd-retained-draft';
+    const label = document.createElement('label');
+    label.htmlFor = 'retained-draft-text-' + index;
+    label.textContent = (listed && (listed.name || listed.writing_prompts?.title)) || 'Bài đã nộp';
+    const area = document.createElement('textarea');
+    area.id = 'retained-draft-text-' + index;
+    area.readOnly = true;
+    area.rows = 6;
+    area.value = copy.text;
+    const actions = document.createElement('div');
+    actions.className = 'wd-notice-actions';
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'wd-notice-action';
+    copyBtn.textContent = 'Sao chép';
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(copy.text);
+        status.textContent = 'Đã sao chép.';
+      } catch {
+        area.focus();
+        area.select();
+        status.textContent = 'Không sao chép tự động được. Đoạn chữ đã được chọn, hãy nhấn Ctrl+C.';
+      }
+    });
+    const discardBtn = document.createElement('button');
+    discardBtn.type = 'button';
+    discardBtn.className = 'wd-notice-action';
+    discardBtn.textContent = 'Đã sao chép, bỏ bản này';
+    discardBtn.addEventListener('click', () => {
+      if (ms.accountId !== accountId) return;
+      clearLocalDraft(draftStorage(), accountId, copy.assignmentId);
+      renderRetainedDrafts(ms, assignments);
+      // Keep keyboard focus inside the page flow after the block changed.
+      const next = document.querySelector<HTMLElement>('#' + RETAINED_DRAFTS_ID + ' button');
+      if (next) { next.focus(); return; }
+      const target = $('assignments-list');
+      if (target) { target.setAttribute('tabindex', '-1'); target.focus(); }
+    });
+    actions.append(copyBtn, discardBtn, status);
+    block.append(label, area, actions);
+    panel.appendChild(block);
+  });
+  list.parentElement.insertBefore(panel, list);
 }
 
 function renderAssignments(assignments: any[], ms: ModalState) {
@@ -1086,7 +1591,21 @@ function scheduleModalAutoSave(ms: ModalState) {
 }
 
 async function saveDraft(ms: ModalState) {
-  if (!ms.assignmentId || !ms.workspaceReady || ms.dead) return;
+  if (ms.selfPractice) return saveSelfPracticeDraft(ms, spHooks());
+  if (ms.composeScratchpad) {
+    if (!ms.workspaceReady || ms.dead) return;
+    const saved = $('modal-save-status');
+    const pending = $('modal-save-pending');
+    keepModalLocalDraft(ms);
+    if (pending) pending.classList.add('hidden');
+    if (saved) {
+      saved.textContent = 'Đã lưu bản nháp trên máy';
+      saved.classList.remove('hidden');
+    }
+    hideDraftSaveError();
+    return;
+  }
+  if (!ms.assignmentId || !ms.workspaceReady || ms.dead || ms.draftRecovery) return;
   const generation = ms.openGeneration;
   const assignmentId = ms.assignmentId;
   const isCurrent = () => !ms.dead && ms.workspaceReady && ms.openGeneration === generation && ms.assignmentId === assignmentId;
@@ -1100,11 +1619,14 @@ async function saveDraft(ms: ModalState) {
   try {
     const path = '/api/writing/my-assignments/' + encodeURIComponent(assignmentId) + '/draft';
     const body = { draft_text: textarea ? textarea.value || '' : '' };
-    await coreOperationRequest({
-      accountId: ms.accountId, method: 'PATCH', path, input: body,
-      acknowledged: (reply: any) => reply?.assignment_id === assignmentId,
+    const acknowledged = (reply: { assignment_id?: string } | null | undefined) => reply?.assignment_id === assignmentId;
+    const reply: any = await coreOperationRequest({
+      accountId: ms.accountId, method: 'PATCH', path, input: body, acknowledged,
     }, (headers: Record<string, string>) => (window as any).api.patchWith(path, body, headers));
     if (!isCurrent()) return;
+    // The browser transport returns null when a displaced session is sent to login.
+    if (!acknowledged(reply)) throw new Error('Máy chủ chưa xác nhận bản nháp.');
+    settleModalLocalDraft(ms, assignmentId, body.draft_text, reply?.updated_at);
     if (pending) pending.classList.add('hidden');
     if (saved) saved.classList.remove('hidden');
     // A later successful save supersedes an earlier "draft not saved" error.
@@ -1182,6 +1704,7 @@ function startModalCountdown(ms: ModalState, initialSeconds: number) {
 
 function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: ListenerRegistrar) {
   on(textarea, 'paste', async (ev: ClipboardEvent) => {
+    if (ms.draftRecovery) { ev.preventDefault(); return; }
     const clip = ev.clipboardData || (window as any).clipboardData;
     const pasted = clip ? clip.getData('text') : '';
     const len = (pasted || '').length;
@@ -1189,6 +1712,10 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     if (len > PASTE_BLOCK_THRESHOLD) {
       ev.preventDefault();
       showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự. Bạn hãy tự gõ bài.');
+      if (ms.selfPractice) {
+        recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
+        return;
+      }
       if (ms.assignmentId) {
         try {
           await (window as any).api.post(
@@ -1199,6 +1726,11 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
           console.warn('Paste log failed:', e);
         }
       }
+      return;
+    }
+
+    if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
+      recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
 
@@ -1279,21 +1811,36 @@ function hideSpellPanel() {
   if (panel) panel.classList.add('hidden');
 }
 
-async function submitFromModal(ms: ModalState, force: boolean) {
+async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text: string) => Promise<any[]>) {
+  if (ms.selfPractice) return submitSelfPracticeFromModal(ms, force, spHooks());
   if (!ms.assignmentId || !ms.accountId || !ms.workspaceReady || ms.dead) return;
+  if (ms.draftRecovery === 'offered' && !force) return;
   const assignmentId = ms.assignmentId;
   const accountId = ms.accountId;
-  const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead;
+  const generation = ms.openGeneration;
+  const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === generation;
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
-  const text = textarea ? textarea.value : '';
-  const wc = countWords(text);
+  let text = textarea ? textarea.value : '';
 
   if (!force && ms.allowSoftCheck) {
-    let spellIssues: any[] = [];
-    try { spellIssues = await runSpellCheck(text); } catch (e) { spellIssues = []; }
-    if (!isCurrent()) return;
-    if (spellIssues.length) { showSpellPanel(spellIssues); return; }
+    const checkSpell = softCheck ?? runSpellCheck;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const checkedText = text;
+      let spellIssues: any[] = [];
+      try { spellIssues = await checkSpell(checkedText); } catch (e) { spellIssues = []; }
+      if (!isCurrent()) return;
+      const latestText = textarea ? textarea.value : '';
+      if (latestText !== checkedText) {
+        text = latestText;
+        continue;
+      }
+      if (spellIssues.length) { showSpellPanel(spellIssues); return; }
+      break;
+    }
   }
+
+  text = textarea ? textarea.value : text;
+  const wc = countWords(text);
 
   if (!force) {
     if (wc < 100) {
@@ -1302,8 +1849,16 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     if (!confirm('Sau khi nộp bạn không thể chỉnh sửa. Bạn chắc muốn nộp bài?')) return;
   }
 
+  text = textarea ? textarea.value : text;
+  const helper = (window as any).WritingSubmitReceipt;
+  const receipt = helper.begin(accountId, assignmentId, text);
   const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
   const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+  const choiceButtons = ms.draftRecovery === 'offered'
+    ? $('modal-notice')?.querySelectorAll<HTMLButtonElement>('.wd-notice-action') : undefined;
+  // An expiring timer can submit the displayed server text. Leave an unchosen
+  // copy intact and prevent choosing it after this submission was captured.
+  choiceButtons?.forEach((button) => { button.disabled = true; });
   if (submitBtn) submitBtn.disabled = true;
   if (saveBtn) saveBtn.disabled = true;
 
@@ -1312,8 +1867,6 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     ms.autoSaveTimer = null;
   }
 
-  const helper = (window as any).WritingSubmitReceipt;
-  const receipt = helper.begin(accountId, assignmentId, text);
   if (receipt.essayText !== text) {
     showSubmissionNotice(
       'warning',
@@ -1330,6 +1883,9 @@ async function submitFromModal(ms: ModalState, force: boolean) {
     if (!isCurrent()) return;
     const result = helper.normalizeAck(raw, assignmentId);
     if (!result) throw new Error('Phản hồi nộp bài không khớp assignment.');
+    // H99: the server acknowledged `receipt.essayText`. Drop the tab copy only
+    // when it is exactly that text; anything else stays for the recovery list.
+    settleSubmittedLocalDraft(draftStorage(), accountId, assignmentId, receipt.essayText);
     helper.remove(accountId, assignmentId);
 
     if (ms.countdownInterval) {
@@ -1341,10 +1897,10 @@ async function submitFromModal(ms: ModalState, force: boolean) {
       showSubmissionNotice(
         'warning',
         (result.message || 'Bài đã nộp nhưng không được chấm.') +
-        ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giảng viên.'
+        ' Nếu bạn nghĩ đây là lỗi, vui lòng liên hệ giáo viên.'
       );
     } else if (!force) {
-      showSubmissionNotice('success', 'Đã gửi bài thành công! Giảng viên sẽ duyệt và trả bài trong 24–48 tiếng.');
+      showSubmissionNotice('success', 'Đã gửi bài thành công! Giáo viên sẽ duyệt và trả bài trong 24–48 tiếng.');
     }
 
     closeModal(ms);
@@ -1367,12 +1923,18 @@ async function submitFromModal(ms: ModalState, force: boolean) {
       helper.remove(accountId, assignmentId);
       showSubmissionNotice('error', 'Không nộp được bài: ' + ((err && err.message) || 'yêu cầu bị từ chối'));
     } else {
+      if (ms.draftRecovery === 'offered') {
+        ms.draftRecovery = 'receipt_pending';
+        submitBtn?.classList.remove('hidden');
+        showPendingReceiptWithLocalDraft();
+      }
       showSubmissionNotice(
         'warning',
         'Chưa nhận được xác nhận nộp bài. Nội dung đã được giữ lại; bạn có thể thử lại an toàn hoặc tải lại để đối chiếu.'
       );
     }
   } finally {
+    if (isCurrent()) choiceButtons?.forEach((button) => { button.disabled = false; });
     // A successful submit closes the modal and clears assignmentId before
     // finally runs. Re-enable only within the same account lifecycle: a stale
     // callback from the previous account must never mutate the new controls.
@@ -1383,30 +1945,143 @@ async function submitFromModal(ms: ModalState, force: boolean) {
   }
 }
 
+function showPendingReceiptWithLocalDraft() {
+  showModalNotice('warning', 'Đang chờ xác nhận lần nộp trước. Bản viết dở trên máy này vẫn được giữ.');
+}
+
 function closeModal(ms: ModalState) {
+  if (ms.room) { closeExamRoom(ms); }
   ms.openGeneration = (ms.openGeneration || 0) + 1;
   ms.workspaceReady = false;
+  ms.draftRecovery = null;
   ms.admission?.dispose();
   ms.admission = null;
   if (ms.countdownInterval) {
     clearInterval(ms.countdownInterval);
     ms.countdownInterval = null;
   }
+  if (ms.elapsedInterval) {
+    clearInterval(ms.elapsedInterval);
+    ms.elapsedInterval = null;
+  }
   if (ms.autoSaveTimer) {
     clearTimeout(ms.autoSaveTimer);
     ms.autoSaveTimer = null;
+  }
+  const timerBanner = $('modal-timer');
+  if (timerBanner) {
+    timerBanner.classList.remove('wd-modal-timer--untimed');
+    const lbl = timerBanner.querySelector('.wd-modal-timer__label');
+    if (lbl) lbl.textContent = 'Bài viết có giới hạn thời gian';
   }
   const modal = $('submit-modal');
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
+  const wasScratchpad = ms.composeScratchpad;
   ms.assignmentId = null;
+  ms.selfPractice = null;
+  ms.composeScratchpad = false;
+  if (wasScratchpad) {
+    const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+    if (submitBtn) {
+      submitBtn.classList.remove('hidden');
+      submitBtn.disabled = !ms.page.writingPermitted;
+    }
+    const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+    if (saveBtn) {
+      saveBtn.classList.remove('hidden');
+      saveBtn.disabled = false;
+    }
+    const saveStatus = $('modal-save-status');
+    if (saveStatus) {
+      saveStatus.textContent = 'Đã lưu bản nháp';
+      saveStatus.classList.add('hidden');
+    }
+    if (typeof window !== 'undefined' && window.location?.search) {
+      const nextParams = new URLSearchParams(window.location.search);
+      if (nextParams.has('compose') || nextParams.has('sample')) {
+        nextParams.delete('compose');
+        nextParams.delete('sample');
+        const query = nextParams.toString();
+        const nextUrl = window.location.pathname + (query ? `?${query}` : '') + (window.location.hash || '');
+        try { window.history.replaceState({}, '', nextUrl); } catch { /* ignore history guard */ }
+      }
+    }
+  }
   const returnFocus = ms.returnFocus;
   ms.returnFocus = null;
   if (returnFocus?.isConnected) returnFocus.focus();
 }
 
-function trapSubmitModalFocus(ev: KeyboardEvent) {
+function openScratchpadComposer(ms: ModalState) {
+  ms.admission?.dispose();
+  ms.admission = null;
+  ms.assignmentId = null;
+  ms.selfPractice = null;
+  ms.draftBase = null;
+  ms.draftRecovery = null;
+  ms.allowSoftCheck = false;
+  ms.dead = false;
+  ms.composeScratchpad = true;
+  ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (ms.countdownInterval) { clearInterval(ms.countdownInterval); ms.countdownInterval = null; }
+  if (ms.elapsedInterval) { clearInterval(ms.elapsedInterval); ms.elapsedInterval = null; }
+  if (ms.autoSaveTimer) { clearTimeout(ms.autoSaveTimer); ms.autoSaveTimer = null; }
+  ms.openGeneration = (ms.openGeneration || 0) + 1;
+
+  hideSpellPanel();
+  hideModalNotice();
+  hideDraftSaveError();
+  $('modal-timer')?.classList.add('hidden');
+  $('modal-instructions')?.classList.add('hidden');
+  $('modal-archived')?.classList.add('hidden');
+  $('modal-prompt-image')?.classList.add('hidden');
+  $('modal-prompt-image-failed')?.classList.add('hidden');
+
+  const titleEl = $('modal-title');
+  if (titleEl) titleEl.textContent = 'Trình soạn bài viết';
+  const metaEl = $('modal-prompt-meta');
+  if (metaEl) metaEl.textContent = 'Tự viết tự do · CHỜ G08';
+  const promptTitleEl = $('modal-prompt-title');
+  if (promptTitleEl) promptTitleEl.textContent = 'Trình soạn mở trống (chưa điền sẵn đề)';
+  const promptTextEl = $('modal-prompt-text');
+  if (promptTextEl) {
+    promptTextEl.textContent = 'Trình soạn chưa tự điền đề từ Thư viện bài mẫu (CHỜ G08). Bạn có thể tự luyện viết nháp ở đây hoặc đóng hộp này để chọn đề trong Bài giao / Kho đề.';
+  }
+
+  const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
+  const savedLocal = readLocalDraft(draftStorage(), ms.accountId, SCRATCHPAD_DRAFT_ID);
+  if (textarea) {
+    textarea.value = savedLocal ? savedLocal.text : '';
+    textarea.readOnly = false;
+    textarea.dataset.wordTarget = '250';
+  }
+  const saveBtn = $('modal-btn-save') as HTMLButtonElement | null;
+  if (saveBtn) {
+    saveBtn.classList.remove('hidden');
+    saveBtn.disabled = false;
+  }
+  const submitBtn = $('modal-btn-submit') as HTMLButtonElement | null;
+  if (submitBtn) {
+    submitBtn.classList.add('hidden');
+    submitBtn.disabled = true;
+  }
+
+  ms.workspaceReady = true;
+  $('modal-loading')?.classList.add('hidden');
+  $('modal-content')?.classList.remove('hidden');
+  $('submit-modal')?.classList.remove('hidden');
+  updateModalWordCount();
+  showModalNotice(
+    'warning',
+    'Chế độ nháp tự do (CHỜ G08): đề từ Thư viện chưa được chọn sẵn và bản nháp chỉ lưu trên trình duyệt này.',
+  );
+  textarea?.focus();
+}
+
+function trapSubmitModalFocus(ev: KeyboardEvent, ms: ModalState) {
+  if (ms.room) return;
   if (ev.key !== 'Tab') return;
   const modal = $('submit-modal');
   if (!modal || modal.classList.contains('hidden')) return;
@@ -1499,22 +2174,41 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   const textarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
   // A read-only open (archived class, FR-004) shows the stored draft only.
   const pending = readOnly ? null : (window as any).WritingSubmitReceipt?.read(ms.accountId, ms.assignmentId);
+  // R119: text typed here that the server never acknowledged (for example
+  // the device was signed out because another device took the session).
+  // A pending submit receipt wins; a read-only open shows the server draft.
+  ms.draftBase = typeof draft.updated_at === 'string' && draft.updated_at ? draft.updated_at : null;
+  const local = readOnly ? null : readLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
+  const localDecision = pending ? 'none' : localDraftDecision(local, draft.draft_text, draft.updated_at);
+  if (!pending && localDecision === 'none' && local) clearLocalDraft(draftStorage(), ms.accountId, ms.assignmentId);
+  ms.draftRecovery = localDecision === 'offer' ? 'offered'
+    : pending && local && pending.essayText !== local.text ? 'receipt_pending' : null;
   if (textarea) {
-    textarea.value = pending ? pending.essayText : (draft.draft_text || '');
-    textarea.readOnly = readOnly;
+    textarea.value = pending
+      ? pending.essayText
+      : (localDecision === 'restore' && local ? local.text : (draft.draft_text || ''));
+    textarea.readOnly = readOnly || ms.draftRecovery !== null;
     textarea.dataset.wordTarget = prompt.task_type === 'task2' ? '250' : '150';
   }
   // workspaceReady gates saveDraft and submitFromModal, so a read-only modal
   // cannot save or submit even if a control is reached.
   ms.workspaceReady = !readOnly;
   updateModalWordCount();
+  if (localDecision === 'restore') {
+    showModalNotice('success', 'Đã khôi phục phần bài bạn viết dở trên máy này. Bài sẽ được lưu lên máy chủ sau vài giây.');
+    scheduleModalAutoSave(ms);
+  } else if (localDecision === 'offer' && local) {
+    offerLocalDraft(ms, local.text);
+  } else if (ms.draftRecovery === 'receipt_pending') {
+    showPendingReceiptWithLocalDraft();
+  }
 
   const archivedEl = $('modal-archived');
   if (archivedEl) archivedEl.classList.toggle('hidden', !readOnly);
   const saveBtnEl = $('modal-btn-save');
-  if (saveBtnEl) saveBtnEl.classList.toggle('hidden', readOnly);
+  if (saveBtnEl) saveBtnEl.classList.toggle('hidden', readOnly || ms.draftRecovery !== null);
   const submitBtnEl = $('modal-btn-submit');
-  if (submitBtnEl) submitBtnEl.classList.toggle('hidden', readOnly);
+  if (submitBtnEl) submitBtnEl.classList.toggle('hidden', readOnly || ms.draftRecovery === 'offered');
   if (readOnly) {
     // No timer, countdown or auto-submit for a read-only give.
     $('modal-timer')?.classList.add('hidden');
@@ -1578,6 +2272,159 @@ function writingAdmissionController(ms: ModalState, api: any) {
   return ms.admission;
 }
 
+
+// ---- EXAMWRITE-0068 T002: exam-room branch (flag `writing`) ----------------
+// Same request order as the legacy open below: pending-receipt reconcile,
+// archived preview, renderer-affinity, start (or admission), detail read. Only
+// the layer that draws and saves differs (writing-exam-room-controller.ts).
+// Built on first use, so a page with the flag off never evaluates or downloads any of it.
+let writingRoomLazy: ComponentType<{ controller: WritingRoomController }> | null = null;
+function writingRoom() {
+  writingRoomLazy ||= lazyLegacyRoom<{ controller: WritingRoomController }>(
+    async () => (await import('./writing-exam-room')).WritingExamRoom as ComponentType<{ controller: WritingRoomController }>,
+  );
+  return writingRoomLazy;
+}
+
+function retireLegacyEditorIds() {
+  const legacy = $('submit-modal');
+  if (!legacy || legacy.dataset.examRoomRetired) return;
+  legacy.dataset.examRoomRetired = '1';
+  // Keep the ids test and write flows know (FR-002) for the room alone.
+  legacy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  legacy.removeAttribute('id');
+}
+
+function closeExamRoom(ms: ModalState) {
+  const room = ms.room;
+  if (!room) return;
+  ms.room = null;
+  ms.assignmentId = null;
+  ms.openGeneration += 1;
+  ms.workspaceReady = false;
+  ms.admission?.dispose();
+  ms.admission = null;
+  try { room.controller.dispose(); } catch { /* already closed */ }
+  room.root.unmount();
+  room.host.remove();
+  const returnFocus = ms.returnFocus;
+  ms.returnFocus = null;
+  if (returnFocus?.isConnected) returnFocus.focus();
+}
+
+async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalState, allowCreateAdmission: boolean) {
+  const accountId = ms.accountId;
+  if (!accountId) return;
+  // A room is open: never replace it here (its unsaved text would go without the close/keep-copy check of FR-010).
+  // Closing it goes through its own Close button; switching assignments inside one room is a later ticket.
+  if (ms.room) {
+    showSubmissionNotice('warning', 'Bạn đang viết một bài khác. Hãy đóng bài đang mở trước khi mở bài này.');
+    return;
+  }
+  if (ms.assignmentId !== assignmentId) { ms.admission?.dispose(); ms.admission = null; }
+  ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  ms.assignmentId = assignmentId;
+  ms.composeScratchpad = false;
+  ms.workspaceReady = false;
+  ms.dead = false;
+  hideSubmissionNotice();
+  const openGeneration = ++ms.openGeneration;
+  const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === openGeneration;
+  const refreshLists = async () => { await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]); };
+
+  const host: RoomHost = {
+    api, accountId,
+    isDead: () => !isCurrent(),
+    pageNotice: showSubmissionNotice,
+    refreshLists,
+    reconcile: (receipt) => reconcileSubmission(receipt, api, { noRedirect: true }),
+    runSpellCheck,
+    storage: () => { try { return window.localStorage; } catch { return null; } },
+    preflight: async (id) => {
+      try {
+        const pending = (window as any).WritingSubmitReceipt?.read(accountId, id);
+        if (pending) {
+          const ack = await reconcileSubmission(pending, api, { noRedirect: true });
+          if (!isCurrent()) return { kind: 'done' };
+          if (ack) {
+            showSubmissionNotice('success', 'Đã đối chiếu: bài viết của bạn đã được nộp thành công.');
+            await refreshLists();
+            return { kind: 'done' };
+          }
+        }
+        if (listedAsArchived(id)) {
+          const preview = await api.getWith('/api/writing/my-assignments/' + encodeURIComponent(id), undefined, { noRedirect: true });
+          if (!isCurrent()) return { kind: 'done' };
+          if (preview?.assignment?.class_archived === true && preview.assignment.archive_finish_allowed !== true) {
+            return { kind: 'archived', data: preview };
+          }
+        }
+        const admission = shouldUseWritingAdmission({
+          enabled: win.__AVER_RUNTIME_CONFIG__?.writingAdmissionEnabled === true,
+          getStorage: () => window.sessionStorage, accountId, assignmentId: id,
+        });
+        const claim = await api.postWith('/api/writing/my-assignments/' + encodeURIComponent(id) + '/renderer-affinity',
+          { renderer_affinity: 'next' }, undefined, { noRedirect: true });
+        if (!isCurrent()) return { kind: 'done' };
+        const affinity = claim && claim.renderer_affinity;
+        if (affinity !== 'next') {
+          if (admission) {
+            throw Object.assign(new Error('Phiên làm bài không thuộc trình soạn hiện tại. Mã yêu cầu được giữ; chưa chuyển sang cách bắt đầu khác.'), { writingAdmission: true });
+          }
+          if (affinity !== 'legacy') throw new Error('Phiên làm bài không có renderer hợp lệ.');
+          window.location.replace(writingAssignmentHref(id, affinity));
+          return { kind: 'done' };
+        }
+        const startPath = '/api/writing/my-assignments/' + encodeURIComponent(id) + '/start';
+        const startResult = admission
+          ? await writingAdmissionController(ms, api).enter(accountId, id, { allowCreate: allowCreateAdmission })
+          : await coreOperationRequest({
+            accountId, method: 'POST', path: startPath, input: {},
+            acknowledged: (reply: any) => reply?.started === true && !!reply?.timer,
+          }, (headers: Record<string, string>) => api.postWith(startPath, {}, headers, { noRedirect: true }));
+        if (!isCurrent()) return { kind: 'done' };
+        if (admission && ['submitted', 'graded', 'delivered'].includes(startResult?.timer?.status)) {
+          showSubmissionNotice('success', 'Bài đã được nộp. Danh sách đã được đồng bộ lại; không mở lại trình soạn bài.');
+          await refreshLists();
+          return { kind: 'done' };
+        }
+        const data = await api.getWith('/api/writing/my-assignments/' + encodeURIComponent(id), undefined, { noRedirect: true });
+        if (!isCurrent()) return { kind: 'done' };
+        ms.workspaceReady = true;
+        return { kind: 'ready', data, timer: startResult ? startResult.timer : null };
+      } catch (err: any) {
+        if (!isCurrent()) return { kind: 'done' };
+        if (err?.writingAdmission) {
+          showSubmissionNotice('warning', err.message);
+        } else if (err?.detail?.code === 'cohort_archived') {
+          showSubmissionNotice('warning', err.detail.message || 'Lớp đã lưu trữ — bài này không nhận bài nộp mới. Bài và bản nháp của bạn vẫn được giữ.');
+          await refreshLists();
+        } else if (statusCode(err) === 409) {
+          (window as any).WritingSubmitReceipt?.remove(accountId, id);
+          showSubmissionNotice('warning', 'Bài đã được nộp ở một tab khác. Danh sách đã được đồng bộ lại.');
+          await refreshLists();
+        } else {
+          showSubmissionNotice('error', 'Không tải được bài: ' + ((err && err.message) || 'không xác định'));
+        }
+        return { kind: 'done' };
+      }
+    },
+  };
+
+  retireLegacyEditorIds();
+  const mount = document.createElement('div');
+  mount.dataset.writingExamRoomRoot = '';
+  document.body.appendChild(mount);
+  const root = createRoot(mount);
+  const controller = createWritingRoomController(host, assignmentId, () => {
+    // The room closed itself (saved + closed, submitted, nothing to open).
+    if (ms.room?.controller === controller) closeExamRoom(ms);
+  });
+  ms.room = { controller, root, host: mount };
+  root.render(createElement(Suspense, { fallback: null }, createElement(writingRoom(), { controller })));
+  controller.start();
+}
+
 async function openSubmitModal(
   assignmentId: string,
   win: any,
@@ -1585,13 +2432,18 @@ async function openSubmitModal(
   ms: ModalState,
   allowCreateAdmission = true,
 ) {
+  // EXAMWRITE-0068 FR-001: the single fork. Flag off → everything below, unchanged.
+  if (examRoomEnabled('writing')) return openExamRoom(assignmentId, win, api, ms, allowCreateAdmission);
   if (ms.assignmentId !== assignmentId) {
     ms.admission?.dispose();
     ms.admission = null;
   }
   ms.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   ms.assignmentId = assignmentId;
+  ms.composeScratchpad = false;
   ms.workspaceReady = false;
+  ms.draftRecovery = null;
+  hideSpellPanel();
   // The same modal is reused for inline card entry. Hidden text from a previous
   // assignment is not a draft for this one; persistent receipts remain intact.
   const staleTextarea = $('modal-essay-textarea') as HTMLTextAreaElement | null;
@@ -1730,19 +2582,24 @@ async function loadAssignments(api: any, ms: ModalState): Promise<boolean> {
 
     renderDeadlines(active);
     renderAssignments(active, ms);
+    renderRetainedDrafts(ms, all);
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    // A failed read proves nothing about which assignments are still open.
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const list = $('assignments-list');
     hide('deadlines-surface');
     hide('assignments-loading');
     list?.removeAttribute('aria-busy');
     if (list) {
-      list.innerHTML = '<div class="wd-inline-error">' + escapeHtml(
-        err?.timeout ? err.message : loadFailureMessage(
-          err,
-          'Không tải được bài giao. Vui lòng thử lại.',
-        )) + '</div>';
+      list.innerHTML = isWritingUnassignedProfileError(err)
+        ? renderWritingUnassignedProfileHtml(escapeHtml)
+        : '<div class="wd-inline-error">' + escapeHtml(
+            err?.timeout ? err.message : loadFailureMessage(
+              err,
+              'Không tải được bài giao. Vui lòng thử lại.',
+            )) + '</div>';
     }
     return statusCode(err) === 403;
   }
@@ -1757,20 +2614,36 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
     if (ps.dead || ps.generation !== generation) return true;
     if (!data) throw new Error('empty response');
     if (data.student) renderStudent(data.student);
-    renderEssays(data.essays || [], ps);
+    const essays = data.essays || [];
+    renderEssays(essays, ps);
     const countEl = $('essays-count');
-    const n = (data.essays || []).length;
+    const n = essays.length;
     if (countEl) countEl.textContent = n ? '(' + n + ')' : '';
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      const newCount = essays.filter((e: any) => Boolean(e?.has_new_feedback)).length;
+      newBadgeEl.textContent = newCount ? newCount + ' mới' : '';
+      newBadgeEl.classList.toggle('hidden', newCount === 0);
+    }
+    syncDeliveredFeedbackNotice(essays, ps);
     return true;
   } catch (err: any) {
     if (ps.dead || ps.generation !== generation) return true;
+    const newBadgeEl = $('essays-new-badge');
+    if (newBadgeEl) {
+      newBadgeEl.textContent = '';
+      newBadgeEl.classList.add('hidden');
+    }
+    hideDeliveredNotice();
     const list = $('essays-list');
     if (list) {
-      list.innerHTML = '<div class="wd-inline-error">' + escapeHtml(
-        err?.timeout ? err.message : loadFailureMessage(
-          err,
-          'Không tải được bài viết. Vui lòng thử lại.',
-        )) + '</div>';
+      list.innerHTML = isWritingUnassignedProfileError(err)
+        ? renderWritingUnassignedProfileHtml(escapeHtml)
+        : '<div class="wd-inline-error">' + escapeHtml(
+            err?.timeout ? err.message : loadFailureMessage(
+              err,
+              'Không tải được bài viết. Vui lòng thử lại.',
+            )) + '</div>';
     }
     return statusCode(err) === 403;
   }
@@ -1828,12 +2701,12 @@ async function prepareWritingPreview(permissions: Promise<any>, isCurrent: () =>
   }
 }
 
-async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => boolean) {
+async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => boolean): Promise<boolean> {
   try {
     const perms = await (apiOrPromise && typeof apiOrPromise.then === 'function'
       ? apiOrPromise
       : apiOrPromise.get('/api/student/permissions'));
-    if (!perms || !isCurrent()) return;
+    if (!perms || !isCurrent()) return false;
     const permitted = perms.writing === true;
     const assignmentButtons = document.querySelectorAll<HTMLButtonElement>('.btn-start-assignment');
     const modalSubmit = $('modal-btn-submit') as HTMLButtonElement | null;
@@ -1862,8 +2735,10 @@ async function applyWritingPermissionGating(apiOrPromise: any, isCurrent: () => 
         modalSubmit.title = 'Quyền Writing chưa được kích hoạt';
       }
     }
+    return permitted;
   } catch (err) {
     console.warn('[writing] permission fetch failed:', err);
+    return false;
   }
 }
 
@@ -1880,6 +2755,7 @@ export function WritingBehavior() {
   // Bumped by "Thử lại" after a data-stage failure: re-runs the main effect
   // (fresh generation, listeners re-wired, lists back to "Đang tải…").
   const [retryNonce, setRetryNonce] = useState(0);
+  const dismissedAccountRef = useRef<string | null>(null);
   const statusRef = useRef(status);
   const errorStageRef = useRef<string | null>(null);
   const bootstrapViewRef = useRef<WritingBootstrapView | null>(null);
@@ -1934,9 +2810,13 @@ export function WritingBehavior() {
   }, [status, bootstrapView]);
 
   useLayoutEffect(() => () => {
-    // Remove read-only content before an account/logout transition can paint.
+    // Remove read-only content and invalidate active loads before paint on account/logout switch.
+    lifecycle.page.generation += 1;
+    lifecycle.page.dead = true;
     lifecycle.page.contentNavigation?.dispose();
     lifecycle.page.contentNavigation = null;
+    hideDeliveredNotice();
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
   }, [status, user?.id, lifecycle]);
 
   // Cổng fail-closed (ADR-011) — dùng replace() để nút Back không dựng lại trang
@@ -1967,7 +2847,10 @@ export function WritingBehavior() {
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
-    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all';
+    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
+    document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
+    });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
     ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
     hide('tip-modal');
@@ -1977,10 +2860,13 @@ export function WritingBehavior() {
     // momentary cross-account disclosure.
     $('content')?.classList.add('wd-permissions-pending');
     hide('writing-preview-banner');
-    ['assignments-count', 'essays-count'].forEach((id) => {
+    ['assignments-count', 'essays-count', 'essays-new-badge'].forEach((id) => {
       const el = $(id);
       if (el) el.textContent = '';
     });
+    $('essays-new-badge')?.classList.add('hidden');
+    hideDeliveredNotice();
+    document.getElementById(RETAINED_DRAFTS_ID)?.remove();
     const assignmentsList = $('assignments-list');
     const essaysList = $('essays-list');
     if (assignmentsList) {
@@ -1999,12 +2885,18 @@ export function WritingBehavior() {
     if (essaysList) essaysList.innerHTML = '<p class="text-sm py-8 text-center" style="color:var(--av-text-muted)">Đang tải…</p>';
     hide('assignments-empty');
     hide('essays-empty');
+    syncPromptBankEntrypoints(false);
 
     // Every listener and async callback in this mount shares the same
     // component-owned lifecycle object.
     const ms = lifecycle;
+    if (dismissedAccountRef.current !== user.id) {
+      ps.dismissedDeliveredIds.clear();
+      dismissedAccountRef.current = user.id;
+    }
     ms.dead = false;
     ms.accountId = user.id;
+    clearForeignLocalDrafts(draftStorage(), user.id);
 
     const cleanups: Array<() => void> = [];
     const on = (el: Element | Document | null, ev: string, fn: any) => {
@@ -2012,6 +2904,12 @@ export function WritingBehavior() {
       el.addEventListener(ev, fn);
       cleanups.push(() => el.removeEventListener(ev, fn));
     };
+    on(document, 'av-chrome-signed-out', () => { clearForeignLocalDrafts(draftStorage(), null); });
+    // R119 (ENROLL-0060 FR-052): when the server says another device took
+    // the session, AuthProvider runs this before the local sign-out. It keeps
+    // the open editor's text in this tab; `false` (nothing open or blank)
+    // keeps /login from claiming a draft was saved.
+    cleanups.push(registerDraftSaver(() => keepModalLocalDraft(ms)));
 
     const isCurrent = () => !ps.dead && ps.generation === generation && ms.accountId === user.id;
     // Wired once `prepare` has the globals; `load` and the tail below reuse them.
@@ -2059,10 +2957,21 @@ export function WritingBehavior() {
 
       const nav = createWritingContentDialog({
         account: user.id, current: isCurrent,
-        read: kind => kind === 'tip' ? loadTips(api, ps) : loadPromptBank(api, ps),
-        render: (kind, item) => kind === 'tip' ? renderTipModal(item) : renderPromptModal(item),
+        read: kind => kind === 'tip' ? loadTips(api, ps) : loadPromptBank(api, ps, ms),
+        render: (kind, item) => {
+          if (kind === 'tip') { renderTipModal(item); return; }
+          renderPromptModal(item);
+          attachPromptModalSelfPracticeAction(item, ms);
+        },
         prepare: kind => kind === 'tip' ? waitForTipRenderer(getTipRenderer) : Promise.resolve(),
-        selectTab: tab => setTabActive(tab, ps, api),
+        selectTab: tab => {
+          setTabActive(tab, ps, api);
+          if (tab === 'prompt-bank' && !ps.selfPractice && !ps.selfPracticeLoading) {
+            void fetchSelfPracticeEligibility($, ps).then((elig) => {
+              if (!ps.dead && ps.pbRendered && elig) renderPromptBank(ps, ms);
+            });
+          }
+        },
         filters: () => ({ tipFilter: ps.tipFilter, tipTypeFilter: ps.tipTypeFilter, pbFilter: ps.pbFilter }),
         restoreFilters: filters => {
           Object.assign(ps, { tipFilter: filters.tipFilter, tipTypeFilter: filters.tipTypeFilter, pbFilter: filters.pbFilter });
@@ -2077,31 +2986,34 @@ export function WritingBehavior() {
       on(tabEssays, 'click', () => nav.tab('essays'));
       on(tabTips, 'click', () => nav.tab('tips'));
       on(tabPromptBank, 'click', () => nav.tab('prompt-bank'));
+      on($('assignments-empty-prompt-bank'), 'click', () => {
+        if (isPromptBankAvailable()) nav.tab('prompt-bank');
+      });
       on($('tips-retry'), 'click', () => { void loadTips(api, ps).catch(() => {}); });
 
       wireEssayFilterTabs(ps, on);
-      wirePromptFilterTabs(ps, on);
+      wirePromptFilterTabs(ps, ms, on);
       wireTipFilterTabs(ps, on);
 
       on(tipModalClose, 'click', nav.close);
       on(tipModalBackdrop, 'click', nav.close);
       on(document, 'keydown', (ev: KeyboardEvent) => {
         if (nav.keydown(ev)) return;
-        trapSubmitModalFocus(ev);
+        trapSubmitModalFocus(ev, ms);
         if (ev.key === 'Escape' && !$('spell-panel')?.classList.contains('hidden')) {
           hideSpellPanel();
           textarea?.focus();
           return;
         }
-        if (ev.key === 'Escape' && !$('submit-modal')?.classList.contains('hidden')) {
-          if (textarea?.value) saveDraft(ms);
+        if (ev.key === 'Escape' && !ms.room && !$('submit-modal')?.classList.contains('hidden')) {
+          if (textarea?.value || ms.selfPractice) saveDraft(ms);
           closeModal(ms);
         }
       });
 
       // Modal wiring — dùng ms (modal state) duy nhất
       on(modalClose, 'click', () => {
-        if (textarea && textarea.value) {
+        if ((textarea && textarea.value) || ms.selfPractice) {
           saveDraft(ms);
         }
         closeModal(ms);
@@ -2109,7 +3021,9 @@ export function WritingBehavior() {
 
       if (textarea) {
         on(textarea, 'input', () => {
+          if (ms.draftRecovery) return;
           updateModalWordCount();
+          keepModalLocalDraft(ms);
           scheduleModalAutoSave(ms);
         });
         setupAntiPaste(textarea, ms, on);
@@ -2154,13 +3068,25 @@ export function WritingBehavior() {
           if (!ok || !isCurrent()) return ok;
           api = (window as any).api;
           wire();
+          const initialParams = new URLSearchParams(window.location.search);
+          if (initialParams.get('tab') === 'essays') {
+            const requestedFilter = initialParams.get('filter');
+            if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
+              ps.currentFilter = requestedFilter;
+              document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
+                btn.classList.toggle('is-active', btn.getAttribute('data-filter') === requestedFilter);
+              });
+            }
+            setTabActive('essays', ps, api);
+          }
           return true;
         },
         load: async () => {
           // ASYNC LOADS (now that listeners are attached)
           void contentNavigation?.reconcile();
-          // Resolve banner layout before the content's first paint. Button
-          // gating stays after render, when the assignment buttons exist.
+          // Resolve banner layout before the content's first paint;
+          // delivered-feedback toast loads independently out of tab flow so a
+          // slow `my-essays` read never keeps `.wd-permissions-pending` hidden.
           permissionsPromise = getWithTimeout(api, '/api/student/permissions');
           void prepareWritingPreview(permissionsPromise, isCurrent);
           const [assignmentsOk, essaysOk] = await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]);
@@ -2174,18 +3100,40 @@ export function WritingBehavior() {
       if (!api || !isCurrent()) return;
       // Off the critical path: this read only decides whether the hidden "Kho
       // đề" tab appears, so it no longer competes with the two lists above.
-      if (new URLSearchParams(window.location.search).get('tab') !== 'prompt-bank') void loadPromptBank(api, ps).catch(() => {});
+      const urlParams = new URLSearchParams(window.location.search);
+      const wantsPromptBank = urlParams.get('tab') === 'prompt-bank';
+      const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
+      const eligPromise = (wantsPromptBank || requestedSelfPracticePrompt)
+        ? fetchSelfPracticeEligibility($, ps).then((elig) => {
+            if (isCurrent() && ps.pbRendered) renderPromptBank(ps, ms);
+            return elig;
+          })
+        : Promise.resolve(null);
+      if (!wantsPromptBank) void loadPromptBank(api, ps, ms).catch(() => {});
       hideSubmissionNotice();
       if (ms.accountId) await reconcilePendingSubmissions(ms.accountId, api, ms);
       if (!isCurrent()) return;
-      await applyWritingPermissionGating(permissionsPromise, isCurrent);
+      const hasWritingPerm = await applyWritingPermissionGating(permissionsPromise, isCurrent);
       if (!isCurrent()) return;
+      ps.writingPermitted = hasWritingPerm;
       const requestedAssignment = new URLSearchParams(window.location.search).get('assignment_id');
+      const wantsCompose = urlParams.get('compose') === '1';
       if (requestedAssignment) {
         // Reload may recover a saved intent; URL presence alone must not mint
         // a new strict-admission nonce without an explicit learner action.
         await openSubmitModal(requestedAssignment, window as any, api, ms, false);
         if (!isCurrent()) return;
+      } else if (requestedSelfPracticePrompt) {
+        await eligPromise;
+        if (!isCurrent()) return;
+        await openSelfPracticeSession(requestedSelfPracticePrompt, api, ms, spHooks());
+        if (!isCurrent()) return;
+      } else if (wantsCompose) {
+        if (hasWritingPerm) {
+          openScratchpadComposer(ms);
+        } else {
+          showSubmissionNotice('warning', 'Quyền Writing chưa được kích hoạt để mở trình soạn bài.');
+        }
       }
     })();
 
@@ -2199,9 +3147,18 @@ export function WritingBehavior() {
       }
       if (ms.autoSaveTimer) clearTimeout(ms.autoSaveTimer);
       if (ms.countdownInterval) clearInterval(ms.countdownInterval);
+      if (ms.elapsedInterval) clearInterval(ms.elapsedInterval);
       cleanups.forEach((fn) => fn());
     };
   }, [status, user?.id, retryNonce]);
 
   return null;
 }
+
+// Test seams (R119): exported here, not on the declarations, so the source
+// extractors in tests/core-operation-integration.test.mjs still see plain
+// function declarations.
+export {
+  createModalState, createPageState, keepModalLocalDraft, reconcileSubmission, renderModal,
+  loadAssignments, renderRetainedDrafts, saveDraft, submitFromModal,
+};

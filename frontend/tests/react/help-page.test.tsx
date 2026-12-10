@@ -43,4 +43,13 @@ describe('/help', () => {
     const item = screen.getByRole('button', { name: /Đăng ký khoá online thế nào\?/ }).closest('li')!;
     expect(within(item).queryByRole('link')).toBeNull();
   });
+
+  it('empty search offers "Gửi câu hỏi này" which pre-fills ContactForm, plus direct /contact link without placeholders', () => {
+    render(<HelpPage />);
+    expect(screen.getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    expect(document.body.textContent).not.toContain('XXX');
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'mất bài nói' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi này' }));
+    expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('mất bài nói');
+  });
 });

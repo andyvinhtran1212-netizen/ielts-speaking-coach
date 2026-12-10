@@ -300,3 +300,113 @@ def test_review_admin_bypasses_ownership_and_seal():
         r = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
     assert r.status_code == 200
     assert r.json()["score"] == 1
+
+
+def test_review_self_practice_eligible_reflects_canonical_paper_visibility():
+    public_test = dict(_TEST_ROW, status="published", is_public=True)
+    private_test = dict(_TEST_ROW, status="published", is_public=False)
+
+    db_public = _db({
+        "reading_test_attempts": [_SUBMITTED_ATTEMPT],
+        "reading_tests":         [public_test],
+        "reading_passages":      _PASSAGES,
+        "reading_questions":     _QUESTIONS,
+    })
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db_public), \
+         patch("services.mock_paper_policy.authorize", return_value={"allowed": True, "attempt_purpose": "practice"}) as auth_mock:
+        r_pub = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+    assert r_pub.status_code == 200
+    assert r_pub.json()["self_practice_eligible"] is True
+    auth_mock.assert_called_once_with(db_public, "reading", "t-uuid", None, purpose="practice")
+
+    db_private = _db({
+        "reading_test_attempts": [dict(_SUBMITTED_ATTEMPT, attempt_purpose="assigned_practice")],
+        "reading_tests":         [private_test],
+        "reading_passages":      _PASSAGES,
+        "reading_questions":     _QUESTIONS,
+    })
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db_private):
+        r_priv = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+    assert r_priv.status_code == 200
+    assert r_priv.json()["self_practice_eligible"] is False
+
+    # D-017 Medium #1: assigned class attempts on a PUBLIC paper stay ineligible
+    # for standalone retry regardless of URL origin, without calling authorize().
+    for overrides in (
+        {"attempt_purpose": "assigned_practice"},
+        {"class_assignment_item_id": "cai-1"},
+    ):
+        db_assigned = _db({
+            "reading_test_attempts": [dict(_SUBMITTED_ATTEMPT, **overrides)],
+            "reading_tests":         [public_test],
+            "reading_passages":      _PASSAGES,
+            "reading_questions":     _QUESTIONS,
+        })
+        with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+             patch("routers.reading_student.supabase_admin", db_assigned), \
+             patch("services.mock_paper_policy.authorize") as assigned_auth:
+            r_assigned = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+        assert r_assigned.status_code == 200
+        assert r_assigned.json()["self_practice_eligible"] is False
+        assigned_auth.assert_not_called()
+
+
+def test_review_admin_skips_authorize_rpc_and_student_offloads_to_thread():
+    """D-017 Medium #5: admin review skips practice authorize() RPC; non-admin runs _assemble_reading_review via asyncio.to_thread."""
+    import asyncio
+    import threading
+    public_test = dict(_TEST_ROW, status="published", is_public=True)
+
+    db_admin = _db({
+        "reading_test_attempts": [_SUBMITTED_ATTEMPT],
+        "reading_tests":         [public_test],
+        "reading_passages":      _PASSAGES,
+        "reading_questions":     _QUESTIONS,
+        "users":                 [{"id": _OTHER["id"], "role": "admin"}],
+    })
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_OTHER)), \
+         patch("routers.admin.get_supabase_user", new=AsyncMock(return_value=_OTHER)), \
+         patch("routers.admin.supabase_admin", db_admin), \
+         patch("routers.reading_student.supabase_admin", db_admin), \
+         patch("services.mock_paper_policy.authorize") as admin_auth:
+        r_admin = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+    assert r_admin.status_code == 200
+    assert r_admin.json()["self_practice_eligible"] is False
+    admin_auth.assert_not_called()
+
+    caller_thread_id = None
+    seen_threads = []
+    from routers import reading_student as rs
+    real_assemble = rs._assemble_reading_review
+
+    def recording_assemble(*args, **kwargs):
+        seen_threads.append(threading.get_ident())
+        return real_assemble(*args, **kwargs)
+
+    db_student = _db({
+        "reading_test_attempts": [_SUBMITTED_ATTEMPT],
+        "reading_tests":         [public_test],
+        "reading_passages":      _PASSAGES,
+        "reading_questions":     _QUESTIONS,
+    })
+    orig_to_thread = asyncio.to_thread
+
+    async def recording_to_thread(fn, *args, **kwargs):
+        nonlocal caller_thread_id
+        if fn is recording_assemble:
+            caller_thread_id = threading.get_ident()
+        return await orig_to_thread(fn, *args, **kwargs)
+
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db_student), \
+         patch("routers.reading_student._assemble_reading_review", new=recording_assemble), \
+         patch("routers.reading_student.asyncio.to_thread", side_effect=recording_to_thread), \
+         patch("services.mock_paper_policy.authorize", return_value={"allowed": True, "attempt_purpose": "practice"}) as stu_auth:
+        r_student = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+    assert r_student.status_code == 200
+    assert r_student.json()["self_practice_eligible"] is True
+    stu_auth.assert_called_once()
+    assert len(seen_threads) == 1
+    assert caller_thread_id is not None and seen_threads[0] != caller_thread_id

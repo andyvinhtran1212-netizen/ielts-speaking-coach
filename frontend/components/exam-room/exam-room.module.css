@@ -114,6 +114,10 @@
   align-items: center;
   gap: var(--av2-space-6);
   padding: var(--av2-space-3) var(--av2-space-7);
+  /* A flex item of the page's bottom strip: without this its min-content (the unwrapped flag button plus
+     Submit) was wider than a 390px phone and the page scrolled sideways (EXAMREAD-0067 H64). The navigator
+     inside already wraps, so letting the bar shrink only changes layouts that would have overflowed. */
+  min-width: 0;
 }
 .navigator { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-4); flex: 1 1 auto; min-width: 0; }
 /* A long section (one Listening Part of 40 questions) wraps its cells onto
@@ -202,6 +206,14 @@
 
 @media (max-width: 1023px) {
   .bottomBar { padding-inline: var(--av2-space-4); gap: var(--av2-space-4); }
+}
+
+/* Phone: Submit drops to its own row when the navigator and Submit do not fit side by side, so the position
+   ("Q 3 of 40") and the flag button keep their words instead of being squeezed (EXAMREAD-0067 H64). A bar that
+   fits on one row is unchanged. */
+@media (max-width: 480px) {
+  .bottomBar { flex-wrap: wrap; }
+  .compactBar { flex-wrap: wrap; row-gap: var(--av2-space-3); }
 }
 
 @media (prefers-reduced-motion: reduce) {

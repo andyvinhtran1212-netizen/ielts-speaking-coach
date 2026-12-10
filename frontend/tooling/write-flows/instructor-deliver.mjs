@@ -85,7 +85,8 @@ export default {
     { fill: ['#ig-comment', FX.instructor_note] },
     { wait: 200 },
     { click: '#ig-deliver' },
-    { wait: 600 },
+    ...(process.env.WF_LEGACY ? [] : [{ click: '[role="dialog"] button:has-text("Trả bài")' }]),
+    { waitForWrites: [`/instructor/reviews/${REVIEW}/deliver`, 1] },
   ],
 
   ignoreWrites: ['/api/analytics/events'],

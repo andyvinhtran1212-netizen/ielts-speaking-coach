@@ -80,7 +80,7 @@ export function withDeadline(work, opts = {}) {
  * @template T
  * @param {{get: (p: string) => Promise<T>, getWith?: (p: string, h: any, o: any) => Promise<T>}} api
  * @param {string} path
- * @param {{timeoutMs?: number, message?: string, AbortCtor?: any,
+ * @param {{timeoutMs?: number, message?: string, requestOptions?: Record<string, unknown>, AbortCtor?: any,
  *          setTimer?: (fn: () => void, ms: number) => any,
  *          clearTimer?: (id: any) => void}} [opts]
  * @returns {Promise<T>}
@@ -89,6 +89,7 @@ export function getWithTimeout(api, path, opts = {}) {
   const {
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     message = DEFAULT_TIMEOUT_MESSAGE,
+    requestOptions = {},
     AbortCtor = (typeof AbortController !== 'undefined' ? AbortController : null),
     setTimer = (typeof setTimeout !== 'undefined' ? setTimeout : null),
     clearTimer = (typeof clearTimeout !== 'undefined' ? clearTimeout : null),
@@ -113,7 +114,7 @@ export function getWithTimeout(api, path, opts = {}) {
   // có settle hay không. `abort()` giữ lại như nỗ lực-tốt-nhất để hủy request
   // đang bay (khi đã chạm tới `fetch`).
   return withDeadline(
-    api.getWith(path, undefined, { signal: controller.signal }),
+    api.getWith(path, undefined, { ...requestOptions, signal: controller.signal }),
     { timeoutMs, message, setTimer, clearTimer, onTimeout: () => controller.abort() },
   );
 }

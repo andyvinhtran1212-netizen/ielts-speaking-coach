@@ -113,7 +113,8 @@ it.each(['', null, undefined, ' \n '])('labels an unanswered submitted item with
   expect(view.container.querySelector('#listening-review-q-27')).toBeTruthy();
   expect(view.container.querySelector('#listening-review-q-28')).toBeTruthy();
   expect(JSON.stringify(raw)).toBe(before);
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([path]) => String(path).includes('/review'))).toHaveLength(1);
+  expect(getWith.mock.calls.every(([path]) => String(path).includes('/review') || String(path).startsWith('/api/listening/tests?test_type='))).toBe(true);
 });
 
 it('keeps an admin preview scoreless and does not label its empty sample answers as outcomes', async () => {
@@ -157,7 +158,8 @@ it('filters unanswered apart from incorrect and keeps palette jumps in the match
   expect(shown()).toEqual(['27', '28']);
 
   expect(JSON.stringify(raw)).toBe(before);
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([path]) => String(path).includes('/review'))).toHaveLength(1);
+  expect(getWith.mock.calls.every(([path]) => String(path).includes('/review') || String(path).startsWith('/api/listening/tests?test_type='))).toBe(true);
 });
 
 

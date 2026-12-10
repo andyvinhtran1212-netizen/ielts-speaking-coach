@@ -23,8 +23,9 @@ Schema dependencies (all confirmed against migrations 009, 033, 056,
   - reading_test_attempts (id, user_id, test_id, status, score,
     grading_details, created_at, submitted_at)
   - dictation_sessions (id, user_id, accuracy, completed_at)
-  - user_vocabulary (id, user_id, mastery_status, is_archived,
-    created_at)
+  - user_vocabulary (id, user_id, is_archived, created_at); mastery_status was
+    dropped in migration 055 — "mastered" comes from flashcard_reviews
+    (interval_days, lapse_count, review_count) via services/mastery thresholds
   - error_logs (id, level, dismissed_at, occurred_at)
   - access_codes (id, code_type, is_active, is_revoked)
 
@@ -54,6 +55,11 @@ from database import supabase_admin
 from models.admin_overview import AdminOverviewOut
 from routers.admin import require_admin
 from services.class_membership_service import active_memberships_for_students
+from services.mastery import (
+    MASTERED_MAX_LAPSE_COUNT,
+    MASTERED_MIN_INTERVAL_DAYS,
+    MASTERED_MIN_REVIEW_COUNT,
+)
 from services.listening_test_grader import scored_question_count
 
 logger = logging.getLogger(__name__)
@@ -236,6 +242,24 @@ def _bucket_students_by_cohort(students: list[dict], cohort_name_by_id: dict[str
 # ── Endpoint ──────────────────────────────────────────────────────────
 
 
+def _has_committed_essay_cols_sync() -> bool:
+    """Detect migration 515 columns via 1-row GET probe in worker thread
+    (avoids pre-515 HEAD empty 400 while preserving sync_in_async counts).
+    Returns False only when self-practice columns are absent; transient
+    DB/network failures propagate so get_admin_overview fails closed."""
+    from services.writing_self_practice import (
+        has_committed_essay_columns,
+        is_missing_committed_filter_error,
+    )
+
+    try:
+        return has_committed_essay_columns(supabase_admin)
+    except Exception as exc:
+        if is_missing_committed_filter_error(exc):
+            return False
+        raise
+
+
 @router.get("/admin/overview", response_model=AdminOverviewOut)
 async def get_admin_overview(authorization: str | None = Header(default=None)):
     """Cross-module dashboard aggregator. Admin only. Cache-Control: 300s."""
@@ -280,27 +304,44 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         "sessions_total", partial_failures,
     )
 
-    # Writing essays + pending feedback signal.
-    essays_recent = _safe_select(
-        supabase_admin.table("writing_essays")
-        .select("id, student_id, status, delivered_at, created_at")
-        .is_("deleted_at", "null")          # exclude soft-deleted
-        .gte("created_at", iso_30d),
-        "essays_recent", partial_failures,
-    )
-    essays_total = _safe_count(
-        supabase_admin.table("writing_essays")
-        .select("id", count="exact", head=True)
-        .is_("deleted_at", "null"),
-        "essays_total", partial_failures,
-    )
-    essays_pending = _safe_count(
-        supabase_admin.table("writing_essays")
-        .select("id", count="exact", head=True)
-        .is_("deleted_at", "null")
-        .is_("delivered_at", "null"),
-        "essays_pending", partial_failures,
-    )
+    # Writing essays + pending feedback signal (exclude uncommitted provisional self-practice in single DB queries).
+    from services.writing_self_practice import apply_committed_essay_filter
+
+    try:
+        has_sp_cols = await run_in_threadpool(_has_committed_essay_cols_sync)
+    except Exception as exc:
+        for key in ("essays_recent", "essays_total", "essays_pending"):
+            _record_partial(partial_failures, key, exc)
+        essays_recent = []
+        essays_total = 0
+        essays_pending = 0
+    else:
+        essays_recent_q = (
+            supabase_admin.table("writing_essays")
+            .select("id, student_id, status, delivered_at, created_at")
+            .is_("deleted_at", "null")          # exclude soft-deleted
+            .gte("created_at", iso_30d)
+        )
+        essays_total_q = (
+            supabase_admin.table("writing_essays")
+            .select("id", count="exact")
+            .is_("deleted_at", "null")
+            .limit(1)
+        )
+        essays_pending_q = (
+            supabase_admin.table("writing_essays")
+            .select("id", count="exact")
+            .is_("deleted_at", "null")
+            .is_("delivered_at", "null")
+            .limit(1)
+        )
+        if has_sp_cols:
+            essays_recent_q = apply_committed_essay_filter(essays_recent_q)
+            essays_total_q = apply_committed_essay_filter(essays_total_q)
+            essays_pending_q = apply_committed_essay_filter(essays_pending_q)
+        essays_recent = _safe_select(essays_recent_q, "essays_recent", partial_failures)
+        essays_total = _safe_count(essays_total_q, "essays_total", partial_failures)
+        essays_pending = _safe_count(essays_pending_q, "essays_pending", partial_failures)
 
     # Listening attempts (last 30d for activity + avg) + total count.
     # Nguồn: listening_test_attempts — nơi lesson/mini + drill + full test
@@ -349,20 +390,40 @@ async def get_admin_overview(authorization: str | None = Header(default=None)):
         "listening_content_count", partial_failures,
     )
 
-    # Vocab — total entries + due-for-review approximation (all
-    # `mastery_status='learning'` non-archived rows; precise SRS window
-    # is computed client-side per Sprint 10.2 mastery–SRS unification).
+    # Vocab — total entries + still-learning words (non-archived words minus
+    # the ones that meet the mastered rule; precise SRS window is computed
+    # client-side per Sprint 10.2 mastery–SRS unification). The
+    # `user_vocabulary.mastery_status` column was dropped in migration 055,
+    # so "mastered" is counted from `flashcard_reviews` with the thresholds
+    # owned by services/mastery.py (derive_mastery_status), never retyped here.
     vocab_total = _safe_count(
         supabase_admin.table("user_vocabulary").select("id", count="exact", head=True),
         "vocab_total", partial_failures,
     )
-    vocab_learning = _safe_count(
+    vocab_active = _safe_count(
         supabase_admin.table("user_vocabulary")
         .select("id", count="exact", head=True)
-        .eq("mastery_status", "learning")
         .eq("is_archived", False),
         "vocab_learning", partial_failures,
     )
+    # The new query runs off the event loop (Repo Guard: no extra sync I/O).
+    vocab_mastered = await run_in_threadpool(
+        _safe_count,
+        supabase_admin.table("flashcard_reviews")
+        .select("id, user_vocabulary!inner(is_archived)", count="exact", head=True)
+        .gte("interval_days", MASTERED_MIN_INTERVAL_DAYS)
+        .lte("lapse_count", MASTERED_MAX_LAPSE_COUNT)
+        .gte("review_count", MASTERED_MIN_REVIEW_COUNT)
+        .eq("user_vocabulary.is_archived", False),
+        "vocab_learning", partial_failures,
+    )
+    if "vocab_learning" in partial_failures:
+        # One of the two counts failed: show 0 like every other failed block
+        # rather than a half-computed number, and report the block once.
+        partial_failures[:] = list(dict.fromkeys(partial_failures))
+        vocab_learning = 0
+    else:
+        vocab_learning = max(vocab_active - vocab_mastered, 0)
 
     # Grammar — proxy for "articles viewed 7d": grammar_recommendations
     # written in last 7d (every practice response writes one set).

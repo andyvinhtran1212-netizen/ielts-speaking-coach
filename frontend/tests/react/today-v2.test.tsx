@@ -3,6 +3,7 @@
 // broken block, N = 0, overdue first, legacy class code without credits, goal
 // without an exam date, every null source hides its block, and the seen call
 // only after "Vừa có kết quả" rendered.
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,12 @@ import { TodayV2 } from '@/app/(authed-home)/home/today-v2';
 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+vi.mock('@/components/learner/learner-frame', () => ({
+  LearnerFrame: ({ children }: { children: ReactNode }) => <div data-testid="learner-frame">{children}</div>,
+}));
+vi.mock('@/app/(authed-home)/home/home-behavior', () => ({ HomeBehavior: () => null }));
+vi.mock('@/app/(authed-home)/home/page-shell', () => ({ HomeShell: () => <p>legacy shell</p> }));
 
 const NOW = Date.parse('2026-11-23T03:00:00Z');
 
@@ -79,12 +86,58 @@ it('N counts due-soon work before the cap plus the next lesson (FR-020, FR-021)'
   const lesson = screen.getByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
   expect(within(lesson).getByRole('link', { name: 'Học tiếp từ phút 4' }).getAttribute('href')).toBe('/course/lesson?id=l3');
   expect(within(lesson).getByText('IELTS 6.5 · Chặng 1 · Bài 3 trên 24')).toBeTruthy();
+  expect(within(lesson).getByText('Video 12 phút · 8 câu luyện')).toBeTruthy();
+});
+
+it('next_lesson hides practice item count when practice_items is null', async () => {
+  mount(payload({
+    assigned_due_soon: 1, assigned: [row('x', { due: '2026-11-23T10:00:00Z' })],
+    next_lesson: { title: 'Bài 4: Đọc hiểu', href: '/course/learn/C1/B04', course_name: 'IELTS 6.5',
+      stage_no: 1, lesson_no: 4, lesson_count: 24, video_seconds: 720, practice_items: null, resume_seconds: 0 },
+  }));
+  const lesson = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(lesson).getByText('Video 12 phút')).toBeTruthy();
+  expect(within(lesson).queryByText(/câu luyện/)).toBeNull();
 });
 
 it('next_lesson null hides the lesson card (FR-021)', async () => {
   mount(payload());
   await screen.findByRole('heading', { level: 1 });
+  expect(screen.getByTestId('learner-frame')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Bài tiếp theo trong lộ trình' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Hoàn thành khoá học' })).toBeNull();
+});
+
+it('repeat_error renders distinct-session frequency, review link, and hides when null (K-G12-A1)', async () => {
+  const view = mount(payload({
+    repeat_error: {
+      label: 'Hiện tại hoàn thành vs Quá khứ đơn',
+      count: 1,
+      of: 4,
+      review_href: '/grammar/tenses/present-perfect-vs-past',
+      total_errors: 2,
+    },
+  }));
+  const block = await screen.findByRole('region', { name: 'Lỗi đang lặp lại' });
+  expect(within(block).getByText('Hiện tại hoàn thành vs Quá khứ đơn')).toBeTruthy();
+  expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
+  expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/progress');
+  view.unmount();
+
+  mount(payload({ repeat_error: null }));
+  await screen.findByRole('heading', { level: 1 });
+  expect(screen.queryByRole('region', { name: 'Lỗi đang lặp lại' })).toBeNull();
+});
+
+it('completed_course renders completion line and links when next_lesson is null', async () => {
+  mount(payload({
+    completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
+  }));
+  const doneBlock = await screen.findByRole('region', { name: 'Hoàn thành khoá học' });
+  expect(doneBlock.textContent).toContain('Đã học xong Khoá Writing nền tảng.');
+  expect(within(doneBlock).getByRole('link', { name: 'Thi thử' }).getAttribute('href')).toBe('/tests');
+  expect(within(doneBlock).getByRole('link', { name: 'Về Lộ trình' }).getAttribute('href')).toBe('/course?course=W1');
 });
 
 it('assigned: overdue first with a text label, later count, exact item opened (FR-022)', async () => {
@@ -206,15 +259,41 @@ it('no_course: course and activation paths only when live, trial line when known
   const view = mount(payload({ state: 'no_course', trial_today_left: 2 }));
   const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
   expect(within(block).getByText('Chấm thử hôm nay còn 2 bài.')).toBeTruthy();
-  // /courses and /activate are planned, not live: no link to a 404.
+  // /courses and /activate are planned/flagged off: no link to a 404, Luyện tập leads as primary.
   expect(within(block).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
   expect(within(block).queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+  const practiceLink = within(block).getByRole('link', { name: 'Luyện tập' });
+  expect(practiceLink.getAttribute('href')).toBe('/practice');
+  expect(practiceLink.className).toMatch(/primary/);
   expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
   view.unmount();
 
   mount(payload({ state: 'no_course', trial_today_left: null }));
   await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
   expect(screen.queryByText(/Chấm thử hôm nay/)).toBeNull();
+});
+
+it('no_course: when commerce flag is on, Xem các khoá is primary and Luyện tập is secondary (K-D52-S033)', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  vi.resetModules();
+  try {
+    const { TodayV2: TodayWithCommerce } = await import('@/app/(authed-home)/home/today-v2');
+    get = vi.fn(async () => payload({ state: 'no_course', trial_today_left: null }));
+    post = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+    render(<TodayWithCommerce accountId="learner-1" />);
+    const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
+    const coursesLink = within(block).getByRole('link', { name: 'Xem các khoá' });
+    const practiceLink = within(block).getByRole('link', { name: 'Luyện tập' });
+    expect(coursesLink.getAttribute('href')).toBe('/courses');
+    expect(coursesLink.className).toMatch(/primary/);
+    expect(practiceLink.getAttribute('href')).toBe('/practice');
+    expect(practiceLink.className).toMatch(/secondary/);
+    expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });
 
 it('order_pending: order card with a warning and supplement date for needs_info (FR-028)', async () => {
@@ -371,4 +450,19 @@ it('a switch to another opted-in account mounts a fresh Today tree', async () =>
   expect(second).not.toBe(first);
   expect(first.isConnected).toBe(false);
   auth.user = { id: 'learner-1', email: null };
+});
+
+it('HomePage keeps <aver-chrome active="home"> only in legacy fallback when learner_v2 is off', async () => {
+  const { default: HomePage } = await import('@/app/(authed-home)/home/page');
+
+  profile.current = { id: 'learner-1', learner_v2_enabled: false };
+  const view = render(<HomePage />);
+  expect(document.querySelector('aver-chrome[active="home"]')).toBeTruthy();
+  expect(screen.getByText('legacy shell')).toBeTruthy();
+  view.unmount();
+
+  profile.current = { id: 'learner-1', learner_v2_enabled: true };
+  render(<HomePage />);
+  expect(document.querySelector('aver-chrome')).toBeNull();
+  expect(screen.getByText('new tree for learner-1')).toBeTruthy();
 });

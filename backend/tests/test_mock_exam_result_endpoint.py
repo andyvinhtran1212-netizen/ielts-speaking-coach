@@ -393,6 +393,49 @@ def test_short_scored_paper_is_not_below_band_table_even_with_a_historical_band(
     assert st["state"] == "no_band" and st["max"] == 12
 
 
+@pytest.mark.parametrize(
+    ("module", "score", "answered", "expected_state"),
+    [
+        ("general_training", 38, 40, "general_training_raw"),
+        ("general_training", 0, 0, "no_answers"),
+        ("academic", 3, 40, "below_table"),
+    ],
+)
+def test_lr_reading_general_training_vs_academic_below_table(module, score, answered, expected_state):
+    from services import mock_exam_service as svc
+
+    class _Res:
+        def __init__(self, data):
+            self.data = data
+
+    class _Q:
+        def __init__(self, table):
+            self.table = table
+
+        def select(self, *a, **k): return self
+        def eq(self, *a, **k): return self
+        def limit(self, *a, **k): return self
+
+        def execute(self):
+            if self.table == "reading_test_attempts":
+                return _Res([{"test_id": "rt-1", "score": score, "band_estimate": None,
+                              "grading_details": _q(answered, total=40)}])
+            if self.table == "reading_tests":
+                return _Res([{"module": module}])
+            return _Res([])
+
+    class _DB:
+        def table(self, name):
+            return _Q(name)
+
+    with patch.object(svc, "supabase_admin", _DB()):
+        st, = svc.lr_skill_states({"assigned_skills": ["reading"], "reading_attempt_id": "ra-gt"})
+    assert st["state"] == expected_state
+    assert st["score"] == score
+    assert st["max"] == 40
+    assert st["answered"] == answered
+
+
 def test_result_reports_overall_readiness():
     """G02-T05 (FR-02-004): the TRF gets how many skills are banded and how many
     an Overall needs, so a 1-skill result never draws a ring with a number."""
@@ -481,3 +524,95 @@ def test_result_sitting_skills_is_null_when_the_exam_lookup_fails_or_is_missing(
     assert len(body["writing_tasks"]) == 2
     body = _result_with(sitting, {"final_bands": {"writing": 6.0}}, exam=None)
     assert body["sitting_skills"] is None
+
+
+def _get_result(sitting_extra=None, exam=None, exam_raises=False, bands=None, audience=None, audience_raises=False):
+    """Helper for the RESULTSHEET-0065 T22 fields: one released sitting."""
+    from routers import mock_exams
+    sitting = {"id": _SITTING_ID, "user_id": _USER["id"], "status": "released",
+               "mock_exam_id": "exam-1", **(sitting_extra or {})}
+    review = {"final_bands": {"writing": 6.0} if bands is None else bands}
+
+    def _exam(_eid):
+        if exam_raises:
+            raise RuntimeError("db down")
+        return None if exam is None else dict(exam)
+
+    def _audience(_eid, _uid):
+        if audience_raises:
+            raise RuntimeError("audience read failed")
+        return audience
+
+    with patch("routers.mock_exams.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.mock_exams.svc.get_sitting", return_value=sitting), \
+         patch("routers.mock_exams.svc.lr_skill_states", return_value=[]), \
+         patch.object(mock_exams.svc, "get_published_exam_by_id", _exam), \
+         patch.object(mock_exams.svc, "_audience_row", _audience), \
+         patch("routers.mock_exams.review_wf.get_review_for_sitting", return_value=review), \
+         patch("routers.mock_exams.essay_service.delivered_essay_ids", return_value=set()):
+        return _client().get("/api/mock-exams/sittings/" + _SITTING_ID + "/result", headers=_AUTH)
+
+
+def test_result_marks_a_cohort_exam_as_assigned():
+    r = _get_result(exam={**_FULL_EXAM, "cohort_id": "cohort-1"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["is_assigned"] is True
+    assert body["assigned_skills"] == body["sitting_skills"]
+
+
+def test_result_marks_an_open_exam_as_not_assigned():
+    body = _get_result(exam={**_FULL_EXAM, "cohort_id": None}).json()
+    assert body["is_assigned"] is False
+
+
+def test_result_assigned_skills_follow_a_partial_sitting():
+    body = _get_result(sitting_extra={"assigned_skills": ["listening", "reading"]},
+                       exam={**_FULL_EXAM, "cohort_id": "c"}, bands={"listening": 7.0}).json()
+    assert body["is_assigned"] is True
+    assert body["assigned_skills"] == ["listening", "reading"]
+
+
+def test_result_is_assigned_unknown_when_the_exam_cannot_be_read():
+    for kwargs in ({"exam": None}, {"exam_raises": True}):
+        r = _get_result(**kwargs)
+        assert r.status_code == 200, r.text
+        assert r.json()["is_assigned"] is None
+
+
+def test_result_marks_a_selected_audience_learner_as_assigned_without_a_cohort():
+    """FR-054: a learner added on their own (no cohort) and selected on the exam's
+    audience list sat an assigned exam."""
+    body = _get_result(exam={**_FULL_EXAM, "id": "exam-1", "cohort_id": None},
+                       audience={"exam_id": "exam-1", "user_id": _USER["id"], "selected": True}).json()
+    assert body["is_assigned"] is True
+
+
+def test_result_a_learner_not_selected_on_the_audience_list_is_not_assigned():
+    """No selected row for THIS learner (the exam having a list is not enough)."""
+    body = _get_result(exam={**_FULL_EXAM, "id": "exam-1", "cohort_id": None}, audience=None).json()
+    assert body["is_assigned"] is False
+
+
+def test_result_is_assigned_unknown_when_the_audience_cannot_be_read():
+    r = _get_result(exam={**_FULL_EXAM, "id": "exam-1", "cohort_id": None}, audience_raises=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["is_assigned"] is None
+
+
+def test_result_audience_learner_with_a_partial_sitting_still_lists_only_the_skills_run():
+    body = _get_result(sitting_extra={"assigned_skills": ["listening", "reading"]},
+                       exam={**_FULL_EXAM, "id": "exam-1", "cohort_id": None},
+                       audience={"selected": True}, bands={"listening": 7.0}).json()
+    assert body["is_assigned"] is True
+    assert body["assigned_skills"] == ["listening", "reading"]
+
+
+def test_result_is_assigned_unknown_when_the_sitting_skills_cannot_be_read():
+    """assigned_skills would be null (read as "all four" by the sheet): is_assigned
+    must be unknown too, so no Overall line is drawn on a guess."""
+    from routers import mock_exams
+    with patch.object(mock_exams, "_sitting_skills", return_value=None):
+        body = _get_result(exam={**_FULL_EXAM, "cohort_id": "c"}).json()
+    assert body["assigned_skills"] is None
+    assert body["is_assigned"] is None

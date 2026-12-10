@@ -92,7 +92,7 @@
   var BACK_TARGETS = {
     full: { href: '/reading/test', label: '← Thư viện' },
     mini: { href: '/reading/mini-test', label: '← Mini tests' },
-    mock: { href: '/mock/result', label: '← Kết quả thi thử' },
+    mock: { href: '/tests/mock/result', label: '← Kết quả thi thử' },
     'my-class': { href: '/course/assigned', label: '← Lớp học của tôi' },
     admin: { href: '/admin/classes', label: '← Quản lý lớp' },
   };
@@ -116,8 +116,11 @@
     var score = (d.score != null ? d.score : '—') + '/' + (d.max_score || 40);
     var label = $('rr-test-label');
     if (label) label.textContent = (d.title || d.test_id || 'Chữa bài');
+    var bandBadge = (d.module === 'general_training' && d.band_estimate == null)
+      ? '<span class="rr-topbar-summary__band">Điểm thô ' + escapeHtml(score) + '</span>'
+      : '<span class="rr-topbar-summary__band">Band ' + escapeHtml(band) + '</span>';
     $('rr-summary').innerHTML =
-      '<span class="rr-topbar-summary__band">Band ' + escapeHtml(band) + '</span>' +
+      bandBadge +
       '<span class="rr-topbar-summary__score">Đúng ' + escapeHtml(score) + '</span>';
   }
   // reading-header-notefill A — skills shown INLINE in the top-right as

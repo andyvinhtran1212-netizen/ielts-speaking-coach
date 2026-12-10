@@ -189,6 +189,8 @@ await run.page.goto(`${BASE}/listening/practice-run?id=${TEST_ID}`, { waitUntil:
 await run.page.getByRole('heading', { name: /Numbers <script>alert\(1\)<\/script>/ }).waitFor();
 check('start ACK loss is reconciled by GET without a destructive replay', run.state.startPosts === 1);
 check('authored markup renders as text', await run.page.locator('main script, .lpr-next-question img, .lpr-next-question svg').count() === 0);
+check('initial Q1 audio is scoped to its segment without loop',
+  await run.page.locator('audio-player[segment-start="3"][segment-end="8"]:not([auto-loop])').count() === 1);
 await run.page.getByLabel('Câu trả lời câu 1').fill('ninety');
 await run.page.getByRole('button', { name: 'Kiểm tra' }).click();
 await run.page.getByRole('button', { name: 'Thử chấm lại đúng câu trả lời này' }).waitFor();
@@ -204,8 +206,28 @@ await run.page.getByText('Đáp án: nineteen').waitFor();
 check('reveal is available only after two confirmed misses and keeps alternatives/explanation',
   await run.page.getByText('Cũng chấp nhận: 19').isVisible()
     && await run.page.getByText('The speaker corrects the number.').isVisible());
+await run.page.getByRole('button', { name: '▶ Nghe cả bài' }).click();
+await run.page.locator('audio-player:not([segment-start]):not([segment-end])').waitFor({ timeout: 5000 });
+check('whole-clip toggle clears segment bounds on Q1',
+  await run.page.locator('audio-player:not([segment-start]):not([segment-end])').count() === 1);
+await run.page.evaluate(() => {
+  const player = document.querySelector('audio-player');
+  if (!player) return;
+  const orig = typeof player.reset === 'function' ? player.reset.bind(player) : () => {};
+  window.__lprResetCalls = 0;
+  player.reset = () => {
+    window.__lprResetCalls += 1;
+    return orig();
+  };
+});
 await run.page.getByRole('button', { name: 'Câu tiếp theo →' }).click();
 await run.page.getByText('Choose <img src=x>.').waitFor();
+await run.page.locator('audio-player[segment-start="9"][segment-end="14"]:not([auto-loop])').waitFor({ timeout: 5000 });
+await run.page.waitForFunction(() => (window.__lprResetCalls || 0) >= 1, null, { timeout: 5000 });
+check('advancing to Q2 restores Q2 segment, rewinds to segment start, and leaves loop off',
+  await run.page.locator('audio-player[segment-start="9"][segment-end="14"]:not([auto-loop])').count() === 1
+    && await run.page.getByRole('button', { name: '▶ Nghe cả bài' }).isVisible()
+    && await run.page.evaluate(() => (window.__lprResetCalls || 0) >= 1));
 await run.page.locator('.lpr-next-options label').first().click();
 await run.page.getByRole('button', { name: 'Kiểm tra' }).click();
 await run.page.getByText('Chính xác.').waitFor();

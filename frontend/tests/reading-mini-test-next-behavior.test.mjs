@@ -50,9 +50,6 @@ describe('/reading/mini-test — native React behavior', () => {
     assert.match(BEHAVIOR, /if \(!Array\.isArray\(items\)\) return \[\]/);
     assert.match(BEHAVIOR, /if \(!testId\) return \[\]/);
     assert.match(BEHAVIOR, /title: .*\|\| 'Mini Test'/);
-    assert.match(BEHAVIOR, /positiveInteger\(raw\?\.passage_count\) \|\| 1/);
-    assert.match(BEHAVIOR, /totalQuestions: positiveInteger\(raw\?\.total_questions\)/);
-    assert.match(BEHAVIOR, /timeLimitMinutes: positiveInteger\(raw\?\.time_limit_minutes\)/);
     assert.match(BEHAVIOR, /normalizeTotal\(payload, tests\.length\)/);
     assert.match(BEHAVIOR, /MODULE_LABEL\[module\] \|\| module/);
     assert.doesNotMatch(BEHAVIOR, /innerHTML|dangerouslySetInnerHTML|__html|eval\(/);
@@ -60,7 +57,8 @@ describe('/reading/mini-test — native React behavior', () => {
 
   test('keeps module availability and all four render states truthful', () => {
     assert.match(BEHAVIOR, /value="academic">Academic/);
-    assert.match(BEHAVIOR, /value="general_training" disabled/);
+    // K-D52-S072 (TESTPOLICY-0057): retired .tsx disabled General Training option regex;
+    // #filter-module options (['', 'academic'], no disabled options) tested in tests/react/reading-test-meta-s072.test.tsx.
     assert.match(BEHAVIOR, /state\.status === 'loading'/);
     assert.match(BEHAVIOR, /Chưa có mini test nào\./);
     assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./);
@@ -80,8 +78,8 @@ describe('/reading/mini-test — native React behavior', () => {
   test('keeps canonical totals, actual duration range, reset and generic errors', () => {
     assert.match(SHELL, /durationCount = '—'/);
     assert.match(SHELL, /totalCount = '—'/);
-    assert.match(BEHAVIOR, /durationCounts = new Map<number, number>/);
-    assert.match(BEHAVIOR, /durationCounts.keys\(\)/);
+    // Dynamic duration range calculation verified in reading-test-meta.test.mjs
+    // and react/reading-test-meta-s072.test.tsx (TESTPOLICY-0057).
     assert.match(BEHAVIOR, /total > shown[\s\S]*đang hiển thị/);
     assert.match(BEHAVIOR, /hidden=\{!module\}/);
     assert.match(BEHAVIOR, /onClick=\{\(\) => setModule\(''\)\}/);

@@ -1,5 +1,11 @@
 import { numberedBlankPattern } from './numbered-blank.mjs';
+import { readingSkillContext, readingSkillHref } from './reading-skill-context.mjs';
 import { flaggedQNums } from './review-v2-model.mjs';
+
+const SAFE_VOCAB_UNIT_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const READING_SKILL_ALIASES = {
+  writer_view_YNNG: 'writer_view_TFNG',
+};
 
 const ORIGINS = new Set(['full', 'mini', 'mock', 'my-class', 'admin']);
 
@@ -17,9 +23,12 @@ export function readingReviewParams(search) {
   const adminTestId = text(params.get('admin_test_id')) || null;
   const anonId = adminTestId ? null : (text(params.get('anon')) || null);
   const requestedOrigin = text(params.get('from'));
-  const from = ORIGINS.has(requestedOrigin) ? requestedOrigin : 'full';
+  const hasExplicitOrigin = ORIGINS.has(requestedOrigin);
+  const from = hasExplicitOrigin ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(params.get('sitting')) || null) : null;
-  return Object.freeze({ attemptId, adminTestId, anonId, from, sittingId });
+  const parsed = { attemptId, adminTestId, anonId, from, sittingId };
+  Object.defineProperty(parsed, 'fromSpecified', { value: hasExplicitOrigin, enumerable: false });
+  return Object.freeze(parsed);
 }
 
 export function readingReviewBackTarget(params) {
@@ -28,7 +37,7 @@ export function readingReviewBackTarget(params) {
   if (params?.from === 'admin') return { href: '/admin/classes', label: '← Quản lý lớp' };
   if (params?.from === 'mock' && params?.sittingId) {
     return {
-      href: `/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
+      href: `/tests/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
       label: '← Kết quả thi thử',
     };
   }
@@ -142,9 +151,12 @@ export function normalizeReadingReview(payload) {
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
     status: 'submitted',
+    testType: text(payload.test_type) === 'mini' ? 'mini' : 'full',
     practiceReview: payload.test_type === 'mini',
+    selfPracticeEligible: payload.self_practice_eligible === true,
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Reading',
+    module: text(payload.module) || null,
     preview,
     contextSource: payload.context_source && typeof payload.context_source === 'object' ? payload.context_source : null,
     webExplanationAccess: payload.web_explanation_access && typeof payload.web_explanation_access === 'object' ? payload.web_explanation_access : null,
@@ -234,4 +246,113 @@ export function grammarKnowledgeHref(ref) {
   if (!ref || ref.type !== 'grammar' || !text(ref.category) || !text(ref.slug)) return null;
   const anchor = text(ref.anchor);
   return `/grammar/${encodeURIComponent(text(ref.category))}/${encodeURIComponent(text(ref.slug))}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;
+}
+
+export function normalizeVocabLookupTerm(value) {
+  const raw = text(value);
+  if (!raw) return '';
+  return raw.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+export function canonicalReadingSkillKey(rawKey) {
+  const key = text(rawKey);
+  if (!key) return '';
+  const mapped = READING_SKILL_ALIASES[key] || key;
+  return readingSkillContext({ skill: mapped }).skill || '';
+}
+
+export function readingSkillPracticeHref(skillKey) {
+  const canonical = canonicalReadingSkillKey(skillKey);
+  return canonical ? readingSkillHref({ skill: canonical }) : '/reading/skill';
+}
+
+function readVocabUnitSlug(vocabUnits, key) {
+  if (!vocabUnits || !key) return '';
+  const raw = vocabUnits instanceof Map ? vocabUnits.get(key) : vocabUnits[key];
+  const slug = text(raw);
+  return SAFE_VOCAB_UNIT_SLUG.test(slug) ? slug : '';
+}
+
+export function vocabKnowledgeHref(ref, vocabUnits = null) {
+  if (!ref || ref.type !== 'vocab') return null;
+  const direct = text(ref.unit_slug) || text(ref.unitSlug);
+  if (SAFE_VOCAB_UNIT_SLUG.test(direct)) {
+    return `/vocabulary/learn/${encodeURIComponent(direct)}`;
+  }
+  if (!vocabUnits) return null;
+  const candidates = [
+    normalizeVocabLookupTerm(ref.title),
+    normalizeVocabLookupTerm(ref.slug),
+    normalizeVocabLookupTerm(text(ref.slug).replace(/-/g, ' ')),
+  ];
+  for (const key of candidates) {
+    const unitSlug = readVocabUnitSlug(vocabUnits, key);
+    if (unitSlug) return `/vocabulary/learn/${encodeURIComponent(unitSlug)}`;
+  }
+  return null;
+}
+
+export function readingKnowledgeHref(ref, options = {}) {
+  if (!ref || typeof ref !== 'object') return null;
+  if (ref.type === 'grammar') return grammarKnowledgeHref(ref);
+  if (ref.type === 'skill') {
+    const canonical = canonicalReadingSkillKey(ref.slug);
+    return canonical ? readingSkillHref({ skill: canonical }) : null;
+  }
+  if (ref.type === 'vocab') return vocabKnowledgeHref(ref, options?.vocabUnits || null);
+  return null;
+}
+
+export function collectVocabLookupTerms(reviewItems, limit = 30) {
+  if (!Array.isArray(reviewItems) || limit <= 0) return [];
+  const terms = [];
+  const seen = new Set();
+  const pushRef = (ref) => {
+    if (terms.length >= limit || !ref || ref.type !== 'vocab') return;
+    const direct = text(ref.unit_slug) || text(ref.unitSlug);
+    if (SAFE_VOCAB_UNIT_SLUG.test(direct)) return;
+    const candidate = text(ref.title) || text(ref.slug).replace(/-/g, ' ');
+    const normalized = normalizeVocabLookupTerm(candidate);
+    if (!normalized || candidate.length > 160 || seen.has(normalized)) return;
+    seen.add(normalized);
+    terms.push(candidate);
+  };
+  for (const item of reviewItems) {
+    for (const step of item?.stepper?.steps || []) {
+      for (const ref of step?.kp_refs || []) pushRef(ref);
+    }
+    for (const distractor of item?.stepper?.distractors || item?.solution?.distractor_analysis || []) {
+      for (const ref of distractor?.kp_refs || []) pushRef(ref);
+    }
+  }
+  return terms;
+}
+
+/**
+ * Footer "Làm gì tiếp" links after a submitted Reading review (XemLaiBaiLam.dc.html, D-017).
+ * Never emits a "Bài tiếp" guess or a retry link for admin previews, anon shares, or mock sittings.
+ */
+export function readingReviewNextActions(data, params) {
+  if (!data || data.preview) return null;
+  const backTarget = readingReviewBackTarget(params);
+  const backLabel = !params?.from || params.from === 'full' || params.from === 'mini'
+    ? 'Về danh sách đề'
+    : backTarget.label.replace(/^←\s*/, 'Về ');
+  const canRetry = Boolean(text(data.testId))
+    && data.selfPracticeEligible === true
+    && !params?.anonId
+    && !['mock', 'admin', 'my-class'].includes(params?.from || '');
+  const hasExplicitOrigin = params?.fromSpecified ?? Boolean(params?.from);
+  const inferredOrigin = (data.testType === 'mini' || data.practiceReview) ? 'mini' : 'full';
+  const retryOrigin = hasExplicitOrigin
+    ? (params.from === 'mini' ? 'mini' : 'full')
+    : inferredOrigin;
+  return {
+    retry: canRetry ? {
+      href: `/core-player/launch?surface=reading_exam&test_id=${encodeURIComponent(text(data.testId))}&from=${retryOrigin}`,
+      label: 'Làm lại bài này',
+      note: 'Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.',
+    } : null,
+    back: { href: backTarget.href, label: backLabel },
+  };
 }

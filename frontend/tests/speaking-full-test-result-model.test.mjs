@@ -6,6 +6,7 @@ import {
   buildFullTestResult,
   fullTestSummaryPath,
 } from '../lib/speaking-full-test-result-model.mjs';
+import { matchGrammarWikiLink } from '../lib/speaking-session-result-model.mjs';
 
 function ready(overrides = {}) {
   return {
@@ -39,6 +40,8 @@ describe('native Full Test result model — canonical truth', () => {
   test('maps one ready three-Part snapshot without recalculating scores', () => {
     const view = buildFullTestResult(ready());
     assert.equal(view.ready, true);
+    assert.equal(view.isMockSitting, false);
+    assert.equal(buildFullTestResult(ready({ is_mock_sitting: true })).isMockSitting, true);
     assert.equal(view.attemptId, 'attempt-1');
     assert.equal(view.overallBand, 7);
     assert.deepEqual(view.criteria.map((item) => item.value), [6.5, 7, 7.5, 7]);
@@ -90,5 +93,72 @@ describe('native Full Test result model — canonical truth', () => {
     assert.equal(bandTone(5), 'band-warn');
     assert.equal(bandTone(4.5), 'band-low');
     assert.equal(bandTone(null), 'band-none');
+  });
+
+  test('attaches Grammar Wiki links only when top_grammar_issues match verified articles (K-D52-S088)', () => {
+    const view = buildFullTestResult(ready({
+      top_grammar_issues: [
+        'Use the present perfect for experiences',
+        'Wrong preposition after the verb',
+        'Speak for the full two minutes',
+        'Adjust your pace',
+        'Try to speak more fluently',
+      ],
+    }), {
+      categories: [{
+        slug: 'error-clinic',
+        articles: [{ slug: 'preposition-errors', category: 'error-clinic', title: 'Lỗi dùng giới từ' }],
+      }],
+    });
+    assert.equal(view.grammarIssues.length, 5);
+    assert.equal(view.grammarLinks[0]?.href, '/grammar/tenses/present-perfect');
+    assert.equal(view.grammarLinks[1]?.href, '/grammar/error-clinic/preposition-errors');
+    assert.equal(view.grammarLinks[1]?.title, 'Lỗi dùng giới từ');
+    assert.equal(view.grammarLinks[2], null);
+    assert.equal(view.grammarLinks[3], null);
+    assert.equal(view.grammarLinks[4], null);
+  });
+
+  test('matchGrammarWikiLink prefers longer specific phrases, drops ties, and rejects unverified explicit slugs', () => {
+    assert.equal(
+      matchGrammarWikiLink('Nhầm tính từ và trạng từ')?.href,
+      '/grammar/modifiers/adjective-vs-adverb',
+    );
+    assert.equal(matchGrammarWikiLink('Lỗi tính từ và giới từ'), null);
+    assert.equal(matchGrammarWikiLink({ slug: 'made-up', category: 'nope' }), null);
+    assert.equal(matchGrammarWikiLink({ slug: 'articles', category: 'wrong-category' }), null);
+    assert.equal(
+      matchGrammarWikiLink({ slug: 'articles', category: 'foundations' })?.href,
+      '/grammar/foundations/articles',
+    );
+  });
+
+  test('matchGrammarWikiLink indexes real top-level /api/grammar/categories arrays including articles outside GRAMMAR_META_FALLBACK', () => {
+    // parts-of-speech/prepositions is NOT in GRAMMAR_META_FALLBACK; it only resolves from categoriesPayload.
+    const topLevelCategories = [
+      {
+        slug: 'parts-of-speech',
+        articles: [{
+          slug: 'prepositions',
+          category: 'parts-of-speech',
+          title: 'Giới từ (Prepositions)',
+          summary: 'In/on/at và giới từ phổ biến',
+        }],
+      },
+      {
+        slug: 'error-clinic',
+        articles: [{ slug: 'preposition-errors', category: 'error-clinic', title: 'Lỗi dùng giới từ' }],
+      },
+    ];
+    assert.equal(
+      matchGrammarWikiLink({ slug: 'prepositions', category: 'parts-of-speech' }, null),
+      null,
+    );
+    const matched = matchGrammarWikiLink(
+      { slug: 'prepositions', category: 'parts-of-speech' },
+      topLevelCategories,
+    );
+    assert.equal(matched?.href, '/grammar/parts-of-speech/prepositions');
+    assert.equal(matched?.title, 'Giới từ (Prepositions)');
   });
 });

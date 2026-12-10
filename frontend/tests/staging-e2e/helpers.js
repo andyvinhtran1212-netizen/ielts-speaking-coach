@@ -284,6 +284,53 @@ async function cleanupE2ESession(request, sessionId, adminToken) {
   }
 }
 
+const TRANSIENT_WEBKIT_TLS_ERROR =
+  /(?:Peer failed to perform TLS handshake|Error performing TLS handshake|The TLS connection was non-properly terminated|A TLS packet with unexpected length was received)/i;
+
+function isTransientWebKitTlsError(error) {
+  const message = typeof error === 'string' ? error : (error && error.message) || '';
+  return TRANSIENT_WEBKIT_TLS_ERROR.test(String(message));
+}
+
+function resolveBrowserName(page, explicitName) {
+  if (explicitName) return explicitName;
+  try {
+    return page?.context?.()?.browser?.()?.browserType?.()?.name?.() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Retry `page.goto` once on WebKit-only transient TLS handshake/reset errors so
+ * runner TLS jitter never flakes the matrix while real cert, HTTP, timeout, and
+ * Chromium errors fail closed on the first attempt.
+ */
+async function gotoWithTlsRetry(page, url, options = {}) {
+  const {
+    retries = 1,
+    delayMs = 250,
+    browserName: explicitBrowserName,
+    gotoOptions,
+  } = options;
+  const maxAttempts = Math.max(1, 1 + retries);
+  const browserName = resolveBrowserName(page, explicitBrowserName);
+  const canRetryBrowser = browserName === 'webkit';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return gotoOptions ? await page.goto(url, gotoOptions) : await page.goto(url);
+    } catch (error) {
+      if (!canRetryBrowser || attempt >= maxAttempts || !isTransientWebKitTlsError(error)) {
+        throw error;
+      }
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+}
+
 module.exports.STAGING_API = STAGING_API;
 module.exports.STAGING_SUPABASE = STAGING_SUPABASE;
 module.exports.STAGING_ANON = STAGING_ANON;
@@ -295,3 +342,5 @@ module.exports.totpCode = totpCode;
 module.exports.ADMIN_TOTP_ENV = ADMIN_TOTP_ENV;
 module.exports.identityEmail = identityEmail;
 module.exports.cleanupE2ESession = cleanupE2ESession;
+module.exports.isTransientWebKitTlsError = isTransientWebKitTlsError;
+module.exports.gotoWithTlsRetry = gotoWithTlsRetry;

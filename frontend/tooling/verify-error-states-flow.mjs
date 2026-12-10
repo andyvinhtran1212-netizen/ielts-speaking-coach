@@ -1,6 +1,6 @@
 // Hermetic browser regression for PC-J13 error states (U-16, BL-01, BL-08, BL-13).
 //
-// U-16: /quiz, /mock-exam and /grammar-lessons/assigned opened without their
+// U-16: /quiz, /mock-exam and /course/grammar-lesson opened without their
 //       query parameter showed a raw message ("Thiếu tham số bank.", "Missing
 //       test code or attempt ID.") next to a retry button that could never
 //       succeed. They now explain what is missing and offer only a way back.
@@ -150,12 +150,12 @@ try {
     {
       const { page } = await newPage(browser, { width, user: USER_A });
       await page.goto(`${BASE}/mock-exam`, { waitUntil: 'networkidle' });
-      await page.waitForURL((url) => url.pathname === '/full-test', { timeout: 15_000 }).catch(() => {});
+      await page.waitForURL((url) => url.pathname === '/tests', { timeout: 15_000 }).catch(() => {});
       const notice = page.locator('.av-redirect-notice[role="status"]');
       await notice.waitFor({ timeout: 15_000 }).catch(() => {});
       const text = (await notice.count()) ? await notice.innerText() : '';
       const landed = new URL(page.url());
-      check(`${tag} /mock-exam without a test returns to Full Test`, landed.pathname === '/full-test', page.url());
+      check(`${tag} /mock-exam without a test returns to Full Test`, landed.pathname === '/tests', page.url());
       check(`${tag} /mock-exam drops the notice parameter after showing it`, !landed.searchParams.has('notice'), page.url());
       check(`${tag} /mock-exam explains in one plain line`,
         text.includes('Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về trang Thi thử.')
@@ -165,20 +165,20 @@ try {
       await page.context().close();
     }
 
-    // ── U-16 → G02-T11 /grammar-lessons/assigned ───────────────────────
+    // ── U-16 → G02-T11 /course/grammar-lesson ───────────────────────
     {
       const { page, requests } = await newPage(browser, { width, user: USER_A });
-      await page.goto(`${BASE}/grammar-lessons/assigned`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE}/course/grammar-lesson`, { waitUntil: 'networkidle' });
       await page.waitForURL((url) => url.pathname === '/course/assigned', { timeout: 15_000 }).catch(() => {});
       const notice = page.locator('.av-redirect-notice[role="status"]');
       await notice.waitFor({ timeout: 15_000 }).catch(() => {});
       const text = (await notice.count()) ? await notice.innerText() : '';
       const landed = new URL(page.url());
-      check(`${tag} /grammar-lessons/assigned returns to My class`, landed.pathname === '/course/assigned' && !landed.searchParams.has('notice'), page.url());
-      check(`${tag} /grammar-lessons/assigned explains in one plain line`,
+      check(`${tag} /course/grammar-lesson returns to My class`, landed.pathname === '/course/assigned' && !landed.searchParams.has('notice'), page.url());
+      check(`${tag} /course/grammar-lesson explains in one plain line`,
         text.includes('Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về trang Lớp học.') && !/Thiếu mã/.test(text), JSON.stringify(text));
-      check(`${tag} /grammar-lessons/assigned calls no lesson API`, !requests.some((row) => row.includes('/api/grammar/lessons')), requests.join(' | '));
-      check(`${tag} /grammar-lessons/assigned has no horizontal overflow`, await overflowOf(page) <= 1);
+      check(`${tag} /course/grammar-lesson calls no lesson API`, !requests.some((row) => row.includes('/api/grammar/lessons')), requests.join(' | '));
+      check(`${tag} /course/grammar-lesson has no horizontal overflow`, await overflowOf(page) <= 1);
       if (SHOT_DIR) await page.screenshot({ path: join(SHOT_DIR, `grammar-lesson-missing-${width}.png`) });
       await page.context().close();
     }
@@ -217,14 +217,14 @@ try {
           'GET /api/grammar/diagnostics/availability': () => ({ assigned_only: false }),
         },
       });
-      await page.goto(`${BASE}/grammar-checkup?session=session-a`, { waitUntil: 'networkidle' });
+      await page.goto(`${BASE}/course/grammar-checkup?session=session-a`, { waitUntil: 'networkidle' });
       await page.getByText('Question owned by account A').waitFor({ timeout: 15_000 });
       await page.evaluate((id) => window.__q85.switchTo(id), USER_B);
       await page.getByRole('heading', { name: 'Chọn độ sâu phù hợp' }).waitFor({ timeout: 15_000 }).catch(() => {});
-      check(`${tag} /grammar-checkup drops account A's question after the switch`, await page.getByText('Question owned by account A').count() === 0);
-      check(`${tag} /grammar-checkup drops A's session from the URL`, new URL(page.url()).search === '', page.url());
+      check(`${tag} /course/grammar-checkup drops account A's question after the switch`, await page.getByText('Question owned by account A').count() === 0);
+      check(`${tag} /course/grammar-checkup drops A's session from the URL`, new URL(page.url()).search === '', page.url());
       const afterSwitch = requests.slice(requests.findIndex((row) => row.includes(`token-${USER_B}`)));
-      check(`${tag} /grammar-checkup boots for account B`,
+      check(`${tag} /course/grammar-checkup boots for account B`,
         afterSwitch.some((row) => row.startsWith('GET /api/grammar/diagnostics/availability') && row.includes(`token-${USER_B}`))
         && !afterSwitch.some((row) => row.includes('session-a')), afterSwitch.join(' | '));
       await page.context().close();

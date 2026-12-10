@@ -165,9 +165,12 @@ export function AdminLearners() {
     } finally { setBusy(false); }
   };
 
+  const notifyBulkHref = notifyHref(chosen);
+  const quickNotifyHref = quick ? notifyHref([quick.row]) : null;
   const remind = () => {
+    if (!notifyBulkHref) return;
     try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff(chosen)); } catch { /* names are a convenience */ }
-    router.push(notifyHref(chosen));
+    router.push(notifyBulkHref);
   };
 
   const importCsv = async (file: File | undefined) => {
@@ -217,7 +220,7 @@ export function AdminLearners() {
         <div className="la-header__actions">
           <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" aria-label="Chọn tệp CSV học viên"
             onChange={(e) => void importCsv(e.target.files?.[0])} />
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Import CSV</button>
+          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Nhập CSV</button>
           <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => setDraft(studentDraft() as Draft)}>Thêm học viên</button>
         </div>
       </header>
@@ -260,7 +263,7 @@ export function AdminLearners() {
 
       <StatusBanner banner={banner} />
       {csvErrors.length ? (
-        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa import được</summary>
+        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa nhập được</summary>
           <ol>{csvErrors.map((e, i) => <li key={`${i}-${e}`}>{e}</li>)}</ol></details>
       ) : null}
       {data?.sources_failed?.length ? (
@@ -282,7 +285,10 @@ export function AdminLearners() {
             {(cohorts ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy} onClick={() => void assign()}>Gán</button>
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+          {/* Hidden until /admin/notifications is live (GOI-11), so it never routes to a 404. */}
+          {notifyBulkHref ? (
+            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+          ) : null}
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled title={COURSES_PENDING_TEXT}>Gia hạn quyền luyện lại…</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => saveCsv(directoryCsv(chosen))}>Xuất danh sách (CSV)</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => setSelected(new Map())}>Bỏ chọn</button>
@@ -368,8 +374,10 @@ export function AdminLearners() {
         actions={quick ? (
           <>
             <a className="adm-btn-primary" href={profileHref(quick.row.ref)}>Mở hồ sơ</a>
-            <a className="adm-btn-secondary" href={notifyHref([quick.row])}
-              onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
+            {quickNotifyHref ? (
+              <a className="adm-btn-secondary" href={quickNotifyHref}
+                onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
+            ) : null}
             {quick.row.student_id && quick.row.cohorts?.length ? (
               <a className="adm-btn-secondary" href={assignmentHref({}, { studentId: quick.row.student_id })}>Giao bài…</a>
             ) : null}
