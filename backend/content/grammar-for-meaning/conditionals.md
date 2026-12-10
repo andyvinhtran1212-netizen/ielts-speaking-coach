@@ -2,9 +2,7 @@
 title: Conditionals — Câu điều kiện
 slug: conditionals
 category: grammar-for-meaning
-summary: 'Câu điều kiện diễn tả điều kiện và kết quả: nếu X thì Y. Có 4 loại chính: điều kiện loại 0 (sự thật), loại 1 (thực tế tương lai), loại 2 (giả định hiện tại), và loại 3 (giả định quá khứ). Đây là cấu trúc ngữ pháp phức tạp nhất và hay bị dùng sai thì nhất — nhưng cũng là cấu trúc ghi điểm cao nhất trong IELTS.
-
-  '
+summary: 'Đọc bài này khi bạn hay nhầm thì trong mệnh đề if (như thêm will sau if) hoặc lẫn giữa điều kiện loại 2 và loại 3. Nắm chắc bốn loại câu điều kiện, điều kiện hỗn hợp và unless, as long as, provided that, in case.'
 level: intermediate
 tags:
 - grammar-for-meaning
@@ -33,7 +31,7 @@ compare_with:
 - wish-hope
 order: 1
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-10
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -56,40 +54,40 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: conditionals.type0.zero-conditional
-    location: "## Loại 0: Zero Conditional — Sự thật hiển nhiên"
+    location: '## Loại 0: Sự thật và quy luật'
     type: section
   - id: conditionals.type1.first-conditional
-    location: "## Loại 1: First Conditional — Thực tế / Khả năng cao"
+    location: '## Loại 1: Điều kiện có thể xảy ra'
     type: section
   - id: conditionals.type1.structure
-    location: "## Loại 1: First Conditional — Thực tế / Khả năng cao"
+    location: '### Cấu trúc loại 1 và biến thể'
     type: structure
   - id: conditionals.type1.common-mistake.will-after-if
-    location: "## Loại 1: First Conditional — Thực tế / Khả năng cao"
+    location: '### Lỗi 1: Dùng will sau if ở điều kiện loại 1'
     type: pitfall
   - id: conditionals.type2.second-conditional
-    location: "## Loại 2: Second Conditional — Giả định hiện tại / Tương lai không thực"
+    location: '## Loại 2: Giả định không có thật ở hiện tại'
     type: section
   - id: conditionals.type2.structure
-    location: "## Loại 2: Second Conditional — Giả định hiện tại / Tương lai không thực"
+    location: '### Cấu trúc loại 2 và biến thể'
     type: structure
   - id: conditionals.type2.common-mistake.was-instead-of-were
-    location: "## Loại 2: Second Conditional — Giả định hiện tại / Tương lai không thực"
+    location: '### Lưu ý dùng were cho mọi ngôi'
     type: pitfall
   - id: conditionals.type3.third-conditional
-    location: "## Loại 3: Third Conditional — Giả định quá khứ"
+    location: '## Loại 3: Giả định không có thật trong quá khứ'
     type: section
   - id: conditionals.type3.structure
-    location: "## Loại 3: Third Conditional — Giả định quá khứ"
+    location: '### Cấu trúc loại 3 và biến thể'
     type: structure
   - id: conditionals.type2-vs-type3.tense-distance
-    location: "### Lỗi 4: Nhầm điều kiện loại 2 và 3"
+    location: '### Lỗi 2: Nhầm điều kiện loại 2 và loại 3'
     type: concept
   - id: conditionals.ielts.part3-hypothetical-questions
-    location: "### Speaking Part 3 — thảo luận giả định:"
+    location: '### Speaking Part 3 · thảo luận giả định'
     type: ielts-application
   - id: conditionals.natural-speech-patterns
-    location: "## Conditionals trong nói tự nhiên"
+    location: '## Các liên từ điều kiện khác'
     type: section
 learning_blocks:
   - id: conditional-distance-map
@@ -158,532 +156,210 @@ learning_blocks:
           fix: "comes,"
           after: "I'll let you know."
         reason_vi: "If đã mang nghĩa điều kiện tương lai nên động từ chia hiện tại đơn."
+  - id: conditionals-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Thì trong mệnh đề if loại 1
+    prompt: "If the train ___ delayed tomorrow, we will take an earlier coach."
+    options:
+      - text: will be
+        feedback: Sai. Trong câu điều kiện dự đoán loại 1, mệnh đề "if" dùng Present Simple, không dùng "will".
+      - text: is
+        feedback: Đúng. Mệnh đề điều kiện loại 1 chia Present Simple ("is"), kết hợp "will take" ở mệnh đề chính.
+      - text: were
+        feedback: Không khớp. Vế chính dùng "will take" (khả năng thực tế), không phải giả định loại 2 ("would").
+    correct_index: 1
+    kp_anchor: conditionals.type1.common-mistake.will-after-if
+  - id: conditionals-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Phân biệt giả định hiện tại và quá khứ
+    prompt: "If I ___ more carefully yesterday, I wouldn't have missed the deadline."
+    options:
+      - text: planned
+        feedback: Sai. "Yesterday" và "wouldn't have missed" chỉ giả định trái với quá khứ (loại 3), cần "had planned".
+      - text: would plan
+        feedback: Sai. Không dùng "would" ở mệnh đề "if" trong câu điều kiện loại 2 hay loại 3.
+      - text: had planned
+        feedback: Đúng. Câu điều kiện loại 3 dùng "had + V3" để giả định điều không xảy ra trong quá khứ.
+    correct_index: 2
+    kp_anchor: conditionals.type2-vs-type3.tense-distance
+  - id: conditionals-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Chọn đúng unless và in case
+    prompt: "Always keep a backup copy of your notes ___ your laptop stops working."
+    options:
+      - text: in case
+        feedback: Đúng. "In case" nói về việc chuẩn bị trước phòng khi sự cố xảy ra.
+      - text: unless
+        feedback: Sai nghĩa. "Unless" nghĩa là "trừ khi", làm câu biến thành chỉ giữ bản sao trừ khi máy hỏng.
+      - text: provided that
+        feedback: Sai nghĩa. "Provided that" có nghĩa là "miễn là" điều kiện được đáp ứng.
+    correct_index: 0
+    kp_anchor: conditionals.natural-speech-patterns
 ---
-<!-- learning-block: conditional-distance-map -->
 
 <!-- anchor: conditionals.overview -->
 ## Tóm tắt
 
-Câu điều kiện (Conditional Sentences) gồm hai phần:
+Đọc bài này khi bạn hay thêm *will* vào mệnh đề *if* hoặc bối rối không biết chọn loại 1, 2 hay 3 để giả định trong IELTS. Mỗi câu điều kiện gồm **mệnh đề *if*** (nêu điều kiện) và **mệnh đề chính** (nêu kết quả), đổi thì động từ theo mức độ sát thực tế của giả định.
 
-- **If-clause (điều kiện):** nêu điều kiện
-- **Main clause (kết quả):** nêu kết quả nếu điều kiện xảy ra
-
-**If it rains**, I will stay home.
-(Nếu trời mưa, tôi sẽ ở nhà.)
-
-## Tại sao quan trọng
-
-Câu điều kiện cho phép diễn đạt nhiều ý phức tạp: dự đoán thực tế, giả định không tưởng, tiếc nuối về quá khứ. Đây là thước đo Grammatical Range quan trọng trong IELTS Writing Task 2 và Speaking Part 3.
+<!-- learning-block: conditional-distance-map -->
 
 <!-- anchor: conditionals.type0.zero-conditional -->
-## Loại 0: Zero Conditional — Sự thật hiển nhiên
+## Loại 0: Sự thật và quy luật
 
-Diễn tả điều luôn đúng: sự thật khoa học, quy luật tự nhiên, thói quen.
+Dùng cho chân lý khoa học, quy luật tự nhiên hoặc thói quen luôn đúng:
 
 ```
 If + Present Simple, Present Simple
 ```
 
-- **If** you heat water to 100°C, it **boils**.
-- **If** you mix blue and yellow, you **get** green.
-- **If** I drink too much coffee, I **can't** sleep.
-
-> Thay "if" bằng "when" khi nói về điều chắc chắn xảy ra (thay vì chỉ điều kiện):
->
-> - **When** it rains, the streets **flood**. (luôn xảy ra)
+- *If you heat water to 100°C, it **boils**.*
+- *When it **rains** heavily, local streets **flood**.* (thay *if* bằng *when* khi điều kiện gần như chắc chắn)
 
 <!-- anchor: conditionals.type1.first-conditional -->
-<!-- anchor: conditionals.type1.structure -->
-## Loại 1: First Conditional — Thực tế / Khả năng cao
+## Loại 1: Điều kiện có thể xảy ra
 
-Diễn tả điều kiện **có thể xảy ra** trong tương lai — thực tế và có khả năng xảy ra.
-
-```
-If + Present Simple, will + V-bare
-```
-
-- **If** you study hard, you **will** pass the exam.
-- **If** it rains tomorrow, we **will** cancel the trip.
-- She **will** be upset **if** you forget her birthday.
-
-Xem cấu trúc hai tầng mệnh đề trong câu điều kiện loại 1 ở [Hình 1](#fig-1).
+Dùng cho tình huống có thật và khả năng xảy ra cao ở tương lai. Xem tách hai tầng mệnh đề của câu loại 1 ở [Hình 1](#fig-1).
 
 <!-- learning-block: conditionals-clause-fig -->
 
-**Các biến thể:**
+<!-- anchor: conditionals.type1.structure -->
+### Cấu trúc loại 1 và biến thể
 
-- If + Present Simple + **can / may / might / should** + V
-  - **If** you're tired, you **can** take a break.
-  - **If** it clears up, we **might** go for a walk.
+```
+If + Present Simple, will / can / may / might / should + V nguyên mẫu
+```
 
-**Mệnh đề "if" dùng Present Simple** — không dùng "will" trong if-clause:
+- *If you **study** hard, you **will pass** the exam.*
+- *If the sky **clears up**, we **might go** for a walk.*
 
-> **Lỗi #1 của người Việt với conditionals — "will" sau "if"**
->
-> <!-- anchor: conditionals.type1.common-mistake.will-after-if -->
->
-> Tiếng Việt hay dùng 'sẽ' để chỉ tương lai ('Nếu mai trời mưa thì tôi sẽ ở nhà'), nên người học dễ thêm will vào cả mệnh đề if.
->
-> Tiếng Anh: "If" + present simple (KHÔNG "will") + main clause "will" + V-bare. Đây là một trong những lỗi gây giảm điểm GRA nhanh nhất trong IELTS Speaking — examiner đặc biệt chú ý.
->
-> ❌ "If it **will rain** tomorrow, I'll stay home."
-> ✅ "If it **rains** tomorrow, I'll stay home."
->
-> ❌ "If she **will come**, I'll let you know."
-> ✅ "If she **comes**, I'll let you know."
->
-> **Mẹo nhớ:** Trong mệnh đề if, dùng **hiện tại đơn** cho sự việc sẽ xảy ra, không dùng will. "If" đã chứa nghĩa tương lai trong context; thêm "will" là dư.
->
-> **Ngoại lệ rất hiếm:** "If you **will be** so kind as to..." — đây là dạng lịch sự cố ý, không phải Type 1 conditional.
+<!-- anchor: conditionals.type2.second-conditional -->
+## Loại 2: Giả định không có thật ở hiện tại
 
-- ❌ If it **will rain** tomorrow, we'll cancel.
-- ✅ If it **rains** tomorrow, we'll cancel.
+Dùng cho điều giả định khó xảy ra hoặc trái với thực tế hiện tại.
 
-Xem đối chiếu lỗi thêm `will` sau `if` ở [Hình 2](#fig-2).
+<!-- anchor: conditionals.type2.structure -->
+### Cấu trúc loại 2 và biến thể
+
+```
+If + Past Simple, would / could / might + V nguyên mẫu
+```
+
+- *If everyone **switched** to electric vehicles, urban air quality **would improve**.*
+- *If she **lived** closer, we **could meet** more often.*
+
+<!-- anchor: conditionals.type2.common-mistake.was-instead-of-were -->
+### Lưu ý dùng were cho mọi ngôi
+
+Trong văn phong trang trọng và IELTS Writing, nên dùng **were** cho cả *I, he, she, it* (*If I **were** you...*, *If the government **were to** invest...*); trong giao tiếp nói hàng ngày, *was* vẫn hay gặp.
+
+<!-- anchor: conditionals.type3.third-conditional -->
+## Loại 3: Giả định không có thật trong quá khứ
+
+Dùng để nói về sự việc đã không xảy ra trong quá khứ hoặc bày tỏ sự tiếc nuối.
+
+<!-- anchor: conditionals.type3.structure -->
+### Cấu trúc loại 3 và biến thể
+
+```
+If + Past Perfect (had + V3), would / could / might + have + V3
+```
+
+- *If I **had studied** earlier, I **would have passed** the test.* (thực tế: đã không học sớm)
+- *If we **had left** at seven, we **might have avoided** the traffic jam.*
+
+Bạn cũng có thể kết hợp **điều kiện hỗn hợp** (Mixed Conditional) khi nguyên nhân ở quá khứ nhưng kết quả ở hiện tại: *If I **had studied** medicine, I **would be** a doctor now.*
+
+<!-- anchor: conditionals.natural-speech-patterns -->
+## Các liên từ điều kiện khác
+
+Ngoài *if*, IELTS Writing và Speaking hay dùng bốn từ nối sau để diễn đạt sắc thái điều kiện chính xác hơn:
+
+| Liên từ | Ý nghĩa | Ví dụ |
+|---------|---------|-------|
+| **unless** | Trừ khi (nêu ngoại lệ) | ***Unless** emissions fall, global warming **will** accelerate.* |
+| **as long as** | Miễn là (tự nhiên, gần gũi) | *Remote work works well, **as long as** teams communicate clearly.* |
+| **provided (that)** | Miễn là (trang trọng) | *AI can help doctors, **provided that** strict privacy rules apply.* |
+| **in case** | Phòng khi (chuẩn bị trước) | *Save your file regularly **in case** the computer crashes.* |
+
+## Lỗi người Việt hay gặp
+
+<!-- anchor: conditionals.type1.common-mistake.will-after-if -->
+### Lỗi 1: Dùng will sau if ở điều kiện loại 1
+
+- **Sai:** *If it **will rain** tomorrow, I'll stay home.*
+- **Đúng:** *If it **rains** tomorrow, I'll stay home.*
+- **Vì sao:** Tiếng Việt dùng "nếu... sẽ...", nên người học hay đưa *will* vào vế điều kiện. Trong mẫu dự đoán loại 1, *if* đã mang nghĩa tương lai nên động từ chia hiện tại đơn (chỉ ngoại lệ hiếm kiểu lịch sự như *If you will wait a moment...*).
+
+Xem đối chiếu hai ví dụ sửa lỗi thêm *will* sau *if* ở [Hình 2](#fig-2).
 
 <!-- learning-block: conditionals-will-after-if-fig -->
 
-<!-- anchor: conditionals.type2.second-conditional -->
-<!-- anchor: conditionals.type2.structure -->
-## Loại 2: Second Conditional — Giả định hiện tại / Tương lai không thực
-
-Diễn tả điều kiện **không có thật** hoặc **khó xảy ra** ở hiện tại hoặc tương lai — thường là ước muốn, tưởng tượng.
-
-```
-If + Past Simple, would + V-bare
-```
-
-- **If** I **had** more time, I **would** travel the world. (Tôi không có nhiều thời gian)
-- **If** she **lived** closer, we **would** meet more often. (Cô ấy ở xa)
-- **If** I **were** you, I **would** apply for that job.
-
-<!-- anchor: conditionals.type2.common-mistake.was-instead-of-were -->
-> **Lưu ý "were":** Trong điều kiện loại 2, dùng **were** cho mọi ngôi, **kể cả** I/he/she/it (thay cho was):
->
-> - If I **were** rich... ✅ (không phải "was" — trong văn phong chính thức)
-> - If he **were** here... ✅
-> - If she **were** to apply... ✅
->
-> Trong giao tiếp thông thường, "was" được chấp nhận; trong IELTS Writing, ưu tiên "were".
-
-**Các biến thể:**
-
-- would **not** = **wouldn't** + V: I wouldn't stay if I were you.
-- could / might thay cho would: She **might** understand if you explained properly.
-
-<!-- anchor: conditionals.type3.third-conditional -->
-<!-- anchor: conditionals.type3.structure -->
-## Loại 3: Third Conditional — Giả định quá khứ
-
-Diễn tả điều kiện **không có thật trong quá khứ** — thường dùng để nói về tiếc nuối hoặc chỉ trích điều đã xảy ra.
-
-```
-If + Past Perfect, would have + V3
-```
-
-- **If** I **had studied** harder, I **would have passed** the exam. (nhưng tôi không học chăm)
-- **If** she **hadn't been** late, she **would have caught** the bus.
-- They **would have won** if they **had practised** more.
-
-> **Ý nghĩa ngụ ý:** Điều kiện loại 3 luôn ngụ ý rằng điều kiện KHÔNG xảy ra:
->
-> - "If I had known..." = Thực ra tôi không biết.
-> - "If she had called..." = Thực ra cô ấy không gọi.
-
-**Các biến thể:**
-
-- could have / might have thay cho would have:
-  - **If** we had set off earlier, we **might have avoided** the traffic.
-
-<!-- anchor: conditionals.natural-speech-patterns -->
-## Conditionals trong nói tự nhiên
-
-## PHẦN 1: IF — Cấu trúc điều kiện cơ bản
-
-```
-If [condition], [result].
-[Result] if [condition].
-```
-
-Đây là cấu trúc điều kiện phổ biến nhất. Trong IELTS, dùng "if" ở cả câu điều kiện thật (real conditional) và giả định (hypothetical).
-
-### Điều kiện thật (real, possible):
-
-```
-If + present simple, will / can / should + base verb
-```
-
-- "**If** governments invest in public transport, they **will** reduce congestion significantly."
-- "**If** children learn a second language early, they **can** develop stronger cognitive skills."
-- "**If** the current trend continues, income inequality **will** worsen over the next decade."
-
-### Điều kiện giả định (hypothetical / less likely):
-
-```
-If + past simple, would / could / might + base verb
-```
-
-- "**If** everyone switched to electric vehicles, air quality in cities **would** improve dramatically."
-- "**If** the government **were to** reduce taxes, businesses **might** invest more in local communities."
-- "**If** remote work **became** the norm, cities **could** see a significant shift in population distribution."
-
-### Dùng "if" để nêu điều kiện đi kèm lập luận trong Speaking:
-
-- "I think social media can be beneficial, **if** it's used responsibly and with proper age restrictions."
-- "Online education has real potential, **if** students have access to a reliable internet connection."
-
----
-
-## PHẦN 2: UNLESS — Trừ khi (= if not)
-
-```
-Unless [condition], [result].
-[Result] unless [condition].
-```
-
-"Unless" = "if not" — dùng khi muốn nêu điều kiện phủ định một cách rõ ràng và mạnh mẽ hơn.
-
-### Cơ bản:
-
-- "**Unless** we reduce carbon emissions, climate change **will** accelerate."
-- "**Unless** governments act, the problem **is unlikely to** resolve itself."
-- "The plan **will not succeed unless** it receives adequate funding."
-
-### Nâng cao — dùng "unless" để nhấn mạnh hậu quả:
-
-- "**Unless** significant investment is made in renewable energy infrastructure now, the transition away from fossil fuels **will be** far slower and more costly than necessary."
-- "Young people **are unlikely to** remain in rural areas **unless** governments invest in job creation and essential services."
-
-> **Lưu ý:** Unless nêu ngoại lệ. 'Unless it were cheaper, people would buy it' nghĩa là 'người ta sẽ mua, trừ khi nó rẻ hơn', vô lý. Muốn nói 'nếu rẻ hơn thì sẽ có nhiều người mua', hãy dùng if:
->
-> - ✅ "**If** it **weren't** so expensive, more people **would** buy it."
-
----
-
-## PHẦN 3: AS LONG AS — Miễn là (điều kiện đủ)
-
-```
-[Main clause], as long as [condition].
-As long as [condition], [main clause].
-```
-
-"As long as" nhấn mạnh rằng điều kiện là **đủ** để kết quả xảy ra — thường nghe tự nhiên và gần gũi hơn "provided that".
-
-**Speaking:**
-
-- "I think working from home is a great idea, **as long as** there's a clear structure and regular communication with the team."
-- "I'd support stricter environmental policies, **as long as** they don't disproportionately affect lower-income households."
-- "Social media **can be** beneficial to young people, **as long as** parents and schools provide guidance on using it responsibly."
-
-**Writing:**
-
-- "This policy **could be** highly effective, **as long as** it is implemented alongside adequate support for displaced workers."
-- "Technological innovation **will continue** to benefit society, **as long as** ethical frameworks keep pace with rapid development."
-
----
-
-## PHẦN 4: PROVIDED THAT / PROVIDING THAT — Formal, chuyên nghiệp
-
-```
-[Main clause], provided (that) [condition].
-Provided (that) [condition], [main clause].
-```
-
-"Provided that" tương đương "as long as" nhưng trang trọng hơn — phù hợp với Writing và Speaking Part 3 ở mức Band 7+.
-
-**Writing:**
-
-- "The integration of AI into healthcare **could** revolutionise patient outcomes, **provided that** stringent data privacy regulations are enforced."
-- "International trade agreements **are** mutually beneficial, **provided that** they are negotiated transparently and equitably."
-- "This approach **represents** a viable solution, **provided that** long-term funding is secured from both public and private sources."
-
-**Speaking:**
-
-- "I think the policy is reasonable, **provided that** it's reviewed regularly to make sure it's working fairly."
-- "Students **can** benefit enormously from online learning, **provided that** they have access to a reliable device and internet connection."
-
----
-
-## PHẦN 5: IN CASE — Phòng khi, đề phòng
-
-```
-[Main clause] in case [possible situation].
-```
-
-"In case" khác với "if" ở chỗ: "if" nêu điều kiện trực tiếp; "in case" nói về việc chuẩn bị hoặc hành động **trước** khi một điều gì đó **có thể** xảy ra.
-
-### Cơ bản (tình huống hàng ngày):
-
-- "Save your work regularly **in case** the computer crashes."
-- "I always carry cash **in case** I can't pay by card."
-- "Let me take a note of your number **in case** I need to contact you later."
-
-### Nâng cao — trong phân tích hoặc lập luận:
-
-- "Governments should maintain emergency medical stockpiles **in case** another pandemic occurs."
-- "Companies must diversify their supply chains **in case** geopolitical disruptions affect their primary suppliers."
-- "Schools should incorporate financial literacy into the curriculum **in case** students are not receiving this guidance at home."
-
-> **So sánh: if vs in case**
->
-> - "Take an umbrella **if** it rains." *(bạn chỉ lấy nếu trời mưa)*
-> - "Take an umbrella **in case** it rains." *(lấy ngay bây giờ, phòng khi sau này mưa)*
-
----
-
-## PHẦN 6: PROGRESSION — Từ đơn giản đến phức tạp
-
-Dưới đây là ví dụ nâng cấp dần một câu bằng cách thêm điều kiện:
-
-### Level 1 — Câu đơn không điều kiện:
-"Technology improves productivity."
-
-### Level 2 — Thêm "if":
-"**If** technology is used effectively, it can improve productivity significantly."
-
-### Level 3 — Thêm "provided that" (formal):
-"Technology **can** improve productivity significantly, **provided that** employees are given adequate training to use it."
-
-### Level 4 — Thêm "unless" để nêu trở ngại:
-"Technology **will not** reach its potential in the workplace **unless** employees are properly trained and companies invest in ongoing support."
-
-### Level 5 — Kết hợp điều kiện + nhượng bộ:
-"**While** technology undoubtedly **has** the potential to enhance productivity, this outcome **is unlikely** to be realised **unless** organisations invest in structured training — and **even then**, success **will depend on** fostering a culture that is open to change."
-
----
-
-## Lỗi thường gặp — Liên từ
-
-### Lỗi 1: Dùng "will" trong mệnh đề điều kiện sau "if"
-
-- ❌ "If the government **will invest** more, the economy will grow."
-- ✅ "If the government **invests** more, the economy will grow."
-
-### Lỗi 2: Nhầm "in case" với "if"
-
-- ❌ "I'll call you in case you're free." *(không chắc bạn rảnh → nên dùng "if")*
-- ✅ "I'll call you **if** you're free." / "I'll take your number **in case** I need to call you later."
-
-### Lỗi 3: Chọn unless không đúng ý ngoại lệ
-
-- ❌ "Unless governments don't act, the situation will worsen." *(câu này lại có nghĩa 'trừ khi chính phủ không hành động', ngược với ý muốn nói. Unless đã mang nghĩa phủ định nên không cần thêm don't)*
-- ✅ "**Unless** governments act, the situation will worsen." / "**If** governments **don't** act, the situation will worsen."
-
-### Lưu ý: provided (that): có thể lược that
-
-- "Provided **that** funding is secured..." = "Provided funding is secured..." *(cả hai đều đúng)*
-
----
-
-## Bài tập luyện — Liên từ
-
-### Hoàn thành các câu bằng từ phù hợp (if / unless / as long as / provided that / in case):
-
-1. "___ all parties agree, the merger can proceed next month."
-2. "Remote working can be effective, ___ employees have clear targets and regular check-ins."
-3. "___ urgent action is taken to reduce pollution, public health will continue to deteriorate."
-4. "Always back up your important files ___ your hard drive fails."
-5. "___ investment in education increases, the skills gap will persist."
-
-### Đáp án:
-
-1. **If / provided that / as long as** all parties agree, the merger can proceed (hai mẫu sau nhấn điều kiện).
-2. Remote working can be effective, **if / as long as / provided that** employees have clear targets.
-3. **Unless** urgent action is taken, public health will deteriorate.
-4. Always back up your files **in case** your hard drive fails.
-5. **Unless** investment in education increases, the skills gap will persist.
-
----
-
-## Tóm tắt nhanh — Liên từ điều kiện
-
-```
-THÊM ĐIỀU KIỆN VÀO CÂU:
-
-IF (cơ bản):
-  Real: "If [present], will/can/should + verb"
-  Hypothetical: "If [past], would/could + verb"
-
-UNLESS (= if not, nhấn mạnh hơn):
-  "Unless [X], [consequence]."
-  "The plan won't work unless [condition]."
-
-AS LONG AS (miễn là, tự nhiên):
-  "I support this, as long as it's fair."
-
-PROVIDED THAT (formal, miễn là):
-  "This works, provided that funding is secured."
-
-IN CASE (phòng khi, chuẩn bị trước):
-  "Save files in case the system crashes."
-  "Prepare a backup plan in case negotiations fail."
-
-ON CONDITION THAT (very formal):
-  "They agreed, on condition that costs were shared equally."
-
-TRÁNH:
-  → "If + will" trong mệnh đề điều kiện
-  → Unless + phủ định khi ý muốn nói là 'nếu không' (Unless you don't hurry ❌)
-  → Nhầm "in case" với "if"
-```
-
-## Mixed Conditionals — Điều kiện hỗn hợp
-
-Kết hợp điều kiện ở hai thì khác nhau:
-
-### Quá khứ → Hiện tại (Type 3 + Type 2)
-
-```
-If + Past Perfect, would + V-bare
-```
-
-- **If** I **had studied** medicine, I **would be** a doctor now. (không học → không phải bác sĩ hiện tại)
-- **If** she **hadn't moved** abroad, she **would still be living** here now.
-
-### Hiện tại → Quá khứ (Type 2 + Type 3)
-
-```
-If + Past Simple, would have + V3
-```
-
-- **If** I **were** more organised, I **would have submitted** on time. (không có tính tổ chức → đã nộp trễ)
-- **If** he **were** braver, he **would have spoken** up yesterday.
-
-## Unless — điều kiện phủ định
-
-"Unless" = "if...not":
-
-- **Unless** you hurry, you'll miss the bus. (= If you **don't** hurry, you'll miss the bus.)
-- I won't go **unless** you come with me. (= I won't go **if** you **don't** come.)
-
-Unless có thể đi với phủ định khi ý ngoại lệ cần phủ định: “I will go unless you don’t want me to”. Với ý “nếu không nhanh sẽ trễ”:
-
-- ❌ Unless you don't hurry (không diễn đạt ý “nếu không nhanh”)
-- ✅ Unless you hurry
-
-## Các cách diễn đạt điều kiện khác
-
-| Biểu thức | Ý nghĩa | Ví dụ |
-|-----------|---------|-------|
-| **Provided / Providing (that)** | miễn là | You can borrow my car **provided (that)** you drive carefully. |
-| **As long as** | miễn là, chừng nào còn | I'll support you **as long as** you're honest with me. |
-| **On condition that** | với điều kiện là | He agreed to help **on condition that** we paid him. |
-| **In case** | phòng trường hợp | Take your umbrella **in case** it rains. |
-| **Even if** | dù cho | I'll finish this **even if** it takes all night. |
-| **Only if** | chỉ khi | I'll go **only if** you go with me. |
-| **If only** | ước gì (tiếc nuối) | **If only** I had more time! |
-
-## Lỗi thường gặp — Các loại câu
-
-### Lỗi 1: Dùng "will" trong if-clause
-
-- ❌ If it **will rain** tomorrow, we'll cancel the trip.
-- ✅ If it **rains** tomorrow, we'll cancel the trip.
-- **Tại sao:** Trong điều kiện dự báo thời tiết thông thường này, dùng Present Simple. Will vẫn có thể xuất hiện trong if-clause với nghĩa sẵn lòng, kiên quyết hoặc kết quả sau đó; không cấm trong mọi ngữ cảnh.
-
-### Lỗi 2: Sai thì trong điều kiện loại 2
-
-- ❌ If I **would have** more time, I would travel.
-- ✅ If I **had** more time, I would travel. (Past Simple trong if-clause)
-
-### Lỗi 3: Sai thì trong điều kiện loại 3
-
-- ❌ If she **would have called**, I would have answered.
-- ✅ If she **had called**, I would have answered. (Past Perfect trong if-clause)
-
 <!-- anchor: conditionals.type2-vs-type3.tense-distance -->
-### Lỗi 4: Nhầm điều kiện loại 2 và 3
+### Lỗi 2: Nhầm điều kiện loại 2 và loại 3
 
-- **Loại 2** (hiện tại/tương lai): If I **had** time, I **would go**.
-- **Loại 3** (quá khứ): If I **had had** time, I **would have gone**.
+- **Sai:** *If I **had** more time yesterday, I would help you.*
+- **Đúng:** *If I **had had** more time yesterday, I **would have helped** you.*
+- **Vì sao:** Giả định ở hiện tại hoặc tương lai dùng loại 2 (*had / would V*), còn giả định ở quá khứ đã qua dùng loại 3 (*had V3 / would have V3*).
 
-### Lỗi 5: Dùng "would" và "could" lẫn lộn
+### Lỗi 3: Đưa would vào mệnh đề if
 
-- "Would" → chắc chắn hơn: **If** she tried, she **would** succeed.
-- "Could/Might" → ít chắc hơn: **If** she tried, she **might** succeed.
-- If she tried, she **could** succeed. (có khả năng/năng lực)
+- **Sai:** *If she **would have called**, I would have answered.*
+- **Đúng:** *If she **had called**, I would have answered.*
+- **Vì sao:** Mệnh đề *if* lùi về Past Simple (loại 2) hoặc Past Perfect (loại 3); *would* nằm ở mệnh đề kết quả.
 
-## Ứng dụng trong IELTS
+### Lỗi 4: Dùng unless kèm phủ định sai nghĩa
 
-### Writing Task 2 — lập luận giả định:
+- **Sai:** ***Unless** governments **don't** act, pollution will worsen.*
+- **Đúng:** ***Unless** governments act, pollution will worsen.* (hoặc *If governments don't act...*)
+- **Vì sao:** *Unless* tự nó đã mang ý "trừ khi / nếu không"; thêm *don't* làm câu đảo ngược thành "trừ khi chính phủ không hành động".
 
-**Type 1 — điều kiện thực tế:**
+### Lỗi 5: Nhầm in case với if
 
-- **If** governments invest in renewable energy, carbon emissions **will** decrease significantly.
-- The problem **will** worsen **if** no action is taken immediately.
+- **Sai:** *Call me **in case** you are free tonight.* (khi muốn nói nếu tối nay rảnh thì gọi)
+- **Đúng:** *Call me **if** you are free tonight.* (còn *Take an umbrella **in case** it rains* là mang sẵn ô để phòng khi trời mưa)
+- **Vì sao:** *If* nêu điều kiện dẫn tới kết quả, còn *in case* chỉ hành động chuẩn bị trước.
 
-**Type 2 — đề xuất và giả định:**
+## Dùng trong IELTS
 
-- **If** education were free for all, inequality **would** be dramatically reduced.
-- **If** people worked fewer hours, they **would** have more time for family and personal development.
+### Writing Task 2 · lập luận giả định và đánh giá
 
-**Type 3 — đánh giá lịch sử:**
-
-- **If** stricter regulations **had been introduced** earlier, many of the current environmental problems **would not have developed**.
-- The economic crisis **might have been avoided** **if** banks **had been** more carefully regulated.
+- *If governments **invest** in public rail, traffic congestion **will** decline steadily.* (loại 1)
+- *If cities **prioritised** cycling lanes, residents **would** commute more sustainably.* (loại 2)
+- *If stricter rules **had been enforced** earlier, fewer rivers **would have been** polluted.* (loại 3)
 
 <!-- anchor: conditionals.ielts.part3-hypothetical-questions -->
-### Speaking Part 3 — thảo luận giả định:
+### Speaking Part 3 · thảo luận giả định
 
-- **If** I could change one thing about my city, I **would** definitely improve the public transport system.
-- Well, **if** people were more aware of environmental issues, I think they **would** make different choices.
-- **If** I **had had** the chance to study abroad when I was younger, I think my career **would have taken** a very different path.
+- *Well, if people **were** more aware of plastic waste, I think they **would** change their shopping habits.*
+- *Remote learning can be effective, **as long as** students have steady internet access.*
 
-## Bài tập luyện — Các loại câu
+## Tự kiểm tra
 
-### Chia thì đúng
+<!-- learning-block: conditionals-check-1 -->
 
-1. If it ___ (rain) tomorrow, we ___ (cancel) the picnic.
-2. If I ___ (be) the president, I ___ (invest) more in education.
-3. If she ___ (study) harder, she ___ (pass) the exam last month.
-4. Water ___ (boil) if you ___ (heat) it to 100°C.
-5. I ___ (help) you if you ___ (ask) me earlier.
+<!-- learning-block: conditionals-check-2 -->
 
-### Loại điều kiện nào?
+<!-- learning-block: conditionals-check-3 -->
 
-1. If the weather is nice this weekend, we'll have a barbecue.
-2. If I won the lottery, I would donate half to charity.
-3. If she had taken the medicine, she would have recovered faster.
-4. If you heat ice, it melts.
+**Câu 4. Sửa câu điều kiện sau trước khi xem đáp án.**
 
-### Sửa lỗi
+*If companies will give staff better training, productivity would had risen last year.*
 
-1. If it will snow tomorrow, I won't go out.
-2. If I would have a car, I would drive you home.
-3. If she had called me, I would went to pick her up.
-4. Unless you don't study, you won't pass.
+Đáp án: *If companies **had given** staff better training, productivity **would have risen** last year.* (*Last year* chỉ giả định trái với quá khứ thuộc loại 3: *had + V3* ở vế *if*, và *would have + V3* ở vế chính.)
 
-### Đáp án
+## Tóm tắt nhanh
 
-**Chia thì:**
-
-1. rains / will cancel | 2. were / would invest | 3. had studied / would have passed | 4. boils / heat | 5. would have helped / had asked
-
-**Loại điều kiện:**
-
-1. Type 1 | 2. Type 2 | 3. Type 3 | 4. Type 0
-
-**Sửa lỗi:**
-
-1. If it **snows** tomorrow, I won't go out.
-2. If I **had** a car, I would drive you home.
-3. If she had called me, I would **have gone** to pick her up.
-4. **Unless** you study, you won't pass. (bỏ "don't")
-
-## Tóm tắt nhanh — Các loại câu
-
-| Loại | If-clause | Main clause | Ý nghĩa |
-|------|-----------|-------------|---------|
-| **0** | Present Simple | Present Simple | Sự thật, quy luật |
-| **1** | Present Simple | will + V | Thực tế, có thể xảy ra |
-| **2** | Past Simple | would + V | Giả định (hiện tại/tương lai) |
-| **3** | Past Perfect | would have + V3 | Giả định (quá khứ) |
-| **Mixed** | Past Perfect | would + V | Quá khứ → ảnh hưởng hiện tại |
-
-**Quy tắc vàng:**
-
-- Trong mẫu dự đoán/giả định cơ bản, không dùng will/would chỉ để đánh dấu tương lai. Có thể dùng cho sự sẵn lòng hoặc kết quả được điều kiện hóa: “If you will help, we can finish”; “If it will help, I’ll explain again”.
-- Loại 2 if-clause: **Past Simple** (were, had, did...)
-- Loại 3 if-clause: **Past Perfect** (had been, had done, had gone...)
-- **Unless** nêu ngoại lệ, gần if...not trong nhiều câu; phủ định được phép nếu đúng nghĩa.
+| Loại | Mệnh đề if | Mệnh đề chính | Ý nghĩa |
+|------|-----------|---------------|---------|
+| Loại 0 | Present Simple | Present Simple | Sự thật, quy luật |
+| Loại 1 | Present Simple | *will / can / may* + V | Thực tế ở tương lai |
+| Loại 2 | Past Simple (*were*) | *would / could / might* + V | Giả định hiện tại |
+| Loại 3 | Past Perfect | *would / could / might have* + V3 | Giả định quá khứ |
+| Hỗn hợp | Past Perfect | *would* + V | Quá khứ ảnh hưởng hiện tại |

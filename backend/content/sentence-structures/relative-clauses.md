@@ -2,9 +2,7 @@
 title: Relative Clauses — Mệnh đề quan hệ
 slug: relative-clauses
 category: sentence-structures
-summary: 'Mệnh đề quan hệ (Relative Clause) dùng để mô tả hoặc xác định danh từ đứng trước, bắt đầu bằng who, which, that, whose, where, when. Có hai loại: xác định (defining) và không xác định (non-defining). Dùng đúng mệnh đề quan hệ là dấu hiệu của Grammatical Range and Accuracy cao trong IELTS.
-
-  '
+summary: 'Đọc bài này khi bạn muốn gộp câu ngắn thành câu phức mượt mà bằng who, which, that, whose, where, when và phân biệt đúng mệnh đề xác định với không xác định có dấu phẩy.'
 level: intermediate
 tags:
 - sentence-structures
@@ -31,7 +29,7 @@ compare_with:
 - complex-sentence
 order: 4
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-10
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -54,22 +52,22 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: relative-clauses.who-which-that
-    location: "## Relative Pronouns và Relative Adverbs"
+    location: '## Đại từ và trạng từ quan hệ'
     type: section
   - id: relative-clauses.defining-vs-non-defining
-    location: "### Decision flowchart — Defining hay Non-defining?"
+    location: '### Cách chọn nhanh Defining hay Non-defining'
     type: concept
   - id: relative-clauses.defining.no-commas
-    location: "## Loại 1: Defining Relative Clauses — Mệnh đề xác định"
+    location: '## Mệnh đề quan hệ xác định (Defining)'
     type: structure
   - id: relative-clauses.non-defining.comma-rule
-    location: "## Loại 2: Non-defining Relative Clauses — Mệnh đề không xác định"
+    location: '## Mệnh đề quan hệ không xác định (Non-defining)'
     type: structure
   - id: relative-clauses.common-mistake.which-vs-that
-    location: "### That vs. Which / Who"
+    location: '### Lỗi 1: Dùng that hoặc nhầm đại từ trong mệnh đề quan hệ'
     type: pitfall
   - id: relative-clauses.compare-with.complex-sentence
-    location: "## Tóm tắt nhanh"
+    location: '## Tóm tắt nhanh'
     type: compare-with
 learning_blocks:
   - id: relative-clause-reference
@@ -130,268 +128,185 @@ learning_blocks:
           - text: in London
             role: A
         note_vi: "mệnh đề quan hệ không xác định (non-defining), bắt buộc có dấu phẩy"
+  - id: relative-clauses-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Quy tắc dấu phẩy và that
+    prompt: "Chọn câu viết đúng ngữ pháp:"
+    options:
+      - text: My brother, that lives in Da Nang, works as an architect.
+        feedback: Sai. Mệnh đề quan hệ không xác định (có dấu phẩy) không được dùng "that".
+      - text: My brother, who lives in Da Nang, works as an architect.
+        feedback: Đúng. Mệnh đề bổ sung thông tin có dấu phẩy ở hai đầu và dùng "who" cho người.
+      - text: My brother, lives in Da Nang, works as an architect.
+        feedback: Sai. Trong mệnh đề không xác định, không được lược bỏ đại từ quan hệ "who".
+    correct_index: 1
+    kp_anchor: relative-clauses.non-defining.comma-rule
+  - id: relative-clauses-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Tránh lặp đại từ và chọn đúng từ nối
+    prompt: "The company ___ new battery technology won an award is expanding rapidly."
+    options:
+      - text: which
+        feedback: Sai. Phía sau là danh từ "new battery technology" thuộc sở hữu của "the company", nên cần "whose".
+      - text: whose
+        feedback: Đúng. "Whose" chỉ quan hệ sở hữu cho cả người lẫn vật hoặc tổ chức.
+      - text: who
+        feedback: Sai. "Who" không mang nghĩa sở hữu trước danh từ.
+    correct_index: 1
+    kp_anchor: relative-clauses.common-mistake.which-vs-that
+  - id: relative-clauses-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Mệnh đề quan hệ bình luận cả câu
+    prompt: "Public transport fares dropped by 20%, ___ encouraged more commuters to leave their cars at home."
+    options:
+      - text: that
+        feedback: Sai. Khi bình luận về cả mệnh đề đứng trước sau dấu phẩy, luôn dùng "which", không dùng "that".
+      - text: what
+        feedback: Sai. "What" không đứng sau dấu phẩy để nối như đại từ quan hệ ở đây.
+      - text: which
+        feedback: Đúng. Mệnh đề không xác định bắt đầu bằng ", which" thay cho toàn bộ sự việc ở vế trước.
+    correct_index: 2
+    kp_anchor: relative-clauses.who-which-that
 ---
-
-<!-- learning-block: relative-clause-reference -->
 
 <!-- anchor: relative-clauses.overview -->
 ## Tóm tắt
 
-<!-- anchor: relative-clauses.defining-vs-non-defining -->
-### Decision flowchart — Defining hay Non-defining?
+Đọc bài này khi bạn hay viết nhiều câu đơn rời rạc hoặc lúng túng giữa *who, which, that, whose* và vị trí đặt dấu phẩy. Mệnh đề quan hệ (Relative Clause) đứng ngay sau danh từ để làm rõ hoặc bổ sung thông tin cho danh từ đó, giúp bài IELTS Writing và Speaking đạt độ đa dạng cấu trúc cao hơn.
 
-> Hỏi: "Nếu bỏ relative clause, người nghe có XÁC ĐỊNH được noun này không?"
->
-> - **CÓ** (vẫn xác định được — relative clause chỉ thêm thông tin) → **NON-DEFINING** → DÙNG dấu phẩy → DÙNG "which" hoặc "who" (KHÔNG "that")
-> - **KHÔNG** (relative clause cần thiết để biết noun này là cái gì) → **DEFINING** → KHÔNG dấu phẩy → DÙNG "which/who/that"
->
-> Ví dụ:
->
-> - "My brother, **who lives in Hanoi**, called me yesterday." (non-defining: người anh đã được xác định trong ngữ cảnh, phần quan hệ bổ sung thông tin; dấu phẩy không chứng minh chỉ có một anh trai)
-> - "The book **that I borrowed** is interesting." (defining: nhiều sách → "that I borrowed" cần để biết SÁCH NÀO → KHÔNG phẩy)
+<!-- learning-block: relative-clause-reference -->
 
-
-Mệnh đề quan hệ (Relative Clause) là một mệnh đề phụ đứng ngay sau danh từ để **bổ sung thông tin** về danh từ đó. Nó được mở đầu bởi **relative pronoun** (who, which, that, whose, whom) hoặc **relative adverb** (where, when, why).
-
-- The student **who won the prize** is from my class. (mô tả "student" nào)
-- The book **that I borrowed** was very interesting. (mô tả cuốn sách nào)
-- This is the city **where I was born**. (mô tả thành phố)
-
-Xem vị trí mệnh đề quan hệ trong cấu trúc cụm danh từ ở [Hình 1](#fig-1).
+Xem vị trí mệnh đề quan hệ nằm ngay trong cụm danh từ chủ ngữ ở [Hình 1](#fig-1).
 
 <!-- learning-block: relative-noun-phrase-fig -->
 
-## Tại sao quan trọng
-
-Mệnh đề quan hệ cho phép kết hợp hai câu ngắn thành một câu phức, tạo ra văn phong học thuật và tự nhiên hơn. Trong IELTS Writing và Speaking, thiếu cấu trúc này sẽ giới hạn điểm Grammatical Range and Accuracy.
-
 <!-- anchor: relative-clauses.who-which-that -->
-## Relative Pronouns và Relative Adverbs
+## Đại từ và trạng từ quan hệ
 
-| Từ | Thay thế cho | Chức năng | Ví dụ |
-|----|-------------|-----------|-------|
-| **who** | người | chủ ngữ | The man **who** called you is my boss. |
-| **whom** | người | tân ngữ (trang trọng) | The manager **whom** I met was helpful. |
-| **which** | vật / ý | chủ ngữ hoặc tân ngữ | The car **which** I bought last year broke down. |
-| **that** | người hoặc vật | chủ ngữ hoặc tân ngữ | The book **that** she recommended was amazing. |
-| **whose** | sở hữu (người/vật) | | The student **whose** work I read was talented. |
-| **where** | nơi chốn | | The city **where** I grew up has changed a lot. |
-| **when** | thời gian | | I remember the day **when** we first met. |
-| **why** | lý do | | That's the reason **why** I quit. |
+| Từ nối | Thay cho | Vai trò trong mệnh đề | Ví dụ |
+|--------|----------|-----------------------|-------|
+| **who** | Người | Chủ ngữ (hoặc tân ngữ) | *The woman **who** called you is my mentor.* |
+| **whom** | Người | Tân ngữ (trang trọng) | *The researcher **whom** we interviewed agreed.* |
+| **which** | Vật, sự việc | Chủ ngữ hoặc tân ngữ | *The report **which** she wrote was clear.* |
+| **that** | Người hoặc vật | Chủ ngữ hoặc tân ngữ (chỉ Defining) | *The course **that** I took helped a lot.* |
+| **whose** | Sở hữu (người/vật) | Đứng trước danh từ | *The city **whose** air is clean attracts residents.* |
+| **where** | Nơi chốn | Thay *in/at which* | *This is the library **where** I study.* |
+| **when** | Thời gian | Thay *on/in which* | *I remember the year **when** we moved.* |
+| **why** | Lý do | Sau *the reason* | *That is the reason **why** costs rose.* |
 
-### Who vs. Whom
+<!-- anchor: relative-clauses.defining-vs-non-defining -->
+### Cách chọn nhanh Defining hay Non-defining
 
-- **Who** = chủ ngữ (subject) của mệnh đề quan hệ:
-  - The teacher **who** taught me English retired last year. (who = chủ ngữ: "who taught me")
-- **Whom** = tân ngữ (object) — trang trọng, hay bị thay bằng "who" trong giao tiếp:
-  - The doctor **whom** I consulted recommended rest. (whom = tân ngữ: "I consulted whom")
+Hãy thử che mệnh đề quan hệ đi và hỏi người nghe có biết rõ bạn đang nói tới đối tượng nào không:
 
-<!-- anchor: relative-clauses.common-mistake.which-vs-that -->
-### That vs. Which / Who
-
-- **That** dùng trong mệnh đề quan hệ xác định (defining relative clause)
-- **Which** dùng trong mệnh đề quan hệ không xác định (non-defining) hoặc thay thế "that"
-- **That** KHÔNG dùng trong non-defining clause
+- **Không rõ nếu bỏ đi:** đó là **Defining** (xác định), **không dùng dấu phẩy**, dùng được *who, which, that*: *The book **that I borrowed** is useful.*
+- **Đã rõ dù bỏ đi:** đó là **Non-defining** (không xác định, chỉ thêm thông tin phụ), **bắt buộc có dấu phẩy**, chỉ dùng *who, which, whose, where, when*, **không dùng *that***: *My sister, **who lives in London**, is visiting next week.*
 
 <!-- anchor: relative-clauses.defining.no-commas -->
-## Loại 1: Defining Relative Clauses — Mệnh đề xác định
+## Mệnh đề quan hệ xác định (Defining)
 
-Cung cấp thông tin **thiết yếu** để xác định danh từ — **không có dấu phẩy**.
+Mệnh đề xác định nêu thông tin cần thiết để phân biệt danh từ đang nói với các đối tượng khác cùng loại, nên **không có dấu phẩy**:
 
-Nếu bỏ mệnh đề này, câu mất nghĩa hoặc không rõ đề cập đến ai/cái gì.
+- *Students **who practise daily** make faster progress.*
+- *I want to visit the museum **that opened last month**.*
 
-- The woman **who lives next door** is a nurse. (xác định người phụ nữ nào)
-- I want to buy the car **that/which is in the window**. (xác định chiếc xe nào)
-- Children **who eat well** tend to be healthier. (xác định nhóm trẻ em nào)
+Bạn có thể **lược bỏ** *who, which, that* khi từ đó đóng vai trò **tân ngữ**, nhưng **không được bỏ** khi nó là **chủ ngữ**:
 
-**Có thể bỏ relative pronoun** khi nó là tân ngữ của mệnh đề quan hệ:
-
-- The book **(that/which)** I read was fascinating. (that/which = tân ngữ → có thể bỏ)
-- The man **(who/that)** she married is very kind. (who/that = tân ngữ → có thể bỏ)
-- The car **(that)** I bought broke down. ✅
-
-**Không thể bỏ** khi relative pronoun là **chủ ngữ**:
-
-- The book **that** is on the table is mine. ✅ (that = chủ ngữ, không bỏ được)
+- *The article **(that/which)** I read yesterday was insightful.* (tân ngữ, bỏ được)
+- *The article **that** explains conditionals is helpful.* (chủ ngữ của *explains*, không bỏ được)
 
 <!-- anchor: relative-clauses.non-defining.comma-rule -->
-## Loại 2: Non-defining Relative Clauses — Mệnh đề không xác định
+## Mệnh đề quan hệ không xác định (Non-defining)
 
-Cung cấp thông tin **bổ sung** (có thể bỏ mà không ảnh hưởng đến nghĩa chính) — **có dấu phẩy cả hai đầu**.
+Mệnh đề không xác định bổ sung thông tin phụ cho một danh từ đã xác định sẵn (tên riêng, *my mother*, hoặc vật duy nhất trong ngữ cảnh), nên **phải tách bằng dấu phẩy**:
 
-- My sister, **who lives in London**, is visiting next week. (người chị đã rõ trong ngữ cảnh → thông tin thêm; có thể người nói còn chị em khác)
-- The Eiffel Tower, **which was built in 1889**, is one of the most visited monuments in the world.
-- Last summer, **when I was in Paris**, I visited several museums.
+- *Hanoi, **which is the capital of Vietnam**, has a rich history.*
+- *My sister, **who lives in London**, is visiting next week.*
 
-**Luật quan trọng:**
-
-- KHÔNG dùng "that" trong non-defining clause
-- KHÔNG bỏ relative pronoun trong non-defining clause
-- Luôn có dấu phẩy
-
-❌ My sister, that lives in London, is visiting. (sai — dùng "that" trong non-defining)
-✅ My sister, **who** lives in London, is visiting.
-
-Xem cấu trúc hai tầng mệnh đề khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
+Ba quy tắc bắt buộc với loại này: luôn có dấu phẩy bao quanh, **không dùng *that***, và **không lược bỏ** đại từ quan hệ dù nó làm tân ngữ. Bạn cũng có thể dùng `*, which*` để bình luận về **cả mệnh đề trước**: *She passed every module, **which** surprised her tutor.* Xem cấu trúc hai tầng khi tách phần bổ sung thông tin ở [Hình 2](#fig-2).
 
 <!-- learning-block: relative-clause-levels-fig -->
 
-## Whose — sở hữu
+## Rút gọn mệnh đề quan hệ
 
-"Whose" thay thế cho 's hoặc his/her/its:
+Khi *who, which, that* là **chủ ngữ** trong mệnh đề xác định, bạn có thể rút gọn để câu gọn hơn:
 
-- I know a student. **His** work won first prize. → I know a student **whose work won first prize**.
-- The company **whose products I use** has just launched a new app.
-- She lives in a house **whose roof is painted red**.
+- **Chủ động thành V-ing:** *Students **who want** to improve...* -> *Students **wanting** to improve...*
+- **Bị động thành V3:** *The report **which was published** last year...* -> *The report **published** last year...*
 
-## Where, When, Why
+Không rút gọn tùy tiện khi mệnh đề không có động từ hành động hay bị động phù hợp (ví dụ *the people who were ill* không rút thành *the people ill*).
 
-- **Where** = in which / at which (nơi chốn):
-  - This is the school **where** I studied for ten years.
-  - This is the school **in which** I studied. (trang trọng hơn)
+## Lỗi người Việt hay gặp
 
-- **When** = at which / during which (thời gian):
-  - I remember the summer **when** we travelled across Europe.
-  - There are times **when** I feel overwhelmed.
+<!-- anchor: relative-clauses.common-mistake.which-vs-that -->
+### Lỗi 1: Dùng that hoặc nhầm đại từ trong mệnh đề quan hệ
 
-- **Why** = for which (lý do — chỉ dùng sau "reason"):
-  - That's the reason **why** she left the company.
-  - That's the reason **(why/that/∅)** she left.
+- **Sai:** *My brother, **that** is an engineer, lives in Hue.* / *He is someone **which** I admire.*
+- **Đúng:** *My brother, **who** is an engineer, lives in Hue.* / *He is someone **who** I admire.*
+- **Vì sao:** Mệnh đề có dấu phẩy không dùng *that*, và danh từ chỉ người luôn đi với *who / whom* (hoặc *that* trong mệnh đề xác định), không dùng *which*.
 
-## Rút gọn mệnh đề quan hệ (Reduced Relative Clauses)
+### Lỗi 2: Lặp lại đại từ sau mệnh đề quan hệ
 
-Một số mệnh đề có relative pronoun làm chủ ngữ có thể chuyển thành phần bổ nghĩa không hữu hạn theo các mẫu dưới. Không tự xóa who/which/that + be ở mọi câu hoặc đổi mọi động từ chủ động thành -ing; kiểm tra thì, thể và quan hệ thời gian:
+- **Sai:** *The book which I read **it** was fascinating.* / *The student who **he** won the prize is absent.*
+- **Đúng:** *The book **which** I read was fascinating.* / *The student **who** won the prize is absent.*
+- **Vì sao:** Tiếng Việt hay nhắc lại "nó / anh ấy", nhưng trong tiếng Anh *who / which* đã thay thế cho danh từ đó rồi.
 
-**→ V-ing** (khi mệnh đề ở thể chủ động):
+### Lỗi 3: Dùng which thay cho whose khi chỉ sở hữu
 
-- The man **who is standing** at the door is my father.
-- → The man **standing** at the door is my father.
+- **Sai:** *The firm **which** products are exported worldwide is hiring.*
+- **Đúng:** *The firm **whose** products are exported worldwide is hiring.*
+- **Vì sao:** Cần *whose* để nối danh từ chủ sở hữu (*firm*) với danh từ thuộc về nó (*products*).
 
-- Students **who want** to improve should practise daily.
-- → Students **wanting** to improve should practise daily.
+### Lỗi 4: Dùng that sau dấu phẩy khi bình luận cả câu
 
-**→ V3 (past participle)** (khi mệnh đề ở thể bị động):
+- **Sai:** *Many young graduates struggle to find housing, **that** increases stress.*
+- **Đúng:** *Many young graduates struggle to find housing, **which** increases stress.*
+- **Vì sao:** Đại từ quan hệ thay cho cả mệnh đề phía trước luôn là *which* trong mệnh đề không xác định có dấu phẩy.
 
-- The letter **that was written** in French was hard to read.
-- → The letter **written** in French was hard to read.
+## Dùng trong IELTS
 
-- The report **which was published** last year has been updated.
-- → The report **published** last year has been updated.
+### Writing Task 2 · mở rộng lập luận tự nhiên
 
-Không phải câu nào cũng rút gọn được: *the people who were ill last week* không rút thành *the people ill last week*.
+- *Young people **who grow up in cities** often have broader career choices.*
+- *Remote work, **which has become widespread since 2020**, reduces daily commuting time.*
 
-## Lỗi thường gặp
+### Writing Task 1 · mô tả mốc và nhóm dữ liệu
 
-### Lỗi 1: Dùng "that" trong non-defining clause
+- *The year **when** solar output peaked was 2022.*
+- *Countries **where** rail networks were upgraded saw lower road congestion.*
 
-- ❌ My brother, **that** is a doctor, lives in Hanoi.
-- ✅ My brother, **who** is a doctor, lives in Hanoi.
+### Speaking Part 2 · mô tả người và nơi chốn
 
-### Lỗi 2: Dùng lại đại từ sau relative pronoun (double pronoun)
+- *She is the kind of mentor **who** listens carefully before giving advice.*
+- *It is a quiet cafe **where** I can read for hours without distraction.*
 
-- ❌ The student who **he** won the prize is from my class.
-- ✅ The student **who** won the prize is from my class. (bỏ "he")
-- ❌ The book which I read **it** was amazing.
-- ✅ The book **which** I read was amazing. (bỏ "it")
-- **TẠI SAO:** Tiếng Việt hay nhắc lại "nó/anh ấy" sau mệnh đề ("Cuốn sách mà tôi đọc nó…"); trong tiếng Anh, who/which đã thay cho danh từ rồi.
+## Tự kiểm tra
 
-### Lỗi 3: Dùng "which" thay vì "whose"
+<!-- learning-block: relative-clauses-check-1 -->
 
-- ❌ The company **which** products are famous worldwide...
-- ✅ The company **whose** products are famous worldwide...
+<!-- learning-block: relative-clauses-check-2 -->
 
-### Lỗi 4: Quên dấu phẩy trong non-defining clause
+<!-- learning-block: relative-clauses-check-3 -->
 
-- ❌ My mother who is 60 years old still works full time.
-- ✅ My mother, **who is 60 years old**, still works full time.
+**Câu 4. Gộp hai câu sau thành một câu có mệnh đề quan hệ rồi xem đáp án.**
 
-### Lỗi 5: Dùng "which" để thay toàn bộ mệnh đề (Sentence relative clause)
+*I visited a coastal town last summer. Its seafood market is famous across the region.*
 
-Có thể dùng "which" để bình luận về toàn bộ ý của mệnh đề trước — nhưng chỉ trong non-defining:
-
-- She passed all her exams, **which** made her parents very proud.
-- He refused to apologise, **which** surprised everyone.
-- ❌ She passed all her exams, **that** made her parents very proud. → ✅ …, **which** made her parents very proud.
-
-✅ Cấu trúc này rất hữu ích cho IELTS Writing.
-
-## Ứng dụng trong IELTS
-
-### Writing Task 2 — thêm thông tin về chủ đề:
-
-- Young people **who grow up in cities** often have more opportunities than those **who live in rural areas**.
-- Technology, **which has transformed every aspect of modern life**, brings both benefits and challenges.
-- The country **whose economy grew fastest** in the last decade is now facing new challenges.
-
-### Writing Task 1 — mô tả dữ liệu:
-
-- The year **when** sales reached their peak was 2019.
-- The countries **where** literacy rates were highest also recorded the highest GDP per capita.
-
-### Speaking — mô tả người và nơi:
-
-- She's the kind of person **who** always makes you feel welcome.
-- It's a place **where** you can completely relax and forget about work.
-- I remember a time **when** we had no internet and had to look everything up in books.
-
-## Bài tập luyện
-
-### Nối hai câu bằng mệnh đề quan hệ
-
-1. The woman works at the airport. She helped us find our gate.
-2. I live in a small town. The town has a beautiful old castle.
-3. I have a friend. Her father is a famous artist.
-4. 1990 was the year. I was born that year.
-5. The report was very useful. I read the report yesterday.
-
-### Sửa lỗi
-
-1. My car, that I bought last year, has already broken down.
-2. The student who she won the prize is from Hanoi.
-3. This is the city which I grew up in it.
-4. He's someone which I really admire.
-5. The man whose lives next door is a doctor.
-
-### Đáp án
-
-**Nối câu:**
-
-1. The woman **who helped us find our gate** works at the airport.
-2. I live in a small town **that/which has a beautiful old castle**.
-3. I have a friend **whose father is a famous artist**.
-4. 1990 was the year **when I was born** / **in which I was born**.
-5. The report **(that/which) I read yesterday** was very useful.
-
-**Sửa lỗi:**
-
-1. My car, **which** I bought last year, has already broken down. (non-defining → which, không phải that)
-2. The student **who** won the prize is from Hanoi. (bỏ "she")
-3. This is the city **where I grew up** / **in which I grew up**. (bỏ "in it")
-4. He's someone **who/whom** I really admire. (người → who/whom, không phải which)
-5. The man **who** lives next door is a doctor. (whose chỉ sở hữu; người → who. Thêm dấu phẩy nếu người đó đã được xác định trong ngữ cảnh.)
+Đáp án: *I visited a coastal town **whose** seafood market is famous across the region last summer.* (hoặc đặt trạng ngữ thời gian ở đầu câu: *Last summer, I visited a coastal town **whose** seafood market is famous across the region.*)
 
 <!-- anchor: relative-clauses.compare-with.complex-sentence -->
 ## Tóm tắt nhanh
 
-**Relative pronouns:**
-
-- **who** → người (chủ ngữ)
-- **whom** → người (tân ngữ, trang trọng)
-- **which** → vật
-- **that** → người hoặc vật (chỉ dùng trong defining clause)
-- **whose** → sở hữu
-
-**Relative adverbs:**
-
-- **where** → nơi chốn | **when** → thời gian | **why** → lý do (sau "reason")
-
-**Hai loại:**
-
-| | Defining | Non-defining |
-|--|----------|--------------|
-| Dấu phẩy | Không | Có |
-| "that" | Được | Không được |
-| Bỏ được không | Bỏ được (nếu là object) | Không bỏ được |
-| Ý nghĩa | Thiết yếu | Bổ sung |
-
-**Rút gọn:** khi relative pronoun là chủ ngữ → V-ing (chủ động) / V3 (bị động); kiểm tra nghĩa trước khi rút gọn.
+| Tiêu chí | Defining | Non-defining |
+|----------|----------|--------------|
+| Dấu phẩy | Không có | Có ở hai đầu |
+| Dùng *that* | Được | Không được |
+| Lược đại từ tân ngữ | Được | Không được |
+| Chức năng | Xác định danh từ nào | Bổ sung thông tin thêm |
+| Nối cả mệnh đề trước | Không | Dùng *, which* |

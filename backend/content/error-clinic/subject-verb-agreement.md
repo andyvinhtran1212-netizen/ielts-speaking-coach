@@ -2,9 +2,7 @@
 title: Subject-Verb Agreement — Sự hoà hợp giữa Chủ ngữ và Động từ
 slug: subject-verb-agreement
 category: error-clinic
-summary: 'Chủ ngữ và động từ phải "hoà hợp" với nhau về số ít / số nhiều. Nghe có vẻ đơn giản, nhưng tiếng Anh có rất nhiều bẫy: chủ ngữ phức tạp, danh từ tập hợp, đại từ bất định (everyone, nobody), cấu trúc "there is/are", và các trường hợp đặc biệt khác. Đây là một trong những lỗi ngữ pháp phổ biến nhất trong IELTS Writing.
-
-  '
+summary: 'Động từ phải khớp số ít hoặc số nhiều với chủ ngữ chính, không theo danh từ đứng gần nhất. Nắm vững cách bỏ qua cụm giới từ xen giữa, đại từ bất định, there is/are và cặp the number of / a number of để tránh mất điểm ngữ pháp trong IELTS Writing và Speaking.'
 level: intermediate
 tags:
 - error-clinic
@@ -30,7 +28,7 @@ related_pages:
 compare_with: []
 order: 1
 status: complete
-last_updated: 2026-04-23
+last_updated: 2026-12-10
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -52,10 +50,10 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: subject-verb-agreement.common-mistake.he-she-it-no-s
-    location: "### Trong Present Simple:"
+    location: '### Quy tắc chia ở thì hiện tại đơn'
     type: pitfall
   - id: subject-verb-agreement.collective-nouns
-    location: "### Bẫy 2: Danh từ tập hợp (Collective Nouns)"
+    location: '### Bẫy 2: Danh từ tập hợp'
     type: section
 learning_blocks:
   - id: agreement-head-map
@@ -123,282 +121,204 @@ learning_blocks:
           fix: is
           after: welcome.
         reason_vi: "Đại từ bất định everyone luôn chia động từ số ít."
+  - id: subject-verb-agreement-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Chủ ngữ chính bị cụm giới từ che
+    prompt: "The number of applicants for this scholarship ___ significantly this year."
+    options:
+      - text: has risen
+        feedback: Đúng. Chủ ngữ thực là "the number" (số ít), nên động từ chia số ít "has risen".
+      - text: have risen
+        feedback: Sai. "Applicants" nằm trong cụm giới từ "of applicants", không phải danh từ chính làm chủ ngữ.
+      - text: are rising
+        feedback: Sai. Tương tự, động từ phải khớp với "the number" (số ít), không khớp với "applicants".
+    correct_index: 0
+    kp_anchor: subject-verb-agreement.overview
+  - id: subject-verb-agreement-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Quy tắc thì hiện tại đơn và đại từ bất định
+    prompt: "Câu nào chia đúng động từ?"
+    options:
+      - text: Everyone in the seminar room agree with the proposal.
+        feedback: Sai. "Everyone" luôn đi với động từ số ít ở hiện tại đơn ("agrees").
+      - text: Neither the coach nor the players was informed early.
+        feedback: Sai. Với "neither...nor", động từ chia theo chủ ngữ gần nhất là "players" (số nhiều -> "were").
+      - text: One of the main causes of urban traffic is poor public transit.
+        feedback: Đúng. Chủ ngữ thực là "one" (số ít), nên dùng "is".
+    correct_index: 2
+    kp_anchor: subject-verb-agreement.common-mistake.he-she-it-no-s
+  - id: subject-verb-agreement-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Danh từ tập hợp và sự nhất quán
+    prompt: "The government ___ introduced stricter rules, and it plans to enforce them next month."
+    options:
+      - text: have
+        feedback: Kém nhất quán. Mệnh đề sau dùng đại từ số ít "it", nên ở mệnh đề trước cần chia số ít "has".
+      - text: has
+        feedback: Đúng. Xem nhóm là một đơn vị và nhất quán với đại từ "it" ở vế sau.
+      - text: are
+        feedback: Sai hình thức. Sau trợ động từ ở đây cần "has/have" đi với V3 "introduced".
+    correct_index: 1
+    kp_anchor: subject-verb-agreement.collective-nouns
 ---
-
-<!-- learning-block: agreement-head-map -->
 
 <!-- anchor: subject-verb-agreement.overview -->
 ## Tóm tắt
 
-Quy tắc cơ bản: **Chủ ngữ số ít → động từ số ít; Chủ ngữ số nhiều → động từ số nhiều**.
+Đọc bài này khi bạn hay quên thêm *-s* cho chủ ngữ số ít hoặc bị danh từ đứng gần động từ đánh lừa. Tiếng Việt không chia động từ theo số, nên người học rất dễ mắc lỗi này trong IELTS Writing và Speaking. Nguyên tắc cốt lõi là tìm đúng **danh từ chính của chủ ngữ**, rồi mới chia động từ theo số ít hay số nhiều.
 
-Trong Present Simple:
-
-- She **works** at a hospital. (she = số ít → works)
-- They **work** at a hospital. (they = số nhiều → work)
-
-Nhưng tiếng Anh có nhiều trường hợp phức tạp hơn thế.
-
-## Tại sao quan trọng
-
-Sai subject-verb agreement bị đánh giá là lỗi nặng trong IELTS Writing (ảnh hưởng đến Grammatical Accuracy). Lỗi này phổ biến vì người học thường nhìn vào từ gần động từ nhất, không phải chủ ngữ thực sự.
+<!-- learning-block: agreement-head-map -->
 
 ## Quy tắc cơ bản
 
 <!-- anchor: subject-verb-agreement.common-mistake.he-she-it-no-s -->
-### Trong Present Simple:
+### Quy tắc chia ở thì hiện tại đơn
 
-| Chủ ngữ | Động từ |
-|---------|---------|
-| I | work / am |
-| You | work / are |
-| We / They / (danh từ số nhiều) | work / are |
-| He / She / It / (danh từ số ít) | work**s** / is |
+Chủ ngữ số ít đi với động từ số ít; chủ ngữ số nhiều đi với động từ số nhiều. Với thì hiện tại đơn, chỉ ngôi thứ ba số ít (*he, she, it*, danh từ số ít, danh từ không đếm được) thêm *-s/-es* hoặc dùng *is / has*:
 
-- The student **is** in the library.
-- The students **are** in the library.
-- She **enjoys** reading.
-- They **enjoy** reading.
+| Chủ ngữ | Động từ thường | To be / Have |
+|---------|----------------|--------------|
+| *I / You / We / They* / danh từ số nhiều | *work* | *am / are / have* |
+| *He / She / It* / danh từ số ít / không đếm được | *work**s*** | *is / has* |
 
-## Bẫy thường gặp và cách xử lý
+- *The student **is** waiting outside.* (số ít)
+- *The students **are** waiting outside.* (số nhiều)
+- *She **enjoys** reading academic articles.* (ngôi thứ ba số ít có *-s*)
 
-### Bẫy 1: Cụm danh từ xen vào giữa S và V
+## Bảy bẫy chia động từ thường gặp
 
-Khi có cụm giới từ (prepositional phrase) nằm giữa chủ ngữ và động từ, nhiều người nhìn vào danh từ gần nhất thay vì chủ ngữ thực sự.
+### Bẫy 1: Cụm giới từ xen vào giữa chủ ngữ và động từ
 
-**Quy tắc:** Bỏ qua cụm giới từ, xác định chủ ngữ thực sự.
+Khi có cụm bắt đầu bằng *of, in, with, along with...* xen giữa, hãy tạm bỏ cụm đó trong đầu để tìm danh từ chính:
 
-- The list **of requirements** _is_ (không phải "are") long.
-- The number **of students** **is** increasing. (The number = số ít)
-- A number **of students** **are** studying abroad. (A number of = nhiều → số nhiều)
-- The quality **of the products** **has** improved.
-- Problems **with the new system** **were** reported.
+- *The quality **of the products** **has** improved.* (chủ ngữ chính là *quality*, không phải *products*)
+- *Problems **with the new system** **were** reported yesterday.* (chủ ngữ chính là *problems*)
+- ***The number** of students **is** increasing.* (*the number of* + danh từ số nhiều luôn chia số ít)
+- ***A number** of students **are** studying abroad.* (*a number of* = nhiều, luôn chia số nhiều)
 
-Xem đường nối chủ ngữ – động từ xuyên qua cụm xen giữa ở [Hình 1](#fig-1).
+Xem sơ đồ bỏ qua cụm giới từ xen giữa để nối chủ ngữ với động từ ở [Hình 1](#fig-1).
 
 <!-- learning-block: agreement-arc-fig -->
 
-> **Lưu ý "the number of" vs "a number of":**
->
-> - **The number of** + plural noun → động từ **số ít** (the number IS)
-> - **A number of** + plural noun → động từ **số nhiều** (a number of students ARE)
-
 <!-- anchor: subject-verb-agreement.collective-nouns -->
-### Bẫy 2: Danh từ tập hợp (Collective Nouns)
+### Bẫy 2: Danh từ tập hợp
 
-Danh từ chỉ một nhóm: team, family, government, committee, staff, audience, class, jury...
+Các danh từ chỉ nhóm như *team, family, government, committee, staff, company* thường đi với động từ **số ít** trong tiếng Anh Mỹ và khi xem cả nhóm như một đơn vị thống nhất:
 
-**Tiếng Anh Anh (British English):** chọn số ít khi xem nhóm là đơn vị, số nhiều khi nhấn thành viên
+- *The government **is** considering new environmental policies.*
+- *The committee **has** announced its final decision.*
 
-- The team **are** playing well. (British)
+Trong tiếng Anh Anh, bạn có thể dùng số nhiều khi nhấn mạnh từng cá nhân trong nhóm (*The team **are** arguing among themselves*). Trong bài thi IELTS, cả hai cách đều được chấp nhận miễn là bạn **nhất quán** giữa động từ và đại từ quy chiếu (*it* hoặc *they*) trong cùng câu và đoạn.
 
-**Tiếng Anh Mỹ (American English):** thường dùng **số ít**
+### Bẫy 3: Đại từ bất định
 
-- The team **is** playing well. (American)
+| Nhóm đại từ | Cách chia | Ví dụ |
+|-------------|-----------|-------|
+| *everyone, everybody, someone, anyone, nobody, no one, each, every, either, neither, one* | Luôn **số ít** | ***Everyone is** welcome.* / ***Each student has** a card.* |
+| *both, few, many, others, several* | Luôn **số nhiều** | ***Several** options **are** available.* |
+| *all, some, most, any, none* | Theo danh từ đi sau *of* | ***All** the information **is** clear.* / ***All** the files **are** ready.* |
 
-**Trong IELTS:** cả hai đều được chấp nhận — nhưng phải **nhất quán** trong cả bài.
+### Bẫy 4: There is và There are
 
-Các ví dụ nhìn nhóm như đơn vị dùng **số ít** (không phải danh sách luôn số ít):
+Động từ sau *there* chia theo **danh từ đứng ngay sau nó**:
 
-- The government **is** considering new policies.
-- The committee **has** made its decision.
-- The company **was** founded in 1990.
+- *There **is** a serious problem with the schedule.* (số ít)
+- *There **are** several reasons for this trend.* (số nhiều)
+- *There **is** a notebook and two pens on the desk.* (danh từ đầu tiên *a notebook* là số ít)
 
-### Bẫy 3: Đại từ bất định (Indefinite Pronouns)
+### Bẫy 5: Either...or và Neither...nor
 
-| Luôn số ít | Luôn số nhiều | Số ít hoặc số nhiều |
-|-----------|--------------|-------------------|
-| everyone, everyone, anybody, nobody, someone, no one, each, every, either, neither, one | both, few, many, others, several | all, some, most, any, none (tuỳ theo danh từ đi kèm) |
+Động từ chia theo chủ ngữ **đứng gần động từ nhất**:
 
-**Số ít — hay bị nhầm:**
+- *Neither the students nor **the teacher was** notified.* (*teacher* là số ít)
+- *Neither the teacher nor **the students were** notified.* (*students* là số nhiều)
 
-- **Everyone is** welcome. ✅ (không phải "are")
-- **Nobody was** at home. ✅
-- **Each student has** their own locker. ✅
-- **Either option is** acceptable. ✅
-- **Neither answer is** correct. ✅
+### Bẫy 6: Cụm V-ing, to-V và mệnh đề làm chủ ngữ
 
-Xem bảng đối chiếu các bẫy chia động từ số ít ở [Hình 2](#fig-2).
+Cụm danh động từ (*V-ing*), cụm *to-V* và phần lớn mệnh đề làm chủ ngữ chia **số ít**:
+
+- ***Learning foreign languages helps** sharpen memory.*
+- ***What young people need is** practical career advice.*
+
+### Bẫy 7: One of the và danh từ đặc biệt
+
+- ***One of the** main advantages **is** lower cost.* (chủ ngữ chính là *one*, nên luôn chia số ít)
+- ***Mathematics / Economics / Physics / News*** kết thúc bằng *-s* nhưng là danh từ không đếm được, chia số ít: *The news **is** encouraging.* (chỉ khi nói nghĩa cụ thể khác, chẳng hạn *the economics of the project*, mới chia số nhiều)
+- ***Trousers, jeans, glasses, scissors*** luôn là số nhiều: *These scissors **are** blunt.*
+- **Số tiền, khoảng cách, thời gian** xem như một tổng thể duy nhất chia số ít: *Five kilometres **is** a long walk.*
+
+## Lỗi người Việt hay gặp
+
+### Lỗi 1: Quên chia số ít khi viết câu dài
+
+- **Sai:** *The list of requirements **are** long.*
+- **Đúng:** *The list of requirements **is** long.*
+- **Vì sao:** Thói quen nhìn danh từ ngay trước động từ (*requirements*) làm bạn bỏ sót danh từ chính đứng đầu cụm (*list*).
+
+### Lỗi 2: Chia số nhiều cho đại từ bất định
+
+- **Sai:** *Everyone **are** worried about the deadline.*
+- **Đúng:** *Everyone **is** worried about the deadline.*
+- **Vì sao:** Nghĩa của *everyone / everybody* là "mọi người" nên dễ nghĩ là số nhiều, nhưng ngữ pháp tiếng Anh luôn xem nhóm đại từ này là số ít.
+
+### Lỗi 3: Nhầm "The number of" với "A number of"
+
+- **Sai:** *The number of applicants **have** increased.*
+- **Đúng:** *The number of applicants **has** increased.* (còn *A number of applicants **have** applied.*)
+- **Vì sao:** *The number of* nói về **con số** (số ít), còn *a number of* có nghĩa là **nhiều** (số nhiều).
+
+### Lỗi 4: Chia số nhiều sau "One of the"
+
+- **Sai:** *One of the biggest challenges **are** air pollution.*
+- **Đúng:** *One of the biggest challenges **is** air pollution.*
+- **Vì sao:** Chủ ngữ đang nói tới **một** thách thức (*one*), không phải tất cả các thách thức.
+
+Xem đối chiếu các bẫy chia động từ số ít hay gặp này ở [Hình 2](#fig-2).
 
 <!-- learning-block: agreement-errors-fig -->
 
-**Số ít hoặc số nhiều (tuỳ danh từ):**
+## Dùng trong IELTS
 
-- **All** the information **is** correct. (information = uncountable → singular)
-- **All** the students **are** here. (students = countable plural → plural)
-- **Some** of the milk **has** gone bad. (milk = uncountable → singular)
-- **Some** of the apples **are** bad. (apples = plural → plural)
-- **None** of the food **was** wasted. (food = uncountable → singular)
-- **None** of the students **were** absent. (students = plural → plural, although singular is also accepted)
+### Writing Task 1 · mô tả số liệu chính xác
 
-### Bẫy 4: "There is" và "There are"
+- *The proportion of households using public transport **has** risen steadily.*
+- *A number of factors **have** contributed to this upward trend.*
 
-Chia theo danh từ đứng sau, không phải "there":
+### Writing Task 2 · câu lập luận học thuật
 
-- **There is** a book on the table. (a book = số ít)
-- **There are** many books on the table. (many books = số nhiều)
-- **There is** some water in the glass. (water = uncountable → is)
-- **There are** a few problems we need to address. (a few problems = số nhiều)
+- *Everyone **deserves** equal access to healthcare and education.*
+- *The majority of citizens **prefer** affordable rail links over wider highways.*
+- *Investing in early education **brings** long-term economic benefits.*
 
-Khi có danh sách, chia theo danh từ **đầu tiên:**
+### Speaking Part 1 · tránh rơi *-s* khi nói nhanh
 
-- **There is** a pen and two books on the desk. (pen → is) ✅
-- **There are** two books and a pen on the desk. (books → are) ✅
+- *My sister **works** in finance, and she **has** a very busy schedule.*
+- *One of my favourite hobbies **is** cooking at weekends.*
 
-### Bẫy 5: "Either...or" và "Neither...nor"
+## Tự kiểm tra
 
-Chia theo chủ ngữ **gần nhất** với động từ:
+<!-- learning-block: subject-verb-agreement-check-1 -->
 
-- **Either** my brother **or** my parents **are** coming to pick me up. (parents → are)
-- **Either** my parents **or** my brother **is** coming. (brother → is)
-- **Neither** the students **nor** the teacher **was** informed. (teacher → was)
-- **Neither** the teacher **nor** the students **were** informed. (students → were)
+<!-- learning-block: subject-verb-agreement-check-2 -->
 
-### Bẫy 6: Tính từ/Mệnh đề làm chủ ngữ
+<!-- learning-block: subject-verb-agreement-check-3 -->
 
-Mệnh đề làm chủ ngữ thường dùng số ít; what-clause trong cấu trúc xác định có thể hòa hợp số nhiều: “What we need are two new computers”.
+**Câu 4. Tìm và sửa lỗi trong câu sau trước khi xem đáp án.**
 
-- **What we need** **is** more time. (số ít trong ví dụ này)
-- **What they found** **was** surprising. (not "were")
-- **That he lied** **is** obvious. (số ít trong ví dụ này)
-- **Learning languages** **is** a great hobby. (gerund phrase → singular)
-- **To travel the world** **is** my dream.
+*The cost of living in major cities have risen sharply, so neither young families nor a recent graduate find it easy to save money.*
 
-### Bẫy 7: Các biểu thức đặc biệt
-
-**"One of the + plural noun" → động từ số ít** (chủ ngữ là "one"):
-
-- **One of the** students **is** absent today. ✅ (không phải "are")
-- **One of the** main reasons **is** a lack of funding.
-
-**"The majority of / A variety of / A range of" + plural noun → thường số nhiều:**
-
-- The **majority of** students **prefer** online learning.
-- A **variety of** options **are** available.
-- A **range of** issues **have** been identified.
-
-**Danh từ kết thúc -s nhưng là số ít:**
-
-- Mathematics **is** a challenging subject. (không phải "are")
-- Economics **has** changed significantly.
-- News **is** reported differently across channels.
-- Physics **is** my favourite subject.
-- The United States **is** a federal republic. (tên quốc gia → số ít)
-
-**Danh từ luôn số nhiều (không có dạng số ít):**
-
-- These trousers **are** too long. (trousers, scissors, glasses, jeans → plural)
-- The scissors **are** on the table.
-
-**Số lượng và đơn vị đo:**
-
-- **Five kilometres** **is** a long distance to run. (số lượng + đơn vị → số ít)
-- **Twenty dollars** **is** not enough.
-- **Three months** **is** too long to wait.
-
-## Lỗi thường gặp
-
-### Lỗi 1: Nhìn vào danh từ gần nhất thay vì chủ ngữ thực
-
-- ❌ The quality of the products **have** improved.
-- ✅ The quality **has** improved. ("of the products" là cụm giới từ)
-
-### Lỗi 2: "Everyone/Nobody" + are/were
-
-- ❌ Everyone **are** happy with the decision.
-- ✅ Everyone **is** happy with the decision.
-- ❌ Nobody **were** at the office.
-- ✅ Nobody **was** at the office.
-
-### Lỗi 3: "One of the" + plural verb
-
-- ❌ One of the main problems **are** inequality.
-- ✅ One of the main problems **is** inequality.
-
-### Lỗi 4: "Mathematics / Economics / News" + are
-
-- ❌ Mathematics **are** difficult.
-- ✅ Mathematics **is** difficult.
-- ❌ The news **are** shocking.
-- ✅ The news **is** shocking.
-
-### Lỗi 5: "The number of" + plural verb
-
-- ❌ The number of applicants **have** increased.
-- ✅ The number of applicants **has** increased.
-(Nhưng: A number of applicants **have** applied. ✅)
-
-## Ứng dụng trong IELTS
-
-### Writing Task 1:
-
-- The proportion of people who **use** public transport **has** risen significantly.
-- A number of factors **have** contributed to this trend.
-- The majority of respondents **prefer** working from home.
-- One of the most notable changes **is** the increase in remote working.
-- There **were** several peaks in the data, the most significant of which **was** in 2019.
-
-### Writing Task 2:
-
-- Everyone **deserves** access to quality education.
-- Neither money nor status **guarantees** happiness.
-- What young people **need** **is** better career guidance.
-- The government, along with local authorities, **has** a responsibility to act.
-- A range of solutions **are** available, but none **is** without its challenges.
-
-## Bài tập luyện
-
-### Chọn dạng động từ đúng
-
-1. The list of candidates (is/are) very long.
-2. A number of students (has/have) failed the exam.
-3. Neither the teacher nor the students (was/were) informed about the change.
-4. Everyone in the office (knows/know) about the new policy.
-5. What we need most (is/are) better communication.
-6. Mathematics (is/are) compulsory in all schools.
-7. One of the main reasons for the crisis (is/are) poor management.
-8. The news about the elections (was/were) surprising.
-9. There (is/are) a problem with the system.
-10. The majority of the population (supports/support) the reform.
-
-### Sửa lỗi
-
-1. Each of the students have their own textbook.
-2. The number of tourists visiting the city have increased dramatically.
-3. Nobody were present at the meeting.
-4. One of the most common mistakes are using "there is" with plural nouns.
-5. Economics are one of the most popular courses at university.
-
-### Đáp án
-
-**Chọn động từ:**
-
-1. is | 2. have | 3. were | 4. knows | 5. is | 6. is | 7. is | 8. was | 9. is | 10. supports (hoặc "support" nếu dùng British English)
-
-**Sửa lỗi:**
-
-1. Each of the students **has** their own textbook.
-2. The number of tourists visiting the city **has** increased dramatically.
-3. Nobody **was** present at the meeting.
-4. One of the most common mistakes **is** using "there is" with plural nouns.
-5. Economics **is** one of the most popular courses.
+Đáp án: *The cost of living in major cities **has** risen sharply, so neither young families nor a recent graduate **finds** it easy to save money.* (*The cost* là danh từ chính số ít nên dùng *has*; sau *neither...nor*, chủ ngữ gần nhất là *a recent graduate* số ít nên dùng *finds*.)
 
 ## Tóm tắt nhanh
 
-| Trường hợp | Động từ |
-|-----------|---------|
-| Chủ ngữ số ít (he/she/it/danh từ số ít) | **số ít** (-s) |
-| Chủ ngữ số nhiều (they/danh từ số nhiều) | **số nhiều** |
-| Everyone / nobody / each / either / neither / one | **số ít** |
-| Both / few / many / several | **số nhiều** |
-| All / some / most / none + of the + noun | Tuỳ noun (singular/plural) |
-| "The number of" + plural | **số ít** |
-| "A number of" + plural | **số nhiều** |
-| Either A or B → chia theo | **B (gần nhất)** |
-| One of the + plural noun | **số ít** (vì "one") |
-| What-clause / Gerund phrase | **số ít** |
-| Mathematics / news / economics | Thường số ít trong nghĩa môn học/tin tức; “The economics of the project are complex” là nghĩa khác |
-| Trousers / scissors / jeans | **số nhiều** |
-| 5 km / 20 dollars | Số ít khi là một lượng; số nhiều khi xét từng đơn vị: “The last five kilometres were difficult” |
-
-**Quy tắc vàng:** Xác định **chủ ngữ thực sự** trước — bỏ qua các cụm giới từ xen giữa.
+- Bước đầu tiên luôn là bỏ tạm cụm giới từ (*of, with, in...*) để tìm **danh từ chính** làm chủ ngữ.
+- *Everyone, nobody, each, every, one of the + số nhiều, the number of* luôn đi với động từ **số ít**.
+- *A number of + số nhiều, both, few, many, several* luôn đi với động từ **số nhiều**.
+- *There is/are* chia theo danh từ đứng ngay sau; *either...or / neither...nor* chia theo chủ ngữ **gần động từ nhất**.
+- Danh từ tập hợp có thể đi với số ít hoặc số nhiều theo Anh Mỹ/Anh Anh, nhưng phải **nhất quán** với đại từ trong câu.

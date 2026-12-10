@@ -1,12 +1,8 @@
 ---
-title: Simple Sentence (Câu đơn)
+title: Simple Sentence — Câu đơn
 slug: simple-sentence
 category: sentence-structures
-summary: 'Câu đơn là đơn vị cơ bản nhất của tiếng Anh — một mệnh đề độc lập với đầy
-  đủ chủ ngữ và vị ngữ. Hiểu cấu trúc câu đơn là nền tảng để xây dựng câu phức tạp
-  và tránh câu cụt (fragment) hay câu dính (run-on).
-
-  '
+summary: 'Đọc bài này khi bạn muốn viết và nói câu đơn đúng khung chủ ngữ - động từ, mở rộng ý tự nhiên bằng cụm trạng ngữ hoặc vị ngữ ghép mà không mắc lỗi câu cụt hay câu dính.'
 level: beginner
 tags:
 - sentence-structures
@@ -25,7 +21,7 @@ related_pages:
 compare_with: []
 order: 1
 status: complete
-last_updated: 2026-04-10
+last_updated: 2026-12-10
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -57,7 +53,7 @@ anchors:
   location: '## Dấu hiệu nhận biết'
   type: concept
 - id: simple-sentence.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: simple-sentence.compare-with
   location: '## So sánh với'
@@ -164,338 +160,183 @@ learning_blocks:
           fix: works
           after: at a bank.
         reason_vi: "Bỏ đại từ thừa he vì tiếng Anh không dùng hai chủ ngữ cho cùng một động từ."
+  - id: simple-sentence-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Nhận diện câu đơn mở rộng
+    prompt: "Câu nào vẫn là một câu đơn (simple sentence)?"
+    options:
+      - text: My parents and I visited the museum and enjoyed every exhibit.
+        feedback: Đúng. Câu có chủ ngữ ghép (My parents and I) và vị ngữ ghép (visited... and enjoyed...) nhưng chỉ thuộc một mệnh đề độc lập duy nhất.
+      - text: Although it was late, he kept reviewing his essay.
+        feedback: Sai. "Although" mở đầu một mệnh đề phụ thuộc, nên đây là câu phức (complex sentence).
+      - text: I prefer tea, and my sister usually drinks coffee.
+        feedback: Sai. "And" nối hai mệnh đề độc lập đầy đủ (S + V và S + V), nên đây là câu ghép (compound sentence).
+    correct_index: 0
+    kp_anchor: simple-sentence.recognition
+  - id: simple-sentence-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Xác định mẫu câu cơ bản
+    prompt: "Câu 'She gave me useful feedback after class.' thuộc mẫu nào?"
+    options:
+      - text: S + V + C
+        feedback: Sai. "Me" và "useful feedback" là hai tân ngữ nhận hành động từ "gave", không phải bổ ngữ của chủ ngữ.
+      - text: S + V + O + O (+ A)
+        feedback: Đúng. "She" (S) + "gave" (V) + "me" (tân ngữ gián tiếp) + "useful feedback" (tân ngữ trực tiếp) + "after class" (trạng ngữ tùy chọn).
+      - text: S + V + O + C
+        feedback: Sai. "Useful feedback" không mô tả trạng thái hay danh tính của "me".
+    correct_index: 1
+    kp_anchor: simple-sentence.structure
+  - id: simple-sentence-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Tránh câu cụt và câu dính
+    prompt: "Câu nào đúng ngữ pháp và không mắc lỗi fragment hay run-on?"
+    options:
+      - text: The peaceful sunset over the mountains after the rain.
+        feedback: Sai. Đây chỉ là cụm danh từ, chưa có động từ chính chia thì (câu cụt).
+      - text: She loves reading she goes to the library twice a week.
+        feedback: Sai. Hai mệnh đề độc lập đứng liền nhau không có dấu câu tách hoặc liên từ (câu dính).
+      - text: Many young Vietnamese students study abroad every year.
+        feedback: Đúng. Câu có đầy đủ chủ ngữ chính, động từ chính và trạng ngữ thời gian rõ ràng.
+    correct_index: 2
+    kp_anchor: simple-sentence.common-mistakes
 ---
-
-<!-- learning-block: simple-sentence-core -->
 
 <!-- anchor: simple-sentence.overview -->
 ## Tóm tắt
 
-Câu đơn (simple sentence) là câu có **một mệnh đề độc lập** — tức là có đủ chủ ngữ (subject) và vị ngữ (predicate), và có thể đứng độc lập, diễn đạt ý trọn vẹn.
+Đọc bài này khi bạn muốn viết chắc câu tiếng Anh trước khi ghép lên câu ghép hay câu phức, hoặc hay bị lỗi câu cụt và câu dính trong IELTS Writing. Một **câu đơn** (simple sentence) chỉ gồm đúng **một mệnh đề độc lập** có đủ chủ ngữ và động từ chính diễn đạt ý trọn vẹn, dù câu ngắn vài từ hay được mở rộng rất dài bằng cụm trạng ngữ.
 
-## Tại sao quan trọng
-
-Trong IELTS Speaking, câu đơn là nền tảng cho mọi câu phức tạp hơn. Người học thường mắc hai loại lỗi cơ bản:
-
-- **Câu cụt (Fragment):** Câu thiếu chủ ngữ hoặc động từ — nghe không tự nhiên và bị trừ điểm
-- **Câu dính (Run-on):** Hai câu độc lập ghép lại mà không có dấu câu hoặc liên từ phù hợp
-
-Hiểu câu đơn cũng giúp bạn:
-
-- Biết khi nào thêm thông tin vào câu mà không phá vỡ cấu trúc
-- Đa dạng hoá độ dài câu trong IELTS Speaking Part 2 và Writing Task 2
-- Phân tích câu phức tạp bằng cách tìm mệnh đề cơ bản
-
-## Định nghĩa
-
-**Câu đơn** = một mệnh đề độc lập (independent clause) = Subject + Predicate
-
-- Có **một chủ ngữ chính** (có thể là chủ ngữ ghép)
-- Có **một động từ chính** (có thể là vị ngữ ghép)
-- Diễn đạt **một ý trọn vẹn**
-- Không phụ thuộc vào mệnh đề nào khác
+<!-- learning-block: simple-sentence-core -->
 
 <!-- anchor: simple-sentence.structure -->
 ## Cấu trúc
 
-### 5 mẫu câu cơ bản
+### Năm mẫu câu cơ bản
 
-| Mẫu | Cấu trúc | Ví dụ |
-|-----|---------|-------|
-| SV | Subject + Verb | Birds **fly**. |
-| SVO | Subject + Verb + Object | She **reads books**. |
-| SVC | Subject + Verb + Complement | He **is a teacher**. / The sky **looks blue**. |
-| SVOO | Subject + Verb + Indirect Obj + Direct Obj | She **gave me a gift**. |
-| SVOC | Subject + Verb + Object + Complement | They **called him a hero**. |
+Mọi câu đơn trong tiếng Anh đều xoay quanh năm khung cốt lõi:
 
-Xem sơ đồ tách từng thành phần và phần trạng ngữ tùy chọn ở [Hình 1](#fig-1).
+```
+1. S + V             Birds fly.
+2. S + V + O         She reads books.
+3. S + V + C         He is a teacher. / The sky looks blue.
+4. S + V + O + O     She gave me a gift.
+5. S + V + O + C     They called him a hero.
+```
+
+Trong đó **S** là chủ ngữ (danh từ, đại từ, danh động từ *V-ing* hoặc cụm danh từ), **V** là động từ chính chia thì (hành động, trạng thái hoặc trợ động từ + động từ), **O** là tân ngữ, và **C** là bổ ngữ. Xem sơ đồ tách từng thành phần và phần trạng ngữ tùy chọn ở [Hình 1](#fig-1).
 
 <!-- learning-block: simple-sentence-patterns-fig -->
 
-### Thành phần bắt buộc
+### Mở rộng câu đơn mà vẫn là câu đơn
 
-**Chủ ngữ (Subject)** — "Cái gì / Ai làm việc đó?"
+Bạn có thể làm câu đơn giàu thông tin hơn bằng cụm giới từ, trạng ngữ nơi chốn và thời gian, hoặc ghép hai chủ ngữ / hai động từ chung một chủ ngữ, miễn là **không tạo thêm một mệnh đề có động từ chia thì đứng riêng**:
 
-- Danh từ: *The dog barks.*
-- Đại từ: *She sings.*
-- Danh động từ (Gerund): *Swimming is fun.*
-- Cụm danh từ: *My older sister studies medicine.* (My + older + sister; không phải danh từ ghép)
-
-**Động từ chính (Main Verb)** — "Làm gì / Như thế nào / Là gì?"
-
-- Hành động: *runs, wrote, is studying*
-- Trạng thái: *seems, feels, appears*
-- Trợ động từ + động từ chính: *She **is working**.* / *He **has finished**.*
-
-### Mở rộng câu đơn
-
-Câu đơn có thể mở rộng bằng tân ngữ, trạng ngữ, cụm giới từ… mà vẫn là câu đơn, miễn là không thêm mệnh đề có động từ chia thì. Thêm một mệnh đề phụ hữu hạn sẽ tạo câu phức dù vẫn chỉ có một mệnh đề độc lập.
-
-**Thêm tân ngữ (Object):**
-
-- *She reads.* → *She reads **novels**.*
-
-**Thêm trạng ngữ (Adverbial):**
-
-- *She reads novels.* → *She reads novels **every night**.*
-- *She reads novels **in her bedroom** **before bed**.*
-
-**Dùng chủ ngữ ghép (Compound Subject):**
-
-- *John and Mary work together.*
-- *My parents, my sister, and I went on a trip.*
-
-**Dùng vị ngữ ghép (Compound Predicate):**
-
-- *She woke up, got dressed, and left the house.*
-- *He studies hard but never panics before exams.*
-
-> **Lưu ý quan trọng:** Chủ ngữ ghép hoặc vị ngữ ghép vẫn là câu đơn (simple sentence), không phải câu ghép (compound sentence), miễn là chỉ có một mệnh đề.
+- **Thêm cụm trạng ngữ:** *My younger sister **studies** medicine **at a university in Hanoi**.*
+- **Chủ ngữ ghép (compound subject):** ***John and Mary** work together.*
+- **Vị ngữ ghép (compound predicate):** *She **woke up**, **packed** her bag, and **left** early.*
 
 <!-- anchor: simple-sentence.usage -->
 ## Cách dùng phổ biến
 
-### 1. Câu trần thuật (Declarative Sentence)
+### Bốn mục đích giao tiếp
 
-Đưa ra thông tin hoặc nhận định. Kết thúc bằng dấu chấm (.).
-
-- The sun sets in the west.
-- She has been studying English for three years.
-- My brother works at a technology company in Ho Chi Minh City.
-
-### 2. Câu hỏi (Interrogative Sentence)
-
-Đặt câu hỏi. Kết thúc bằng dấu hỏi (?).
-
-- Do you enjoy reading?
-- Where did she go?
-- Has the meeting started yet?
-
-Câu hỏi đơn giản trong IELTS Speaking Part 1:
-
-- "Do you work or study?" → "I study at university."
-
-### 3. Câu mệnh lệnh (Imperative Sentence)
-
-Ra lệnh hoặc đề nghị. Chủ ngữ "you" được ngầm hiểu, thường bỏ.
-
-- Listen carefully.
-- Please close the window.
-- Don't forget to bring your ID.
-- Never give up on your goals.
-
-Trong IELTS Speaking, imperatives xuất hiện khi đưa ra lời khuyên:
-
-- "Try to practise speaking every day."
-
-### 4. Câu cảm thán (Exclamatory Sentence)
-
-Diễn tả cảm xúc mạnh. Kết thúc bằng dấu chấm than (!). Không phổ biến trong IELTS viết, nhưng tự nhiên trong nói.
-
-- What a beautiful view!
-- How interesting!
-- What an unexpected result that was!
+- **Câu trần thuật:** nêu thông tin hoặc nhận định, kết thúc bằng dấu chấm: *Technology **has transformed** modern communication.*
+- **Câu hỏi:** đảo trợ động từ hoặc dùng từ để hỏi, kết thúc bằng dấu chấm hỏi: ***Has** the meeting **started** yet?*
+- **Câu mệnh lệnh:** đưa lời khuyên hoặc yêu cầu, ngầm hiểu chủ ngữ *you*: *Try to practise speaking every day.*
+- **Câu cảm thán:** bộc lộ cảm xúc trong giao tiếp nói: *What an unexpected result that was!*
 
 <!-- anchor: simple-sentence.recognition -->
 ## Dấu hiệu nhận biết
 
-Không có dấu hiệu cố định cho câu đơn — nhận biết bằng cấu trúc:
+Không có từ khóa cố định cho câu đơn; bạn nhận biết bằng cách đếm mệnh đề:
 
-**Câu ĐƠN nếu:**
-
-- Chỉ có một động từ chính (hoặc vị ngữ ghép nhưng chung một chủ ngữ)
-- Không có liên từ phụ thuộc: *because, although, when, if, since, after, before, while...*
-- Không có mệnh đề quan hệ: *who, which, that…*
-
-**Câu KHÔNG phải câu đơn nếu có:**
-
-- *because* / *although* / *when* / *if* → câu phức (complex sentence)
-- *and* / *but* / *or* nối hai mệnh đề đầy đủ → câu ghép (compound sentence)
-
-## Ví dụ
-
-### Ví dụ cơ bản — phân tích cấu trúc
-
-*"My younger sister **studies** medicine at a prestigious university in Hanoi."*
-
-| Thành phần | Phần trong câu |
-|-----------|---------------|
-| Subject | My younger sister |
-| Verb (main) | studies |
-| Object | medicine |
-| Adverbial | at a prestigious university in Hanoi |
-
-*"She **woke up** early, **packed** her bags, and **left** the house without breakfast."*
-
-- Subject: She
-- Compound predicate: woke up / packed / left
-- Objects: her bags (của packed) / the house (của left)
-- Adverbials: early / without breakfast
-- → Vẫn là **câu đơn** vì chỉ một chủ ngữ, một mệnh đề
-
-### Ví dụ giao tiếp tự nhiên
-
-- "That's **a really good point**." (SVC)
-- "I completely **agree** with you." (S + V + bổ ngữ giới từ with you; completely là trạng từ)
-- "Many young Vietnamese students **study** abroad **every year**." (S + V + trạng ngữ; không có tân ngữ trực tiếp)
-
-### Ví dụ IELTS
-
-**(Speaking Part 1 — ngắn gọn, tự nhiên):**
-"I live with my family in a small apartment near the city centre."
-
-**(Speaking Part 2 — mở rộng câu đơn):**
-"My grandmother taught me a very important lesson about patience and perseverance during a difficult period in my childhood."
-
-**(Writing Task 2 — câu mở đầu đoạn văn):**
-"Technology has transformed modern communication." (câu đơn: một chủ ngữ, một động từ)
-
-<!-- anchor: simple-sentence.common-mistakes -->
-## Lỗi thường gặp
-
-### Lỗi 1: Câu cụt — thiếu chủ ngữ (Fragment)
-
-- ❌ SAI: *Studied very hard for the exam.* (không có chủ ngữ)
-- ✅ ĐÚNG: **She** studied very hard for the exam.
-- ❌ SAI: *Because I was tired.* (mệnh đề phụ đứng một mình)
-- ✅ ĐÚNG: I went to bed early **because I was tired**. (cần mệnh đề chính)
-
-### Lỗi 2: Câu cụt — thiếu động từ (Fragment)
-
-- ❌ SAI: *The beautiful sunset over the mountains.*
-- ✅ ĐÚNG: The beautiful sunset over the mountains **was breathtaking**.
-- **TẠI SAO:** Đây là cụm danh từ, không phải câu — thiếu động từ.
-
-### Lỗi 3: Câu dính — hai câu độc lập không có dấu câu/liên từ (Run-on)
-
-- ❌ SAI: *She loves reading she goes to the library every week.*
-- ✅ ĐÚNG (3 cách sửa):
-  - *She loves reading. She goes to the library every week.* (tách thành 2 câu)
-  - *She loves reading, **and** she goes to the library every week.* (thêm liên từ đẳng lập)
-  - *She loves reading, **so** she goes to the library every week.* (thêm liên từ chỉ kết quả)
-
-### Lỗi 4: Chủ ngữ bị "che khuất" bởi cụm giới từ
-
-- ❌ SAI: *The results of the experiment **was** encouraging.*
-- ✅ ĐÚNG: *The results of the experiment **were** encouraging.*
-- **TẠI SAO:** Chủ ngữ là "results" (số nhiều), không phải "experiment" — cụm giới từ "of the experiment" không ảnh hưởng đến sự hoà hợp chủ-vị.
-
-### Lỗi 5: Thêm chủ ngữ thừa (Pronoun Doubling)
-
-- ❌ SAI: *My brother **he** works at a bank.* (lỗi phổ biến của người Việt)
-- ✅ ĐÚNG: *My brother works at a bank.*
-- **TẠI SAO:** Tiếng Việt hay thêm đại từ để nhấn mạnh ("Anh tôi, anh ấy làm việc ở ngân hàng") nhưng tiếng Anh cấm dùng hai chủ ngữ cho cùng một động từ.
-
-Đối chiếu trực tiếp cách sửa hai lỗi chủ ngữ phổ biến này ở [Hình 2](#fig-2).
-
-<!-- learning-block: simple-sentence-errors-fig -->
-
-### Lưu ý văn phong: chuỗi phối hợp dài
-
-- *I went to the market and I bought vegetables and I cooked dinner and I ate with my family and then I washed the dishes.* đúng cấu trúc phối hợp nhưng nhịp có thể đơn điệu.
-- Có thể tách: *I went to the market to buy vegetables and then cooked dinner. After eating with my family, I washed the dishes.*
+- **Là câu đơn** khi chỉ có **một** cụm chủ ngữ và vị ngữ chính (kể cả khi chủ ngữ ghép hay vị ngữ ghép), không có liên từ phụ thuộc (*because, although, if, when...*) và không có mệnh đề quan hệ (*who, which, that...*).
+- **Không phải câu đơn** khi có hai mệnh đề độc lập nối bằng *and, but, so* (câu ghép), hoặc có ít nhất một mệnh đề phụ thuộc (câu phức).
 
 <!-- anchor: simple-sentence.compare-with -->
 ## So sánh với
 
-### Simple vs. Compound vs. Complex Sentence
+| Loại câu | Thành phần mệnh đề | Ví dụ |
+|----------|-------------------|-------|
+| **Simple** | 1 mệnh đề độc lập | *She studies English every evening.* |
+| **Compound** | Từ 2 mệnh đề độc lập + liên từ đẳng lập | *She studies English, **and** she practises speaking daily.* |
+| **Complex** | 1 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | ***Although** she is busy, she studies English.* |
+| **Compound-Complex** | Từ 2 mệnh đề độc lập + từ 1 mệnh đề phụ thuộc | *She studies hard **because** she wants Band 7, **and** her scores are rising.* |
 
-| Loại câu | Cấu trúc | Ví dụ |
-|----------|---------|-------|
-| **Simple** | 1 independent clause | *She studies English.* |
-| **Compound** | 2+ independent clauses + coordinating conjunction | *She studies English, **and** she practises every day.* |
-| **Complex** | 1 independent + 1+ dependent clause | ***Although** she is busy, she studies English.* |
-| **Compound-Complex** | 2+ independent + 1+ dependent | *She studies hard **because** she wants to improve, **and** her scores are rising.* |
+<!-- anchor: simple-sentence.common-mistakes -->
+## Lỗi người Việt hay gặp
 
-**Trong IELTS Writing Task 2,** sử dụng đa dạng các loại câu sẽ tăng điểm **Grammatical Range and Accuracy**.
+Tiếng Việt thường lược chủ ngữ khi ngữ cảnh rõ ("Đi học về rồi.", "Đẹp quá!"), nhưng tiếng Anh **bắt buộc có chủ ngữ** trong câu trần thuật (kể cả chủ ngữ giả như *It is raining*, *There is a problem*). Dưới đây là năm lỗi hay gặp khi viết câu đơn:
 
-## Lưu ý cho người học Việt Nam
+### Lỗi 1: Câu cụt thiếu chủ ngữ hoặc chỉ là mệnh đề phụ
 
-**Câu tiếng Việt linh hoạt hơn tiếng Anh** — tiếng Việt thường bỏ chủ ngữ khi ngữ cảnh rõ ràng:
+- **Sai:** *Studied very hard for the exam.* / *Because I was tired.*
+- **Đúng:** ***She** studied very hard for the exam.* / *I went to bed early **because I was tired**.*
+- **Vì sao:** Tiếng Anh không cho phép câu trần thuật thiếu chủ ngữ, và một mệnh đề bắt đầu bằng *because* chưa thể đứng độc lập thành câu hoàn chỉnh.
 
-- "Đi học về rồi." *(ngầm hiểu chủ ngữ là "Tôi/Em")*
-- "Ăn cơm chưa?" *(không có chủ ngữ)*
+### Lỗi 2: Câu cụt thiếu động từ chính
 
-Tiếng Anh **bắt buộc có chủ ngữ** trong hầu hết mọi câu (trừ câu mệnh lệnh). Cần đặc biệt chú ý:
+- **Sai:** *The beautiful sunset over the mountains.*
+- **Đúng:** *The beautiful sunset over the mountains **was** breathtaking.*
+- **Vì sao:** Cụm danh từ dài chỉ mới đóng vai trò chủ ngữ, vẫn cần một động từ chia thì để hoàn thiện vị ngữ.
 
-- Câu thời tiết: *It is raining.* (không phải "Raining.")
-- Câu trình bày: *There is a problem.* (không phải "Is a problem.")
-- Câu mô tả: *It is beautiful here.* (không phải "Is very beautiful.")
+### Lỗi 3: Câu dính (run-on) không tách mệnh đề
 
-**Mẹo kiểm tra câu của bạn:**
+- **Sai:** *She loves reading she goes to the library every week.*
+- **Đúng:** *She loves reading, **so** she goes to the library every week.* (hoặc tách bằng dấu chấm thành hai câu)
+- **Vì sao:** Hai mệnh đề độc lập đứng cạnh nhau bắt buộc phải tách bằng dấu chấm, dấu chấm phẩy, hoặc dấu phẩy + liên từ phù hợp.
 
-1. Tìm động từ chính → đó là trung tâm của câu
-2. Hỏi "Ai/Cái gì + [động từ]?" → đó là chủ ngữ
-3. Nếu không tìm được → câu bị cụt (fragment)
-4. Nếu có hai cặp chủ ngữ–động từ mà không có liên từ/dấu câu phù hợp → câu dính (run-on)
+### Lỗi 4: Chia sai động từ vì cụm giới từ che khuất chủ ngữ
 
-## Ứng dụng trong IELTS
+- **Sai:** *The results of the experiment **was** encouraging.*
+- **Đúng:** *The results of the experiment **were** encouraging.*
+- **Vì sao:** Danh từ chính là *results* (số nhiều), còn *of the experiment* chỉ là phần mở rộng đứng xen giữa.
 
-### IELTS Speaking
-- **Part 1 (ngắn gọn):** Dùng câu đơn rõ ràng để trả lời trực tiếp, sau đó thêm chi tiết bằng câu phức.
-  - "I work as a teacher. **Although** I find it challenging at times, I really enjoy it."
-- **Part 2 (kể chuyện):** Kết hợp câu đơn ngắn với câu dài để tạo nhịp điệu tự nhiên.
+### Lỗi 5: Lặp đại từ chủ ngữ
 
-### IELTS Writing
-- Mỗi đoạn văn nên bắt đầu bằng **topic sentence** — thường là câu đơn rõ ràng.
-- Tránh viết quá nhiều câu đơn liên tiếp (monotonous) — xen kẽ câu phức để tăng **Grammatical Range and Accuracy**.
+- **Sai:** *My brother **he** works at a bank.*
+- **Đúng:** *My brother works at a bank.*
+- **Vì sao:** Tiếng Việt hay thêm đại từ nhắc lại chủ ngữ để nhấn mạnh, nhưng tiếng Anh không dùng hai chủ ngữ cho cùng một động từ.
 
-## Bài tập luyện
+Xem đối chiếu trực tiếp hai lỗi chủ ngữ này ở [Hình 2](#fig-2).
 
-### Xác định loại câu
+<!-- learning-block: simple-sentence-errors-fig -->
 
-Mỗi câu là Simple (S), Compound (C) hay Complex (CX)?
+## Dùng trong IELTS
 
-1. The teacher explained the grammar rule clearly.
-2. She worked hard, but she didn't pass the exam.
-3. Although it was late, he continued studying.
-4. My parents and I visited the museum and enjoyed every exhibit.
-5. I like coffee, and my sister prefers tea.
+### Speaking Part 1 và Part 2 · trả lời trực diện và tạo nhịp điệu
 
-### Sửa lỗi
+- *I live with my family in a small apartment near the city centre.* (Part 1 rõ ràng, tự nhiên)
+- *My grandmother taught me an important lesson about patience during a difficult time in my childhood.* (Part 2 mở rộng bằng cụm giới từ)
 
-1. The children in the park. (thiếu động từ)
-2. My sister she is a nurse. (chủ ngữ kép)
-3. I love reading I go to the library every week. (câu dính)
-4. Because I wanted to improve my English. (câu cụt)
-5. The list of items are on the desk. (chủ ngữ bị che)
+### Writing Task 2 · câu chủ đề rõ ràng
 
-### Viết câu đơn mở rộng
+- *Technology **has transformed** modern communication.* (câu chủ đề đầu đoạn sắc nét, sau đó mới nối bằng câu phức để tăng Grammatical Range and Accuracy)
 
-Bắt đầu từ câu đơn giản, thêm thông tin:
+## Tự kiểm tra
 
-1. *She studies.* → (thêm tân ngữ + trạng ngữ)
-2. *He works.* → (thêm adverbial về địa điểm + thời gian)
-3. *They play.* → (thêm compound predicate)
+<!-- learning-block: simple-sentence-check-1 -->
 
-### Đáp án
+<!-- learning-block: simple-sentence-check-2 -->
 
-**Loại câu:**
+<!-- learning-block: simple-sentence-check-3 -->
 
-1. S (Simple) — một mệnh đề
-2. C (Compound) — "but" nối hai mệnh đề độc lập
-3. CX (Complex) — "although" tạo mệnh đề phụ
-4. S (Simple) — chủ ngữ ghép + vị ngữ ghép, nhưng chỉ một mệnh đề
-5. C (Compound) — "and" nối hai mệnh đề độc lập
+**Câu 4. Sửa câu cụt hoặc câu dính sau trước khi xem đáp án.**
 
-**Sửa lỗi:**
+*My sister she works in Da Nang she teaches chemistry at a high school.*
 
-1. The children **played** in the park. (thêm động từ)
-2. My sister is a nurse. (bỏ "she")
-3. I love reading. I go to the library every week. (tách câu)
-4. I studied hard because I wanted to improve my English. (thêm mệnh đề chính)
-5. The list of items **is** on the desk. (chủ ngữ là list, số ít)
-
-**Câu mở rộng (ví dụ):**
-
-1. She studies English grammar every evening at the library.
-2. He works at an international company in the city centre from 9 to 6.
-3. They played football, laughed, and relaxed in the park all afternoon.
+Đáp án: *My sister works in Da Nang, **and** she teaches chemistry at a high school.* (Bỏ đại từ thừa *she* sau *My sister*, và nối hai mệnh đề độc lập bằng dấu phẩy + liên từ *and* hoặc tách thành hai câu.)
 
 ## Tóm tắt nhanh
-1. Câu đơn = **1 mệnh đề độc lập** = Subject + Verb (+ mở rộng tuỳ ý)
-2. **4 loại:** Trần thuật (.), Hỏi (?), Mệnh lệnh (. hoặc !), Cảm thán (!)
-3. **5 mẫu cấu trúc:** SV, SVO, SVC, SVOO, SVOC
-4. Có thể mở rộng bằng: trạng ngữ, chủ ngữ ghép, vị ngữ ghép — vẫn là câu đơn
-5. Lỗi phổ biến: câu cụt (fragment — thiếu S hoặc V), câu dính (run-on — hai câu không có liên từ), chủ ngữ kép ("My brother he works")
-6. **Kiểm tra nhanh:** Tìm động từ chính → tìm chủ ngữ → câu hoàn chỉnh?
+
+- Một câu đơn luôn chỉ có **một mệnh đề độc lập** xoay quanh 5 mẫu cơ bản: SV, SVO, SVC, SVOO, SVOC.
+- Mở rộng bằng trạng ngữ, cụm giới từ, chủ ngữ ghép hoặc vị ngữ ghép không biến câu đơn thành câu ghép hay câu phức.
+- Luôn kiểm tra đủ **chủ ngữ + động từ chính chia thì** để tránh lỗi câu cụt (fragment).
+- Không ghép hai mệnh đề độc lập liền nhau mà thiếu dấu chấm hoặc liên từ nối (lỗi run-on).
+- Không lặp đại từ sau chủ ngữ danh từ (*My brother he works* -> *My brother works*).
