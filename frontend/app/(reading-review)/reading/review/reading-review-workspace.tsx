@@ -56,6 +56,7 @@ import {
 import { getBrowserJson } from '@/lib/browser-api';
 import {
   READING_MULTI_WEAK_ERROR_MODEL,
+  READING_MULTI_WEAK_TIMEOUT_MS,
   resolveReadingMultiWeakModel,
 } from '@/lib/reading-review-multi-weak.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
@@ -732,18 +733,30 @@ export function ReadingReviewWorkspace() {
     const currentOwnerKey = ownerKey;
     const controller = new AbortController();
     let disposed = false;
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (disposed || settled) return;
+      settled = true;
+      controller.abort();
+      setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
+    }, READING_MULTI_WEAK_TIMEOUT_MS);
     setDiagnostic({ ownerKey: currentOwnerKey, status: 'loading' });
     void getBrowserJson('/api/reading/diagnostic', undefined, controller.signal, { noRedirect: true })
       .then((payload) => {
-        if (disposed || controller.signal.aborted) return;
+        window.clearTimeout(timeoutId);
+        if (disposed || settled || controller.signal.aborted) return;
+        settled = true;
         setDiagnostic({ ownerKey: currentOwnerKey, status: 'ready', payload });
       })
       .catch(() => {
-        if (disposed || controller.signal.aborted) return;
+        window.clearTimeout(timeoutId);
+        if (disposed || settled || controller.signal.aborted) return;
+        settled = true;
         setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
       });
     return () => {
       disposed = true;
+      window.clearTimeout(timeoutId);
       controller.abort();
     };
   }, [data?.attemptId, data?.preview, ownerKey, params?.anonId, phase, status]);
@@ -758,9 +771,9 @@ export function ReadingReviewWorkspace() {
     if (diagnostic.status === 'error') {
       return READING_MULTI_WEAK_ERROR_MODEL;
     }
-    const model = resolveReadingMultiWeakModel(diagnostic.payload, data.attemptId, SKILL_LABELS, params);
+    const model = resolveReadingMultiWeakModel(diagnostic.payload, data.attemptId, SKILL_LABELS);
     return model.mode === 'hidden' ? null : model;
-  }, [data?.attemptId, data?.preview, diagnostic, ownerKey, params, phase, status]);
+  }, [data?.attemptId, data?.preview, diagnostic, ownerKey, params?.anonId, phase, status]);
 
   useEffect(() => {
     setVocabUnits({});

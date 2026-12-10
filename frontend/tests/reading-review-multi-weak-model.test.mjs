@@ -63,17 +63,19 @@ describe('reading-review-multi-weak helper', () => {
     assert.equal(out.items[2].practiceHref, '/reading/skill?skill=writer_view_TFNG');
   });
 
-  test('returns stale_attempt when selected_attempt_id differs from current attemptId and preserves review context', () => {
+  test('returns stale_attempt when selected_attempt_id differs from current attemptId without carrying old from/sitting', () => {
     const out = resolveReadingMultiWeakModel(
       { selected_attempt_id: 'a-latest', attempts_considered: 4, skills: [makeSkill('inference')] },
       'a-old',
       LABELS,
-      { from: 'mock', sittingId: 'sit-1' },
     );
     assert.equal(out.mode, 'stale_attempt');
     assert.equal(out.message, 'Phân tích nhiều lượt tính theo lượt mới nhất');
-    assert.equal(out.latestHref, '/reading/review?attempt_id=a-latest&from=mock&sitting=sit-1');
+    assert.equal(out.latestHref, '/reading/review?attempt_id=a-latest');
     assert.deepEqual(out.items, []);
+    assert.equal(readingReviewAttemptHref('a-latest'), '/reading/review?attempt_id=a-latest');
+    assert.equal(out.latestHref.includes('from='), false);
+    assert.equal(out.latestHref.includes('sitting='), false);
   });
 
   test('returns empty message when no skill qualifies after filtering', () => {

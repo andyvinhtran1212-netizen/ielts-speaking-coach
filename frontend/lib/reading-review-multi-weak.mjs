@@ -3,6 +3,7 @@ import { readingSkillPracticeHref } from './reading-review-model.mjs';
 export const READING_MULTI_WEAK_TITLE = 'Điểm yếu qua nhiều lượt';
 export const READING_MULTI_WEAK_ERROR_MESSAGE = 'Chưa tải được phân tích nhiều lượt';
 export const READING_MULTI_WEAK_STALE_MESSAGE = 'Phân tích nhiều lượt tính theo lượt mới nhất';
+export const READING_MULTI_WEAK_TIMEOUT_MS = 5000;
 
 export const READING_MULTI_WEAK_ERROR_MODEL = Object.freeze({
   mode: 'error',
@@ -48,22 +49,17 @@ function finiteNumber(value) {
 }
 
 /**
- * Build an internal Reading review href for opening the latest attempt while
- * preserving allowlisted origin parameters (`from` and `sitting`).
+ * Build an internal Reading review href for opening the latest attempt without
+ * carrying incompatible origin params (`from` / `sitting`) from an older review.
  *
  * @param {string | null | undefined} attemptId
- * @param {{ from?: string | null, sittingId?: string | null } | null | undefined} [params]
  * @returns {string | null}
  */
-export function readingReviewAttemptHref(attemptId, params = null) {
+export function readingReviewAttemptHref(attemptId) {
   const id = cleanText(attemptId);
   if (!id) return null;
   const search = new URLSearchParams();
   search.set('attempt_id', id);
-  const from = cleanText(params?.from);
-  const sitting = cleanText(params?.sittingId);
-  if (from) search.set('from', from);
-  if (sitting) search.set('sitting', sitting);
   return `/reading/review?${search.toString()}`;
 }
 
@@ -121,14 +117,12 @@ function hiddenModel(attemptsConsidered = 0) {
  * @param {unknown} raw
  * @param {string | null | undefined} currentAttemptId
  * @param {Record<string, string> | null | undefined} [skillLabels]
- * @param {{ from?: string | null, sittingId?: string | null } | null | undefined} [reviewParams]
  * @returns {MultiWeakModel}
  */
 export function resolveReadingMultiWeakModel(
   raw,
   currentAttemptId,
   skillLabels = {},
-  reviewParams = null,
 ) {
   if (!raw || typeof raw !== 'object') {
     return { ...READING_MULTI_WEAK_ERROR_MODEL, items: [] };
@@ -152,7 +146,7 @@ export function resolveReadingMultiWeakModel(
       title: READING_MULTI_WEAK_TITLE,
       attemptsConsidered,
       latestAttemptId,
-      latestHref: readingReviewAttemptHref(latestAttemptId, reviewParams),
+      latestHref: readingReviewAttemptHref(latestAttemptId),
       latestLabel: 'Mở lượt mới nhất',
       message: READING_MULTI_WEAK_STALE_MESSAGE,
       items: [],

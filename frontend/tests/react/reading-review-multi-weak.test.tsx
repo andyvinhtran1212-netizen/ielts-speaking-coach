@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ReadingReviewWorkspace } from '@/app/(reading-review)/reading/review/reading-review-workspace';
+import { READING_MULTI_WEAK_TIMEOUT_MS } from '@/lib/reading-review-multi-weak.mjs';
 
 let authState: { status: 'signed-in' | 'signed-out'; user: { id: string } | null } = {
   status: 'signed-in',
@@ -235,27 +236,100 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
   });
 
-  it('resets and reloads diagnostic state cleanly when auth.user.id switches accounts', async () => {
-    getWith.mockImplementation((endpoint: string) => {
+  it('resets and guards against late first-account diagnostic resolution when auth.user.id switches accounts', async () => {
+    let resolveLearner1!: (value: unknown) => void;
+    let learner1Signal: AbortSignal | undefined;
+    getWith.mockImplementation((endpoint: string, _headers?: unknown, opts?: { signal?: AbortSignal }) => {
       if (endpoint === '/api/reading/diagnostic') {
+        if (authState.user?.id === 'learner-1') {
+          learner1Signal = opts?.signal;
+          return new Promise((resolve) => { resolveLearner1 = resolve; });
+        }
         return Promise.resolve({
           selected_attempt_id: 'attempt-current',
-          attempts_considered: authState.user?.id === 'learner-1' ? 3 : 1,
-          skills: authState.user?.id === 'learner-1' ? [diagnosticSkill('inference', { current: [1, 5] })] : [],
+          attempts_considered: 3,
+          skills: [diagnosticSkill('scanning', { level: 'weak', current: [1, 4] })],
         });
       }
       return Promise.resolve(reviewFixture());
     });
 
     const view = render(<ReadingReviewWorkspace />);
-    await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
+    await waitFor(() => { expect(learner1Signal).toBeDefined(); });
 
     authState = { status: 'signed-in', user: { id: 'learner-2' } };
     view.rerender(<ReadingReviewWorkspace />);
-    await screen.findByText('Reading Multi-Weak Fixture');
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Điểm yếu qua nhiều lượt/ })).toBeNull();
+    expect(learner1Signal?.aborted).toBe(true);
+
+    const toggle = await screen.findByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
+    fireEvent.click(toggle);
+    const panel = document.getElementById('rr-multi-weak-panel') as HTMLElement;
+    expect(within(panel).getByText('Định vị thông tin')).toBeTruthy();
+
+    await act(async () => {
+      resolveLearner1({
+        selected_attempt_id: 'attempt-current',
+        attempts_considered: 4,
+        skills: [diagnosticSkill('inference', { level: 'weak', current: [0, 5] })],
+      });
+      await Promise.resolve();
     });
+
+    expect(within(panel).getByText('Định vị thông tin')).toBeTruthy();
+    expect(within(panel).queryByText('Suy luận')).toBeNull();
+  });
+
+  it('shows the Vietnamese fallback after timeout when diagnostic hangs and cleans up timers on unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      let diagnosticSignal: AbortSignal | undefined;
+      getWith.mockImplementation((endpoint: string, _headers?: unknown, opts?: { signal?: AbortSignal }) => {
+        if (endpoint === '/api/reading/diagnostic') {
+          diagnosticSignal = opts?.signal;
+          return new Promise(() => {});
+        }
+        return Promise.resolve(reviewFixture());
+      });
+
+      const view = render(<ReadingReviewWorkspace />);
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+      expect(screen.getByText('What does the author imply?')).toBeTruthy();
+      expect(diagnosticSignal).toBeDefined();
+
+      await act(async () => {
+        vi.advanceTimersByTime(READING_MULTI_WEAK_TIMEOUT_MS);
+        await Promise.resolve();
+      });
+
+      expect(diagnosticSignal?.aborted).toBe(true);
+      const toggle = screen.getByRole('button', { name: /Điểm yếu qua nhiều lượt/ });
+      fireEvent.click(toggle);
+      expect(screen.getByRole('status').textContent).toBe('Chưa tải được phân tích nhiều lượt');
+
+      view.unmount();
+      getWith.mockClear();
+      let pendingSignal: AbortSignal | undefined;
+      getWith.mockImplementation((endpoint: string, _headers?: unknown, opts?: { signal?: AbortSignal }) => {
+        if (endpoint === '/api/reading/diagnostic') {
+          pendingSignal = opts?.signal;
+          return new Promise(() => {});
+        }
+        return Promise.resolve(reviewFixture());
+      });
+
+      const view2 = render(<ReadingReviewWorkspace />);
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+      expect(pendingSignal).toBeDefined();
+      view2.unmount();
+      expect(pendingSignal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shows a Vietnamese fallback without blocking review when diagnostic API fails', async () => {
@@ -324,7 +398,7 @@ describe('ReadingReviewWorkspace multi-attempt weakness block (RD-REVIEW-MULTI-W
     expect(within(section).queryByText(/Gộp/)).toBeNull();
     expect(within(section).queryByText(/Xu hướng/)).toBeNull();
     const latestLink = within(section).getByRole('link', { name: 'Mở lượt mới nhất' });
-    expect(latestLink.getAttribute('href')).toBe('/reading/review?attempt_id=attempt-newest&from=mock&sitting=sit-9');
+    expect(latestLink.getAttribute('href')).toBe('/reading/review?attempt_id=attempt-newest');
     expect(section.textContent || '').not.toMatch(/(^|[^\p{L}])đề(?=[^\p{L}]|$)/iu);
   });
 });
