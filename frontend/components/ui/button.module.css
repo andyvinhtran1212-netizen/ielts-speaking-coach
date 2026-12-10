@@ -1,12 +1,12 @@
-/* UIBASE-0056 Button (ThanhPhan §1). Only var(--av2-*), no hex. Radius 2px, no shadow. */
+/* UIBASE-0056 Button (ThanhPhan §1). var(--av2-*) with --av-* / system fallbacks, no hex. Radius 2px, no shadow. */
 .button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 var(--av2-space-8);
-  border: var(--av2-rule-w) solid transparent;
-  border-radius: var(--av2-radius);
-  font: var(--av2-fw-strong) var(--av2-fs-16) / 1.2 var(--av2-font-sans, system-ui, sans-serif);
+  padding: 0 var(--av2-space-8, 20px);
+  border: var(--av2-rule-w, 1px) solid transparent;
+  border-radius: var(--av2-radius, 2px);
+  font: var(--av2-fw-strong, var(--av-fw-semibold, 600)) var(--av2-fs-16, var(--av-fs-base, 16px)) / 1.2 var(--av2-font-sans, var(--av-font-sans, system-ui, sans-serif));
   text-decoration: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -18,60 +18,60 @@
  * these come before the state rules below so hover/disabled still win.
  */
 .button.button { text-decoration: none; }
-.primary.primary { color: var(--av2-on-accent); }
-.secondary.secondary { color: var(--av2-ink); }
-.text.text { color: var(--av2-link); text-decoration: underline; }
-.danger.danger { color: var(--av2-danger); }
+.primary.primary { color: var(--av2-on-accent, var(--av-text-on-primary, AccentColorText)); }
+.secondary.secondary { color: var(--av2-ink, var(--av-text-primary, CanvasText)); }
+.text.text { color: var(--av2-link, var(--av-primary, LinkText)); text-decoration: underline; }
+.danger.danger { color: var(--av2-danger, var(--av-error, CanvasText)); }
 
-.lg { min-height: var(--av2-control-lg); }
-.md { min-height: var(--av2-control-md); }
-.sm { min-height: var(--av2-control-sm); padding: 0 var(--av2-space-6); font-size: var(--av2-fs-15); }
+.lg { min-height: var(--av2-control-lg, 48px); }
+.md { min-height: var(--av2-control-md, var(--av-control-min-height, 44px)); }
+.sm { min-height: var(--av2-control-sm, 36px); padding: 0 var(--av2-space-6, 12px); font-size: var(--av2-fs-15, 15px); }
 
 /* The busy label sits in the same grid cell as the normal one, so the button keeps its width. */
 .stack { display: inline-grid; }
 .stack > * { grid-area: 1 / 1; }
-.label { display: inline-flex; align-items: center; justify-content: center; gap: var(--av2-space-4); }
+.label { display: inline-flex; align-items: center; justify-content: center; gap: var(--av2-space-4, 8px); }
 .hidden { visibility: hidden; }
 .icon { display: inline-flex; }
 
 /* data-demo-state is only set by /ui-library, to show hover and focus in a static screenshot. */
-.button[data-demo-state='focus'] { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); }
+.button[data-demo-state='focus'] { outline: var(--av2-focus, 3px solid var(--av-border-focus, CanvasText)); outline-offset: var(--av2-focus-offset, 2px); }
 
-.primary { background: var(--av2-accent); border-color: var(--av2-accent); color: var(--av2-on-accent); }
+.primary { background: var(--av2-accent, var(--av-primary, AccentColor)); border-color: var(--av2-accent, var(--av-primary, AccentColor)); color: var(--av2-on-accent, var(--av-text-on-primary, AccentColorText)); }
 .primary:hover:not(:disabled):not([aria-disabled='true']),
-.primary[data-demo-state='hover'] { background: var(--av2-accent-hover); border-color: var(--av2-accent-hover); }
+.primary[data-demo-state='hover'] { background: var(--av2-accent-hover, var(--av-primary-hover, AccentColor)); border-color: var(--av2-accent-hover, var(--av-primary-hover, AccentColor)); }
 .primary:disabled,
-.primary[aria-disabled='true']:not([aria-busy='true']) { background: var(--av2-off); border-color: var(--av2-off); color: var(--av2-muted); }
+.primary[aria-disabled='true']:not([aria-busy='true']) { background: var(--av2-off, var(--av-surface-sunken, ButtonFace)); border-color: var(--av2-off, var(--av-surface-sunken, ButtonFace)); color: var(--av2-muted, var(--av-text-muted, GrayText)); }
 
-.secondary { background: var(--av2-surface); border-color: var(--av2-ink); color: var(--av2-ink); }
+.secondary { background: var(--av2-surface, var(--av-surface-card, Canvas)); border-color: var(--av2-ink, var(--av-text-primary, CanvasText)); color: var(--av2-ink, var(--av-text-primary, CanvasText)); }
 .secondary:hover:not(:disabled):not([aria-disabled='true']),
-.secondary[data-demo-state='hover'] { background: var(--av2-tint); }
+.secondary[data-demo-state='hover'] { background: var(--av2-tint, var(--av-surface-sunken, ButtonFace)); }
 .secondary:disabled,
-.secondary[aria-disabled='true']:not([aria-busy='true']) { border-color: var(--av2-rule); color: var(--av2-muted); }
+.secondary[aria-disabled='true']:not([aria-busy='true']) { border-color: var(--av2-rule, var(--av-border-default, GrayText)); color: var(--av2-muted, var(--av-text-muted, GrayText)); }
 
 .text {
-  min-height: var(--av2-control-md);
+  min-height: var(--av2-control-md, var(--av-control-min-height, 44px));
   padding: 0;
   background: transparent;
   border: 0;
-  color: var(--av2-link);
+  color: var(--av2-link, var(--av-primary, LinkText));
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.text.sm { min-height: var(--av2-control-sm); }
-.text.lg { min-height: var(--av2-control-lg); }
+.text.sm { min-height: var(--av2-control-sm, 36px); }
+.text.lg { min-height: var(--av2-control-lg, 48px); }
 .text:hover:not(:disabled):not([aria-disabled='true']),
-.text[data-demo-state='hover'] { color: var(--av2-ink); }
+.text[data-demo-state='hover'] { color: var(--av2-ink, var(--av-text-primary, CanvasText)); }
 .text:focus-visible,
-.text[data-demo-state='focus'] { padding: 0 var(--av2-space-2); }
+.text[data-demo-state='focus'] { padding: 0 var(--av2-space-2, 4px); }
 .text:disabled,
-.text[aria-disabled='true'] { color: var(--av2-muted); text-decoration: none; }
+.text[aria-disabled='true'] { color: var(--av2-muted, var(--av-text-muted, GrayText)); text-decoration: none; }
 
-.danger { background: var(--av2-surface); border-color: var(--av2-danger); color: var(--av2-danger); }
+.danger { background: var(--av2-surface, var(--av-surface-card, Canvas)); border-color: var(--av2-danger, var(--av-error, CanvasText)); color: var(--av2-danger, var(--av-error, CanvasText)); }
 .danger:hover:not(:disabled):not([aria-disabled='true']),
-.danger[data-demo-state='hover'] { background: var(--av2-danger); color: var(--av2-on-accent); }
+.danger[data-demo-state='hover'] { background: var(--av2-danger, var(--av-error, CanvasText)); color: var(--av2-on-accent, var(--av-text-on-primary, Canvas)); }
 .danger:disabled,
-.danger[aria-disabled='true']:not([aria-busy='true']) { border-color: var(--av2-rule); color: var(--av2-muted); }
+.danger[aria-disabled='true']:not([aria-busy='true']) { border-color: var(--av2-rule, var(--av-border-default, GrayText)); color: var(--av2-muted, var(--av-text-muted, GrayText)); }
 
 .button:disabled,
 .button[aria-disabled='true'] { cursor: not-allowed; }
