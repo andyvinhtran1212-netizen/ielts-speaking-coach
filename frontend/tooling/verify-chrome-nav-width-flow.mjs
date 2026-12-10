@@ -1,6 +1,6 @@
 // U-20 browser regression: the signed-in <aver-chrome> nav must never wrap to
 // several rows and /home must never scroll sideways between the phone and
-// desktop layouts. At 721px the eight-link row used to wrap to three rows and
+// desktop layouts. At 721px the nine-link row used to wrap to three rows and
 // the hero stats widened the page by ~13px. Auth and every API read are
 // fixture-backed; no request leaves the browser and nothing is written.
 import { existsSync } from 'node:fs';
@@ -123,7 +123,7 @@ try {
     const m = await measure(page);
     check(`${width}px: no horizontal scroll`, m.scrollWidth <= m.innerWidth,
       `scrollWidth ${m.scrollWidth} vs innerWidth ${m.innerWidth}`);
-    const singleRow = m.linksVisible === 8 && m.linkTops.length === 1
+    const singleRow = m.linksVisible === 9 && m.linkTops.length === 1
       && m.linksHeight <= m.tallestLink + 1 && m.pillNameLines <= 1;
     check(`${width}px: nav is one row or behind the hamburger`, m.hamburger
       ? m.linksVisible === 0
@@ -139,12 +139,12 @@ try {
       await toggle.focus();
       await page.keyboard.press('Enter');
       const opened = await toggle.getAttribute('aria-expanded') === 'true'
-        && await menu.getByRole('link').count() === 8
+        && await menu.getByRole('link').count() === 9
         && await menu.getByRole('link', { name: 'Trang chủ', exact: true }).getAttribute('aria-current') === 'page';
       const heights = await menu.getByRole('link').evaluateAll(
         (links) => links.map((a) => a.getBoundingClientRect().height),
       );
-      check('900px: disclosure opens all eight links with 44px targets',
+      check('900px: disclosure opens all nine links with 44px targets',
         opened && heights.every((h) => h >= 44), heights.map(Math.round).join(','));
       const openScroll = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
       check('900px: open menu adds no horizontal scroll', openScroll);
