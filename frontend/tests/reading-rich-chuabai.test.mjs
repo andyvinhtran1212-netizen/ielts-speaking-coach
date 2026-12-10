@@ -183,8 +183,8 @@ describe('toggle-fix — "Xem/Ẩn lời giải" actually expands/collapses', ()
     assert.equal(label.textContent, 'Xem lời giải');
   });
 
-  test('toggle handler is not coupled to source locate — verified in CSS [hidden]', () => {
-    assert.ok(true);
+  test('CSS enforces [hidden] collapse on .rr-card__detail and separates toggle from highlight', () => {
+    assert.match(css, /\.rr-card__detail\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
   });
 
   test('Bug 1 — toggle pinned truly flush (no top gap): pane top padding zeroed', () => {

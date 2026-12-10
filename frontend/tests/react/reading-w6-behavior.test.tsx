@@ -1,8 +1,15 @@
 import type { ReactNode } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const apiState = vi.hoisted(() => ({
+  get: vi.fn(),
+  getWith: vi.fn(),
+  post: vi.fn(),
+  postWith: vi.fn(),
+}));
 const nav = vi.hoisted(() => ({ params: new URLSearchParams('') }));
+const originalLocation = window.location;
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params }));
 vi.mock('next/font/google', () => ({
@@ -38,15 +45,26 @@ let apiGet: ReturnType<typeof vi.fn>;
 let apiGetWith: ReturnType<typeof vi.fn>;
 let apiPost: ReturnType<typeof vi.fn>;
 let apiPostWith: ReturnType<typeof vi.fn>;
-const originalLocation = window.location;
 
 beforeEach(() => {
   localStorage.clear();
   nav.params = new URLSearchParams('');
-  apiGet = vi.fn();
-  apiGetWith = vi.fn();
-  apiPost = vi.fn();
-  apiPostWith = vi.fn();
+  apiGet = apiState.get;
+  apiGetWith = apiState.getWith;
+  apiPost = apiState.post;
+  apiPostWith = apiState.postWith;
+  apiGet.mockReset();
+  apiGetWith.mockReset();
+  apiPost.mockReset();
+  apiPostWith.mockReset();
+  delete (window as any).AVER_RUNTIME_CONFIG;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  if (typeof window.matchMedia !== 'function') {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    });
+  }
   Object.defineProperty(window, 'api', {
     configurable: true,
     value: {
@@ -76,6 +94,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  delete (window as any).AVER_RUNTIME_CONFIG;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
   document.body.className = '';
   window.history.replaceState(null, '', '/');
@@ -122,19 +142,25 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     miniView.unmount();
   });
 
-  it('ReadingDetail renders 2-pane data-count="2" without grammar and all three Vietnamese pane labels with grammar', async () => {
+  it('ReadingDetail renders 0-tab without tablist, 2-pane data-count="2", and 3-pane Grammar tab with InlineStrong and plain-text XSS safety', async () => {
     const basePassage = {
       id: 'p-1',
       slug: 'solar-power',
       title: 'Solar Power',
       body_markdown: 'Paragraph one.',
-      translation_vi: 'Đoạn một.',
-      grammar_focus: [],
+      translation_vi: null as string | null,
+      grammar_focus: [] as Array<Record<string, string>>,
       glossary: [],
       questions: [{ q_num: 1, question_type: 'mcq', prompt: 'Pick A.', payload: { options: ['A', 'B'] } }],
     };
 
     apiGetWith.mockResolvedValue(basePassage);
+    const zeroPaneView = render(<ReadingDetail library="vocab" slug="solar-power" />);
+    await screen.findByRole('heading', { level: 1, name: 'Solar Power' });
+    expect(screen.queryByRole('tablist')).toBeNull();
+    zeroPaneView.unmount();
+
+    apiGetWith.mockResolvedValue({ ...basePassage, translation_vi: 'Đoạn một.' });
     const twoPaneView = render(<ReadingDetail library="vocab" slug="solar-power" />);
     const tablist2 = await screen.findByRole('tablist', { name: 'Chế độ xem bài đọc' });
     expect(tablist2.getAttribute('data-count')).toBe('2');
@@ -145,18 +171,33 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
 
     apiGetWith.mockResolvedValue({
       ...basePassage,
-      grammar_focus: [{ point: 'Passive voice', example: 'Power **is stored**.', analysis: 'Focuses on result.' }],
+      translation_vi: 'Đoạn một.',
+      grammar_focus: [
+        {
+          point: 'Passive voice',
+          example: 'Power **is stored** cleanly.',
+          analysis: 'Plain <img src=x onerror=alert(1)><script>window.__xss=1</script> check.',
+        },
+      ],
     });
     const threePaneView = render(<ReadingDetail library="skill" slug="solar-power" />);
     const tablist3 = await screen.findByRole('tablist', { name: 'Chế độ xem bài đọc' });
     expect(tablist3.getAttribute('data-count')).toBe('3');
     expect(screen.getByRole('tab', { name: 'Văn bản gốc' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Bài dịch' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Phân tích grammar' })).toBeTruthy();
+    const grammarTab = screen.getByRole('tab', { name: 'Phân tích grammar' });
+    fireEvent.click(grammarTab);
+    expect(grammarTab.getAttribute('aria-selected')).toBe('true');
+    const grammarPanel = threePaneView.container.querySelector('#rv-panel-grammar');
+    expect(grammarPanel?.hasAttribute('hidden')).toBe(false);
+    expect(grammarPanel?.querySelector('strong')?.textContent).toBe('is stored');
+    expect(grammarPanel?.textContent).toContain('<img src=x onerror=alert(1)><script>window.__xss=1</script>');
+    expect(grammarPanel?.querySelectorAll('script, img[src="x"]').length).toBe(0);
+    expect((window as any).__xss).toBeUndefined();
     threePaneView.unmount();
   });
 
-  it('ReadingReviewWorkspace wires student AverFeedback with anonId + mock back target, and neutralizes admin preview', async () => {
+  it('ReadingReviewWorkspace wires student AverFeedback, solution toggle without highlight, noRedirect on anon 401/403, 409 state, and admin preview', async () => {
     window.history.replaceState(null, '', '/reading/review?attempt_id=att-w6&anon=tok-w6&from=mock&sitting=sit-w6');
     apiGetWith.mockImplementation(async (path: string) => {
       if (path.startsWith('/api/review-notes')) return { notes: [] };
@@ -169,8 +210,17 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
         max_score: 40,
         band_estimate: 7.0,
         skill_breakdown: {},
-        passages: [{ passage_order: 1, title: 'Passage 1', body_markdown: 'Body text.' }],
-        review: [{ q_num: 1, passage_order: 1, correct: true, user_answer: 'A', expected: 'A', prompt: 'Q1' }],
+        passages: [{ passage_order: 1, title: 'Passage 1', body_markdown: 'Body text sentence.' }],
+        review: [{
+          q_num: 1,
+          passage_order: 1,
+          correct: true,
+          user_answer: 'A',
+          expected: 'A',
+          prompt: 'Q1',
+          explanation: 'Evidence explanation text.',
+          solution: { source_excerpt: 'Body text sentence.', tips: 'Look at paragraph 1.' },
+        }],
         my_flagged_q_nums: [],
       };
     });
@@ -180,10 +230,21 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     expect(apiGetWith).toHaveBeenCalledWith(
       '/api/reading/test/attempts/att-w6/review',
       { 'X-Reading-Anon': 'tok-w6' },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      expect.objectContaining({ noRedirect: true, signal: expect.any(AbortSignal) }),
     );
     const backLink = screen.getByRole('link', { name: /Về kết quả thi thử/i });
     expect(backLink.getAttribute('href')).toBe('/tests/mock/result?sitting=sit-w6');
+
+    expect(screen.getByText('Xem lời giải')).toBeTruthy();
+    const detailPanel = studentView.container.querySelector('.rr-card__detail');
+    expect(detailPanel?.hasAttribute('hidden')).toBe(true);
+    fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
+    expect(screen.getByText('Ẩn lời giải')).toBeTruthy();
+    expect(detailPanel?.hasAttribute('hidden')).toBe(false);
+    expect(studentView.container.querySelector('.rr-passage-hit')).toBeNull();
+    fireEvent.click(studentView.container.querySelector('.rr-card__top')!);
+    expect(screen.getByText('Xem lời giải')).toBeTruthy();
+    expect(detailPanel?.hasAttribute('hidden')).toBe(true);
 
     const fb = (window as any).AverFeedback;
     await waitFor(() => {
@@ -222,20 +283,34 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     expect(fb.attachCardFlag).not.toHaveBeenCalled();
     previewView.unmount();
 
-    const replaceSpy = vi.fn();
-    window.history.replaceState(null, '', '/reading/review?attempt_id=att-anon-403&anon=stale-tok');
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { ...originalLocation, search: '?attempt_id=att-anon-403&anon=stale-tok', replace: replaceSpy },
-    });
-    apiGetWith.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
-    const deniedView = render(<ReadingReviewWorkspace />);
-    expect(await screen.findByText(/không còn hiệu lực hoặc thuộc phiên khác/)).toBeTruthy();
-    expect(replaceSpy).not.toHaveBeenCalled();
-    deniedView.unmount();
+    for (const statusCode of [401, 403]) {
+      const replaceSpy = vi.fn();
+      window.history.replaceState(null, '', `/reading/review?attempt_id=att-anon-${statusCode}&anon=stale-tok`);
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...originalLocation, search: `?attempt_id=att-anon-${statusCode}&anon=stale-tok`, replace: replaceSpy },
+      });
+      apiGetWith.mockRejectedValueOnce(Object.assign(new Error(`HTTP ${statusCode}`), { status: statusCode }));
+      const deniedView = render(<ReadingReviewWorkspace />);
+      expect(await screen.findByText(/không còn hiệu lực hoặc thuộc phiên khác/)).toBeTruthy();
+      expect(apiGetWith).toHaveBeenCalledWith(
+        `/api/reading/test/attempts/att-anon-${statusCode}/review`,
+        { 'X-Reading-Anon': 'stale-tok' },
+        expect.objectContaining({ noRedirect: true, signal: expect.any(AbortSignal) }),
+      );
+      expect(replaceSpy).not.toHaveBeenCalled();
+      deniedView.unmount();
+    }
+
+    window.history.replaceState(null, '', '/reading/review?attempt_id=att-409');
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    apiGetWith.mockRejectedValueOnce(Object.assign(new Error('HTTP 409'), { status: 409 }));
+    const unsubmittedView = render(<ReadingReviewWorkspace />);
+    expect(await screen.findByText(/Bài làm này chưa nộp/)).toBeTruthy();
+    unsubmittedView.unmount();
   });
 
-  it('MockExamLayout loads speaking-debt.js and MockExamRunner calls SpeakingDebt.retryAll after auth state load and redirects released sittings', async () => {
+  it('MockExamLayout loads speaking-debt.js and MockExamRunner covers SpeakingDebt, released redirect, in-flight Writing edit + pagehide keepalive, and hidden-tab integrity', async () => {
     const layoutView = render(<MockExamLayout><div>Mock child</div></MockExamLayout>);
     expect(layoutView.container.querySelector('script[data-next-script="/js/speaking-debt.js"]')).toBeTruthy();
     layoutView.unmount();
@@ -279,6 +354,76 @@ describe('LEGACYJS-0075 W6 Reading & Mock behavioral parity', () => {
     expect(replaceSpy).not.toHaveBeenCalled();
     runnerView.unmount();
 
+    (window as any).AVER_RUNTIME_CONFIG = { examRoomSurfaces: ['mock'] };
+    nav.params = new URLSearchParams('sitting=sit-w6-autow');
+    let resolveWritingSave!: (value: unknown) => void;
+    const writingPosts: Array<{ body: any; opts: any }> = [];
+    const integrityPosts: Array<{ body: any; opts: any }> = [];
+    apiGetWith.mockResolvedValue({
+      sitting: {
+        id: 'sit-w6-autow',
+        user_id: 'learner-w6',
+        status: 'lrw_in_progress',
+        listening_submitted_at: '2026-12-01T00:00:00Z',
+        reading_submitted_at: '2026-12-01T00:00:00Z',
+      },
+      exam: {
+        reading_test_code: 'rt-1',
+        reading_title: 'Mock Writing W6',
+        writing_task1: 'Task 1 prompt',
+        writing_task2: 'Task 2 prompt',
+        writing_minutes: 60,
+      },
+      active_section: 'writing',
+      section_time_left_seconds: 1800,
+      section_duration_seconds: 3600,
+    });
+    apiPostWith.mockImplementation((path: string, body: any, _headers: any, opts: any) => {
+      if (path.endsWith('/writing')) {
+        writingPosts.push({ body, opts });
+        if (writingPosts.length === 1) {
+          return new Promise((resolve) => { resolveWritingSave = resolve; });
+        }
+        return Promise.resolve({});
+      }
+      if (path.endsWith('/integrity')) {
+        integrityPosts.push({ body, opts });
+      }
+      return Promise.resolve({});
+    });
+
+    let nowMs = 1_700_000_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    const writingView = render(<MockExamRunner />);
+    const task1Box = await screen.findByRole('textbox', { name: 'Answer for Task 1' });
+    const firstDraft = 'A'.repeat(405);
+    fireEvent.change(task1Box, { target: { value: firstDraft } });
+    await waitFor(() => expect(writingPosts).toHaveLength(1));
+    expect(writingPosts[0].opts?.keepalive).toBe(false);
+
+    const secondDraft = `${firstDraft} edited while saving`;
+    fireEvent.change(task1Box, { target: { value: secondDraft } });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    nowMs += 3_000;
+    window.dispatchEvent(new Event('pagehide'));
+
+    await waitFor(() => expect(
+      writingPosts.some((p) => p.opts?.keepalive === true && p.body.task1_text === secondDraft),
+    ).toBe(true));
+    const pagehideSave = writingPosts.find((p) => p.opts?.keepalive === true && p.body.task1_text === secondDraft);
+    expect(pagehideSave).toBeTruthy();
+    expect(writingPosts[0].body.task1_text).toBe(firstDraft);
+
+    const pagehideIntegrity = integrityPosts.find((p) => p.opts?.keepalive === true && p.body?.blur_count >= 1);
+    expect(pagehideIntegrity).toBeTruthy();
+    expect(pagehideIntegrity!.body.blur_count).toBeGreaterThanOrEqual(1);
+    expect(pagehideIntegrity!.body.blur_seconds).toBeGreaterThanOrEqual(3);
+    resolveWritingSave?.({});
+    writingView.unmount();
+
+    delete (window as any).AVER_RUNTIME_CONFIG;
     nav.params = new URLSearchParams('sitting=sit-rel-6');
     apiGetWith.mockResolvedValue({
       sitting: { id: 'sit-rel-6', user_id: 'learner-w6', status: 'released' },
