@@ -119,7 +119,7 @@ async function ListView({ category }: { category: string }) {
   const total = directory.categories.reduce((sum, item) => sum + item.articleCount, 0);
   const topic = directory.categories.find((item) => item.slug === effective);
   return (
-    <main className={styles.page}>
+    <div className={styles.page}>
       <Breadcrumb trail={topic ? [{ label: 'Từ vựng', href: '/vocabulary' }, { label: topic.title }] : [{ label: 'Từ vựng' }]} />
       <header className={styles.intro}>
         <h1>{topic ? topic.title : 'Từ vựng'}</h1>
@@ -136,14 +136,14 @@ async function ListView({ category }: { category: string }) {
         <VocabularyTable initial={directory} category={effective} />
       </section>
       <CourseLine />
-    </main>
+    </div>
   );
 }
 
 /** The catalogue did not load in full: never claim a word is missing then. */
 function ResultsUnavailable({ query }: { query: string }) {
   return (
-    <main className={styles.page}>
+    <div className={styles.page}>
       <Breadcrumb trail={[{ label: 'Từ vựng', href: '/vocabulary' }, { label: 'Kết quả tra' }]} />
       <VocabularySearch initialQuery={query} />
       <section className={styles.notFound} aria-labelledby="vocabulary-results">
@@ -154,7 +154,7 @@ function ResultsUnavailable({ query }: { query: string }) {
         </p>
       </section>
       <CourseLine />
-    </main>
+    </div>
   );
 }
 
@@ -179,7 +179,7 @@ async function ResultsView({ query }: { query: string }) {
   const matches = matchWords(query, words).slice(0, RESULTS_LIMIT) as VocabularyWord[];
   const near = matches.length ? [] : nearWords(query, words) as VocabularyWord[];
   return (
-    <main className={styles.page}>
+    <div className={styles.page}>
       <Breadcrumb trail={[{ label: 'Từ vựng', href: '/vocabulary' }, { label: 'Kết quả tra' }]} />
       <VocabularySearch initialQuery={query} />
       {matches.length ? (
@@ -202,13 +202,13 @@ async function ResultsView({ query }: { query: string }) {
         </section>
       )}
       <CourseLine />
-    </main>
+    </div>
   );
 }
 
 function MissingEntry() {
   return (
-    <main className={styles.page}>
+    <div className={styles.page}>
       <Breadcrumb trail={[{ label: 'Từ vựng', href: '/vocabulary' }, { label: 'Không tìm thấy' }]} />
       <section className={styles.notFound}>
         <h1 className={styles.resultsTitle} role="alert">Không tải được mục từ này</h1>
@@ -216,7 +216,7 @@ function MissingEntry() {
         <VocabularySearch />
         <p className={styles.tip}>Hoặc duyệt <a href="/vocabulary">toàn bộ từ vựng</a>.</p>
       </section>
-    </main>
+    </div>
   );
 }
 
@@ -232,11 +232,11 @@ async function VocabularyBody({ searchParams }: { searchParams: SearchParams }) 
     const article = await resolveEntry(category, slug).catch(() => null);
     if (!article) return <MissingEntry />;
     return (
-      <main className={styles.page}>
+      <div className={styles.page}>
         <Breadcrumb trail={[{ label: 'Từ vựng', href: '/vocabulary' }, { label: article.headword }]} />
         <VocabularyEntry article={article} />
         <CourseLine />
-      </main>
+      </div>
     );
   }
   if (query) return <ResultsView query={query} />;
@@ -244,18 +244,14 @@ async function VocabularyBody({ searchParams }: { searchParams: SearchParams }) 
 }
 
 function VocabularySkeleton() {
-  return <main className={styles.page}><p className={styles.loading} role="status">Đang tải từ vựng…</p></main>;
+  return <div className={styles.page}><p className={styles.loading} role="status">Đang tải từ vựng…</p></div>;
 }
 
 export default function VocabularyPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <>
-      {/* @ts-ignore custom element được đăng ký bởi public-content layout */}
-      <aver-chrome active="vocabulary" />
-      <div className={`av2-root ${av2FontClass} ${styles.root}`}>
-        <Suspense fallback={<VocabularySkeleton />}><VocabularyBody searchParams={searchParams} /></Suspense>
-      </div>
-    </>
+    <div className={`av2-root ${av2FontClass} ${styles.root}`}>
+      <Suspense fallback={<VocabularySkeleton />}><VocabularyBody searchParams={searchParams} /></Suspense>
+    </div>
   );
 }
 

@@ -79,13 +79,23 @@ it.each([
   expect(prose.textContent).toContain(summary.split('{{1}}')[0]);
   expect(within(prose as HTMLElement).getByLabelText('Chỗ trống câu 1')).toBeTruthy();
 });
-it('distinguishes saved context, current fallback and unavailable context without asserting old source authenticity', () => {
+it('hides normal provenance and keeps only warning notices', () => {
   const view = render(<ReviewContextNotice value={{ provenance: 'submission_snapshot', possibly_changed: false }} />);
-  expect(screen.getByText('Ngữ cảnh của lượt làm này đã được lưu.')).toBeTruthy();
-  view.rerender(<ReviewContextNotice value={{ provenance: 'current_content_fallback', possibly_changed: true }} />);
-  expect(screen.getByText(/có thể khác đề khi bạn làm bài/)).toBeTruthy();
+  expect(view.container.textContent).toBe('');
+  expect(screen.queryByRole('status')).toBeNull();
+
+  view.rerender(<ReviewContextNotice value={{ provenance: 'verified_original_revision', possibly_changed: false }} />);
+  expect(view.container.textContent).toBe('');
+  expect(screen.queryByRole('status')).toBeNull();
+
+  view.rerender(<ReviewContextNotice value={{ provenance: 'submission_snapshot', possibly_changed: true }} />);
+  expect(screen.getByRole('status').textContent).toContain('có thể khác đề khi bạn làm bài.');
+
+  view.rerender(<ReviewContextNotice value={{ provenance: 'current_content_fallback', possibly_changed: false }} />);
+  expect(screen.getByRole('status').textContent).toContain('có thể khác đề khi bạn làm bài.');
+
   view.rerender(<ReviewContextNotice value={{ provenance: 'unavailable', possibly_changed: false }} />);
-  expect(screen.getByText(/Chưa khôi phục được/)).toBeTruthy();
+  expect(screen.getByRole('status').textContent).toContain('Chưa khôi phục được');
 });
 it('renders the frozen heading bank and authored table/flow context without answer-key reconstruction or editable inputs', () => {
   const value = { instruction: 'Choose the correct heading.', options: [{ label: 'i', text: 'Original heading' }, { label: 'ii', text: 'Different original heading' }], paragraph_labels: ['A', 'B'],
