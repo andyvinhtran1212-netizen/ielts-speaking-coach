@@ -1297,7 +1297,7 @@ async def test_gemini_rejection_rows_carry_essay_id_and_error_detail(monkeypatch
     assert [r["status"] for r in rows] == ["invalid_response", "success"]
     assert rows[0]["error_code"] == "ungrounded_feedback"
     assert rows[0]["metadata"]["error_detail"] == (
-        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback")
+        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback:ATT0")
     assert all(r["metadata"]["essay_id"] == "essay-456" for r in rows)
     assert "subsidies" in calls[1] and "- criteriaFeedback.lexicalResource.feedback:" in calls[1]
     assert "subsidies" not in json.dumps(rows)
@@ -1393,3 +1393,176 @@ def test_missing_mistake_error_code_mapping():
     assert ai_router.VALIDATION_ERROR_CODES["MissingMistakeAnalysisError"] == "missing_mistake_analysis"
     assert ai_router.validation_error_code(
         grounding.MissingMistakeAnalysisError(6.0)) == "missing_mistake_analysis"
+
+
+# ── WR-GROUND-CODE-1 reason codes + word-overlap grades ────────────────
+
+
+def _code_feedback(**overrides):
+    data = copy.deepcopy(VALID_FEEDBACK)
+    data["mistakeAnalysis"] = []
+    for k, v in overrides.items():
+        data[k] = v
+    return WritingFeedback(**data)
+
+
+def test_reason_codes_cover_every_category_and_priority():
+    essay = "Public transport is vital for cities because buses reduce congestion."
+    # 1. SRC (mistakeAnalysis.original & allow_proposals=False strengths)
+    with pytest.raises(UngroundedWritingFeedbackError) as err_src_orig:
+        validate_writing_grounding(
+            _code_feedback(mistakeAnalysis=[{
+                "original": "invented phrase",
+                "mistakeType": "Lexis",
+                "explanation": "...",
+                "suggestion": "better phrase",
+                "criterion": "Lexical Resource",
+            }]),
+            essay,
+        )
+    assert err_src_orig.value.codes == ["SRC0"]
+    assert str(err_src_orig.value) == "Unsupported essay citations at mistakeAnalysis[0].original:SRC0"
+
+    fb_strength = _code_feedback()
+    fb_strength.keyTakeaways.strengths = ["'invented phrase' is clear."]
+    with pytest.raises(UngroundedWritingFeedbackError) as err_src_strength:
+        validate_writing_grounding(fb_strength, essay)
+    assert err_src_strength.value.codes == ["SRC0"]
+
+    # 2. PRB (proposal before attribution; beats ATT on overlap)
+    fb_prb = _code_feedback()
+    fb_prb.criteriaFeedback.lexicalResource.feedback = (
+        "Em nên thay bằng 'something else', nhưng em đã viết 'invented phrase'."
+    )
+    with pytest.raises(UngroundedWritingFeedbackError) as err_prb:
+        validate_writing_grounding(fb_prb, essay)
+    assert err_prb.value.codes == ["PRB0"]
+
+    # 3. ATT (attribution or wording credit, without prior proposal)
+    fb_att = _code_feedback()
+    fb_att.criteriaFeedback.lexicalResource.feedback = "Từ vựng tốt: 'invented phrase'."
+    with pytest.raises(UngroundedWritingFeedbackError) as err_att:
+        validate_writing_grounding(fb_att, essay)
+    assert err_att.value.codes == ["ATT0"]
+
+    # 4. PRA (proposal AFTER quote; still rejected, probe-only)
+    fb_pra = _code_feedback()
+    fb_pra.criteriaFeedback.lexicalResource.feedback = (
+        "'invented phrase' có thể thay thế bằng cụm khác."
+    )
+    with pytest.raises(UngroundedWritingFeedbackError) as err_pra:
+        validate_writing_grounding(fb_pra, essay)
+    assert err_pra.value.codes == ["PRA0"]
+
+    # 5. VIQ (Vietnamese quote helper directly; ATT beats VIQ through validator)
+    assert grounding._issue_reason("ngữ cảnh tiếng Việt") == "VIQ"
+    assert grounding._issue_code("ngữ cảnh tiếng Việt", essay) == "VIQ0"
+    fb_viq_att = _code_feedback()
+    fb_viq_att.criteriaFeedback.lexicalResource.feedback = "Em dùng 'ngữ cảnh tiếng Việt'."
+    with pytest.raises(UngroundedWritingFeedbackError) as err_viq_att:
+        validate_writing_grounding(fb_viq_att, essay)
+    assert err_viq_att.value.codes == ["ATT0"]
+
+    # 6. OTH (unattributed English quote without proposal)
+    fb_oth = _code_feedback()
+    fb_oth.criteriaFeedback.lexicalResource.feedback = "'invented phrase' appears here."
+    with pytest.raises(UngroundedWritingFeedbackError) as err_oth:
+        validate_writing_grounding(fb_oth, essay)
+    assert err_oth.value.codes == ["OTH0"]
+
+
+@pytest.mark.parametrize("quote,expected_code", [
+    ("alpha beta gamma", "OTH0"),        # 0/3 = 0% -> 0
+    ("public alpha beta", "OTH1"),       # 1/3 = 33% (1-49%) -> 1
+    ("public transport alpha", "OTH2"),  # 2/3 = 67% (50-99%) -> 2
+    ("transport public", "OTH3"),        # 2/2 = 100% wrong order (_near_miss False) -> 3
+    ("buses reduce alpha", "ATT2"),      # only checked via _same_word? actually exact 2/3 -> 2
+])
+def test_word_overlap_grades_0_to_3(quote, expected_code):
+    essay = "Public transport is vital for cities because buses reduce congestion."
+    fb = _code_feedback()
+    if expected_code.startswith("ATT"):
+        fb.criteriaFeedback.lexicalResource.feedback = f"Em dùng '{quote}' ở đoạn 1."
+    else:
+        fb.criteriaFeedback.lexicalResource.feedback = f"'{quote}' appears here."
+    with pytest.raises(UngroundedWritingFeedbackError) as err:
+        validate_writing_grounding(fb, essay)
+    assert err.value.codes == [expected_code]
+
+
+def test_mixed_droppable_and_prose_keeps_rejection_and_codes():
+    essay = "Public transport is vital for cities because buses reduce congestion."
+    fb = _code_feedback(mistakeAnalysis=[
+        {
+            "original": "public transport",
+            "mistakeType": "Lexis",
+            "explanation": "...",
+            "suggestion": "mass transit",
+            "criterion": "Lexical Resource",
+        },
+        {
+            "original": "invented alpha",
+            "mistakeType": "Lexis",
+            "explanation": "...",
+            "suggestion": "better alpha",
+            "criterion": "Lexical Resource",
+        },
+        {
+            "original": "buses reduce congestion",
+            "mistakeType": "Grammar",
+            "explanation": "...",
+            "suggestion": "buses ease congestion",
+            "criterion": "Grammatical Range",
+        },
+    ])
+    fb.criteriaFeedback.lexicalResource.feedback = "Em dùng 'invented beta' tự nhiên."
+    before = fb.model_dump()
+    with pytest.raises(UngroundedWritingFeedbackError) as err:
+        validate_writing_grounding(fb, essay)
+    assert fb.model_dump() == before
+    assert err.value.codes == ["ATT0", "SRC0"]
+    assert str(err.value) == (
+        "Unsupported essay citations at "
+        "criteriaFeedback.lexicalResource.feedback:ATT0, mistakeAnalysis[1].original:SRC0"
+    )
+
+
+def test_error_detail_caps_at_7_longest_paths_under_500_chars_without_prose_leak():
+    from services import ai_router
+
+    essay = "Public transport is vital for cities because buses reduce congestion."
+    fb = _code_feedback()
+    fb.criteriaFeedback.grammaticalRange.feedback = (
+        "Em dùng 'câu trích dẫn có dấu tiếng Việt bí mật' rất tốt."
+    )
+    fb.sentenceStructureAnalysis = {
+        "sentenceUpgrades": (
+            [{"original": "Public transport is vital"} for _ in range(10)]
+            + [{"original": f"bí mật tiếng Việt không có trong bài {i}"} for i in range(10, 18)]
+        )
+    }
+    with pytest.raises(UngroundedWritingFeedbackError) as err:
+        validate_writing_grounding(fb, essay)
+    msg = str(err.value)
+    assert len(err.value.issues) == 9
+    assert len(err.value.codes) == 9
+    assert len(msg) <= ai_router.ERROR_DETAIL_MAX_CHARS
+    entries = msg.removeprefix("Unsupported essay citations at ").split(", ")
+    assert len(entries) == 7
+    assert entries[0] == "criteriaFeedback.grammaticalRange.feedback:ATT0"
+    assert entries[1] == "sentenceStructureAnalysis.sentenceUpgrades[10].original:SRC0"
+    assert entries[-1] == "sentenceStructureAnalysis.sentenceUpgrades[15].original:SRC0"
+    assert all(len(e.split(":")) == 2 and len(e.split(":")[1]) == 4 for e in entries)
+    for leaked in ("bí mật", "tiếng Việt", "dấu"):
+        assert leaked not in msg
+
+    # Pure 7 x 55-char paths worst case stays <= 500 chars (463 <= 500).
+    worst_err = UngroundedWritingFeedbackError(
+        [(f"sentenceStructureAnalysis.sentenceUpgrades[{i}].original", "ví dụ dấu") for i in range(10, 18)],
+        ["SRC0"] * 8,
+    )
+    worst_msg = str(worst_err)
+    assert len(worst_msg) == 463 <= ai_router.ERROR_DETAIL_MAX_CHARS
+    worst_entries = worst_msg.removeprefix("Unsupported essay citations at ").split(", ")
+    assert len(worst_entries) == 7
+    assert all(e.endswith(":SRC0") for e in worst_entries)

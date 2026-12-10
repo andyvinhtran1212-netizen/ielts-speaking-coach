@@ -1251,8 +1251,8 @@ async def test_claude_transferable_prompt_example_is_rejected_then_re_asked(writ
     claude_rows = [r for r in state.rows if r["service"] == "claude"]
     assert [r["status"] for r in claude_rows] == ["invalid_response", "success"]
     assert claude_rows[0]["error_code"] == "ungrounded_feedback"
-    assert claude_rows[0]["metadata"]["error_detail"].startswith(
-        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback")
+    assert claude_rows[0]["metadata"]["error_detail"] == (
+        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback:ATT0")
     assert [r["usage_event_id"] for r in claude_rows] == [
         "writing:test:pass1:anthropic:1", "writing:test:pass1:anthropic:2"]
     assert "transferable" not in json.dumps(state.rows, default=str)
@@ -1306,7 +1306,7 @@ async def test_claude_repair_rows_carry_essay_id_and_name_failed_citations(writi
     claude_rows = [r for r in state.rows if r["service"] == "claude"]
     assert [r["metadata"]["essay_id"] for r in claude_rows] == ["essay-abc", "essay-abc"]
     assert claude_rows[0]["metadata"]["error_detail"] == (
-        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback")
+        "Unsupported essay citations at criteriaFeedback.lexicalResource.feedback:ATT0")
     assert "grounding_dropped" not in claude_rows[1]["metadata"]
 
 
