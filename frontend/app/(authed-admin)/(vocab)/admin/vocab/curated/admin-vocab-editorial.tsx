@@ -60,8 +60,14 @@ const REVIEW_LABELS: Record<string, string> = {
 };
 const STATE_LABELS: Record<string, string> = {
   pending: 'Chờ duyệt', approved: 'Đã duyệt', changes_requested: 'Cần sửa',
-  draft: 'Draft', in_review: 'In review', published: 'Published', archived: 'Archived',
+  draft: 'Nháp', in_review: 'Đang duyệt', published: 'Đã xuất bản', archived: 'Đã lưu trữ',
 };
+const EVENT_ACTION_LABELS: Record<string, string> = {
+  publish: 'Xuất bản',
+  rollback: 'Khôi phục',
+};
+const labelOf = (map: Record<string, string>, key: unknown, fallback: string) =>
+  typeof key === 'string' && Object.hasOwn(map, key) ? map[key] : fallback;
 const CONTENT_LABELS: Record<string, string> = {
   title_vi: 'Tiêu đề', learning_goal_vi: 'Mục tiêu học', meaning_vi: 'Nghĩa dùng',
   usage_vi: 'Cách dùng', contrast_vi: 'Phân biệt', why_vietnamese_learners_struggle: 'Vấn đề của học viên Việt',
@@ -84,7 +90,7 @@ const displayValue = (value: unknown) => {
 function GatePills({ gate }: { gate: ReviewGate }) {
   return <div className="avv-editorial-gates" aria-label="Editorial gates">{REVIEW_TYPES.map((type) => {
     const state = gate.states[type];
-    return <span className={`avv-chip is-${state === 'approved' ? 'teal' : state === 'changes_requested' ? 'warning' : 'muted'}`} key={type}>{REVIEW_LABELS[type]} · {STATE_LABELS[state]}</span>;
+    return <span className={`avv-chip is-${state === 'approved' ? 'teal' : state === 'changes_requested' ? 'warning' : 'muted'}`} key={type}>{REVIEW_LABELS[type]} · {labelOf(STATE_LABELS, state, 'Đang cập nhật')}</span>;
   })}</div>;
 }
 
@@ -251,8 +257,8 @@ export function AdminVocabEditorial() {
       }
       const result = { versionId: selectedVersion.id, valid: value.valid, errors: value.errors.filter((item): item is string => typeof item === 'string') };
       setValidation(result);
-      setNotice({ kind: result.valid ? 'success' : 'warning', message: result.valid ? 'Content gate hợp lệ; vẫn cần đủ ba reviewer độc lập.' : `Content gate còn ${result.errors.length} lỗi.` });
-    } catch (caught) { setNotice({ kind: 'error', message: `Không validate được version: ${messageOf(caught)}` }); }
+      setNotice({ kind: result.valid ? 'success' : 'warning', message: result.valid ? 'Điều kiện xuất bản hợp lệ; vẫn cần đủ ba reviewer độc lập.' : `Điều kiện xuất bản còn ${result.errors.length} lỗi.` });
+    } catch (caught) { setNotice({ kind: 'error', message: `Không kiểm tra được phiên bản: ${messageOf(caught)}` }); }
     finally { setBusy(false); }
   };
 
@@ -281,14 +287,14 @@ export function AdminVocabEditorial() {
   const publish = async () => {
     if (!selectedVersion || busy) return;
     if (validation?.versionId !== selectedVersion.id || !validation.valid || !selectedVersion.reviewGate.reviewsReady) {
-      setNotice({ kind: 'error', message: 'Chỉ publish sau khi validation hiện tại hợp lệ và đủ ba reviewer độc lập.' });
+      setNotice({ kind: 'error', message: 'Chỉ xuất bản sau khi kiểm tra hiện tại hợp lệ và đủ ba reviewer độc lập.' });
       return;
     }
     setBusy(true); setNotice(null);
     try {
       await window.api.post<unknown>(`/admin/vocabulary/versions/${encodeURIComponent(selectedVersion.id)}/publish`, {});
-      await refreshCanonical(`Đã publish version ${selectedVersion.versionNumber} và xác nhận lại từ backend.`);
-    } catch (caught) { setNotice({ kind: 'error', message: `Không publish được version: ${messageOf(caught)}` }); }
+      await refreshCanonical(`Đã xuất bản phiên bản ${selectedVersion.versionNumber} và xác nhận lại từ máy chủ.`);
+    } catch (caught) { setNotice({ kind: 'error', message: `Không xuất bản được phiên bản: ${messageOf(caught)}` }); }
     finally { setBusy(false); }
   };
 
@@ -299,22 +305,22 @@ export function AdminVocabEditorial() {
       await window.api.post<unknown>(`/admin/vocabulary/units/${encodeURIComponent(detail.unit.id)}/rollback`, { version_id: rollbackVersion.id });
       const versionNumber = rollbackVersion.versionNumber;
       setRollbackVersion(null);
-      const readback = await refreshCanonical(`Đã rollback về version ${versionNumber} và xác nhận lại current version.`);
+      const readback = await refreshCanonical(`Đã khôi phục về phiên bản ${versionNumber} và xác nhận lại phiên bản hiện hành.`);
       if (readback === 'ok') requestAnimationFrame(() => detailHeadingRef.current?.focus());
-    } catch (caught) { setNotice({ kind: 'error', message: `Không rollback được unit: ${messageOf(caught)}` }); }
+    } catch (caught) { setNotice({ kind: 'error', message: `Không khôi phục được unit: ${messageOf(caught)}` }); }
     finally { setBusy(false); }
   };
 
   return <main className="avv-shell avv-console-shell avv-editorial-shell">
     <header className="avv-stats-hero">
-      <div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Curated content operations</p><h1>Learning-unit editorial</h1><p>Review inbox, preview và diff của immutable versions. Chỉ báo thay đổi thành công sau khi đối chiếu dữ liệu đã lưu.</p></div>
+      <div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Vận hành nội dung biên soạn</p><h1>Biên tập học liệu từ vựng</h1><p>Hộp chờ duyệt, xem trước và so sánh các phiên bản bất biến. Chỉ báo thay đổi thành công sau khi đối chiếu dữ liệu đã lưu.</p></div>
       <div className="avv-console-count"><span>Trang hiện tại</span><strong>{catalogPhase === 'ready' ? `${visibleUnits.length}/${units.length}` : '—'}</strong><small>{catalogPhase === 'ready' ? `${total} unit toàn catalog` : catalogPhase === 'unavailable' ? 'Chưa khả dụng trên môi trường này' : catalogPhase === 'error' ? 'Chưa đọc được catalog' : 'Đang xác nhận catalog'}</small></div>
     </header>
 
     <section className="avv-editorial-toolbar" aria-label="Bộ lọc editorial">
       <div className="avv-editorial-filter"><label>Tìm unit<input value={search} aria-describedby="avv-editorial-search-scope" onChange={(event) => setSearch(event.target.value)} placeholder="Headword hoặc slug" /></label><small id="avv-editorial-search-scope">Tìm kiếm áp dụng cho trang đang tải.</small></div>
-      <label>Unit status<select value={status} disabled={loading || busy} onChange={(event) => { setOffset(0); setStatus(event.target.value); }}><option value="">Tất cả</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option></select></label>
-      <div className="avv-editorial-filter"><label>Reviewer inbox<select value={inbox} aria-describedby={total > units.length ? 'avv-editorial-inbox-scope' : undefined} onChange={(event) => setInbox(event.target.value)}><option value="all">Tất cả unit</option><option value="language">Chờ Language</option><option value="pedagogy">Chờ Pedagogy</option><option value="assessment">Chờ Assessment</option><option value="ready">Đủ review gates</option></select></label>{total > units.length ? <small id="avv-editorial-inbox-scope">Lọc inbox áp dụng cho trang đang tải.</small> : null}</div>
+      <label>Trạng thái unit<select value={status} disabled={loading || busy} onChange={(event) => { setOffset(0); setStatus(event.target.value); }}><option value="">Tất cả</option><option value="draft">Nháp</option><option value="published">Đã xuất bản</option><option value="archived">Đã lưu trữ</option></select></label>
+      <div className="avv-editorial-filter"><label>Hộp chờ duyệt<select value={inbox} aria-describedby={total > units.length ? 'avv-editorial-inbox-scope' : undefined} onChange={(event) => setInbox(event.target.value)}><option value="all">Tất cả unit</option><option value="language">Chờ duyệt Ngôn ngữ</option><option value="pedagogy">Chờ duyệt Sư phạm</option><option value="assessment">Chờ duyệt Đánh giá</option><option value="ready">Đủ điều kiện duyệt</option></select></label>{total > units.length ? <small id="avv-editorial-inbox-scope">Lọc inbox áp dụng cho trang đang tải.</small> : null}</div>
       <button className="btn-secondary" type="button" disabled={loading || busy} onClick={() => void loadCatalog()}>{loading ? 'Đang tải…' : 'Làm mới'}</button>
       <div className="avv-editorial-pager" aria-label="Phân trang catalog"><button className="btn-secondary" type="button" disabled={catalogPhase !== 'ready' || loading || busy || offset === 0} onClick={() => setOffset(Math.max(0, offset - CATALOG_PAGE_SIZE))}>← Trước</button><span>{catalogPhase !== 'ready' ? '—' : total ? `${offset + 1}–${Math.min(offset + units.length, total)} / ${total}` : '0 / 0'}</span><button className="btn-secondary" type="button" disabled={catalogPhase !== 'ready' || loading || busy || offset + units.length >= total} onClick={() => setOffset(offset + CATALOG_PAGE_SIZE)}>Sau →</button></div>
     </section>
@@ -322,13 +328,13 @@ export function AdminVocabEditorial() {
     {error ? <p className="avv-banner is-error" role="alert">{error}</p> : null}
 
     <div className="avv-editorial-layout">
-      <aside className="avv-editorial-list" aria-label="Danh sách learning units">
-        <header><div><p className="avv-eyebrow">Reviewer inbox</p><h2>Learning units</h2></div><span>{catalogPhase === 'ready' ? visibleUnits.length : '—'}</span></header>
+      <aside className="avv-editorial-list" aria-label="Danh sách unit học tập">
+        <header><div><p className="avv-eyebrow">Hộp chờ duyệt</p><h2>Danh sách unit học tập</h2></div><span>{catalogPhase === 'ready' ? visibleUnits.length : '—'}</span></header>
         {catalogPhase === 'loading' ? <div className="avv-state" role="status">Đang tải catalog…</div> : catalogPhase !== 'ready' ? <div className="avv-state"><strong>{catalogPhase === 'unavailable' ? 'Curated Editorial chưa khả dụng' : 'Không đọc được catalog'}</strong><p>Chưa xác định số unit. Thử lại để xác nhận trạng thái từ máy chủ.</p><button className="btn-secondary" type="button" onClick={() => void loadCatalog()} disabled={busy}>Thử lại catalog</button></div> : visibleUnits.length === 0 ? <div className="avv-state">Không có unit phù hợp.</div> : visibleUnits.map((unit) => {
           const candidate = unit.versions.find((version) => ['draft', 'in_review'].includes(version.status)) || unit.versions[0];
           return <button className={unit.id === selectedUnitId ? 'is-active' : ''} aria-pressed={unit.id === selectedUnitId} disabled={busy} type="button" key={unit.id} onClick={() => chooseUnit(unit)}>
             <span className="avv-editorial-list__title"><strong>{unit.displayHeadword}</strong><small>{unit.slug} · {unit.targetLevel}</small></span>
-            <span className={`avv-chip is-${candidate?.reviewGate.reviewsReady ? 'teal' : candidate?.reviewGate.pendingReviewTypes.length ? 'warning' : 'muted'}`}>{candidate ? `v${candidate.versionNumber} · ${STATE_LABELS[candidate.status] || candidate.status}` : 'Chưa có version'}</span>
+            <span className={`avv-chip is-${candidate?.reviewGate.reviewsReady ? 'teal' : candidate?.reviewGate.pendingReviewTypes.length ? 'warning' : 'muted'}`}>{candidate ? `v${candidate.versionNumber} · ${labelOf(STATE_LABELS, candidate.status, 'Đang cập nhật')}` : 'Chưa có version'}</span>
             {candidate ? <GatePills gate={candidate.reviewGate} /> : null}
           </button>;
         })}
@@ -336,7 +342,7 @@ export function AdminVocabEditorial() {
 
       <section className="avv-editorial-detail">
         {catalogPhase !== 'ready' ? <div className="avv-state">Nội dung xem trước sẽ có sau khi đọc được catalog.</div> : detailLoading ? <div className="avv-state">Đang tải nội dung biên tập đã lưu…</div> : !detail || !selectedVersion ? <div className="avv-state">{error ? 'Không đọc được nội dung unit đã chọn. Chọn lại unit để thử lại.' : 'Chọn một unit để xem version, diff và review gates.'}</div> : <>
-          <header className="avv-editorial-detail__head"><div><p className="avv-eyebrow">{detail.unit.slug}</p><h2 ref={detailHeadingRef} tabIndex={-1}>{detail.unit.displayHeadword}</h2><p>{String(detail.unit.sense_key || '')} · {String(detail.unit.construction_key || '')}</p></div><div><label>Version<select value={selectedVersionId} disabled={busy} onChange={(event) => { setSelectedVersionId(event.target.value); setValidation(null); setRollbackVersion(null); setReviewNotes(''); setReviewType('language'); }}>{detail.versions.map((version) => <option key={version.id} value={version.id}>v{version.versionNumber} · {STATE_LABELS[version.status] || version.status}</option>)}</select></label><span className={`adm-status-pill is-${selectedVersion.status === 'published' ? 'live' : selectedVersion.status === 'in_review' ? 'warning' : 'inactive'}`}>{STATE_LABELS[selectedVersion.status] || selectedVersion.status}</span></div></header>
+          <header className="avv-editorial-detail__head"><div><p className="avv-eyebrow">{detail.unit.slug}</p><h2 ref={detailHeadingRef} tabIndex={-1}>{detail.unit.displayHeadword}</h2><p>{String(detail.unit.sense_key || '')} · {String(detail.unit.construction_key || '')}</p></div><div><label>Version<select value={selectedVersionId} disabled={busy} onChange={(event) => { setSelectedVersionId(event.target.value); setValidation(null); setRollbackVersion(null); setReviewNotes(''); setReviewType('language'); }}>{detail.versions.map((version) => <option key={version.id} value={version.id}>v{version.versionNumber} · {labelOf(STATE_LABELS, version.status, 'Đang cập nhật')}</option>)}</select></label><span className={`adm-status-pill is-${selectedVersion.status === 'published' ? 'live' : selectedVersion.status === 'in_review' ? 'warning' : 'inactive'}`}>{labelOf(STATE_LABELS, selectedVersion.status, 'Đang cập nhật')}</span></div></header>
           <div className="avv-editorial-version-meta"><span>Change note<strong>{selectedVersion.changeNote || 'Không có ghi chú'}</strong></span><span>Cập nhật<strong>{formatDate(selectedVersion.updatedAt)}</strong></span><span>Task<strong>{selectedVersion.tasks.filter((task) => task.status === 'active').length}</strong></span></div>
           <GatePills gate={selectedVersion.reviewGate} />
 
@@ -350,13 +356,13 @@ export function AdminVocabEditorial() {
 
           {tab === 'tasks' ? <section className="avv-editorial-tasks">{selectedVersion.tasks.map((task) => <article key={task.id}><header><span>#{task.sequence}</span><div><strong>{task.taskType}</strong><small>{task.dimension} · {task.status}</small></div></header><p>{task.prompt}</p><details><summary>Đáp án riêng & giải thích</summary><pre>{JSON.stringify(task.answerKey, null, 2)}</pre><p>{task.explanationVi}</p></details></article>)}</section> : null}
 
-          {tab === 'reviews' ? <section className="avv-editorial-reviews"><div className="avv-editorial-review-grid">{REVIEW_TYPES.map((type) => <article key={type}><span className={`avv-chip is-${selectedVersion.reviewGate.states[type] === 'approved' ? 'teal' : selectedVersion.reviewGate.states[type] === 'changes_requested' ? 'warning' : 'muted'}`}>{STATE_LABELS[selectedVersion.reviewGate.states[type]]}</span><h3>{REVIEW_LABELS[type]}</h3>{selectedVersion.reviews.filter((review) => review.reviewType === type).length ? selectedVersion.reviews.filter((review) => review.reviewType === type).map((review) => <div key={review.id}><strong>{review.decision === 'approved' ? 'Approved' : 'Changes requested'}</strong><code>{review.reviewerId || 'reviewer đã xóa'}</code><p>{review.notes || 'Không có ghi chú.'}</p><small>{formatDate(review.updatedAt)}</small></div>) : <p>Chưa có reviewer.</p>}</article>)}</div>{['draft', 'in_review'].includes(selectedVersion.status) ? <form className="avv-editorial-review-form" onSubmit={(event) => { event.preventDefault(); void review('approved'); }}><div><p className="avv-eyebrow">Submit review</p><h3>Quyết định chuyên môn</h3><p>Mỗi reviewer chỉ nên sở hữu một cửa. Database vẫn xác minh ba người khác nhau khi publish.</p></div><label>Cửa review<select value={reviewType} disabled={busy} onChange={(event) => setReviewType(event.target.value)}>{REVIEW_TYPES.map((type) => <option key={type} value={type}>{REVIEW_LABELS[type]}</option>)}</select></label><label className="is-wide">Ghi chú<textarea value={reviewNotes} disabled={busy} onChange={(event) => setReviewNotes(event.target.value)} placeholder="Bằng chứng, lỗi cần sửa hoặc lý do duyệt…" /></label><div className="avv-editorial-review-actions"><button className="btn-danger" type="button" disabled={busy} onClick={() => void review('changes_requested')}>Yêu cầu sửa</button><button className="btn-primary" type="submit" disabled={busy}>Approve</button></div></form> : null}</section> : null}
+          {tab === 'reviews' ? <section className="avv-editorial-reviews"><div className="avv-editorial-review-grid">{REVIEW_TYPES.map((type) => <article key={type}><span className={`avv-chip is-${selectedVersion.reviewGate.states[type] === 'approved' ? 'teal' : selectedVersion.reviewGate.states[type] === 'changes_requested' ? 'warning' : 'muted'}`}>{labelOf(STATE_LABELS, selectedVersion.reviewGate.states[type], 'Đang cập nhật')}</span><h3>{REVIEW_LABELS[type]}</h3>{selectedVersion.reviews.filter((review) => review.reviewType === type).length ? selectedVersion.reviews.filter((review) => review.reviewType === type).map((review) => <div key={review.id}><strong>{review.decision === 'approved' ? 'Đã duyệt' : 'Yêu cầu sửa'}</strong><code>{review.reviewerId || 'reviewer đã xóa'}</code><p>{review.notes || 'Không có ghi chú.'}</p><small>{formatDate(review.updatedAt)}</small></div>) : <p>Chưa có người duyệt.</p>}</article>)}</div>{['draft', 'in_review'].includes(selectedVersion.status) ? <form className="avv-editorial-review-form" onSubmit={(event) => { event.preventDefault(); void review('approved'); }}><div><p className="avv-eyebrow">Gửi đánh giá</p><h3>Quyết định chuyên môn</h3><p>Mỗi reviewer chỉ nên sở hữu một cửa. Database vẫn xác minh ba người khác nhau khi publish.</p></div><label>Cửa duyệt<select value={reviewType} disabled={busy} onChange={(event) => setReviewType(event.target.value)}>{REVIEW_TYPES.map((type) => <option key={type} value={type}>{REVIEW_LABELS[type]}</option>)}</select></label><label className="is-wide">Ghi chú<textarea value={reviewNotes} disabled={busy} onChange={(event) => setReviewNotes(event.target.value)} placeholder="Bằng chứng, lỗi cần sửa hoặc lý do duyệt…" /></label><div className="avv-editorial-review-actions"><button className="btn-danger" type="button" disabled={busy} onClick={() => void review('changes_requested')}>Yêu cầu sửa</button><button className="btn-primary" type="submit" disabled={busy}>Duyệt</button></div></form> : null}</section> : null}
 
-          {tab === 'history' ? <section className="avv-editorial-history"><h3>Publication events</h3>{detail.events.length ? <><ol>{detail.events.map((event, index) => <li key={String(event.id || index)}><span className={`avv-chip is-${event.action === 'publish' ? 'teal' : 'warning'}`}>{String(event.action || 'event')}</span><strong>v{detail.versions.find((version) => version.id === event.version_id)?.versionNumber || '?'}</strong><time>{formatDate(event.created_at)}</time><code>{String(event.actor_id || 'system')}</code></li>)}</ol>{detail.eventsHasMore ? <p className="avv-banner is-warning">Đang hiển thị {detail.events.length}/{detail.eventsTotal} event mới nhất.</p> : null}</> : <div className="avv-state">Chưa có publication event.</div>}</section> : null}
+          {tab === 'history' ? <section className="avv-editorial-history"><h3>Lịch sử xuất bản</h3>{detail.events.length ? <><ol>{detail.events.map((event, index) => <li key={String(event.id || index)}><span className={`avv-chip is-${event.action === 'publish' ? 'teal' : 'warning'}`}>{labelOf(EVENT_ACTION_LABELS, event.action, 'Sự kiện khác')}</span><strong>v{detail.versions.find((version) => version.id === event.version_id)?.versionNumber || '?'}</strong><time>{formatDate(event.created_at)}</time><code>{String(event.actor_id || 'system')}</code></li>)}</ol>{detail.eventsHasMore ? <p className="avv-banner is-warning">Đang hiển thị {detail.events.length}/{detail.eventsTotal} sự kiện mới nhất.</p> : null}</> : <div className="avv-state">Chưa có sự kiện xuất bản.</div>}</section> : null}
 
-          <footer className="avv-editorial-actions"><div><button className="btn-secondary" type="button" disabled={busy} onClick={() => void validate()}>{busy ? 'Đang xử lý…' : 'Validate content gate'}</button>{validation?.versionId === selectedVersion.id ? <span className={`avv-chip is-${validation.valid ? 'teal' : 'warning'}`}>{validation.valid ? 'Validation pass' : `${validation.errors.length} lỗi`}</span> : <span className="avv-chip is-muted">Chưa validate phiên này</span>}</div><div>{selectedVersion.status === 'published' && selectedVersion.id !== detail.unit.currentPublishedVersionId ? <button ref={rollbackTriggerRef} className="btn-danger" type="button" disabled={busy} onClick={() => setRollbackVersion(selectedVersion)}>Rollback về v{selectedVersion.versionNumber}</button> : null}{['draft', 'in_review'].includes(selectedVersion.status) ? <button className="btn-primary" type="button" disabled={busy || validation?.versionId !== selectedVersion.id || !validation.valid || !selectedVersion.reviewGate.reviewsReady} onClick={() => void publish()}>Publish version</button> : null}</div></footer>
-          {validation?.versionId === selectedVersion.id && !validation.valid ? <div className="avv-banner is-warning"><strong>Content gate chưa đạt</strong><ul>{validation.errors.map((item) => <li key={item}>{item}</li>)}</ul></div> : null}
-          {rollbackVersion ? <section className="avv-editorial-confirm" role="group" aria-labelledby="avv-rollback-title"><div><p className="avv-eyebrow">Xác nhận rollback</p><h3 id="avv-rollback-title">Đưa learner traffic về v{rollbackVersion.versionNumber}?</h3><p>Attempt và publication history không bị xóa. Backend chỉ đổi current published version sau khi xác minh version thuộc đúng unit.</p></div><div><button ref={rollbackCancelRef} className="btn-secondary" type="button" disabled={busy} onClick={() => setRollbackVersion(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void rollback()}>{busy ? 'Đang xác minh…' : 'Xác nhận rollback'}</button></div></section> : null}
+          <footer className="avv-editorial-actions"><div><button className="btn-secondary" type="button" disabled={busy} onClick={() => void validate()}>{busy ? 'Đang xử lý…' : 'Kiểm tra điều kiện xuất bản'}</button>{validation?.versionId === selectedVersion.id ? <span className={`avv-chip is-${validation.valid ? 'teal' : 'warning'}`}>{validation.valid ? 'Đạt kiểm tra' : `${validation.errors.length} lỗi`}</span> : <span className="avv-chip is-muted">Chưa kiểm tra phiên này</span>}</div><div>{selectedVersion.status === 'published' && selectedVersion.id !== detail.unit.currentPublishedVersionId ? <button ref={rollbackTriggerRef} className="btn-danger" type="button" disabled={busy} onClick={() => setRollbackVersion(selectedVersion)}>Khôi phục về v{selectedVersion.versionNumber}</button> : null}{['draft', 'in_review'].includes(selectedVersion.status) ? <button className="btn-primary" type="button" disabled={busy || validation?.versionId !== selectedVersion.id || !validation.valid || !selectedVersion.reviewGate.reviewsReady} onClick={() => void publish()}>Xuất bản phiên bản</button> : null}</div></footer>
+          {validation?.versionId === selectedVersion.id && !validation.valid ? <div className="avv-banner is-warning"><strong>Điều kiện xuất bản chưa đạt</strong><ul>{validation.errors.map((item) => <li key={item}>{item}</li>)}</ul></div> : null}
+          {rollbackVersion ? <section className="avv-editorial-confirm" role="group" aria-labelledby="avv-rollback-title"><div><p className="avv-eyebrow">Xác nhận khôi phục</p><h3 id="avv-rollback-title">Đưa lượt học về phiên bản v{rollbackVersion.versionNumber}?</h3><p>Lịch sử làm bài và xuất bản không bị xóa. Máy chủ chỉ đổi phiên bản đang phát hành sau khi xác minh phiên bản thuộc đúng unit.</p></div><div><button ref={rollbackCancelRef} className="btn-secondary" type="button" disabled={busy} onClick={() => setRollbackVersion(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void rollback()}>{busy ? 'Đang xác minh…' : 'Xác nhận khôi phục'}</button></div></section> : null}
         </>}
       </section>
     </div>
