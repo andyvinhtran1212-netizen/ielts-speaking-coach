@@ -136,13 +136,17 @@ def _resume_for(sb, user_id: str, skill: str, now: datetime) -> List[Dict[str, A
     for kind, table, extra in today._RESUME_SOURCES:
         if kind not in kinds:
             continue
-        rows = (
+        q = (
             sb.table(table)
             .select(f"id, status, started_at, resume_expires_at, {extra}")
             .eq("user_id", user_id)
             .eq("status", "in_progress")
             .gt("resume_expires_at", today._iso(now))
-            .order("started_at", desc=True)
+        )
+        if table in today._RESUME_HAS_SITTING_ID:
+            q = q.is_("sitting_id", "null")
+        rows = (
+            q.order("started_at", desc=True)
             .limit(RESUME_LIMIT)
             .execute()
         ).data or []
@@ -324,8 +328,8 @@ def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str
             keys = topics(p)
             groups.append({"group": f"part{p}", "label": f"Part {p}", "count": len(keys),
                            "href": SPEAKING_ALL, "keys": keys})
-        groups.append({"group": "full_test", "label": "Full test", "count": None, "href": "/full-test",
-                       "keys": None})
+        groups.append({"group": "full_test", "label": "Thi thử Speaking 3 Part (AI chấm)",
+                       "count": None, "href": "/full-test", "keys": None})
         return groups
     if skill == "writing":
         from config import settings
