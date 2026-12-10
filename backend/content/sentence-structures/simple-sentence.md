@@ -78,6 +78,92 @@ learning_blocks:
       - label: Detail
         value: in several ways
         note: thêm chi tiết không tạo thêm independent clause
+  - id: simple-sentence-patterns-fig
+    type: figure
+    figure: sentence-anatomy
+    variant: block
+    title: Năm khung tạo câu đơn và phần trạng ngữ tùy chọn
+    alt_vi: Sơ đồ giải phẫu câu minh họa đủ 5 mẫu câu cơ bản SV, SVO, SVC, SVOO, SVOC và câu mở rộng có trạng ngữ every night tùy chọn.
+    lang: en
+    rows:
+      - parts:
+          - text: Birds
+            role: S
+          - text: fly
+            role: V
+        formula: "S + V"
+      - parts:
+          - text: She
+            role: S
+          - text: reads
+            role: V
+          - text: books
+            role: O
+        formula: "S + V + O"
+      - parts:
+          - text: He
+            role: S
+          - text: is
+            role: V
+          - text: a teacher
+            role: C
+        formula: "S + V + C"
+      - parts:
+          - text: She
+            role: S
+          - text: gave
+            role: V
+          - text: me
+            role: O
+          - text: a gift
+            role: O
+        formula: "S + V + O + O"
+      - parts:
+          - text: They
+            role: S
+          - text: called
+            role: V
+          - text: him
+            role: O
+          - text: a hero
+            role: C
+        formula: "S + V + O + C"
+      - parts:
+          - text: She
+            role: S
+          - text: reads
+            role: V
+          - text: novels
+            role: O
+          - text: every night
+            role: A
+            optional: true
+        formula: "S + V + O + (A)"
+  - id: simple-sentence-errors-fig
+    type: figure
+    figure: error-pair
+    title: Sửa lỗi chủ ngữ che khuất và lặp đại từ chủ ngữ
+    alt_vi: Đối chiếu câu sai và câu đúng khi chủ ngữ bị cụm giới từ che khuất hoặc bị lặp đại từ thừa.
+    lang: en
+    pairs:
+      - wrong:
+          before: The results of the experiment
+          error: was
+          after: encouraging.
+        right:
+          before: The results of the experiment
+          fix: were
+          after: encouraging.
+        reason_vi: "Chủ ngữ chính là results (số nhiều), bỏ qua cụm giới từ of the experiment."
+      - wrong:
+          before: My brother
+          error: he
+          after: works at a bank.
+        right:
+          before: My brother
+          fix: works
+          after: at a bank.
+        reason_vi: "Bỏ đại từ thừa he vì tiếng Anh không dùng hai chủ ngữ cho cùng một động từ."
 ---
 
 <!-- learning-block: simple-sentence-core -->
@@ -121,6 +207,10 @@ Hiểu câu đơn cũng giúp bạn:
 | SVC | Subject + Verb + Complement | He **is a teacher**. / The sky **looks blue**. |
 | SVOO | Subject + Verb + Indirect Obj + Direct Obj | She **gave me a gift**. |
 | SVOC | Subject + Verb + Object + Complement | They **called him a hero**. |
+
+Xem sơ đồ tách từng thành phần và phần trạng ngữ tùy chọn ở [Hình 1](#fig-1).
+
+<!-- learning-block: simple-sentence-patterns-fig -->
 
 ### Thành phần bắt buộc
 
@@ -295,6 +385,10 @@ Không có dấu hiệu cố định cho câu đơn — nhận biết bằng c�
 - ❌ SAI: *My brother **he** works at a bank.* (lỗi phổ biến của người Việt)
 - ✅ ĐÚNG: *My brother works at a bank.*
 - **TẠI SAO:** Tiếng Việt hay thêm đại từ để nhấn mạnh ("Anh tôi, anh ấy làm việc ở ngân hàng") nhưng tiếng Anh cấm dùng hai chủ ngữ cho cùng một động từ.
+
+Đối chiếu trực tiếp cách sửa hai lỗi chủ ngữ phổ biến này ở [Hình 2](#fig-2).
+
+<!-- learning-block: simple-sentence-errors-fig -->
 
 ### Lưu ý văn phong: chuỗi phối hợp dài
 

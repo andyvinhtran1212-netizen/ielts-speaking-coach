@@ -120,6 +120,58 @@ learning_blocks:
     before: Yes. I study online now.
     after: Yes, my study habits have changed considerably in recent years, because I have started using online courses more regularly.
     tip: Dùng Present Perfect cho xu hướng tới hiện tại, rồi thêm nguyên nhân hoặc ví dụ.
+  - id: present-perfect-timeline-fig
+    type: figure
+    figure: timeline
+    title: So sánh Present Perfect nối tới hiện tại và Past Simple đã khép lại
+    alt_vi: Trục thời gian đối chiếu I have lived in Hanoi for five years kéo dài tới hiện tại và I visited Hanoi last year nằm trọn trong quá khứ.
+    lang: en
+    bars:
+      - tense: Present Perfect
+        sentence: I have lived in Hanoi for five years.
+        kind: span
+        from: 5 years ago
+        to: now
+        note_vi: bắt đầu trước đây và vẫn nối tới hiện tại
+      - tense: Past Simple
+        sentence: I visited Hanoi last year.
+        kind: point
+        to: past
+        note_vi: "last year — mốc quá khứ đã khép lại"
+  - id: present-perfect-errors-fig
+    type: figure
+    figure: error-pair
+    title: Sửa lỗi mốc thời gian, V2/V3 và since/for (Lỗi 1, 5, 6)
+    alt_vi: Đối chiếu lỗi dùng Present Perfect với last year, dùng sai V2 saw thay cho V3 seen, và nhầm since với for.
+    lang: en
+    pairs:
+      - wrong:
+          before: I
+          error: have visited
+          after: Hanoi last year.
+        right:
+          before: I
+          fix: visited
+          after: Hanoi last year.
+        reason_vi: "Mốc quá khứ đã kết thúc (last year) dùng Past Simple."
+      - wrong:
+          before: I have
+          error: saw
+          after: that movie.
+        right:
+          before: I have
+          fix: seen
+          after: that movie.
+        reason_vi: "Sau have/has phải dùng V3 (seen), không dùng V2 (saw)."
+      - wrong:
+          before: I have lived here
+          error: since
+          after: ten years.
+        right:
+          before: I have lived here
+          fix: for
+          after: ten years.
+        reason_vi: "For đi với khoảng thời gian (ten years); since đi với mốc thời điểm."
 ---
 
 <!-- learning-block: present-perfect-precheck -->
@@ -153,6 +205,10 @@ Present Perfect diễn tả:
 4. **Thành tựu hoặc sự thay đổi** tính đến hiện tại
 
 <!-- learning-block: present-perfect-timeline -->
+
+Xem trục thời gian đối chiếu hành động nối tới hiện tại và mốc đã khép lại ở [Hình 1](#fig-1).
+
+<!-- learning-block: present-perfect-timeline-fig -->
 
 <!-- anchor: present-perfect.structure.have-pp -->
 ## Cấu trúc
@@ -372,6 +428,10 @@ Nói về điều gì đó đã thay đổi hoặc đạt được **tính đế
 - ❌ SAI: She has worked here **for** 2020.
 - ✅ ĐÚNG: She has worked here **since** 2020.
 - **TẠI SAO:** *Since* + thời điểm (mốc); *for* + khoảng thời gian (độ dài).
+
+Xem tổng hợp đối chiếu ba lỗi thường gặp này ở [Hình 2](#fig-2).
+
+<!-- learning-block: present-perfect-errors-fig -->
 
 ## So sánh với
 
