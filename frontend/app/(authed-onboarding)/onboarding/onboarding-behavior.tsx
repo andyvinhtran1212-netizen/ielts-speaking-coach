@@ -30,10 +30,10 @@ type CanonicalProfile = {
 const EMPTY_DRAFT: Draft = { targetBand: '', examDate: '', selfLevel: '', topic: '' };
 
 const levels = [
-  ['beginner', '🌱', 'Mới bắt đầu', 'Chưa quen với IELTS Speaking, cần câu hỏi đơn giản và gợi ý nhiều'],
+  ['beginner', '🌱', 'Mới bắt đầu', 'Chưa quen IELTS Speaking, mới làm quen dạng đề'],
   ['intermediate', '📚', 'Trung cấp (Band 5–6)', 'Có thể giao tiếp cơ bản, đang hướng tới band 6.0–6.5'],
   ['upper_intermediate', '🚀', 'Trên trung cấp (Band 6–7)', 'Giao tiếp tốt, muốn nâng cao từ vựng và cấu trúc câu phức tạp hơn'],
-  ['advanced', '🏆', 'Nâng cao (Band 7+)', 'Sử dụng tiếng Anh thành thạo, cần câu hỏi chuyên sâu và phản hồi tinh tế'],
+  ['advanced', '🏆', 'Nâng cao (Band 7+)', 'Dùng tiếng Anh thành thạo, đang nhắm band 7+'],
 ] as const;
 
 const topics = [
@@ -322,7 +322,7 @@ export function OnboardingBehavior() {
             {step === 2 && (
               <>
                 <h1 ref={headingRef} tabIndex={-1} id="onboarding-step-2" className="ob-step__title text-xl font-bold mb-1">Trình độ hiện tại của bạn? 📊</h1>
-                <p className="ob-step__subtitle text-sm mb-6">Chọn mức phù hợp nhất — AI sẽ điều chỉnh câu hỏi theo trình độ của bạn.</p>
+                <p className="ob-step__subtitle text-sm mb-6">Chọn mức gần đúng nhất. Bạn đổi được bất cứ lúc nào trong Hồ sơ.</p>
                 <fieldset className="space-y-3 ob-choice-group" disabled={submitting}>
                   <legend className="ob-visually-hidden">Trình độ hiện tại</legend>
                   {levels.map(([value, icon, title, hint]) => (
@@ -340,7 +340,7 @@ export function OnboardingBehavior() {
             {step === 3 && (
               <>
                 <h1 ref={headingRef} tabIndex={-1} id="onboarding-step-3" className="ob-step__title text-xl font-bold mb-1">Chọn chủ đề đầu tiên 🎯</h1>
-                <p className="ob-step__subtitle text-sm mb-6">Bạn sẽ luyện với chủ đề này ngay sau khi hoàn tất. Có thể đổi chủ đề bất cứ lúc nào.</p>
+                <p className="ob-step__subtitle text-sm mb-6">Trang chủ sẽ nhắc bạn chủ đề này khi bắt đầu buổi Speaking đầu tiên. Có thể đổi chủ đề bất cứ lúc nào.</p>
                 <fieldset className="grid grid-cols-1 gap-3 ob-choice-group" disabled={submitting}>
                   <legend className="ob-visually-hidden">Chủ đề luyện tập đầu tiên</legend>
                   {topics.map(([value, icon, title, hint]) => (

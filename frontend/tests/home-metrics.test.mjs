@@ -253,17 +253,25 @@ test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing
 });
 
 for (const [label, impl] of IMPLS) {
-  test(`${label} — readOnboardingTopic & withoutFirstTopicUrl (K-D52-S017)`, () => {
-    assert.deepEqual(plain(impl.readOnboardingTopic('?first_topic=work')), {
+  test(`${label} — readOnboardingTopic & withoutFirstTopicUrl (K-D52-S017 / D-103)`, () => {
+    // D-103 (ONBOARDING-PROMISE-COPY-1): banner copy points to /speaking without
+    // claiming the topic is pre-loaded or ready inside /speaking.
+    const workTopic = plain(impl.readOnboardingTopic('?first_topic=work'));
+    assert.deepEqual(workTopic, {
       key: 'work',
       label: 'Công việc & Nghề nghiệp',
       title: 'Chủ đề mở đầu bạn đã chọn',
-      body: 'Chủ đề Công việc & Nghề nghiệp đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.',
+      body: 'Vào Speaking và chọn một đề thuộc chủ đề Công việc & Nghề nghiệp để bắt đầu buổi đầu tiên.',
       ctaLabel: 'Vào luyện Speaking →',
       href: '/speaking',
     });
-    assert.equal(impl.readOnboardingTopic('?utm=1&first_topic=%20Technology%20').key, 'technology');
-    assert.equal(impl.readOnboardingTopic('?first_topic=education').label, 'Giáo dục & Học tập');
+    assert.equal(workTopic.body.includes(workTopic.label), true);
+    const techTopic = plain(impl.readOnboardingTopic('?utm=1&first_topic=%20Technology%20'));
+    assert.equal(techTopic.key, 'technology');
+    assert.equal(techTopic.body.includes(techTopic.label), true);
+    const eduTopic = plain(impl.readOnboardingTopic('?first_topic=education'));
+    assert.equal(eduTopic.label, 'Giáo dục & Học tập');
+    assert.equal(eduTopic.body.includes(eduTopic.label), true);
     for (const bad of ['', '?foo=bar', '?first_topic=', '?first_topic=other', '?first_topic=%E0%A4%A', '?first_topic=<script>']) {
       assert.equal(impl.readOnboardingTopic(bad), null, `reject ${bad}`);
     }
