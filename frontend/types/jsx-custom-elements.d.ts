@@ -20,6 +20,7 @@ declare module 'react' {
         'segment-start'?: string | number;
         'segment-end'?: string | number;
         'auto-loop'?: string;
+        'media-title'?: string;
         compact?: string;
       };
     }
