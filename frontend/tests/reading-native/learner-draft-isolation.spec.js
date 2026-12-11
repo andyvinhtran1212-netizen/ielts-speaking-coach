@@ -116,7 +116,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   await expect(page.locator('#prac-custom-q')).toHaveValue(admission.supported ? cue : '');
   if (!admission.supported) await page.locator('#prac-custom-q').fill(cue);
   await page.locator('#speaking-draft-discard').press('Enter');
-  await expect(page.locator('#speaking-draft-notice')).toHaveText(admission.supported ? 'Đã bỏ nháp của mode hiện tại.' : 'Nháp chưa được lưu trong tab này. Bạn vẫn có thể luyện tập; hãy giữ trang mở để tránh mất nội dung.');
+  await expect(page.locator('#speaking-draft-notice')).toHaveText(admission.supported ? 'Đã bỏ nháp của mode hiện tại.' : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
   await page.reload();
   await openPractice();
   await expect(page.locator('#prac-custom-q')).toHaveValue('');
