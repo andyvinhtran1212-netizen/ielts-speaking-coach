@@ -13,6 +13,7 @@ import { writingTipMatchesFilters } from './writing-tip-filter.mjs';
 const OUTLINE_PREFIX = 'aver:writing-sp-outline:v1:';
 export const OUTLINE_MAX_CHARS_PER_FIELD = 2000;
 export const OUTLINE_MOBILE_BREAKPOINT_PX = 640;
+export const OUTLINE_COPY_TTL_MS = 5 * 60 * 1000;
 
 function validIds(accountId, sessionId) {
   return typeof accountId === 'string' && accountId !== ''
@@ -185,18 +186,27 @@ export function extractCopiedOutlineText(el, doc) {
 
 /**
  * Returns true when a paste into the essay textarea originates from text copied
- * out of the learner's own active outline panel so `recordSelfPracticePaste`
- * does not false-flag self-authored outline notes.
+ * or cut out of the learner's own active outline panel within the freshness TTL
+ * so `recordSelfPracticePaste` does not false-flag self-authored outline notes.
+ *
+ * @param {string} pastedText
+ * @param {{ text?: unknown, kind?: unknown, copiedAt?: unknown } | null | undefined} copyMarker
+ * @param {{ thesis?: string, body1?: string, body2?: string } | null | undefined} currentFields
+ * @param {number} [now]
+ * @returns {boolean}
  */
-export function isOutlineCopyPaste(pastedText, copyMarker, currentFields, clip = null) {
+export function isOutlineCopyPaste(pastedText, copyMarker, currentFields, now = Date.now()) {
   if (typeof pastedText !== 'string' || pastedText === '') return false;
-  try {
-    if (clip && typeof clip.getData === 'function' && clip.getData('application/x-aver-outline') === '1') {
-      return true;
-    }
-  } catch { /* ignore clipboard read errors */ }
   if (!copyMarker || typeof copyMarker.text !== 'string' || copyMarker.text !== pastedText) {
     return false;
+  }
+  if (typeof copyMarker.copiedAt !== 'number'
+    || (now - copyMarker.copiedAt) < 0
+    || (now - copyMarker.copiedAt) > OUTLINE_COPY_TTL_MS) {
+    return false;
+  }
+  if (copyMarker.kind === 'cut') {
+    return true;
   }
   const fields = currentFields || emptyOutline();
   return [fields.thesis, fields.body1, fields.body2]

@@ -1850,10 +1850,6 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     const pasted = clip ? clip.getData('text') : '';
     const len = (pasted || '').length;
 
-    if (ms.selfPractice && isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(), clip)) {
-      return;
-    }
-
     if (len > PASTE_BLOCK_THRESHOLD) {
       ev.preventDefault();
       showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự. Bạn hãy tự gõ bài.');
@@ -1875,6 +1871,12 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     }
 
     if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
+      if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues())) {
+        if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
+          ms.selfPractice.lastOutlineCopy = null;
+        }
+        return;
+      }
       recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
@@ -3208,21 +3210,33 @@ export function WritingBehavior() {
           if (!isActiveSelfPracticeTask2(ms)) return;
           trackOutlineOpen(ms.selfPractice);
         });
-        for (const evName of ['copy', 'cut']) {
+        for (const evName of ['copy', 'cut'] as const) {
           on(fieldEl, evName, () => {
             if (!ms.selfPractice || ms.dead) return;
             const copied = extractCopiedOutlineText(fieldEl, document);
             if (!copied) return;
-            ms.selfPractice.lastOutlineCopy = { text: copied, copiedAt: Date.now() };
+            ms.selfPractice.lastOutlineCopy = { text: copied, kind: evName, copiedAt: Date.now() };
           });
         }
         on(fieldEl, 'paste', (ev: ClipboardEvent) => {
           if (!ms.selfPractice || ms.dead) return;
           const clip = ev.clipboardData || (window as any).clipboardData;
           const pasted = clip ? clip.getData('text') : '';
-          if ((pasted || '').length > PASTE_BLOCK_THRESHOLD) {
+          const len = (pasted || '').length;
+          if (len > PASTE_BLOCK_THRESHOLD) {
             ev.preventDefault();
-            showModalNotice('warning', 'Không dán được đoạn dài ' + pasted.length + ' ký tự vào dàn ý. Bạn hãy tự ghi ý chính.');
+            showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự vào dàn ý. Bạn hãy tự ghi ý chính.');
+            recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
+            return;
+          }
+          if (len >= PASTE_LOG_THRESHOLD) {
+            if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues())) {
+              if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
+                ms.selfPractice.lastOutlineCopy = null;
+              }
+              return;
+            }
+            recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
           }
         });
       }

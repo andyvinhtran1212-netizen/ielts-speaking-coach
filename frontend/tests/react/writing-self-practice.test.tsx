@@ -1414,4 +1414,81 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     expect(tipsList.textContent).not.toContain('Dàn bài Task 1 Only');
     expect(tipsList.textContent).not.toContain('Mẹo Task 2 Không Phải Outline');
   });
+
+  it('logs chunked external pastes into outline fields, enforces >200 block on essay, and exempts cutting own 60+ char outline notes', async () => {
+    searchState.set('tab', 'prompt-bank');
+    const patchPayloads: any[] = [];
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Học viên A' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/tips') return { tips: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-t2-sec', task_type: 'task2', title: 'Paste Security', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-sec-1',
+            prompt_id: 'p-t2-sec',
+            draft_text: '',
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-t2-sec', task_type: 'task2', title: 'Paste Security', prompt_text: 'Topic' },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (_path: string, body: any) => {
+        patchPayloads.push(body);
+        return { session_id: 'sp-sec-1', word_count: 10, elapsed_seconds: 5 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2-sec"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2-sec"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    const body1Input = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
+    const essayTextarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+
+    // 1) Cutting >= 60 chars of learner's own outline note (clearing field value) -> 0 paste_events when pasted into essay.
+    const cutNote = 'Reducing private car use lowers emissions and improves air quality in dense city centers.';
+    fireEvent.input(body1Input, { target: { value: cutNote } });
+    fireEvent.cut(body1Input);
+    fireEvent.input(body1Input, { target: { value: '' } });
+    fireEvent.paste(essayTextarea, { clipboardData: { getData: () => cutNote } });
+
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(1));
+    expect(patchPayloads[0].paste_events).toEqual([]);
+
+    // 2) Chunked external pastes (180 chars x 3) into outline + copying >200 chars out to essay -> blocked & paste_events recorded.
+    const chunk1 = 'A'.repeat(180);
+    const chunk2 = 'B'.repeat(180);
+    const chunk3 = 'C'.repeat(180);
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => chunk1 } });
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => chunk2 } });
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => chunk3 } });
+
+    const combined = `${chunk1}${chunk2}${chunk3}`;
+    fireEvent.input(body1Input, { target: { value: combined } });
+    fireEvent.copy(body1Input);
+    fireEvent.paste(essayTextarea, { clipboardData: { getData: () => combined } });
+
+    expect(document.getElementById('modal-notice')!.textContent).toContain('Không dán được đoạn dài 540 ký tự');
+
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(2));
+    expect(patchPayloads[1].paste_events.map((e: any) => e.char_count)).toEqual([180, 180, 180, 540]);
+  });
 });

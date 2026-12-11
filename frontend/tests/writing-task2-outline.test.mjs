@@ -98,14 +98,20 @@ test('countMatchingTask2OutlineTips includes task_2 and both outlines only', () 
   assert.equal(hasMatchingTask2OutlineTips(tips.slice(2)), false);
 });
 
-test('extractCopiedOutlineText and isOutlineCopyPaste distinguish self outline copy vs external paste', () => {
+test('extractCopiedOutlineText and isOutlineCopyPaste distinguish self copy/cut vs external or expired paste', () => {
   const fullText = 'Public transport reduces traffic congestion in big cities.';
   const el = { value: fullText, selectionStart: 0, selectionEnd: fullText.length };
   const copied = extractCopiedOutlineText(el, null);
   assert.equal(copied, el.value);
   const fields = { thesis: '', body1: el.value, body2: '' };
 
-  assert.equal(isOutlineCopyPaste(copied, { text: copied, copiedAt: 1 }, fields), true);
-  assert.equal(isOutlineCopyPaste('External AI essay paragraph copied elsewhere', { text: copied, copiedAt: 1 }, fields), false);
-  assert.equal(isOutlineCopyPaste(copied, null, fields), false);
+  assert.equal(isOutlineCopyPaste(copied, { text: copied, kind: 'copy', copiedAt: 1000 }, fields, 2000), true);
+  assert.equal(isOutlineCopyPaste('External AI essay paragraph copied elsewhere', { text: copied, kind: 'copy', copiedAt: 1000 }, fields, 2000), false);
+  assert.equal(isOutlineCopyPaste(copied, null, fields, 2000), false);
+
+  // Cut removes text from the outline field before paste, so cut markers still match within TTL.
+  assert.equal(isOutlineCopyPaste(copied, { text: copied, kind: 'cut', copiedAt: 1000 }, { thesis: '', body1: '', body2: '' }, 2000), true);
+  // Expired markers fail closed.
+  assert.equal(isOutlineCopyPaste(copied, { text: copied, kind: 'copy', copiedAt: 1000 }, fields, 1000 + (6 * 60 * 1000)), false);
+  assert.equal(isOutlineCopyPaste(copied, { text: copied, kind: 'cut', copiedAt: 1000 }, { thesis: '', body1: '', body2: '' }, 1000 + (6 * 60 * 1000)), false);
 });
