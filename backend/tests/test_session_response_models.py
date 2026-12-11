@@ -64,6 +64,7 @@ def test_detail_keeps_safety_flags_and_allows_operational_columns():
         "responses": [{
             "id": "response-1", "question_id": "question-1",
             "feedback": {"strengths": ["Clear"]}, "audio_available": False,
+            "duration_seconds": 42.0, "words_per_minute": 118.4,
         }],
         "response_receipts": [{
             "id": "response-1", "question_id": "question-1",
@@ -76,6 +77,7 @@ def test_detail_keeps_safety_flags_and_allows_operational_columns():
     })
     assert detail.model_dump()["error_code"] is None
     assert detail.questions[0].model_dump()["custom"] == 1
+    assert detail.responses[0].words_per_minute == 118.4
 
 
 def test_audio_contract_requires_private_signed_url_shape():

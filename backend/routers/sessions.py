@@ -26,6 +26,7 @@ from services.core_attempt_observation import (
 )
 from services.core_attempt_outcomes import observe_speaking_background
 from services import activation_gate
+from services import speaking_progress
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
 from services.errors import clip_user_values
@@ -1290,6 +1291,10 @@ async def get_session(
     for row in responses:
         row["submission_id"] = submission_id(row)
         row["submission_revision"] = submission_revision(row)
+        row["words_per_minute"] = speaking_progress.words_per_minute(
+            row.get("transcript"),
+            row.get("duration_seconds"),
+        )
 
     # Sealed 4-skill mock: withhold the graded responses (bands + feedback) until
     # the sitting is released. Questions still return so recording works. Return

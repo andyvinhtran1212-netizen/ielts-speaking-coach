@@ -28880,6 +28880,8 @@ export interface components {
             persisted_at?: string | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
+            /** Words Per Minute */
+            words_per_minute?: number | null;
             /** Audio Url */
             audio_url?: string | null;
             /** Audio Playback Url */

@@ -965,6 +965,11 @@ function QuestionAccordion({
                 <span className="text-xs" style={{ color: 'var(--av-text-muted)' }}>Đã xoá nhận xét (hết hạn lưu trữ)</span>
               ) : null}
             </span>
+            {card.speechRateText ? (
+              <span className="block text-xs mt-1" style={{ color: 'var(--av-text-secondary)' }}>
+                {card.speechRateText}
+              </span>
+            ) : null}
           </span>
           <span className={`acc-chevron shrink-0 mt-0.5 ${isOpen ? 'rotated' : ''}`} aria-hidden="true">⌄</span>
         </button>
