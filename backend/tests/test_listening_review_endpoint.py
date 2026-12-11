@@ -507,3 +507,43 @@ def test_review_self_check_display_fields_do_not_regrade_history(monkeypatch, mi
     assert out["self_check_count"] == (1 if mixed else 2)
     # H1 retains stored historical fields/proofs, only the display mode is derived.
     assert attempt == before
+
+
+def test_graded_review_includes_accepted_alternatives_for_near_miss(monkeypatch):
+    attempt = deepcopy(_ATTEMPT_SUBMITTED)
+    attempt["id"] = "11111111-1111-1111-1111-111111111111"
+    attempt["score"] = 0
+    attempt["grading_details"] = [
+        {
+            "q_num": 1,
+            "correct": False,
+            "user_answer": "ocurred",
+            "expected": "happened",
+            "alternatives": ["occurred"],
+        },
+        {
+            "q_num": 2,
+            "correct": False,
+            "user_answer": "x",
+            "expected": "BN1 6QR",
+        },
+    ]
+    _patch(monkeypatch, attempt)
+    app = FastAPI()
+    app.include_router(L.user_router)
+
+    with TestClient(app) as client:
+        response = client.get(
+            f"/api/listening/tests/attempts/{attempt['id']}/review",
+            headers={"Authorization": "Bearer fixture"},
+        )
+    assert response.status_code == 200
+    out = response.json()
+    ListeningAttemptReviewResponse.model_validate(out)
+    by_q = {item["q_num"]: item for item in out["review"]}
+    assert by_q[1]["self_check"] is False
+    assert by_q[1]["correct"] is False
+    assert by_q[1]["expected"] == "happened"
+    assert by_q[1]["alternatives"] == ["occurred"]
+    assert by_q[1]["user_answer"] == "ocurred"
+    assert by_q[2]["alternatives"] == []
