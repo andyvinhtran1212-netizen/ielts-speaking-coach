@@ -4,6 +4,7 @@ import { getPublicJson } from '@/lib/backend';
 import { getCatalog } from '@/lib/commerce-api';
 import { getHome } from '@/lib/grammar-api';
 import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
+import { getVocabularyCategories } from '@/lib/vocabulary-api';
 import { LEGAL_ROBOTS } from '@/app/(public-v2)/legal-content';
 import { buildPublicSitemap, LIBRARY_SAMPLE_INDEX_PATH, writingSamplePagesLive } from '@/lib/public-sitemap-model.mjs';
 
@@ -28,12 +29,22 @@ async function courseItems(): Promise<unknown> {
   }
 }
 
+/** Public vocabulary categories with article summaries; backend error -> null, skipped. */
+async function vocabularyCategories(): Promise<unknown> {
+  try {
+    return await getVocabularyCategories();
+  } catch {
+    return null;
+  }
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const writingSamples = await writingSampleIndex();
   const options = {
     writingSamples,
     commerce: publicCommerceEnabled(),
     courses: await courseItems(),
+    vocabulary: await vocabularyCategories(),
     legalIndexable: LEGAL_ROBOTS.index as boolean,
   };
   try {
