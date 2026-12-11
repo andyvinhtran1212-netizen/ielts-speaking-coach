@@ -198,3 +198,105 @@ it('leaves non-mock essays unblinded and sends no timing requests', async () => 
   });
   expect(patch.mock.calls[0][0]).toBe('/admin/writing/essays/essay-blind-1/feedback');
 });
+
+it('renders 4 criterion band pickers on regular essays above Sửa JSON, keeps payload overallBandScore old until save, and locks while criteria JSON has unsaved edits', async () => {
+  let saved = false;
+  const initialRegular = {
+    id: 'essay-blind-1',
+    sitting_id: null,
+    status: 'graded',
+    task_type: 'task2',
+    grading_tier: 'standard',
+    analysis_level: 3,
+    blind_grading_active: false,
+    track_review_timing: false,
+    essay_text: 'Regular essay for picker test.',
+    prompt_text: 'Prompt text.',
+    student: { full_name: 'Picker Student' },
+    feedback: {
+      overall_band_score: 6.5,
+      feedback_json: {
+        overallBandScore: 6.5,
+        overallBandScoreSummary: 'Bài viết đạt band 6.5. Cần thêm ví dụ.',
+        bandTrajectoryAnalysis: null,
+        criteriaFeedback: {
+          mainCriterion: { title: 'Task Response', explanation: 'Ok', feedback: 'Focus', bandScore: 6 },
+          coherenceCohesion: { title: 'Coherence & Cohesion', explanation: 'Ok', feedback: 'Clear', bandScore: 6 },
+          lexicalResource: { title: 'Lexical Resource', explanation: 'Ok', feedback: 'Good', bandScore: 7 },
+          grammaticalRange: { title: 'Grammatical Range', explanation: 'Ok', feedback: 'Solid', bandScore: 7 },
+        },
+      },
+    },
+  };
+  const savedRegular = {
+    ...initialRegular,
+    status: 'reviewed',
+    is_manually_edited: true,
+    feedback: {
+      overall_band_score: 7.0,
+      feedback_json: {
+        ...initialRegular.feedback.feedback_json,
+        overallBandScore: 7.0,
+        overallBandScoreSummary: 'Bài viết đạt band 7.0. Cần thêm ví dụ.',
+        criteriaFeedback: {
+          ...initialRegular.feedback.feedback_json.criteriaFeedback,
+          mainCriterion: { title: 'Task Response', explanation: 'Ok', feedback: 'Focus', bandScore: 8 },
+        },
+      },
+    },
+  };
+  const get = vi.fn().mockImplementation(async () => (saved ? savedRegular : initialRegular));
+  const patch = vi.fn().mockImplementation(async () => {
+    saved = true;
+    return { essay_id: 'essay-reg-pickers', status: 'reviewed', is_manually_edited: true };
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(), patch } });
+
+  render(<AdminWritingGradeBehavior />);
+
+  const criteriaSection = await screen.findByText('🎯 4 tiêu chí IELTS');
+  const sectionEl = criteriaSection.closest('#section-criteria') as HTMLElement;
+  const pickersWrap = sectionEl.querySelector('#criteria-band-pickers') as HTMLElement;
+  const editJsonBtn = Array.from(sectionEl.querySelectorAll('button')).find((b) => b.textContent?.includes('Sửa JSON')) as HTMLButtonElement;
+  expect(pickersWrap).toBeTruthy();
+  expect(editJsonBtn).toBeTruthy();
+  expect(screen.getByText('Overall dự kiến: Band 6.5')).toBeTruthy();
+  expect(document.querySelector('#band-score')?.textContent).toBe('Band 6.5');
+
+  const trSelect = sectionEl.querySelector('select[aria-label="Band Task Response / Achievement"]') as HTMLSelectElement;
+  expect(trSelect.compareDocumentPosition(editJsonBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // Open JSON without typing: pickers stay enabled; typing into JSON locks all 4 pickers and preserves input.
+  fireEvent.click(editJsonBtn);
+  expect(trSelect.disabled).toBe(false);
+  const textarea = sectionEl.querySelector('textarea[aria-label="Sửa JSON: 4 tiêu chí IELTS"]') as HTMLTextAreaElement;
+  const typedJson = `${textarea.value} `;
+  fireEvent.change(textarea, { target: { value: typedJson } });
+  expect(trSelect.disabled).toBe(true);
+  expect(screen.getByText('Lưu hoặc huỷ phần JSON đang sửa trước')).toBeTruthy();
+  expect(textarea.value).toBe(typedJson);
+
+  // Cancel JSON edit -> unlocks pickers and removes reminder.
+  const cancelBtn = Array.from(sectionEl.querySelectorAll('#edit-criteria button')).find((b) => b.textContent === 'Hủy') as HTMLButtonElement;
+  fireEvent.click(cancelBtn);
+  expect(trSelect.disabled).toBe(false);
+  expect(screen.queryByText('Lưu hoặc huỷ phần JSON đang sửa trước')).toBeNull();
+
+  // Change TR from 6 -> 8: Overall dự kiến updates to Band 7, header band stays Band 6.5 until save.
+  fireEvent.change(trSelect, { target: { value: '8' } });
+  expect(screen.getByText('Overall dự kiến: Band 7')).toBeTruthy();
+  expect(document.querySelector('#band-score')?.textContent).toBe('Band 6.5');
+
+  // Save: PATCH keeps original overallBandScore (6.5) so server align_overall_band_feedback rewrites summary.
+  fireEvent.click(document.querySelector('#btn-save') as HTMLButtonElement);
+  await waitFor(() => {
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+  const [, patchBody] = patch.mock.calls[0];
+  expect(patchBody.overallBandScore).toBe(6.5);
+  expect(patchBody.criteriaFeedback.mainCriterion.bandScore).toBe(8);
+
+  await waitFor(() => {
+    expect(document.querySelector('#band-score')?.textContent).toBe('Band 7');
+  });
+});

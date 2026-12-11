@@ -170,3 +170,24 @@ def test_shared_summary_contract_and_idempotence(case):
     aligned = deepcopy(feedback)
     align_overall_band_feedback(feedback, expected["overall"])
     assert feedback == aligned
+
+
+def test_old_overall_without_trajectory_still_rewrites_summary_when_criteria_change():
+    feedback = {
+        "overallBandScore": 6.5,
+        "overallBandScoreSummary": "Bài viết đạt band 6.5. Cần bổ sung dẫn chứng cụ thể.",
+        "bandTrajectoryAnalysis": None,
+        "criteriaFeedback": {
+            "mainCriterion": {"bandScore": 8},
+            "coherenceCohesion": {"bandScore": 7},
+            "lexicalResource": {"bandScore": 7},
+            "grammaticalRange": {"bandScore": 6},
+        },
+        "improvedEssay": "The ratio reached 6.5 in 2020.",
+    }
+    align_overall_band_feedback(feedback, 7.0)
+    assert feedback["overallBandScore"] == 7.0
+    assert feedback["bandTrajectoryAnalysis"] is None
+    assert "6.5" not in feedback["overallBandScoreSummary"]
+    assert feedback["overallBandScoreSummary"] == "Bài viết đạt band 7.0. Cần bổ sung dẫn chứng cụ thể."
+    assert feedback["improvedEssay"] == "The ratio reached 6.5 in 2020."
