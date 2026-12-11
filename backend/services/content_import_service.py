@@ -824,7 +824,7 @@ def _count_reading_questions(passages: list) -> int:
     return total
 
 
-def _default_reading_time_limit_minutes(question_count: int) -> int:
+def default_reading_time_limit_minutes(question_count: int) -> int:
     """1.5 min/question rounded up to the nearest multiple of 5, minimum 10 min."""
     if question_count <= 0:
         return 10
@@ -837,7 +837,7 @@ def _effective_reading_totals(p: ParsedReadingTest) -> tuple[int, int]:
     time_limit_minutes = (
         p.time_limit_minutes
         if p.time_limit_minutes is not None
-        else _default_reading_time_limit_minutes(total_questions)
+        else default_reading_time_limit_minutes(total_questions)
     )
     return total_questions, time_limit_minutes
 
@@ -856,7 +856,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
     time_limit_minutes = (
         raw_time_limit
         if raw_time_limit is not None
-        else _default_reading_time_limit_minutes(effective_total)
+        else default_reading_time_limit_minutes(effective_total)
     )
     return ParsedReadingTest(
         content_type       = _as_str(fm.get("content_type")),

@@ -79,8 +79,11 @@ describe('K-D52-S072 /reading/test & /reading/mini-test dynamic metadata & filte
     expect(cardText(cards[0])).toContain('2 đoạn văn');
     expect(cardText(cards[0])).toContain('26 câu hỏi');
     expect(cardText(cards[0])).toContain('40 phút');
+    expect(cardText(cards[0])).toContain('FULL TEST');
     expect(cardText(cards[0])).not.toContain('TEST-SHORT');
+    expect(cardText(cards[1])).toContain('FULL TEST');
     expect(cardText(cards[1])).not.toContain('TEST-STD');
+    expect(cardText(cards[2])).toContain('FULL TEST');
     expect(cardText(cards[2])).not.toContain('TEST-SPARSE');
     expect(cards[0].getAttribute('href')).toContain('test_id=TEST-SHORT');
     expect(cardText(cards[2])).toContain('— đoạn văn');

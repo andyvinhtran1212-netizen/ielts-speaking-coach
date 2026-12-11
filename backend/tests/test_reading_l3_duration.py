@@ -117,3 +117,125 @@ def test_l3_dry_run_endpoint_returns_computed_duration():
     assert body["parsed_data"]["time_limit_minutes"] == 15
     assert body["parsed_data"]["question_count"] == 7
     mock_db.table.return_value.insert.assert_not_called()
+
+
+def _make_prose_bundle(question_count: int) -> tuple[str, str]:
+    q_lines = "\n".join(f"**{i}** Statement {i}?" for i in range(1, question_count + 1))
+    test_md = (
+        f"# Mini Bundle {question_count}\n"
+        "| Field | Value |\n"
+        "| --- | --- |\n"
+        f"| Test ID | MINI-PROSE-{question_count} |\n"
+        "| Target band | 6.5 |\n\n"
+        "## READING PASSAGE 1\n"
+        "### Sample Passage\n"
+        "Body paragraph text for the passage that is long enough.\n\n"
+        f"### Questions 1-{question_count}\n"
+        f"{q_lines}\n"
+    )
+    sol_lines = "\n".join(
+        f"| {i} | True/False/Not Given | TRUE | 6.5 |"
+        for i in range(1, question_count + 1)
+    )
+    return test_md, sol_lines
+
+
+@pytest.mark.parametrize("q_count,expected_minutes", [(13, 20), (40, 60)])
+def test_prose_bundle_computes_duration_from_question_count(q_count, expected_minutes):
+    from services.reading_prose_import import build_parsed_reading_test_from_prose
+
+    test_md, sol_md = _make_prose_bundle(q_count)
+    parsed = build_parsed_reading_test_from_prose(test_md, sol_md, published=True)
+    assert validate_reading_test(parsed) == []
+    assert parsed.total_questions == q_count
+    assert parsed.time_limit_minutes == expected_minutes
+    assert parsed.as_preview()["time_limit_minutes"] == expected_minutes
+    plan = build_reading_test_payloads(parsed)
+    assert plan["test_row"]["time_limit_minutes"] == expected_minutes
+
+
+def test_import_bundle_dry_run_and_commit_write_computed_duration_for_13_questions():
+    from main import app
+
+    test_md, sol_md = _make_prose_bundle(13)
+    files = {
+        "test_file": ("test.md", test_md.encode("utf-8"), "text/markdown"),
+        "solution_file": ("sol.md", sol_md.encode("utf-8"), "text/markdown"),
+    }
+    mock_db = MagicMock()
+    with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_reading.supabase_admin", mock_db):
+        dry = TestClient(app).post(
+            "/admin/reading/content/import-bundle?dry_run=true&mini=true",
+            files=files,
+            headers=_ADMIN_AUTH,
+        )
+    assert dry.status_code == 200, dry.text
+    dry_body = dry.json()
+    assert dry_body["validation_errors"] == []
+    assert dry_body["parsed_data"]["time_limit_minutes"] == 20
+    mock_db.table.return_value.insert.assert_not_called()
+
+    inserted_rows: list[dict] = []
+
+    class _Table:
+        def __init__(self, name: str):
+            self._name = name
+            self._op = None
+            self._payload = None
+
+        def select(self, *_a, **_k):
+            self._op = "select"
+            return self
+
+        def eq(self, *_a, **_k):
+            return self
+
+        def in_(self, *_a, **_k):
+            return self
+
+        def neq(self, *_a, **_k):
+            return self
+
+        def limit(self, *_a, **_k):
+            return self
+
+        def insert(self, payload):
+            self._op = "insert"
+            self._payload = payload
+            return self
+
+        def update(self, payload):
+            self._op = "update"
+            self._payload = payload
+            return self
+
+        def delete(self):
+            self._op = "delete"
+            return self
+
+        def execute(self):
+            if self._op == "insert":
+                if isinstance(self._payload, dict):
+                    inserted_rows.append({"table": self._name, "row": dict(self._payload)})
+                    return MagicMock(data=[{"id": f"{self._name}-uuid-1"}])
+                return MagicMock(data=[])
+            return MagicMock(data=[])
+
+    commit_db = MagicMock()
+    commit_db.table.side_effect = _Table
+    with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_reading.supabase_admin", commit_db):
+        commit = TestClient(app).post(
+            "/admin/reading/content/import-bundle?dry_run=false&mini=true",
+            files=files,
+            headers=_ADMIN_AUTH,
+        )
+    assert commit.status_code == 200, commit.text
+    commit_body = commit.json()
+    assert commit_body["validation_errors"] == []
+    assert commit_body["action"] == "created"
+    test_inserts = [entry["row"] for entry in inserted_rows if entry["table"] == "reading_tests"]
+    assert len(test_inserts) == 1
+    assert test_inserts[0]["time_limit_minutes"] == 20
+    assert test_inserts[0]["total_questions"] == 13
