@@ -106,7 +106,6 @@ function GoalBlock({ me }: { me: unknown }) {
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
   const [examDate, setExamDate] = useState(saved.examDate);
-  const [examDateInvalid, setExamDateInvalid] = useState(false);
   const [mode, setMode] = useState<GoalMode>('edit');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<'saved' | 'kept' | 'invalid_date' | 'reload' | 'error' | null>(null);
@@ -116,8 +115,7 @@ function GoalBlock({ me }: { me: unknown }) {
   // when the browser reports validity.badInput for a partial/invalid date).
   const save = useCallback(async () => {
     if (busy) return;
-    const hasBadDate = examDateInvalid || Boolean(dateInputRef.current?.validity?.badInput);
-    if (hasBadDate) {
+    if (dateInputRef.current?.validity?.badInput) {
       setNote('invalid_date');
       return;
     }
@@ -147,7 +145,7 @@ function GoalBlock({ me }: { me: unknown }) {
     } finally {
       setBusy(false);
     }
-  }, [band, busy, examDate, examDateInvalid, saved.examDate]);
+  }, [band, busy, examDate, saved.examDate]);
 
   if (mode === 'locked') {
     return (
@@ -178,7 +176,6 @@ function GoalBlock({ me }: { me: unknown }) {
             value={examDate}
             onChange={(event) => {
               setExamDate(event.target.value);
-              setExamDateInvalid(Boolean(event.target.validity?.badInput));
               setNote(null);
             }}
             aria-describedby={`${dateId}-hint`}

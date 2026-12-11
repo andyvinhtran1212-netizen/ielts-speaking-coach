@@ -133,7 +133,7 @@ export function ProfileBehavior() {
           weekly_goal: parseInt(goalInput?.value || '5', 10),
         };
         Object.keys(payload).forEach((k) => {
-          if ((k !== 'exam_date' || dateInput?.validity?.badInput) && payload[k] === null) delete payload[k];
+          if (k !== 'exam_date' && payload[k] === null) delete payload[k];
         });
 
         // Canonical reconcile (repo rule + checklist "canonical reload"):

@@ -256,7 +256,7 @@ describe('/progress', () => {
     expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
   });
 
-  it('partial/invalid date (validity.badInput) does not send exam_date: null and shows an error', async () => {
+  it('partial/invalid date (validity.badInput) does not send exam_date: null, and clearing badInput recovers without value change', async () => {
     await mount();
     const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
     Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
@@ -267,6 +267,14 @@ describe('/progress', () => {
     expect(state.profile.exam_date).toBe('2027-03-20');
     expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
     expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect(state.profile.exam_date).toBeNull();
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
   });
 
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
