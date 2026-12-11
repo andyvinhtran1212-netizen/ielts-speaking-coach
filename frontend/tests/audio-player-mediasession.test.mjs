@@ -218,6 +218,7 @@ describe('AverAudioPlayer MediaSession (D-120)', () => {
     assert.doesNotThrow(() => p.disconnectedCallback());
     assert.equal(p._audio, null);
     assert.equal(ms.handlers.size, 0);
+    assert.equal(ms.metadata, null);
     assert.equal(ms.playbackState, 'none');
 
     const clearIdx = events.findIndex((e) => e.startsWith('clear:'));
@@ -261,13 +262,30 @@ describe('AverAudioPlayer MediaSession (D-120)', () => {
     p1.pause();
     assert.equal(ms.playbackState, 'playing');
 
-    await pNoTitle.play();
-    pNoTitle.pause();
-    assert.equal(ms.playbackState, 'playing');
-    assert.equal(ms.metadata?.title, 'Track 2');
-
     p1.disconnectedCallback();
     p2.disconnectedCallback();
+    pNoTitle.disconnectedCallback();
+  });
+
+  it('removing media-title while active and playing a non-title player clear stale metadata and handlers', async () => {
+    const p1 = mountPlayer({ src: 'https://audio.test/1.mp3', 'media-title': 'Active Review' });
+    await p1.play();
+    assert.equal(ms.metadata?.title, 'Active Review');
+    p1.removeAttribute('media-title');
+    assert.equal(ms.metadata, null);
+    assert.equal(ms.handlers.size, 0);
+    assert.equal(ms.playbackState, 'none');
+
+    p1.setAttribute('media-title', 'Reclaimed');
+    await p1.play();
+    assert.equal(ms.metadata?.title, 'Reclaimed');
+    const pNoTitle = mountPlayer({ src: 'https://audio.test/plain.mp3' });
+    await pNoTitle.play();
+    assert.equal(ms.metadata, null);
+    assert.equal(ms.handlers.size, 0);
+    assert.equal(ms.playbackState, 'none');
+
+    p1.disconnectedCallback();
     pNoTitle.disconnectedCallback();
   });
 

@@ -606,7 +606,11 @@ export class AverAudioPlayer extends HTMLElement {
     a.addEventListener('play', () => {
       this._scheduleSegmentEnd();
       this._syncIcon();
-      this._claimMediaSession();
+      if (this._hasMediaSession()) {
+        this._claimMediaSession();
+      } else if (_activeMediaOwner && _activeMediaOwner !== this) {
+        _activeMediaOwner._releaseMediaSession();
+      }
       this._emit('av-audio-play');
     });
 
@@ -802,7 +806,9 @@ export class AverAudioPlayer extends HTMLElement {
         try { ms.setActionHandler(action, null); } catch { /* unsupported action */ }
       }
     }
+    try { ms.metadata = null; } catch { /* swallow */ }
     try { ms.playbackState = 'none'; } catch { /* swallow */ }
+    try { ms.setPositionState?.(); } catch { /* swallow */ }
   }
 
   _seekBy(delta) {
@@ -815,7 +821,8 @@ export class AverAudioPlayer extends HTMLElement {
     let target = cur + offset;
     if (this._isSegmentMode()) {
       const start = this._segmentStart();
-      const end = this._segmentEnd();
+      const rawEnd = this._segmentEnd();
+      const end = Number.isFinite(a.duration) && a.duration >= start ? Math.min(rawEnd, a.duration) : rawEnd;
       target = Math.min(end, Math.max(start, target));
     } else {
       const max = Number.isFinite(a.duration) && a.duration >= 0 ? a.duration : Infinity;
@@ -834,7 +841,8 @@ export class AverAudioPlayer extends HTMLElement {
     if (typeof ms.setPositionState !== 'function') return;
     const duration = Number(a.duration);
     if (!Number.isFinite(duration) || duration <= 0) return;
-    const rate = Number.isFinite(a.playbackRate) && a.playbackRate > 0 ? a.playbackRate : 1;
+    const rate = Number(a.playbackRate);
+    if (!Number.isFinite(rate) || rate <= 0) return;
     const rawPos = Number(a.currentTime);
     const position = Number.isFinite(rawPos) ? Math.min(duration, Math.max(0, rawPos)) : 0;
     try {
