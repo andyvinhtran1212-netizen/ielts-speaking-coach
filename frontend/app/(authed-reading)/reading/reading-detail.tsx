@@ -81,6 +81,12 @@ function messageFor(library: Library, kind: 'empty' | 'error') {
     : 'Không tải được bài luyện. Hãy thử lại.';
 }
 
+function navigationEntryType(): string | undefined {
+  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') return undefined;
+  const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  return entry?.type;
+}
+
 function statusOf(caught: unknown) {
   return caught && typeof caught === 'object' && 'status' in caught
     ? Number((caught as { status?: unknown }).status)
@@ -99,6 +105,37 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
   const currentAccount = useRef(accountKey);
   currentAccount.current = returnState === 'active' ? accountKey : null;
   const previousAccount = useRef(accountKey);
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const [confirmedAccount, setConfirmedAccount] = useState<string | null>(accountKey);
+  const [signedOutSinceConfirm, setSignedOutSinceConfirm] = useState(false);
+  const [accountSwitchScope, setAccountSwitchScope] = useState<string | null>(null);
+  const [returnScope, setReturnScope] = useState<string | null>(null);
+  if (status === 'signed-out' && confirmedAccount && !signedOutSinceConfirm) {
+    setSignedOutSinceConfirm(true);
+  }
+  if (status !== 'initial-loading' && accountKey !== confirmedAccount) {
+    if (confirmedAccount && accountKey) {
+      setAccountSwitchScope(`${accountKey}|${library}|${slug}`);
+    }
+    if (accountKey) {
+      setConfirmedAccount(accountKey);
+      setSignedOutSinceConfirm(false);
+    }
+  } else if (status === 'signed-in' && accountKey && signedOutSinceConfirm) {
+    setAccountSwitchScope(`${accountKey}|${library}|${slug}`);
+    setSignedOutSinceConfirm(false);
+  }
+  const currentWorkspaceScope = `${accountKey}|${library}|${slug}`;
+  const warnUnsavedOnMount = Boolean(
+    accountKey
+    && (
+      returnScope === `${currentWorkspaceScope}|${returnGeneration}`
+      || accountSwitchScope === currentWorkspaceScope
+    ),
+  );
   useLayoutEffect(() => {
     // A checking→active transition can be batched; always reconcile the
     // synchronous pagehide concealment after the fresh workspace is mounted.
@@ -142,6 +179,7 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
           const account = (await client?.auth?.getSession())?.data?.session?.user?.id;
           if (disposed || controller.signal.aborted || epoch !== returnEpoch.current) return;
           if (account && account === authAccount.current) {
+            setReturnScope(`${account}|${libraryRef.current}|${slugRef.current}|${epoch}`);
             setReturnGeneration(epoch);
             setReturnState('active');
           }
@@ -174,6 +212,7 @@ export function ReadingDetail({ library, slug, embedded = false }: { library: Li
           key={`${accountKey || status}|${library}|${slug}|${returnGeneration}`}
           library={library}
           slug={slug}
+          warnUnsavedOnMount={warnUnsavedOnMount}
         />}
       </div>
     </>
@@ -188,12 +227,13 @@ function readingReturnDestination(library: Library, params?: URLSearchParams | n
   };
 }
 
-function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug }: {
+function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug, warnUnsavedOnMount }: {
   accountKey: string | null;
   embedded: boolean;
   getAccountId(): string | null;
   library: Library;
   slug: string;
+  warnUnsavedOnMount: boolean;
 }) {
   const params = useSearchParams();
   const { backHref, backLabel } = readingReturnDestination(library, params);
@@ -261,7 +301,7 @@ function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, s
     return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);
-  return <ReadingWorkspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} />;
+  return <ReadingWorkspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} warnUnsavedOnMount={warnUnsavedOnMount} />;
 }
 
 function ReadingDetailState({
@@ -291,14 +331,17 @@ function ReadingDetailState({
   );
 }
 
-function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version }: {
+function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version, warnUnsavedOnMount }: {
   accountKey: string | null;
   embedded: boolean;
   getAccountId(): string | null;
   detail: NonNullable<Detail>;
   library: Library;
   version: string;
+  warnUnsavedOnMount: boolean;
 }) {
+  const warnUnsavedRef = useRef(warnUnsavedOnMount);
+  warnUnsavedRef.current = warnUnsavedOnMount;
   const params = useSearchParams();
   const articleRef = useRef<HTMLElement>(null);
   const [progress, setProgress] = useState(0);
@@ -344,7 +387,18 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     unchecked.current = { ...values };
     currentAnswers.current = { ...values };
     setAnswers({ ...values });
-    setDraftNotice(restored.status === 'unavailable' ? 'unsaved' : restored.restored ? 'restored' : null);
+    const navType = navigationEntryType();
+    const shouldWarnUnsavedOnMount = restored.status === 'unavailable' && (
+      warnUnsavedRef.current
+      || restored.reason !== 'persistence-unavailable'
+      || navType === 'reload'
+      || navType === 'back_forward'
+    );
+    setDraftNotice(
+      restored.status === 'unavailable'
+        ? (shouldWarnUnsavedOnMount ? 'unsaved' : null)
+        : restored.restored ? 'restored' : null,
+    );
     setDraftReady(true);
     return () => {
       active.current = false;
@@ -354,7 +408,11 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   }, [accountKey, detail, library, version]);
 
   const persist = () => {
-    if (draft.current?.save({ answers: unchecked.current }).status === 'unavailable') setDraftNotice('unsaved');
+    const saved = draft.current?.save({ answers: unchecked.current });
+    if (saved?.status === 'unavailable') setDraftNotice('unsaved');
+    else if (saved?.status === 'ready') {
+      setDraftNotice((current) => (current === 'discarded' ? null : current));
+    }
   };
   const changeAnswer = (number: number, value: string) => {
     if (!isCurrent() || !draftReady || currentResults.current[number]) return;
@@ -508,6 +566,10 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     : 'Kiểm tra từng câu để nhận phản hồi tức thì.';
 
   const ShellTag = embedded ? 'div' : 'main';
+  const hasDraftAnswers = Object.keys(answers).some((number) => !results[Number(number)]);
+  const showDraftBar = library === 'vocab' && draftReady && (draftNotice !== null || hasDraftAnswers);
+  const showDiscardButton = draftNotice === 'restored' || draftNotice === 'unsaved' || hasDraftAnswers;
+
   return (
     <>
       <div className="rv-progress" aria-hidden="true"><div className="rv-progress__fill" style={{ width: `${progress}%` }} /></div>
@@ -541,12 +603,12 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                     <div className="rq-head__copy"><span className="rq-kicker">SAU KHI ĐỌC</span><h2 className="rq-title">{heading}</h2><p className="rq-description">{description}</p></div>
                     <div className="rq-summary" aria-live="polite">Đúng {correct}/{detail.questions.length}</div>
                   </div>
-                  {library === 'vocab' && draftReady && <div className="rq-draft">
+                  {showDraftBar && <div className="rq-draft">
                     <p role="status" aria-live="polite">{draftNotice === 'unsaved'
                       ? 'Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.'
                       : draftNotice === 'restored' ? 'Đã khôi phục nháp trong tab này.'
                         : draftNotice === 'discarded' ? 'Đã bỏ nháp của bài đọc này.' : 'Câu trả lời chưa kiểm tra được giữ trong tab này.'}</p>
-                    <button className="rq-check rq-draft__discard" onClick={discardDraft} type="button">Bỏ nháp bài này</button>
+                    {showDiscardButton && <button className="rq-check rq-draft__discard" onClick={discardDraft} type="button">Bỏ nháp bài này</button>}
                   </div>}
                   {draftReady && detail.questions.map((question) => (
                     <QuestionCard

@@ -77,6 +77,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   await page.getByLabel('B. Beta', { exact: true }).check();
   await page.reload();
   await expect(text()).toHaveValue(admission.supported ? 'private A — never visible to B' : '');
+  // Reload on an unsupported browser must still surface the unsaved notice (R1).
   if (!admission.supported) await expect(page.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.', { exact: true })).toBeVisible();
   await page.goto('/');
   await page.evaluate(() => window.__emitReadingNativeAuth(null));

@@ -109,7 +109,15 @@ export function createLearnerTabDrafts({ accountId, scope, version, validate, ge
     if (!identity(accountId) || !identity(scope) || !revision(version) || typeof validate !== 'function'
         || typeof getAccountId !== 'function' || getAccountId() !== accountId) throw new Error('identity');
     owner = initialize(browser, accountId);
-  } catch { failed = 'persistence-unavailable'; }
+  } catch (error) {
+    // Distinguish unsupported browsers from corrupt/denied storage so callers can suppress
+    // false unsaved warnings on an initial visit without weakening isolation guarantees.
+    failed = error instanceof Error && error.message === 'corrupt'
+      ? 'corrupt'
+      : error instanceof Error && (error.message === 'unsupported' || error.message === 'identity')
+        ? 'persistence-unavailable'
+        : 'storage-unavailable';
+  }
   function current() {
     if (failed || disposed || getAccountId() !== accountId || browser.name !== owner) throw new Error('guard');
     const namespace = decode(browser.sessionStorage.getItem(LEARNER_DRAFT_KEY));
@@ -118,7 +126,7 @@ export function createLearnerTabDrafts({ accountId, scope, version, validate, ge
   }
   function attempt(fn) {
     try { return fn(current()); }
-    catch { failed = 'draft-not-saved'; return result(); }
+    catch { if (!failed) failed = 'draft-not-saved'; return result(); }
   }
   const isScope = r => r.account === accountId && r.scope === scope;
   return {
