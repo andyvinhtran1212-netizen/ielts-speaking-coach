@@ -663,7 +663,7 @@ function QuestionRun({ run, part, answers, saveStates, flagged, flagReady, curre
   </section>;
 }
 
-export function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, module, adminPreview, share, classItem, onRetry }: {
+export function ResultView({ result, title, attemptId, anonId, from: rawFrom, sittingId, testId, testType, module, adminPreview, share, classItem, onRetry }: {
   result: any;
   title: string;
   attemptId: string | null;
@@ -678,6 +678,7 @@ export function ResultView({ result, title, attemptId, anonId, from, sittingId, 
   classItem?: string | null;
   onRetry?: () => void;
 }) {
+  const from = rawFrom || (classItem ? 'my-class' : null);
   const [nextTest, setNextTest] = useState<NextReadingTestLink | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -1715,7 +1716,7 @@ export function ReadingExamSession() {
     title={test?.title || 'IELTS Reading Practice Test'}
     attemptId={attempt?.attempt_id || null}
     anonId={anonCapability() || null}
-    from={params?.from || null}
+    from={params?.from || (params?.classItem ? 'my-class' : null)}
     sittingId={params?.sittingId || null}
     testId={test?.test_id || params?.testId || null}
     testType={(test as any)?.test_type || null}

@@ -12,6 +12,8 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 
 import { ListeningReviewWorkspace } from '@/app/(authed-listening-review)/listening/review/listening-review-workspace';
 import { ReadingReviewWorkspace } from '@/app/(reading-review)/reading/review/reading-review-workspace';
+import { ResultView as ListeningResultView } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
+import { ResultView as ReadingResultView } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
 
 function makeClassResponse(
   assignments: Array<Record<string, unknown>>,
@@ -270,5 +272,73 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
     fireEvent.click(rdBtn);
     await waitFor(() => expect(openAssignmentMock).toHaveBeenCalledTimes(1));
     expect(openAssignmentMock.mock.calls[0][0]).toMatchObject({ itemId: 'item-next-rd' });
+  });
+
+  it('(e) preserves from=my-class from Listening and Reading player Xem lai dap an links straight into review class-next navigation', async () => {
+    const nextLstRow = makeAssignmentRow({
+      itemId: 'item-next-lst',
+      title: 'Listening Tuần 4',
+      skill: 'listening',
+      dueAt: '2026-12-16T00:00:00Z',
+    });
+    const nextRdRow = makeAssignmentRow({
+      itemId: 'item-next-rd',
+      title: 'Reading Tuần 4',
+      skill: 'reading',
+      dueAt: '2026-12-17T00:00:00Z',
+    });
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/listening/') && path.includes('/review')) return makeListeningPayload({ class_assignment_item_id: 'item-lst-done' });
+      if (path.includes('/reading/') && path.includes('/review')) return makeReadingPayload({ class_assignment_item_id: 'item-rd-done' });
+      if (path === '/api/class/me') return makeClassResponse([nextLstRow, nextRdRow]);
+      return { items: [] };
+    });
+
+    // 1. Listening player ResultView opened via class_item without explicit from=my-class
+    render(
+      <ListeningResultView
+        result={{ score: 3, max_score: 4, band_estimate: 6.5, per_question: [] }}
+        attempt={{ attempt_id: 'att-lst-1', test_id: 'LST-1' } as any}
+        test={{ id: 'LST-1', title: 'Listening Assignment', test_type: 'full', audio_url: '', sections: [] } as any}
+        from={null}
+        sittingId={null}
+        classItem="item-lst-done"
+      />,
+    );
+    const lstReviewHref = screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href');
+    expect(lstReviewHref).toBe('/listening/review?attempt_id=att-lst-1&from=my-class');
+    cleanup();
+
+    // Navigating directly from that generated href mounts ListeningReviewWorkspace with class next-step block
+    window.history.replaceState(null, '', lstReviewHref!);
+    render(<ListeningReviewWorkspace />);
+    const lrNext = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+    await within(lrNext).findByRole('button', { name: 'Bài giao tiếp theo: Listening Tuần 4' });
+    expect(within(lrNext).getByRole('link', { name: 'Về Lớp học của tôi' }).getAttribute('href')).toBe('/course/assigned');
+    cleanup();
+
+    // 2. Reading player ResultView opened via class_item without explicit from=my-class
+    render(
+      <ReadingResultView
+        result={{ score: 3, max_score: 4, band_estimate: 6.5, per_question: [] }}
+        title="Reading Assignment"
+        attemptId="att-rd-1"
+        anonId={null}
+        from={null}
+        sittingId={null}
+        testId="RD-1"
+        testType="full"
+        classItem="item-rd-done"
+      />,
+    );
+    const rdReviewHref = screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href');
+    expect(rdReviewHref).toBe('/reading/review?attempt_id=att-rd-1&from=my-class');
+    cleanup();
+
+    window.history.replaceState(null, '', rdReviewHref!);
+    render(<ReadingReviewWorkspace />);
+    const rdNext = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+    await within(rdNext).findByRole('button', { name: 'Bài giao tiếp theo: Reading Tuần 4' });
+    expect(within(rdNext).getByRole('link', { name: 'Về Lớp học của tôi' }).getAttribute('href')).toBe('/course/assigned');
   });
 });

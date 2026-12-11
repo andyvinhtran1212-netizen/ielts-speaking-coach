@@ -473,9 +473,10 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   </section>;
 }
 
-export function ResultView({ result, attempt, test, from, sittingId, classItem, adminPreview, onRetry }: {
+export function ResultView({ result, attempt, test, from: rawFrom, sittingId, classItem, adminPreview, onRetry }: {
   result: any; attempt: Attempt | null; test: ListeningTest; from: string | null; sittingId: string | null; classItem?: string | null; adminPreview?: boolean; onRetry?: () => void;
 }) {
+  const from = rawFrom || (classItem ? 'my-class' : null);
   const [nextTest, setNextTest] = useState<NextListeningTestLink | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -1464,8 +1465,8 @@ export function ListeningTestSession() {
     if (response?.post_test_capture_required) { setResult(response); setPhase('capture'); return; }
     if (response && typeof response === 'object' && response.attempt_id) { setResult(response); setPhase('results'); return; }
     // Confirmed by the re-read only: the result lives on the review page.
-    if (attempt) window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null));
-  }, [attempt, params?.from, params?.mockEmbed, roomScope]);
+    if (attempt) window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null, { classItem: params?.classItem || null }));
+  }, [attempt, params?.classItem, params?.from, params?.mockEmbed, roomScope]);
 
   // FR-010: one submit, then the re-read and the automatic retries the pure
   // `listeningSubmitOutcome` asks for; never the full-page error.
@@ -1626,7 +1627,7 @@ export function ListeningTestSession() {
       if (classifyLeaseError(caught).kind === 'lost') { markLeaseLost(); setRoomNotice('Another tab is editing this test. Select “Use this tab” before abandoning.'); throw caught; }
       const reason = String(caught?.detail?.reason || '');
       if (caught?.status === 409 && reason === 'already_submitted') {
-        window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null));
+        window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null, { classItem: params?.classItem || null }));
         return;
       }
       if (caught?.status === 409 && reason === 'resume_expired') {
@@ -1758,7 +1759,7 @@ export function ListeningTestSession() {
     if (audio) audio.volume = Math.min(1, Math.max(0, volume));
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
-  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
+  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || (params?.classItem ? 'my-class' : null)} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="listening"
     envelope={result}

@@ -174,6 +174,8 @@ describe('native Reading exam controller', () => {
       readingReviewHref('attempt 1', { anonId: 'anon/token', from: 'mini' }),
       '/reading/review?attempt_id=attempt+1&anon=anon%2Ftoken&from=mini',
     );
+    assert.equal(readingReviewHref('a1', { from: 'my-class' }), '/reading/review?attempt_id=a1&from=my-class');
+    assert.equal(readingReviewHref('a1', { classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class');
     assert.equal(readingReviewHref('a1', { from: 'https://evil.test' }), '/reading/review?attempt_id=a1&from=full');
     assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1');
     assert.equal(readingLibraryHref('mini'), '/reading/mini-test');
