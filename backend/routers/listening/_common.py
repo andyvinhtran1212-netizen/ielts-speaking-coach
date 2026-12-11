@@ -1062,6 +1062,7 @@ def _assemble_listening_review(
     return {
         "attempt_id":      attempt_id,
         "test_id":         test_row.get("test_id"),
+        "form_id":         attempt.get("test_id"),
         "title":           test_row.get("title"),
         "status":          attempt.get("status"),
         **listening_score_fields(attempt.get("score"), attempt.get("grading_details") or []),

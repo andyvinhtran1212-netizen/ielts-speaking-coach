@@ -19,3 +19,23 @@ export function programmeResultNotice({ assisted, checkedCount, programmeId }) {
   }
   return 'Câu lựa chọn/bản đồ được kiểm tra chính xác; câu viết được giữ nguyên để bạn tự so với gợi ý.';
 }
+
+const RETRY_EXCLUDED_PROGRAMMES = new Set([
+  'ielts-80-days-listening',
+  'blackeye-v5-upper-listening',
+]);
+
+/**
+ * Show the "Làm lại bài này" form link only when the learner used in-form
+ * reference checks on an eligible standalone Listening programme with a known
+ * form UUID (`formId`).
+ *
+ * @param {{ assisted: boolean; programmeId: string; formId: string | null | undefined }} input
+ * @returns {boolean}
+ */
+export function canRetryProgrammeForm({ assisted, programmeId, formId }) {
+  return assisted === true
+    && typeof formId === 'string'
+    && formId.trim().length > 0
+    && !RETRY_EXCLUDED_PROGRAMMES.has(programmeId);
+}
