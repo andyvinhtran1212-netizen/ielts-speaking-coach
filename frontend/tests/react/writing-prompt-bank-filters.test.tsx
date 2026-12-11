@@ -198,3 +198,135 @@ it('hides #pb-topic-filters completely when no topic reaches >= 2 prompts', asyn
     'Cơ bản',
   ]);
 });
+
+function comboPrompts() {
+  return [
+    {
+      id: 't1g-w1',
+      title: 'Work Letter 1',
+      prompt_text: 'Write a work letter.',
+      task_type: 'task1_general',
+      difficulty: 'beginner',
+      tags: ['work'],
+    },
+    {
+      id: 't1g-w2',
+      title: 'Work Letter 2',
+      prompt_text: 'Write another work letter.',
+      task_type: 'task1_general',
+      difficulty: 'beginner',
+      tags: ['work'],
+    },
+    {
+      id: 't2-ed1',
+      title: 'Education Essay 1',
+      prompt_text: 'Discuss education.',
+      task_type: 'task2',
+      difficulty: 'intermediate',
+      tags: ['education'],
+    },
+    {
+      id: 't2-ed2',
+      title: 'Education Essay 2',
+      prompt_text: 'Discuss schools.',
+      task_type: 'task2',
+      difficulty: 'intermediate',
+      tags: ['education'],
+    },
+  ];
+}
+
+it('D-136 disables 0-match topic/difficulty chips forward, recovers from reverse empty combinations, and updates aria-pressed', async () => {
+  stubPromptBankApi(comboPrompts());
+
+  const { container } = render(
+    <>
+      <WritingShell />
+      <WritingBehavior />
+    </>,
+  );
+
+  await waitFor(() => expect(container.querySelectorAll('#pb-list .pb-card-wrap').length).toBe(4));
+
+  // Initial aria-pressed on all 3 filter rows
+  expect(container.querySelector('[data-pb-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('[data-pb-filter="task1_general"]')?.getAttribute('aria-pressed')).toBe('false');
+  expect(container.querySelector('[data-pb-topic="all"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('[data-pb-topic="education"]')?.getAttribute('aria-pressed')).toBe('false');
+  expect(container.querySelector('[data-pb-difficulty="all"]')?.getAttribute('aria-pressed')).toBe('true');
+
+  // Forward path: Task 1 General -> Giáo dục (0 prompts) and Trung bình (0 prompts) are disabled, no count shown
+  fireEvent.click(container.querySelector('[data-pb-filter="task1_general"]') as HTMLButtonElement);
+  const eduDisabled = container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement;
+  const workEnabled = container.querySelector('[data-pb-topic="work"]') as HTMLButtonElement;
+  const intDisabled = container.querySelector('[data-pb-difficulty="intermediate"]') as HTMLButtonElement;
+  expect(eduDisabled.disabled).toBe(true);
+  expect(eduDisabled.textContent?.trim()).toBe('Giáo dục');
+  expect(workEnabled.disabled).toBe(false);
+  expect(intDisabled.disabled).toBe(true);
+  expect(container.querySelector('[data-pb-filter="task1_general"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('[data-pb-filter="all"]')?.getAttribute('aria-pressed')).toBe('false');
+
+  // Reset to Tất cả Task, then reverse path: pick Giáo dục first -> then Task 1 General
+  fireEvent.click(container.querySelector('[data-pb-filter="all"]') as HTMLButtonElement);
+  const eduBtn = container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement;
+  expect(eduBtn.disabled).toBe(false);
+  fireEvent.click(eduBtn);
+  expect(container.querySelector('[data-pb-topic="education"]')?.getAttribute('aria-pressed')).toBe('true');
+
+  const t1gTab = container.querySelector('[data-pb-filter="task1_general"]') as HTMLButtonElement;
+  fireEvent.click(t1gTab);
+
+  // Selected chip (Giáo dục) and "Tất cả" stay enabled even when 0 matches exist
+  expect((container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement).disabled).toBe(false);
+  expect((container.querySelector('[data-pb-topic="all"]') as HTMLButtonElement).disabled).toBe(false);
+  expect((container.querySelector('[data-pb-difficulty="all"]') as HTMLButtonElement).disabled).toBe(false);
+
+  // Empty state offers recovery button while keeping Task filter
+  expect(container.querySelector('#pb-list')?.textContent).toContain('Không có đề nào khớp cả ba lựa chọn.');
+  const clearBtn = container.querySelector('[data-pb-clear-facets]') as HTMLButtonElement;
+  expect(clearBtn.textContent?.trim()).toBe('Bỏ lọc chủ đề và độ khó');
+
+  fireEvent.click(clearBtn);
+  expect(Array.from(container.querySelectorAll('[data-pb-id]')).map((el) => el.getAttribute('data-pb-id'))).toEqual([
+    't1g-w1',
+    't1g-w2',
+  ]);
+  const activeTask = container.querySelector('[data-pb-filter="task1_general"]') as HTMLButtonElement;
+  expect(activeTask.classList.contains('is-active')).toBe(true);
+  expect(activeTask.getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(activeTask);
+});
+
+it('D-136 reveals active prompt bank chip horizontally when switching to Prompt Bank tab after hidden load', async () => {
+  window.history.replaceState(null, '', '/writing/dashboard?tab=assignments');
+  stubPromptBankApi(comboPrompts());
+
+  const { container } = render(
+    <>
+      <WritingShell />
+      <WritingBehavior />
+    </>,
+  );
+
+  // Wait for background prompt-bank fetch + hidden render to complete
+  await waitFor(() => expect(container.querySelectorAll('#pb-list .pb-card-wrap').length).toBe(4));
+
+  // Switch to prompt-bank, select education, switch away to assignments, then back to prompt-bank
+  fireEvent.click(container.querySelector('#tab-prompt-bank') as HTMLElement);
+  fireEvent.click(container.querySelector('[data-pb-topic="education"]') as HTMLElement);
+  fireEvent.click(container.querySelector('#tab-assignments') as HTMLElement);
+
+  const topicRow = container.querySelector('#pb-topic-filters') as HTMLElement;
+  topicRow.scrollLeft = 0;
+  vi.spyOn(topicRow, 'getBoundingClientRect').mockReturnValue({
+    left: 0, right: 200, top: 0, bottom: 40, width: 200, height: 40, x: 0, y: 0, toJSON: () => ({}),
+  });
+  const eduActive = container.querySelector('[data-pb-topic="education"]') as HTMLElement;
+  vi.spyOn(eduActive, 'getBoundingClientRect').mockReturnValue({
+    left: 210, right: 290, top: 0, bottom: 40, width: 80, height: 40, x: 210, y: 0, toJSON: () => ({}),
+  });
+
+  fireEvent.click(container.querySelector('#tab-prompt-bank') as HTMLElement);
+  expect(topicRow.scrollLeft).toBe(90);
+});

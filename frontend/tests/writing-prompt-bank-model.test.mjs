@@ -6,6 +6,7 @@ import {
   filterPromptBank,
   promptBankDifficulties,
   promptBankDifficultyLabel,
+  promptBankFacetCounts,
   promptBankTaskCounts,
   promptBankTopics,
 } from '../lib/writing-prompt-bank-model.mjs';
@@ -81,4 +82,33 @@ test('filterPromptBank combines Task, Topic, and Difficulty and counts empty tas
     filterPromptBank(prompts, { taskType: 'all', topic: 'education', difficulty: 'all' }).map((p) => p.id),
     ['a1', 't2-ed-beg', 't2-ed-int'],
   );
+});
+
+test('promptBankFacetCounts counts each facet by the other two active filters including 0-count outcomes', () => {
+  const prompts = [
+    { id: 't1g-w1', task_type: 'task1_general', difficulty: 'beginner', tags: ['work'] },
+    { id: 't1g-w2', task_type: 'task1_general', difficulty: 'beginner', tags: ['work'] },
+    { id: 't2-ed1', task_type: 'task2', difficulty: 'intermediate', tags: ['education'] },
+    { id: 't2-ed2', task_type: 'task2', difficulty: 'intermediate', tags: ['education'] },
+  ];
+
+  const byTask1General = promptBankFacetCounts(prompts, {
+    taskType: 'task1_general',
+    topic: 'all',
+    difficulty: 'all',
+  });
+  assert.deepEqual(byTask1General.topics, { all: 2, work: 2, education: 0 });
+  assert.deepEqual(byTask1General.difficulties, { all: 2, beginner: 2, intermediate: 0 });
+  assert.deepEqual(byTask1General.taskTypes, { all: 4, task1_academic: 0, task1_general: 2, task2: 2 });
+
+  // Empty combination (task1_general + education): topics.education = 0, difficulties.all = 0
+  const deadEnd = promptBankFacetCounts(prompts, {
+    taskType: 'task1_general',
+    topic: 'education',
+    difficulty: 'all',
+  });
+  assert.equal(deadEnd.topics.education, 0);
+  assert.equal(deadEnd.topics.work, 2);
+  assert.deepEqual(deadEnd.difficulties, { all: 0, beginner: 0, intermediate: 0 });
+  assert.deepEqual(deadEnd.taskTypes, { all: 2, task1_academic: 0, task1_general: 0, task2: 2 });
 });
