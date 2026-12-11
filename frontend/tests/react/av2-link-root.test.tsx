@@ -19,12 +19,34 @@ function mountStyles(sheets: string[]) {
   return sheets.map((css, index) => <style key={index}>{css}</style>);
 }
 
+function stripZeroSpecificityPseudos(selector: string): string {
+  // :where(...) always contributes (0,0,0) specificity in CSS Selectors Level 4.
+  let out = '';
+  let i = 0;
+  while (i < selector.length) {
+    if (selector.startsWith(':where(', i)) {
+      let depth = 1;
+      i += ':where('.length;
+      while (i < selector.length && depth > 0) {
+        if (selector[i] === '(') depth += 1;
+        else if (selector[i] === ')') depth -= 1;
+        i += 1;
+      }
+      out += ' ';
+      continue;
+    }
+    out += selector[i];
+    i += 1;
+  }
+  return out;
+}
+
 function selectorSpecificity(selector: string): [number, number, number] {
   let a = 0;
   let b = 0;
   let c = 0;
-  const stripped = selector.replace(/:not\(([^)]*)\)/g, ' $1 ');
-  for (const match of stripped.matchAll(/#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|\[[^\]]+\]|::?[a-zA-Z0-9_-]+|[a-zA-Z][a-zA-Z0-9_-]*/g)) {
+  const cleaned = stripZeroSpecificityPseudos(selector).replace(/:not\(([^)]*)\)/g, ' $1 ');
+  for (const match of cleaned.matchAll(/#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+|\[[^\]]+\]|::?[a-zA-Z0-9_-]+|[a-zA-Z][a-zA-Z0-9_-]*/g)) {
     const token = match[0];
     if (token.startsWith('#')) a += 1;
     else if (token.startsWith('::')) c += 1;
@@ -52,9 +74,8 @@ function elMatches(el: Element, selector: string): boolean {
 function findMaxSpecificityRule(
   el: Element,
   predicate: (rule: CSSStyleRule) => boolean,
-): CSSStyleRule | undefined {
-  let best: CSSStyleRule | undefined;
-  let bestSpec: [number, number, number] = [-1, -1, -1];
+): { rule: CSSStyleRule; specificity: [number, number, number] } | undefined {
+  let best: { rule: CSSStyleRule; specificity: [number, number, number] } | undefined;
   for (const sheet of Array.from(document.styleSheets)) {
     for (const rule of Array.from(sheet.cssRules)) {
       if ('selectorText' in rule && typeof rule.selectorText === 'string') {
@@ -64,9 +85,8 @@ function findMaxSpecificityRule(
           const trimmed = branch.trim();
           if (!elMatches(el, trimmed)) continue;
           const spec = selectorSpecificity(trimmed);
-          if (!best || compareSpec(spec, bestSpec) >= 0) {
-            best = styleRule;
-            bestSpec = spec;
+          if (!best || compareSpec(spec, best.specificity) >= 0) {
+            best = { rule: styleRule, specificity: spec };
           }
         }
       }
@@ -84,6 +104,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
   let practiceHubCss = '';
   let courseHubCss = '';
   let dataTableCss = '';
+  let lessonPageCss = '';
+  let grammarHomeCss = '';
+  let legalCss = '';
+  let speakingCss = '';
 
   beforeAll(async () => {
     [
@@ -95,6 +119,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       practiceHubCss,
       courseHubCss,
       dataTableCss,
+      lessonPageCss,
+      grammarHomeCss,
+      legalCss,
+      speakingCss,
     ] = await Promise.all([
       loadCss('styles/av2/tokens.css'),
       loadCss('styles/av2/base.css'),
@@ -104,6 +132,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       loadCss('app/(authed-v2-practice-hub)/practice/practice-hub.module.css'),
       loadCss('app/(authed-v2-course)/course/course-hub.module.css'),
       loadCss('components/ui/data-table.module.css'),
+      loadCss('app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page.module.css'),
+      loadCss('app/(public-content)/grammar/grammar-home.module.css'),
+      loadCss('app/(public-v2)/legal.module.css'),
+      loadCss('app/(public-library)/library/speaking/speaking.module.css'),
     ]);
   });
 
@@ -135,26 +167,26 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
 
       expect(getComputedStyle(practiceCard).textDecoration).toBe('none');
       expect(getComputedStyle(resourceCard).textDecoration).toBe('none');
-      expect(practiceCard.matches('.av2-root a:not([class])')).toBe(false);
-      expect(resourceCard.matches('.av2-root a:not([class])')).toBe(false);
+      expect(elMatches(practiceCard, '.av2-root a:where(:not([class]))')).toBe(false);
+      expect(elMatches(resourceCard, '.av2-root a:where(:not([class]))')).toBe(false);
 
-      let hasAv2Guarded = false;
-      let hasAv2Unguarded = false;
+      let hasGuardedRule = false;
+      let hasUnguardedRule = false;
       for (const sheet of Array.from(document.styleSheets)) {
         for (const rule of Array.from(sheet.cssRules)) {
           if ('selectorText' in rule && typeof rule.selectorText === 'string') {
-            if (rule.selectorText === '.av2-root a:not([class])') hasAv2Guarded = true;
-            if (rule.selectorText.split(',').some((s) => s.trim() === '.av2-root a')) hasAv2Unguarded = true;
+            if (rule.selectorText === '.av2-root a:where(:not([class]))') hasGuardedRule = true;
+            if (rule.selectorText.split(',').some((s) => s.trim() === '.av2-root a')) hasUnguardedRule = true;
           }
         }
       }
-      expect(hasAv2Guarded).toBe(true);
-      expect(hasAv2Unguarded).toBe(false);
+      expect(hasGuardedRule).toBe(true);
+      expect(hasUnguardedRule).toBe(false);
       cleanup();
     }
   });
 
-  it('(3) preserves underline and --av2-link color for bare <a> inside .av2-root alongside home.css and listening.css', () => {
+  it('(3) preserves underline and --av2-link color for bare <a> inside .av2-root at exact (0,1,1) specificity above a {0,0,1}', () => {
     render(
       <>
         {mountStyles([tokensCss, homeCss, listeningCss, baseCss])}
@@ -167,22 +199,31 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
     );
 
     const bareLink = screen.getByRole('link', { name: 'Ngữ pháp nền tảng' });
-    expect(bareLink.matches('.av2-root a:not([class])')).toBe(true);
+    expect(elMatches(bareLink, '.av2-root a:where(:not([class]))')).toBe(true);
     expect(getComputedStyle(bareLink).textDecoration).toBe('underline');
     expect(getComputedStyle(bareLink).color).toBe('var(--av2-link)');
 
-    const av2Rule = findMaxSpecificityRule(bareLink, (rule) => rule.selectorText === '.av2-root a:not([class])')!;
-    const homeResetRule = findMaxSpecificityRule(bareLink, (rule) => rule.selectorText === 'a')!;
-    expect(av2Rule).toBeTruthy();
-    expect(homeResetRule).toBeTruthy();
-    expect(compareSpec(selectorSpecificity(av2Rule.selectorText), selectorSpecificity(homeResetRule.selectorText))).toBeGreaterThan(0);
+    const av2Match = findMaxSpecificityRule(bareLink, (rule) => rule.selectorText === '.av2-root a:where(:not([class]))')!;
+    const homeResetMatch = findMaxSpecificityRule(bareLink, (rule) => rule.selectorText === 'a')!;
+    expect(av2Match.specificity).toEqual([0, 1, 1]);
+    expect(compareSpec(av2Match.specificity, homeResetMatch.specificity)).toBeGreaterThan(0);
   });
 
-  it('(4)-(4b) keeps .source-entry > a, .listening-form-card > a, and .rowName a un-underlined inside .av2-root with higher CSS specificity', () => {
+  it('(4)-(4b) keeps (0,1,1), (0,2,1), and (0,3,1) bare-a component rules un-overridden by .av2-root a:where(:not([class]))', () => {
     render(
       <>
-        {mountStyles([tokensCss, baseCss, listeningSourceCss, listeningCss, dataTableCss])}
-        <div className="av2-root">
+        {mountStyles([
+          tokensCss,
+          baseCss,
+          listeningSourceCss,
+          listeningCss,
+          dataTableCss,
+          lessonPageCss,
+          grammarHomeCss,
+          legalCss,
+          speakingCss,
+        ])}
+        <div className="av2-root page">
           <section className="source-entry">
             <a href="/listening/ielts/80-days">
               <h2>80 ngày Listening</h2>
@@ -196,6 +237,9 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
             </div>
             <a href="/listening/test?id=f1">Làm bài</a>
           </article>
+          <section className="listening-resume">
+            <a href="/listening/test?id=resume">Làm tiếp</a>
+          </section>
           <table>
             <tbody>
               <tr className="row">
@@ -205,24 +249,41 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
               </tr>
             </tbody>
           </table>
+          <ol className="tocList">
+            <li>
+              <a href="#part-1">Mục 1 bài học</a>
+            </li>
+          </ol>
+          <div className="views">
+            <a href="/grammar?view=tree">Sơ đồ ngữ pháp</a>
+          </div>
+          <nav className="toc">
+            <ul className="tocList">
+              <li>
+                <a href="#privacy">Chính sách</a>
+              </li>
+            </ul>
+          </nav>
+          <div className="topics">
+            <a href="/library/speaking/work">Work topic</a>
+          </div>
         </div>
       </>,
     );
 
     const sourceLink = screen.getByRole('link', { name: /80 ngày Listening/ });
     const formLink = screen.getByRole('link', { name: 'Làm bài' });
+    const resumeLink = screen.getByRole('link', { name: 'Làm tiếp' });
     const tableLink = screen.getByRole('link', { name: 'Nguyễn Văn An' });
+    const lessonTocLink = screen.getByRole('link', { name: 'Mục 1 bài học' });
+    const grammarViewLink = screen.getByRole('link', { name: 'Sơ đồ ngữ pháp' });
+    const legalTocLink = screen.getByRole('link', { name: 'Chính sách' });
+    const speakingTopicLink = screen.getByRole('link', { name: 'Work topic' });
 
-    expect(getComputedStyle(sourceLink).textDecoration).toBe('none');
-    expect(getComputedStyle(formLink).textDecoration).toBe('none');
-    expect(getComputedStyle(tableLink).textDecoration).toBe('none');
+    const av2Spec = selectorSpecificity('.av2-root a:where(:not([class]))');
+    expect(av2Spec).toEqual([0, 1, 1]);
 
-    const av2Rule = findMaxSpecificityRule(
-      sourceLink,
-      (rule) => rule.selectorText === '.av2-root a:not([class])',
-    )!;
-    const av2Spec = selectorSpecificity(av2Rule.selectorText);
-
+    // (0,3,1) doubled-class bare-a rules strictly exceed (0,1,1)
     const sourceRule = findMaxSpecificityRule(
       sourceLink,
       (rule) => rule.style.getPropertyValue('text-decoration') === 'none',
@@ -231,16 +292,50 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       formLink,
       (rule) => rule.style.getPropertyValue('text-decoration') === 'none',
     )!;
+    expect(compareSpec(sourceRule.specificity, av2Spec)).toBeGreaterThan(0);
+    expect(compareSpec(formRule.specificity, av2Spec)).toBeGreaterThan(0);
+
+    // (0,2,1) component bare-a rules strictly exceed (0,1,1)
     const tableRule = findMaxSpecificityRule(
       tableLink,
       (rule) => rule.style.getPropertyValue('text-decoration') === 'none',
     )!;
+    const legalRule = findMaxSpecificityRule(
+      legalTocLink,
+      (rule) => rule.style.getPropertyValue('text-decoration') === 'none',
+    )!;
+    const speakingRule = findMaxSpecificityRule(
+      speakingTopicLink,
+      (rule) => rule.style.getPropertyValue('text-decoration') === 'none',
+    )!;
+    expect(compareSpec(tableRule.specificity, av2Spec)).toBeGreaterThan(0);
+    expect(compareSpec(legalRule.specificity, av2Spec)).toBeGreaterThan(0);
+    expect(compareSpec(speakingRule.specificity, av2Spec)).toBeGreaterThan(0);
 
-    expect(sourceRule).toBeTruthy();
-    expect(formRule).toBeTruthy();
-    expect(tableRule).toBeTruthy();
-    expect(compareSpec(selectorSpecificity(sourceRule.selectorText), av2Spec)).toBeGreaterThan(0);
-    expect(compareSpec(selectorSpecificity(formRule.selectorText), av2Spec)).toBeGreaterThan(0);
-    expect(compareSpec(selectorSpecificity(tableRule.selectorText), av2Spec)).toBeGreaterThan(0);
+    // (0,1,1) CSS module & listening-resume rules are NOT out-specificitied by base.css
+    const lessonTocRule = findMaxSpecificityRule(
+      lessonTocLink,
+      (rule) => rule.style.getPropertyValue('color') === 'var(--av2-ink)',
+    )!;
+    const grammarViewRule = findMaxSpecificityRule(
+      grammarViewLink,
+      (rule) => rule.style.getPropertyValue('text-decoration') === 'none',
+    )!;
+    const resumeRule = findMaxSpecificityRule(
+      resumeLink,
+      (rule) => rule.style.getPropertyValue('color') === 'var(--av-text-on-primary)',
+    )!;
+    expect(compareSpec(lessonTocRule.specificity, av2Spec)).toBeGreaterThanOrEqual(0);
+    expect(compareSpec(grammarViewRule.specificity, av2Spec)).toBeGreaterThanOrEqual(0);
+    expect(compareSpec(resumeRule.specificity, av2Spec)).toBeGreaterThanOrEqual(0);
+
+    expect(getComputedStyle(sourceLink).textDecoration).toBe('none');
+    expect(getComputedStyle(formLink).textDecoration).toBe('none');
+    expect(getComputedStyle(tableLink).textDecoration).toBe('none');
+    expect(getComputedStyle(grammarViewLink).textDecoration).toBe('none');
+    expect(getComputedStyle(legalTocLink).textDecoration).toBe('none');
+    expect(getComputedStyle(speakingTopicLink).textDecoration).toBe('none');
+    expect(getComputedStyle(lessonTocLink).color).toBe('var(--av2-ink)');
+    expect(getComputedStyle(resumeLink).color).toBe('var(--av-text-on-primary)');
   });
 });
