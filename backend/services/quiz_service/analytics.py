@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 import re
 from urllib.parse import quote
 
@@ -42,6 +44,45 @@ from .sessions import (
 
 
 # ── Analytics (Pha 5a) ───────────────────────────────────────────────
+
+_GRAMMAR_LABELS_PATH = (
+    Path(__file__).resolve().parents[2] / "content" / "quiz" / "grammar_item_labels.json"
+)
+
+
+def _load_grammar_item_labels() -> tuple[dict[tuple[str, str], str], dict[str, str]]:
+    """Load precomputed grammar item labels once at import time (never per request)."""
+    by_bank_key: dict[tuple[str, str], str] = {}
+    by_key: dict[str, str] = {}
+    try:
+        raw = json.loads(_GRAMMAR_LABELS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("[quiz] grammar item labels unavailable: %s", exc)
+        return by_bank_key, by_key
+    if not isinstance(raw, dict):
+        return by_bank_key, by_key
+    for bank_code, mapping in raw.items():
+        if not isinstance(bank_code, str) or not isinstance(mapping, dict):
+            continue
+        for item_key, label in mapping.items():
+            if isinstance(item_key, str) and isinstance(label, str) and label:
+                by_bank_key[(bank_code, item_key)] = label
+                by_key.setdefault(item_key, label)
+    return by_bank_key, by_key
+
+
+_GRAMMAR_ITEM_LABELS_BY_BANK, _GRAMMAR_ITEM_LABELS_BY_KEY = _load_grammar_item_labels()
+
+
+def _grammar_item_label(bank: dict, item_key: str) -> str | None:
+    if not item_key or bank.get("skill_area") != "grammar":
+        return None
+    bank_code = bank.get("grammar_canonical_code") or bank.get("code")
+    if isinstance(bank_code, str) and bank_code:
+        label = _GRAMMAR_ITEM_LABELS_BY_BANK.get((bank_code, item_key))
+        if label:
+            return label
+    return _GRAMMAR_ITEM_LABELS_BY_KEY.get(item_key)
 
 # Hai giới hạn KHÁC NHAU và cần cả hai: `_REPORT_PAGE` chặn số dòng trả về
 # (PostgREST cắt ở 1000 và không báo gì), `_REPORT_IDS` chặn số id gửi đi trong
@@ -1241,6 +1282,7 @@ def student_mistakes(user_id: str, skill_area: str | None = None) -> dict:
         g = grouped.setdefault(gkey, {
             "bank_id": bank_id,
             "item_key": item_key,
+            "item_label": _grammar_item_label(b, item_key),
             "code": b.get("code"),
             "title": b.get("title"),
             "skill_area": b.get("skill_area"),
