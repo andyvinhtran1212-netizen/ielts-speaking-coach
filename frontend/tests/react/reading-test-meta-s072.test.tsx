@@ -79,6 +79,10 @@ describe('K-D52-S072 /reading/test & /reading/mini-test dynamic metadata & filte
     expect(cardText(cards[0])).toContain('2 đoạn văn');
     expect(cardText(cards[0])).toContain('26 câu hỏi');
     expect(cardText(cards[0])).toContain('40 phút');
+    expect(cardText(cards[0])).not.toContain('TEST-SHORT');
+    expect(cardText(cards[1])).not.toContain('TEST-STD');
+    expect(cardText(cards[2])).not.toContain('TEST-SPARSE');
+    expect(cards[0].getAttribute('href')).toContain('test_id=TEST-SHORT');
     expect(cardText(cards[2])).toContain('— đoạn văn');
     expect(cardText(cards[2])).toContain('— câu hỏi');
     expect(cardText(cards[2])).toContain('— phút');
@@ -153,6 +157,11 @@ describe('K-D52-S072 /reading/test & /reading/mini-test dynamic metadata & filte
     const { container } = render(<ReadingMiniTestBehavior />);
     await waitFor(() => expect(container.querySelectorAll('#rv-grid .rv-card')).toHaveLength(2));
     expect(container.querySelector('#rv-duration-count')?.textContent).toBe('15–25 phút');
+    const miniCards = Array.from(container.querySelectorAll<HTMLElement>('#rv-grid .rv-card'));
+    expect(miniCards[0].textContent).not.toContain('MINI-01');
+    expect(miniCards[1].textContent).not.toContain('MINI-02');
+    expect(miniCards[0].getAttribute('href')).toContain('test_id=MINI-01');
+    expect(miniCards[1].getAttribute('href')).toContain('test_id=MINI-02');
 
     const select = screen.getByLabelText('Mô-đun') as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual(['', 'academic']);
