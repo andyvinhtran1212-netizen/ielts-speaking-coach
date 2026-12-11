@@ -1548,7 +1548,7 @@ body.av-page .hover\:text-white:hover {
 .wd-sp-outline__title { margin-right: auto; }
 .wd-sp-outline__meta {
   font-size: var(--av-fs-xs);
-  font-weight: var(--av-fw-normal);
+  font-weight: var(--av-fw-regular);
   color: var(--av-text-muted);
 }
 .wd-sp-outline__body {
