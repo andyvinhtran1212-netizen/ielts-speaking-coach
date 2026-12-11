@@ -1197,3 +1197,9 @@ Under `PWA-HOMESCREEN-1` (`D-096`), `frontend/app/layout.tsx` expands `metadata.
 | Retired source regex (`brand-favicon.test.mjs`) | Replacement (executes `metadata` from `app/layout.tsx` & `manifest()` from `app/manifest.ts`) |
 |---|---|
 | `assert.match(nextLayout, /icons\s*:\s*\{\s*icon\s*:\s*['"]\/favicon\.svg['"]\s*\}/)` | `frontend/tests/react/pwa-manifest.test.tsx` imports `metadata` from `@/app/layout` and asserts `metadata.icons` equals `{ icon: '/favicon.svg', apple: '/icons/apple-touch-icon-180-v1.png' }`, `metadata.manifest === '/manifest.webmanifest'`, and all referenced SVG/PNG files exist on disk with exact pixel dimensions (`180x180`, `192x192`, `512x512`). |
+
+## Admin Speaking class view-mode href update & behavioral replacement — 2026-12-11 (SPK-CLASS-VIEW-MODE-1 / D-121)
+
+Under `SPK-CLASS-VIEW-MODE-1`, class submissions (`openArtifact(row, cohortId)`) and student work (`studentWorkAction(item, cohortId)`) link to `/admin/speaking/sessions?session=<id>&view=class&cohort=<cohortId>`, and `/admin/speaking/sessions` switches to class-review layout (`"Bài Speaking của lớp"`, `"← Về lớp"`, collapsed repair `<details>`, per-response `"Chấm lại câu này"` gated on `speakingResponseNeedsRepair`). Accordingly:
+1. `frontend/tests/admin-class-student-work-next-behavior.test.mjs` and `frontend/tooling/verify-admin-class-student-work-flow.mjs` update the intentional `Nghe bài` href expectation to carry `&view=class&cohort=<cohortId>`.
+2. Per `TESTPOLICY-0057`, the retired call-signature regex `assert.match(UI, /studentWorkAction\(item\)/)` in `admin-class-student-work-next-behavior.test.mjs` was removed and replaced by live rendered React assertions (`<AdminClassStudentWork cohortId="cohort-1" ... />` and `openArtifact(..., 'cohort-1')`) in `frontend/tests/react/admin-speaking-sessions-class-view.test.tsx`.

@@ -847,6 +847,7 @@ async def admin_regrade_session(
     all_responses = r_res.data or []
 
     # Determine which responses need regrading
+    # Keep synced with speakingResponseNeedsRepair in frontend/lib/admin-speaking-sessions-model.mjs
     def _needs_regrade(r: dict) -> bool:
         if force:
             return True  # full regrade — include all responses

@@ -44,9 +44,14 @@ export function normalizeStudentWork(value, expectedStudentId) {
   };
 }
 
-export function studentWorkAction(item) {
+export function studentWorkAction(item, cohortId = '') {
   if (item?.artifact_kind === 'session' && item.artifact_id) {
-    return { kind: 'external', label: 'Nghe bài', href: `/admin/speaking/sessions?session=${encodeURIComponent(item.artifact_id)}` };
+    const cohortParam = cohortId ? `&cohort=${encodeURIComponent(cohortId)}` : '';
+    return {
+      kind: 'external',
+      label: 'Nghe bài',
+      href: `/admin/speaking/sessions?session=${encodeURIComponent(item.artifact_id)}&view=class${cohortParam}`,
+    };
   }
   if (item?.artifact_kind === 'grammar_diagnostic' && item.artifact_id) {
     return { kind: 'external', label: 'Xem hồ sơ Grammar', href: `/admin/grammar-diagnostic?session=${encodeURIComponent(item.artifact_id)}` };
