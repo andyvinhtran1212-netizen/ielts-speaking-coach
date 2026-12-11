@@ -64,4 +64,32 @@ describe('ERR-VI-COPY-1 — learnerErrorMessage', () => {
     assert.equal(learnerErrorMessage(null, 'Thử lại sau'), 'Thử lại sau');
     assert.equal(learnerErrorMessage(undefined), DEFAULT_ERROR_COPY);
   });
+
+  test('status-less English Error with fallbackUntranslatedWithoutStatus returns caller fallback instead of 4xx copy or raw English', () => {
+    const fallback = 'Không thể mở Google Login. Vui lòng thử lại.';
+    assert.equal(
+      learnerErrorMessage(
+        new Error('Unsupported provider: provider is not enabled'),
+        fallback,
+        { fallbackUntranslatedWithoutStatus: true },
+      ),
+      fallback,
+    );
+    assert.notEqual(
+      learnerErrorMessage(
+        new Error('Unsupported provider: provider is not enabled'),
+        fallback,
+        { fallbackUntranslatedWithoutStatus: true },
+      ),
+      CLIENT_ERROR_COPY,
+    );
+    assert.equal(
+      learnerErrorMessage(
+        new Error('Tài khoản Google chưa được phép đăng nhập.'),
+        fallback,
+        { fallbackUntranslatedWithoutStatus: true },
+      ),
+      'Tài khoản Google chưa được phép đăng nhập.',
+    );
+  });
 });
