@@ -3,14 +3,14 @@
 // One row per skill, built only from APIs that already exist:
 //   Speaking  GET /sessions?status=completed&page=1&page_size=5
 //   Writing   GET /api/writing/my-essays
-//   Listening GET /api/listening/overview
+//   Listening GET /api/student/skill-hub?skill=listening
 //   Reading   GET /api/student/skill-hub?skill=reading
 //   Từ vựng   GET /api/quiz/progress?skill_area=vocab
 //   Grammar   GET /api/quiz/progress?skill_area=grammar
 // A band is printed only under the FR-077 rule (a graded Speaking session, a
-// delivered Writing essay, or a full Reading test that carries one). Listening,
-// Vocabulary and Grammar attempts show "Đúng a trên b câu" (b > 0). Nothing
-// is guessed: no "0/0", no lone dash, no internal codes.
+// delivered Writing essay, or a full Listening/Reading test that carries one).
+// Mini tests without a band, Vocabulary, and Grammar attempts show "Đúng a trên b câu"
+// (b > 0). Nothing is guessed: no "0/0", no lone dash, no internal codes.
 import { normalizeSkillHub, resultCopy } from './skill-hub-model.mjs';
 
 const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -47,28 +47,9 @@ export function writingRow(raw) {
   };
 }
 
-/**
- * `GET /api/listening/overview` → row facts. The count covers the listening
- * programmes only (full tests outside them are not in this API), so the words
- * say so. A partial read with no programme is a failure, not "nothing done".
- */
-export function listeningRow(raw) {
-  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.programmes)) return null;
-  if (raw.partial_data === true && raw.programmes.length === 0) return null;
-  const done = raw.programmes.reduce((sum, p) => sum + count(p?.completed_form_count), 0);
-  const recent = Array.isArray(raw.recent) ? raw.recent : [];
-  const latest = recent.find((r) => r && count(r.checked_count) > 0);
-  const facts = {
-    done: done ? `${done} bài trong lộ trình nghe` : 'Chưa làm bài nào trong lộ trình nghe',
-    result: latest ? `Đúng ${count(latest.correct_count)} trên ${count(latest.checked_count)} câu` : null,
-  };
-  // Some programmes could not be read: say the numbers may be short.
-  return raw.partial_data === true ? { ...facts, warning: 'Một phần số liệu Listening chưa tải được, số trên có thể thiếu.' } : facts;
-}
-
-/** `GET /api/student/skill-hub?skill=reading` → row facts. */
-export function readingRow(raw) {
-  const hub = normalizeSkillHub(raw, 'reading');
+/** Shared `GET /api/student/skill-hub?skill=...` → row facts for Listening & Reading. */
+function skillHubRow(raw, skill, skillLabel) {
+  const hub = normalizeSkillHub(raw, skill);
   if (!hub) return null;
   if (hub.degraded.has('catalog') && hub.catalog.length === 0 && hub.history.length === 0) return null;
   const done = hub.catalog.reduce((sum, g) => sum + count(g.done), 0);
@@ -85,9 +66,15 @@ export function readingRow(raw) {
     result: latest ? resultCopy(latest.result) : null,
   };
   return hub.degraded.size > 0
-    ? { ...facts, warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.' }
+    ? { ...facts, warning: `Một phần số liệu ${skillLabel} chưa tải được, số trên có thể thiếu.` }
     : facts;
 }
+
+/** `GET /api/student/skill-hub?skill=listening` → row facts (PROG-LISTENING-ROW-1). */
+export const listeningRow = (raw) => skillHubRow(raw, 'listening', 'Listening');
+
+/** `GET /api/student/skill-hub?skill=reading` → row facts. */
+export const readingRow = (raw) => skillHubRow(raw, 'reading', 'Reading');
 
 /** `GET /api/quiz/progress?skill_area=vocab|grammar` → row facts. */
 function quizProgressRow(raw) {

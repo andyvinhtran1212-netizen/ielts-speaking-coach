@@ -25,8 +25,17 @@ const DATA: Record<string, unknown> = {
     { id: 'e2', status: 'grading', overall_band_score: null },
     { id: 'e1', status: 'delivered', overall_band_score: 6.5 },
   ] },
-  '/api/listening/overview': { programmes: [{ completed_form_count: 3 }, { completed_form_count: 2 }], recent: [{ checked_count: 10, correct_count: 7 }] },
-  '/api/student/skill-hub': {
+  // PROG-LISTENING-ROW-1: Listening now reads /api/student/skill-hub?skill=listening like Reading.
+  '/api/student/skill-hub?skill=listening': {
+    skill: 'listening',
+    catalog: [
+      { group: 'full', label: 'Đề đầy đủ', count: 8, done: 3, href: '/listening' },
+      { group: 'mini', label: 'Đề ngắn', count: 4, done: 2, href: '/listening/mini-test' },
+    ],
+    history: [{ submitted_at: '2026-11-29T10:00:00Z', title: 'Cam 19 Listening 1', kind: 'mini', source: 'auto', result: { band: null, correct: 7, total: 10, pending: false }, href: '/listening/result?attempt_id=l1' }],
+    degraded: [],
+  },
+  '/api/student/skill-hub?skill=reading': {
     skill: 'reading',
     catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 3, href: '/reading/test' }, { group: 'mini', label: 'Đề ngắn', count: 5, done: 1, href: '/reading/mini-test' }],
     history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'Cam 19 Test 1', kind: 'full', source: 'auto', result: { band: 7.5, correct: 34, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
@@ -99,7 +108,8 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Band 6.0')).toBeTruthy();
     expect(screen.getByText('2 bài đã nộp')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 6.5 · 1 bài đang chấm')).toBeTruthy();
-    expect(screen.getByText('5 bài trong lộ trình nghe')).toBeTruthy();
+    // Updated from "5 bài trong lộ trình nghe" after PROG-LISTENING-ROW-1 switched Listening to skill-hub (full + mini).
+    expect(screen.getByText('5 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 7 trên 10 câu')).toBeTruthy();
     expect(screen.getByText('4 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
@@ -112,6 +122,7 @@ describe('/progress', () => {
     expect(screen.getByRole('link', { name: 'Lịch sử buổi luyện' }).getAttribute('href')).toBe('/speaking#history');
     expect(screen.getByRole('link', { name: 'Xem Grammar' }).getAttribute('href')).toBe('/quiz/progress?skill_area=grammar');
     expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
+    expect(urls).toContain('/api/student/skill-hub?skill=listening');
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
     expect(urls).toContain('/api/quiz/progress?skill_area=grammar');
@@ -150,36 +161,41 @@ describe('/progress', () => {
     expect(screen.getByText('Chưa tải được số liệu Grammar. Tải lại trang để thử lại.')).toBeTruthy();
     expect(screen.getByText('9 lượt luyện')).toBeTruthy();
     expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
-    expect(screen.getByText('5 bài trong lộ trình nghe')).toBeTruthy();
+    expect(screen.getByText('5 bài đã làm')).toBeTruthy();
   });
 
-  it('Listening partial read with no programme marks the row as failed, not "nothing done"', async () => {
-    const saved = DATA['/api/listening/overview'];
-    DATA['/api/listening/overview'] = { programmes: [], recent: [], partial_data: true };
+  it('Listening prints Band only when history has a band, and degrades cleanly on partial/empty skill-hub reads', async () => {
+    // Updated from /api/listening/overview partial_data mocks to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1).
+    const saved = DATA['/api/student/skill-hub?skill=listening'];
+    DATA['/api/student/skill-hub?skill=listening'] = { skill: 'listening', catalog: [], history: [], degraded: ['catalog'] };
     try {
       await mount();
       expect(screen.getByText('Chưa tải được số liệu Listening. Tải lại trang để thử lại.')).toBeTruthy();
       expect(screen.queryByText(/Chưa làm bài nào/)).toBeNull();
     } finally {
-      DATA['/api/listening/overview'] = saved;
+      DATA['/api/student/skill-hub?skill=listening'] = saved;
     }
-  });
 
-  it('Listening partial read with programmes still shows the numbers plus a warning', async () => {
-    const saved = DATA['/api/listening/overview'];
-    DATA['/api/listening/overview'] = { programmes: [{ completed_form_count: 2 }], recent: [], partial_data: true };
+    cleanup();
+    DATA['/api/student/skill-hub?skill=listening'] = {
+      skill: 'listening',
+      catalog: [{ group: 'full', label: 'Đề đầy đủ', count: 5, done: 2, href: '/listening' }],
+      history: [{ submitted_at: '2026-11-30T10:00:00Z', title: 'Cam 19 Test 2', kind: 'full', source: 'auto', result: { band: 6.5, correct: 28, total: 40, pending: false }, href: '/listening/result?attempt_id=l2' }],
+      degraded: ['history'],
+    };
     try {
       await mount();
-      expect(screen.getByText('2 bài trong lộ trình nghe')).toBeTruthy();
+      expect(screen.getByText('2 bài đã làm')).toBeTruthy();
+      expect(screen.getByText('Gần nhất: Band 6.5')).toBeTruthy();
       expect(screen.getByText('Một phần số liệu Listening chưa tải được, số trên có thể thiếu.')).toBeTruthy();
     } finally {
-      DATA['/api/listening/overview'] = saved;
+      DATA['/api/student/skill-hub?skill=listening'] = saved;
     }
   });
 
   it('Reading degraded catalog with existing history never prints "Chưa làm bài nào"', async () => {
-    const saved = DATA['/api/student/skill-hub'];
-    DATA['/api/student/skill-hub'] = {
+    const saved = DATA['/api/student/skill-hub?skill=reading'];
+    DATA['/api/student/skill-hub?skill=reading'] = {
       skill: 'reading',
       catalog: [],
       history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'T1', kind: 'full', source: 'auto', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
@@ -192,7 +208,7 @@ describe('/progress', () => {
       expect(screen.getByText('Một phần số liệu Reading chưa tải được, số trên có thể thiếu.')).toBeTruthy();
       expect(screen.queryByText('Chưa làm bài nào')).toBeNull();
     } finally {
-      DATA['/api/student/skill-hub'] = saved;
+      DATA['/api/student/skill-hub?skill=reading'] = saved;
     }
   });
 
