@@ -1,6 +1,12 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('client-only', () => ({}));
+vi.mock('next/font/google', () => ({
+  Source_Sans_3: () => ({ variable: '--font-sans', className: 'font-sans' }),
+  Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
+}));
+
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
 import { SpeakingStats } from '@/app/(authed-speaking)/speaking/speaking-stats';
 import { SkillHub } from '@/components/learner/skill-hub/skill-hub';
@@ -15,6 +21,7 @@ const runtime = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => '/speaking',
 }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));

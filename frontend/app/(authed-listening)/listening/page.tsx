@@ -20,11 +20,11 @@ export default function ListeningLandingPage() {
   return (
     <>
       <link rel="stylesheet" href="/css/tailwind.build.css" />
-      {/* Chrome chung. Layout chỉ NẠP script; phần tử phải do từng trang dựng. */}
-      {/* @ts-ignore */}
-      <aver-chrome active="listening" />
       {/* LEARNERCORE-0063 FR-111: the page unchanged unless learner_v2 is on. */}
       <SkillHubSwitch skill="listening">
+        {/* Chrome chung. Layout chỉ NẠP script; phần tử phải do từng trang dựng. */}
+        {/* @ts-ignore */}
+        <aver-chrome active="listening" />
         <ListeningLandingShell>
           <ListeningLandingBehavior />
         </ListeningLandingShell>
