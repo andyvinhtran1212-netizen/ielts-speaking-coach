@@ -351,4 +351,32 @@ describe('/progress', () => {
       else DATA['/api/mock-exams/my-sittings'] = saved;
     }
   });
+
+  it('updates mock overall goal comparison immediately when saving a new target band without reloading', async () => {
+    const saved = DATA['/api/mock-exams/my-sittings'];
+    try {
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: '2027-03-20' } };
+      state.profile = PROFILE({ target_band: 6.5 });
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-new-rel', title: 'Thi thử 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.getByText('đã đạt mục tiêu')).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+      await act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+
+      expect(patches).toEqual([{ target_band: 7.5, exam_date: '2027-03-20' }]);
+      expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+      expect(screen.getByText('còn thiếu 1.0 band so với mục tiêu 7.5')).toBeTruthy();
+      expect(screen.queryByText('đã đạt mục tiêu')).toBeNull();
+    } finally {
+      if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
+      else DATA['/api/mock-exams/my-sittings'] = saved;
+    }
+  });
 });
