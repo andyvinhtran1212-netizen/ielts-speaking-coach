@@ -47,6 +47,8 @@ export type OpenAssignmentDeps = {
   router: { push(href: string): void };
   /** False once the signed-in account changed while a request was in flight. */
   isCurrent: () => boolean;
+  /** Origin marker; `'my-class'` appends `from=my-class` to returned Writing result links. */
+  from?: string;
 };
 
 /** Writing has no class ledger item: it opens on the Writing dashboard, no request. */
@@ -59,16 +61,16 @@ export function opensWithoutRequest(row: OpenableAssignment): boolean {
  * when the server returns no valid target; returns silently when the account
  * changed mid-flight.
  */
-export async function openClassAssignment(row: OpenableAssignment, { router, isCurrent }: OpenAssignmentDeps): Promise<void> {
+export async function openClassAssignment(row: OpenableAssignment, { router, isCurrent, from }: OpenAssignmentDeps): Promise<void> {
   // A writing give has no class ledger item, so the class-start endpoint cannot
   // resolve it. Its lifecycle (draft, timer, submit, grading) lives on the
   // Writing dashboard — send the learner there to do the task.
   if (opensWithoutRequest(row)) {
     // A returned essay opens its result directly; the path is the server's,
     // already pinned to /writing/result by the strict boundary.
-    const action = assignmentAction(row);
+    const action = assignmentAction(row, from === 'my-class' ? { from: 'my-class' } : undefined) as { kind?: string; href?: string } | null;
     window.location.assign(action?.kind === 'result' && row.resultPath
-      ? row.resultPath : '/writing/dashboard');
+      ? (action.href || row.resultPath) : '/writing/dashboard');
     return;
   }
   const raw = await window.api.post<ClassStartWire>(

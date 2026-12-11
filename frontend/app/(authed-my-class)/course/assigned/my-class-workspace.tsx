@@ -555,14 +555,14 @@ export function MyClassWorkspace() {
   const startAssignment = useCallback(async (row: Assignment) => {
     if (!accountKey || startingItemRef.current) return;
     if (opensWithoutRequest(row)) {
-      void openClassAssignment(row, { router, isCurrent: () => true });
+      void openClassAssignment(row, { router, isCurrent: () => true, from: 'my-class' });
       return;
     }
     const owner = accountKey;
     startingItemRef.current = row.itemId;
     setStartingItem(row.itemId);
     try {
-      await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner });
+      await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner, from: 'my-class' });
     } catch (caught) {
       if (accountRef.current !== owner) return;
       const message = caught instanceof Error ? caught.message : String(caught);

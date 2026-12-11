@@ -693,3 +693,43 @@ describe('native route ownership', () => {
     assert.match(ledger, /\| `\/course\/assigned` \| `\/pages\/my-class\.html` remains rollback\/parity target/);
   });
 });
+
+test('CLASS-REVIEW-NEXT-WR-1 (W1): attaches from=my-class to returned Writing resultPath only when opened from My Class', async () => {
+  const { classWritingResultHref } = await import('../lib/my-class-model.mjs');
+
+  const row = normalizeMyClassResponse(payload({
+    assignments: [assignment({
+      item_id: 'w-ret-1',
+      state: 'delivered',
+      submitted_at: '2026-10-27T15:00:00Z',
+      course_action: null,
+      writing_expected: false,
+      review_state: 'returned',
+      band: 7.0,
+      result_path: '/writing/result?essay_id=essay-ret-1',
+      assignment: {
+        id: 'w-ret-1',
+        title: 'Returned Task 2',
+        skill: 'writing',
+        instructions: null,
+        due_at: '2026-10-27T16:00:00Z',
+        content_config: {},
+      },
+    })],
+    progress: { total: 1, submitted: 1, todo: 0, missing: 0, late: 0, on_time_pct: 100 },
+  })).assignments[0];
+
+  // Raw model resultPath & default assignmentAction (outside My Class) keep clean path without from=my-class.
+  assert.equal(row.resultPath, '/writing/result?essay_id=essay-ret-1');
+  assert.deepEqual(assignmentAction(row), { kind: 'result', label: 'Xem kết quả' });
+  assert.equal(classWritingResultHref('/writing/result?essay_id=essay-ret-1', null), '/writing/result?essay_id=essay-ret-1');
+  assert.equal(classWritingResultHref('/writing/result?essay_id=essay-ret-1', 'my-class'), '/writing/result?essay_id=essay-ret-1&from=my-class');
+  assert.equal(classWritingResultHref('https://evil.example/writing/result?essay_id=e', 'my-class'), null);
+
+  // Explicit My Class origin adds from=my-class; other origins keep raw path.
+  assert.deepEqual(assignmentAction(row, { from: 'my-class' }), {
+    kind: 'result',
+    label: 'Xem kết quả',
+    href: '/writing/result?essay_id=essay-ret-1&from=my-class',
+  });
+});
