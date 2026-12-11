@@ -193,6 +193,22 @@ test('mockOverallReady — Overall only once enough skills are banded', () => {
   assert.equal(f(null), false);
 });
 
+test('latestReleasedOverall — selects newest by released_at and requires backend readiness', () => {
+  const f = next.latestReleasedOverall;
+  assert.equal(f(null), null);
+  assert.equal(f([]), null);
+  assert.equal(f([{ sitting_id: 's0', released: true, overall: 6.5, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' }]), null);
+  assert.equal(f([{ sitting_id: 's1', released: false, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' }]), null);
+
+  const picked = f([
+    { sitting_id: 'created-later-released-earlier', title: 'Đề B', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-08T10:00:00Z' },
+    { sitting_id: 'created-earlier-released-later', title: 'Đề A', released: true, overall: 7.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' },
+    { sitting_id: 'newer-but-incomplete', title: 'Đề C', released: true, overall: 8.0, banded_skill_count: 2, overall_min_skills: 4, released_at: '2026-12-11T10:00:00Z' },
+  ]);
+  assert.equal(picked?.sitting_id, 'created-earlier-released-later');
+  assert.equal(picked?.overall, 7.0);
+});
+
 test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing + 3 Speaking modes) and coming_soon', () => {
   const fullPerms = {
     writing: true,
