@@ -26,6 +26,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { WritingTopFixes } from './writing-top-fixes';
 import { useClassReviewNextStep } from '@/lib/class-review-next';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { createWritingAdmissionController, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 
 // The shared result frame (RESULTSHEET-0065 T20) loads only for `learner_v2`:
 // flag off never requests these chunks or their CSS.
@@ -223,8 +224,15 @@ function WritingResultReady({
   const [selectedTip, setSelectedTip] = useState<Tip | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
+  const [openingNextWriting, setOpeningNextWriting] = useState(false);
+  const [writingNextError, setWritingNextError] = useState('');
   const essayRef = useRef<HTMLPreElement>(null);
   const regradeSendingRef = useRef(false);
+  const writingNextOpeningRef = useRef(false);
+  const admissionCtrlRef = useRef<ReturnType<typeof createWritingAdmissionController> | null>(null);
+  const aliveRef = useRef(true);
+  const ownerRef = useRef(accountKey);
+  ownerRef.current = accountKey;
   const regradeDialogRef = useRef<HTMLDivElement>(null);
   const regradeReasonRef = useRef<HTMLTextAreaElement>(null);
   const tipDialogRef = useRef<HTMLDivElement>(null);
@@ -235,6 +243,14 @@ function WritingResultReady({
 
   useDialogFocus({ open: regradeModal, busy: regradeSending, onClose: () => setRegradeModal(false), dialogRef: regradeDialogRef, initialFocusRef: regradeReasonRef });
   useDialogFocus({ open: Boolean(selectedTip), onClose: () => setSelectedTip(null), dialogRef: tipDialogRef, initialFocusRef: tipCloseRef });
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      admissionCtrlRef.current?.dispose();
+      admissionCtrlRef.current = null;
+    };
+  }, [accountKey]);
 
   const sectionValue = (sectionKey: string) => {
     const dataKey = (window as any).WritingRenderers?.SECTION_KEYS?.[sectionKey];
@@ -386,13 +402,95 @@ function WritingResultReady({
     ownerKey: accountKey,
   });
   const hasClassNext = Boolean(showClassNext && classNext.status === 'ready' && classNext.nextExit && classNext.row);
-  const handleOpenNextAssignment = () => {
+  const nextError = writingNextError || classNext.openError;
+  const openingNext = openingNextWriting || classNext.opening;
+  const handleOpenNextAssignment = async () => {
     const row = classNext.row as ({ assignment?: { id?: string; skill?: string }; itemId?: string } | null);
     if (!row) return;
     if (row.assignment?.skill === 'writing') {
       const nextAssignmentId = row.assignment.id || row.itemId;
       if (nextAssignmentId) {
-        window.location.assign(`/writing/dashboard?assignment_id=${encodeURIComponent(nextAssignmentId)}`);
+        if (writingNextOpeningRef.current) return;
+        const expectedOwner = ownerRef.current;
+        writingNextOpeningRef.current = true;
+        setOpeningNextWriting(true);
+        setWritingNextError('');
+        try {
+          const admission = shouldUseWritingAdmission({
+            enabled: (window as any).__AVER_RUNTIME_CONFIG__?.writingAdmissionEnabled === true,
+            getStorage: () => window.sessionStorage,
+            accountId: expectedOwner,
+            assignmentId: nextAssignmentId,
+          });
+          if (!admission) {
+            window.location.assign(`/writing/dashboard?assignment_id=${encodeURIComponent(nextAssignmentId)}`);
+            return;
+          }
+          const identity = async () => {
+            const getSupabase = (window as any).getSupabase;
+            if (typeof getSupabase !== 'function') {
+              if (!aliveRef.current || ownerRef.current !== expectedOwner) {
+                throw new Error('Phiên đăng nhập đã thay đổi.');
+              }
+              return { user: { id: expectedOwner }, access_token: null as string | null };
+            }
+            const result = await getSupabase().auth.getSession();
+            const session = result?.data?.session;
+            if (result?.error || !session?.user?.id || !aliveRef.current || session.user.id !== expectedOwner) {
+              throw new Error('Phiên đăng nhập đã thay đổi.');
+            }
+            return { user: { id: session.user.id }, access_token: (session.access_token as string | null) ?? null };
+          };
+          const api = (window as any).api;
+          if (!api?.getWith || !api?.postWith) {
+            throw new Error('Chưa sẵn sàng kết nối. Vui lòng thử lại.');
+          }
+          const sessionForAffinity = await identity();
+          const affinityHeaders = sessionForAffinity.access_token
+            ? { Authorization: `Bearer ${sessionForAffinity.access_token}` }
+            : undefined;
+          const claim = await api.postWith(
+            `/api/writing/my-assignments/${encodeURIComponent(nextAssignmentId)}/renderer-affinity`,
+            { renderer_affinity: 'next' },
+            affinityHeaders,
+            { noRedirect: true },
+          );
+          if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
+          if (claim?.renderer_affinity !== 'next') {
+            throw Object.assign(
+              new Error('Phiên làm bài không thuộc trình soạn hiện tại. Mã yêu cầu được giữ; chưa chuyển sang cách bắt đầu khác.'),
+              { writingAdmission: true },
+            );
+          }
+          admissionCtrlRef.current?.dispose();
+          const controller = createWritingAdmissionController({
+            getAccountId: async () => (await identity()).user.id,
+            getStorage: () => window.sessionStorage,
+            request: async (method: string, path: string, body: unknown, accountId: string, signal: AbortSignal) => {
+              const session = await identity();
+              if (session.user.id !== accountId || signal.aborted) {
+                throw new Error('Phiên đăng nhập đã thay đổi.');
+              }
+              const headers = session.access_token
+                ? { Authorization: `Bearer ${session.access_token}` }
+                : undefined;
+              return method === 'GET'
+                ? api.getWith(path, headers, { signal, noRedirect: true })
+                : api.postWith(path, body, headers, { signal, noRedirect: true });
+            },
+          });
+          admissionCtrlRef.current = controller;
+          await controller.enter(expectedOwner, nextAssignmentId, { allowCreate: true });
+          if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
+          window.location.assign(`/writing/dashboard?assignment_id=${encodeURIComponent(nextAssignmentId)}`);
+        } catch (caught) {
+          if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
+          const msg = caught instanceof Error ? caught.message : String(caught || '');
+          setWritingNextError(msg || 'Không mở được bài tiếp theo: vui lòng quay về Lớp học của tôi.');
+        } finally {
+          writingNextOpeningRef.current = false;
+          if (aliveRef.current) setOpeningNextWriting(false);
+        }
         return;
       }
     }
@@ -490,16 +588,16 @@ function WritingResultReady({
           {showClassNext ? (
             <section id="wr-class-next" className="wr-class-next" aria-labelledby="wr-class-next-title">
               <h2 id="wr-class-next-title" className="wr-class-next__title">Làm gì tiếp</h2>
-              {classNext.openError ? <p className="wr-class-next__error" role="status">{classNext.openError}</p> : null}
+              {nextError ? <p className="wr-class-next__error" role="status">{nextError}</p> : null}
               <div className="wr-class-next__actions">
                 {hasClassNext ? (
                   <button
                     type="button"
                     className="btn-icon btn-icon--primary wr-class-next__btn"
-                    disabled={classNext.opening}
-                    onClick={handleOpenNextAssignment}
+                    disabled={openingNext}
+                    onClick={() => { void handleOpenNextAssignment(); }}
                   >
-                    {classNext.opening ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit!.detail || ''}`}
+                    {openingNext ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit!.detail || ''}`}
                   </button>
                 ) : null}
                 <a
