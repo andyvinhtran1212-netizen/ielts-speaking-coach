@@ -1193,11 +1193,18 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     btn.classList.toggle('is-active', key === ps.pbFilter);
   });
 
+  const activeEl = typeof document !== 'undefined' && typeof (document.activeElement as HTMLElement | null)?.closest === 'function'
+    ? (document.activeElement as HTMLElement)
+    : null;
+
   const topics = promptBankTopics(ps.allPrompts);
   if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
     ps.pbTopicFilter = 'all';
   }
   const topicRow = $('pb-topic-filters');
+  const focusedTopic = topicRow && activeEl && typeof topicRow.contains === 'function' && topicRow.contains(activeEl)
+    ? activeEl.closest<HTMLElement>('[data-pb-topic]')?.getAttribute('data-pb-topic')
+    : null;
   if (topicRow) {
     if (topics.length === 0) {
       topicRow.classList.add('hidden');
@@ -1210,6 +1217,11 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
           + ' data-pb-topic="' + escapeHtml(item.key) + '">'
           + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>'
         )).join('');
+      if (focusedTopic != null) {
+        const nextBtn = Array.from(topicRow.querySelectorAll<HTMLElement>('[data-pb-topic]'))
+          .find((btn) => btn.getAttribute('data-pb-topic') === focusedTopic);
+        if (typeof nextBtn?.focus === 'function') nextBtn.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -1218,6 +1230,9 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     ps.pbDifficultyFilter = 'all';
   }
   const diffRow = $('pb-difficulty-filters');
+  const focusedDifficulty = diffRow && activeEl && typeof diffRow.contains === 'function' && diffRow.contains(activeEl)
+    ? activeEl.closest<HTMLElement>('[data-pb-difficulty]')?.getAttribute('data-pb-difficulty')
+    : null;
   if (diffRow) {
     if (difficulties.length === 0) {
       diffRow.classList.add('hidden');
@@ -1230,6 +1245,11 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
           + ' data-pb-difficulty="' + escapeHtml(item.key) + '">'
           + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>'
         )).join('');
+      if (focusedDifficulty != null) {
+        const nextBtn = Array.from(diffRow.querySelectorAll<HTMLElement>('[data-pb-difficulty]'))
+          .find((btn) => btn.getAttribute('data-pb-difficulty') === focusedDifficulty);
+        if (typeof nextBtn?.focus === 'function') nextBtn.focus({ preventScroll: true });
+      }
     }
   }
 

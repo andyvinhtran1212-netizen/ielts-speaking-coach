@@ -135,15 +135,27 @@ it('hides empty Task tabs, shows whitelisted >=2 Vietnamese topics and Vietnames
   const cats = Array.from(container.querySelectorAll('#pb-list .tip-card__cat')).map((el) => el.textContent);
   expect(cats).toEqual(['Cơ bản', 'Trung bình', 'custom_band']);
 
-  // Combine Task 2 + Giáo dục + Trung bình -> narrows to p-t2-ed
+  // Combine Task 2 + Giáo dục + Trung bình -> narrows to p-t2-ed and preserves focus on re-rendered chips
   fireEvent.click(container.querySelector('[data-pb-filter="task2"]') as HTMLElement);
   expect(Array.from(container.querySelectorAll('[data-pb-id]')).map((el) => el.getAttribute('data-pb-id'))).toEqual(['p-t2-ed', 'p-t2-env']);
 
-  fireEvent.click(container.querySelector('[data-pb-topic="education"]') as HTMLElement);
+  const topicBtn = container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement;
+  topicBtn.focus();
+  expect(document.activeElement).toBe(topicBtn);
+  fireEvent.click(topicBtn);
   expect(Array.from(container.querySelectorAll('[data-pb-id]')).map((el) => el.getAttribute('data-pb-id'))).toEqual(['p-t2-ed']);
+  const rebuiltTopicBtn = container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement;
+  expect(rebuiltTopicBtn).not.toBe(topicBtn);
+  expect(document.activeElement).toBe(rebuiltTopicBtn);
 
-  fireEvent.click(container.querySelector('[data-pb-difficulty="intermediate"]') as HTMLElement);
+  const diffBtn = container.querySelector('[data-pb-difficulty="intermediate"]') as HTMLButtonElement;
+  diffBtn.focus();
+  expect(document.activeElement).toBe(diffBtn);
+  fireEvent.click(diffBtn);
   expect(Array.from(container.querySelectorAll('[data-pb-id]')).map((el) => el.getAttribute('data-pb-id'))).toEqual(['p-t2-ed']);
+  const rebuiltDiffBtn = container.querySelector('[data-pb-difficulty="intermediate"]') as HTMLButtonElement;
+  expect(rebuiltDiffBtn).not.toBe(diffBtn);
+  expect(document.activeElement).toBe(rebuiltDiffBtn);
 
   // Open prompt modal -> displays translated Vietnamese difficulty
   fireEvent.click(container.querySelector('[data-pb-id="p-t2-ed"]') as HTMLElement);
