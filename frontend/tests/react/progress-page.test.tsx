@@ -256,6 +256,19 @@ describe('/progress', () => {
     expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
   });
 
+  it('partial/invalid date (validity.badInput) does not send exam_date: null and shows an error', async () => {
+    await mount();
+    const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([]);
+    expect(state.profile.exam_date).toBe('2027-03-20');
+    expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
+    expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+  });
+
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
     state.profileFails = true;
     await mount();

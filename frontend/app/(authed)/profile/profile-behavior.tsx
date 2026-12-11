@@ -109,17 +109,21 @@ export function ProfileBehavior() {
           showToast('Hồ sơ chưa tải xong — vui lòng đợi giây lát.', true);
           return;
         }
+        const dateInput = document.getElementById('inp-exam-date') as HTMLInputElement | null;
+        if (dateInput?.validity?.badInput) {
+          showToast('Ngày thi dự kiến chưa hợp lệ — vui lòng nhập đủ ngày hoặc xoá hẳn.', true);
+          return;
+        }
         savingRef.current = true;
         saveBtn.disabled = true;
         saveBtn.textContent = 'Đang lưu…';
 
         // Payload gathering — strip nulls so PATCH only updates provided fields,
-        // except exam_date which supports explicit clearing via null.
+        // except exam_date which supports explicit clearing via null (only when not badInput).
         const selectedLevel = document.querySelector(
           '#level-options input[type=radio]:checked',
         ) as HTMLInputElement | null;
         const nameInput = document.getElementById('inp-display-name') as HTMLInputElement | null;
-        const dateInput = document.getElementById('inp-exam-date') as HTMLInputElement | null;
         const goalInput = document.getElementById('inp-weekly-goal') as HTMLInputElement | null;
         const payload: Record<string, unknown> = {
           display_name: nameInput?.value.trim() || null,
@@ -129,7 +133,7 @@ export function ProfileBehavior() {
           weekly_goal: parseInt(goalInput?.value || '5', 10),
         };
         Object.keys(payload).forEach((k) => {
-          if (k !== 'exam_date' && payload[k] === null) delete payload[k];
+          if ((k !== 'exam_date' || dateInput?.validity?.badInput) && payload[k] === null) delete payload[k];
         });
 
         // Canonical reconcile (repo rule + checklist "canonical reload"):

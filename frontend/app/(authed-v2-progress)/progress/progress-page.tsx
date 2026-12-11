@@ -13,7 +13,7 @@
 // - FR-087: when G04's `GET /api/me/courses` sends `content_visible_until`,
 //   the cut-off line is shown; a 410 `content_expired` on a row says "Bài này
 //   đã hết thời hạn xem." without an error code.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -102,23 +102,31 @@ type GoalMode = 'edit' | 'locked';
 function GoalBlock({ me }: { me: unknown }) {
   const dateId = useId();
   const lockedHintId = useId();
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
   const [examDate, setExamDate] = useState(saved.examDate);
+  const [examDateInvalid, setExamDateInvalid] = useState(false);
   const [mode, setMode] = useState<GoalMode>('edit');
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<'saved' | 'kept' | 'reload' | 'error' | null>(null);
+  const [note, setNote] = useState<'saved' | 'kept' | 'invalid_date' | 'reload' | 'error' | null>(null);
 
   // PATCH /auth/profile clears exam_date when given null while ignoring null
-  // target_band, so send exam_date: null when emptied, then reconcile canonically.
+  // target_band, so send exam_date: null only when intentionally emptied (never
+  // when the browser reports validity.badInput for a partial/invalid date).
   const save = useCallback(async () => {
     if (busy) return;
+    const hasBadDate = examDateInvalid || Boolean(dateInputRef.current?.validity?.badInput);
+    if (hasBadDate) {
+      setNote('invalid_date');
+      return;
+    }
     setBusy(true);
     setNote(null);
     const body: { target_band?: number; exam_date?: string | null } = {};
     if (START_BANDS.includes(band)) body.target_band = Number(band);
     if (/^\d{4}-\d{2}-\d{2}$/.test(examDate)) body.exam_date = examDate;
-    else if (!examDate) body.exam_date = null;
+    else if (!examDate && saved.examDate) body.exam_date = null;
     try {
       if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
@@ -139,7 +147,7 @@ function GoalBlock({ me }: { me: unknown }) {
     } finally {
       setBusy(false);
     }
-  }, [band, busy, examDate]);
+  }, [band, busy, examDate, examDateInvalid, saved.examDate]);
 
   if (mode === 'locked') {
     return (
@@ -163,16 +171,26 @@ function GoalBlock({ me }: { me: unknown }) {
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input
+            ref={dateInputRef}
             id={dateId}
             type="date"
             className={styles.dateInput}
             value={examDate}
-            onChange={(event) => { setExamDate(event.target.value); setNote(null); }}
+            onChange={(event) => {
+              setExamDate(event.target.value);
+              setExamDateInvalid(Boolean(event.target.validity?.badInput));
+              setNote(null);
+            }}
             aria-describedby={`${dateId}-hint`}
           />
           <p id={`${dateId}-hint`} className={styles.hint}>Để trống nếu chưa có ngày thi.</p>
         </div>
       </div>
+      {note === 'invalid_date' ? (
+        <Notice kind="error" live="alert" className={styles.notice}>
+          Ngày thi dự kiến chưa hợp lệ. Hãy nhập đủ ngày hoặc xoá hẳn rồi lưu lại.
+        </Notice>
+      ) : null}
       {note === 'error' ? <Notice kind="error" live="alert" className={styles.notice}>Chưa lưu được mục tiêu. Thử lại.</Notice> : null}
       {note === 'kept' ? (
         <Notice kind="warning" live="alert" className={styles.notice}>

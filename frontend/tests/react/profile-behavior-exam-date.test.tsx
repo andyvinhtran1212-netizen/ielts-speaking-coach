@@ -76,4 +76,28 @@ describe('ProfileBehavior exam_date clear', () => {
     expect(state.patches[0].body.target_band).toBe(6.5);
     expect((document.getElementById('inp-exam-date') as HTMLInputElement).value).toBe('');
   });
+
+  it('refuses to clear exam_date when browser reports validity.badInput for a partial/invalid date', async () => {
+    render(
+      <>
+        <ProfileShell />
+        <ProfileBehavior />
+      </>,
+    );
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const dateInput = document.getElementById('inp-exam-date') as HTMLInputElement;
+    Object.defineProperty(dateInput, 'validity', { configurable: true, value: { badInput: true } });
+    fireEvent.change(dateInput, { target: { value: '' } });
+    fireEvent.click(document.getElementById('btn-save') as HTMLButtonElement);
+    await act(async () => {
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(state.patches).toHaveLength(0);
+    expect(state.profile.exam_date).toBe('2027-05-02');
+    expect(document.getElementById('toast')?.textContent).toContain('chưa hợp lệ');
+  });
 });
