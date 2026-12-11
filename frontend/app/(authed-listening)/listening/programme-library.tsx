@@ -173,19 +173,22 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
       {state.status === 'error' ? <div className="listening-state is-error" role="alert"><p>{state.message}</p><button type="button" onClick={() => window.location.reload()}>Thử lại</button></div> : null}
       {state.status === 'ready' && state.partial ? <div className="error-banner" role="status">Tiến độ có thể chưa đầy đủ; nội dung bài học vẫn dùng dữ liệu đã xuất bản.</div> : null}
       {state.status === 'ready' && visible.length === 0 ? <div className="listening-state"><p>Chưa có bài học ở trạng thái này.</p></div> : null}
-      {visible.length ? <div className="listening-lessons-grid">
-        {visible.map((lesson) => {
-          const statusValue = lessonState(lesson);
-          const percent = lesson.formCount ? Math.round((lesson.completed / lesson.formCount) * 100) : 0;
-          return <a className="listening-lesson-card" href={listeningLessonHref(programmePath, lesson.id, { filter })} onClick={rememberScroll} key={lesson.id}>
-            <div className="listening-lesson-card__top"><span>Bài {lesson.sequence}</span><em data-state={statusValue}>{statusValue === 'completed' ? 'Đã xong' : statusValue === 'in_progress' ? 'Đang học' : 'Mới'}</em></div>
-            <h2>{lesson.title}</h2>
-            <p>{lesson.instructions || lesson.outcomes[0] || 'Luyện nghe theo nội dung và mục tiêu của bài.'}</p>
-            <div className="listening-programme-card__progress" role="progressbar" aria-label={`Tiến độ ${lesson.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span style={{ width: `${percent}%` }} /></div>
-            <footer><span>{lesson.completed}/{lesson.formCount} bài nghe · {lesson.independentCompleted} độc lập</span><strong>Mở bài →</strong></footer>
-          </a>;
-        })}
-      </div> : null}
+      {visible.length ? <>
+        <p className="listening-mode-note">Tự làm không đối chiếu: số bài đã nộp xong mà không mở đối chiếu từng câu trong lúc làm.</p>
+        <div className="listening-lessons-grid">
+          {visible.map((lesson) => {
+            const statusValue = lessonState(lesson);
+            const percent = lesson.formCount ? Math.round((lesson.completed / lesson.formCount) * 100) : 0;
+            return <a className="listening-lesson-card" href={listeningLessonHref(programmePath, lesson.id, { filter })} onClick={rememberScroll} key={lesson.id}>
+              <div className="listening-lesson-card__top"><span>Bài {lesson.sequence}</span><em data-state={statusValue}>{statusValue === 'completed' ? 'Đã xong' : statusValue === 'in_progress' ? 'Đang học' : 'Mới'}</em></div>
+              <h2>{lesson.title}</h2>
+              <p>{lesson.instructions || lesson.outcomes[0] || 'Luyện nghe theo nội dung và mục tiêu của bài.'}</p>
+              <div className="listening-programme-card__progress" role="progressbar" aria-label={`Tiến độ ${lesson.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span style={{ width: `${percent}%` }} /></div>
+              <footer><span>{lesson.completed}/{lesson.formCount} bài nghe · {lesson.independentCompleted} tự làm không đối chiếu</span><strong>Mở bài →</strong></footer>
+            </a>;
+          })}
+        </div>
+      </> : null}
 
     </ShellTag>
   );
