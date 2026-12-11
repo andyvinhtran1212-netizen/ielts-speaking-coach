@@ -30,12 +30,20 @@ const admission = vi.hoisted(() => vi.fn(async (_s: string, q: Record<string, st
   `/practice/session?session_id=${q.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', () => ({ resolveCorePlayerAdmissionForNavigation: admission }));
 
-const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null } }));
+const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null as string | null } }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
-const profile = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+const profile = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+  listeners: new Set<() => void>(),
+  sharedAuthMe: vi.fn(async () => ({ ok: false, status: 500, payload: null as Record<string, unknown> | null, requestId: 'req-1' })),
+}));
 vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   getAuthMeProfile: (id: string | null) => (id && profile.current?.id === id ? profile.current : null),
-  subscribeAuthMeProfile: () => () => {},
+  subscribeAuthMeProfile: (listener: () => void) => {
+    profile.listeners.add(listener);
+    return () => { profile.listeners.delete(listener); };
+  },
+  sharedAuthMe: (...args: unknown[]) => profile.sharedAuthMe(...(args as [])),
 }));
 vi.mock('next/dynamic', () => ({
   default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
@@ -106,7 +114,14 @@ function mount(skill: 'speaking' | 'writing' | 'listening' | 'reading', body: un
 
 beforeEach(() => {
   profile.current = null;
+  profile.listeners.clear();
+  profile.sharedAuthMe.mockReset();
+  profile.sharedAuthMe.mockResolvedValue({ ok: false, status: 500, payload: null, requestId: 'req-1' });
+  auth.status = 'signed-in';
+  auth.user = { id: 'learner-1', email: null };
   pathname.current = '/speaking';
+  try { window.localStorage.clear(); } catch { /* ignore */ }
+  delete (window as { getSupabase?: unknown }).getSupabase;
 });
 
 afterEach(() => {
@@ -468,4 +483,160 @@ it('HUB-V2-FRAME-1: wraps SkillHub in .av2-root + LearnerShell with active Pract
   expect(getComputedStyle(card).textDecoration).toBe('none');
   expect(getComputedStyle(allLink).textDecoration).toBe('underline');
   expect(getComputedStyle(plainLink).textDecoration).toBe('underline');
+});
+
+it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState without mounting classic children', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+  const classicApiSpy = vi.fn();
+  function OldSpeaking() {
+    classicApiSpy();
+    return <p>old speaking</p>;
+  }
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+  (window as { getSupabase?: unknown }).getSupabase = () => ({
+    auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+  });
+  profile.sharedAuthMe.mockImplementation(() => new Promise(() => {}));
+
+  const view = render(
+    <SkillHubSwitch skill="speaking">
+      {/* @ts-ignore */}
+      <aver-chrome active="speaking" />
+      <OldSpeaking />
+    </SkillHubSwitch>,
+  );
+  expect(view.container.querySelector('.av2-root')).toBeTruthy();
+  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(screen.queryByText('old speaking')).toBeNull();
+  expect(view.container.querySelector('aver-chrome')).toBeNull();
+  expect(classicApiSpy).not.toHaveBeenCalled();
+});
+
+it('HUB-V2-NO-FLASH-1: hint=on resolving profile=off falls back to classic and updates hint to 0', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+  const offProfile = fullProfile('learner-1', false);
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+  (window as { getSupabase?: unknown }).getSupabase = () => ({
+    auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+  });
+  profile.sharedAuthMe.mockImplementation(async () => {
+    profile.current = offProfile;
+    profile.listeners.forEach((l) => l());
+    return { ok: true, status: 200, payload: offProfile, requestId: 'req-off' };
+  });
+
+  render(
+    <SkillHubSwitch skill="speaking">
+      <p>old speaking</p>
+    </SkillHubSwitch>,
+  );
+  await screen.findByText('old speaking');
+  expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-1`)).toBe('0');
+  expect(profile.sharedAuthMe).toHaveBeenCalledTimes(1);
+});
+
+it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switches to hub if profile=on arrives later', async () => {
+  vi.useFakeTimers();
+  try {
+    const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
+    const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
+    window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+    (window as { getSupabase?: unknown }).getSupabase = () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+    });
+    profile.sharedAuthMe.mockImplementation(() => new Promise(() => {}));
+
+    render(
+      <SkillHubSwitch skill="writing">
+        <p>old writing</p>
+      </SkillHubSwitch>,
+    );
+    expect(screen.getByText('Đang mở Writing')).toBeTruthy();
+    expect(screen.queryByText('old writing')).toBeNull();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
+    expect(screen.getByText('old writing')).toBeTruthy();
+
+    await act(async () => {
+      profile.current = fullProfile('learner-1', true);
+      profile.listeners.forEach((l) => l());
+    });
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('HUB-V2-NO-FLASH-1: respects account isolation, ?view=all, no-hint pending, localStorage errors, 401/403 hold, and clearLearnerV2Hints', async () => {
+  const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  const { LEARNER_V2_HINT_PREFIX, clearLearnerV2Hints } = await import('@/components/learner/skill-hub/use-learner-v2');
+
+  // 1. Account A hint does not apply to account B
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
+  window.localStorage.setItem('unrelated:key', 'keep');
+  auth.user = { id: 'learner-b', email: null };
+  const viewB = render(
+    <SkillHubSwitch skill="listening">
+      <p>old listening</p>
+    </SkillHubSwitch>,
+  );
+  expect(screen.getByText('old listening')).toBeTruthy();
+  viewB.unmount();
+
+  // 2. ?view=all ignores hint=on on pending
+  auth.user = { id: 'learner-a', email: null };
+  window.history.replaceState(null, '', '/listening?view=all');
+  const viewAll = render(
+    <SkillHubSwitch skill="listening">
+      <p>old listening</p>
+    </SkillHubSwitch>,
+  );
+  expect(screen.getByText('old listening')).toBeTruthy();
+  viewAll.unmount();
+  window.history.replaceState(null, '', '/listening');
+
+  // 3. localStorage throwing acts like no hint
+  const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('SecurityError');
+  });
+  const viewErr = render(
+    <SkillHubSwitch skill="listening">
+      <p>old listening</p>
+    </SkillHubSwitch>,
+  );
+  expect(screen.getByText('old listening')).toBeTruthy();
+  viewErr.unmount();
+  getSpy.mockRestore();
+
+  // 4. clearLearnerV2Hints deletes only hint keys
+  clearLearnerV2Hints();
+  expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-a`)).toBeNull();
+  expect(window.localStorage.getItem('unrelated:key')).toBe('keep');
+
+  // 5. 401/403 keeps loading screen past 4s without flashing classic
+  vi.useFakeTimers();
+  try {
+    window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+    (window as { getSupabase?: unknown }).getSupabase = () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+    });
+    profile.sharedAuthMe.mockResolvedValue({ ok: false, status: 401, payload: null, requestId: 'req-401' });
+
+    render(
+      <SkillHubSwitch skill="speaking">
+        <p>old speaking</p>
+      </SkillHubSwitch>,
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 100); });
+    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    expect(screen.queryByText('old speaking')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

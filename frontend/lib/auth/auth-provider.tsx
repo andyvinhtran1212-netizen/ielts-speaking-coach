@@ -37,6 +37,7 @@ import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
+import { clearLearnerV2Hints } from '@/components/learner/skill-hub/use-learner-v2';
 import {
   activationDecision,
   isInactiveOpenPath,
@@ -216,6 +217,7 @@ export function AuthProvider({
       setUser(signedIn);
       setStatus('signed-in');
     } else {
+      clearLearnerV2Hints();
       setUser(null);
       // The chrome logout redirects to its canonical '/' itself. Pages react to
       // 'signed-out' with a fail-closed replace('/login') that would run after
