@@ -194,3 +194,154 @@ def test_actual_http_wire_exposes_strict_policy_and_unicode_evidence(monkeypatch
     route_schema = schema['paths'][f'/api/listening/tests/dictation/attempts/{{attempt_id}}/sentences/{{sentence_idx}}']['post']
     assert route_schema['responses']['200']['content']['application/json']['schema']['$ref'].endswith('/DictationSentenceGrade')
     assert route_schema['responses']['409']['content']['application/json']['schema']['$ref'].endswith('/DictationPolicyErrorResponse')
+
+
+@pytest.mark.parametrize('version', ['legacy-whitespace-v1', 'lexical-v2'])
+def test_practice_route_matches_grade_diff_on_completed_attempt_without_db_writes(monkeypatch, version):
+    db, auth, test = world(monkeypatch, enabled=True, text='— Hello there.')
+    client = TestClient(app)
+    attempt = start(test, auth, version)
+    attempt_id = attempt['attempt_id']
+
+    graded_resp = client.post(
+        f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0',
+        headers={'Authorization': auth},
+        json={
+            'user_transcript': 'Hello.',
+            'grading_version': version,
+            'reference_sha256': attempt.get('reference_sha256'),
+        },
+    )
+    assert graded_resp.status_code == 200, graded_resp.text
+    expected_grade = graded_resp.json()
+
+    receipt = submission(attempt, sentences=[{'sentence_idx': 0, 'user_transcript': 'Hello.'}])
+    submit_resp = client.post(
+        '/api/listening/tests/dictation/session',
+        headers={'Authorization': auth},
+        json=receipt.model_dump(mode='json'),
+    )
+    assert submit_resp.status_code == 200, submit_resp.text
+    assert db.tables['dictation_attempts'][0]['status'] == 'completed'
+
+    write_calls = []
+    original_table = db.table
+
+    class TrackingTable:
+        def __init__(self, name, inner):
+            self._name = name
+            self._inner = inner
+
+        def __getattr__(self, item):
+            attr = getattr(self._inner, item)
+            if item in ('upsert', 'update', 'insert', 'delete') and self._name in (
+                'dictation_attempt_answers', 'dictation_attempts', 'dictation_sessions',
+            ):
+                def wrapped(*args, **kwargs):
+                    write_calls.append((self._name, item))
+                    return attr(*args, **kwargs)
+                return wrapped
+            return attr
+
+    monkeypatch.setattr(db, 'table', lambda name: TrackingTable(name, original_table(name)))
+    snapshot_before = copy.deepcopy(db.tables)
+
+    practice_resp = client.post(
+        f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0/practice',
+        headers={'Authorization': auth},
+        json={'user_transcript': 'Hello.', 'grading_version': 'lexical-v2'},
+    )
+    assert practice_resp.status_code == 200, practice_resp.text
+    practiced = practice_resp.json()
+    assert practiced['score'] == expected_grade['score']
+    assert practiced['correct_words'] == expected_grade['correct_words']
+    assert practiced['total_words'] == expected_grade['total_words']
+    assert practiced['diff'] == expected_grade['diff']
+    assert practiced['grading_version'] == version
+    assert write_calls == []
+    assert db.tables == snapshot_before
+
+
+def test_practice_route_enforces_ownership_status_exam_only_and_class_section(monkeypatch):
+    import test_assigned_listening_dictation as assigned_fixtures
+
+    db, auth, test = world(monkeypatch, enabled=True, text='First sentence. Second sentence.')
+    client = TestClient(app)
+    attempt = start(test, auth, 'lexical-v2')
+    attempt_id = attempt['attempt_id']
+
+    # in_progress -> 409
+    in_prog = client.post(
+        f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0/practice',
+        headers={'Authorization': auth},
+        json={'user_transcript': 'First sentence.'},
+    )
+    assert in_prog.status_code == 409
+
+    # abandoned -> 409
+    db.tables['dictation_attempts'][0]['status'] = 'abandoned'
+    abandoned = client.post(
+        f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0/practice',
+        headers={'Authorization': auth},
+        json={'user_transcript': 'First sentence.'},
+    )
+    assert abandoned.status_code == 409
+
+    # completed + another user -> 404
+    db.tables['dictation_attempts'][0]['status'] = 'completed'
+
+    async def _other_user(_authz):
+        return {'id': 'other-user'}
+
+    with monkeypatch.context() as mp:
+        mp.setattr(router, '_require_auth', _other_user)
+        other_user = client.post(
+            f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0/practice',
+            headers={'Authorization': 'Bearer other-user'},
+            json={'user_transcript': 'First sentence.'},
+        )
+        assert other_user.status_code == 404
+
+    # exam_only / non-public test blocked identically to canonical grade route
+    db.tables['listening_tests'][0]['is_public'] = False
+    db.tables['listening_tests'][0]['exam_only'] = True
+    exam_only_resp = client.post(
+        f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0/practice',
+        headers={'Authorization': auth},
+        json={'user_transcript': 'First sentence.'},
+    )
+    db.tables['dictation_attempts'][0]['status'] = 'in_progress'
+    canonical_blocked = client.post(
+        f'/api/listening/tests/dictation/attempts/{attempt_id}/sentences/0',
+        headers={'Authorization': auth},
+        json={'user_transcript': 'First sentence.', 'grading_version': 'lexical-v2',
+              'reference_sha256': attempt['reference_sha256']},
+    )
+    assert exam_only_resp.status_code == canonical_blocked.status_code == 404
+
+    # class dictation wrong section -> blocked identically to grade route
+    cdb, cauth, ctest, cassign = assigned_fixtures.world(monkeypatch, mode='required')
+    fixtures._seed_section(cdb, ctest['id'], 2, 'Section two text.')
+    class_attempt = fixtures._run(router.start_dictation_attempt(
+        ctest['id'], 1, authorization=cauth, class_item='item',
+    ))
+    fixtures._run(router.grade_and_save_dictation_attempt_sentence(
+        UUID(class_attempt['attempt_id']), 0,
+        router.DictationAttemptAnswerRequest(user_transcript='Wrong.'), authorization=cauth,
+    ))
+    fixtures._run(router.submit_listening_dictation_session(
+        router.DictationSessionRequest(
+            attempt_id=class_attempt['attempt_id'], test_id=ctest['id'], section_num=1,
+            client_request_id=uuid4(),
+            sentences=[router.DictationSentenceSubmit(sentence_idx=0, user_transcript='Wrong.')],
+        ),
+        authorization=cauth,
+    ))
+    # Mutate class assignment sections to [2] so section 1 is now out of class drill scope.
+    cassign['content_config']['skill_drill']['sections'] = [2]
+    wrong_section = client.post(
+        f"/api/listening/tests/dictation/attempts/{class_attempt['attempt_id']}/sentences/0/practice",
+        headers={'Authorization': cauth},
+        json={'user_transcript': 'A synthetic sentence.'},
+    )
+    assert wrong_section.status_code == 404
