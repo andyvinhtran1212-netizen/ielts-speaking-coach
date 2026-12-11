@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { getCurrentUser } from '@/lib/auth-api';
+import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
   buildOnboardingPayload,
@@ -25,6 +26,7 @@ type CanonicalProfile = {
   id: string;
   isActive: boolean;
   onboardingCompleted: boolean;
+  canEditSelfLevelInProfile: boolean;
 };
 
 const EMPTY_DRAFT: Draft = { targetBand: '', examDate: '', selfLevel: '', topic: '' };
@@ -46,15 +48,18 @@ function messageOf(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-async function readCanonicalProfile(expectedAccount: string) {
+async function readCanonicalProfile(expectedAccount: string): Promise<CanonicalProfile> {
   const ready = await whenGlobalReady(() => Boolean(window.api?.get), 'window.api (onboarding)');
   if (!ready) throw new Error('Không thể kết nối tới máy chủ. Vui lòng tải lại trang.');
   const raw = await getCurrentUser();
-  const profile = normalizeOnboardingProfile(raw) as CanonicalProfile | null;
+  const profile = normalizeOnboardingProfile(raw) as Omit<CanonicalProfile, 'canEditSelfLevelInProfile'> | null;
   if (!profile || profile.id !== expectedAccount) {
     throw new Error('Trạng thái tài khoản trả về không đúng định dạng.');
   }
-  return profile;
+  return {
+    ...profile,
+    canEditSelfLevelInProfile: !learnerV2Enabled(raw),
+  };
 }
 
 function CheckIcon() {
@@ -103,6 +108,7 @@ export function OnboardingBehavior() {
   const { status, user } = useAuth();
   const [bootState, setBootState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [readyAccount, setReadyAccount] = useState<string | null>(null);
+  const [canEditSelfLevelInProfile, setCanEditSelfLevelInProfile] = useState(true);
   const [bootError, setBootError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const [step, setStep] = useState(1);
@@ -129,6 +135,7 @@ export function OnboardingBehavior() {
     submitRef.current = null;
     setBootState('loading');
     setReadyAccount(null);
+    setCanEditSelfLevelInProfile(true);
     setBootError('');
     setStep(1);
     setBackward(false);
@@ -144,6 +151,7 @@ export function OnboardingBehavior() {
         window.location.replace(destination);
         return;
       }
+      setCanEditSelfLevelInProfile(profile.canEditSelfLevelInProfile);
       setReadyAccount(account);
       setBootState('ready');
     }).catch((caught) => {
@@ -322,7 +330,11 @@ export function OnboardingBehavior() {
             {step === 2 && (
               <>
                 <h1 ref={headingRef} tabIndex={-1} id="onboarding-step-2" className="ob-step__title text-xl font-bold mb-1">Trình độ hiện tại của bạn? 📊</h1>
-                <p className="ob-step__subtitle text-sm mb-6">Chọn mức gần đúng nhất. Bạn đổi được bất cứ lúc nào trong Hồ sơ.</p>
+                <p className="ob-step__subtitle text-sm mb-6">
+                  {canEditSelfLevelInProfile
+                    ? 'Chọn mức gần đúng nhất. Bạn đổi được bất cứ lúc nào trong Hồ sơ.'
+                    : 'Chọn mức gần đúng nhất.'}
+                </p>
                 <fieldset className="space-y-3 ob-choice-group" disabled={submitting}>
                   <legend className="ob-visually-hidden">Trình độ hiện tại</legend>
                   {levels.map(([value, icon, title, hint]) => (

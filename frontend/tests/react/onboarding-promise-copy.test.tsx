@@ -8,7 +8,7 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
-beforeEach(() => {
+function mockAuthMe(overrides: Record<string, unknown> = {}) {
   const get = vi.fn(async (path: string) => {
     if (path === '/auth/me') {
       return {
@@ -29,6 +29,7 @@ beforeEach(() => {
         d3_enabled: false,
         flashcard_enabled: false,
         vocab_curated_enabled: false,
+        ...overrides,
       };
     }
     return {};
@@ -40,6 +41,10 @@ beforeEach(() => {
       patch: vi.fn(async () => ({})),
     },
   });
+}
+
+beforeEach(() => {
+  mockAuthMe({ learner_v2_enabled: false });
 });
 
 afterEach(() => {
@@ -71,4 +76,17 @@ it('D-103: renders truthful onboarding step 2 & 3 copy without unimplemented AI/
     screen.getByText('Trang chủ sẽ nhắc bạn chủ đề này khi bắt đầu buổi Speaking đầu tiên. Có thể đổi chủ đề bất cứ lúc nào.'),
   ).toBeTruthy();
   expect(screen.queryByText(/Bạn sẽ luyện với chủ đề này ngay sau khi hoàn tất/)).toBeNull();
+});
+
+it('D-103: omits the Profile edit promise on step 2 when learner_v2_enabled is true', async () => {
+  mockAuthMe({ learner_v2_enabled: true });
+  render(<OnboardingBehavior />);
+
+  const bandSelect = await screen.findByLabelText(/Mục tiêu band score/i);
+  fireEvent.change(bandSelect, { target: { value: '6.5' } });
+  fireEvent.click(screen.getByRole('button', { name: /Tiếp theo/ }));
+
+  await waitFor(() => expect(screen.getByRole('heading', { name: /Trình độ hiện tại của bạn/ })).toBeTruthy());
+  expect(screen.getByText('Chọn mức gần đúng nhất.')).toBeTruthy();
+  expect(screen.queryByText(/Bạn đổi được bất cứ lúc nào trong Hồ sơ/)).toBeNull();
 });
