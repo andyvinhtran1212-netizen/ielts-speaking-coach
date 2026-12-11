@@ -285,8 +285,9 @@ export function AdminSpeakingSessions() {
   };
 
   const copy = actionCopy(confirming);
+  const safeCohort = /^[a-zA-Z0-9_-]+$/.test(viewState.cohort) ? viewState.cohort : '';
   const backHref = viewState.isClassView
-    ? (viewState.cohort ? `/admin/classes/${encodeURIComponent(viewState.cohort)}` : '/admin/classes')
+    ? (safeCohort ? `/admin/classes/${encodeURIComponent(safeCohort)}` : '/admin/classes')
     : '/admin/speaking';
   const backLabel = viewState.isClassView ? '← Về lớp' : '← Speaking workspace';
   return <main className="ass-shell">

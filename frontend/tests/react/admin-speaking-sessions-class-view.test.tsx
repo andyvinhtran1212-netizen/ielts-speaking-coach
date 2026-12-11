@@ -81,6 +81,8 @@ function makeDetail(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const originalWindowApiDescriptor = Object.getOwnPropertyDescriptor(window, 'api');
+
 beforeEach(() => {
   mockState.search = '';
   mockState.replace.mockReset();
@@ -91,6 +93,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  if (originalWindowApiDescriptor) {
+    Object.defineProperty(window, 'api', originalWindowApiDescriptor);
+  } else {
+    delete (window as { api?: unknown }).api;
+  }
 });
 
 it('(a) view=class renders class header, back-to-class link, closed repair <details>, and only repairs broken responses', async () => {
