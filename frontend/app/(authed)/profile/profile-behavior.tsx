@@ -113,8 +113,8 @@ export function ProfileBehavior() {
         saveBtn.disabled = true;
         saveBtn.textContent = 'Đang lưu…';
 
-        // Payload gathering — verbatim legacy: strip nulls so PATCH only
-        // updates provided fields.
+        // Payload gathering — strip nulls so PATCH only updates provided fields,
+        // except exam_date which supports explicit clearing via null.
         const selectedLevel = document.querySelector(
           '#level-options input[type=radio]:checked',
         ) as HTMLInputElement | null;
@@ -129,7 +129,7 @@ export function ProfileBehavior() {
           weekly_goal: parseInt(goalInput?.value || '5', 10),
         };
         Object.keys(payload).forEach((k) => {
-          if (payload[k] === null) delete payload[k];
+          if (k !== 'exam_date' && payload[k] === null) delete payload[k];
         });
 
         // Canonical reconcile (repo rule + checklist "canonical reload"):

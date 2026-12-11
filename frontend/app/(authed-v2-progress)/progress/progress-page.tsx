@@ -109,16 +109,16 @@ function GoalBlock({ me }: { me: unknown }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<'saved' | 'kept' | 'reload' | 'error' | null>(null);
 
-  // PATCH /auth/profile ignores null fields, so an emptied band or date cannot
-  // be cleared there: send only real values, then show what the server holds
-  // (canonical reconcile), and say so when an emptied field was kept.
+  // PATCH /auth/profile clears exam_date when given null while ignoring null
+  // target_band, so send exam_date: null when emptied, then reconcile canonically.
   const save = useCallback(async () => {
     if (busy) return;
     setBusy(true);
     setNote(null);
-    const body: { target_band?: number; exam_date?: string } = {};
+    const body: { target_band?: number; exam_date?: string | null } = {};
     if (START_BANDS.includes(band)) body.target_band = Number(band);
     if (/^\d{4}-\d{2}-\d{2}$/.test(examDate)) body.exam_date = examDate;
+    else if (!examDate) body.exam_date = null;
     try {
       if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
@@ -129,7 +129,7 @@ function GoalBlock({ me }: { me: unknown }) {
     }
     try {
       const canonical = goalFromMe(await getCurrentProfile());
-      const kept = (!band && !!canonical.band) || (!examDate && !!canonical.examDate);
+      const kept = !band && !!canonical.band;
       setSaved(canonical);
       setBand(canonical.band);
       setExamDate(canonical.examDate);
@@ -176,7 +176,7 @@ function GoalBlock({ me }: { me: unknown }) {
       {note === 'error' ? <Notice kind="error" live="alert" className={styles.notice}>Chưa lưu được mục tiêu. Thử lại.</Notice> : null}
       {note === 'kept' ? (
         <Notice kind="warning" live="alert" className={styles.notice}>
-          Mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band hoặc ngày khác.
+          Band mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band khác.
         </Notice>
       ) : null}
       {note === 'reload' ? (
