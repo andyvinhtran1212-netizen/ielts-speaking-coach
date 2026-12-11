@@ -112,6 +112,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
   let breadcrumbCss = '';
   let stepperCss = '';
   let videoFrameCss = '';
+  let publicShellCss = '';
+  let learnerShellCss = '';
+  let staffShellCss = '';
+  let resultSheetCss = '';
 
   beforeAll(async () => {
     [
@@ -131,6 +135,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       breadcrumbCss,
       stepperCss,
       videoFrameCss,
+      publicShellCss,
+      learnerShellCss,
+      staffShellCss,
+      resultSheetCss,
     ] = await Promise.all([
       loadCss('styles/av2/tokens.css'),
       loadCss('styles/av2/base.css'),
@@ -148,6 +156,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       loadCss('components/ui/breadcrumb.module.css'),
       loadCss('components/ui/stepper.module.css'),
       loadCss('components/ui/video-frame.module.css'),
+      loadCss('components/ui/shell/public-shell.module.css'),
+      loadCss('components/ui/shell/learner-shell.module.css'),
+      loadCss('components/ui/shell/staff-shell.module.css'),
+      loadCss('components/ui/result/result-sheet.module.css'),
     ]);
   });
 
@@ -351,7 +363,7 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
     expect(getComputedStyle(resumeLink).color).toBe('var(--av-text-on-primary)');
   });
 
-  it('(5b) preserves link color and underline on UI-library text links with className (.focusDemo, BackLink .back, Stepper a.name, VideoFrame .out)', () => {
+  it('(5b) preserves link color and underline on UI-library, shell .skip, and ResultPendingReview text links with className', () => {
     render(
       <>
         {mountStyles([tokensCss, baseCss, uiLibraryCss, breadcrumbCss, stepperCss, videoFrameCss])}
@@ -381,6 +393,38 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       const link = screen.getByRole('link', { name: label });
       expect(getComputedStyle(link).color).toBe('var(--av2-link)');
       expect(getComputedStyle(link).textDecoration).toContain('underline');
+    }
+
+    cleanup();
+    render(
+      <>
+        {mountStyles([tokensCss, baseCss, resultSheetCss])}
+        <div className="av2-root">
+          <a href="/writing/dashboard" className="back">
+            Quay lại
+          </a>
+        </div>
+      </>,
+    );
+    const pendingBack = screen.getByRole('link', { name: 'Quay lại' });
+    expect(getComputedStyle(pendingBack).color).toBe('var(--av2-link)');
+    expect(getComputedStyle(pendingBack).textDecoration).toContain('underline');
+
+    for (const [idx, shellCss] of [publicShellCss, learnerShellCss, staffShellCss].entries()) {
+      cleanup();
+      render(
+        <>
+          {mountStyles([tokensCss, baseCss, shellCss])}
+          <div className="av2-root">
+            <a href="#main-content" className="skip">
+              {`Bỏ qua ${idx}`}
+            </a>
+          </div>
+        </>,
+      );
+      const skipLink = screen.getByRole('link', { name: `Bỏ qua ${idx}` });
+      expect(getComputedStyle(skipLink).color).toBe('var(--av2-link)');
+      expect(getComputedStyle(skipLink).textDecoration).toContain('underline');
     }
   });
 });
