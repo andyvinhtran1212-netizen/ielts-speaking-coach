@@ -682,6 +682,7 @@
 .rq-option:focus-within { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 .rq-option input { accent-color: var(--av-primary); }
 .rq-input {
+  box-sizing: border-box; max-width: 100%; min-width: 0;
   min-height: 44px; padding: var(--av-space-2) var(--av-space-3); font-size: var(--av-fs-sm);
   border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm);
   background: var(--av-surface-card); color: var(--av-text-primary); width: 100%;

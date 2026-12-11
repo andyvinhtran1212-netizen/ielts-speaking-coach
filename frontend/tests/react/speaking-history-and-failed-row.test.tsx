@@ -111,6 +111,28 @@ describe('K-P1 Speaking history #history anchor & analysis_failed row recovery',
     const okRow = rows[2];
     const okLink = within(okRow as HTMLElement).getByRole('link', { name: 'Xem lại' });
     expect(okLink.getAttribute('href')).toBe('/result?id=s-ok');
+
+    const wrap = document.getElementById('history-table-wrap')!;
+    expect(wrap.classList.contains('hidden')).toBe(false);
+    const fadeShell = wrap.querySelector('.speaking-history-scroll-shell');
+    const scrollBox = wrap.querySelector('.speaking-history-scroll.overflow-x-auto');
+    const hint = within(wrap).getByText('Vuốt ngang để xem Band');
+    expect(fadeShell).not.toBeNull();
+    expect(scrollBox).not.toBeNull();
+    expect(fadeShell!.contains(scrollBox)).toBe(true);
+    expect(scrollBox!.contains(hint)).toBe(false);
+  });
+
+  it('keeps swipe hint and fade wrapper hidden inside #history-table-wrap when history is empty (SPK-HISTORY-390-1)', async () => {
+    runtime.sessions = [];
+    render(<><SpeakingShell /><SpeakingStats /></>);
+
+    await waitFor(() => {
+      expect(document.getElementById('history-empty')?.classList.contains('hidden')).toBe(false);
+    });
+    const wrap = document.getElementById('history-table-wrap')!;
+    expect(wrap.classList.contains('hidden')).toBe(true);
+    expect(within(document.getElementById('history-empty')!).queryByText('Vuốt ngang để xem Band')).toBeNull();
   });
 
   it('links completed test_full Part 1/2/3 rows to /speaking/full-test/result?session_id=<p1Id>, keeps legacy/partial Part 1 on /result?id=, and hides sealed mock bands (K-D52-S016)', async () => {

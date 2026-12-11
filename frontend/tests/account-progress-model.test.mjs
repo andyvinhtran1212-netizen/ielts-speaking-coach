@@ -96,12 +96,32 @@ describe('progress model (FR-077)', () => {
     assert.equal(writingRow(null), null);
   });
 
-  test('Listening and vocabulary: "Đúng a trên b câu" only when b > 0', () => {
-    assert.deepEqual(listeningRow({ programmes: [], recent: [{ checked_count: 0, correct_count: 0 }] }), { done: 'Chưa làm bài nào trong lộ trình nghe', result: null });
-    assert.deepEqual(listeningRow({ programmes: [{ completed_form_count: 2 }], recent: [{ checked_count: 8, correct_count: 5 }] }), { done: '2 bài trong lộ trình nghe', result: 'Đúng 5 trên 8 câu' });
-    assert.equal(listeningRow({ programmes: [], recent: [], partial_data: true }), null);
-    assert.deepEqual(listeningRow({ programmes: [{ completed_form_count: 1 }], recent: [], partial_data: true }), { done: '1 bài trong lộ trình nghe', result: null, warning: 'Một phần số liệu Listening chưa tải được, số trên có thể thiếu.' });
-    assert.equal(listeningRow({ programmes: [{ completed_form_count: 1 }], recent: [] }).warning, undefined);
+  test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {
+    // Updated from /api/listening/overview to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1)
+    // so full + mini Listening tests are counted consistently with the Reading row.
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [
+        { group: 'full', label: 'Đề đầy đủ', count: 10, done: 3, href: '/listening' },
+        { group: 'mini', label: 'Đề ngắn', count: 5, done: 2, href: '/listening/mini-test' },
+      ],
+      history: [{ title: 'L1', result: { band: 6.5, correct: 28, total: 40, pending: false }, href: '/listening/result?attempt_id=l1' }],
+      degraded: [],
+    }), { done: '5 bài đã làm', result: 'Band 6.5' });
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [{ group: 'mini', label: 'Đề ngắn', count: 5, done: 1, href: '/listening/mini-test' }],
+      history: [{ title: 'LM1', result: { band: null, correct: 5, total: 8, pending: false }, href: '/listening/result?attempt_id=l2' }],
+      degraded: ['history'],
+    }), { done: '1 bài đã làm', result: 'Đúng 5 trên 8 câu', warning: 'Một phần số liệu Listening chưa tải được, số trên có thể thiếu.' });
+    assert.equal(listeningRow({ skill: 'listening', catalog: [], history: [], degraded: ['catalog'] }), null);
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [{ group: 'full', label: 'Đề đầy đủ', count: 10, done: 0, href: '/listening' }],
+      history: [],
+      degraded: [],
+    }), { done: 'Chưa làm bài nào', result: null });
+    assert.equal(listeningRow(null), null);
     assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
     assert.equal(vocabRow({}), null);
     assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {

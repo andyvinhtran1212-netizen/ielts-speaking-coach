@@ -34,7 +34,7 @@ export function levelLabel(level: string | null | undefined): string | null {
   return LEVEL_LABELS[level.toLowerCase()] || level;
 }
 
-/** "grammar-for-writing" → "Grammar for writing" (re-exported from shared breadcrumb helper). */
+/** "grammar-for-writing" → "Grammar for writing", "ielts-grammar-lab" → "IELTS grammar lab" (re-exported from shared breadcrumb helper). */
 
 /** "Trung cấp · Tenses · 4 phút" from whatever the row has. */
 export function articleMeta(a: { level?: string | null; category?: string | null; reading_time?: number | null }): string {

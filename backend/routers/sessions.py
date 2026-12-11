@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import math
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -29,6 +28,7 @@ from services import activation_gate
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
 from services.errors import clip_user_values
+from services.speaking_band_math import canonical_average, round_speaking_band as _round_band
 from services.speaking_submission import submission_id, submission_revision
 from services.question_visibility import redact_questions, should_reveal
 from routers.auth import get_supabase_user
@@ -79,12 +79,6 @@ def _touch_last_accessed(session_id: str, last_accessed) -> None:
         logger.warning("[retention] last_accessed_at touch failed for %s: %s", session_id, exc)
 
 _VALID_MODES   = {"practice", "test_part", "test_full"}
-
-
-def _round_band(value: float) -> float:
-    """Round to nearest 0.5 — IELTS display convention. Clamps to [1.0, 9.0]."""
-    rounded = math.floor(value * 2 + 0.5) / 2
-    return max(1.0, min(9.0, rounded))
 
 
 def _compute_session_bands(session_id: str) -> dict:
@@ -1702,15 +1696,6 @@ async def get_full_test_summary(
                 "improvement": improvements[0] if improvements else None,
             }
 
-    def canonical_average(column: str) -> float | None:
-        values = [row.get(column) for row in ordered_sessions]
-        if any(value is None for value in values):
-            return None
-        try:
-            return _round_band(sum(float(value) for value in values) / len(values))
-        except (TypeError, ValueError):
-            return None
-
     parts = [
         {
             "part": part,
@@ -1732,11 +1717,11 @@ async def get_full_test_summary(
         "chain_verified": chain_verified,
         "is_mock_sitting": bool(sitting_id),
         "full_test_attempt_id": str(attempt_id) if attempt_id else None,
-        "overall_band": canonical_average("overall_band") if results_ready else None,
-        "band_fc": canonical_average("band_fc") if results_ready else None,
-        "band_lr": canonical_average("band_lr") if results_ready else None,
-        "band_gra": canonical_average("band_gra") if results_ready else None,
-        "band_p": canonical_average("band_p") if results_ready else None,
+        "overall_band": canonical_average(ordered_sessions, "overall_band") if results_ready else None,
+        "band_fc": canonical_average(ordered_sessions, "band_fc") if results_ready else None,
+        "band_lr": canonical_average(ordered_sessions, "band_lr") if results_ready else None,
+        "band_gra": canonical_average(ordered_sessions, "band_gra") if results_ready else None,
+        "band_p": canonical_average(ordered_sessions, "band_p") if results_ready else None,
         "parts": parts,
         "top_strengths": [item for item, _ in Counter(all_strengths).most_common(3)],
         "top_improvements": [item for item, _ in Counter(all_improvements).most_common(3)],

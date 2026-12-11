@@ -121,7 +121,7 @@ export function AdminUsage() {
           <p className="aus-eyebrow">Vận hành · Hoạt động</p>
           <h1>{codePayload ? `Hoạt động mã ${codePayload.code.value}` : 'Hoạt động người dùng'}</h1>
           <p className="aus-subtitle">{codePayload
-            ? 'Tổng hợp những tài khoản đang gắn với mã này; lịch sử kích hoạt đã gỡ không được tính vào roster hiện tại.'
+            ? 'Tổng hợp những tài khoản đang gắn với mã này; lịch sử kích hoạt đã gỡ không được tính vào danh sách hiện tại.'
             : 'Đối chiếu số phiên Speaking, lần hoạt động gần nhất và chi phí AI đã ghi nhận theo từng tài khoản.'}</p>
         </div>
         <div className="aus-header-actions">{codeId && <a className="btn-secondary" href="/admin/activation-codes">← Mã kích hoạt</a>}<button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div>
@@ -145,7 +145,7 @@ export function AdminUsage() {
         <section className="aus-directory">
           <div className="aus-directory-head"><div><p>Danh sách</p><h2>{codePayload ? 'Người dùng đang gắn mã' : 'Tất cả tài khoản'}</h2></div><div className="aus-controls"><label>Tìm người dùng<input aria-label="Tìm người dùng" type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder="Tên, email hoặc mã…" /></label><label>Sắp xếp<select aria-label="Sắp xếp" value={sort} onChange={(event) => updateSort(event.target.value)}>{SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div></div>
           <p className="aus-results" aria-live="polite">Hiển thị {rows.length} / {payload.rows.length} người dùng</p>
-          {rows.length ? <UsageTable rows={rows} /> : <div className="aus-state is-empty"><strong>{payload.rows.length ? 'Không tìm thấy người dùng' : codePayload ? 'Mã chưa có người dùng đang gắn' : 'Chưa có tài khoản nào'}</strong><span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : codePayload ? 'Đây là roster hiện tại, không phải lịch sử kích hoạt.' : 'Backend chưa trả về tài khoản.'}</span></div>}
+          {rows.length ? <UsageTable rows={rows} /> : <div className="aus-state is-empty"><strong>{payload.rows.length ? 'Không tìm thấy người dùng' : codePayload ? 'Mã chưa có người dùng đang gắn' : 'Chưa có tài khoản nào'}</strong><span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : codePayload ? 'Đây là danh sách hiện tại, không phải lịch sử kích hoạt.' : 'Hệ thống chưa trả về tài khoản.'}</span></div>}
         </section>
       </>}
     </main>

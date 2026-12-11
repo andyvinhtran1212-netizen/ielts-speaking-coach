@@ -95,7 +95,7 @@ function draftNotice(status: string, restored = false) {
     const notice = $(id);
     if (!notice) continue;
     notice.textContent = status === 'unavailable'
-      ? 'Nháp chưa được lưu trong tab này. Bạn vẫn có thể luyện tập; hãy giữ trang mở để tránh mất nội dung.'
+      ? 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.'
       : status === 'topic-unavailable' ? 'Chủ đề đã lưu hiện không có trong danh sách. Hãy chọn hoặc nhập chủ đề để tiếp tục.'
       : restored ? 'Đã khôi phục nháp trong tab này.' : status === 'saved' ? 'Nháp đã được lưu trong tab này.'
         : status === 'discarded' ? 'Đã bỏ nháp của mode hiện tại.' : '';
@@ -629,6 +629,15 @@ export function SpeakingBehavior() {
     let profileRead = 0;
     let requestedTab = readRequestedMainTab();
     const pendingEdits = new Map<string, { base: any; patch: Record<string, any> }>();
+    const editedScopes = new Set<string>();
+    const currentDraftScope = () => (
+      $('topic-modal')?.classList.contains('open')
+        ? `modal:${st.modalMode}:${st.modalPart}`
+        : st.mainTab
+    );
+    const hasScopeEdit = (scope: string) => (
+      scope === 'dashboard' ? editedScopes.size > 0 : editedScopes.has(scope)
+    );
     const syncDraftControls = () => {
       const modalOpen = Boolean($('topic-modal')?.classList.contains('open'));
       // A freshly opened page has nothing to report or discard: show the bar
@@ -663,6 +672,7 @@ export function SpeakingBehavior() {
       return { topics: ['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic'].map(val) };
     };
     const markEdit = (scope: string, ...keys: string[]) => {
+      editedScopes.add(scope);
       if (st.permissionsReady) return;
       const value = preparation(scope);
       const pending = pendingEdits.get(scope) ?? { base: value, patch: {} };
@@ -691,14 +701,23 @@ export function SpeakingBehavior() {
       if (st.dead) return;
       edited = true;
       syncDraftControls();
-      if (!st.accountId) { draftNotice('unavailable'); return; }
       const modalOpen = Boolean($('topic-modal')?.classList.contains('open'));
+      const activeScope = currentDraftScope();
+      if (!st.accountId) {
+        if (hasScopeEdit(activeScope)) draftNotice('unavailable');
+        else draftNotice('empty');
+        return;
+      }
       const panel = draft('panel')?.save({ panel: st.mainTab, modalOpen, part: st.modalPart, mode: st.modalMode });
       const scopes = new Set(st.permissionsReady ? [] : pendingEdits.keys());
-      const scope = modalOpen ? `modal:${st.modalMode}:${st.modalPart}` : st.mainTab;
-      if (scope !== 'dashboard') scopes.add(scope);
+      if (activeScope !== 'dashboard') scopes.add(activeScope);
       const saved = [...scopes].map(savePreparation);
-      draftNotice(panel?.status === 'unavailable' || saved.some(result => result?.status === 'unavailable') ? 'unavailable' : 'saved');
+      if (panel?.status === 'unavailable' || saved.some(result => result?.status === 'unavailable')) {
+        if (hasScopeEdit(activeScope)) draftNotice('unavailable');
+        else draftNotice('empty');
+      } else {
+        draftNotice('saved');
+      }
     };
     st.restoreMode = (scope: string) => {
       if (!st.accountId || !st.permissionsReady || st.permissionAccount !== st.accountId || st.dead) return;
@@ -754,7 +773,7 @@ export function SpeakingBehavior() {
       const previous = st.accountId;
       if (!next && statusRef.current === 'signed-out') {
         initialConfirmation = false;
-        if (!previous) { pendingEdits.clear(); resetPreparation(st); edited = false; const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; }
+        if (!previous) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; }
       }
       if (previous === next) return;
       // Initial mount already cleared browser-filled values before wiring any
@@ -765,7 +784,7 @@ export function SpeakingBehavior() {
       profileRead++; st.permissionsReady = false; st.permissionAccount = null;
       st.drafts.forEach(handle => handle.dispose()); st.drafts.clear();
       st.accountId = null;
-      if (!keepFreshPreparation) { pendingEdits.clear(); resetPreparation(st); edited = false; }
+      if (!keepFreshPreparation) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; }
       if (previous && previous !== next) {
         requestedTab = null;
         if (next || statusRef.current === 'signed-out') clearLearnerTabDraftAccount(previous);
@@ -812,7 +831,7 @@ export function SpeakingBehavior() {
       } catch {
         if (!st.dead && read === profileRead && st.accountId === account) {
           st.permissionsReady = false;
-          if (edited) draftNotice('unavailable');
+          if (edited && hasScopeEdit(currentDraftScope())) draftNotice('unavailable');
         }
       }
     };
@@ -875,7 +894,7 @@ export function SpeakingBehavior() {
     };
     on($('speaking-draft-discard'), 'click', discardPreparation);
     on($('speaking-modal-draft-discard'), 'click', discardPreparation);
-    const conceal = () => { initialConfirmation = false; pendingEdits.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
+    const conceal = () => { initialConfirmation = false; pendingEdits.clear(); editedScopes.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
     on(window, 'pagehide', conceal);
     const resume = async (event: PageTransitionEvent) => {
       if (!event.persisted) return;
