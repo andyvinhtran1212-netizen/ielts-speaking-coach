@@ -365,6 +365,13 @@ function TranscriptPane({ sections, activeSection, activeAnchor, onSection }: {
   </section>;
 }
 
+function listeningReviewDataUrl(params: ReturnType<typeof listeningReviewParams> | null): string | undefined {
+  if (!params || (!params.adminTestId && !params.attemptId)) return undefined;
+  return params.adminTestId
+    ? `/admin/listening/tests/${encodeURIComponent(params.adminTestId)}/preview`
+    : `/api/listening/tests/attempts/${encodeURIComponent(params.attemptId!)}/review`;
+}
+
 export function ListeningReviewWorkspace() {
   const { status, user } = useAuth();
   const v2 = useReviewV2().enabled;
@@ -402,6 +409,7 @@ export function ListeningReviewWorkspace() {
     : null;
   const data = snapshot && snapshot.ownerKey === ownerKey ? snapshot.data : null;
   const back = useMemo(() => listeningReviewBackTarget(params), [params]);
+  const reviewDataUrl = listeningReviewDataUrl(params);
 
   useEffect(() => {
     if (!params) return;
@@ -433,9 +441,7 @@ export function ListeningReviewWorkspace() {
         );
         if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
-        const path = params.adminTestId
-          ? `/admin/listening/tests/${encodeURIComponent(params.adminTestId)}/preview`
-          : `/api/listening/tests/attempts/${encodeURIComponent(params.attemptId!)}/review`;
+        const path = reviewDataUrl!;
         const raw = await window.api.getWith(path, undefined, { noRedirect: true, signal: controller.signal });
         const normalized = normalizeListeningReview(raw);
         if (requestRef.current !== requestId || controller.signal.aborted) return;
@@ -705,7 +711,7 @@ export function ListeningReviewWorkspace() {
         </section>
       </MainTag>
       <footer className="lr-bottombar" role="navigation" aria-label="Phát lại + chọn câu">
-        <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} /></div>
+        <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} /></div>
         <span className="lr-player-label">Bấm mốc thời gian ở mỗi câu để nghe lại đúng đoạn đáp án</span>
         <div className="lr-palette-strip" role="group" aria-label={`${data.review.length} câu — chọn để chữa`}>{data.review.map((item: any, index: number) => {
           const section = listeningReviewSection(item);
