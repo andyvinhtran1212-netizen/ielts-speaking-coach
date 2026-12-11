@@ -36,6 +36,7 @@
 
 .error .marker { border: var(--av2-rule-strong-w) solid var(--av2-danger); color: var(--av2-danger); }
 .error .name, .error .note { font-weight: var(--av2-fw-strong); color: var(--av2-danger); }
+a.name { color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
 
 .compact { display: none; }
 

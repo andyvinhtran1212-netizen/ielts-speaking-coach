@@ -108,6 +108,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
   let grammarHomeCss = '';
   let legalCss = '';
   let speakingCss = '';
+  let uiLibraryCss = '';
+  let breadcrumbCss = '';
+  let stepperCss = '';
+  let videoFrameCss = '';
 
   beforeAll(async () => {
     [
@@ -123,6 +127,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       grammarHomeCss,
       legalCss,
       speakingCss,
+      uiLibraryCss,
+      breadcrumbCss,
+      stepperCss,
+      videoFrameCss,
     ] = await Promise.all([
       loadCss('styles/av2/tokens.css'),
       loadCss('styles/av2/base.css'),
@@ -136,6 +144,10 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       loadCss('app/(public-content)/grammar/grammar-home.module.css'),
       loadCss('app/(public-v2)/legal.module.css'),
       loadCss('app/(public-library)/library/speaking/speaking.module.css'),
+      loadCss('app/(ui-library)/ui-library/ui-library.module.css'),
+      loadCss('components/ui/breadcrumb.module.css'),
+      loadCss('components/ui/stepper.module.css'),
+      loadCss('components/ui/video-frame.module.css'),
     ]);
   });
 
@@ -337,5 +349,38 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
     expect(getComputedStyle(speakingTopicLink).textDecoration).toBe('none');
     expect(getComputedStyle(lessonTocLink).color).toBe('var(--av2-ink)');
     expect(getComputedStyle(resumeLink).color).toBe('var(--av-text-on-primary)');
+  });
+
+  it('(5b) preserves link color and underline on UI-library text links with className (.focusDemo, BackLink .back, Stepper a.name, VideoFrame .out)', () => {
+    render(
+      <>
+        {mountStyles([tokensCss, baseCss, uiLibraryCss, breadcrumbCss, stepperCss, videoFrameCss])}
+        <div className="av2-root">
+          <a href="#tokens-space" className="focusDemo">
+            Liên kết có vòng focus
+          </a>
+          <a href="#breadcrumb" className="back">
+            Quay lại Listening
+          </a>
+          <a href="#stepper" className="name">
+            Chọn file
+          </a>
+          <a href="#video" className="out">
+            Đọc bản chữ của video
+          </a>
+        </div>
+      </>,
+    );
+
+    for (const label of [
+      'Liên kết có vòng focus',
+      'Quay lại Listening',
+      'Chọn file',
+      'Đọc bản chữ của video',
+    ]) {
+      const link = screen.getByRole('link', { name: label });
+      expect(getComputedStyle(link).color).toBe('var(--av2-link)');
+      expect(getComputedStyle(link).textDecoration).toContain('underline');
+    }
   });
 });
