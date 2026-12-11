@@ -132,6 +132,10 @@ describe('/progress', () => {
     expect(document.getElementById(hintId!)?.textContent).toBe(
       'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
     );
+    // D-110 (PROG-SKILL-ROW-COPY-1): note aligns Listening + Reading full-test band vs mini-test/vocab/grammar correct count.
+    expect(screen.getByText(
+      'Band chỉ hiện khi có bài Speaking, Writing, hoặc đề Listening/Reading đầy đủ đã chấm có band. Đề rút gọn, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.',
+    )).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
   });
 
