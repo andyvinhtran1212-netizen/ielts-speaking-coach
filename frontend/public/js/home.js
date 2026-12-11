@@ -406,7 +406,7 @@
       key: key,
       label: label,
       title: 'Chủ đề mở đầu bạn đã chọn',
-      body: 'Chủ đề ' + label + ' đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.',
+      body: 'Vào Speaking và chọn một đề thuộc chủ đề ' + label + ' để bắt đầu buổi đầu tiên.',
       ctaLabel: 'Vào luyện Speaking →',
       href: '/speaking',
     };
