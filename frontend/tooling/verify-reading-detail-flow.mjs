@@ -208,6 +208,7 @@ check('Reading latest empty edit survives reload instead of reviving older text'
     })
     && [...posts.values()].reduce((sum, count) => sum + count, 0) === writesBeforeRestore);
 } else {
+  // Reload on an unqualified browser still reports the unsaved notice (R1).
   await page.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.', {exact:true}).waitFor({state:'visible'});
   check('Unqualified browser reports unsaved, remains editable and reload sends zero checks',
     await page.getByRole('textbox',{name:'Câu 5'}).isEnabled()
@@ -215,12 +216,6 @@ check('Reading latest empty edit survives reload instead of reviving older text'
       && [...posts.values()].reduce((sum,count)=>sum+count,0)===writesBeforeRestore);
 }
 const discardDraft = page.getByRole('button', { name: 'Bỏ nháp bài này' });
-await discardDraft.focus(); await discardDraft.press('Enter');
-await page.getByText(qualified ? 'Đã bỏ nháp của bài đọc này.' : 'Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.', { exact: true }).waitFor({ state: 'visible' });
-check('Reading discard is keyboard-operable, clears current article and keeps focus with zero checks',
-  await discardDraft.evaluate(node => document.activeElement === node)
-    && await page.getByRole('combobox', { name: 'Câu 4' }).inputValue() === ''
-    && [...posts.values()].reduce((sum, count) => sum + count, 0) === writesBeforeRestore);
 for (const theme of ['light', 'dark']) {
   await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
   for (const width of [360, 390, 768, 1440]) {
@@ -230,6 +225,13 @@ for (const theme of ['light', 'dark']) {
         && await discardDraft.evaluate(node => node.getBoundingClientRect().height >= 44));
   }
 }
+await discardDraft.focus(); await discardDraft.press('Enter');
+// After discard: qualified hides the discard button once answers are empty (R3); unqualified keeps unsaved notice (R1).
+await page.getByText(qualified ? 'Đã bỏ nháp của bài đọc này.' : 'Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.', { exact: true }).waitFor({ state: 'visible' });
+check('Reading discard is keyboard-operable, clears current article and keeps focus or hides empty discard with zero checks',
+  (qualified ? await discardDraft.count() === 0 : await discardDraft.evaluate(node => document.activeElement === node))
+    && await page.getByRole('combobox', { name: 'Câu 4' }).inputValue() === ''
+    && [...posts.values()].reduce((sum, count) => sum + count, 0) === writesBeforeRestore);
 
 await page.setViewportSize({ width: 1280, height: 900 });
 await page.goto(`${BASE}/reading/skill/skim-climate-change-coral-reefs`, { waitUntil: 'domcontentloaded' });
