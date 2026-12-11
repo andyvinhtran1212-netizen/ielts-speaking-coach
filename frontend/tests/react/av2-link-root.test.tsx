@@ -426,5 +426,41 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       expect(getComputedStyle(skipLink).color).toBe('var(--av2-link)');
       expect(getComputedStyle(skipLink).textDecoration).toContain('underline');
     }
+
+    cleanup();
+    const staffShellGlobalCss = staffShellCss.replace(/:global\(([^)]+)\)/g, '$1');
+    render(
+      <>
+        {mountStyles([tokensCss, staffShellGlobalCss, baseCss])}
+        <a href="#main-content" className="av2-root skip">
+          Bỏ qua scope shell
+        </a>
+      </>,
+    );
+    const scopedSkip = screen.getByRole('link', { name: 'Bỏ qua scope shell' });
+    const scopedSkipColorRule = findMaxSpecificityRule(
+      scopedSkip,
+      (rule) => rule.style.getPropertyValue('color') === 'var(--av2-link)',
+    )!;
+    const av2RootInkRule = findMaxSpecificityRule(
+      scopedSkip,
+      (rule) => rule.style.getPropertyValue('color') === 'var(--av2-ink)',
+    )!;
+    expect(scopedSkipColorRule.specificity).toEqual([0, 2, 0]);
+    expect(compareSpec(scopedSkipColorRule.specificity, av2RootInkRule.specificity)).toBeGreaterThan(0);
+    expect(getComputedStyle(scopedSkip).textDecoration).toContain('underline');
+
+    cleanup();
+    render(
+      <>
+        {mountStyles([tokensCss, baseCss, staffShellGlobalCss])}
+        <a href="#main-content" className="av2-root skip">
+          Bỏ qua scope shell order B
+        </a>
+      </>,
+    );
+    const scopedSkipB = screen.getByRole('link', { name: 'Bỏ qua scope shell order B' });
+    expect(getComputedStyle(scopedSkipB).color).toBe('var(--av2-link)');
+    expect(getComputedStyle(scopedSkipB).textDecoration).toContain('underline');
   });
 });

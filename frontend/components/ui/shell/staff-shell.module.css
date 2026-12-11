@@ -537,6 +537,7 @@ body:has(.shell:not([data-demo])) { margin: 0; }
 :global(.av2-root).topbar,
 :global(.av2-root).sidebar,
 :global(.av2-root).drawer { background: var(--av2-surface); }
+:global(.av2-root).skip { color: var(--av2-link); }
 :global(.av2-root).drawerBackdrop { background: transparent; }
 :global(.av2-root).topbar[data-env='staging'],
 :global(.av2-root).topbar[data-env='local'] { background: var(--av2-off); }
