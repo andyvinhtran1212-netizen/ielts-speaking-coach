@@ -234,14 +234,47 @@ function normalizeSitting(raw) {
   };
 }
 
+function normalizeSpeakingMachineBands(raw) {
+  if (raw == null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const sessionCount = count(raw.session_count);
+  if (sessionCount == null) return undefined;
+  const result = { sessionCount };
+  for (const key of ['fc', 'lr', 'gra', 'p', 'overall']) {
+    if (raw[key] == null) {
+      result[key] = null;
+      continue;
+    }
+    const value = band(raw[key]);
+    if (value == null) return undefined;
+    result[key] = value;
+  }
+  return result;
+}
+
+export function speakingMachineBandsText(bands) {
+  if (!bands || typeof bands !== 'object') return null;
+  if (
+    bands.fc == null ||
+    bands.lr == null ||
+    bands.gra == null ||
+    bands.p == null ||
+    !(bands.sessionCount > 0)
+  ) {
+    return null;
+  }
+  return `Điểm máy (tham khảo, AI chấm): FC ${bands.fc.toFixed(1)} · LR ${bands.lr.toFixed(1)} · GRA ${bands.gra.toFixed(1)} · P ${bands.p.toFixed(1)} · từ ${bands.sessionCount} session`;
+}
+
 export function normalizeReviewDetail(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.required_skills) || !Array.isArray(raw.blankable_skills)) return null;
   const review = normalizeReview(raw.review);
   const sitting = normalizeSitting(raw.sitting);
+  const speakingMachineBands = normalizeSpeakingMachineBands(raw.speaking_machine_bands);
   const requiredSkills = raw.required_skills.map(TEXT);
   const blankableSkills = raw.blankable_skills.map(TEXT);
-  if (!review || !sitting || review.sittingId !== sitting.id || !requiredSkills.length || requiredSkills.some((skill) => !SKILLS.includes(skill)) || new Set(requiredSkills).size !== requiredSkills.length || blankableSkills.some((skill) => !requiredSkills.includes(skill)) || new Set(blankableSkills).size !== blankableSkills.length) return null;
-  return { review, sitting, requiredSkills, blankableSkills };
+  if (!review || !sitting || speakingMachineBands === undefined || review.sittingId !== sitting.id || !requiredSkills.length || requiredSkills.some((skill) => !SKILLS.includes(skill)) || new Set(requiredSkills).size !== requiredSkills.length || blankableSkills.some((skill) => !requiredSkills.includes(skill)) || new Set(blankableSkills).size !== blankableSkills.length) return null;
+  return { review, sitting, requiredSkills, blankableSkills, speakingMachineBands };
 }
 
 export function draftBandOf(draft, skill) {

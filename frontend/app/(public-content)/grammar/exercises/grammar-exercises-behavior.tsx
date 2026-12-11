@@ -70,7 +70,7 @@ export function GrammarExercisesBehavior() {
       <Select label="Chủ đề" value={category} onChange={(value) => setCategory(value)} options={categoryOptions} className={styles.filterField} />
       <Select label="Trình độ" value={level} onChange={(value) => setLevel(value)} options={LEVEL_OPTIONS} className={styles.filterField} />
     </div>
-    <p className={styles.count} aria-live="polite"><strong>{visible.length}</strong> bài luyện phù hợp. Mỗi bank vẫn là nguồn canonical cho câu hỏi và đáp án.</p>
+    <p className={styles.count} aria-live="polite"><strong>{visible.length}</strong> bài luyện phù hợp.</p>
     {visible.length ? <ul className={styles.list}>{visible.map((bank) => {
       const mastery = bank.slug ? MASTERY[statusOf(bank.slug)] : undefined;
       return <li key={bank.id} className={styles.item}>
@@ -78,7 +78,7 @@ export function GrammarExercisesBehavior() {
           <Link href={`/quiz?bank=${encodeURIComponent(bank.id)}`}>{bank.title || bank.code}</Link>
           {mastery ? <span className={styles.tag} data-tone={mastery.tone}>{mastery.label}</span> : null}
         </h2>
-        <p className={styles.itemMeta}>{[categoryLabel(bank.category || 'Grammar'), levelLabel(bank.level) || 'Nhiều trình độ', bank.words_count ? `${bank.words_count} điểm` : null].filter(Boolean).join(' · ')}</p>
+        <p className={styles.itemMeta}>{[categoryLabel(bank.category || 'Grammar'), levelLabel(bank.level) || 'Nhiều trình độ', bank.words_count ? `${bank.words_count} điểm ngữ pháp` : null].filter(Boolean).join(' · ')}</p>
         <p className={styles.itemText}>{bank.summary || 'Luyện đúng trọng tâm của bài Grammar Wiki này.'}</p>
       </li>;
     })}</ul> : <PageState kind="empty" title="Không có bài luyện khớp bộ lọc. Hãy thử phạm vi rộng hơn." />}

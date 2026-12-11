@@ -298,7 +298,7 @@ if (qualified) {
     await page.locator('#prac-custom-q').inputValue()===cue && sessionPostCount===beforePreparationRestore);
 } else {
   check('Unqualified Speaking browser announces unsaved while keeping the current cue editable',
-    (await page.locator('#speaking-draft-notice').innerText()).includes('chưa được lưu')
+    (await page.locator('#speaking-draft-notice').innerText()).includes('chưa lưu được nháp')
       && await page.locator('#prac-custom-q').inputValue()===cue
       && await page.locator('#prac-custom-q').isEnabled()
       && sessionPostCount===beforePreparationRestore);
@@ -332,7 +332,7 @@ check('Modal exposes draft status and discard inside its focus boundary',
     && await page.locator('#speaking-modal-draft-notice').isVisible()
     && !(await page.locator('#speaking-draft-controls').isVisible())
     && await discard.isDisabled()
-    && (await page.locator('#speaking-modal-draft-notice').innerText()).includes(qualified ? 'đã được lưu' : 'chưa được lưu'));
+    && (await page.locator('#speaking-modal-draft-notice').innerText()).includes(qualified ? 'đã được lưu' : 'chưa lưu được nháp'));
 await page.locator('#modal-close').focus();
 await page.keyboard.press('Shift+Tab'); // existing dialog trap wraps to Confirm
 await page.keyboard.press('Shift+Tab'); // previous visible button is modal discard

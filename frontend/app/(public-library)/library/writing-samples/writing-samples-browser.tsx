@@ -195,6 +195,16 @@ export function WritingSamplesBrowser({ query, data, notice = null, detailLive }
         action={<Button variant="secondary" onClick={reload}>Tải lại</Button>}
       />
     );
+  } else if (data.total === 0 && !hasFilters(shown)) {
+    list = (
+      <PageState
+        kind="empty"
+        label="Kệ trống"
+        title="Kệ bài mẫu Writing chưa có bài nào"
+        body="Trong lúc chờ, bạn có thể đọc ngữ pháp trong Thư viện."
+        action={<a href="/grammar">Đọc ngữ pháp</a>}
+      />
+    );
   } else if (data.total === 0 || data.items.length === 0) {
     const scope = shown.dang ? ` trong dạng ${questionTypeLabel(shown.dang)}` : '';
     list = (

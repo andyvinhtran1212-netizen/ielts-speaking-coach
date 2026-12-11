@@ -4,7 +4,7 @@
 // synthetic compatibility coverage, not real Safari/iOS certification.
 // @ts-check
 const { test, expect } = require('./fixtures');
-const { PRODUCTION_ORIGINS, primeBypassCookie, gotoWithTlsRetry } = require('./helpers');
+const { PRODUCTION_ORIGINS, primeBypassCookie, gotoWithTlsRetry, expectPublicLibraryChrome } = require('./helpers');
 const { automated_projects: automatedProjects } = require('../../tooling/staging-device-matrix.json');
 
 const MATRIX_PROJECTS = new Set(
@@ -49,7 +49,7 @@ test('Next → redirected legacy alias → Next seam keeps origin storage and ne
   // G06-T14 (b) (#2515) replaced the old hero, and its "IELTS Grammar Reference"
   // badge, with the Wiki home index; its heading is the stable marker now.
   await expect(page.locator('h1')).toHaveText('Grammar Wiki');
-  await expect(page.locator('aver-chrome')).toBeAttached();
+  await expectPublicLibraryChrome(page, expect);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
   await page.evaluate(() => window.location.assign('/login'));
