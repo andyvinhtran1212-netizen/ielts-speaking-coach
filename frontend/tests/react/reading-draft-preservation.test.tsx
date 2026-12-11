@@ -259,11 +259,30 @@ it('shows discard button on supported browser only while a restored or active dr
 
   fireEvent.change(input(1), { target: { value: 'draft text' } });
   expect(screen.getByText('Câu trả lời chưa kiểm tra được giữ trong tab này.')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Bỏ nháp bài này' }));
+  const discardButton = screen.getByRole('button', { name: 'Bỏ nháp bài này' });
+  discardButton.focus();
+  expect(document.activeElement).toBe(discardButton);
+  fireEvent.click(discardButton);
   expect(screen.getByText('Đã bỏ nháp của bài đọc này.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+  expect(document.activeElement).toBe(input(1));
 
   fireEvent.change(input(1), { target: { value: 'new draft' } });
   expect(screen.getByText('Câu trả lời chưa kiểm tra được giữ trong tab này.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Bỏ nháp bài này' })).toBeTruthy();
+});
+
+it('moves focus to remaining controls (or the discarded status notice if none exist) when discarding via keyboard Enter', async () => {
+  mount('article-a', 'vocab');
+  await screen.findByRole('textbox', { name: 'Câu 1' });
+  fireEvent.change(input(1), { target: { value: 'answer to discard' } });
+
+  const discardButton = screen.getByRole('button', { name: 'Bỏ nháp bài này' });
+  discardButton.focus();
+  fireEvent.keyDown(discardButton, { key: 'Enter', code: 'Enter' });
+  fireEvent.click(discardButton);
+
+  expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+  expect(document.activeElement).toBe(input(1));
+  expect(document.activeElement).not.toBe(document.body);
 });

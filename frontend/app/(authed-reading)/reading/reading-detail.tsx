@@ -351,7 +351,10 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const [contextLinks, setContextLinks] = useState<ContextLink[]>([]);
   const [draftReady, setDraftReady] = useState(library !== 'vocab');
   const [draftNotice, setDraftNotice] = useState<'restored' | 'unsaved' | 'discarded' | null>(null);
+  const [discardFocusGeneration, setDiscardFocusGeneration] = useState(0);
   const [retryGeneration, setRetryGeneration] = useState(0);
+  const questionsAsideRef = useRef<HTMLElement>(null);
+  const draftStatusRef = useRef<HTMLParagraphElement>(null);
   const [nextState, setNextState] = useState<NextPracticeState>({ status: 'idle' });
   const [nextRetryCount, setNextRetryCount] = useState(0);
   const draft = useRef<TabDraft<ReadingDraft> | null>(null);
@@ -438,7 +441,11 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     unchecked.current = {};
     currentAnswers.current = Object.fromEntries(Object.entries(currentAnswers.current).filter(([number]) => currentResults.current[Number(number)]));
     setAnswers(currentAnswers.current);
-    setDraftNotice(discarded?.status === 'unavailable' ? 'unsaved' : 'discarded');
+    const nextNotice = discarded?.status === 'unavailable' ? 'unsaved' : 'discarded';
+    setDraftNotice(nextNotice);
+    if (nextNotice === 'discarded') {
+      setDiscardFocusGeneration((generation) => generation + 1);
+    }
   };
   const retryExercise = () => {
     if (!isCurrent()) return;
@@ -462,6 +469,18 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     firstCard?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     firstCard?.focus();
   }, [detail.questions, retryGeneration]);
+
+  useEffect(() => {
+    if (discardFocusGeneration === 0) return;
+    const firstControl = questionsAsideRef.current?.querySelector<HTMLElement>(
+      '.rq-card input:not(:disabled), .rq-card select:not(:disabled), .rq-card textarea:not(:disabled), .rq-card button:not(:disabled)',
+    );
+    if (firstControl) {
+      firstControl.focus();
+      return;
+    }
+    draftStatusRef.current?.focus();
+  }, [discardFocusGeneration]);
 
   useEffect(() => {
     const update = () => {
@@ -598,13 +617,13 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                 <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} />
               </article>
               {detail.questions.length > 0 && (
-                <aside className="rv-questions" aria-label={heading}>
+                <aside className="rv-questions" aria-label={heading} ref={questionsAsideRef}>
                   <div className="rq-head">
                     <div className="rq-head__copy"><span className="rq-kicker">SAU KHI ĐỌC</span><h2 className="rq-title">{heading}</h2><p className="rq-description">{description}</p></div>
                     <div className="rq-summary" aria-live="polite">Đúng {correct}/{detail.questions.length}</div>
                   </div>
                   {showDraftBar && <div className="rq-draft">
-                    <p role="status" aria-live="polite">{draftNotice === 'unsaved'
+                    <p ref={draftStatusRef} role="status" aria-live="polite" tabIndex={-1}>{draftNotice === 'unsaved'
                       ? 'Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.'
                       : draftNotice === 'restored' ? 'Đã khôi phục nháp trong tab này.'
                         : draftNotice === 'discarded' ? 'Đã bỏ nháp của bài đọc này.' : 'Câu trả lời chưa kiểm tra được giữ trong tab này.'}</p>
