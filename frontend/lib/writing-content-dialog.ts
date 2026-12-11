@@ -6,7 +6,13 @@ import {
 import { secureRandomUuid } from './secure-uuid.mjs';
 
 type Kind = 'tip' | 'prompt';
-type Filters = { tipFilter: string; tipTypeFilter: string; pbFilter: string };
+type Filters = {
+  tipFilter: string;
+  tipTypeFilter: string;
+  pbFilter: string;
+  pbTopicFilter?: string;
+  pbDifficultyFilter?: string;
+};
 type Options = {
   account: string;
   read: (kind: Kind) => Promise<{ items: any[]; enabled: boolean }>;

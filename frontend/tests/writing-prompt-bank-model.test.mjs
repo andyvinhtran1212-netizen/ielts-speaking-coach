@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  PROMPT_BANK_TOPICS,
+  filterPromptBank,
+  promptBankDifficulties,
+  promptBankDifficultyLabel,
+  promptBankTaskCounts,
+  promptBankTopics,
+} from '../lib/writing-prompt-bank-model.mjs';
+
+test('promptBankTopics never exposes course:* tags even when repeated >= 2 prompts', () => {
+  const prompts = [
+    { id: 'p1', tags: ['course:2', 'Course:10', 'education'] },
+    { id: 'p2', tags: ['course:2', 'Course:10', 'education'] },
+    { id: 'p3', tags: ['course:2', 'course:1'] },
+  ];
+  const topics = promptBankTopics(prompts);
+  assert.deepEqual(topics, [{ key: 'education', label: 'Giáo dục', count: 2 }]);
+  assert.equal(topics.some((t) => t.key.startsWith('course:')), false);
+});
+
+test('promptBankTopics excludes tone, essay-type, chart-type, and unknown tags, and enforces threshold >= 2', () => {
+  const prompts = [
+    { id: 'p1', tags: ['formal', 'opinion', 'line-graph', 'unknown_tag', 'environment', 'science'] },
+    { id: 'p2', tags: ['semi-formal', 'advantages_disadvantages', 'map', 'environment', 'environment'] },
+    { id: 'p3', tags: ['informal', 'discussion', 'problem_solution', 'bar-chart', 'mystery'] },
+  ];
+  // 'environment' appears on p1 and p2 (p2 duplicate ignored -> count 2); 'science' only on p1 (count 1 < 2).
+  assert.deepEqual(promptBankTopics(prompts), [{ key: 'environment', label: 'Môi trường', count: 2 }]);
+  // Empty / sub-threshold lists return [] so the topic row hides completely.
+  assert.deepEqual(promptBankTopics([]), []);
+  assert.deepEqual(promptBankTopics([{ id: 'only-one', tags: ['education'] }]), []);
+});
+
+test('PROMPT_BANK_TOPICS covers all 12 Vietnamese whitelisted topic labels', () => {
+  assert.deepEqual(Object.keys(PROMPT_BANK_TOPICS), [
+    'education', 'environment', 'society', 'technology', 'culture', 'health',
+    'work', 'transport', 'science', 'government', 'economy', 'business',
+  ]);
+  assert.equal(PROMPT_BANK_TOPICS.culture, 'Văn hoá');
+  assert.equal(PROMPT_BANK_TOPICS.business, 'Kinh doanh');
+});
+
+test('promptBankDifficultyLabel translates known levels and preserves unknown values verbatim', () => {
+  assert.equal(promptBankDifficultyLabel('beginner'), 'Cơ bản');
+  assert.equal(promptBankDifficultyLabel('intermediate'), 'Trung bình');
+  assert.equal(promptBankDifficultyLabel('advanced'), 'Nâng cao');
+  assert.equal(promptBankDifficultyLabel('band_8_plus'), 'band_8_plus');
+  assert.equal(promptBankDifficultyLabel(''), '');
+  assert.equal(promptBankDifficultyLabel(null), '');
+
+  const diffs = promptBankDifficulties([
+    { difficulty: 'advanced' },
+    { difficulty: 'custom_level' },
+    { difficulty: 'beginner' },
+    { difficulty: 'intermediate' },
+  ]);
+  assert.deepEqual(diffs.map((d) => d.label), ['Cơ bản', 'Trung bình', 'Nâng cao', 'custom_level']);
+});
+
+test('filterPromptBank combines Task, Topic, and Difficulty and counts empty tasks', () => {
+  const prompts = [
+    { id: 'a1', task_type: 'task1_academic', difficulty: 'beginner', tags: ['education', 'line-graph'] },
+    { id: 't2-ed-beg', task_type: 'task2', difficulty: 'beginner', tags: ['education', 'opinion'] },
+    { id: 't2-ed-int', task_type: 'task2', difficulty: 'intermediate', tags: ['education', 'course:2'] },
+    { id: 't2-env-int', task_type: 'task2', difficulty: 'intermediate', tags: ['environment'] },
+  ];
+  assert.deepEqual(promptBankTaskCounts(prompts), {
+    all: 4,
+    task1_academic: 1,
+    task1_general: 0,
+    task2: 3,
+  });
+  assert.deepEqual(
+    filterPromptBank(prompts, { taskType: 'task2', topic: 'education', difficulty: 'intermediate' }).map((p) => p.id),
+    ['t2-ed-int'],
+  );
+  assert.deepEqual(
+    filterPromptBank(prompts, { taskType: 'all', topic: 'education', difficulty: 'all' }).map((p) => p.id),
+    ['a1', 't2-ed-beg', 't2-ed-int'],
+  );
+});
