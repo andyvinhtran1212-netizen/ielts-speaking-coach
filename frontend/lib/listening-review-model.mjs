@@ -252,6 +252,7 @@ export function normalizeListeningReview(payload) {
 
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
+    classAssignmentItemId: text(payload.class_assignment_item_id || payload.class_task?.item_id) || null,
     status: 'submitted',
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Listening',

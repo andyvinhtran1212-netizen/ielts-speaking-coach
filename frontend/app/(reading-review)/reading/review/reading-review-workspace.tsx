@@ -54,6 +54,7 @@ import {
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
 import { getBrowserJson } from '@/lib/browser-api';
+import { useClassReviewNextStep } from '@/lib/class-review-next';
 import {
   READING_MULTI_WEAK_ERROR_MODEL,
   READING_MULTI_WEAK_TIMEOUT_MS,
@@ -861,6 +862,23 @@ export function ReadingReviewWorkspace() {
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
   const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
+  const showClassNextActions = Boolean(
+    phase === 'ready'
+    && nextActions
+    && params?.from === 'my-class'
+    && !params?.anonId
+    && !params?.adminTestId
+    && !params?.sittingId
+    && status !== 'signed-out',
+  );
+  const classNext = useClassReviewNextStep({
+    enabled: showClassNextActions,
+    skill: 'reading',
+    attemptId: data?.attemptId ?? params?.attemptId ?? null,
+    classItemId: data?.classAssignmentItemId ?? null,
+    backHref: nextActions?.back.href || '/course/assigned',
+    ownerKey: ownerKey || '',
+  });
 
   return <>
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -1032,7 +1050,20 @@ export function ReadingReviewWorkspace() {
           {nextActions ? (
             <section className="rr-next" aria-labelledby="rr-next-title">
               <h2 id="rr-next-title" className="rr-next__title">Làm gì tiếp</h2>
+              {showClassNextActions && classNext.openError ? <p className="rr-next__error" role="status">{classNext.openError}</p> : null}
               <div className="rr-next__actions">
+                {showClassNextActions && classNext.nextExit && classNext.row ? (
+                  <div>
+                    <button
+                      type="button"
+                      className="rr-next__btn"
+                      disabled={classNext.opening}
+                      onClick={() => void classNext.openNext()}
+                    >
+                      {classNext.opening ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit.detail}`}
+                    </button>
+                  </div>
+                ) : null}
                 {nextActions.retry ? (
                   <div>
                     <a className="rr-next__btn" href={nextActions.retry.href}>{nextActions.retry.label}</a>

@@ -150,6 +150,7 @@ export function normalizeReadingReview(payload) {
 
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
+    classAssignmentItemId: text(payload.class_assignment_item_id || payload.class_task?.item_id) || null,
     status: 'submitted',
     testType: text(payload.test_type) === 'mini' ? 'mini' : 'full',
     practiceReview: payload.test_type === 'mini',

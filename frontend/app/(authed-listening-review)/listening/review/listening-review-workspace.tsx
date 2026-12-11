@@ -35,6 +35,7 @@ import {
   fetchListeningReviewNextSteps,
   type ListeningReviewNextSteps,
 } from '@/lib/next-library-item.mjs';
+import { useClassReviewNextStep } from '@/lib/class-review-next';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
   ReviewAnswerChoiceText,
@@ -532,6 +533,24 @@ export function ListeningReviewWorkspace() {
     && params.from !== 'admin'
     && params.from !== 'my-class',
   );
+  const showClassNextActions = Boolean(
+    phase === 'ready'
+    && data
+    && !data.preview
+    && params
+    && !params.adminTestId
+    && !params.sittingId
+    && params.from === 'my-class'
+    && status !== 'signed-out',
+  );
+  const classNext = useClassReviewNextStep({
+    enabled: showClassNextActions,
+    skill: 'listening',
+    attemptId: data?.attemptId ?? params?.attemptId ?? null,
+    classItemId: data?.classAssignmentItemId ?? null,
+    backHref: back.href,
+    ownerKey: ownerKey || '',
+  });
   const visibleItems = useMemo(() => (data?.review || []).filter((item: any) => listeningReviewMatchesFilter(item, filter)), [data, filter]);
 
   useEffect(() => {
@@ -660,16 +679,27 @@ export function ListeningReviewWorkspace() {
               ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="lr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>
               : <p className="exam-review-empty">Không có câu nào trong bộ lọc này.</p>) : null}
             <div className="lr-review-feedback" ref={surveyRef} />
-            {showNextActions ? <section className="lr-next" aria-labelledby="lr-next-title">
+            {showNextActions || showClassNextActions ? <section className="lr-next" aria-labelledby="lr-next-title">
               <h2 className="lr-next__title" id="lr-next-title">Làm gì tiếp</h2>
-              {nextSteps.error ? <p className="lr-next__error" role="status">Không tải được gợi ý làm lại hoặc đề tiếp. Đáp án đã chấm vẫn xem bình thường ở trên.</p> : null}
+              {showNextActions && nextSteps.error ? <p className="lr-next__error" role="status">Không tải được gợi ý làm lại hoặc đề tiếp. Đáp án đã chấm vẫn xem bình thường ở trên.</p> : null}
+              {showClassNextActions && classNext.openError ? <p className="lr-next__error" role="status">{classNext.openError}</p> : null}
               <div className="lr-next__actions">
-                {nextSteps.next ? <a className="lr-next__btn" href={nextSteps.next.href}>Đề tiếp: {nextSteps.next.title}</a> : null}
-                {nextSteps.retry ? <a className={nextSteps.next ? 'lr-next__btn2' : 'lr-next__btn'} href={nextSteps.retry.href}>Làm lại đề</a> : null}
-                {nextSteps.error ? <button type="button" className="lr-next__btn2" onClick={() => setNextStepsRetryCount((count) => count + 1)}>Thử lại</button> : null}
-                <a className="lr-next__btn2" href={back.href}>{back.href === '/listening' ? 'Về trang Listening' : 'Về danh sách đề'}</a>
+                {showClassNextActions && classNext.nextExit && classNext.row ? (
+                  <button
+                    type="button"
+                    className="lr-next__btn"
+                    disabled={classNext.opening}
+                    onClick={() => void classNext.openNext()}
+                  >
+                    {classNext.opening ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit.detail}`}
+                  </button>
+                ) : null}
+                {showNextActions && nextSteps.next ? <a className="lr-next__btn" href={nextSteps.next.href}>Đề tiếp: {nextSteps.next.title}</a> : null}
+                {showNextActions && nextSteps.retry ? <a className={nextSteps.next ? 'lr-next__btn2' : 'lr-next__btn'} href={nextSteps.retry.href}>Làm lại đề</a> : null}
+                {showNextActions && nextSteps.error ? <button type="button" className="lr-next__btn2" onClick={() => setNextStepsRetryCount((count) => count + 1)}>Thử lại</button> : null}
+                <a className="lr-next__btn2" href={back.href}>{showClassNextActions ? 'Về Lớp học của tôi' : back.href === '/listening' ? 'Về trang Listening' : 'Về danh sách đề'}</a>
               </div>
-              {nextSteps.retry ? <p className="lr-next__cap">Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.</p> : null}
+              {showNextActions && nextSteps.retry ? <p className="lr-next__cap">Lượt mới không xoá lượt này; câu trả lời cũ không điền sẵn.</p> : null}
             </section> : null}
           </div>
         </section>
