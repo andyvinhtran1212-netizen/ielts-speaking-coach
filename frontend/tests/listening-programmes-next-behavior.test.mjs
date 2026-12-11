@@ -115,3 +115,12 @@ test('General programme copy never hard-codes a canonical lesson count', () => {
   assert.match(page, /Các bài học theo tình huống/);
   assert.doesNotMatch(page, /56 bài học/);
 });
+
+test('80-days Listening entry card keeps v2-safe specificity without underlining or losing CTA color', () => {
+  const sourceCss = read('public', 'css', 'listening-source-collection.css');
+  const entryRule = sourceCss.match(/\.source-entry\.source-entry\s*>\s*a\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(entryRule, /text-decoration:\s*none\b/);
+  assert.match(entryRule, /color:\s*inherit\b/);
+  const ctaSpanRule = sourceCss.match(/\.source-entry\s*>\s*a\s*>\s*span\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(ctaSpanRule, /color:\s*var\(--av-primary\)/);
+});
