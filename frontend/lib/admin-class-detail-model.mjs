@@ -255,6 +255,99 @@ export function selectProgressRows(students, options = {}) {
   return filtered.map((item) => item.row);
 }
 
+function formatReminderDayMonth(value) {
+  const date = value instanceof Date ? value : new Date(value ?? Date.now());
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === 'day')?.value || '';
+  const month = parts.find((part) => part.type === 'month')?.value || '';
+  return day && month ? `${day}/${month}` : '';
+}
+
+function reminderStudentLabel(row) {
+  const rawName = text(row?.name).trim();
+  if (rawName && rawName !== 'Học viên chưa đặt tên') return rawName;
+  const code = text(row?.student_code).trim();
+  if (code) return code;
+  return '(chưa có tên)';
+}
+
+/**
+ * @param {{ degraded?: string[], students?: Array<{ homework?: unknown }> } | null | undefined} progress
+ * @param {string | null | undefined} progressError
+ * @returns {boolean}
+ */
+export function isProgressHomeworkComplete(progress, progressError) {
+  if (progressError || !progress) return false;
+  const degraded = Array.isArray(progress.degraded) ? progress.degraded : [];
+  if (degraded.includes('homework') || degraded.includes('homework_stale')) return false;
+  const students = Array.isArray(progress.students) ? progress.students : [];
+  if (!students.length || students.every((row) => row?.homework == null)) return false;
+  return true;
+}
+
+/**
+ * Build a chat-ready reminder summary for active students with unsubmitted homework.
+ * @param {string | Array<Record<string, any>>} rowsOrClassName
+ * @param {Array<Record<string, any>> | { className?: string, now?: Date | string | number }} [maybeRows]
+ * @param {{ now?: Date | string | number } | Date | string | number} [options]
+ * @returns {{ text: string, count: number }}
+ */
+export function buildUnsubmittedReminder(rowsOrClassName, maybeRows = undefined, options = undefined) {
+  const firstIsRows = Array.isArray(rowsOrClassName);
+  const firstOptions = firstIsRows && maybeRows && !Array.isArray(maybeRows) && typeof maybeRows === 'object'
+    ? maybeRows
+    : {};
+  const secondOptions = !firstIsRows && options && typeof options === 'object' && !(options instanceof Date)
+    ? options
+    : {};
+  const rawRows = firstIsRows ? rowsOrClassName : (Array.isArray(maybeRows) ? maybeRows : []);
+  const className = firstIsRows ? text(firstOptions.className).trim() : text(rowsOrClassName).trim();
+  const rawNow = firstIsRows
+    ? firstOptions.now
+    : (options instanceof Date || typeof options === 'string' || typeof options === 'number'
+      ? options
+      : secondOptions.now);
+
+  const lines = [];
+  for (const row of rawRows) {
+    if (!row || typeof row !== 'object') continue;
+    if (row.activated === false) continue;
+    const unsubmitted = unsubmittedHomeworkCount(row.homework);
+    if (unsubmitted == null || unsubmitted <= 0) continue;
+    const missing = Math.max(0, Math.trunc(nullableNumber(row.homework?.missing) || 0));
+    const overdueSuffix = missing > 0 ? ` (${missing} quá hạn)` : '';
+    lines.push(`• ${reminderStudentLabel(row)}: ${unsubmitted} bài chưa nộp${overdueSuffix}`);
+  }
+
+  if (!lines.length) return { text: '', count: 0 };
+
+  const dayMonth = formatReminderDayMonth(rawNow ?? new Date());
+  const dateSuffix = dayMonth ? ` (${dayMonth})` : '';
+  const classPrefix = className
+    ? (/^lớp\s+/i.test(className) ? `${className} — ` : `Lớp ${className} — `)
+    : '';
+  const header = classPrefix ? `${classPrefix}nhắc nộp bài${dateSuffix}` : `Nhắc nộp bài${dateSuffix}`;
+  return {
+    text: `${header}\n${lines.join('\n')}`,
+    count: lines.length,
+  };
+}
+
+/**
+ * @param {string | Array<Record<string, any>>} rowsOrClassName
+ * @param {Array<Record<string, any>> | { className?: string, now?: Date | string | number }} [maybeRows]
+ * @param {{ now?: Date | string | number } | Date | string | number} [options]
+ * @returns {string}
+ */
+export function reminderText(rowsOrClassName, maybeRows = undefined, options = undefined) {
+  return buildUnsubmittedReminder(rowsOrClassName, maybeRows, options).text;
+}
+
 export function normalizeStudentOptions(value) {
   if (!Array.isArray(value)) return null;
   return value.map((item) => {

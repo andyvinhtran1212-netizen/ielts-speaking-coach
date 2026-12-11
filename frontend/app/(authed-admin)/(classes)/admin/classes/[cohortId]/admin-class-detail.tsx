@@ -14,6 +14,8 @@ import {
   mergeSelectedStudentOption,
 } from '@/lib/admin-student-search.mjs';
 import {
+  buildUnsubmittedReminder,
+  isProgressHomeworkComplete,
   latestSkillActivity,
   lessonDraft,
   normalizeCourseOptions,
@@ -144,6 +146,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [progressError, setProgressError] = useState<string | null>(null);
   const [progressSort, setProgressSort] = useState<'default' | 'missing_desc' | 'activity_desc' | 'activity_asc'>('default');
   const [progressFilter, setProgressFilter] = useState<'all' | 'unsubmitted'>('all');
+  const [reminderCopyStatus, setReminderCopyStatus] = useState<string | null>(null);
+  const [reminderFallbackText, setReminderFallbackText] = useState<string | null>(null);
   const [homeworkRefreshKey, setHomeworkRefreshKey] = useState(0);
   const [markingAssignment, setMarkingAssignment] = useState<SubmissionAssignment | null>(null);
   const [markingStudent, setMarkingStudent] = useState<SubmissionStudent | null>(null);
@@ -309,6 +313,40 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const members = roster?.members || [];
   const visibleMembers = useMemo(() => selectRoster(members, { search, account }) as Member[], [members, search, account]);
   const visibleProgress = useMemo(() => selectProgressRows(progress?.students, { sort: progressSort, filter: progressFilter }) as ProgressRow[], [progress?.students, progressSort, progressFilter]);
+  const unsubmittedReminder = useMemo(
+    () => (progressFilter === 'unsubmitted' && isProgressHomeworkComplete(progress, progressError)
+      ? buildUnsubmittedReminder(roster?.cohort.name || '', visibleProgress)
+      : { text: '', count: 0 }),
+    [progress, progressError, progressFilter, roster?.cohort.name, visibleProgress],
+  );
+  const canCopyReminder = unsubmittedReminder.count >= 1 && Boolean(unsubmittedReminder.text);
+
+  useEffect(() => {
+    setReminderCopyStatus(null);
+    setReminderFallbackText(null);
+  }, [cohortId, tab, progressFilter, progressSort, progress, progressError]);
+
+  const copyUnsubmittedReminder = async () => {
+    if (!canCopyReminder || busy) return;
+    const scopeAtStart = scopeRef.current;
+    const payload = buildUnsubmittedReminder(roster?.cohort.name || '', visibleProgress);
+    if (!payload.text || payload.count < 1) return;
+    setReminderCopyStatus(null);
+    setReminderFallbackText(null);
+    try {
+      const writeText = navigator?.clipboard?.writeText;
+      if (typeof writeText !== 'function') {
+        setReminderFallbackText(payload.text);
+        return;
+      }
+      await writeText.call(navigator.clipboard, payload.text);
+      if (scopeRef.current !== scopeAtStart) return;
+      setReminderCopyStatus(`Đã chép ${payload.count} học viên`);
+    } catch {
+      if (scopeRef.current !== scopeAtStart) return;
+      setReminderFallbackText(payload.text);
+    }
+  };
   const summary = useMemo(() => rosterSummary(members), [members]);
   const course = courses.find((item) => item.id === roster?.cohort.course_id) || null;
   const selectedStudentRow = students.find((student) => student.id === selectedStudent) || null;
@@ -684,6 +722,49 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
                 <Field label="Bài tập"><select value={progressFilter} onChange={(event) => setProgressFilter(event.target.value as 'all' | 'unsubmitted')} disabled={busy}><option value="all">Tất cả học viên</option><option value="unsubmitted">Chưa nộp bài</option></select></Field>
                 <span>{visibleProgress.length.toLocaleString('vi-VN')} / {progress.students.length.toLocaleString('vi-VN')} học viên</span>
               </div>
+              {canCopyReminder && (
+                <div className="acx-lesson-summary" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--av-space-3)' }}>
+                    <button
+                      className="adm-btn-secondary"
+                      type="button"
+                      onClick={() => void copyUnsubmittedReminder()}
+                      disabled={busy}
+                    >
+                      Sao chép tin nhắc
+                    </button>
+                    {reminderCopyStatus && <strong role="status">{reminderCopyStatus}</strong>}
+                  </div>
+                  <span>Không gồm học viên chưa kích hoạt tài khoản.</span>
+                </div>
+              )}
+              {canCopyReminder && reminderFallbackText !== null && (
+                <div className="acd-state" style={{ alignItems: 'stretch', textAlign: 'left', gap: 'var(--av-space-2)' }}>
+                  <strong>Không thể tự sao chép vào bảng nhớ tạm</strong>
+                  <span>Hãy chọn và sao chép nội dung tin nhắc bên dưới:</span>
+                  <textarea
+                    aria-label="Nội dung tin nhắc chưa nộp bài"
+                    readOnly
+                    rows={Math.min(10, Math.max(3, reminderFallbackText.split('\n').length))}
+                    value={reminderFallbackText}
+                    onFocus={(event) => event.currentTarget.select()}
+                    style={{
+                      width: '100%',
+                      padding: 'var(--av-space-3)',
+                      border: '1px solid var(--av-border-default)',
+                      borderRadius: 'var(--av-radius-md)',
+                      background: 'var(--av-surface-card)',
+                      color: 'var(--av-text-primary)',
+                      font: 'inherit',
+                    }}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button className="adm-btn-secondary" type="button" onClick={() => setReminderFallbackText(null)}>
+                      Đóng khung sao chép
+                    </button>
+                  </div>
+                </div>
+              )}
               {!visibleProgress.length ? (
                 progressFilter === 'unsubmitted' && (progressError || progress.degraded.includes('homework') || progress.degraded.includes('homework_stale') || progress.students.every((row) => row.homework == null)) ? (
                   <EmptyState
