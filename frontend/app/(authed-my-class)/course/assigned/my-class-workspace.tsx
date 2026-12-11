@@ -394,7 +394,8 @@ function ReadyView({
             <p className="mc-item-sub">{assignmentSubtitle(due.row)}</p>
           </div>
           <div className="mc-due-now__clock">
-            <div className={`mc-countdown${left < 3600000 ? ' is-urgent' : ''}`} role="timer" aria-live="polite">
+            {/* Keep role="timer" without continuous screen-reader announcements on tick (MYCLASS-TIMER-A11Y-1). */}
+            <div className={`mc-countdown${left < 3600000 ? ' is-urgent' : ''}`} role="timer" aria-live="off">
               {remainingLabel(left)}
             </div>
             <div className="mc-countdown-label">{dueLabel(due.row.assignment.dueAt)}</div>
