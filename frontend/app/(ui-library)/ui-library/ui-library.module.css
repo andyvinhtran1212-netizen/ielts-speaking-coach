@@ -73,7 +73,7 @@
 .shapes { display: flex; flex-wrap: wrap; gap: var(--av2-space-7); align-items: center; }
 .box { padding: var(--av2-space-7); background: var(--av2-surface); border: var(--av2-rule-w) solid var(--av2-control-border); border-radius: var(--av2-radius); }
 .boxStrong { border-width: var(--av2-rule-strong-w); border-color: var(--av2-ink); }
-.focusDemo { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); padding: var(--av2-space-2); }
+.focusDemo { outline: var(--av2-focus); outline-offset: var(--av2-focus-offset); padding: var(--av2-space-2); color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
 
 /* G03-T05 component sections. */
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-6); }
