@@ -217,14 +217,50 @@ it('compare table: a row nobody has is left out, a missing cell reads "Chưa cô
   expect(within(trial).getAllByText('Khi mở đăng ký')).toHaveLength(5);
 });
 
-it('chooser: the first answer is picked, a change updates the suggestion, nothing is sent', () => {
-  const items = GUEST.map((item, i) => ({ ...item, summary: `Mô tả giả ${i + 1}` }));
+// D-100: CourseChooser now maps known slugs via NEED_LABELS first (instead of
+// always using item.summary), falls back to item.summary on unknown slugs,
+// omits items lacking both, and displays levelText() + summary in suggestions.
+it('chooser: maps NEED_LABELS by slug, falls back to summary on unknown slugs, shows levelText + summary, and sends no requests', () => {
+  const items: CourseItem[] = [
+    { ...GUEST[0], slug: 'ngu-phap-nen-tang', title: 'Ngữ pháp nền tảng', summary: 'Mô tả đầy đủ ngữ pháp.', level_from: '4.0', level_to: '5.5' },
+    { ...GUEST[1], slug: 'reading-for-ielts', title: 'Reading for IELTS', summary: 'Mô tả đầy đủ Reading.', level_from: '5.5', level_to: '7.0' },
+    { ...GUEST[2], slug: 'khoa-la', title: 'Khoá lạ có mô tả', summary: 'Lùi về summary khoá lạ', level_from: '5.0', level_to: null },
+    { ...GUEST[3], slug: 'khoa-khong-mo-ta', title: 'Khoá thiếu mô tả', summary: null },
+  ];
   render(<CourseCatalog initialItems={items} />);
+  const radios = screen.getAllByRole('radio');
+  expect(radios).toHaveLength(3);
+  expect(screen.getByRole('radio', { name: 'Hổng ngữ pháp, viết câu hay sai' })).toBeTruthy();
+  expect(screen.getByRole('radio', { name: 'Đọc IELTS không kịp giờ' })).toBeTruthy();
+  expect(screen.getByRole('radio', { name: 'Lùi về summary khoá lạ' })).toBeTruthy();
+  expect(screen.queryByRole('radio', { name: 'Khoá thiếu mô tả' })).toBeNull();
+
   const suggestion = screen.getByText('Gợi ý cho bạn').parentElement as HTMLElement;
-  expect(within(suggestion).getByText('Khoá giả A')).toBeTruthy();
-  fireEvent.click(screen.getByRole('radio', { name: 'Mô tả giả 2' }));
-  expect(within(suggestion).getByText('Khoá giả B')).toBeTruthy();
+  expect(within(suggestion).getByText('Ngữ pháp nền tảng')).toBeTruthy();
+  expect(within(suggestion).getByText('Trình độ 4.0 → 5.5')).toBeTruthy();
+  expect(within(suggestion).getByText('Mô tả đầy đủ ngữ pháp.')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Đọc IELTS không kịp giờ' }));
+  expect(within(suggestion).getByText('Reading for IELTS')).toBeTruthy();
+  expect(within(suggestion).getByText('Trình độ 5.5 → 7.0')).toBeTruthy();
+  expect(within(suggestion).getByText('Mô tả đầy đủ Reading.')).toBeTruthy();
   expect(within(suggestion).getByText(/Khoá này sắp mở/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Lùi về summary khoá lạ' }));
+  expect(within(suggestion).getByText('Khoá lạ có mô tả')).toBeTruthy();
+  expect(within(suggestion).getByText('Trình độ 5.0')).toBeTruthy();
+  expect(calls).toEqual([]);
+});
+
+it('chooser: hides the section when fewer than 2 items have a need label or summary', () => {
+  const items: CourseItem[] = [
+    { ...GUEST[0], slug: 'writing-for-ielts', summary: null },
+    { ...GUEST[1], slug: 'khoa-thieu-mo-ta', summary: '   ' },
+    { ...GUEST[2], slug: 'khoa-null', summary: null },
+  ];
+  render(<CourseCatalog initialItems={items} />);
+  expect(screen.queryByText('Chưa biết bắt đầu từ khoá nào?')).toBeNull();
+  expect(screen.queryByText('Gợi ý cho bạn')).toBeNull();
   expect(calls).toEqual([]);
 });
 
