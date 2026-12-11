@@ -433,3 +433,33 @@ export function listeningTrapPracticeLink(item) {
   }
   return null;
 }
+
+/**
+ * Return matched summary copy and skills-panel eyebrow for the three non-zero
+ * `(incorrect, unanswered)` branches in Listening review, or null when neither exists.
+ * @param {{ incorrect?: number; unanswered?: number } | null | undefined} totals
+ * @returns {{ summary: string; skillsEyebrow: string } | null}
+ */
+export function listeningReviewWrongScopeCopy(totals) {
+  const incorrect = Number(totals?.incorrect) || 0;
+  const unanswered = Number(totals?.unanswered) || 0;
+  if (incorrect > 0 && unanswered > 0) {
+    return {
+      summary: 'Bắt đầu từ các câu sai và câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI VÀ BỎ TRỐNG',
+    };
+  }
+  if (incorrect > 0) {
+    return {
+      summary: 'Bắt đầu từ các câu sai, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI',
+    };
+  }
+  if (unanswered > 0) {
+    return {
+      summary: 'Bắt đầu từ các câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU BỎ TRỐNG',
+    };
+  }
+  return null;
+}
