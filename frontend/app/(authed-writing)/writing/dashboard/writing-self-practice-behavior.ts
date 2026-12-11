@@ -17,11 +17,16 @@ export type SelfPracticePasteEvent = {
 export type SelfPracticeModalSession = {
   sessionId: string;
   promptId: string;
+  taskType?: string;
+  examOnly?: boolean;
   startedAtMs: number;
   elapsedBase: number;
   pasteEvents: SelfPracticePasteEvent[];
   pendingRequestId: string | null;
   pendingText: string | null;
+  lastOutlineCopy?: { text: string; copiedAt: number } | null;
+  lastManagedOpen?: boolean;
+  outlineOpenTracked?: boolean;
   saveSeq?: number;
   saveQueue?: Promise<DraftSaveStatus> | null;
 };
@@ -59,6 +64,9 @@ export type SelfPracticeUiHooks = {
   closeModal: (ms: any) => void;
   reloadLists: (api: any, ms: any) => Promise<any>;
   onEligibilityChange?: (ms: any) => void;
+  resetOutlinePanel?: (ms?: any) => void;
+  syncOutlinePanel?: (ms: any, sp: SelfPracticeModalSession, isCurrent: () => boolean) => void;
+  clearOutlineOnSubmit?: (ms: any, sp: SelfPracticeModalSession) => void;
   taskLabels: Record<string, string>;
 };
 
@@ -213,6 +221,7 @@ export async function openSelfPracticeSession(
   if (staleTextarea) staleTextarea.value = '';
   hideModalNotice();
   hideDraftSaveError();
+  hooks.resetOutlinePanel?.(ms);
 
   const openGeneration = ++ms.openGeneration;
   const isCurrent = () => !ms.dead && ms.openGeneration === openGeneration;
@@ -237,11 +246,16 @@ export async function openSelfPracticeSession(
     const sp: SelfPracticeModalSession = {
       sessionId: String(session.session_id),
       promptId: String(session.prompt_id || promptId),
+      taskType,
+      examOnly: Boolean(prompt.exam_only),
       startedAtMs: Date.now(),
       elapsedBase: Number(session.elapsed_seconds || 0) || 0,
       pasteEvents: Array.isArray(session.paste_events) ? session.paste_events : [],
       pendingRequestId: null,
       pendingText: null,
+      lastOutlineCopy: null,
+      lastManagedOpen: false,
+      outlineOpenTracked: false,
     };
     ms.selfPractice = sp;
 
@@ -297,6 +311,7 @@ export async function openSelfPracticeSession(
     ms.workspaceReady = true;
     $('modal-loading')?.classList.add('hidden');
     $('modal-content')?.classList.remove('hidden');
+    hooks.syncOutlinePanel?.(ms, sp, isCurrent);
     updateModalWordCount();
     if (syncedElig) {
       const info = selfPracticeQuotaBannerText(syncedElig);
@@ -444,6 +459,7 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
   const finishSubmission = async (rec: any, noticeText?: string) => {
     sp.pendingRequestId = null;
     sp.pendingText = null;
+    hooks.clearOutlineOnSubmit?.(ms, sp);
     hideDraftSaveError();
     if (noticeText) {
       showSubmissionNotice('success', noticeText);

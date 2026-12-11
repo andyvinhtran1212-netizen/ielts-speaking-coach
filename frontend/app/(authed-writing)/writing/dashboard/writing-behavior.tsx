@@ -48,7 +48,7 @@ import {
 } from '@/lib/writing-empty-profile.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
-import { normalizeWritingContentList } from '@/lib/writing-content-navigation.mjs';
+import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
@@ -59,6 +59,17 @@ import {
   showWritingBootstrapError,
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
+import {
+  clearForeignTask2Outlines,
+  clearTask2Outline,
+  extractCopiedOutlineText,
+  hasMatchingTask2OutlineTips,
+  isOutlineCopyPaste,
+  isSelfPracticeTask2,
+  readTask2Outline,
+  shouldCollapseOutlineByDefault,
+  writeTask2Outline,
+} from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
@@ -494,6 +505,126 @@ function hideDraftSaveError() {
 // acknowledged yet. See lib/writing-local-draft.mjs for the rules.
 function draftStorage(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
+}
+
+function outlineStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+function outlineElements() {
+  return {
+    panel: $('sp-outline-panel') as HTMLDetailsElement | null,
+    fields: $('sp-outline-fields'),
+    thesis: $('sp-outline-thesis') as HTMLTextAreaElement | null,
+    body1: $('sp-outline-body1') as HTMLTextAreaElement | null,
+    body2: $('sp-outline-body2') as HTMLTextAreaElement | null,
+    samplesLink: $('sp-outline-samples-link') as HTMLAnchorElement | null,
+  };
+}
+
+function readOutlineDomValues() {
+  const { thesis, body1, body2 } = outlineElements();
+  return {
+    thesis: thesis?.value || '',
+    body1: body1?.value || '',
+    body2: body2?.value || '',
+  };
+}
+
+function resetOutlinePanel(ms?: ModalState) {
+  const { panel, thesis, body1, body2, samplesLink } = outlineElements();
+  if (ms?.selfPractice) {
+    ms.selfPractice.lastOutlineCopy = null;
+    ms.selfPractice.lastManagedOpen = false;
+  }
+  if (panel) {
+    panel.classList.add('hidden');
+    panel.open = false;
+  }
+  if (thesis) thesis.value = '';
+  if (body1) body1.value = '';
+  if (body2) body2.value = '';
+  if (samplesLink) samplesLink.classList.add('hidden');
+}
+
+function trackOutlineOpen(sp: SelfPracticeModalSession) {
+  if (!sp || sp.outlineOpenTracked) return;
+  sp.outlineOpenTracked = true;
+  try {
+    if ((window as any).api?.post) {
+      (window as any).api.post('/api/analytics/events', {
+        event_name: 'writing_sp_outline_open',
+        event_data: {
+          session_id: sp.sessionId,
+          prompt_id: sp.promptId,
+          task_type: 'task2',
+        },
+      }).catch(() => {});
+    }
+  } catch {}
+}
+
+function updateOutlineSamplesLink(ms: ModalState, sp: SelfPracticeModalSession, isCurrent: () => boolean) {
+  const { samplesLink } = outlineElements();
+  if (!samplesLink) return;
+  if (ms.page.tipsLoaded) {
+    samplesLink.classList.toggle('hidden', !hasMatchingTask2OutlineTips(ms.page.allTips));
+    return;
+  }
+  samplesLink.classList.add('hidden');
+  void getBrowserJson('/api/writing/tips')
+    .then((data) => {
+      if (!isCurrent() || ms.page.dead || ms.selfPractice !== sp) return;
+      const items = normalizeWritingContentList('tip', data);
+      ms.page.allTips = items;
+      ms.page.tipsLoaded = true;
+      renderTips(ms.page);
+      samplesLink.classList.toggle('hidden', !hasMatchingTask2OutlineTips(items));
+    })
+    .catch(() => {
+      if (!isCurrent() || ms.page.dead || ms.selfPractice !== sp) return;
+      samplesLink.classList.add('hidden');
+    });
+}
+
+function isActiveSelfPracticeTask2(ms: ModalState, sp: SelfPracticeModalSession | null = ms.selfPractice): boolean {
+  return isSelfPracticeTask2({
+    selfPractice: sp,
+    assignmentId: ms.assignmentId,
+    composeScratchpad: ms.composeScratchpad,
+    room: ms.room,
+    taskType: sp?.taskType,
+    examOnly: sp?.examOnly,
+  });
+}
+
+function syncOutlinePanel(ms: ModalState, sp: SelfPracticeModalSession, isCurrent: () => boolean) {
+  if (!isActiveSelfPracticeTask2(ms, sp)) {
+    resetOutlinePanel(ms);
+    return;
+  }
+  const { panel, thesis, body1, body2 } = outlineElements();
+  if (!panel) return;
+  const saved = readTask2Outline(outlineStorage(), ms.accountId, sp.sessionId);
+  if (thesis) thesis.value = saved?.thesis || '';
+  if (body1) body1.value = saved?.body1 || '';
+  if (body2) body2.value = saved?.body2 || '';
+  const openByDefault = !shouldCollapseOutlineByDefault(typeof window !== 'undefined' ? window : null);
+  sp.lastManagedOpen = openByDefault;
+  panel.open = openByDefault;
+  panel.classList.remove('hidden');
+  updateOutlineSamplesLink(ms, sp, isCurrent);
+}
+
+function syncTipFilterChips(ps: PageState) {
+  for (const [attribute, value] of [
+    ['data-tip-filter', ps.tipFilter],
+    ['data-tip-type-filter', ps.tipTypeFilter],
+  ]) {
+    document.querySelectorAll(`[${attribute}]`).forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute(attribute) === value);
+    });
+  }
 }
 
 const SCRATCHPAD_DRAFT_ID = '__library_compose__';
@@ -1167,6 +1298,16 @@ function spHooks(): SelfPracticeUiHooks {
         renderPromptBank(targetMs.page, targetMs);
       }
     },
+    resetOutlinePanel: (targetMs) => {
+      resetOutlinePanel(targetMs);
+    },
+    syncOutlinePanel: (targetMs, sp, isCurrent) => {
+      syncOutlinePanel(targetMs, sp, isCurrent);
+    },
+    clearOutlineOnSubmit: (targetMs, sp) => {
+      clearTask2Outline(outlineStorage(), targetMs?.accountId, sp?.sessionId);
+      resetOutlinePanel(targetMs);
+    },
     taskLabels: TASK_LABELS,
   };
 }
@@ -1709,6 +1850,10 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     const pasted = clip ? clip.getData('text') : '';
     const len = (pasted || '').length;
 
+    if (ms.selfPractice && isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(), clip)) {
+      return;
+    }
+
     if (len > PASTE_BLOCK_THRESHOLD) {
       ev.preventDefault();
       showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự. Bạn hãy tự gõ bài.');
@@ -1978,6 +2123,7 @@ function closeModal(ms: ModalState) {
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
+  resetOutlinePanel(ms);
   const wasScratchpad = ms.composeScratchpad;
   ms.assignmentId = null;
   ms.selfPractice = null;
@@ -2033,6 +2179,7 @@ function openScratchpadComposer(ms: ModalState) {
   hideSpellPanel();
   hideModalNotice();
   hideDraftSaveError();
+  resetOutlinePanel(ms);
   $('modal-timer')?.classList.add('hidden');
   $('modal-instructions')?.classList.add('hidden');
   $('modal-archived')?.classList.add('hidden');
@@ -2146,6 +2293,7 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   const timer = freshTimer || data.timer || {};
 
   ms.allowSoftCheck = !!assignment.allow_soft_check;
+  resetOutlinePanel(ms);
 
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = prompt.title || 'Làm bài';
@@ -2328,6 +2476,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   ms.workspaceReady = false;
   ms.dead = false;
   hideSubmissionNotice();
+  resetOutlinePanel(ms);
   const openGeneration = ++ms.openGeneration;
   const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === openGeneration;
   const refreshLists = async () => { await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]); };
@@ -2450,6 +2599,7 @@ async function openSubmitModal(
   if (staleTextarea) staleTextarea.value = '';
   hideModalNotice();
   hideDraftSaveError();
+  resetOutlinePanel(ms);
   ms.allowSoftCheck = false;
   ms.dead = false;
   const accountId = ms.accountId;
@@ -2897,6 +3047,7 @@ export function WritingBehavior() {
     ms.dead = false;
     ms.accountId = user.id;
     clearForeignLocalDrafts(draftStorage(), user.id);
+    clearForeignTask2Outlines(outlineStorage(), user.id);
 
     const cleanups: Array<() => void> = [];
     const on = (el: Element | Document | null, ev: string, fn: any) => {
@@ -2904,7 +3055,10 @@ export function WritingBehavior() {
       el.addEventListener(ev, fn);
       cleanups.push(() => el.removeEventListener(ev, fn));
     };
-    on(document, 'av-chrome-signed-out', () => { clearForeignLocalDrafts(draftStorage(), null); });
+    on(document, 'av-chrome-signed-out', () => {
+      clearForeignLocalDrafts(draftStorage(), null);
+      clearForeignTask2Outlines(outlineStorage(), null);
+    });
     // R119 (ENROLL-0060 FR-052): when the server says another device took
     // the session, AuthProvider runs this before the local sign-out. It keeps
     // the open editor's text in this tab; `false` (nothing open or blank)
@@ -3029,6 +3183,74 @@ export function WritingBehavior() {
         setupAntiPaste(textarea, ms, on);
       }
 
+      const outlineEls = outlineElements();
+      if (outlineEls.panel) {
+        on(outlineEls.panel, 'toggle', () => {
+          if (!ms.workspaceReady || ms.dead || !ms.selfPractice) return;
+          const sp = ms.selfPractice;
+          const isOpen = outlineEls.panel!.open;
+          if (isOpen === sp.lastManagedOpen) return;
+          sp.lastManagedOpen = isOpen;
+          if (isOpen && isActiveSelfPracticeTask2(ms, sp)) {
+            trackOutlineOpen(sp);
+          }
+        });
+      }
+      for (const fieldEl of [outlineEls.thesis, outlineEls.body1, outlineEls.body2]) {
+        if (!fieldEl) continue;
+        on(fieldEl, 'input', () => {
+          if (!ms.workspaceReady || ms.dead || !ms.selfPractice || !ms.accountId) return;
+          if (!isActiveSelfPracticeTask2(ms)) return;
+          writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues());
+        });
+        on(fieldEl, 'focus', () => {
+          if (!ms.workspaceReady || ms.dead || !ms.selfPractice) return;
+          if (!isActiveSelfPracticeTask2(ms)) return;
+          trackOutlineOpen(ms.selfPractice);
+        });
+        for (const evName of ['copy', 'cut']) {
+          on(fieldEl, evName, () => {
+            if (!ms.selfPractice || ms.dead) return;
+            const copied = extractCopiedOutlineText(fieldEl, document);
+            if (!copied) return;
+            ms.selfPractice.lastOutlineCopy = { text: copied, copiedAt: Date.now() };
+          });
+        }
+        on(fieldEl, 'paste', (ev: ClipboardEvent) => {
+          if (!ms.selfPractice || ms.dead) return;
+          const clip = ev.clipboardData || (window as any).clipboardData;
+          const pasted = clip ? clip.getData('text') : '';
+          if ((pasted || '').length > PASTE_BLOCK_THRESHOLD) {
+            ev.preventDefault();
+            showModalNotice('warning', 'Không dán được đoạn dài ' + pasted.length + ' ký tự vào dàn ý. Bạn hãy tự ghi ý chính.');
+          }
+        });
+      }
+      if (outlineEls.samplesLink) {
+        on(outlineEls.samplesLink, 'click', (ev: MouseEvent) => {
+          if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+          ev.preventDefault();
+          if (ms.selfPractice) {
+            void saveSelfPracticeDraft(ms, spHooks());
+          }
+          closeModal(ms);
+          try {
+            if (window.history.state && WRITING_LIBRARY_MARKER in window.history.state) {
+              const nextState = { ...window.history.state };
+              delete nextState[WRITING_LIBRARY_MARKER];
+              window.history.replaceState(nextState, '', window.location.href);
+            }
+          } catch { /* ignore */ }
+          ps.tipFilter = 'task_2';
+          ps.tipTypeFilter = 'outline';
+          ps.contentNavigation?.tab('tips');
+          ps.tipFilter = 'task_2';
+          ps.tipTypeFilter = 'outline';
+          syncTipFilterChips(ps);
+          renderTips(ps);
+        });
+      }
+
       on(saveBtn, 'click', () => {
         saveDraft(ms);
       });
@@ -3069,7 +3291,13 @@ export function WritingBehavior() {
           api = (window as any).api;
           wire();
           const initialParams = new URLSearchParams(window.location.search);
-          if (initialParams.get('tab') === 'essays') {
+          if (initialParams.get('tab') === 'tips') {
+            const reqTipTask = initialParams.get('tip_task');
+            const reqTipType = initialParams.get('tip_type');
+            if (reqTipTask && ['all', 'task_1', 'task_2', 'both'].includes(reqTipTask)) ps.tipFilter = reqTipTask;
+            if (reqTipType && ['all', 'tip', 'knowledge', 'sample', 'outline'].includes(reqTipType)) ps.tipTypeFilter = reqTipType;
+            syncTipFilterChips(ps);
+          } else if (initialParams.get('tab') === 'essays') {
             const requestedFilter = initialParams.get('filter');
             if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
               ps.currentFilter = requestedFilter;
