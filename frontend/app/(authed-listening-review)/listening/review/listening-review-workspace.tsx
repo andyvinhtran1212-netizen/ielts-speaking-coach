@@ -19,6 +19,7 @@ import {
   listeningReviewBackTarget,
   listeningReviewClipClock,
   listeningReviewMatchesFilter,
+  listeningReviewNearMiss,
   listeningReviewParams,
   listeningReviewRequestedOrigin,
   listeningReviewSection,
@@ -55,6 +56,7 @@ import {
 } from '@/lib/review-vocab-save.mjs';
 import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type Filter = 'wrong' | 'blank' | 'all' | 'correct';
@@ -227,6 +229,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
   const solution = item.solution || {};
   const answerState = item.self_check ? 'self_check' : preview ? (item.correct ? 'correct' : 'incorrect') : listeningReviewAnswerState(item);
   const neutral = answerState === 'self_check';
+  const nearMiss = !preview && !neutral && answerState === 'incorrect' ? listeningReviewNearMiss(item) : null;
   const webExplanation = item.self_check ? null : item.web_explanation_object;
   const trapPracticeLink = item.self_check ? null : listeningTrapPracticeLink(item);
   const vocab = splitReviewVocabRows(solution.vocab_focus || solution.vocab);
@@ -283,6 +286,16 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
         {!webExplanation ? <ReviewAnswerChoiceText className="lr-card__ans-text" context={item.question_context}
           answer={item.unordered_answer_group ? item.unordered_answer_group.accepted_answers.join(', ') : item.expected} /> : null}</div>
     </div>
+    {nearMiss ? <p className="lr-card__near-miss" role="note" style={{
+      margin: 'var(--av-space-2) 0 0',
+      padding: 'var(--av-space-2) var(--av-space-3)',
+      border: '1px solid var(--av-warning)',
+      borderRadius: 'var(--av-radius-md)',
+      background: 'var(--av-warning-soft)',
+      color: 'var(--av-text-primary)',
+      fontSize: 'var(--av-fs-xs)',
+      lineHeight: 'var(--av-lh-normal)',
+    }}><strong>Viết gần giống đáp án (lệch 1 chữ cái)</strong> · IELTS vẫn tính sai.</p> : null}
     {item.unordered_answer_group && !webExplanation ? <p className="lr-sol__group">Câu {item.unordered_answer_group.question_numbers.join('–')}: chọn đủ {item.unordered_answer_group.accepted_answers.length} chữ cái khác nhau; chấp nhận mọi thứ tự.</p> : null}
     {win ? <div className="lr-card__tsrow"><button type="button" className="lr-card__ts" onClick={onLocate}><span aria-hidden="true">▶</span> Nghe đoạn {timestamp}</button><button type="button" className="lr-card__ts" onClick={onListenContinuously}>Nghe tiếp từ {clock(win.start)}</button></div> : null}
     <div className="lr-card__detail" hidden={!expanded}>
@@ -523,6 +536,11 @@ export function ListeningReviewWorkspace() {
   const wrongCount = totals.incorrect + totals.unanswered;
   const skills = useMemo(() => listeningSkillsToPractise(data?.review, K_LABELS), [data]);
   const skillsPrimaryHref = useMemo(() => listeningSkillsPrimaryHref(skills), [skills]);
+  const nearMissCount = useMemo(
+    () => (data?.preview ? 0 : (data?.review || []).filter((item: any) => Boolean(listeningReviewNearMiss(item))).length),
+    [data],
+  );
+  const dictationHref = useMemo(() => liveHref({ href: '/listening/dictation', today: null }), []);
   const showNextActions = Boolean(
     data
     && !data.preview
@@ -641,6 +659,25 @@ export function ListeningReviewWorkspace() {
                 ? <a className="lr-skill-chip lr-skill-chip--link" href={practiceHref} title={skill.label} key={skill.code}>{chipBody}</a>
                 : <span className="lr-skill-chip" title={skill.label} key={skill.code}>{chipBody}</span>;
             })}</div><a className="lr-skills-panel__cta" href={skillsPrimaryHref}>Luyện nghe thêm →</a></section> : null}
+            {!data.preview && nearMissCount > 0 && filter !== 'correct' && filter !== 'blank' ? <p className="lr-near-miss-summary" role="status" style={{
+              margin: 0,
+              padding: 'var(--av-space-3) var(--av-space-4)',
+              border: '1px solid var(--av-warning)',
+              borderRadius: 'var(--av-radius-md)',
+              background: 'var(--av-warning-soft)',
+              color: 'var(--av-text-primary)',
+              fontSize: 'var(--av-fs-sm)',
+              lineHeight: 'var(--av-lh-normal)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 'var(--av-space-2)',
+            }}><span>{nearMissCount} câu viết gần giống đáp án — kiểm lại chính tả và nghe lại</span>{dictationHref ? <a href={dictationHref} style={{
+              color: 'var(--av-primary)',
+              fontWeight: 'var(--av-fw-semibold)',
+              textDecoration: 'underline',
+              textUnderlineOffset: '2px',
+            }}>Luyện chép chính tả →</a> : null}</p> : null}
             {visibleItems.map((item: any) => <QuestionCard
               item={item}
               expanded={expanded.has(item.q_num)}
