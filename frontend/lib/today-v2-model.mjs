@@ -266,3 +266,29 @@ export function assignedRows(rows, now = Date.now()) {
     return { row, overdue: Boolean(row.isMissing) || (Number.isFinite(due) && due < now) };
   });
 }
+
+/**
+ * Lead sentence for the `no_course` block based on which learner routes are live.
+ * Avoids calling practice free because trial grading has a daily limit.
+ */
+export function noCourseLead({ courses, activate, practice, library }) {
+  if (courses && activate) {
+    return 'Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.';
+  }
+  if (courses) {
+    return 'Bắt đầu một khoá để có lộ trình và lượt chấm AI.';
+  }
+  if (activate) {
+    return 'Nếu giáo viên đã gửi mã kích hoạt, nhập mã để mở khoá học của lớp.';
+  }
+  if (practice && library) {
+    return 'Trong lúc này, bạn vẫn luyện tập được và đọc thư viện miễn phí.';
+  }
+  if (practice) {
+    return 'Trong lúc này, bạn vẫn luyện tập được.';
+  }
+  if (library) {
+    return 'Trong lúc này, bạn vẫn đọc thư viện miễn phí được.';
+  }
+  return null;
+}
