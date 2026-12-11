@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { programmeResultNotice } from '../lib/listening-programme-result-model.mjs';
+import { canRetryProgrammeForm, programmeResultNotice } from '../lib/listening-programme-result-model.mjs';
 
 const CHECKED_ASSISTED_NOTICE =
   'Bạn đã xem đối chiếu trong lúc làm. Số câu đúng dưới đây là bản cuối sau khi sửa, không phải kết quả làm độc lập.';
@@ -62,4 +62,33 @@ test('programmeResultNotice picks the truthful notice across all 5 assisted/chec
     }),
     EIGHTY_DAYS_INDEPENDENT_NOTICE,
   );
+});
+
+test('canRetryProgrammeForm only allows assisted standalone programmes with formId (never 80-days or Black Eye)', () => {
+  assert.equal(
+    canRetryProgrammeForm({ assisted: true, programmeId: 'general-listening-practice', formId: 'form-uuid-1' }),
+    true,
+  );
+  assert.equal(
+    canRetryProgrammeForm({ assisted: true, programmeId: 'ielts-listening-practice', formId: 'form-uuid-2' }),
+    true,
+  );
+  assert.equal(
+    canRetryProgrammeForm({ assisted: false, programmeId: 'general-listening-practice', formId: 'form-uuid-1' }),
+    false,
+  );
+  assert.equal(
+    canRetryProgrammeForm({ assisted: true, programmeId: 'ielts-80-days-listening', formId: 'form-uuid-1' }),
+    false,
+  );
+  assert.equal(
+    canRetryProgrammeForm({ assisted: true, programmeId: 'blackeye-v5-upper-listening', formId: 'form-uuid-1' }),
+    false,
+  );
+  for (const blankFormId of ['', '   ', null, undefined]) {
+    assert.equal(
+      canRetryProgrammeForm({ assisted: true, programmeId: 'general-listening-practice', formId: blankFormId }),
+      false,
+    );
+  }
 });
