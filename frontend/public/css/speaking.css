@@ -225,6 +225,42 @@
   font-size: var(--av-fs-sm);
 }
 
+/* SPK-HISTORY-390-1: phone-only horizontal scroll cue on the Speaking history
+   table (#history-table-wrap). Hidden above 640px and hidden when the parent
+   #history-table-wrap carries `.hidden` (empty history / load error). */
+.speaking-history-swipe-hint {
+  display: none;
+  margin: 0;
+  padding: var(--av-space-2) var(--av-space-4);
+  border-top: 1px solid var(--av-border-subtle);
+  color: var(--av-text-muted);
+  font-size: var(--av-fs-xs);
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .speaking-history-scroll-shell {
+    position: relative;
+  }
+  .speaking-history-scroll {
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .speaking-history-scroll-shell::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: var(--av-space-8);
+    pointer-events: none;
+    z-index: 1;
+    background: linear-gradient(to left, var(--av-surface-page), transparent);
+  }
+  .speaking-history-swipe-hint {
+    display: block;
+  }
+}
+
 .topic-tab {
   flex: 1;
   padding: var(--av-space-2) var(--av-space-3);
