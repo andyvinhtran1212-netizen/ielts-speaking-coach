@@ -12,7 +12,7 @@ import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
-import { liveHref } from '@/components/ui/shell/learner-sections';
+import { isLiveRoute, liveHref } from '@/components/ui/shell/learner-sections';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { fetchCourseTitle, fetchLesson, saveProgress } from '@/lib/course-learner-api';
 import { coursesHref } from '@/lib/public-commerce.mjs';
@@ -236,7 +236,7 @@ export default function LessonPage({ courseCode, lessonCode }: { courseCode: str
   if (phase.kind === 'loading') return <PageState kind="loading" title="Đang tải bài giảng" />;
   if (phase.kind === 'failed') {
     const { kind, canRenew } = phase.failure;
-    if (kind === 'required') return <AccessDenied reason="no_entitlement" courseKind="online" />;
+    if (kind === 'required') return <AccessDenied reason="no_entitlement" courseKind="online" activationHref={isLiveRoute('/activate') ? '/activate' : null} />;
     // Renewal is offered only when the server's verdict says it is possible (not for class access).
     if (kind === 'expired') return <AccessDenied reason="expired" courseKind={canRenew ? 'online' : 'class'} courseTitle={courseTitle} />;
     if (kind === 'missing') {
