@@ -12,6 +12,7 @@ import { writingTipMatchesFilters } from './writing-tip-filter.mjs';
 
 const OUTLINE_PREFIX = 'aver:writing-sp-outline:v1:';
 export const OUTLINE_MAX_CHARS_PER_FIELD = 2000;
+export const OUTLINE_FIELD_MAX_CHARS = OUTLINE_MAX_CHARS_PER_FIELD;
 export const OUTLINE_MOBILE_BREAKPOINT_PX = 640;
 export const OUTLINE_COPY_TTL_MS = 5 * 60 * 1000;
 
@@ -86,7 +87,9 @@ export function readTask2Outline(storage, accountId, sessionId) {
       storage.removeItem(key);
       return null;
     }
-    return { thesis, body1, body2 };
+    return parsed.hasExternalPaste === true
+      ? { thesis, body1, body2, hasExternalPaste: true }
+      : { thesis, body1, body2 };
   } catch {
     try { storage.removeItem(key); } catch { /* ignore storage errors */ }
     return null;
@@ -103,14 +106,17 @@ export function writeTask2Outline(storage, accountId, sessionId, outline, now = 
   const thesis = clampField(src.thesis);
   const body1 = clampField(src.body1);
   const body2 = clampField(src.body2);
+  const hasExternalPaste = Boolean(src.hasExternalPaste);
   if (!thesis.trim() && !body1.trim() && !body2.trim()) {
     clearTask2Outline(storage, accountId, sessionId);
     return false;
   }
   try {
-    storage.setItem(outlineStorageKey(accountId, sessionId), JSON.stringify({
-      thesis, body1, body2, updatedAt: now,
-    }));
+    storage.setItem(outlineStorageKey(accountId, sessionId), JSON.stringify(
+      hasExternalPaste
+        ? { thesis, body1, body2, hasExternalPaste: true, updatedAt: now }
+        : { thesis, body1, body2, updatedAt: now },
+    ));
     return true;
   } catch {
     return false;
@@ -197,6 +203,9 @@ export function extractCopiedOutlineText(el, doc) {
  */
 export function isOutlineCopyPaste(pastedText, copyMarker, currentFields, now = Date.now()) {
   if (typeof pastedText !== 'string' || pastedText === '') return false;
+  if (copyMarker?.hasExternalPaste === true || currentFields?.hasExternalPaste === true) {
+    return false;
+  }
   if (!copyMarker || typeof copyMarker.text !== 'string' || copyMarker.text !== pastedText) {
     return false;
   }

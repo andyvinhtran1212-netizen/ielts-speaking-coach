@@ -4,6 +4,8 @@
 // — dựng lại từ đầu làm gãy cascade CSS và chỉ phát hiện được nhờ so ảnh chụp.
 // Ở đây còn một ràng buộc mạnh hơn: tầng hành vi (PR sau) với tay vào DOM theo **id**
 // và **class**, giống khuôn `home-behavior.tsx` + `speaking-behavior.tsx`. Trang này
+
+import { OUTLINE_FIELD_MAX_CHARS } from '@/lib/writing-task2-outline.mjs';
 // có ~60+ id riêng biệt; đổi tên bất kỳ chỗ nào là hỏng cả hai bản.
 //
 // ICON LUCIDE NHÚNG THẲNG, KHÔNG DÙNG `data-lucide` — CÓ CHỦ Ý.
@@ -378,6 +380,7 @@ export function WritingShell() {
                       <textarea id="sp-outline-thesis"
                                 className="wd-sp-outline__input"
                                 rows={2}
+                                maxLength={OUTLINE_FIELD_MAX_CHARS}
                                 placeholder="Ví dụ: Đồng ý phần lớn — nêu rõ lập trường..."
                                 autoComplete="off"
                                 autoCorrect="off"
@@ -392,6 +395,7 @@ export function WritingShell() {
                       <textarea id="sp-outline-body1"
                                 className="wd-sp-outline__input"
                                 rows={2}
+                                maxLength={OUTLINE_FIELD_MAX_CHARS}
                                 placeholder="Luận điểm chính 1 và 1 ví dụ cụ thể..."
                                 autoComplete="off"
                                 autoCorrect="off"
@@ -406,6 +410,7 @@ export function WritingShell() {
                       <textarea id="sp-outline-body2"
                                 className="wd-sp-outline__input"
                                 rows={2}
+                                maxLength={OUTLINE_FIELD_MAX_CHARS}
                                 placeholder="Luận điểm chính 2 và 1 ví dụ cụ thể..."
                                 autoComplete="off"
                                 autoCorrect="off"

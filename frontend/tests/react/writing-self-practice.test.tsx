@@ -1172,6 +1172,9 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     const thesisInput = document.getElementById('sp-outline-thesis') as HTMLTextAreaElement;
     const body1Input = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
     const body2Input = document.getElementById('sp-outline-body2') as HTMLTextAreaElement;
+    expect(thesisInput.maxLength).toBe(2000);
+    expect(body1Input.maxLength).toBe(2000);
+    expect(body2Input.maxLength).toBe(2000);
 
     fireEvent.input(thesisInput, { target: { value: 'SECRET_OUTLINE_THESIS' } });
     fireEvent.input(body1Input, { target: { value: 'SECRET_OUTLINE_BODY1' } });
@@ -1490,5 +1493,27 @@ describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => 
     fireEvent.click(document.getElementById('modal-btn-save')!);
     await waitFor(() => expect(patchPayloads.length).toBe(2));
     expect(patchPayloads[1].paste_events.map((e: any) => e.char_count)).toEqual([180, 180, 180, 540]);
+
+    // 3) External 120-char paste into outline before reload stays tainted after reload so copying to essay still logs paste_events.
+    const externalShort = 'External essay snippet pasted into outline before reloading page. '.repeat(2).trim();
+    expect(externalShort.length).toBeGreaterThanOrEqual(50);
+    expect(externalShort.length).toBeLessThanOrEqual(200);
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => externalShort } });
+    fireEvent.input(body1Input, { target: { value: externalShort } });
+
+    cleanup();
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2-sec"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2-sec"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    const reloadedBody1 = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
+    const reloadedEssay = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    expect(reloadedBody1.value).toBe(externalShort);
+    fireEvent.copy(reloadedBody1);
+    fireEvent.paste(reloadedEssay, { clipboardData: { getData: () => externalShort } });
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(3));
+    expect(patchPayloads[2].paste_events.map((e: any) => e.char_count)).toEqual([externalShort.length]);
   });
 });

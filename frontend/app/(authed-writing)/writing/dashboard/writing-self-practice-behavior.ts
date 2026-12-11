@@ -24,9 +24,10 @@ export type SelfPracticeModalSession = {
   pasteEvents: SelfPracticePasteEvent[];
   pendingRequestId: string | null;
   pendingText: string | null;
-  lastOutlineCopy?: { text: string; kind: 'copy' | 'cut'; copiedAt: number } | null;
+  lastOutlineCopy?: { text: string; kind: 'copy' | 'cut'; copiedAt: number; hasExternalPaste?: boolean } | null;
   lastManagedOpen?: boolean;
   outlineOpenTracked?: boolean;
+  outlineHasExternalPaste?: boolean;
   saveSeq?: number;
   saveQueue?: Promise<DraftSaveStatus> | null;
 };

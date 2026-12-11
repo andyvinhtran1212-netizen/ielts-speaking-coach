@@ -522,12 +522,13 @@ function outlineElements() {
   };
 }
 
-function readOutlineDomValues() {
+function readOutlineDomValues(ms?: ModalState) {
   const { thesis, body1, body2 } = outlineElements();
   return {
     thesis: thesis?.value || '',
     body1: body1?.value || '',
     body2: body2?.value || '',
+    hasExternalPaste: Boolean(ms?.selfPractice?.outlineHasExternalPaste),
   };
 }
 
@@ -536,6 +537,7 @@ function resetOutlinePanel(ms?: ModalState) {
   if (ms?.selfPractice) {
     ms.selfPractice.lastOutlineCopy = null;
     ms.selfPractice.lastManagedOpen = false;
+    ms.selfPractice.outlineHasExternalPaste = false;
   }
   if (panel) {
     panel.classList.add('hidden');
@@ -606,6 +608,7 @@ function syncOutlinePanel(ms: ModalState, sp: SelfPracticeModalSession, isCurren
   const { panel, thesis, body1, body2 } = outlineElements();
   if (!panel) return;
   const saved = readTask2Outline(outlineStorage(), ms.accountId, sp.sessionId);
+  sp.outlineHasExternalPaste = Boolean(saved?.hasExternalPaste);
   if (thesis) thesis.value = saved?.thesis || '';
   if (body1) body1.value = saved?.body1 || '';
   if (body2) body2.value = saved?.body2 || '';
@@ -1871,7 +1874,7 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     }
 
     if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
-      if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues())) {
+      if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
         if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
           ms.selfPractice.lastOutlineCopy = null;
         }
@@ -3203,7 +3206,7 @@ export function WritingBehavior() {
         on(fieldEl, 'input', () => {
           if (!ms.workspaceReady || ms.dead || !ms.selfPractice || !ms.accountId) return;
           if (!isActiveSelfPracticeTask2(ms)) return;
-          writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues());
+          writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues(ms));
         });
         on(fieldEl, 'focus', () => {
           if (!ms.workspaceReady || ms.dead || !ms.selfPractice) return;
@@ -3215,7 +3218,12 @@ export function WritingBehavior() {
             if (!ms.selfPractice || ms.dead) return;
             const copied = extractCopiedOutlineText(fieldEl, document);
             if (!copied) return;
-            ms.selfPractice.lastOutlineCopy = { text: copied, kind: evName, copiedAt: Date.now() };
+            ms.selfPractice.lastOutlineCopy = {
+              text: copied,
+              kind: evName,
+              copiedAt: Date.now(),
+              hasExternalPaste: Boolean(ms.selfPractice.outlineHasExternalPaste),
+            };
           });
         }
         on(fieldEl, 'paste', (ev: ClipboardEvent) => {
@@ -3230,11 +3238,15 @@ export function WritingBehavior() {
             return;
           }
           if (len >= PASTE_LOG_THRESHOLD) {
-            if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues())) {
+            if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
               if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
                 ms.selfPractice.lastOutlineCopy = null;
               }
               return;
+            }
+            ms.selfPractice.outlineHasExternalPaste = true;
+            if (ms.accountId && isActiveSelfPracticeTask2(ms)) {
+              writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues(ms));
             }
             recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
           }

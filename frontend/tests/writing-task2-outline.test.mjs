@@ -9,6 +9,7 @@ import {
   hasMatchingTask2OutlineTips,
   isOutlineCopyPaste,
   isSelfPracticeTask2,
+  OUTLINE_FIELD_MAX_CHARS,
   outlineStorageKey,
   readTask2Outline,
   shouldCollapseOutlineByDefault,
@@ -114,4 +115,31 @@ test('extractCopiedOutlineText and isOutlineCopyPaste distinguish self copy/cut 
   // Expired markers fail closed.
   assert.equal(isOutlineCopyPaste(copied, { text: copied, kind: 'copy', copiedAt: 1000 }, fields, 1000 + (6 * 60 * 1000)), false);
   assert.equal(isOutlineCopyPaste(copied, { text: copied, kind: 'cut', copiedAt: 1000 }, { thesis: '', body1: '', body2: '' }, 1000 + (6 * 60 * 1000)), false);
+});
+
+test('persists hasExternalPaste across reload and blocks outline copy/cut exemption when tainted', () => {
+  assert.equal(OUTLINE_FIELD_MAX_CHARS, 2000);
+  const s = memoryStorage();
+  const pastedNote = 'Externally sourced essay text pasted into the outline before reload.';
+  assert.equal(writeTask2Outline(s, 'u-1', 'sp-tainted', {
+    thesis: '',
+    body1: pastedNote,
+    body2: '',
+    hasExternalPaste: true,
+  }, 1000), true);
+
+  const restored = readTask2Outline(s, 'u-1', 'sp-tainted');
+  assert.equal(restored.hasExternalPaste, true);
+  assert.equal(
+    isOutlineCopyPaste(pastedNote, { text: pastedNote, kind: 'copy', copiedAt: 1000, hasExternalPaste: true }, restored, 2000),
+    false,
+  );
+  assert.equal(
+    isOutlineCopyPaste(pastedNote, { text: pastedNote, kind: 'copy', copiedAt: 1000 }, restored, 2000),
+    false,
+  );
+  assert.equal(
+    isOutlineCopyPaste(pastedNote, { text: pastedNote, kind: 'cut', copiedAt: 1000, hasExternalPaste: true }, { thesis: '', body1: '', body2: '' }, 2000),
+    false,
+  );
 });
