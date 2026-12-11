@@ -276,7 +276,8 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
   const isLoading = accountId !== null && (!ownRead || ownRead.status === 'loading');
   const counts = catalogCounts(items);
   const primary = primaryLearningSlug(items);
-  const activateHref = signedIn ? ACTIVATE_PATH : `/login?next=${encodeURIComponent(ACTIVATE_PATH)}`;
+  const activateHref = signedIn ? liveHref({ href: ACTIVATE_PATH, today: null }) : '/login';
+  const activateLabel = signedIn ? 'Nhập mã' : 'Đăng nhập để nhập mã';
 
   if (!items.length) {
     return (
@@ -312,10 +313,12 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
             {counts.closed ? ` · ${counts.closed} khoá tạm đóng đăng ký` : null}
           </p>
         </div>
-        <aside className={styles.activate} aria-label="Mã kích hoạt">
-          <p>Có mã kích hoạt từ lớp?</p>
-          <a href={activateHref}>Nhập mã</a>
-        </aside>
+        {activateHref ? (
+          <aside className={styles.activate} aria-label="Mã kích hoạt">
+            <p>Có mã kích hoạt từ lớp?</p>
+            <a href={activateHref}>{activateLabel}</a>
+          </aside>
+        ) : null}
         <ol className={styles.list} aria-busy={isLoading || undefined}>
           {items.map((item) => <CourseRow key={item.slug} item={item} primary={item.slug === primary} />)}
         </ol>
