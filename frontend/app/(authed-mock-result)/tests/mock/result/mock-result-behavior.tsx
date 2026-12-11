@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 
 import { useLearnerV2 } from '@/components/learner/skill-hub/use-learner-v2';
 import { overallLine } from '@/lib/band-display-model.mjs';
+import { priorMockComparison, weakestSkill } from '@/lib/mock-result-model.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -318,9 +319,10 @@ function WritingGaps({ tasks }: { tasks: WritingTask[] }) {
   );
 }
 
-function ResultContent({ data, sittingId, v2 = false }: {
+function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
   data: MockResultPayload;
   sittingId: string;
+  sittings?: unknown;
   v2?: boolean;
 }) {
   const finalBands = data.final_bands || {};
@@ -371,6 +373,15 @@ function ResultContent({ data, sittingId, v2 = false }: {
   const releasedAt = data.released_at
     ? `Công bố lúc ${new Date(data.released_at).toLocaleString('vi-VN')}`
     : '';
+  const currentOverallReady = v2 ? v2Overall?.kind === 'band' : overallReady;
+  const weakest = weakestSkill(finalBands, data.assigned_skills);
+  const comparison = priorMockComparison({
+    sittings,
+    currentSittingId: sittingId,
+    currentReleasedAt: data.released_at,
+    currentOverall: overall,
+    currentOverallReady,
+  });
 
   return (
     <div className="trf-wrap">
@@ -419,6 +430,24 @@ function ResultContent({ data, sittingId, v2 = false }: {
         </div>
       </section>
 
+      {!v2 && (comparison || weakest) ? (
+        <div className="trf-next-hints" data-testid="mock-v1-next-hints">
+          {comparison ? (
+            <p className="trf-next-hints__compare" data-testid="mock-prior-comparison">
+              {comparison.text}
+            </p>
+          ) : null}
+          {weakest ? (
+            <p className="trf-next-hints__weakest" data-testid="mock-weakest-skill">
+              Kỹ năng thấp nhất: {weakest.label} ({weakest.bandText}) ·{' '}
+              <a className="trf-next-hints__link" href={weakest.href}>
+                Luyện {weakest.label} →
+              </a>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       <RetestNotice flags={data.retest_flags || {}} />
 
       {data.examiner_comment_vi ? (
@@ -434,7 +463,13 @@ function ResultContent({ data, sittingId, v2 = false }: {
       <WritingGaps tasks={data.writing_tasks || []} />
 
       <p className="trf-foot">Kết quả đã được giáo viên/giám khảo xác nhận trước khi công bố.</p>
-      {v2 ? <NextStepsV2 /> : null}
+      {v2 ? (
+        <NextStepsV2
+          finalBands={finalBands}
+          assignedSkills={data.assigned_skills}
+          comparisonText={comparison?.text ?? null}
+        />
+      ) : null}
     </div>
   );
 }
@@ -455,10 +490,12 @@ export function MockResultBehavior() {
     ? `${user.id}:${sittingId}`
     : null;
   const [resultState, setResultState] = useState<KeyedState<MockResultPayload> | null>(null);
+  const [sittingsState, setSittingsState] = useState<KeyedState<unknown> | null>(null);
   const [errorState, setErrorState] = useState<KeyedState<string> | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
   const result = resultState?.key === requestKey ? resultState.value : null;
+  const sittings = sittingsState?.key === requestKey ? sittingsState.value : null;
   const error = errorState?.key === requestKey ? errorState.value : null;
   const pending = pendingKey === requestKey;
   const { state: learnerV2State, accountId: learnerV2Account } = useLearnerV2();
@@ -467,6 +504,7 @@ export function MockResultBehavior() {
   useEffect(() => {
     if (status === 'signed-out') {
       setResultState(null);
+      setSittingsState(null);
       setErrorState(null);
       setPendingKey(null);
       window.location.replace('/login');
@@ -479,6 +517,7 @@ export function MockResultBehavior() {
     const controller = new AbortController();
     let disposed = false;
     setResultState(null);
+    setSittingsState(null);
     setErrorState(null);
     setPendingKey(null);
 
@@ -507,7 +546,18 @@ export function MockResultBehavior() {
           undefined,
           { signal: controller.signal },
         );
-        if (!disposed) setResultState({ key: requestKey, value: payload });
+        if (!disposed) {
+          setResultState({ key: requestKey, value: payload });
+          window.api.getWith<unknown>(
+            '/api/mock-exams/my-sittings',
+            undefined,
+            { signal: controller.signal },
+          )
+            .then((sittingsPayload) => {
+              if (!disposed) setSittingsState({ key: requestKey, value: sittingsPayload });
+            })
+            .catch(() => {});
+        }
       } catch (caught: unknown) {
         if (disposed || isAbort(caught)) return;
         if (isPending(caught)) {
@@ -556,6 +606,6 @@ export function MockResultBehavior() {
       </div>
     );
   }
-  if (result) return <ResultContent data={result} sittingId={sittingId} v2={v2} />;
+  if (result) return <ResultContent data={result} sittingId={sittingId} sittings={sittings} v2={v2} />;
   return <MockResultLoading />;
 }
