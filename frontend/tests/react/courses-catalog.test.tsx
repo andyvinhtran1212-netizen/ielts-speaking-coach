@@ -4,6 +4,7 @@ import { useLayoutEffect } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import * as learnerSections from '@/components/ui/shell/learner-sections';
 import { CourseCatalog } from '@/app/(public-commerce)/courses/course-catalog';
 import type { CourseItem } from '@/lib/commerce-types';
 
@@ -81,10 +82,12 @@ it('one course open, five upcoming: six rows, a fee only on the open one, no bun
   expect(within(upcoming[0]).queryByText(/0 lượt chấm AI|XXX/)).toBeNull();
 });
 
-it('a guest sends no request and the activation link goes through login', () => {
+it('a guest sends no request and the activation link points to /login (D-104)', () => {
   render(<CourseCatalog initialItems={GUEST} />);
   expect(calls).toEqual([]);
-  expect(screen.getByRole('link', { name: 'Nhập mã' }).getAttribute('href')).toBe('/login?next=%2Factivate');
+  // D-104: guests go directly to /login without ?next=/activate; login handles activation for unactivated accounts.
+  expect(screen.getByRole('link', { name: 'Đăng nhập để nhập mã' }).getAttribute('href')).toBe('/login');
+  expect(screen.queryByRole('link', { name: 'Nhập mã' })).toBeNull();
   expect(within(rows()[0]).getByRole('link', { name: 'Khoá giả A' }).getAttribute('href')).toBe('/courses/khoa-a');
 });
 
@@ -110,7 +113,9 @@ it('signed in: own states from the session read, one primary "Vào học", "Đă
   // khoa-c is not taking enrolments: no "Đăng ký lại" that leads nowhere (CR #2623).
   expect(within(rowC).queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
   expect(within(rowC).getByRole('link', { name: /Xem khoá/ }).getAttribute('href')).toBe('/courses/khoa-c');
-  expect(screen.getByRole('link', { name: 'Nhập mã' }).getAttribute('href')).toBe('/activate');
+  // D-104: while /activate is not live in the route registry, signed-in visitors must not see a dead /activate link.
+  expect(screen.queryByRole('complementary', { name: 'Mã kích hoạt' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Nhập mã' })).toBeNull();
 });
 
 it('a failed session read says so, keeps the general rows, and "Thử lại" reads again', async () => {
@@ -319,4 +324,31 @@ it('empty catalog offers live Library and Help next steps instead of a dead end 
   expect(await screen.findByText('Chưa có khoá học nào được công bố.')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
   expect(screen.getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+});
+
+it('D-104: shows "Đăng nhập để nhập mã" -> /login for guests, hides aside when /activate is not live, and links /activate when live', async () => {
+  // 1) Guest -> /login with "Đăng nhập để nhập mã"
+  auth.status = 'signed-out';
+  const guestView = render(<CourseCatalog initialItems={GUEST} />);
+  const guestAside = screen.getByRole('complementary', { name: 'Mã kích hoạt' });
+  expect(within(guestAside).getByRole('link', { name: 'Đăng nhập để nhập mã' }).getAttribute('href')).toBe('/login');
+  guestView.unmount();
+
+  // 2) Signed-in + /activate not live -> aside is hidden
+  auth.status = 'signed-in';
+  const hiddenView = render(<CourseCatalog initialItems={GUEST} />);
+  await list().findAllByRole('listitem');
+  expect(screen.queryByRole('complementary', { name: 'Mã kích hoạt' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Nhập mã' })).toBeNull();
+  hiddenView.unmount();
+
+  // 3) Signed-in + /activate live -> aside renders "Nhập mã" -> /activate
+  const originalLiveHref = learnerSections.liveHref;
+  const spy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((input) => (
+    input.href === '/activate' ? '/activate' : originalLiveHref(input)
+  ));
+  render(<CourseCatalog initialItems={GUEST} />);
+  const liveAside = await screen.findByRole('complementary', { name: 'Mã kích hoạt' });
+  expect(within(liveAside).getByRole('link', { name: 'Nhập mã' }).getAttribute('href')).toBe('/activate');
+  spy.mockRestore();
 });
