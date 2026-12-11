@@ -1,0 +1,837 @@
+{
+  "G-error-clinic-affect-vs-effect": {
+    "ee-affect-verb": "Affect — Động từ (tác động, ảnh hưởng)",
+    "ee-collocations": "Cụm cố định với effect (collocations)",
+    "ee-effect-noun": "Effect — Danh từ (kết quả, hệ quả)",
+    "ee-passive-affected": "Thể bị động: affected (không phải effected)"
+  },
+  "G-error-clinic-article-errors": {
+    "aerr-a-an-sound": "Nhầm a/an theo âm (wrong_article)",
+    "aerr-a-with-uncountable": "Dùng \"a\" với danh từ không đếm được (wrong_article)",
+    "aerr-extra-the-general": "Thêm \"the\" thừa trước danh từ chung chung (wrong_article)",
+    "aerr-missing-a-categorizing": "Bỏ sót \"a\" khi phân loại nghề nghiệp/vai trò (missing_article)",
+    "aerr-missing-the-unique": "Bỏ sót \"the\" trước danh từ duy nhất (missing_article)",
+    "aerr-second-mention": "Quên \"the\" khi nhắc lại lần hai (missing_article)",
+    "aerr-the-with-place-names": "Thêm \"the\" sai trước tên quốc gia/địa danh (wrong_article)"
+  },
+  "G-error-clinic-dangling-modifiers": {
+    "dm-fix-change-subject": "Sửa bằng cách đổi chủ ngữ cho khớp phân từ",
+    "dm-fix-full-clause": "Sửa bằng cách biến thành mệnh đề phụ đầy đủ (thêm chủ ngữ cho cụm)",
+    "dm-participle-opening": "Dangling participle mở đầu câu (V-ing/V3 đầu câu, chủ ngữ sai)",
+    "dm-toinf-reduced-clause": "Dangling to-infinitive / reduced clause đầu câu"
+  },
+  "G-error-clinic-do-vs-make": {
+    "dm-do-business-research": "do + kinh doanh/nghiên cứu/giúp đỡ",
+    "dm-do-tasks-chores": "do + nhiệm vụ/công việc hàng ngày (homework/housework/exam/course)",
+    "dm-make-decisions-mistakes": "make + quyết định/lỗi/lựa chọn",
+    "dm-make-effort-progress": "make + nỗ lực/tiến bộ/khác biệt",
+    "dm-make-noise-mess-contrast": "make (tiếng ồn/bừa bộn) vs do — nhận diện lỗi trái nhóm"
+  },
+  "G-error-clinic-double-subject-errors": {
+    "ds-appositive-vs-double": "Appositive (danh từ bổ nghĩa) vs Double Subject (đại từ lặp)",
+    "ds-collective-they": "Danh từ tập thể + they (government/family/team)",
+    "ds-complex-info": "Câu phức có thông tin bổ sung (relative clause thay vì lặp đại từ)",
+    "ds-noun-pronoun": "Danh từ + he/she/it/they (lỗi cơ bản nhất)"
+  },
+  "G-error-clinic-economic-vs-economical": {
+    "economic-vs-economical-collocations": "Collocations cố định: economic + noun vs an economical + noun",
+    "economic-vs-economical-common-errors": "Lỗi thường gặp: đảo lẫn economic ↔ economical (collocation errors)",
+    "economic-vs-economical-meaning": "Nghĩa gốc: economic (thuộc kinh tế) vs economical (tiết kiệm)"
+  },
+  "G-error-clinic-historic-vs-historical": {
+    "ec-historic-collocations": "Lỗi collocation thường gặp giữa historic và historical",
+    "ec-historic-significance": "Historic — sự kiện quan trọng, đáng nhớ trong lịch sử",
+    "ec-historical-general": "Historical — thuộc về lịch sử, bối cảnh học thuật"
+  },
+  "G-error-clinic-missing-main-verbs": {
+    "mm-be-adj-noun": "Thiếu động từ \"be\" (be + adj/noun/prep)",
+    "mm-noun-phrase-only": "Chỉ có noun phrase — không có predicate",
+    "mm-ved-without-be": "V-ed (past participle) thiếu \"be\" (passive)",
+    "mm-ving-without-be": "V-ing thiếu \"be\" (continuous cần \"be\")"
+  },
+  "G-error-clinic-missing-subjects": {
+    "ms-dummy-it": "Dummy subject \"it\" bị bỏ sót (KIỂU 4)",
+    "ms-lost-subject-second-clause": "Câu dài mất chủ ngữ ở vế sau (KIỂU 3)",
+    "ms-subordinate-clause": "Mệnh đề phụ thiếu chủ ngữ riêng (KIỂU 2)",
+    "ms-vietnamese-influence": "Bỏ chủ ngữ do ảnh hưởng tiếng Việt (KIỂU 1)"
+  },
+  "G-error-clinic-overusing-i-think": {
+    "eit-in-my-opinion": "In my opinion / In my view (thay \"I think\" trang trọng)",
+    "eit-no-repeat": "Không lặp \"I think\" trong cùng câu trả lời (lỗi vocabulary_repetition)",
+    "eit-personal": "Personally / For me / Honestly (cá nhân hóa, informal)",
+    "eit-strong-belief": "I strongly believe / I am convinced that (quan điểm mạnh)",
+    "eit-tentative": "I would say / It seems to me / I tend to think (quan điểm thận trọng)"
+  },
+  "G-error-clinic-preposition-errors": {
+    "pperr-adjective-collocation": "Sai giới từ sau tính từ cố định (adjective + preposition)",
+    "pperr-missing-preposition": "Thiếu giới từ (missing preposition)",
+    "pperr-time-place-confusion": "Nhầm giới từ thời gian / nơi chốn (at / on / in)",
+    "pperr-verb-collocation": "Sai giới từ sau động từ cố định (verb + preposition)"
+  },
+  "G-error-clinic-run-on-sentences": {
+    "ro-comma-splice": "Comma splice (dấu phẩy nối sai 2 câu độc lập)",
+    "ro-however-therefore": "however/therefore (cần dấu chấm/chấm phẩy, không phải dấu phẩy)",
+    "ro-missing-connector": "Fused sentence (thiếu liên từ / dấu câu hoàn toàn)"
+  },
+  "G-error-clinic-say-tell-speak-talk": {
+    "stst-say": "SAY — nói gì, không tân ngữ người trực tiếp",
+    "stst-speak": "SPEAK — trang trọng, ngôn ngữ, cần giới từ",
+    "stst-talk": "TALK — thân mật, hội thoại hai chiều",
+    "stst-tell": "TELL — bắt buộc tân ngữ người nghe"
+  },
+  "G-error-clinic-sentence-fragments": {
+    "sf-noun-phrase-alone": "Cụm danh từ đứng một mình (không có động từ chính)",
+    "sf-subordinate-alone": "Mệnh đề phụ đứng một mình (because/although/when/if...)",
+    "sf-ving-ved-alone": "Cụm V-ing / V-ed đứng một mình"
+  },
+  "G-error-clinic-subject-verb-agreement": {
+    "sva-collective-nouns": "Danh từ tập hợp (Collective Nouns)",
+    "sva-each-every": "each / every / các đại từ bất định luôn số ít",
+    "sva-intervening-phrase": "Cụm từ chen giữa S và V (the number of / a number of)",
+    "sva-neither-nor-either-or": "Neither...nor / Either...or (chia theo chủ ngữ gần nhất)"
+  },
+  "G-error-clinic-tag-questions-errors": {
+    "tq-basic-polarity-aux": "Đảo cực + lặp đúng trợ động từ (be/have/modal)",
+    "tq-no-aux-add-do": "Không có trợ động từ → mượn do/does/did",
+    "tq-special-forms": "Trường hợp đặc biệt (I am, Let's, câu mệnh lệnh)",
+    "tq-there-and-negative": "There is/are + phủ định ẩn (never/nobody/hardly)"
+  },
+  "G-error-clinic-tense-consistency": {
+    "tc-past-narrative": "Nhất quán trong kể chuyện quá khứ (past narrative)",
+    "tc-random-shift": "Nhảy thì vô lý (random tense shift) sang Present giữa đoạn Past",
+    "tc-task2-default": "Thì chủ đạo trong IELTS Writing Task 2 (hiện tại/xu hướng/ví dụ)",
+    "tc-valid-vs-invalid-shift": "Chuyển thì hợp lệ vs không hợp lệ (contrast)"
+  },
+  "G-error-clinic-word-form-errors": {
+    "wfe-adjective-to-adverb": "Adjective → Adverb (quên đuôi -ly khi bổ nghĩa động từ)",
+    "wfe-adjective-to-noun": "Adjective → Noun (tính từ bị dùng nhầm ở vị trí danh từ)",
+    "wfe-make-keep-find-adjective": "make/keep/find + Object + Adjective (không dùng danh từ/trạng từ)",
+    "wfe-noun-to-adjective": "Noun → Adjective (danh từ bị dùng nhầm thành tính từ)"
+  },
+  "G-error-clinic-wrong-pronoun-reference": {
+    "pr-he-she-wrong-referent": "\"He/She\" sai đối tượng (cùng giới, số ít)",
+    "pr-it-ambiguous": "\"It\" mơ hồ giữa 2 danh từ",
+    "pr-they-ambiguous": "\"They\" mơ hồ giữa 2 nhóm số nhiều",
+    "pr-this-that-ambiguous": "\"This/That\" mơ hồ — cần \"this + noun\""
+  },
+  "G-foundations-articles": {
+    "art-a-vs-an-sound": "A hay An — quy tắc âm thanh của từ tiếp theo",
+    "art-definite-usage": "The — lần thứ hai, cùng biết, duy nhất, so sánh nhất",
+    "art-indefinite-first-mention": "A/An — giới thiệu lần đầu, phân loại, một trong số nhiều",
+    "art-zero-general": "Zero article — số nhiều & không đếm được nói chung"
+  },
+  "G-foundations-articles-a-an-sound-rules": {
+    "aan-abbreviations": "Chữ viết tắt/từ vay mượn đọc theo âm chữ cái",
+    "aan-core-sound": "Âm, không phải chữ cái (quy tắc cốt lõi)",
+    "aan-h-silent": "Chữ H câm vs H đọc (pitfall)",
+    "aan-u-yod": "Chữ U đọc /j/ → dùng A (missing_article)"
+  },
+  "G-foundations-articles-with-places-and-names": {
+    "apn-cities-streets-landmarks": "Thành phố, đường phố, công trình có descriptor",
+    "apn-countries": "Quốc gia — đơn (không THE) vs United/Republic/số nhiều (có THE)",
+    "apn-rivers-oceans-ranges": "Sông, đại dương, dãy núi — luôn dùng THE",
+    "apn-single-mountains-lakes": "Núi đơn và hồ đơn — KHÔNG dùng THE"
+  },
+  "G-foundations-countable-vs-uncountable": {
+    "cu-article-rule": "Mạo từ a/an chỉ dùng với countable số ít (missing_article)",
+    "cu-dual-meaning": "Cùng một từ vừa countable vừa uncountable (nghĩa khác nhau)",
+    "cu-identify": "Nhận diện Countable vs Uncountable",
+    "cu-partitives": "Đo lường uncountable bằng partitive (a piece of...)",
+    "cu-quantifiers": "Quantifier many/much theo loại danh từ"
+  },
+  "G-foundations-few-a-few-little-a-little": {
+    "fal-countable-group": "Countable vs uncountable — chọn đúng nhóm từ",
+    "fal-fewer-less": "So sánh: fewer vs less",
+    "fal-negative-nuance": "FEW / LITTLE — sắc thái tiêu cực (hầu như không có)",
+    "fal-positive-nuance": "A FEW / A LITTLE — sắc thái tích cực (một ít, vẫn có)"
+  },
+  "G-foundations-many-much-a-lot-of": {
+    "mma-a-lot-of": "A LOT OF / LOTS OF — cả hai loại, nhưng informal",
+    "mma-degree-intensifiers": "TOO MANY/MUCH và SO MANY/MUCH (sắc thái)",
+    "mma-many-countable": "MANY + countable số nhiều",
+    "mma-much-uncountable": "MUCH + uncountable"
+  },
+  "G-foundations-noun-phrase-basics": {
+    "np-adjective-order": "Thứ tự tính từ (OSASCOMP)",
+    "np-determiner": "Determiner bắt buộc trước singular countable noun",
+    "np-noun-modifiers": "Noun modifier (danh từ bổ nghĩa danh từ) không thêm -s",
+    "np-post-modifiers": "Post-modifier (giới từ, mệnh đề quan hệ, V-ing/V3)"
+  },
+  "G-foundations-other-another-the-other-others": {
+    "oat-another": "ANOTHER + singular countable noun (pronoun_error)",
+    "oat-fixed-phrases": "Cụm cố định với OTHER (on the other hand, the other day, in other words)",
+    "oat-other": "OTHER + plural/uncountable noun (không phải đại từ số ít)",
+    "oat-others-pronoun": "OTHERS (đại từ, không xác định) vs THE OTHERS (đại từ, đã xác định)",
+    "oat-the-other": "THE OTHER — cái/những cái còn lại đã xác định"
+  },
+  "G-foundations-parts-of-speech": {
+    "pos-adjective-vs-adverb": "Adjective vs. Adverb (bổ nghĩa verb/adj)",
+    "pos-identify-in-context": "Nhận diện từ loại theo vị trí/chức năng trong câu",
+    "pos-noun-vs-adjective": "Noun vs. Adjective (đuôi từ, vị trí)",
+    "pos-verb-vs-noun": "Verb vs. Noun (gerund làm chủ ngữ)"
+  },
+  "G-foundations-phrase-vs-clause": {
+    "pvc-dangling-participle": "Dangling Participial Phrase (phrase thiếu chủ ngữ rõ ràng)",
+    "pvc-phrase-vs-clause": "Phrase vs. Clause (có/thiếu S+V)",
+    "pvc-run-on-sentence": "Run-on Sentence (hai independent clause không nối đúng)",
+    "pvc-sentence-fragment": "Sentence Fragment (dependent clause đứng một mình)"
+  },
+  "G-foundations-sentence-elements": {
+    "se-complement-vs-object": "Complement vs. Object (bổ ngữ vs. tân ngữ)",
+    "se-dummy-subject": "Dummy Subject \"it/there\" (chủ ngữ giả)",
+    "se-missing-subject": "Missing Subject (thiếu chủ ngữ — ảnh hưởng tiếng Việt)",
+    "se-missing-verb": "Missing Verb (thiếu động từ \"be\")"
+  },
+  "G-foundations-singular-vs-plural": {
+    "svp-irregular-plurals": "Irregular Plurals (số nhiều bất quy tắc)",
+    "svp-number-of-vs-a-number-of": "\"The number of\" vs. \"A number of\"",
+    "svp-plural-only-uncountable": "Plural-only Nouns & Uncountable Nouns (luôn số nhiều / không đếm được)",
+    "svp-subject-verb-agreement": "Subject-Verb Agreement (hòa hợp chủ-vị) — mã lỗi: subject_verb_disagreement"
+  },
+  "G-foundations-some-any-no": {
+    "san-any-negative-question": "Any — phủ định/câu hỏi thật + ngoại lệ 'bất kỳ'",
+    "san-compounds": "Hợp chất some-/any-/no- (someone, anything, nowhere...)",
+    "san-no-definite-negative": "No — phủ định dứt khoát (thay 'not any', tránh double negative)",
+    "san-some-affirmative": "Some — khẳng định + ngoại lệ mời mọc/đề nghị"
+  },
+  "G-foundations-there-is-there-are": {
+    "titr-first-mention-vs-known": "There is/are vs. The...is/are (giới thiệu mới vs. đã biết)",
+    "titr-omitting-there": "Bỏ sót \"there\" (ảnh hưởng tiếng Việt: \"Có...\")",
+    "titr-there-is-vs-there-are": "There is vs. There are (hòa hợp số ít/số nhiều)",
+    "titr-there-their-theyre": "There/Their/They're (đồng âm dễ nhầm) — mã lỗi mục tiêu: —"
+  },
+  "G-foundations-there-is-vs-it-is": {
+    "tivi-it-is-description": "It is — mô tả, nhận diện, hoàn cảnh (thời gian/thời tiết)",
+    "tivi-mixed-usage-errors": "Nhầm \"there is\" khi mô tả và \"it is\" khi giới thiệu",
+    "tivi-there-are-vs-they-are": "There are vs. They are (tồn tại vs. mô tả chủ thể đã biết)",
+    "tivi-there-is-existence": "There is/are — giới thiệu sự tồn tại"
+  },
+  "G-foundations-this-that-these-those-in-use": {
+    "ttt-discourse-reference": "Discourse reference — this/these + summary noun để chỉ lại ý",
+    "ttt-fixed-phrases": "Cụm giao tiếp cố định (that's why / this is / that's a good point)",
+    "ttt-psychological-distance": "Khoảng cách tâm lý (that/those diễn đạt xa cách, không tán đồng, quá khứ)",
+    "ttt-singular-plural-basic": "Số ít / số nhiều cơ bản (this/that/these/those + noun)"
+  },
+  "G-foundations-word-order": {
+    "wo-adjective-order": "Trật tự tính từ trước danh từ (attributive vs predicative + adjective ordering)",
+    "wo-adverb-frequency": "Vị trí trạng từ tần suất (frequency adverbs: always/usually/never...)",
+    "wo-question-inversion": "Đảo trợ động từ trong câu hỏi (question inversion: yes/no và wh-)",
+    "wo-svo-basic": "S-V-O cơ bản (chủ ngữ - động từ - tân ngữ)"
+  },
+  "G-foundations-zero-article": {
+    "za-general-plural-uncountable": "Danh từ số nhiều / không đếm được — nghĩa chung",
+    "za-idiomatic-institutions": "Cụm thành ngữ school/hospital/prison/bed/work — nghĩa chức năng",
+    "za-languages-subjects": "Ngôn ngữ và môn học — không mạo từ",
+    "za-meals-sports": "Bữa ăn và môn thể thao — cụm cố định không mạo từ"
+  },
+  "G-grammar-for-meaning-academic-hedging": {
+    "ah-cautious-verbs": "Verbs thận trọng (tends to / appears to / seems to / suggests)",
+    "ah-hedging-adverbs": "Adverbs giới hạn mức độ chắc chắn",
+    "ah-impersonal-structures": "Cấu trúc impersonal (It can be argued / It is widely believed)",
+    "ah-modal-verbs": "Modal verbs hedging (may/might/could/would)",
+    "ah-scope-limiters": "Giới hạn phạm vi (to some extent / in many cases)"
+  },
+  "G-grammar-for-meaning-although-though-even-though": {
+    "ate-although": "Although — trung lập, trang trọng",
+    "ate-even-though": "Even though — nhấn mạnh nhất, kết quả bất ngờ",
+    "ate-though": "Though — linh hoạt, có thể đứng cuối câu",
+    "ate-vs-however-despite": "Phân biệt với however / despite (contrast tools khác)"
+  },
+  "G-grammar-for-meaning-because-vs-because-of": {
+    "bvb-alternative-cause-connectors": "Các liên từ/giới từ nguyên nhân thay thế (since, as, due to, owing to)",
+    "bvb-because-clause": "Because + mệnh đề (subject + verb)",
+    "bvb-because-of-nounphrase": "Because of + cụm danh từ (noun phrase)",
+    "bvb-clause-to-noun-conversion": "Chuyển đổi verb ↔ noun giữa hai cấu trúc"
+  },
+  "G-grammar-for-meaning-comparison": {
+    "comp-as-as": "As...as (so sánh bằng)",
+    "comp-double-comparative": "Lỗi double comparative (more + -er)",
+    "comp-dropped-than": "Lỗi bỏ \"than\"",
+    "comp-long-more": "Tính từ dài: more/the most",
+    "comp-short-er": "Tính từ ngắn: -er/-est"
+  },
+  "G-grammar-for-meaning-conditionals": {
+    "cond-type1": "Type 1 (thực tế tương lai)",
+    "cond-type2": "Type 2 (giả định hiện tại/tương lai)",
+    "cond-type3": "Type 3 (giả định quá khứ)",
+    "cond-unless": "Unless (điều kiện phủ định)"
+  },
+  "G-grammar-for-meaning-despite-vs-in-spite-of": {
+    "despite-fact-that": "Despite/In spite of the fact that + mệnh đề",
+    "despite-noun-gerund": "Despite/In spite of + noun/gerund",
+    "despite-of-error": "Lỗi \"despite of\" (thêm \"of\" thừa)",
+    "despite-vs-although-clause": "Despite/In spite of (noun) vs Although/Even though (clause)"
+  },
+  "G-grammar-for-meaning-discourse-markers": {
+    "dm-addition": "Thêm ý (Addition): furthermore/moreover/in addition",
+    "dm-cause-effect": "Nguyên nhân-kết quả: therefore/as a result/consequently",
+    "dm-contrast": "Tương phản (Contrast): however/nevertheless/in contrast",
+    "dm-however-punctuation": "Dấu câu sau discourse marker (không dùng như liên từ)"
+  },
+  "G-grammar-for-meaning-discourse-markers-spoken": {
+    "dms-emphasis": "Emphasis / nhấn mạnh (actually, in fact, the thing is)",
+    "dms-openers": "Opener / câu giờ (well, so, right, now)",
+    "dms-overuse-and-but-so": "Overuse of and/but/so — cần đa dạng connector",
+    "dms-softeners": "Softener / hedging (kind of, sort of, I guess)",
+    "dms-thinking-fillers": "Câu giờ / suy nghĩ (you know, I mean, let me think)"
+  },
+  "G-grammar-for-meaning-grammatical-collocations": {
+    "gc-adjective-preposition": "Adjective + Preposition collocations",
+    "gc-no-preposition-trap": "Verbs KHÔNG cần preposition (calque-error trap)",
+    "gc-noun-preposition": "Noun + Preposition collocations",
+    "gc-verb-adverb-intensifiers": "Verb + Adverb intensifier collocations",
+    "gc-verb-preposition": "Verb + Preposition collocations"
+  },
+  "G-grammar-for-meaning-hedging-language": {
+    "hl-hedging-adverbs": "Hedging adverbs (probably/possibly/perhaps/apparently)",
+    "hl-hedging-verbs": "Hedging verbs (seem/appear/tend/suggest/indicate)",
+    "hl-limiters-approximators": "Approximators và limiters (to some extent, in many cases, approximately)",
+    "hl-modal-certainty": "Modal verbs theo mức độ chắc chắn (will/should/may/might/could)",
+    "hl-passive-reporting": "Passive reporting structures (It is believed/argued that...)"
+  },
+  "G-grammar-for-meaning-quantifiers": {
+    "quant-a-few-a-little": "A few vs A little (dương tính)",
+    "quant-few-little": "Few vs Little (âm tính)",
+    "quant-many-much": "Many vs Much",
+    "quant-some-any": "Some vs Any"
+  },
+  "G-grammar-for-meaning-so-vs-such": {
+    "so-adj-adv": "So + adjective/adverb",
+    "so-such-common-errors": "Lỗi thường gặp: such many/much, so + noun",
+    "so-such-that-result": "So...that / Such...that (kết quả)",
+    "such-noun-phrase": "Such + cụm danh từ"
+  },
+  "G-grammar-for-reading-appositives-and-parentheticals": {
+    "appositive-function": "appositive-function (Chêm để làm gì)",
+    "appositive-reading-strategy": "appositive-reading-strategy (Chiến lược đọc)",
+    "appositive-recognition": "appositive-recognition (Nhận ra phần chêm)",
+    "appositive-with-punctuation": "appositive-with-punctuation (Phân biệt dấu câu)"
+  },
+  "G-grammar-for-reading-comparison-structures-in-reading": {
+    "comparison-degree": "comparison-degree (Mức độ thay đổi)",
+    "comparison-direction": "comparison-direction (Chiều so sánh)",
+    "comparison-multiples": "comparison-multiples (Gấp bội)",
+    "comparison-not-as-as": "comparison-not-as-as (Cấu trúc not as...as)"
+  },
+  "G-grammar-for-reading-complex-noun-phrases": {
+    "cnp-agreement": "Phù hợp số (agreement) với head noun",
+    "cnp-head-noun": "Tìm danh từ trung tâm (head noun)",
+    "cnp-premod-postmod": "Modifier trước (pre-modifier) và sau (post-modifier)"
+  },
+  "G-grammar-for-reading-ellipsis-and-substitution": {
+    "ellipsis-in-coordinate-clauses": "ellipsis-in-coordinate-clauses (Lược bỏ sau and/but)",
+    "substitution-do-so": "substitution-do-so (Thay bằng do so)",
+    "substitution-one-ones": "substitution-one-ones (Thay bằng one/ones)",
+    "substitution-so-neither": "substitution-so-neither (Thay bằng so/neither)"
+  },
+  "G-grammar-for-reading-hedging-and-certainty-in-reading": {
+    "hc-certainty-scale": "Thang mức chắc chắn: khẳng định mạnh ↔ thận trọng (hedging)",
+    "hc-hedging-markers": "Rào đón: may, might, could, suggests, appears, tends to, likely",
+    "hc-tfng-certainty-trap": "Bẫy T/F/NG: thay đổi mức chắc chắn giữa bài và câu hỏi"
+  },
+  "G-grammar-for-reading-logical-connectors-in-reading": {
+    "lc-addition-connectors": "Bổ sung (addition) & Ví dụ: moreover, furthermore, in addition, also, for instance",
+    "lc-causation-connectors": "Nguyên nhân → kết quả (causation): therefore, thus, hence, as a result, consequently",
+    "lc-concession-connectors": "Nhượng bộ (concession): although, though, despite, even though, nevertheless",
+    "lc-contrast-connectors": "Tương phản (contrast): however, but, yet, in contrast, whereas"
+  },
+  "G-grammar-for-reading-long-sentence-untangling": {
+    "lsu-avoid-nested-verb-confusion": "Tránh nhầm động từ mệnh đề phụ làm động từ chính",
+    "lsu-find-main-clause": "Tìm mệnh đề chính (chủ ngữ + động từ chính)",
+    "lsu-strip-modifiers": "Tạm nhóm các phần bổ nghĩa (giới từ, quan hệ, participle)"
+  },
+  "G-grammar-for-reading-nominalization": {
+    "nom-agent": "Tác nhân ẩn",
+    "nom-recognise": "Nhận ra danh hoá",
+    "nom-recovery": "Khôi phục hành động gốc (recovery)"
+  },
+  "G-grammar-for-reading-paraphrase-patterns": {
+    "pp-active-passive-paraphrase": "Đổi chủ động ↔ bị động",
+    "pp-negation-of-opposite": "Paraphrase bằng phủ định của trái nghĩa",
+    "pp-nominalization-paraphrase": "Đổi từ loại (nominalization)",
+    "pp-synonym-paraphrase": "Đồng nghĩa từ (synonym paraphrase)"
+  },
+  "G-grammar-for-reading-participle-clauses": {
+    "pc-having-v3": "Having + V3 (xảy ra trước)",
+    "pc-meaning-time-cause-result": "Ý ẩn của phân từ (thời gian/nguyên nhân/kết quả)",
+    "pc-v3-passive": "V3 (bị động)",
+    "pc-ving-active": "V-ing (chủ động, quan hệ tuỳ ngữ cảnh)"
+  },
+  "G-grammar-for-reading-passive-in-academic-texts": {
+    "pass-agent-by": "Tác nhân với 'by'",
+    "pass-reduced-passive": "Bị động rút gọn",
+    "pass-spot-passive": "Nhận ra bị động"
+  },
+  "G-grammar-for-reading-punctuation-as-meaning-signals": {
+    "colon-meaning": "colon-meaning (Dấu hai chấm)",
+    "dash-and-brackets": "dash-and-brackets (Gạch ngang & ngoặc)",
+    "punctuation-reading-strategy": "punctuation-reading-strategy (Đọc theo dấu câu)",
+    "semicolon-meaning": "semicolon-meaning (Dấu chấm phẩy)"
+  },
+  "G-grammar-for-reading-reduced-relative-clauses": {
+    "rrc-active-ing": "Rút gọn chủ động → V-ing",
+    "rrc-distinguish-participle-mainverb": "Phân biệt phân từ vs động từ chính",
+    "rrc-passive-v3": "Rút gọn bị động → V3"
+  },
+  "G-grammar-for-reading-reference-and-cohesion": {
+    "rc-former-latter-distinction": "Former / Latter — phân biệt hai thứ vừa nhắc",
+    "rc-pronoun-reference": "Đại từ thay danh từ (it / they / them)",
+    "rc-reference-accuracy": "Tránh lỗi tham chiếu: nhầm danh từ gần nhất",
+    "rc-this-such-reference": "This / These / Such thay cả một ý"
+  },
+  "G-grammar-for-writing-avoiding-informal-grammar": {
+    "reg-contractions": "Viết tắt (contractions) trong văn trang trọng",
+    "reg-personal-vague": "Giọng quá cá nhân & từ mơ hồ (personal voice / vague words)",
+    "reg-phrasal-verbs": "Phrasal verb thông tục → động từ học thuật",
+    "reg-rhetorical-questions": "Câu hỏi tu từ (rhetorical questions)"
+  },
+  "G-grammar-for-writing-cohesion-devices-in-writing": {
+    "cohesion-lexical": "Liên kết từ vựng (lexical cohesion: từ đồng nghĩa/paraphrase tránh lặp)",
+    "cohesion-referencing": "Tham chiếu (referencing: this/that/it/they trỏ về ý câu trước)",
+    "cohesion-topic-chain": "Liên kết chủ đề-vần (topic chain: ý cuối câu trước → chủ đề câu sau)"
+  },
+  "G-grammar-for-writing-complex-sentences-for-task2": {
+    "cts2-body-paragraph-control": "Đoạn thân bài mẫu — câu phức đa tầng dùng đúng liều lượng",
+    "cts2-condition-concession-combo": "Phối hợp điều kiện + nhượng bộ trong cùng một câu",
+    "cts2-fronted-subordinate-comma": "Đảo mệnh đề phụ lên đầu câu + kiểm soát dấu phẩy",
+    "cts2-multi-clause-stack": "Xếp tầng nhiều mệnh đề phụ trong 1 câu (nhượng bộ + nguyên nhân + quan hệ)",
+    "cts2-run-on-vs-split": "Kiểm soát độ dài câu phức — khi nào nên tách câu để tránh run-on"
+  },
+  "G-grammar-for-writing-grammar-in-task1": {
+    "t1-article-agreement": "Mạo từ + hoà hợp số ít-số nhiều (the number of... has)",
+    "t1-comparison": "So sánh hơn/nhất cho số liệu",
+    "t1-data-prepositions": "Giới từ số liệu (to/by/from...to/of/at)",
+    "t1-passive-process": "Bị động cho process diagram",
+    "t1-tense-choice": "Chọn đúng thì cho biểu đồ/dữ liệu"
+  },
+  "G-grammar-for-writing-grammar-in-task2": {
+    "t2-complex-relative": "Câu phức + mệnh đề quan hệ (complex sentences / relative clauses)",
+    "t2-conditionals": "Câu điều kiện (Type 1 / Type 2)",
+    "t2-hedging": "Hedging (lập luận có sắc thái)",
+    "t2-modals-recommend": "Modal verbs — khuyến nghị & khả năng",
+    "t2-parallel-structure": "Cấu trúc song song (parallel structure: not only... but also)",
+    "t2-passive-academic": "Bị động học thuật (academic passive)"
+  },
+  "G-grammar-for-writing-parallel-structure": {
+    "pst-comparison": "Song song trong so sánh (as...as / more...than)",
+    "pst-correlatives": "Cặp liên từ tương liên (both...and / either...or / neither...nor)",
+    "pst-gerund-infinitive": "Song song gerund vs infinitive (không trộn -ing với to-V)",
+    "pst-list-3plus": "Liệt kê ≥3 thành phần cùng dạng"
+  },
+  "G-grammar-for-writing-punctuation-for-writing": {
+    "pfw-colon": "Dấu hai chấm (colon) trước giải thích/liệt kê",
+    "pfw-introductory-comma": "Dấu phẩy sau cụm giới thiệu đầu câu (introductory phrase)",
+    "pfw-relative-clause-comma": "Dấu phẩy với mệnh đề quan hệ: xác định (không phẩy) vs không xác định (có phẩy)",
+    "pfw-semicolon": "Dấu chấm phẩy (semicolon) nối 2 mệnh đề độc lập liên quan"
+  },
+  "G-grammar-for-writing-relative-clauses-in-writing": {
+    "rciw-combine-sentences": "Gộp hai câu ngắn bằng mệnh đề quan hệ (giảm lặp ý trong essay)",
+    "rciw-comment-which": "\", which\" bình luận cuối câu (non-defining comment — Band 7+ device)",
+    "rciw-defining-choice-essay": "Chọn xác định vs không xác định để tránh thừa/lặp trong essay"
+  },
+  "G-grammar-for-writing-task1-trend-grammar": {
+    "t1tg-degree-adv-adj": "Mức độ: trạng từ vs tính từ",
+    "t1tg-tense-choice": "Chọn thì đúng theo mốc thời gian dữ liệu",
+    "t1tg-trend-noun-form": "Dạng danh từ xu hướng (a rise in / of)",
+    "t1tg-trend-prepositions": "Giới từ xu hướng (by/to/from...to/of/at)",
+    "t1tg-trend-verbs": "Động từ chỉ biến động (nội động từ, không bị động)"
+  },
+  "G-ielts-grammar-lab-adding-contrast-naturally": {
+    "acn-but-yet": "but / yet — liên từ kết hợp (+ clause)",
+    "acn-conjunctive-adverbs": "however / nevertheless / nonetheless — trạng từ liên kết",
+    "acn-despite": "despite / in spite of — giới từ (+ noun/V-ing)",
+    "acn-on-the-other-hand": "on the one hand... on the other hand — trình bày hai chiều",
+    "acn-subordinators": "although / though / even though / while / whereas — liên từ phụ thuộc (+ clause)"
+  },
+  "G-ielts-grammar-lab-adding-reasons-clearly": {
+    "arc-because-of-due-to": "because of / due to / owing to — giới từ (+ noun phrase)",
+    "arc-because-since-as": "because / since / as — liên từ chỉ nguyên nhân (+ clause)",
+    "arc-given-that-seeing-as": "given that / seeing as / in that — trang trọng và nâng cao (+ clause)",
+    "arc-result-connectors": "therefore / consequently / as a result — kết quả từ lý do",
+    "arc-this-is-because": "this is because / the reason is that — giải thích sau luận điểm"
+  },
+  "G-ielts-grammar-lab-adding-results-clearly": {
+    "arc2-formal-connectors": "therefore / consequently / as a result — trạng từ liên kết (formal)",
+    "arc2-resulting-leading-to": "resulting in / leading to / which is why — cụm phân từ & giới từ",
+    "arc2-so-basic": "so — liên từ kết quả cơ bản (+ clause)",
+    "arc2-so-such-that": "so...that / such...that — cấu trúc nhấn mạnh kết quả"
+  },
+  "G-ielts-grammar-lab-agreeing-and-disagreeing-naturally": {
+    "adn-link-connectors": "Liên kết ý khi đồng ý/phản đối (connectors: however/that said/on balance)",
+    "adn-partial-agreement": "Đồng ý một phần (partial agreement connectors)",
+    "adn-polite-disagreement": "Phản đối lịch sự (polite disagreement)"
+  },
+  "G-ielts-grammar-lab-avoiding-repetitive-sentence-openings": {
+    "arso-change-subject": "đổi chủ ngữ (không phải luôn \"I\" / \"The\")",
+    "arso-cleft-sentences": "câu chẻ (cleft) — nhấn mạnh + đổi mở câu",
+    "arso-fronting-adverbials": "đưa trạng ngữ lên đầu (fronting)",
+    "arso-participle-openers": "cụm phân từ / cụm cố định mở đầu câu",
+    "arso-stance-adverbs": "trạng từ quan điểm mở đầu câu"
+  },
+  "G-ielts-grammar-lab-balanced-arguments-grammar": {
+    "bag-admittedly": "admittedly / granted / of course — thừa nhận",
+    "bag-concession": "while / although it is true that — nhượng bộ rồi phản biện",
+    "bag-one-hand-other-hand": "on the one hand... on the other hand",
+    "bag-parallel-structure": "not only... but also / both... and — cấu trúc song song",
+    "bag-that-said": "that said / then again — đảo hướng lập luận"
+  },
+  "G-ielts-grammar-lab-common-ielts-grammar-mistakes": {
+    "cigm-although-despite": "Although/Despite dùng sai cấu trúc",
+    "cigm-articles": "Mạo từ a/an/the/∅",
+    "cigm-conditionals": "Câu điều kiện (Conditionals)",
+    "cigm-subject-verb-agreement": "Subject-Verb Agreement (chủ ngữ thật ẩn sau cụm giới từ)",
+    "cigm-tense-choice": "Sai thì động từ (Past Simple vs Present Perfect)",
+    "cigm-word-form": "Sai Word Form (noun/verb/adjective/adverb)"
+  },
+  "G-ielts-grammar-lab-comparing-ideas-in-speaking": {
+    "cis-comparative-forms": "Comparative forms (hơn kém) — mã lỗi: comparatives_error",
+    "cis-comparing-time-periods": "Comparing time periods (used to / compared with)",
+    "cis-contrast-structures": "Contrast structures (while/whereas/however) — mã lỗi: missing_connector",
+    "cis-preference-patterns": "Preference patterns (prefer/would rather)"
+  },
+  "G-ielts-grammar-lab-conditionals-in-speaking": {
+    "cis-mixed-conditional": "Mixed conditional (liên kết quá khứ và hiện tại)",
+    "cis-second-conditional": "Second conditional (speculation về hiện tại)",
+    "cis-third-conditional": "Third conditional (nhìn lại quá khứ)",
+    "cis-zero-first-conditional": "Zero/First conditional (sự thật & khả năng thực tế)"
+  },
+  "G-ielts-grammar-lab-expressing-preferences-naturally": {
+    "epn-id-rather": "I'd rather — tình huống cụ thể",
+    "epn-prefer-structure": "I prefer — cấu trúc nền tảng",
+    "epn-reason-expansion": "Giải thích lý do — mở rộng câu trả lời",
+    "epn-vivid-expressions": "Cách nói sinh động hơn (tend to / more of a / soft spot)"
+  },
+  "G-ielts-grammar-lab-expressing-uncertainty": {
+    "eu-adverbs-of-certainty": "Adverbs of certainty (perhaps/probably/arguably)",
+    "eu-cognitive-verbs": "Cognitive verbs (seem / appear / tend to)",
+    "eu-modal-verbs": "Modal verbs (might / may / could)",
+    "eu-soft-quantifiers": "Soft quantifiers (tránh khái quát tuyệt đối)"
+  },
+  "G-ielts-grammar-lab-giving-examples-naturally": {
+    "gen-for-example-instance": "For example / for instance (đầu câu)",
+    "gen-register-distinction": "Register distinction Speaking vs Writing",
+    "gen-speaking-informal-connectors": "Speaking-specific informal connectors (like / take...for example)",
+    "gen-such-as": "Such as (giữa câu, không mở đầu câu)"
+  },
+  "G-ielts-grammar-lab-grammar-for-band7plus": {
+    "gb7-cleft-sentences": "Cleft sentences (It-cleft / What-cleft để nhấn mạnh)",
+    "gb7-hedging-language": "Hedging language (mức độ chắc chắn)",
+    "gb7-negative-inversion": "Inversion với trạng từ phủ định (Never/Rarely + aux + S + V)",
+    "gb7-word-order": "Word order trong inversion và participle clauses"
+  },
+  "G-ielts-grammar-lab-grammar-in-speaking": {
+    "gis-conditionals-part3": "Conditionals trong Part 3",
+    "gis-discourse-markers-register": "Discourse markers — register Speaking vs Writing",
+    "gis-modal-hedging": "Modal hedging (would say / might / could)",
+    "gis-self-correction-collocation": "Self-correction & lỗi collocation (make/do, modal+to)",
+    "gis-tense-variety": "Tense variety qua các Part (Part 1/2/3)"
+  },
+  "G-ielts-grammar-lab-making-answers-longer-naturally": {
+    "mal-contrast-pattern": "Contrast pattern (but/although/however)",
+    "mal-example-pattern": "Example pattern (for example/such as/like)",
+    "mal-personal-pattern": "Personal connection pattern (personally/for me/from my experience)",
+    "mal-reason-pattern": "Reason pattern (because/since/as)"
+  },
+  "G-ielts-grammar-lab-pronunciation-grammar-link": {
+    "pgl-cluster-simplification": "Cluster simplification — liên hệ đến chia động từ",
+    "pgl-contractions": "Contractions — liên kết ngữ pháp và tốc độ nói",
+    "pgl-ed-endings": "Past tense -ed — mã lỗi: missing_ed",
+    "pgl-s-endings": "Plural / 3rd-person -s — mã lỗi: missing_s"
+  },
+  "G-ielts-grammar-lab-softening-disagreement-politely": {
+    "sdp-acknowledge-before-countering": "Acknowledge before countering (thừa nhận trước, phản đối sau)",
+    "sdp-partial-agreement": "Partial agreement (đồng ý một phần)",
+    "sdp-reframing-distancing": "Reframing and distancing (chuyển hướng khéo léo)",
+    "sdp-soft-modal-verbs": "Soft modal verbs (hạ nhiệt phản đối)"
+  },
+  "G-ielts-grammar-lab-speculating-about-the-future": {
+    "spec-is-likely-unlikely-to": "is likely/unlikely to (xác suất rõ ràng)",
+    "spec-may-might-tentative": "may/might (suy đoán dè dặt)",
+    "spec-there-is-a-chance-that": "there is a chance that / could (khả năng vừa phải, tự nhiên trong Speaking)",
+    "spec-will-certain-prediction": "will (dự đoán chắc chắn)"
+  },
+  "G-ielts-grammar-lab-strong-vs-cautious-opinions": {
+    "svc-cautious-modal": "Cautious opinion — hedging với modal verbs",
+    "svc-combining-strong-cautious": "Kết hợp strong + cautious trong một đoạn (concession structure)",
+    "svc-distancing-scope": "Distancing / giới hạn phạm vi (many people believe / to some extent)",
+    "svc-strong-fact": "Strong opinion — khẳng định thực tế (undeniable facts)"
+  },
+  "G-ielts-grammar-lab-talking-about-changes-over-time": {
+    "toc-has-become-present-perfect-change": "has/have become & has changed significantly (thay đổi đến hiện tại)",
+    "toc-no-longer-not-anymore": "no longer / not anymore (điều đã biến mất)",
+    "toc-over-the-last-period": "over the last/past + period (khung thời gian của sự thay đổi)",
+    "toc-used-to-past-habit": "used to (thói quen/trạng thái quá khứ đã kết thúc)"
+  },
+  "G-ielts-grammar-lab-talking-about-future-plans": {
+    "tfp-be-going-to-prior-plan": "be going to (kế hoạch đã có sẵn, dự đoán có bằng chứng)",
+    "tfp-hope-plan-intend-to": "hope/plan/intend/would like to (ý định và mong muốn)",
+    "tfp-present-continuous-arrangement": "present continuous (sắp xếp cụ thể đã định)",
+    "tfp-will-decision-prediction": "will (quyết định tức thì, dự đoán, lời hứa)"
+  },
+  "G-ielts-grammar-lab-talking-about-habits-and-routines": {
+    "thr-changing-habits": "Changing habits — I've started / I'm trying to",
+    "thr-gerund-infinitive-habits": "Gerund vs infinitive sau các cụm thói quen",
+    "thr-past-habits-used-to-would": "Past habits — used to vs would",
+    "thr-present-habits": "Present habits — frequency adverbs + tend to"
+  },
+  "G-ielts-grammar-lab-talking-about-past-experiences": {
+    "tpe-past-continuous-scene-setting": "Past continuous (bối cảnh & hành động bị gián đoạn)",
+    "tpe-past-perfect-before-past": "Past perfect (sự kiện xảy ra trước một mốc quá khứ khác)",
+    "tpe-past-simple-backbone": "Past simple (xương sống của câu chuyện)",
+    "tpe-present-perfect-connect-now": "Present perfect (kết nối trải nghiệm quá khứ với hiện tại)"
+  },
+  "G-modifiers-adjective-vs-adverb": {
+    "adverb-before-adjective": "Adverb bổ nghĩa cho adjective/adverb khác (degree)",
+    "good-vs-well": "good (adjective) vs well (adverb)",
+    "hard-hardly-late-lately": "Bẫy hard/hardly, late/lately (nghĩa khác nhau)",
+    "linking-vs-action-verb": "Linking verb (+ adjective) vs Action verb (+ adverb)"
+  },
+  "G-modifiers-adjectives": {
+    "adj-linking-verbs": "Adjective sau linking verbs (không dùng adverb)",
+    "adj-no-plural": "Adjective không thêm -s (số ít/số nhiều)",
+    "adj-position": "Vị trí adjective: trước noun & sau linking verb",
+    "adj-vs-adverb-basic": "Adjective (mô tả noun) vs Adverb (mô tả verb)"
+  },
+  "G-modifiers-adverbs": {
+    "degree-adverb-very-comparative": "Degree adverbs (very/much) với comparative",
+    "frequency-adverb-position": "Vị trí frequency adverbs (always/usually/never...)",
+    "manner-adverb-position": "Vị trí manner adverbs (không chen giữa verb và object)",
+    "sentence-adverb-punctuation": "Sentence adverbs (However, Therefore...) & dấu câu"
+  },
+  "G-modifiers-compound-adjectives": {
+    "mod-compound-adverb-participle": "Trạng từ + phân từ (well-known, fast-growing)",
+    "mod-compound-hyphen-position": "Vị trí: gạch nối trước danh từ vs viết rời sau to-be",
+    "mod-compound-noun-participle": "Danh từ + phân từ (time-consuming, English-speaking)",
+    "mod-compound-number-noun": "Số + danh từ (bắt buộc số ít khi ghép trước danh từ)"
+  },
+  "G-modifiers-intensifiers-and-mitigators": {
+    "im-a-bit-a-little": "a bit / a little (giảm nhẹ - mitigators)",
+    "im-gradable-vs-ungradable": "very/extremely: tính từ thường (gradable) vs tuyệt đối (ungradable)",
+    "im-quite-fairly": "quite / fairly (mức trung bình - nhẹ)",
+    "im-rather-nuance": "rather: sắc thái ngạc nhiên/tiêu cực"
+  },
+  "G-modifiers-order-of-adjectives": {
+    "oa-adjective-limit": "Giới hạn số lượng tính từ / tách câu khi quá nhiều",
+    "oa-coordinate-vs-cumulative": "Coordinate (dấu phẩy) vs Cumulative (không dấu phẩy)",
+    "oa-full-sequence": "Trật tự OSASCOMP đầy đủ (nhiều phạm trù)",
+    "oa-opinion-vs-fact": "Ý kiến/tính chất trước sự thật khách quan (opinion vs. fact-based)"
+  },
+  "G-modifiers-participial-adjectives": {
+    "pa-basic-rule": "Quy tắc cơ bản: -ed (cảm giác) vs -ing (gây ra cảm giác)",
+    "pa-pairs-extended": "Các cặp mở rộng: tired/tiring, confused/confusing, annoyed/annoying",
+    "pa-people-vs-thing": "Mô tả vật/sự việc (chỉ -ing) vs mô tả người (cả 2 dạng tùy vai trò)",
+    "pa-self-error": "Lỗi tự mô tả bản thân: \"I am boring\" vs \"I am bored\""
+  },
+  "G-parts-of-speech-conjunctions": {
+    "conj-compound-sentence-errors": "Lỗi câu ghép: thừa liên từ, câu mảnh (no_compound_sentences)",
+    "conj-coordinating": "Coordinating conjunctions (FANBOYS)",
+    "conj-correlative": "Correlative conjunctions (both...and, not only...but also...)",
+    "conj-subordinating-cause-contrast": "Subordinating conjunctions (cause & contrast)"
+  },
+  "G-parts-of-speech-determiners-overview": {
+    "deto-classify-groups": "Phân loại determiner theo nhóm",
+    "deto-countable-choice": "Chọn determiner theo countable/uncountable",
+    "deto-multiple-order": "Thứ tự nhiều determiner cùng lúc",
+    "deto-specific-general": "Chọn determiner theo mức cụ thể (specific vs general)"
+  },
+  "G-parts-of-speech-nouns": {
+    "noun-articles": "Articles a/an/the/zero article",
+    "noun-countable-uncountable": "Countable vs Uncountable nouns",
+    "noun-irregular-plurals": "Danh từ số nhiều bất quy tắc (irregular plurals)",
+    "noun-possessive-compound": "Sở hữu cách 's / danh từ ghép (missing_article context)"
+  },
+  "G-parts-of-speech-prepositions": {
+    "prep-adjective-collocation": "Giới từ đi kèm tính từ (adjective + preposition)",
+    "prep-arrive-at-in": "arrive at/in — lỗi chuyển ngữ từ tiếng Việt",
+    "prep-place-in-on-at": "Giới từ vị trí: in / on / at",
+    "prep-time-in-on-at": "Giới từ thời gian: in / on / at"
+  },
+  "G-parts-of-speech-pronouns": {
+    "pron-cohesion-antecedent": "Cohesion & antecedent rõ ràng (tránh tham chiếu mơ hồ)",
+    "pron-indefinite-agreement": "Indefinite pronoun agreement (everyone/someone + số ít)",
+    "pron-possessive-contraction": "Possessive: its vs it's, their vs there vs they're",
+    "pron-subject-object": "Subject vs Object pronouns"
+  },
+  "G-parts-of-speech-verbs": {
+    "verb-linking-adjective": "Linking verbs + adjective (không dùng adverb sau linking verb)",
+    "verb-past-participle": "Past simple vs Past participle (bất quy tắc)",
+    "verb-stative-action": "Stative vs Action verbs (xét nghĩa và ngữ cảnh)",
+    "verb-subject-agreement": "Subject-verb agreement (ngôi 3 số ít -s/-es)"
+  },
+  "G-parts-of-speech-word-formation-adjective-suffixes": {
+    "wfas-able-ible": "-able / -ible (động từ → \"có thể … được\")",
+    "wfas-al-ic": "-al / -ic (danh từ → \"thuộc về\")",
+    "wfas-ful-less": "-ful / -less (cặp trái nghĩa \"đầy / thiếu\")",
+    "wfas-ive-ous": "-ive / -ous (danh từ/động từ → \"có xu hướng / mang tính\")"
+  },
+  "G-parts-of-speech-word-formation-noun-suffixes": {
+    "wf-noun-agent": "-er / -or / -ist / -ant (người thực hiện hành động)",
+    "wf-noun-ity-ness-ance": "-ity / -ness / -ance / -ence (trạng thái, tính chất từ tính từ)",
+    "wf-noun-ment": "-ment (hành động hoặc kết quả từ động từ)",
+    "wf-noun-tion-sion": "-tion / -sion (hành động, quá trình từ động từ)"
+  },
+  "G-parts-of-speech-word-formation-verbs-and-adverbs": {
+    "wfva-adverb-suffix": "Hậu tố tạo trạng từ: -ly (và các trường hợp đặc biệt)",
+    "wfva-prefix-meaning": "Tiền tố đổi nghĩa: un- / dis- / re- / en-",
+    "wfva-verb-suffix": "Hậu tố tạo động từ: -ize / -en / -ify"
+  },
+  "G-sentence-structures-cleft-sentences": {
+    "cs-cleft-vs-relative": "Phân biệt it-cleft, what-cleft và relative clause",
+    "cs-it-cleft": "It-cleft: cấu trúc \"It is/was X that/who...\"",
+    "cs-what-cleft": "What-cleft: cấu trúc \"What S V is/was...\""
+  },
+  "G-sentence-structures-combining-two-short-sentences": {
+    "cts-comma-splice-runon": "Lỗi khi gộp câu: comma splice & run-on",
+    "cts-coordinating-conjunction": "Liên từ kết hợp (compound sentence — FANBOYS)",
+    "cts-participle-appositive": "Cụm phân từ và đồng vị ngữ (participle phrase & appositive)",
+    "cts-relative-clause": "Mệnh đề quan hệ (relative clause)",
+    "cts-subordinating-conjunction": "Liên từ phụ thuộc (complex sentence — because/although/when)"
+  },
+  "G-sentence-structures-complex-sentence": {
+    "cpx-adverb-clause": "Adverb clause (mệnh đề trạng ngữ: because/although/when/if)",
+    "cpx-fragment-dependent-alone": "Sentence fragment — dependent clause đứng một mình",
+    "cpx-noun-clause": "Noun clause (mệnh đề danh từ: that/what/whether)",
+    "cpx-relative-clause": "Relative clause (mệnh đề quan hệ: who/which/that)",
+    "cpx-vs-simple-compound": "So sánh Simple / Compound / Complex sentence"
+  },
+  "G-sentence-structures-compound-sentence": {
+    "cs-comma-splice": "Comma splice và run-on sentence (lỗi mục tiêu)",
+    "cs-fanboys": "FANBOYS — coordinating conjunctions",
+    "cs-semicolon-adverb": "Semicolon và conjunctive adverb",
+    "cs-vs-complex": "Compound vs. Complex sentence (phân biệt)"
+  },
+  "G-sentence-structures-inversion": {
+    "inv-conditional": "Đảo ngữ trong câu điều kiện trang trọng (Had/Should/Were)",
+    "inv-negative-adverbial": "Đảo ngữ sau trạng ngữ phủ định (Never, Rarely, Not only...)",
+    "inv-not-only": "Not only...but also (đảo ngữ)",
+    "inv-word-order-errors": "Đảo ngữ vs câu hỏi & lỗi word order thường gặp"
+  },
+  "G-sentence-structures-passive-voice": {
+    "pv-be-pp-form": "Cấu trúc be + V3 đúng thì",
+    "pv-intransitive-error": "Không bị động hóa nội động từ (intransitive verbs) — lỗi mục tiêu",
+    "pv-other-errors": "Lỗi thường gặp khác: stative verb, born, quên be",
+    "pv-when-to-use": "Khi nào dùng bị động (agent unknown/irrelevant, học thuật)"
+  },
+  "G-sentence-structures-relative-clauses": {
+    "rc-defining-vs-nondefining": "Defining vs. Non-defining (dấu phẩy)",
+    "rc-double-pronoun-error": "Double pronoun / dùng \"that\" sai trong non-defining (lỗi mục tiêu)",
+    "rc-pronoun-choice": "Chọn đúng đại từ/trạng từ quan hệ",
+    "rc-reduced-clauses": "Rút gọn mệnh đề quan hệ (reduced relative clauses)"
+  },
+  "G-sentence-structures-reported-speech": {
+    "rs-backshift": "Backshift — lùi thì động từ (lỗi mục tiêu: wrong_tense)",
+    "rs-pronoun-adverb-shift": "Đổi đại từ và trạng từ thời gian/nơi chốn",
+    "rs-questions": "Tường thuật câu hỏi (không đảo ngữ)",
+    "rs-say-tell-commands": "say/tell, mệnh lệnh, reporting verbs"
+  },
+  "G-sentence-structures-simple-sentence": {
+    "ss-fragment": "Câu cụt (Fragment) — thiếu chủ ngữ/động từ",
+    "ss-identify-simple": "Nhận diện câu đơn (1 mệnh đề độc lập)",
+    "ss-overuse": "Lạm dụng câu đơn liên tiếp (simple_sentence_overuse)",
+    "ss-run-on": "Câu dính (Run-on) — hai mệnh đề độc lập không có liên từ"
+  },
+  "G-tenses-future-forms": {
+    "ff-be-going-to-plan-evidence": "be going to — kế hoạch có sẵn & dự đoán có bằng chứng",
+    "ff-present-continuous-arrangement": "Present Continuous cho lịch trình/hẹn đã xác nhận",
+    "ff-will-overuse-error": "Lỗi lạm dụng \"will\" cho mọi tình huống tương lai",
+    "ff-will-spontaneous-prediction": "will — quyết định bộc phát & dự đoán không bằng chứng"
+  },
+  "G-tenses-past-continuous": {
+    "pc-form-was-were": "Cấu trúc was/were + V-ing",
+    "pc-interruption-when": "Hành động bị gián đoạn (Past Continuous + when + Past Simple)",
+    "pc-parallel-while": "Hai hành động song song (while + Past Continuous)",
+    "pc-stative-no-continuous": "Stative verbs — xét nghĩa và ngữ cảnh"
+  },
+  "G-tenses-past-perfect": {
+    "pqp-by-the-time": "by the time / before / after",
+    "pqp-conditional-3": "Điều kiện loại 3 (If + had V3, would have V3)",
+    "pqp-form": "Cấu trúc had + V3 (form cơ bản)",
+    "pqp-reported-speech": "Reported speech: Present Perfect → Past Perfect",
+    "pqp-sequence": "Trình tự thời gian: Past Perfect (trước) → Past Simple (sau)"
+  },
+  "G-tenses-past-simple": {
+    "pas-irregular-verbs": "Động từ bất quy tắc (irregular verbs)",
+    "pas-negative-question-did": "Phủ định & câu hỏi với did/didn't",
+    "pas-time-markers-sequence": "Dấu hiệu thời gian & chuỗi hành động nối tiếp",
+    "pas-vs-present-perfect": "Past Simple vs Present Perfect (mốc thời gian xác định)"
+  },
+  "G-tenses-present-continuous": {
+    "pc-changing-trends": "Xu hướng đang thay đổi (changing trends)",
+    "pc-form": "Cấu trúc am/is/are + V-ing (form cơ bản)",
+    "pc-ing-spelling": "Quy tắc chính tả thêm -ing",
+    "pc-stative-verbs": "Stative verbs — xét nghĩa và ngữ cảnh",
+    "pc-vs-present-simple": "Tình huống tạm thời vs. cố định (Present Continuous vs Present Simple)"
+  },
+  "G-tenses-present-perfect": {
+    "pp-experience": "Trải nghiệm (experience: ever/never/been)",
+    "pp-since-for": "since / for (khoảng thời gian)",
+    "pp-vs-past-simple": "Present Perfect vs Past Simple (phân biệt)",
+    "pp-yet-already-just": "yet / already / just"
+  },
+  "G-tenses-present-perfect-continuous": {
+    "ppc-for-since": "for / since (khoảng thời gian vs mốc thời gian)",
+    "ppc-form": "Cấu trúc have/has been + V-ing (form cơ bản)",
+    "ppc-stative-verbs": "Stative verbs — xét nghĩa và ngữ cảnh",
+    "ppc-vs-present-continuous": "Present Continuous vs Present Perfect Continuous (đang xảy ra vs kéo dài từ quá khứ)",
+    "ppc-vs-present-perfect": "Present Perfect vs Present Perfect Continuous (kết quả vs quá trình)"
+  },
+  "G-tenses-present-simple": {
+    "ps-adverbs-frequency": "Trạng từ tần suất (always/usually/often/never...)",
+    "ps-do-does": "Phủ định & câu hỏi với do/does",
+    "ps-general-truth-habit": "Sự thật hiển nhiên & thói quen (vs hành động đang xảy ra)",
+    "ps-third-person-s": "Chia -s/-es với he/she/it (ngôi thứ ba số ít)",
+    "ps-vs-present-continuous": "Present Simple vs Present Continuous (tương phản)"
+  },
+  "G-verb-patterns-bare-infinitive": {
+    "bareinf-had-better-would-rather": "had better / would rather / used to (thói quen gia đình)",
+    "bareinf-let-make": "Bare infinitive sau let/make (gia đình cho phép/ép buộc)",
+    "bareinf-modal": "Bare infinitive sau modal verbs",
+    "bareinf-why-not": "why (not) + bare infinitive (gợi ý trong gia đình/xã hội)"
+  },
+  "G-verb-patterns-causative-verbs": {
+    "caus-have-get-person": "have/get + person + bare inf / to-inf (nhờ / thuyết phục)",
+    "caus-have-get-thing": "have/get + thing + V3 (để vật được làm)",
+    "caus-let-vs-make": "let vs make (phân biệt cho phép / cưỡng ép)",
+    "caus-make": "make + O + bare inf (bắt buộc / cưỡng ép)"
+  },
+  "G-verb-patterns-gerund": {
+    "gerund-after-preposition": "Gerund sau giới từ (technology/environment context)",
+    "gerund-object-verbs": "Gerund làm tân ngữ sau enjoy/avoid/suggest/mind/finish",
+    "gerund-subject": "Gerund làm chủ ngữ (subject)"
+  },
+  "G-verb-patterns-gerund-vs-infinitive": {
+    "gvi-forget": "forget + gerund (không nhớ đã làm) vs to-inf (quên chưa làm)",
+    "gvi-remember": "remember + gerund (đã xảy ra) vs to-inf (chưa xảy ra)",
+    "gvi-stop": "stop + gerund (dừng hẳn) vs to-inf (dừng để làm việc khác)",
+    "gvi-try": "try + gerund (thử giải pháp) vs to-inf (nỗ lực, có thể thất bại)"
+  },
+  "G-verb-patterns-infinitive": {
+    "inf-after-adjective": "To-infinitive sau tính từ (It is + adj + to-inf)",
+    "inf-after-verb": "To-infinitive sau want/decide/plan/hope/promise",
+    "inf-purpose": "To-infinitive diễn tả mục đích (purpose)"
+  },
+  "G-verb-patterns-modal-verbs": {
+    "mv-bare-infinitive": "Bare infinitive sau modal (không \"to\")",
+    "mv-epistemic-deduction": "Suy luận với must/might/could/can't (epistemic)",
+    "mv-must-vs-have-to": "Must vs Have to (nghĩa vụ chủ quan/khách quan)",
+    "mv-perfect-modal": "Perfect modal: should have / could have / might have + V3"
+  },
+  "G-verb-patterns-phrasal-verbs": {
+    "pv-formal-equivalent": "Phrasal verb vs từ học thuật tương đương (IELTS Writing)",
+    "pv-inseparable": "Transitive inseparable (tân ngữ luôn sau particle)",
+    "pv-intransitive": "Intransitive phrasal verbs (không tân ngữ)",
+    "pv-separable-pronoun": "Transitive separable + vị trí đại từ"
+  },
+  "G-verb-patterns-used-to-be-used-to-get-used-to": {
+    "utb-be-used-to-state": "Be used to + V-ing/noun (đã quen — trạng thái)",
+    "utb-get-used-to-process": "Get used to + V-ing/noun (quá trình dần quen)",
+    "utb-three-way-contrast": "Phân biệt cả ba cấu trúc (used to vs be used to vs get used to)",
+    "utb-used-to-past-habit": "Used to + V-bare (thói quen quá khứ, nay không còn)"
+  },
+  "G-verb-patterns-wish-hope": {
+    "wh-hope-realistic": "Hope + present/future/to-infinitive (điều có thể xảy ra)",
+    "wh-wish-past-regret": "Wish + Past Perfect (tiếc nuối về quá khứ)",
+    "wh-wish-present-unreal": "Wish + Past Simple (ước trái ngược hiện tại)",
+    "wh-wish-would-complaint": "Wish + would (muốn người khác thay đổi hành vi)"
+  }
+}
