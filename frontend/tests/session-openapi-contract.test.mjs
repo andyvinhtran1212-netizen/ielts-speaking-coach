@@ -26,7 +26,6 @@ test('learner session reads expose concrete generated response schemas', () => {
   }
   assert.match(TYPES, /list_sessions_sessions_get:[\s\S]*?"application\/json": components\["schemas"\]\["SessionRow"\]\[\] \| components\["schemas"\]\["SessionPageResponse"\]/);
   assert.match(TYPES, /get_session_audio_urls_sessions__session_id__audio_urls_get:[\s\S]*?"application\/json": components\["schemas"\]\["SessionAudioUrl"\]\[\]/);
-  assert.match(TYPES, /SessionResponse:\s*\{[\s\S]*?words_per_minute\?:\s*number \| null;/);
 });
 
 test('Next history and result surfaces use the generated, validated adapter', () => {

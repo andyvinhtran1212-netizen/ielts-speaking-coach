@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from main import app  # noqa: E402
 from models.session_contracts import (  # noqa: E402
     SessionAudioUrl,
     SessionDetailResponse,
@@ -109,3 +110,27 @@ def test_page_model_is_not_mistaken_for_legacy_list():
         "page_size": 20, "total_pages": 1,
     })
     assert page.sessions[0] == SessionRow.model_validate(ROW)
+
+
+def test_session_response_openapi_schema_exposes_optional_words_per_minute():
+    schemas = app.openapi()["components"]["schemas"]
+    responses_ref = schemas["SessionDetailResponse"]["properties"]["responses"]["items"]["$ref"]
+    response_schema_name = responses_ref.rsplit("/", 1)[-1]
+    response_schema = schemas[response_schema_name]
+    wpm_schema = response_schema["properties"]["words_per_minute"]
+    variants = wpm_schema.get("anyOf") or []
+    assert {"type": "number"} in variants
+    assert {"type": "null"} in variants
+    assert "words_per_minute" not in response_schema.get("required", [])
+
+    omitted = SessionDetailResponse.model_validate({
+        **ROW,
+        "session_id": "session-2",
+        "questions": [],
+        "responses": [{"id": "r-2", "question_id": "q-2"}],
+        "response_receipts": [],
+        "question_lookup_failed": False,
+        "response_lookup_failed": False,
+        "results_sealed": False,
+    })
+    assert omitted.model_dump()["responses"][0]["words_per_minute"] is None
