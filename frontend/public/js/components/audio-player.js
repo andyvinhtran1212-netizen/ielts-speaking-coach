@@ -255,6 +255,7 @@ export class AverAudioPlayer extends HTMLElement {
     this._refetched = false;
     this._srcSeq = 0;
     this._refreshRestoreHandler = null;
+    this._pendingRefresh = null;
     this._loopTimer = null;
     this._segmentTimer = null;
   }
@@ -282,6 +283,7 @@ export class AverAudioPlayer extends HTMLElement {
   disconnectedCallback() {
     this._clearPlaybackTimers();
     this._clearRefreshRestore();
+    this._pendingRefresh = null;
     this._srcSeq += 1;
     if (this._audio) {
       try { this._audio.pause(); } catch { /* swallow */ }
@@ -294,6 +296,7 @@ export class AverAudioPlayer extends HTMLElement {
     if (!this._mounted) return;
     if (name === 'src') {
       this._refetched = false;
+      this._pendingRefresh = null;
       this._applySrc(val);
     } else if (name === 'duration-hint') {
       this._applyDurationHint(val);
@@ -311,6 +314,7 @@ export class AverAudioPlayer extends HTMLElement {
   play() {
     if (!this._audio) return;
     this._clearPlaybackTimers();
+    if (this._pendingRefresh) this._pendingRefresh.wantPlay = true;
     // A final clip whose stored end is at/after the media end stops on the
     // native `ended` with currentTime = duration < end. play() on ended media
     // restarts at 0:00, so treat `ended` as the clip end too.
@@ -321,7 +325,11 @@ export class AverAudioPlayer extends HTMLElement {
     this._scheduleSegmentEnd();
     return playback;
   }
-  pause() { this._clearPlaybackTimers(); if (this._audio) this._audio.pause(); }
+  pause() {
+    this._clearPlaybackTimers();
+    if (this._pendingRefresh) this._pendingRefresh.wantPlay = false;
+    if (this._audio) this._audio.pause();
+  }
   getCurrentTime() {
     const value = this._audio?.currentTime;
     return Number.isFinite(value) ? value : null;
@@ -329,17 +337,28 @@ export class AverAudioPlayer extends HTMLElement {
   reset() {
     if (!this._audio) return;
     this._clearPlaybackTimers();
-    this._clearRefreshRestore();
+    const start = this._segmentStart();
+    if (this._pendingRefresh) {
+      this._pendingRefresh.targetTime = start;
+      this._pendingRefresh.wantPlay = false;
+    } else {
+      this._clearRefreshRestore();
+    }
     this._audio.pause();
-    this._audio.currentTime = this._segmentStart();
+    this._audio.currentTime = start;
   }
   // Seek and start playback. Callers choose bounded replay with segment attrs,
   // or continuous playback by removing both bounds before seeking.
   seekTo(sec) {
     if (!this._audio) return;
     this._clearPlaybackTimers();
-    this._clearRefreshRestore();
     const t = Math.max(0, Number(sec) || 0);
+    if (this._pendingRefresh) {
+      this._pendingRefresh.targetTime = t;
+      this._pendingRefresh.wantPlay = true;
+    } else {
+      this._clearRefreshRestore();
+    }
     try { this._audio.currentTime = t; } catch (e) { /* metadata not ready yet */ }
     this._audio.play().catch(() => { /* error event handles it */ });
   }
@@ -523,6 +542,10 @@ export class AverAudioPlayer extends HTMLElement {
         ? this._segmentStart()
         : Math.max(0, (this._audio.currentTime || 0) - 5);
       if (!this._audio.paused) this._audio.dispatchEvent(new Event('aver-drill-replay'));
+      if (this._pendingRefresh) {
+        this._pendingRefresh.targetTime = target;
+        this._pendingRefresh.wantPlay = true;
+      }
       this._audio.currentTime = target;
       if (this._audio.paused) this._audio.play().catch(() => {});
     });
@@ -537,6 +560,7 @@ export class AverAudioPlayer extends HTMLElement {
         if (t < start) t = start;
         if (t > end) t = end;
       }
+      if (this._pendingRefresh) this._pendingRefresh.targetTime = t;
       this._audio.currentTime = t;
     });
 
@@ -604,9 +628,13 @@ export class AverAudioPlayer extends HTMLElement {
       const refetchUrl = this.getAttribute('refetch-url');
       if (!this._refetched && refetchUrl) {
         this._refetched = true;
-        this._refreshSignedUrl(refetchUrl).catch(() => this._emit('av-audio-error'));
+        this._refreshSignedUrl(refetchUrl).catch(() => {
+          this._pendingRefresh = null;
+          this._emit('av-audio-error');
+        });
         return;
       }
+      this._pendingRefresh = null;
       this._emit('av-audio-error');
     });
   }
@@ -633,10 +661,12 @@ export class AverAudioPlayer extends HTMLElement {
     if (!a) return;
     const prevTime = Number.isFinite(a.currentTime) && a.currentTime > 0 ? a.currentTime : 0;
     const wasPlaying = !a.paused;
+    this._pendingRefresh = { targetTime: prevTime, wantPlay: wasPlaying };
     const seq = this._srcSeq;
 
     const data = await this._fetchRefetchPayload(refetchUrl);
-    if (!this._audio || this._srcSeq !== seq) return;
+    const pending = this._pendingRefresh;
+    if (!this._audio || this._srcSeq !== seq || !pending) return;
 
     const fresh = data && (
       data.audio_signed_url || data.signed_url || data.signedURL || data.audio_url
@@ -645,31 +675,31 @@ export class AverAudioPlayer extends HTMLElement {
 
     this._applySrc(fresh);
 
-    if (prevTime > 0 || wasPlaying || this._isSegmentMode()) {
-      const restore = () => {
-        if (this._refreshRestoreHandler === restore) this._refreshRestoreHandler = null;
-        if (!this._audio) return;
-        let target = prevTime;
-        if (Number.isFinite(this._audio.duration) && this._audio.duration >= 0) {
-          target = Math.min(target, this._audio.duration);
-        }
-        if (this._isSegmentMode()) {
-          target = Math.max(this._segmentStart(), Math.min(target, this._segmentEnd()));
-        }
-        target = Math.max(0, target);
-        if (target > 0 || this._isSegmentMode()) {
-          this._audio.currentTime = target;
-          const scrub = this._$('scrub');
-          if (scrub) scrub.value = target;
-          this._updateTimeReadout();
-        }
-        if (wasPlaying) {
-          Promise.resolve(this._audio.play()).catch(() => {});
-        }
-      };
-      this._refreshRestoreHandler = restore;
-      this._audio.addEventListener('loadedmetadata', restore, { once: true });
-    }
+    const restore = () => {
+      if (this._refreshRestoreHandler === restore) this._refreshRestoreHandler = null;
+      const latest = this._pendingRefresh;
+      this._pendingRefresh = null;
+      if (!this._audio || !latest) return;
+      let target = latest.targetTime;
+      if (Number.isFinite(this._audio.duration) && this._audio.duration >= 0) {
+        target = Math.min(target, this._audio.duration);
+      }
+      if (this._isSegmentMode()) {
+        target = Math.max(this._segmentStart(), Math.min(target, this._segmentEnd()));
+      }
+      target = Math.max(0, target);
+      if (target > 0 || this._isSegmentMode()) {
+        this._audio.currentTime = target;
+        const scrub = this._$('scrub');
+        if (scrub) scrub.value = target;
+        this._updateTimeReadout();
+      }
+      if (latest.wantPlay) {
+        Promise.resolve(this._audio.play()).catch(() => {});
+      }
+    };
+    this._refreshRestoreHandler = restore;
+    this._audio.addEventListener('loadedmetadata', restore, { once: true });
   }
 }
 

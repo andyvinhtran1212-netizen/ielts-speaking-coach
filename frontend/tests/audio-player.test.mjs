@@ -588,4 +588,69 @@ describe('D-130 — <audio-player> signed-URL refresh behavior', () => {
     assert.equal(calls, 1);
     assert.equal(errorEvents, 1);
   });
+
+  it('(h) respects user seekTo() and pause() issued while signed-URL refresh is in flight', async () => {
+    let resolveFetch1;
+    let resolveFetch2;
+    let callIdx = 0;
+    globalThis.window.api = {
+      getWith: () => new Promise((resolve) => {
+        callIdx += 1;
+        if (callIdx === 1) resolveFetch1 = resolve;
+        else resolveFetch2 = resolve;
+      }),
+    };
+
+    // Case 1: playing at 95s -> error -> user calls seekTo(210) then pause() before refresh resolves
+    const { el: el1, audio: a1 } = createPlayer({
+      src: 'https://cdn.example/expired-1.mp3',
+      'refetch-url': '/api/listening/tests/attempts/att-inflight-1/review',
+    });
+    a1.currentTime = 95;
+    a1.paused = false;
+    a1.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+
+    el1.seekTo(210);
+    el1.pause();
+    const playCallsBeforeMetadata = a1.playCalls;
+
+    resolveFetch1({ audio_url: 'https://cdn.example/fresh-1.mp3' });
+    await flushMicrotasks();
+    assert.equal(a1.src, 'https://cdn.example/fresh-1.mp3');
+
+    a1.duration = 600;
+    a1.currentTime = 0;
+    a1.paused = true;
+    a1.dispatchEvent(new Event('loadedmetadata'));
+    await flushMicrotasks();
+
+    assert.equal(a1.currentTime, 210);
+    assert.equal(a1.playCalls, playCallsBeforeMetadata);
+
+    // Case 2: paused at 40s -> error -> refresh resolves -> user calls seekTo(320) before loadedmetadata
+    const { el: el2, audio: a2 } = createPlayer({
+      src: 'https://cdn.example/expired-2.mp3',
+      'refetch-url': '/api/listening/tests/attempts/att-inflight-2/review',
+    });
+    a2.currentTime = 40;
+    a2.paused = true;
+    a2.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+
+    resolveFetch2({ audio_url: 'https://cdn.example/fresh-2.mp3' });
+    await flushMicrotasks();
+
+    el2.seekTo(320);
+    const playCallsBeforeMetadata2 = a2.playCalls;
+
+    a2.duration = 600;
+    a2.currentTime = 0;
+    a2.paused = true;
+    a2.dispatchEvent(new Event('loadedmetadata'));
+    await flushMicrotasks();
+
+    assert.equal(a2.currentTime, 320);
+    assert.equal(a2.playCalls, playCallsBeforeMetadata2 + 1);
+  });
 });
