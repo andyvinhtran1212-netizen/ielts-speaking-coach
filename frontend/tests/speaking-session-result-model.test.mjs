@@ -862,4 +862,79 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     });
     assert.equal(purgedView.cards[0].speechRateText, null);
   });
+
+  test('buildPreviousSameTopicComparison builds arrows, omits missing criteria, and rejects ineligible sessions', () => {
+    const prev = {
+      session_id: 's-prev',
+      completed_at: '2026-12-04T03:00:00Z',
+      started_at: '2026-12-04T02:50:00Z',
+      overall_band: 5.5,
+      band_fc: 5.5,
+      band_lr: 5.5,
+      band_gra: 6.5,
+      band_p: null,
+    };
+    const view = buildSessionResult({
+      id: 's-curr',
+      status: 'completed',
+      mode: 'practice',
+      overall_band: 6.0,
+      band_fc: 6.0,
+      band_lr: 5.5,
+      band_gra: 6.0,
+      band_p: 6.5,
+      previous_same_topic: prev,
+      questions: [question('q1')],
+      responses: [response('q1', { strengths: ['Rõ'] })],
+    });
+    assert.deepEqual(view.previousSameTopic, {
+      sessionId: 's-prev',
+      href: '/result?session_id=s-prev',
+      dateLabel: '04/12',
+      overall: {
+        prev: 5.5,
+        curr: 6.0,
+        prevText: '5.5',
+        currText: '6.0',
+        direction: 'up',
+        arrow: '▲',
+      },
+      criteria: [
+        { key: 'fc', label: 'FC', prev: 5.5, curr: 6.0, prevText: '5.5', currText: '6.0', direction: 'up', arrow: '▲' },
+        { key: 'lr', label: 'LR', prev: 5.5, curr: 5.5, prevText: '5.5', currText: '5.5', direction: 'same', arrow: '=' },
+        { key: 'gra', label: 'GRA', prev: 6.5, curr: 6.0, prevText: '6.5', currText: '6.0', direction: 'down', arrow: '▼' },
+      ],
+    });
+
+    assert.equal(buildSessionResult({
+      id: 's-no-curr-band',
+      status: 'completed',
+      mode: 'practice',
+      overall_band: null,
+      previous_same_topic: prev,
+      questions: [],
+      responses: [],
+    }).previousSameTopic, null);
+
+    assert.equal(buildSessionResult({
+      id: 's-ft',
+      status: 'completed',
+      mode: 'test_full',
+      overall_band: 6.0,
+      previous_same_topic: prev,
+      questions: [],
+      responses: [],
+    }).previousSameTopic, null);
+
+    assert.equal(buildSessionResult({
+      id: 's-mock',
+      status: 'completed',
+      mode: 'practice',
+      sitting_id: 'sit-1',
+      overall_band: 6.0,
+      previous_same_topic: prev,
+      questions: [],
+      responses: [],
+    }).previousSameTopic, null);
+  });
 });

@@ -26127,6 +26127,7 @@ export interface components {
             /** Results Sealed */
             results_sealed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
+            previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -26171,6 +26172,25 @@ export interface components {
             page_size: number;
             /** Total Pages */
             total_pages: number;
+        };
+        /** SessionPreviousSameTopic */
+        SessionPreviousSameTopic: {
+            /** Session Id */
+            session_id: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Overall Band */
+            overall_band?: number | null;
+            /** Band Fc */
+            band_fc?: number | null;
+            /** Band Lr */
+            band_lr?: number | null;
+            /** Band Gra */
+            band_gra?: number | null;
+            /** Band P */
+            band_p?: number | null;
         };
         /** SessionQuestion */
         SessionQuestion: {

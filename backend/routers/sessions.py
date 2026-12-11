@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Header, Query
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from models.session_contracts import (
     SessionAudioUrl,
@@ -1317,11 +1318,70 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "previous_same_topic": (
+            await run_in_threadpool(_previous_same_topic, session, session.get("user_id") or user_id)
+            if _eligible_for_previous_same_topic(session)
+            else None
+        ),
     }
     task = _class_task_state(session)
     if task:
         out["class_task"] = task
     return out
+
+
+def _eligible_for_previous_same_topic(session: dict) -> bool:
+    """Only self-practice / non-full-test completed sessions compare against history."""
+    return bool(
+        session.get("status") == "completed"
+        and session.get("sitting_id") is None
+        and session.get("full_test_attempt_id") is None
+        and session.get("mode") != "test_full"
+        and session.get("part") is not None
+        and session.get("mode")
+        and session.get("topic")
+        and session.get("started_at")
+    )
+
+
+def _previous_same_topic(session: dict, user_id: str) -> dict | None:
+    """Fetch the most recent earlier completed non-mock/non-full-test session on the exact topic."""
+    try:
+        res = (
+            supabase_admin.table("sessions")
+            .select("id, started_at, completed_at, overall_band, band_fc, band_lr, band_gra, band_p")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .not_.is_("overall_band", "null")
+            .eq("part", session["part"])
+            .eq("mode", session["mode"])
+            .eq("topic", session["topic"])
+            .is_("sitting_id", "null")
+            .is_("full_test_attempt_id", "null")
+            .neq("mode", "test_full")
+            .lt("started_at", session["started_at"])
+            .neq("id", session["id"])
+            .order("started_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.warning("[get_session] previous_same_topic lookup failed for session=%s: %s", session.get("id"), exc)
+        return None
+    rows = res.data or []
+    if not rows or not rows[0].get("id"):
+        return None
+    prev = rows[0]
+    return {
+        "session_id": prev["id"],
+        "completed_at": prev.get("completed_at"),
+        "started_at": prev.get("started_at"),
+        "overall_band": prev.get("overall_band"),
+        "band_fc": prev.get("band_fc"),
+        "band_lr": prev.get("band_lr"),
+        "band_gra": prev.get("band_gra"),
+        "band_p": prev.get("band_p"),
+    }
 
 
 def _class_task_state(session: dict) -> dict | None:

@@ -776,6 +776,71 @@ export function matchGrammarWikiLink(input, categoriesPayload = null) {
   };
 }
 
+const CRITERIA_SHORT_LABELS = Object.freeze([
+  ['fc', 'FC'],
+  ['lr', 'LR'],
+  ['gra', 'GRA'],
+  ['p', 'P'],
+]);
+
+function formatDayMonth(raw) {
+  if (!raw) return '';
+  const date = new Date(String(raw));
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === 'day')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  return day && month ? `${day}/${month}` : '';
+}
+
+function compareBandPair(prevRaw, currRaw) {
+  const prev = roundHalf(prevRaw);
+  const curr = roundHalf(currRaw);
+  if (prev == null || curr == null) return null;
+  const direction = curr > prev ? 'up' : curr < prev ? 'down' : 'same';
+  const arrow = direction === 'up' ? '▲' : direction === 'down' ? '▼' : '=';
+  return {
+    prev,
+    curr,
+    prevText: prev.toFixed(1),
+    currText: curr.toFixed(1),
+    direction,
+    arrow,
+  };
+}
+
+export function buildPreviousSameTopicComparison(session, currentBands, currentOverall) {
+  const prev = session?.previous_same_topic;
+  if (!prev || typeof prev !== 'object') return null;
+  if (session?.status !== 'completed') return null;
+  if (session?.mode === 'test_full' || session?.sitting_id != null || session?.full_test_attempt_id != null) {
+    return null;
+  }
+  const prevSessionId = String(prev.session_id || '').trim();
+  if (!prevSessionId) return null;
+  const overall = compareBandPair(prev.overall_band, currentOverall);
+  if (!overall) return null;
+
+  const criteria = CRITERIA_SHORT_LABELS
+    .map(([key, label]) => {
+      const comparison = compareBandPair(prev[`band_${key}`], currentBands?.[key]);
+      return comparison ? { key, label, ...comparison } : null;
+    })
+    .filter(Boolean);
+
+  return {
+    sessionId: prevSessionId,
+    href: `/result?session_id=${encodeURIComponent(prevSessionId)}`,
+    dateLabel: formatDayMonth(prev.completed_at || prev.started_at),
+    overall,
+    criteria,
+  };
+}
+
 export function buildSessionResult(session, categoriesPayload = null, audioItems = []) {
   const responses = Array.isArray(session?.responses) ? session.responses : [];
   const questions = Array.isArray(session?.questions) ? session.questions : [];
@@ -849,5 +914,6 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
       isContentPurged,
     }),
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
+    previousSameTopic: isSealed ? null : buildPreviousSameTopicComparison(session, bands, overall),
   };
 }
