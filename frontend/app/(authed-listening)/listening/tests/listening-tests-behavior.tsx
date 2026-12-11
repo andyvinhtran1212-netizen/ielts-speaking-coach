@@ -245,7 +245,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                   key={test.key}
                 >
                   <div className="lt-card__head">
-                    <div className="lt-card-code">{test.catalogId || 'FULL TEST'}</div>
+                    <div className="lt-card-code">FULL TEST</div>
                     <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
                       {cardCopy.statusLabel}
                     </span>

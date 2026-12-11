@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { miniLessonTitle } from '@/lib/next-library-item.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningMiniTestShell } from './page-shell';
@@ -89,12 +90,6 @@ function normalizeTests(items: unknown[]): ListeningMiniTest[] {
       hasResumableAttempt: raw.user_has_resumable_attempt === true,
     }];
   }).sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
-}
-
-function miniLessonTitle(catalogId: string): string {
-  const lesson = /(?:LESSON-|LSN-)L0*(\d+)$/i.exec(catalogId);
-  if (!lesson) return catalogId ? `Mini test · ${catalogId}` : 'Mini Listening Test';
-  return `${catalogId.includes('-FND-') ? 'Nền tảng · ' : ''}Mini test · Bài ${Number(lesson[1])}`;
 }
 
 async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
@@ -250,7 +245,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                   key={test.key}
                 >
                   <div className="lt-card__head">
-                    <div className="lt-card-code">{test.catalogId || 'MINI TEST'}</div>
+                    <div className="lt-card-code">MINI TEST</div>
                     <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
                       {cardCopy.statusLabel}
                     </span>

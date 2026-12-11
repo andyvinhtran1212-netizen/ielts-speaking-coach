@@ -110,7 +110,10 @@ it('uses natural lesson order and distinct Mini Test names while preserving auth
   window.api.getWith = vi.fn(async () => ({ items: [30, 2, 1].map((n) => ({ id: `test${n}`, test_id: `ILR-LIS-LSN-L${String(n).padStart(2, '0')}`, title: `ILR-LIS-LSN-L${String(n).padStart(2, '0')}` })).concat([{ id: 'foundation', test_id: 'ILR-LIS-FND-LESSON-L02', title: 'Bài nghe nền tảng riêng' }]) }));
   const view = render(<ListeningMiniTestBehavior />);
   await screen.findByText('Mini test · Bài 30');
-  expect(Array.from(view.container.querySelectorAll('.lt-card-code')).map((e) => e.textContent)).toEqual(['ILR-LIS-FND-LESSON-L02', 'ILR-LIS-LSN-L01', 'ILR-LIS-LSN-L02', 'ILR-LIS-LSN-L30']);
+  expect(Array.from(view.container.querySelectorAll('.lt-card')).map((e) => e.getAttribute('data-test-id'))).toEqual(['foundation', 'test1', 'test2', 'test30']);
+  expect(Array.from(view.container.querySelectorAll('.lt-card-code')).map((e) => e.textContent)).toEqual(['MINI TEST', 'MINI TEST', 'MINI TEST', 'MINI TEST']);
+  expect(view.container.textContent).not.toContain('ILR-LIS-FND-LESSON-L02');
+  expect(view.container.textContent).not.toContain('ILR-LIS-LSN-L01');
   expect(screen.getByText('Bài nghe nền tảng riêng')).toBeTruthy();
   expect(screen.getByText('Mini test · Bài 1')).toBeTruthy();
   expect(screen.getByText('Mini test · Bài 2')).toBeTruthy();
