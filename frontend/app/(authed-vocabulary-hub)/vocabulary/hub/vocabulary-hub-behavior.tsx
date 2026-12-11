@@ -153,15 +153,32 @@ function Hub() {
   const sets = data?.sets.filter(s => !course || s.library || s.course_ids.includes(course) || s.cohort_ids.some(id => data.cohorts.some(c => c.id === id && c.course_id === course))) || [];
   const available = new Set(data?.sets.map(s => s.id));
   const resumable = data?.sessions?.find(s => !s.completed && available.has(s.set_id));
+  const noAssignedSets = Boolean(data && !catalog.error && data.sets.length === 0);
+  const canReviewSaved = flags.flashcards && (stats?.saved ?? 0) > 0;
   const dueSets = data?.sets.filter(s => s.progress?.some(p => p.next_review_at && new Date(p.next_review_at).getTime() <= Date.now())) || [];
   const names = (ids: string[], classes: string[]) => [...(data?.courses.filter(c => ids.includes(c.id)).map(c => c.name) || []), ...(data?.cohorts.filter(c => classes.includes(c.id)).map(c => c.name) || [])];
   return <main className="vs-workspace">
     <header><p className="vs-eyebrow">Vocabulary</p><h1>Học từ vựng</h1><p className="vs-meta">Bộ từ theo lớp, các cách học trong cùng một nơi.</p></header>
     <VocabularyNav active={view} />
     {view === 'today' && <>
-      <section className="vs-hero" aria-labelledby="vs-today"><p className="vs-eyebrow">Bước tiếp theo</p><h2 id="vs-today">{resumable ? 'Tiếp tục phiên đang học' : 'Chọn bộ từ để bắt đầu'}</h2>
-        <p>{resumable ? `${resumable.title} · đã làm ${resumable.answered}/${resumable.total}` : 'Bộ từ được giáo viên chuẩn bị cho khoá/lớp của bạn. Mở một bộ để chọn cách học.'}</p>
-        <Link className="av-button av-button-primary" href={resumable ? `/vocabulary/study/${resumable.id}` : '/vocabulary/hub?view=sets'}>{resumable ? 'Tiếp tục học' : 'Xem bộ từ của lớp'}</Link>
+      <section className="vs-hero" aria-labelledby="vs-today">
+        <p className="vs-eyebrow">Bước tiếp theo</p>
+        <h2 id="vs-today">{resumable ? 'Tiếp tục phiên đang học' : noAssignedSets ? 'Bắt đầu với từ vựng mở' : 'Chọn bộ từ để bắt đầu'}</h2>
+        <p>{resumable
+          ? `${resumable.title} · đã làm ${resumable.answered}/${resumable.total}`
+          : noAssignedSets
+            ? (flags.flashcards
+              ? 'Lớp của bạn chưa có bộ từ nào. Trong lúc chờ, bạn có thể tra cứu từ theo chủ đề và học thẻ ngay.'
+              : 'Lớp của bạn chưa có bộ từ nào. Trong lúc chờ, bạn có thể tra cứu từ theo chủ đề và kỳ thi.')
+            : 'Bộ từ được giáo viên chuẩn bị cho khoá/lớp của bạn. Mở một bộ để chọn cách học.'}</p>
+        {noAssignedSets && !resumable ? (
+          <div className="vs-actions">
+            <Link className="av-button av-button-primary" href="/vocabulary/hub?view=lookup">Mở tra cứu và thư viện</Link>
+            {canReviewSaved && <Link className="av-button" href="/vocabulary/flashcards">Ôn từ đã lưu</Link>}
+          </div>
+        ) : (
+          <Link className="av-button av-button-primary" href={resumable ? `/vocabulary/study/${resumable.id}` : '/vocabulary/hub?view=sets'}>{resumable ? 'Tiếp tục học' : 'Xem bộ từ của lớp'}</Link>
+        )}
       </section>
       {catalog.error && <VocabError message={catalog.error} retry={catalog.retry} />}
       {!data && !catalog.error && <p role="status">Đang tải bộ từ của bạn…</p>}

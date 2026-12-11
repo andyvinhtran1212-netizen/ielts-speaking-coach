@@ -7,10 +7,10 @@ import { VocabularySetDetail } from '@/app/(authed-vocabulary-hub)/vocabulary/se
 import { FlashcardStudyPlayer } from '@/app/(flashcard-study)/vocabulary/flashcards/study/flashcard-study-player';
 
 vi.mock('client-only', () => ({}));
-const mocks = vi.hoisted(() => ({ view: 'today', push: vi.fn(), replace: vi.fn(), auth: { status: 'signed-in', user: { id: 'learner-a' } as { id: string } | null } }));
+const mocks = vi.hoisted(() => ({ view: 'today', flashcardEnabled: true, push: vi.fn(), replace: vi.fn(), auth: { status: 'signed-in', user: { id: 'learner-a' } as { id: string } | null } }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(`view=${mocks.view}`), useRouter: () => ({ push: mocks.push, replace: mocks.replace }) }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => mocks.auth }));
-vi.mock('@/lib/auth-api', () => ({ getCurrentUser: async () => ({ flashcard_enabled: true, d1_enabled: true, vocab_curated_enabled: false }) }));
+vi.mock('@/lib/auth-api', () => ({ getCurrentUser: async () => ({ flashcard_enabled: mocks.flashcardEnabled, d1_enabled: true, vocab_curated_enabled: false }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
 const card = { id: 'card-1', headword: 'acquire', slug: 'acquire', category: 'education', gloss_vi: 'tiếp thu', example: 'We acquire skills.', pronunciation: '', definition_en: '', level: 'B2', part_of_speech: 'v', audio_headword: '', audio_example: '' };
@@ -44,7 +44,7 @@ beforeAll(() => {
   proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
 });
 
-afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); history.replaceState(null, '', '/'); mocks.auth.status = 'signed-in'; mocks.auth.user = { id: 'learner-a' }; mocks.view = 'today'; vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); history.replaceState(null, '', '/'); mocks.auth.status = 'signed-in'; mocks.auth.user = { id: 'learner-a' }; mocks.view = 'today'; mocks.flashcardEnabled = true; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 it('keeps navigation and the learning action before truthful metrics', async () => {
   api(async url => url.includes('home-summary') ? { skills: { vocabulary: { wallet_words: 68, quiz_words_mastered: 0, quiz_sessions: 0 } } } : catalog);
@@ -440,4 +440,72 @@ it('saves words from set detail card list to the vocab bank and hides button whe
     expect.objectContaining({ noRedirect: true }),
   ));
   expect(screen.queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+});
+
+it('directs empty-sets learners to open lookup/flashcards without falling into empty sets list (VOCAB-HUB-EMPTY-NEXT-1)', async () => {
+  const emptyCatalog = { sets: [], courses: [], cohorts: [], sessions: [] };
+
+  // 1) Flashcards ON + wallet_words > 0 -> opens lookup primary CTA + "Ôn từ đã lưu" secondary CTA.
+  api(async url => url.includes('home-summary')
+    ? { skills: { vocabulary: { wallet_words: 5, quiz_words_mastered: 0, quiz_sessions: 0 } } }
+    : emptyCatalog);
+  const view1 = render(<VocabularyHubBehavior />);
+  expect(await screen.findByRole('heading', { name: 'Bắt đầu với từ vựng mở' })).toBeTruthy();
+  expect(screen.getByText(/tra cứu từ theo chủ đề và học thẻ ngay/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Mở tra cứu và thư viện' }).getAttribute('href')).toBe('/vocabulary/hub?view=lookup');
+  expect(screen.getByRole('link', { name: 'Ôn từ đã lưu' }).getAttribute('href')).toBe('/vocabulary/flashcards');
+  expect(screen.queryByRole('link', { name: 'Xem bộ từ của lớp' })).toBeNull();
+  view1.unmount();
+
+  // 2) Flashcards OFF -> no "học thẻ" copy, no "Ôn từ đã lưu" button even with wallet_words > 0.
+  mocks.flashcardEnabled = false;
+  api(async url => url.includes('home-summary')
+    ? { skills: { vocabulary: { wallet_words: 5, quiz_words_mastered: 0, quiz_sessions: 0 } } }
+    : emptyCatalog);
+  const view2 = render(<VocabularyHubBehavior />);
+  expect(await screen.findByRole('heading', { name: 'Bắt đầu với từ vựng mở' })).toBeTruthy();
+  expect(screen.getByText(/tra cứu từ theo chủ đề và kỳ thi\./)).toBeTruthy();
+  expect(screen.queryByText(/học thẻ/)).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Ôn từ đã lưu' })).toBeNull();
+  view2.unmount();
+
+  // 3) Loading and catalog error keep the existing hero instead of jumping to the empty-sets branch.
+  mocks.flashcardEnabled = true;
+  let resolveCatalog: (value: unknown) => void = () => {};
+  api(url => url.includes('vocabulary-sets') ? new Promise(resolve => { resolveCatalog = resolve; }) : Promise.resolve({}));
+  const view3 = render(<VocabularyHubBehavior />);
+  expect(await screen.findByText('Đang tải bộ từ của bạn…')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Chọn bộ từ để bắt đầu' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Bắt đầu với từ vựng mở' })).toBeNull();
+  resolveCatalog({ sets: [], courses: [], cohorts: [], sessions: [] });
+  await screen.findByRole('heading', { name: 'Bắt đầu với từ vựng mở' });
+  view3.unmount();
+
+  api(async url => {
+    if (url.includes('vocabulary-sets')) throw new Error('503');
+    return {};
+  });
+  const view4 = render(<VocabularyHubBehavior />);
+  expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Chọn bộ từ để bắt đầu' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Bắt đầu với từ vựng mở' })).toBeNull();
+  view4.unmount();
+
+  // 4) Course filter yields 0 sets while data.sets is non-empty -> stays on "Chọn bộ từ để bắt đầu".
+  mocks.view = 'sets';
+  api(async url => url.includes('home-summary') ? {} : {
+    sets: [{ ...set, library: false, course_ids: ['course-2'], cohort_ids: [] }],
+    courses: [{ id: 'course-2', name: 'Khóa C2' }, { id: 'course-empty', name: 'Khóa trống' }],
+    cohorts: [],
+    sessions: [],
+  });
+  const view5 = render(<VocabularyHubBehavior />);
+  await screen.findByRole('link', { name: 'C2 · Education' });
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'course-empty' } });
+  expect(await screen.findByText('Chưa có bộ từ trong lựa chọn này.')).toBeTruthy();
+  mocks.view = 'today';
+  view5.rerender(<VocabularyHubBehavior />);
+  expect(screen.getByRole('heading', { name: 'Chọn bộ từ để bắt đầu' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Xem bộ từ của lớp' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Bắt đầu với từ vựng mở' })).toBeNull();
 });
