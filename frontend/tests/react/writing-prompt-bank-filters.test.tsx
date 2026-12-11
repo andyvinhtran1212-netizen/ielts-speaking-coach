@@ -330,3 +330,41 @@ it('D-136 reveals active prompt bank chip horizontally when switching to Prompt 
   fireEvent.click(container.querySelector('#tab-prompt-bank') as HTMLElement);
   expect(topicRow.scrollLeft).toBe(90);
 });
+
+it('D-136 resets stale task/topic/difficulty filters before computing facet counts so valid chips stay enabled', async () => {
+  let currentPrompts = comboPrompts();
+  const get = vi.fn((path: string) => {
+    if (path.includes('/api/writing/my-assignments')) return Promise.resolve({ assignments: [], student: null });
+    if (path.includes('/api/writing/my-essays')) return Promise.resolve({ essays: [], student: null });
+    if (path.includes('/api/student/permissions')) return Promise.resolve({ writing: true });
+    if (path.includes('/api/writing/self-practice/eligibility')) return Promise.resolve({ enabled: false, eligible: false });
+    if (path.includes('/api/writing/prompt-bank')) return Promise.resolve({ enabled: true, prompts: currentPrompts });
+    return Promise.resolve({});
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post: vi.fn(async () => ({})) } });
+
+  const { container } = render(
+    <>
+      <WritingShell />
+      <WritingBehavior />
+    </>,
+  );
+
+  await waitFor(() => expect(container.querySelectorAll('#pb-list .pb-card-wrap').length).toBe(4));
+
+  // Select filters that exist only in initial prompt snapshot
+  fireEvent.click(container.querySelector('[data-pb-filter="task1_general"]') as HTMLButtonElement);
+  fireEvent.click(container.querySelector('[data-pb-topic="work"]') as HTMLButtonElement);
+  fireEvent.click(container.querySelector('[data-pb-difficulty="beginner"]') as HTMLButtonElement);
+  expect(container.querySelectorAll('#pb-list .pb-card-wrap').length).toBe(2);
+
+  // Prompt bank reloads without task1_general / work / beginner -> all three stale filters must reset before facetCounts
+  currentPrompts = currentPrompts.filter((p) => p.task_type === 'task2');
+  fireEvent.click(container.querySelector('#tab-assignments') as HTMLElement);
+  fireEvent.click(container.querySelector('#tab-prompt-bank') as HTMLElement);
+
+  await waitFor(() => expect(container.querySelectorAll('#pb-list .pb-card-wrap').length).toBe(2));
+  expect((container.querySelector('[data-pb-topic="education"]') as HTMLButtonElement).disabled).toBe(false);
+  expect((container.querySelector('[data-pb-difficulty="intermediate"]') as HTMLButtonElement).disabled).toBe(false);
+  expect(container.querySelector('[data-pb-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
+});

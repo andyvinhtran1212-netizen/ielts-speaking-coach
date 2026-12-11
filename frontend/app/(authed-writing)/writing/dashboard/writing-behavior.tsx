@@ -1186,12 +1186,20 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
   renderSelfPracticeBanner($, ps.selfPractice);
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
+  const topics = promptBankTopics(ps.allPrompts);
+  const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
+  if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
+    ps.pbTopicFilter = 'all';
+  }
+  if (ps.pbDifficultyFilter !== 'all' && !difficulties.some((diff) => diff.key === ps.pbDifficultyFilter)) {
+    ps.pbDifficultyFilter = 'all';
+  }
   const facetCounts = promptBankFacetCounts(ps.allPrompts, {
     taskType: ps.pbFilter,
     topic: ps.pbTopicFilter,
     difficulty: ps.pbDifficultyFilter,
   });
-  if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
   document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
     const key = btn.getAttribute('data-pb-filter') || 'all';
     const hideTab = key !== 'all' && ps.allPrompts.length > 0 && !taskCounts[key];
@@ -1206,10 +1214,6 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     ? (document.activeElement as HTMLElement)
     : null;
 
-  const topics = promptBankTopics(ps.allPrompts);
-  if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
-    ps.pbTopicFilter = 'all';
-  }
   const topicRow = $('pb-topic-filters');
   const focusedTopic = topicRow && activeEl && typeof topicRow.contains === 'function' && topicRow.contains(activeEl)
     ? activeEl.closest<HTMLElement>('[data-pb-topic]')?.getAttribute('data-pb-topic')
@@ -1239,10 +1243,6 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     }
   }
 
-  const difficulties = promptBankDifficulties(ps.allPrompts);
-  if (ps.pbDifficultyFilter !== 'all' && !difficulties.some((diff) => diff.key === ps.pbDifficultyFilter)) {
-    ps.pbDifficultyFilter = 'all';
-  }
   const diffRow = $('pb-difficulty-filters');
   const focusedDifficulty = diffRow && activeEl && typeof diffRow.contains === 'function' && diffRow.contains(activeEl)
     ? activeEl.closest<HTMLElement>('[data-pb-difficulty]')?.getAttribute('data-pb-difficulty')
