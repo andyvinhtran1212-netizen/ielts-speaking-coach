@@ -1,0 +1,62 @@
+export const NETWORK_ERROR_COPY = 'Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.';
+export const SERVER_ERROR_COPY = 'Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.';
+export const CLIENT_ERROR_COPY = 'Chưa thực hiện được yêu cầu. Hãy tải lại trang rồi thử lại.';
+export const DEFAULT_ERROR_COPY = 'Đã có lỗi xảy ra. Bạn thử lại sau nhé.';
+
+const NETWORK_TYPE_ERROR_RE = /failed to fetch|networkerror|load failed|network request failed/i;
+const HTTP_STATUS_LINE_RE = /^HTTP \d{3}$/i;
+const GENERIC_ENGLISH_SERVER_RE = /^(?:internal server error|bad gateway|service unavailable|gateway timeout|too many requests|bad request|unauthorized|forbidden|not found|method not allowed|unprocessable entity|unknown error|error)$/i;
+
+function appendErrorRef(message, err) {
+  if (!err || typeof err !== 'object') return message;
+  const ref = typeof err.ref === 'string' ? err.ref.trim() : '';
+  return ref ? `${message} Mã lỗi: ${ref}` : message;
+}
+
+/**
+ * Normalize network and HTTP failures into learner-friendly Vietnamese copy
+ * while preserving server-authored messages, caller error codes, and ADR-012 refs.
+ */
+export function learnerErrorMessage(err, fallback = DEFAULT_ERROR_COPY) {
+  if (err && typeof err === 'object' && err.name === 'AbortError') {
+    return null;
+  }
+
+  const rawMessage = err instanceof Error
+    ? String(err.message ?? '').trim()
+    : err && typeof err === 'object' && typeof err.message === 'string'
+      ? err.message.trim()
+      : typeof err === 'string'
+        ? err.trim()
+        : '';
+
+  const isTypeError = err instanceof TypeError || (err && typeof err === 'object' && err.name === 'TypeError');
+  if (isTypeError && NETWORK_TYPE_ERROR_RE.test(rawMessage)) {
+    return appendErrorRef(NETWORK_ERROR_COPY, err);
+  }
+
+  // Keep coded errors untranslated so callers/dedicated notices (e.g. maintenance) handle them.
+  if (err && typeof err === 'object' && typeof err.code === 'string' && err.code.trim()) {
+    return appendErrorRef(rawMessage || fallback, err);
+  }
+
+  const status = err && typeof err === 'object' && err.status != null && err.status !== ''
+    ? Number(err.status)
+    : NaN;
+
+  const isBlankOrGeneric = !rawMessage
+    || HTTP_STATUS_LINE_RE.test(rawMessage)
+    || GENERIC_ENGLISH_SERVER_RE.test(rawMessage);
+
+  if (isBlankOrGeneric) {
+    if (Number.isFinite(status) && status >= 500) {
+      return appendErrorRef(SERVER_ERROR_COPY, err);
+    }
+    if (Number.isFinite(status) && status >= 400 && status < 500) {
+      return appendErrorRef(CLIENT_ERROR_COPY, err);
+    }
+    return appendErrorRef(fallback, err);
+  }
+
+  return appendErrorRef(rawMessage, err);
+}
