@@ -17,6 +17,7 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  mockOverallLine,
   readingRow,
   speakingRow,
   vocabRow,
@@ -193,4 +194,27 @@ test('classMeIncomplete: degraded, unnamed rows or no list are a warning; a real
   assert.equal(classMeIncomplete({ has_class: true, classes: [{ id: 'k', name: 'Lớp tối' }] }), false);
   assert.equal(classMeIncomplete({ has_class: false }), false);
   assert.equal(classMeIncomplete(null), false);
+});
+
+test('mockOverallLine: selects by released_at, hides incomplete/missing, and compares target_band only when both exist', () => {
+  assert.equal(mockOverallLine(null, { target_band: 7.0 }), null);
+  assert.equal(mockOverallLine({ sittings: [] }, { target_band: 7.0 }), null);
+  assert.equal(mockOverallLine({
+    sittings: [{ sitting_id: 's1', title: 'Thi thử 1', released: true, overall: 6.5, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' }],
+  }, { target_band: 7.0 }), null);
+
+  const sittings = {
+    sittings: [
+      { sitting_id: 'older-release', title: 'Thi thử tháng 11', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-01T03:00:00Z' },
+      { sitting_id: 'newer-release', title: 'Thi thử tháng 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+    ],
+  };
+  assert.deepEqual(mockOverallLine(sittings, { target_band: 7.5 }), {
+    sittingId: 'newer-release',
+    overall: 6.5,
+    summary: 'Band 6.5 · thi thử Thi thử tháng 12, 10/12/2026',
+    goalNote: 'còn thiếu 1.0 band so với mục tiêu 7.5',
+  });
+  assert.equal(mockOverallLine(sittings, { target_band: 6.5 })?.goalNote, 'đã đạt mục tiêu');
+  assert.equal(mockOverallLine(sittings, null)?.goalNote, null);
 });

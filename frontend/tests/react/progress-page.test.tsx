@@ -306,4 +306,49 @@ describe('/progress', () => {
     await mount();
     expect(screen.queryByText(/xem được đến hết/)).toBeNull();
   });
+
+  it('shows latest released mock overall by released_at with target comparison, and hides when incomplete or absent', async () => {
+    const saved = DATA['/api/mock-exams/my-sittings'];
+    try {
+      // 1. Released earlier-created sitting has later released_at -> selected; compares with target_band 7.5.
+      state.me = { status: 'ready', me: { id: 'A', target_band: 7.5, exam_date: '2027-03-20' } };
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-old-rel', title: 'Thi thử 11', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-01T03:00:00Z' },
+          { sitting_id: 's-new-rel', title: 'Thi thử 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.getByText('Band tổng gần nhất (thi thử)')).toBeTruthy();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.getByText('còn thiếu 1.0 band so với mục tiêu 7.5')).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Xem kết quả' }).getAttribute('href')).toBe('/tests/mock/result?sitting=s-new-rel');
+
+      // 2. Target met -> "đã đạt mục tiêu".
+      cleanup();
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: null } };
+      await mount();
+      expect(screen.getByText('đã đạt mục tiêu')).toBeTruthy();
+
+      // 3. No target_band -> omits goal phrase.
+      cleanup();
+      state.me = { status: 'ready', me: { id: 'A', target_band: null, exam_date: null } };
+      await mount();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.queryByText(/so với mục tiêu|đã đạt mục tiêu/)).toBeNull();
+
+      // 4. Not enough banded skills -> hides mock overall line completely.
+      cleanup();
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-partial', title: 'Thi thử thiếu', released: true, overall: 7.0, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.queryByText('Band tổng gần nhất (thi thử)')).toBeNull();
+    } finally {
+      if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
+      else DATA['/api/mock-exams/my-sittings'] = saved;
+    }
+  });
 });
