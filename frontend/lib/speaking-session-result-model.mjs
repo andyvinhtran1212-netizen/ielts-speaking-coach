@@ -851,3 +851,19 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     reliabilityNote: isSealed ? null : reliabilityNote(responses),
   };
 }
+
+/** Build a `category/slug -> bankId` lookup from `GET /api/grammar/exercises`, keeping the first valid bank per key. */
+export function grammarPracticeIndex(payload) {
+  const map = new Map();
+  const banks = Array.isArray(payload?.banks) ? payload.banks : [];
+  for (const bank of banks) {
+    if (!bank || typeof bank !== 'object') continue;
+    const id = String(bank.id ?? '').trim();
+    const category = String(bank.category ?? '').trim();
+    const slug = String(bank.slug ?? '').trim();
+    if (!id || !category || !slug) continue;
+    const key = `${category}/${slug}`;
+    if (!map.has(key)) map.set(key, id);
+  }
+  return map;
+}

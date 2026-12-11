@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildSessionResult,
+  grammarPracticeIndex,
   grammarResources,
   parseFeedback,
   reliabilityNote,
@@ -861,5 +862,24 @@ describe('partial grading notice (tính trên x/y câu)', () => {
       ],
     });
     assert.equal(purgedView.cards[0].speechRateText, null);
+  });
+});
+
+describe('grammarPracticeIndex', () => {
+  test('maps category/slug to first published bank id and skips missing slug/category or malformed payloads', () => {
+    const map = grammarPracticeIndex({
+      banks: [
+        { id: 'bank-first', category: 'foundations', slug: 'articles' },
+        { id: 'bank-second', category: 'foundations', slug: 'articles' },
+        { id: 'bank-no-slug', category: 'tenses', slug: null },
+        { id: 'bank-no-cat', category: null, slug: 'past-simple' },
+        { id: '', category: 'tenses', slug: 'future-forms' },
+      ],
+    });
+    assert.equal(map.size, 1);
+    assert.equal(map.get('foundations/articles'), 'bank-first');
+    assert.equal(map.has('tenses/null'), false);
+    assert.equal(grammarPracticeIndex(null).size, 0);
+    assert.equal(grammarPracticeIndex({ banks: 'bad' }).size, 0);
   });
 });

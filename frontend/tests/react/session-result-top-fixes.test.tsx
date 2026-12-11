@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { SessionResultBehavior } from '@/app/(authed-session-result)/result/session-result-behavior';
@@ -343,4 +343,126 @@ it('the teacher-graded Mock result page never labels its band as an AI estimate'
     'app/(authed-speaking-result)/tests/mock/speaking-report/speaking-result-behavior.tsx',
   ), 'utf8');
   expect(source).not.toMatch(/ước tính/);
+});
+
+it('fetches /api/grammar/exercises once and adds non-nested Luyện tập links when a bank matches', async () => {
+  const patchMock = vi.fn(async () => ({ ok: true }));
+  const getWithMock = vi.fn(async (path: string) => {
+    if (path === '/api/grammar/exercises') {
+      return {
+        banks: [
+          { id: 'bank-articles', category: 'foundations', slug: 'articles', words_count: 8 },
+          { id: 'bank-articles-dup', category: 'foundations', slug: 'articles', words_count: 10 },
+        ],
+      };
+    }
+    return [];
+  });
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { base: '', getWith: getWithMock, get: vi.fn(async () => []), post: vi.fn(), patch: patchMock },
+  });
+
+  api.session = session([
+    practiceResponse('q1', {
+      grammar_issues: ['Thiếu mạo từ', 'Sai thì tương lai'],
+      grammar_recommendations: [
+        {
+          issue: 'Thiếu mạo từ',
+          slug: 'articles',
+          category: 'foundations',
+          title: 'Articles (a / an / the)',
+          anchor: 'sec-1',
+          rec_id: 'rec-art',
+        },
+        {
+          issue: 'Sai thì tương lai',
+          slug: 'future-forms',
+          category: 'tenses',
+          title: 'Future Forms',
+          anchor: '',
+          rec_id: 'rec-fut',
+        },
+      ],
+    }),
+  ]);
+
+  const { container } = render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+
+  // Top-level GrammarResources: articles has sibling Luyện tập link; future-forms has none.
+  const grammarSection = container.querySelector('.result-grammar-section') as HTMLElement;
+  expect(grammarSection).toBeTruthy();
+  const resourcePracticeLinks = await within(grammarSection).findAllByRole('link', { name: 'Luyện tập' });
+  expect(resourcePracticeLinks).toHaveLength(1);
+  expect(resourcePracticeLinks[0].getAttribute('href')).toBe(
+    '/quiz?bank=bank-articles&return_to=%2Fgrammar%2Ffoundations%2Farticles',
+  );
+  // Ensure <a> is NOT nested inside <a class="result-grammar-card"> in GrammarResources.
+  const resourceCards = Array.from(grammarSection.querySelectorAll('a.result-grammar-card'));
+  expect(resourceCards).toHaveLength(2);
+  for (const cardEl of resourceCards) {
+    expect(cardEl.querySelector('a')).toBeNull();
+    expect(cardEl.contains(resourcePracticeLinks[0])).toBe(false);
+  }
+  fireEvent.click(resourcePracticeLinks[0]);
+  expect(patchMock).toHaveBeenCalledWith('/api/grammar/recommendations/rec-art/clicked', {});
+
+  // Expand Q1 accordion to inspect GrammarIssues.
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(q1Card).getByRole('button'));
+  const issuePracticeLinks = within(q1Card).getAllByRole('link', { name: 'Luyện tập' });
+  expect(issuePracticeLinks).toHaveLength(1);
+  expect(issuePracticeLinks[0].getAttribute('href')).toBe(
+    '/quiz?bank=bank-articles&return_to=%2Fgrammar%2Ffoundations%2Farticles',
+  );
+
+  // Clicking Luyện tập in GrammarIssues also records the recommendation click via PATCH.
+  patchMock.mockClear();
+  fireEvent.click(issuePracticeLinks[0]);
+  expect(patchMock).toHaveBeenCalledWith('/api/grammar/recommendations/rec-art/clicked', {});
+
+  // Exactly 1 call to /api/grammar/exercises even when both GrammarResources and GrammarIssues have recs.
+  const exerciseCalls = getWithMock.mock.calls.filter(([url]) => url === '/api/grammar/exercises');
+  expect(exerciseCalls).toHaveLength(1);
+});
+
+it('omits Luyện tập links when no grammar bank matches or when /api/grammar/exercises fails', async () => {
+  for (const exercisesBehavior of ['empty', 'error'] as const) {
+    cleanup();
+    const getWithMock = vi.fn(async (path: string) => {
+      if (path === '/api/grammar/exercises') {
+        if (exercisesBehavior === 'error') throw new Error('network down');
+        return { banks: [{ id: 'bank-other', category: 'tenses', slug: 'past-simple' }] };
+      }
+      return [];
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { base: '', getWith: getWithMock, get: vi.fn(async () => []), post: vi.fn(), patch: vi.fn(async () => ({})) },
+    });
+
+    api.session = session([
+      practiceResponse('q1', {
+        grammar_issues: ['Thiếu mạo từ'],
+        grammar_recommendations: [
+          {
+            issue: 'Thiếu mạo từ',
+            slug: 'articles',
+            category: 'foundations',
+            title: 'Articles',
+            rec_id: 'rec-art',
+          },
+        ],
+      }),
+    ]);
+
+    render(<SessionResultBehavior />);
+    await screen.findByText('Overall Band Score');
+    await waitFor(() => {
+      expect(getWithMock.mock.calls.some(([url]) => url === '/api/grammar/exercises')).toBe(true);
+    });
+    expect(screen.getByText('Grammar Resources')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Luyện tập' })).toBeNull();
+  }
 });

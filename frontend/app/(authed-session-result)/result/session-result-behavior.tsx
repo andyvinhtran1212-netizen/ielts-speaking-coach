@@ -24,6 +24,7 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
+import { grammarArticleExerciseHref } from '@/lib/grammar-navigation-context.mjs';
 import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
@@ -32,6 +33,7 @@ import { speakingRateLimitNotice, type SpeakingRateLimitNotice } from '@/lib/spe
 import {
   bandClass,
   buildSessionResult,
+  grammarPracticeIndex,
   roundHalf,
 } from '@/lib/speaking-session-result-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -225,13 +227,37 @@ function BandValue({ value, className = '' }: { value: unknown; className?: stri
   return <div className={`${className} ${bandClass(value)}`.trim()}>{formatBand(value)}</div>;
 }
 
-function GrammarResources({ resources }: { resources: any[] }) {
+const EMPTY_PRACTICE_MAP: ReadonlyMap<string, string> = new Map();
+
+function trackGrammarRecommendationClick(recId: unknown) {
+  const id = typeof recId === 'string' ? recId.trim() : String(recId ?? '').trim();
+  if (!id || typeof window.api?.patch !== 'function') return;
+  window.api.patch(`/api/grammar/recommendations/${encodeURIComponent(id)}/clicked`, {})
+    .catch(() => {});
+}
+
+function grammarPracticeHrefFor(
+  practiceMap: ReadonlyMap<string, string>,
+  category: unknown,
+  slug: unknown,
+): string {
+  const cleanCategory = typeof category === 'string' ? category.trim() : '';
+  const cleanSlug = typeof slug === 'string' ? slug.trim() : '';
+  if (!cleanCategory || !cleanSlug) return '';
+  const bankId = practiceMap.get(`${cleanCategory}/${cleanSlug}`);
+  if (!bankId) return '';
+  const href = grammarArticleExerciseHref(bankId, cleanCategory, cleanSlug);
+  return href === '#' ? '' : href;
+}
+
+function GrammarResources({
+  resources,
+  practiceMap,
+}: {
+  resources: any[];
+  practiceMap: ReadonlyMap<string, string>;
+}) {
   if (!resources.length) return null;
-  const track = (resource: any) => {
-    if (!resource.recId) return;
-    window.api.patch(`/api/grammar/recommendations/${encodeURIComponent(resource.recId)}/clicked`, {})
-      .catch(() => {});
-  };
   return (
     <section className="result-grammar-section">
       <div className="result-grammar-section__inner">
@@ -245,28 +271,39 @@ function GrammarResources({ resources }: { resources: any[] }) {
           {resources.map((resource, index) => {
             const href = `/grammar/${encodeURIComponent(resource.category)}/${encodeURIComponent(resource.slug)}`
               + (resource.anchor ? `#${encodeURIComponent(resource.anchor)}` : '');
+            const practiceHref = grammarPracticeHrefFor(practiceMap, resource.category, resource.slug);
             return (
-              <a
-                className={`result-grammar-card result-grammar-card--${index === 0 ? 'primary' : 'secondary'}`}
-                href={href}
-                key={`${resource.slug}:${resource.anchor}`}
-                onClick={() => track(resource)}
-                rel="noopener"
-                target="_blank"
-              >
-                <div className="result-grammar-card__body">
-                  <p className="result-grammar-card__title">{resource.title}</p>
-                  {index === 0 && resource.summary ? (
-                    <p className="result-grammar-card__summary">{resource.summary}</p>
-                  ) : null}
-                  <p className="result-grammar-card__reason">{resource.reason}</p>
-                </div>
-                {index === 0 ? (
-                  <span className="result-grammar-card__cta">Học ngay →</span>
-                ) : (
-                  <span className="result-grammar-card__chevron" aria-hidden="true">→</span>
-                )}
-              </a>
+              <div className="result-grammar-item" key={`${resource.slug}:${resource.anchor}`}>
+                <a
+                  className={`result-grammar-card result-grammar-card--${index === 0 ? 'primary' : 'secondary'}`}
+                  href={href}
+                  onClick={() => trackGrammarRecommendationClick(resource.recId)}
+                  rel="noopener"
+                  target="_blank"
+                >
+                  <div className="result-grammar-card__body">
+                    <p className="result-grammar-card__title">{resource.title}</p>
+                    {index === 0 && resource.summary ? (
+                      <p className="result-grammar-card__summary">{resource.summary}</p>
+                    ) : null}
+                    <p className="result-grammar-card__reason">{resource.reason}</p>
+                  </div>
+                  {index === 0 ? (
+                    <span className="result-grammar-card__cta">Học ngay →</span>
+                  ) : (
+                    <span className="result-grammar-card__chevron" aria-hidden="true">→</span>
+                  )}
+                </a>
+                {practiceHref ? (
+                  <a
+                    className="result-grammar-practice-link"
+                    href={practiceHref}
+                    onClick={() => trackGrammarRecommendationClick(resource.recId)}
+                  >
+                    Luyện tập
+                  </a>
+                ) : null}
+              </div>
             );
           })}
         </div>
@@ -497,7 +534,15 @@ function BulletSection({ title, items, tone }: {
   );
 }
 
-function GrammarIssues({ issues, recommendations }: { issues: unknown; recommendations: unknown }) {
+function GrammarIssues({
+  issues,
+  recommendations,
+  practiceMap,
+}: {
+  issues: unknown;
+  recommendations: unknown;
+  practiceMap: ReadonlyMap<string, string>;
+}) {
   if (!Array.isArray(issues) || !issues.length) return null;
   const recMap = new Map((Array.isArray(recommendations) ? recommendations : [])
     .map((rec: any) => [String(rec?.issue || ''), rec]));
@@ -514,6 +559,7 @@ function GrammarIssues({ issues, recommendations }: { issues: unknown; recommend
             ? `/grammar/${encodeURIComponent(rec.category)}/${encodeURIComponent(rec.slug)}`
               + (rec.anchor ? `#${encodeURIComponent(rec.anchor)}` : '')
             : '';
+          const practiceHref = grammarPracticeHrefFor(practiceMap, rec?.category, rec?.slug);
           return (
             <li className="flex gap-2" key={`${text}:${index}`}>
               <span aria-hidden="true" style={{ color: 'var(--av-error)', marginTop: 2, flexShrink: 0 }}>●</span>
@@ -522,16 +568,21 @@ function GrammarIssues({ issues, recommendations }: { issues: unknown; recommend
                 {href ? (
                   <>{' '}<a
                     href={href}
-                    onClick={() => {
-                      if (rec.rec_id) window.api.patch(
-                        `/api/grammar/recommendations/${encodeURIComponent(rec.rec_id)}/clicked`, {},
-                      ).catch(() => {});
-                    }}
+                    onClick={() => trackGrammarRecommendationClick(rec?.rec_id)}
                     rel="noopener"
                     style={{ color: 'var(--av-info)', fontSize: 11, textDecoration: 'underline', opacity: 0.85 }}
                     target="_blank"
                   >
                     → {rec.title || rec.slug}
+                  </a></>
+                ) : null}
+                {practiceHref ? (
+                  <>{' '}<a
+                    href={practiceHref}
+                    onClick={() => trackGrammarRecommendationClick(rec?.rec_id)}
+                    style={{ color: 'var(--av-primary)', fontSize: 11, fontWeight: 600, textDecoration: 'underline' }}
+                  >
+                    Luyện tập
                   </a></>
                 ) : null}
               </span>
@@ -840,7 +891,13 @@ function hasDetailedFeedback(feedback: any): boolean {
   );
 }
 
-function QuestionFeedback({ card }: { card: any }) {
+function QuestionFeedback({
+  card,
+  practiceMap,
+}: {
+  card: any;
+  practiceMap: ReadonlyMap<string, string>;
+}) {
   const feedback = card.feedback;
   return (
     <>
@@ -866,7 +923,11 @@ function QuestionFeedback({ card }: { card: any }) {
             Chế độ luyện tập — phản hồi dạng gợi ý (điểm mạnh, ngữ pháp, từ vựng, phát âm), không chấm theo 4 tiêu chí IELTS.
           </p>
           <BulletSection items={feedback?.strengths} title="Điểm mạnh" tone="var(--av-success)" />
-          <GrammarIssues issues={feedback?.grammar_issues} recommendations={feedback?.grammar_recommendations} />
+          <GrammarIssues
+            issues={feedback?.grammar_issues}
+            recommendations={feedback?.grammar_recommendations}
+            practiceMap={practiceMap}
+          />
           <BulletSection items={feedback?.vocabulary_issues} title="Lỗi từ vựng" tone="var(--av-warning)" />
           <VocabRecommendations recommendations={feedback?.vocab_recommendations} />
           <BulletSection items={feedback?.pronunciation_issues} title="Luyện phát âm — gợi ý chung" tone="var(--av-info)" />
@@ -922,11 +983,13 @@ function QuestionAccordion({
   activeAudio,
   onAudio,
   onDownload,
+  practiceMap,
 }: {
   cards: any[];
   activeAudio: string;
   onAudio: (key: string, url: string) => void;
   onDownload: (url: string, filename: string) => void;
+  practiceMap: ReadonlyMap<string, string>;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
@@ -995,7 +1058,7 @@ function QuestionAccordion({
               {card.cueReflection ? <p className="result-cue-card__reflection">{card.cueReflection}</p> : null}
             </div>
           ) : null}
-          <QuestionFeedback card={card} />
+          <QuestionFeedback card={card} practiceMap={practiceMap} />
         </div>
       </div>
     );
@@ -1024,6 +1087,15 @@ function ResultContent({
     rows: any[] | null;
   }>({ status: 'idle', rows: null });
   const [classAssignmentsAttempt, setClassAssignmentsAttempt] = useState(0);
+  const [grammarPracticeState, setGrammarPracticeState] = useState<KeyedState<Map<string, string>> | null>(null);
+  const grammarPracticeMap = grammarPracticeState?.key === requestKey ? grammarPracticeState.value : EMPTY_PRACTICE_MAP;
+  const hasGrammarSlug = useMemo(() => (
+    (Array.isArray(view.grammarResources) && view.grammarResources.some((item: any) => item?.category && item?.slug))
+    || (Array.isArray(view.cards) && view.cards.some((card: any) =>
+      card?.isPractice
+      && Array.isArray(card?.feedback?.grammar_recommendations)
+      && card.feedback.grammar_recommendations.some((rec: any) => rec?.category && rec?.slug)))
+  ), [view]);
   const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobUrls = useRef(new Set<string>());
@@ -1081,6 +1153,34 @@ function ResultContent({
     })();
     return () => abort.abort();
   }, [view.isClassTask, view.classTaskItemId, classAssignmentsAttempt]);
+
+  useEffect(() => {
+    if (!hasGrammarSlug) {
+      setGrammarPracticeState(null);
+      return undefined;
+    }
+    const abort = new AbortController();
+    let disposed = false;
+    (async () => {
+      try {
+        const payload = await window.api.getWith<unknown>(
+          '/api/grammar/exercises',
+          undefined,
+          { signal: abort.signal },
+        );
+        if (disposed || abort.signal.aborted) return;
+        setGrammarPracticeState({ key: requestKey, value: grammarPracticeIndex(payload) });
+      } catch {
+        if (!disposed && !abort.signal.aborted) {
+          setGrammarPracticeState({ key: requestKey, value: new Map() });
+        }
+      }
+    })();
+    return () => {
+      disposed = true;
+      abort.abort();
+    };
+  }, [hasGrammarSlug, requestKey]);
 
   const openNextAssignment = useCallback(async (row: any) => {
     if (openingNextInFlight.current) return;
@@ -1352,7 +1452,7 @@ function ResultContent({
         </section>
       ) : null}
 
-      <GrammarResources resources={view.grammarResources} />
+      <GrammarResources resources={view.grammarResources} practiceMap={grammarPracticeMap} />
       <KpWeakWidget requestKey={requestKey} />
 
       <section>
@@ -1363,6 +1463,7 @@ function ResultContent({
             cards={view.cards}
             onAudio={toggleAudio}
             onDownload={downloadAudio}
+            practiceMap={grammarPracticeMap}
           />
         </div>
       </section>
