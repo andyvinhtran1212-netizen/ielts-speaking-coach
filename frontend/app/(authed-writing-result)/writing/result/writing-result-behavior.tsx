@@ -418,14 +418,14 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
                 ))}
               </nav>
               <TabPanel active={tab === 'tongquan'} panel="tongquan">
-                {section('key-takeaways', '🎓 Key Takeaways')}{section('overview', '📊 Tổng quan')}{section('criteria', '🎯 4 tiêu chí IELTS')}{section('trajectory', '📈 Diễn biến band')}
+                {section('key-takeaways', '🎓 Điều cần nhớ')}{section('overview', '📊 Tổng quan')}{section('criteria', '🎯 4 tiêu chí IELTS')}{section('trajectory', '📈 Diễn biến band')}
               </TabPanel>
               <TabPanel active={tab === 'loi'} panel="loi">{section('mistakes', '❌ Lỗi cần sửa')}{section('recurring', '🔁 Lỗi lặp lại')}</TabPanel>
               <TabPanel active={tab === 'nangcao'} panel="nangcao">
-                {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Coherence')}{section('idea-development', '💡 Idea Development')}{section('counterargument', '⚖ Counterargument')}
+                {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
               </TabPanel>
               <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}{section('ai-content', '🤖 AI Detection')}</TabPanel>
-              {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Note từ giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
+              {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Ghi chú của giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
             </div>
             <aside className="essay-column" aria-label="Bài viết đã nộp">
               <section className="essay-section" id={v2 ? 'annotations' : undefined}>
