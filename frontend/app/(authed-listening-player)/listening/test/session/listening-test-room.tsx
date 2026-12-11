@@ -100,6 +100,7 @@ export type ListeningTestRoomProps = {
   onWriteRightChange(canWrite: boolean): void;
   lease?: ListeningRoomLease;
   nothingSavedAlarm?: { visible: boolean; onResendAll(): void };
+  soundCheck?: ReactNode;
 };
 
 const RULES_FULL = 'The recording plays once. You cannot rewind or restart it.';
@@ -145,7 +146,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
-    nothingSavedAlarm,
+    nothingSavedAlarm, soundCheck,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -175,6 +176,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
+        {soundCheck}
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}

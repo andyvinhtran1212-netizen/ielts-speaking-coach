@@ -60,6 +60,7 @@ function setupApi(opts: {
   apiGetWith.mockResolvedValue({ attempt_id: opts.inProgressAttempt?.attempt_id ?? 'att-sc-1', protocol: 'question-cas-v1', review_flags: [] });
   apiPost.mockResolvedValue({ renderer_affinity: 'next' });
   apiPostWith.mockImplementation(async (path: string) => {
+    if (path.includes('/write-lease')) return { token: 'tok-sc-1', ttl_seconds: 60 };
     if (path.includes('/renderer-affinity')) return { renderer_affinity: 'next' };
     if (path.includes('/attempts')) {
       created = true;
@@ -210,5 +211,64 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
     expect(within(box).getByText('The sample is not part of the test.')).toBeTruthy();
     expect(within(box).queryByText(/The timer has not started\./)).toBeNull();
     expect(screen.getByRole('button', { name: 'Resume test' })).toBeTruthy();
+  });
+
+  it('(f) renders Sound check in ListeningTestRoom prestart for write_guarded resume attempts and preserves prestart volume', async () => {
+    window.history.replaceState(null, '', '/listening/test/session?id=LIS-SC-1');
+    setupApi({
+      testType: 'full',
+      inProgressAttempt: {
+        attempt_id: 'att-guarded-1',
+        started_at: '2026-12-11T00:00:00Z',
+        renderer_affinity: 'next',
+        attempt_purpose: 'practice',
+        write_guarded: true,
+        answers: [{ q_num: 1, user_answer: 'library' }],
+      },
+    });
+    const { container } = render(<ListeningTestSession />);
+
+    const prestartShell = await waitFor(() => {
+      const el = container.querySelector('[data-exam-room-prestart]');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    const box = within(prestartShell).getByRole('region', { name: 'Sound check' });
+    expect(within(box).getByRole('button', { name: 'Play sample' })).toBeTruthy();
+    expect(within(box).getByText('The sample is not part of the test.')).toBeTruthy();
+    expect(within(box).queryByText(/The timer has not started\./)).toBeNull();
+
+    const sampleSlider = within(box).getByLabelText('Sound check volume') as HTMLInputElement;
+    fireEvent.change(sampleSlider, { target: { value: '50' } });
+    expect(sampleSlider.value).toBe('50');
+
+    fireEvent.click(within(prestartShell).getByRole('button', { name: 'Resume test' }));
+    const roomSlider = await screen.findByLabelText('Volume') as HTMLInputElement;
+    expect(roomSlider.value).toBe('50');
+    await waitFor(() => {
+      const roomAudio = container.querySelector('audio') as HTMLAudioElement;
+      expect(roomAudio).toBeTruthy();
+      expect(roomAudio.volume).toBe(0.5);
+    });
+  });
+
+  it('(g) ignores AbortError on fast sample pause and surfaces role=alert on sample load or non-abort playback failure', async () => {
+    window.history.replaceState(null, '', '/listening/test/session?id=LIS-SC-1');
+    setupApi({ testType: 'full' });
+    render(<ListeningTestSession />);
+
+    const box = await screen.findByRole('region', { name: 'Sound check' });
+    const sampleAudio = box.querySelector('audio') as HTMLAudioElement;
+    Object.defineProperty(sampleAudio, 'paused', { configurable: true, get: () => true });
+
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValueOnce(
+      Object.assign(new Error('interrupted'), { name: 'AbortError' }),
+    );
+    fireEvent.click(within(box).getByRole('button', { name: 'Play sample' }));
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1));
+    expect(within(box).queryByRole('alert')).toBeNull();
+
+    fireEvent.error(sampleAudio);
+    expect(await within(box).findByRole('alert')).toBeTruthy();
   });
 });

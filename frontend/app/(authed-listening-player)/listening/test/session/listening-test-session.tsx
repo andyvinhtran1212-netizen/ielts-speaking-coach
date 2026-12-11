@@ -1145,6 +1145,8 @@ export function ListeningTestSession() {
 
   const resume = useCallback(() => {
     if (!attempt) return;
+    sampleAudioRef.current?.pause();
+    setSamplePlaying(false);
     void enterAttempt(attempt, answersRef.current).catch((caught: any) => {
       setError('Không thể tiếp tục bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
     });
@@ -1152,6 +1154,8 @@ export function ListeningTestSession() {
 
   const startFresh = useCallback(async (opts?: { forceFresh?: boolean }) => {
     if (!params) return;
+    sampleAudioRef.current?.pause();
+    setSamplePlaying(false);
     setPhase('loading');
     try {
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
@@ -1346,9 +1350,11 @@ export function ListeningTestSession() {
     try {
       await sample.play();
       setSamplePlaying(true);
-    } catch {
+    } catch (caught: any) {
       setSamplePlaying(false);
-      setSampleError('Could not play the sound-check sample. Check your device audio and try again.');
+      if (caught?.name !== 'AbortError') {
+        setSampleError('Could not play the sound-check sample. Check your device audio and try again.');
+      }
     }
   }, [samplePlaying, volume]);
 
@@ -1776,17 +1782,18 @@ export function ListeningTestSession() {
   }, [applyLease]);
 
   useEffect(() => {
+    const sample = sampleAudioRef.current;
+    return () => {
+      sample?.pause();
+    };
+  }, []);
+
+  useEffect(() => {
     const clampedVolume = Math.min(1, Math.max(0, volume));
     const audio = audioRef.current;
     if (audio) audio.volume = clampedVolume;
     const sample = sampleAudioRef.current;
-    if (sample) {
-      sample.volume = clampedVolume;
-      if (phase !== 'prestart') {
-        sample.pause();
-        setSamplePlaying(false);
-      }
-    }
+    if (sample) sample.volume = clampedVolume;
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
   if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
@@ -1818,6 +1825,51 @@ export function ListeningTestSession() {
         ? 'Unable to load audio. Reload the audio; the test timer continues.'
         : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.')}
     /> : null;
+
+  const soundCheckSection = phase === 'prestart' && testData && !practice && !params?.mockEmbed ? (
+    <section className="ft-rules" aria-labelledby="listening-sound-check-title">
+      <h2 id="listening-sound-check-title">Sound check</h2>
+      <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
+      <p>The sample is not part of the test.{!resumeAvailable ? ' The timer has not started.' : ''}</p>
+      <div className="ft-audio-controls">
+        <button
+          className="ft-control-btn ghost"
+          type="button"
+          onClick={() => void toggleSampleAudio()}
+        >
+          {samplePlaying ? 'Pause sample' : 'Play sample'}
+        </button>
+        <label>
+          Volume{' '}
+          <input
+            aria-label="Sound check volume"
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(volume * 100)}
+            onChange={(event) => {
+              const next = Math.min(1, Math.max(0, Number(event.target.value) / 100));
+              if (sampleAudioRef.current) sampleAudioRef.current.volume = next;
+              setVolume(next);
+            }}
+          />
+        </label>
+      </div>
+      {sampleError ? <p className="ft-audio-error" role="alert">{sampleError}</p> : null}
+      <audio
+        ref={sampleAudioRef}
+        src="/audio/sound-check.mp3"
+        preload="none"
+        onPlay={() => setSamplePlaying(true)}
+        onPause={() => setSamplePlaying(false)}
+        onEnded={() => setSamplePlaying(false)}
+        onError={() => {
+          setSamplePlaying(false);
+          setSampleError('Could not load the sound-check sample. Check your connection and try again.');
+        }}
+      />
+    </section>
+  ) : null;
 
   if (examRoom) {
     // FR-001: the single branch point, after every hook.
@@ -1906,6 +1958,7 @@ export function ListeningTestSession() {
       reloadFromServer={reloadRoomFromServer}
       onWriteRightChange={onRoomWriteRight}
       nothingSavedAlarm={{ visible: nothingSavedVisible, onResendAll: resendEverything }}
+      soundCheck={soundCheckSection}
     />;
     if (phase === 'prestart' && isFullListeningEntry && !resumeAvailable && !mockSectionPermitted && (admissionRequired || testData)) {
       return (
@@ -1980,50 +2033,7 @@ export function ListeningTestSession() {
             <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
             <h1>{testData.title}</h1><p>{sections.length} parts · {total} questions</p>
             <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? 'You can pause, seek and replay the practice audio.' : 'The recording plays once. You cannot rewind or restart it.'}</li></ul></div>
-            {!practice && !params?.mockEmbed ? (
-              <section className="ft-rules" aria-labelledby="listening-sound-check-title">
-                <h2 id="listening-sound-check-title">Sound check</h2>
-                <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
-                <p>The sample is not part of the test.{!resumeAvailable ? ' The timer has not started.' : ''}</p>
-                <div className="ft-audio-controls">
-                  <button
-                    className="ft-control-btn ghost"
-                    type="button"
-                    onClick={() => void toggleSampleAudio()}
-                  >
-                    {samplePlaying ? 'Pause sample' : 'Play sample'}
-                  </button>
-                  <label>
-                    Volume{' '}
-                    <input
-                      aria-label="Sound check volume"
-                      type="range"
-                      min="0"
-                      max="100"
-                      value={Math.round(volume * 100)}
-                      onChange={(event) => {
-                        const next = Math.min(1, Math.max(0, Number(event.target.value) / 100));
-                        if (sampleAudioRef.current) sampleAudioRef.current.volume = next;
-                        setVolume(next);
-                      }}
-                    />
-                  </label>
-                </div>
-                {sampleError ? <p className="ft-audio-error" role="alert">{sampleError}</p> : null}
-                <audio
-                  ref={sampleAudioRef}
-                  src="/audio/sound-check.mp3"
-                  preload="none"
-                  onPlay={() => setSamplePlaying(true)}
-                  onPause={() => setSamplePlaying(false)}
-                  onEnded={() => setSamplePlaying(false)}
-                  onError={() => {
-                    setSamplePlaying(false);
-                    setSampleError('Could not load the sound-check sample. Check your connection and try again.');
-                  }}
-                />
-              </section>
-            ) : null}
+            {soundCheckSection}
             {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {answers.size} saved answers. Resume to keep your answers and audio position.</p> : null}
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
