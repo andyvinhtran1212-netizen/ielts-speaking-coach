@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ListeningDictationSession } from '@/app/(authed-listening-dictation)/listening/dictation/session/listening-dictation-session';
 import fillerGold from '../fixtures/dictation-filler-gold.json';
 
+const authState = vi.hoisted(() => ({ status: 'signed-in', user: { id: '00000000-0000-0000-0000-000000000456' } }));
 const route = vi.hoisted(() => ({ params: new URLSearchParams('test_id=test-1&section=1') }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => route.params }));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: 'signed-in', user: { id: '00000000-0000-0000-0000-000000000456' } }),
+  useAuth: () => authState,
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 
@@ -42,6 +43,8 @@ beforeEach(() => {
   calls.length = 0;
   practiceReplyQueue = [];
   writeGradeQueue = [];
+  authState.status = 'signed-in';
+  authState.user = { id: '00000000-0000-0000-0000-000000000456' };
   route.params = new URLSearchParams('test_id=test-1&section=1');
   vi.stubGlobal('crypto', { randomUUID: () => '550e8400-e29b-41d4-a716-446655440000' });
 
@@ -160,7 +163,7 @@ async function completeSectionWithOneWrong({ classItem }: { classItem?: string }
     () => ({ attempt_id: activeAttempt.attempt_id, sentence_idx: 1, ...makeLegacyGrade('I like tea.', 'I wrong', false) }),
   ];
 
-  render(<ListeningDictationSession />);
+  const view = render(<ListeningDictationSession />);
   fireEvent.change(await screen.findByLabelText('Câu trả lời câu 1'), { target: { value: 'Good morning.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
   await screen.findByRole('button', { name: 'Câu tiếp theo →' });
@@ -171,6 +174,7 @@ async function completeSectionWithOneWrong({ classItem }: { classItem?: string }
   await screen.findByRole('button', { name: 'Xem tổng kết' });
   fireEvent.click(screen.getByRole('button', { name: 'Xem tổng kết' }));
   await screen.findByText('✓ Đã lưu & xác nhận');
+  return view;
 }
 
 describe('DICT-RETRY-WRONG-1 retry wrong sentences on completion', () => {
@@ -289,10 +293,30 @@ describe('DICT-RETRY-WRONG-1 retry wrong sentences on completion', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Xem kết quả luyện lại' }));
     await screen.findByText('Lần này đúng hoàn toàn 0/1');
-    expect(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' })).toBeTruthy();
+    // Cumulative 5-attempt cap across retry rounds: starting a second round keeps the 5-attempt exhaustion!
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    await screen.findByText('Đã thử 5 lần, chuyển câu tiếp');
+    expect((screen.getByRole('button', { name: 'Kiểm tra câu' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Về tổng kết' }));
     await screen.findByText('TỔNG KẾT PHIÊN');
     expect(screen.getByText('0/1', { exact: true })).toBeTruthy();
+  });
+
+  it('clears retained attempt and hides retry CTA when account switches from A to B on the same retained session_id', async () => {
+    const view = await completeSectionWithOneWrong();
+    expect(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' })).toBeTruthy();
+
+    // Switch account from A -> B while URL now carries ?session_id=<id>
+    route.params = new URLSearchParams(window.location.search);
+    authState.user = { id: '00000000-0000-0000-0000-000000000999' };
+    window.api.get = vi.fn(() => new Promise(() => {}));
+
+    view.rerender(<ListeningDictationSession />);
+    await screen.findByText('Đang tải bài chép chính tả…');
+    expect(screen.queryByRole('button', { name: /Luyện lại .* câu còn sai/ })).toBeNull();
+    expect(window.api.get).toHaveBeenCalledWith(
+      '/api/listening/tests/dictation/session/00000000-0000-4000-8000-000000000999',
+    );
   });
 
   it('validates lexical-v2 practice responses via normalizeDictationGrade and survives retainReportUrl searchParams sync', async () => {

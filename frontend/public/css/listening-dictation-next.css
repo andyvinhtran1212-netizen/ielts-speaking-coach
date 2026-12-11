@@ -43,7 +43,7 @@
 .dict-next-picker button span { color: var(--av-text-muted); font-family: var(--av-font-mono); font-size: 12px; }
 
 .dict-next-workspace { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 16px; }
-.dict-next-retry-banner { grid-column: 1 / -1; padding: 10px 14px; border: 1px solid var(--av-border-subtle); border-radius: 12px; background: var(--av-surface-sunken); color: var(--av-brand-teal-700); font-size: 13px; font-weight: 700; }
+.dict-next-retry-banner { grid-column: 1 / -1; padding: 10px 14px; border: 1px solid var(--av-border-subtle); border-radius: 12px; background: var(--av-surface-sunken); color: var(--av-primary); font-size: 13px; font-weight: 700; }
 .dict-next-retry-note { margin: 8px 0 0; color: var(--av-text-secondary); font-size: 14px; }
 .dict-next-progress { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--av-border-subtle); }
 .dict-next-progress > div:first-child { display: grid; gap: 4px; }

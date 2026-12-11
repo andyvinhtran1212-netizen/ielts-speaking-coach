@@ -47,7 +47,7 @@ type RetryWrongState = {
   cursor: number;
   stage: 'active' | 'done';
   answer: string;
-  attemptsByIdx: Record<number, number>;
+  editing: boolean;
   latestGrades: Record<number, Result | null>;
   grading: boolean;
   error: string;
@@ -152,7 +152,8 @@ export function ListeningDictationSession() {
   const [flagging, setFlagging] = useState(false);
   const [flagged, setFlagged] = useState<Set<number>>(new Set());
   const [retryWrong, setRetryWrong] = useState<RetryWrongState | null>(null);
-  const retainedSessionIdRef = useRef('');
+  const [retryAttemptsByIdx, setRetryAttemptsByIdx] = useState<Record<number, number>>({});
+  const retainedSessionRef = useRef<{ sessionId: string; accountId: string } | null>(null);
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const [audioReady, setAudioReady] = useState(false);
   const attachAudio = useCallback((element: AudioPlayerElement | null) => {
@@ -245,7 +246,7 @@ export function ListeningDictationSession() {
     );
     clearConfirmedReceipt(receipt);
     if (accountRef.current !== receipt.accountId || sectionRunRef.current !== run) return canonical;
-    retainedSessionIdRef.current = canonical.session_id;
+    retainedSessionRef.current = { sessionId: canonical.session_id, accountId: receipt.accountId };
     setSection(reportSection(selected, canonical));
     setReport(canonical); setResults(resultsFromReport(canonical, canonical.total_sentences));
     setSaveState('saved'); setPendingReceipt(null);
@@ -257,7 +258,7 @@ export function ListeningDictationSession() {
     const canonical = normalizeDictationReceiptReport(payload, receipt, false);
     clearConfirmedReceipt(receipt);
     if (accountRef.current !== receipt.accountId || sectionRunRef.current !== run) return canonical;
-    retainedSessionIdRef.current = canonical.session_id;
+    retainedSessionRef.current = { sessionId: canonical.session_id, accountId: receipt.accountId };
     setSection(reportSection(selected, canonical));
     setReport(canonical); setResults(resultsFromReport(canonical, canonical.total_sentences));
     setSaveState('saved'); setPendingReceipt(null);
@@ -330,8 +331,9 @@ export function ListeningDictationSession() {
     sectionRunRef.current += 1;
     const run = sectionRunRef.current;
     audioRef.current?.pause?.();
-    retainedSessionIdRef.current = '';
+    retainedSessionRef.current = null;
     setRetryWrong(null);
+    setRetryAttemptsByIdx({});
     setSection(selected); setSentenceIndex(0); setAnswer(''); setGrading(false);
     setAttempt(null);
     setResults(new Array(selected.sentences.length).fill(null));
@@ -483,11 +485,18 @@ export function ListeningDictationSession() {
     if (!user?.id) return;
     const key = `${user.id}:${searchParams?.toString() || ''}`;
     if (bootKeyRef.current === key) return;
-    const retainAttempt = Boolean(params?.sessionId && retainedSessionIdRef.current === params.sessionId);
+    const retainAttempt = Boolean(
+      params?.sessionId
+      && retainedSessionRef.current?.sessionId === params.sessionId
+      && retainedSessionRef.current?.accountId === user.id,
+    );
     // Every query/account boot invalidates work from the previous live or
     // stored scope, including late grade/receipt ACKs in this same component.
     sectionRunRef.current += 1;
-    if (!retainAttempt) retainedSessionIdRef.current = '';
+    if (!retainAttempt) {
+      retainedSessionRef.current = null;
+      setRetryAttemptsByIdx({});
+    }
     setRetryWrong(null);
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());
     bootKeyRef.current = key;
@@ -546,7 +555,7 @@ export function ListeningDictationSession() {
       cursor: 0,
       stage: 'active',
       answer: '',
-      attemptsByIdx: {},
+      editing: true,
       latestGrades: {},
       grading: false,
       error: '',
@@ -561,8 +570,8 @@ export function ListeningDictationSession() {
   const gradeRetryWrong = useCallback(async () => {
     if (!section || !attempt || !retryWrong || retryWrong.stage !== 'active' || retryWrong.grading) return;
     const idx = retryWrong.queue[retryWrong.cursor];
-    const usedAttempts = retryWrong.attemptsByIdx[idx] || 0;
-    if (retryWrong.latestGrades[idx] || usedAttempts >= MAX_RETRY_WRONG_ATTEMPTS) return;
+    const usedAttempts = retryAttemptsByIdx[idx] || 0;
+    if (!retryWrong.editing || usedAttempts >= MAX_RETRY_WRONG_ATTEMPTS) return;
     if (!retryWrong.answer.trim()) {
       setRetryWrong((prev) => (prev ? { ...prev, error: 'Hãy gõ câu trả lời trước khi kiểm tra.' } : prev));
       return;
@@ -588,13 +597,14 @@ export function ListeningDictationSession() {
         listen_count: null,
         time_seconds: null,
       };
+      setRetryAttemptsByIdx((prev) => ({ ...prev, [idx]: (prev[idx] || 0) + 1 }));
       setRetryWrong((prev) => {
         if (!prev || prev.stage !== 'active' || prev.queue[prev.cursor] !== idx) return prev;
         return {
           ...prev,
           grading: false,
+          editing: false,
           error: '',
-          attemptsByIdx: { ...prev.attemptsByIdx, [idx]: (prev.attemptsByIdx[idx] || 0) + 1 },
           latestGrades: { ...prev.latestGrades, [idx]: retryResult },
         };
       });
@@ -606,20 +616,20 @@ export function ListeningDictationSession() {
         error: `Không chấm được câu trả lời. ${dictationErrorMessage(caught)}`,
       } : prev));
     }
-  }, [attempt, retryWrong, section, user?.id]);
+  }, [attempt, retryAttemptsByIdx, retryWrong, section, user?.id]);
 
   const resetRetryWrongCurrent = useCallback(() => {
     setRetryWrong((prev) => {
       if (!prev || prev.stage !== 'active') return prev;
       const idx = prev.queue[prev.cursor];
-      if ((prev.attemptsByIdx[idx] || 0) >= MAX_RETRY_WRONG_ATTEMPTS) return prev;
+      if ((retryAttemptsByIdx[idx] || 0) >= MAX_RETRY_WRONG_ATTEMPTS) return prev;
       return {
         ...prev,
+        editing: true,
         error: '',
-        latestGrades: { ...prev.latestGrades, [idx]: null },
       };
     });
-  }, []);
+  }, [retryAttemptsByIdx]);
 
   const advanceRetryWrong = useCallback(() => {
     audioRef.current?.pause?.();
@@ -630,10 +640,12 @@ export function ListeningDictationSession() {
       }
       const nextCursor = prev.cursor + 1;
       const nextIdx = prev.queue[nextCursor];
+      const nextResult = prev.latestGrades[nextIdx] || null;
       return {
         ...prev,
         cursor: nextCursor,
-        answer: prev.latestGrades[nextIdx]?.user_text || '',
+        answer: nextResult?.user_text || '',
+        editing: !nextResult,
         error: '',
       };
     });
@@ -785,7 +797,11 @@ export function ListeningDictationSession() {
   const canRetryWrong = Boolean(
     attempt
     && saveState === 'saved'
-    && (!params?.sessionId || retainedSessionIdRef.current === params.sessionId)
+    && (
+      !params?.sessionId
+      || (retainedSessionRef.current?.sessionId === params.sessionId
+          && retainedSessionRef.current?.accountId === user?.id)
+    )
     && wrongSentenceIndices.length > 0,
   );
   const policyVersion = report?.grading_version || attempt?.grading_version || pendingReceipt?.submission?.grading_version || LEGACY_DICTATION_POLICY;
@@ -794,8 +810,9 @@ export function ListeningDictationSession() {
   const retryTiming = retryActiveIdx != null ? (retryUnit?.timing || section?.timings?.[retryActiveIdx] || null) : null;
   const retryHints = retryActiveIdx != null ? (retryUnit?.hints || section?.hints?.[retryActiveIdx] || []) : [];
   const retryResult = retryActiveIdx != null ? (retryWrong?.latestGrades[retryActiveIdx] || null) : null;
-  const retryUsedAttempts = retryActiveIdx != null ? (retryWrong?.attemptsByIdx[retryActiveIdx] || 0) : 0;
+  const retryUsedAttempts = retryActiveIdx != null ? (retryAttemptsByIdx[retryActiveIdx] || 0) : 0;
   const retryAttemptsExhausted = retryUsedAttempts >= MAX_RETRY_WRONG_ATTEMPTS;
+  const retryShowResult = Boolean(retryResult && (!retryWrong?.editing || retryAttemptsExhausted));
   const retryPassedCount = retryWrong ? retryWrong.queue.filter((idx) => (retryWrong.latestGrades[idx]?.score ?? 0) >= 1).length : 0;
   const retryStillWrong = retryWrong ? retryWrong.queue.filter((idx) => (retryWrong.latestGrades[idx]?.score ?? 0) < 1) : [];
 
@@ -839,17 +856,17 @@ export function ListeningDictationSession() {
         {retryHints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{retryHints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
-        <textarea aria-label={`Câu trả lời câu ${retryActiveIdx + 1}`} value={retryWrong.answer} disabled={!!retryResult || retryWrong.grading || retryAttemptsExhausted} onChange={(event) => { const value = event.target.value; setRetryWrong((prev) => (prev ? { ...prev, answer: value, error: '' } : prev)); }} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); if (retryResult || retryAttemptsExhausted) advanceRetryWrong(); else void gradeRetryWrong(); } }} placeholder="Gõ câu bạn nghe được…" />
+        <textarea aria-label={`Câu trả lời câu ${retryActiveIdx + 1}`} value={retryWrong.answer} disabled={retryShowResult || retryWrong.grading || retryAttemptsExhausted} onChange={(event) => { const value = event.target.value; setRetryWrong((prev) => (prev ? { ...prev, answer: value, error: '' } : prev)); }} onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); if (retryShowResult || retryAttemptsExhausted) advanceRetryWrong(); else void gradeRetryWrong(); } }} placeholder="Gõ câu bạn nghe được…" />
         {retryWrong.error ? <p className="dict-next-inline-error" role="alert">{retryWrong.error}</p> : null}
-        {retryResult ? <div className="dict-next-result"><strong>{percentage(retryResult.score)} · {retryResult.correct_words ?? '—'}/{retryResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={retryResult} /></div> : null}
-        {retryAttemptsExhausted ? <p className="dict-next-inline-error" role="status">Đã thử 5 lần, chuyển câu tiếp</p> : null}
+        {retryShowResult && retryResult ? <div className="dict-next-result"><strong>{percentage(retryResult.score)} · {retryResult.correct_words ?? '—'}/{retryResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={retryResult} /></div> : null}
+        {retryAttemptsExhausted && (retryResult?.score ?? 0) < 1 ? <p className="dict-next-inline-error" role="status">Đã thử 5 lần, chuyển câu tiếp</p> : null}
         <div className="dict-next-actions">
-          {!retryResult || retryAttemptsExhausted ? (
+          {!retryShowResult || retryAttemptsExhausted ? (
             <button className="is-primary" type="button" disabled={retryWrong.grading || retryAttemptsExhausted} onClick={() => void gradeRetryWrong()}>{retryWrong.grading ? 'Đang chấm…' : 'Kiểm tra câu'}</button>
           ) : (
             <button type="button" onClick={resetRetryWrongCurrent}>Thử lại</button>
           )}
-          {retryResult || retryAttemptsExhausted ? (
+          {retryShowResult || retryAttemptsExhausted ? (
             <button className="is-primary" type="button" onClick={advanceRetryWrong}>{retryWrong.cursor + 1 < retryWrong.queue.length ? 'Câu tiếp theo →' : 'Xem kết quả luyện lại'}</button>
           ) : null}
           <button type="button" onClick={exitRetryWrong}>Về tổng kết</button>
