@@ -13,6 +13,7 @@ const {
   BYPASS_HEADERS,
   PRODUCTION_ORIGINS,
   isVercelToolbarCspNoise,
+  expectPublicLibraryChrome,
 } = require('./helpers');
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -93,8 +94,9 @@ test('navigation seam: Next → redirected legacy alias → Next keeps query/has
   // G06-T14 (b) (#2515) replaced the old hero, and its "IELTS Grammar Reference"
   // badge, with the Wiki home index; its heading is the stable marker now.
   await expect(page.locator('h1')).toHaveText('Grammar Wiki');
-  // Canonical chrome rendered + the pre-paint theme bootstrap honored storage.
-  await expect(page.locator('aver-chrome')).toBeAttached();
+  // Canonical React LibraryFrame/PublicShell chrome rendered (K-D52-S062 retired <aver-chrome> from public-content)
+  // + the pre-paint theme bootstrap honored storage.
+  await expectPublicLibraryChrome(page, expect);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
   // 3) Full-document navigation back to the Next route.
