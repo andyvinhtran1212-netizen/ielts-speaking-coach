@@ -410,7 +410,7 @@ it('fetches /api/grammar/exercises once and adds non-nested Luyện tập links 
 
   // Expand Q1 accordion to inspect GrammarIssues.
   const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
-  fireEvent.click(within(q1Card).getByRole('button'));
+  fireEvent.click(within(q1Card).getByRole('button', { name: /Q1/ }));
   const issuePracticeLinks = within(q1Card).getAllByRole('link', { name: 'Luyện tập' });
   expect(issuePracticeLinks).toHaveLength(1);
   expect(issuePracticeLinks[0].getAttribute('href')).toBe(
@@ -465,4 +465,119 @@ it('omits Luyện tập links when no grammar bank matches or when /api/grammar/
     expect(screen.getByText('Grammar Resources')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Luyện tập' })).toBeNull();
   }
+});
+
+it('speaks sample answers sentence-by-sentence, supports shadow mode, cancels on stop/unmount/hide, and fires analytics once', async () => {
+  const speak = vi.fn();
+  const cancel = vi.fn();
+  const postMock = vi.fn(async () => ({}));
+  class FakeUtterance {
+    text: string;
+    voice: any = null;
+    lang = '';
+    rate = 1;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+  const enGbVoice = { name: 'Daniel', lang: 'en-GB', default: false } as SpeechSynthesisVoice;
+  vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+  vi.stubGlobal('speechSynthesis', {
+    speak,
+    cancel,
+    getVoices: () => [enGbVoice],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { base: '', getWith: vi.fn(async () => []), get: vi.fn(async () => []), post: postMock },
+  });
+
+  api.session = session([
+    practiceResponse('q1', {
+      sample_answer: 'I enjoy quiet cafes. They help me relax!',
+    }),
+  ]);
+
+  const view = render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(q1Card).getByRole('button', { name: /Q1/ }));
+
+  const listenBtn = within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' });
+  fireEvent.click(listenBtn);
+  expect(speak).toHaveBeenCalledTimes(2);
+  expect(speak.mock.calls.map(([u]) => ({ text: u.text, rate: u.rate, lang: u.lang }))).toEqual([
+    { text: 'I enjoy quiet cafes.', rate: 0.9, lang: 'en-GB' },
+    { text: 'They help me relax!', rate: 0.9, lang: 'en-GB' },
+  ]);
+  expect(postMock).toHaveBeenCalledWith('/api/analytics/events', {
+    event_name: 'speaking_sample_listen',
+    event_data: { sentences: 2 },
+  });
+
+  fireEvent.click(within(q1Card).getByRole('button', { name: '■ Dừng' }));
+  expect(cancel).toHaveBeenCalled();
+
+  fireEvent.click(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' }));
+  expect(postMock.mock.calls.filter(([, body]) => body?.event_name === 'speaking_sample_listen')).toHaveLength(1);
+
+  fireEvent.click(within(q1Card).getByRole('button', { name: 'Nhại từng câu' }));
+  expect(within(q1Card).getByText('Câu 1/2')).toBeTruthy();
+  expect(speak).toHaveBeenCalledTimes(5);
+  expect(speak.mock.calls[4][0].text).toBe('I enjoy quiet cafes.');
+  expect(postMock).toHaveBeenCalledWith('/api/analytics/events', {
+    event_name: 'speaking_sample_shadow',
+    event_data: { sentences: 2 },
+  });
+
+  fireEvent.click(within(q1Card).getByRole('button', { name: 'Câu kế' }));
+  expect(within(q1Card).getByText('Câu 2/2')).toBeTruthy();
+  expect(speak.mock.calls[5][0].text).toBe('They help me relax!');
+
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  fireEvent(document, new Event('visibilitychange'));
+  expect(within(q1Card).queryByText('Câu 2/2')).toBeNull();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+
+  cancel.mockClear();
+  view.unmount();
+  expect(cancel).toHaveBeenCalled();
+});
+
+it('hides sample speech controls when speechSynthesis is absent or sample_answer has Vietnamese text', async () => {
+  vi.stubGlobal('speechSynthesis', undefined);
+  api.session = session([
+    practiceResponse('q1', { sample_answer: 'I enjoy quiet cafes.' }),
+  ]);
+
+  const first = render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(q1Card).getByRole('button', { name: /Q1/ }));
+  expect(within(q1Card).getByText('I enjoy quiet cafes.')).toBeTruthy();
+  expect(within(q1Card).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
+  expect(within(q1Card).queryByRole('button', { name: 'Nhại từng câu' })).toBeNull();
+  first.unmount();
+
+  vi.stubGlobal('speechSynthesis', {
+    speak: vi.fn(),
+    cancel: vi.fn(),
+    getVoices: () => [{ name: 'Daniel', lang: 'en-GB', default: true }],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  api.session = session([
+    practiceResponse('q1', { sample_answer: 'Đây là bài mẫu tiếng Việt.' }),
+  ]);
+
+  render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const card2 = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(card2).getByRole('button', { name: /Q1/ }));
+  expect(within(card2).getByText('Đây là bài mẫu tiếng Việt.')).toBeTruthy();
+  expect(within(card2).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
 });
