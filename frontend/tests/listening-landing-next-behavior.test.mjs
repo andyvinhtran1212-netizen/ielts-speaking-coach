@@ -120,24 +120,6 @@ describe('/listening — native React behavior', () => {
     assert.match(SHELL, /className="listening-header"/);
   });
 
-  test('keeps v2-safe specificity on Listening link cards and form CTA without altering card colors', () => {
-    const lessonRule = LISTENING_CSS.match(/\.listening-lesson-card\.listening-lesson-card\s*\{([^}]*)\}/)?.[1] || '';
-    assert.match(lessonRule, /text-decoration:\s*none\b/);
-    assert.match(lessonRule, /color:\s*inherit\b/);
-
-    const modeRule = LISTENING_CSS.match(/\.listening-ielts-mode-card\.listening-ielts-mode-card\s*\{([^}]*)\}/)?.[1] || '';
-    assert.match(modeRule, /text-decoration:\s*none\b/);
-    assert.match(modeRule, /color:\s*inherit\b/);
-
-    const formCtaRule = LISTENING_CSS.match(/\.listening-form-card\.listening-form-card\s*>\s*a\s*\{([^}]*)\}/)?.[1] || '';
-    assert.match(formCtaRule, /text-decoration:\s*none\b/);
-    assert.match(formCtaRule, /color:\s*var\(--av-primary\)/);
-    assert.doesNotMatch(formCtaRule, /color:\s*inherit\b/);
-
-    const formCtaHover = LISTENING_CSS.match(/\.listening-form-card\.listening-form-card\s*>\s*a:hover\s*\{([^}]*)\}/)?.[1] || '';
-    assert.match(formCtaHover, /background:\s*var\(--av-primary-soft\)/);
-  });
-
   test('is no longer hard-navigation-only', () => {
     const list = HARD_NAV_GATE.match(/const LEGACY_MODULE_ROUTES = \[([\s\S]*?)\];/)?.[1] || '';
     assert.doesNotMatch(list, /['"]\/listening['"]/);

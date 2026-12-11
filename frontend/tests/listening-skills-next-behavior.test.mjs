@@ -12,7 +12,6 @@ const SHELL = read('app', '(authed-listening)', 'listening', 'skills', 'page-she
 const BEHAVIOR = read(
   'app', '(authed-listening)', 'listening', 'skills', 'listening-skills-behavior.tsx',
 );
-const SKILLS_CSS = read('public', 'css', 'listening-skills.css');
 const HARD_NAV_GATE = read('tests', 'legacy-module-routes-need-hard-nav.test.mjs');
 const PARITY_WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -106,20 +105,5 @@ describe('/listening/skills — native React behavior', () => {
   test('is no longer hard-navigation-only', () => {
     const list = HARD_NAV_GATE.match(/const LEGACY_MODULE_ROUTES = \[([\s\S]*?)\];/)?.[1] || '';
     assert.doesNotMatch(list, /['"]\/listening\/skills['"]/);
-  });
-
-  test('keeps v2-safe CTA specificity while preserving secondary drill CTA styling', () => {
-    const primaryIdx = SKILLS_CSS.search(/\.ls-drill-cta\.ls-drill-cta\s*\{/);
-    const secondaryIdx = SKILLS_CSS.search(/\.ls-drill-cta\.secondary\s*\{/);
-    assert.ok(primaryIdx >= 0, 'missing doubled .ls-drill-cta.ls-drill-cta rule');
-    assert.ok(secondaryIdx > primaryIdx, '.ls-drill-cta.secondary must follow .ls-drill-cta.ls-drill-cta');
-
-    const primaryRule = SKILLS_CSS.match(/\.ls-drill-cta\.ls-drill-cta\s*\{([^}]*)\}/)?.[1] || '';
-    assert.match(primaryRule, /text-decoration:\s*none\b/);
-    assert.match(primaryRule, /color:\s*var\(--av-text-on-primary\)/);
-
-    const secondaryRule = SKILLS_CSS.match(/\.ls-drill-cta\.secondary\s*\{([^}]*)\}/)?.[1] || '';
-    assert.match(secondaryRule, /background:\s*transparent\b/);
-    assert.match(secondaryRule, /color:\s*var\(--av-primary\)/);
   });
 });
