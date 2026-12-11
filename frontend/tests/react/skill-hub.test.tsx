@@ -441,6 +441,7 @@ it('HUB-V2-FRAME-1: wraps SkillHub in .av2-root + LearnerShell with active Pract
   await screen.findByRole('region', { name: 'Kho bài luyện' });
 
   expect(view.container.querySelector('.av2-root')).toBeTruthy();
+  expect(view.container.querySelectorAll('main')).toHaveLength(1);
   expect(view.container.querySelector('aver-chrome')).toBeNull();
   const navs = screen.getAllByRole('navigation');
   expect(navs.some((nav) => within(nav).queryByRole('link', { name: /Luyện tập/ })?.getAttribute('aria-current') === 'page')).toBe(true);

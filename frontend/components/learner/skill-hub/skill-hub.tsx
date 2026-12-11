@@ -321,7 +321,7 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
     <div className={`av2-root ${av2FontClass}`}>
       <LearnerFrame>
         <div className={styles.page} data-skill-hub={skill}>
-          <main className={styles.main}>
+          <div className={styles.main}>
             <header className={styles.header}>
               {crumbs.length ? <Breadcrumb items={crumbs} /> : null}
               <h1 className={styles.heading}>{label}</h1>
@@ -329,7 +329,7 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
               {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
             </header>
             {body}
-          </main>
+          </div>
         </div>
       </LearnerFrame>
     </div>
