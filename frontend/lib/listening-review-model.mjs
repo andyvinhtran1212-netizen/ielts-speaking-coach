@@ -480,8 +480,8 @@ function expandExpectedCandidates(expected) {
   for (const raw of inputs) {
     const value = text(raw);
     if (!value) continue;
-    const parts = value.includes('/')
-      ? value.split(/\s*\/\s*/).map((part) => part.trim()).filter(Boolean)
+    const parts = /\s\/\s/.test(value)
+      ? value.split(/\s+\/\s+/).map((part) => part.trim()).filter(Boolean)
       : [value];
     for (const part of parts) {
       const groups = [...part.matchAll(/\([^()]+\)/g)];

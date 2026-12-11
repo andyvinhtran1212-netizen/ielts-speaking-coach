@@ -58,8 +58,9 @@ describe('nearMissSpelling & listeningReviewNearMiss (D-105)', () => {
     assert.equal(nearMissSpelling('apple', 'large apples'), null);
   });
 
-  test('checks multiple expected alternatives (slash-separated or array)', () => {
+  test('checks multiple expected alternatives (space-delimited slash or array) without splitting compact slashes', () => {
     assert.equal(nearMissSpelling('apple', 'banana / apples'), 'plural_s');
+    assert.equal(nearMissSpelling('inputs', 'input/output'), null);
     assert.equal(nearMissSpelling('ocurred', ['happened', 'occurred']), 'double_letter');
     assert.equal(
       listeningReviewNearMiss({
