@@ -53,6 +53,10 @@ describe('listening-card-facts model', () => {
       'Điểm tốt nhất 7',
     );
     assert.equal(
+      listeningCardScoreText({ user_best_score: 8, max_score: 0, score_mode: 'scored' }),
+      'Điểm tốt nhất 8',
+    );
+    assert.equal(
       listeningCardScoreText({
         user_best_score: null,
         max_score: 0,

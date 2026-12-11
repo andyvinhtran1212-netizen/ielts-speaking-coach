@@ -51,7 +51,8 @@ export function listeningCardScoreText(test) {
   }
   const bestScore = displayValue(test.bestScore ?? test.user_best_score ?? test.best_score);
   if (bestScore === null) return null;
-  const maxScore = displayValue(test.maxScore ?? test.max_score);
+  const rawMaxScore = test.maxScore ?? test.max_score;
+  const maxScore = positiveInteger(rawMaxScore) === null ? null : displayValue(rawMaxScore);
   const ratio = maxScore === null ? bestScore : `${bestScore}/${maxScore}`;
   const selfCheckCount = positiveInteger(test.selfCheckCount ?? test.self_check_count);
   const selfCheckSuffix = scoreMode === 'mixed' && selfCheckCount !== null
