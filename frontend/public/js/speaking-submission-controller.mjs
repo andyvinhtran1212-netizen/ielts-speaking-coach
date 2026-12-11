@@ -104,6 +104,28 @@ function classifySubmissionError(error, sessionId, questionId) {
     );
   }
 
+  if (detail && typeof detail === 'object') {
+    if (detail.error_code === 'insufficient_credits') {
+      const exhaustMessage = detail.credit_source === 'class'
+        ? 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi vẫn còn trên máy này.'
+        : 'Bạn đã hết lượt chấm AI. Xem khoá học và lượt AI trong Tài khoản. Bản ghi vẫn còn trên máy này.';
+      return new SpeakingSubmissionError(
+        'credits_exhausted',
+        exhaustMessage,
+        context,
+      );
+    }
+
+    if (detail.error_code === 'no_entitlement') {
+      return new SpeakingSubmissionError(
+        'no_entitlement',
+        (typeof detail.message === 'string' && detail.message)
+          || 'Tài khoản chưa có khoá học dùng được cho phần này.',
+        context,
+      );
+    }
+  }
+
   if (
     context.status === 500
     && detail

@@ -287,3 +287,21 @@ it('HUB-CREDITS-METERING-1: retry credit line and empty notice obey skill-hub me
     v4.unmount();
   }
 });
+
+it('CREDIT-ERROR-COPY-1: passes essay.credit_source="class" to CreditsEmptyNotice', async () => {
+  learnerV2.state = 'on';
+  const classRetryEssay = delivered({
+    review_mode: 'ai_instant',
+    credit_source: 'class',
+    retry_eligible: true,
+    retry_prompt_id: 'prompt-99',
+  });
+  mount(classRetryEssay, <WritingResultBehavior />, undefined, {}, {
+    skill: 'writing',
+    credits: { total: 0, metering: 'metered' },
+    degraded: [],
+  });
+  expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  expect(screen.getByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
+  expect(screen.queryByText(/Đăng ký lại khoá/)).toBeNull();
+});
