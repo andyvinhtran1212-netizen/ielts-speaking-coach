@@ -39,6 +39,7 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { createWritingRoomController, type RoomHost, type WritingRoomController } from './writing-exam-room-controller';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { createWritingAdmissionController, clearWritingAdmissionIntents, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 import { admitCorePlayer, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
@@ -1921,7 +1922,8 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (isDefinitiveSubmitRejection(err)) {
       helper.remove(accountId, assignmentId);
-      showSubmissionNotice('error', 'Không nộp được bài: ' + ((err && err.message) || 'yêu cầu bị từ chối'));
+      const rejection = learnerErrorMessage(err, 'yêu cầu bị từ chối');
+      if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
     } else {
       if (ms.draftRecovery === 'offered') {
         ms.draftRecovery = 'receipt_pending';

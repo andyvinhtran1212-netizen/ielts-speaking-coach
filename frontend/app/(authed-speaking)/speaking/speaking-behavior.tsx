@@ -27,6 +27,7 @@ import type { AuthMeWire } from '@/lib/auth-api';
 import { readAuthMeShared } from './read-auth-me-shared';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { isSpeakingApiReady } from '@/lib/speaking-api-readiness.mjs';
 import { createSpeakingStartController, clearSpeakingStartIntents } from '@/lib/speaking-start-intent.mjs';
@@ -391,7 +392,9 @@ function showStartError(errEl: HTMLElement | null, error: any, st: State, slot: 
     });
     return;
   }
-  errEl.textContent = 'Lỗi: ' + (error?.message || 'Không thể tạo buổi luyện.');
+  const startErrorMessage = learnerErrorMessage(error, 'Không thể tạo buổi luyện.');
+  if (startErrorMessage === null) return;
+  errEl.textContent = 'Lỗi: ' + startErrorMessage;
   if (!error?.canDiscardStart || !st.starter) return;
   const button = document.createElement('button');
   button.type = 'button';
