@@ -2,7 +2,8 @@
 
 // SPK-WEAK-PHONEME-1: reusable "Âm cần luyện" card reading persisted
 // speaking_progress_marks via GET /api/speaking/weak-phonemes. Hidden when
-// < 10 assessed sentences exist or on error so the Speaking page never stalls.
+// < 10 assessed sentences exist; shows a compact retryable error state on API
+// failures so failures are never swallowed silently.
 import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -17,15 +18,20 @@ export type WeakPhonemesPayload = ApiGetJson<'/api/speaking/weak-phonemes'>;
 const MIN_SAMPLE_COUNT = 10;
 const MAX_DISPLAY_ITEMS = 3;
 
-type ResolvedState = {
-  accountId: string;
-  payload: WeakPhonemesPayload;
-};
+type CardState =
+  | { status: 'resolved'; accountId: string; payload: WeakPhonemesPayload }
+  | { status: 'error'; accountId: string };
+
+function isAbortError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') return true;
+  return Boolean(error && typeof error === 'object' && 'name' in error && (error as { name?: unknown }).name === 'AbortError');
+}
 
 export function SpeakingWeakPhonemesCard() {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
-  const [resolved, setResolved] = useState<ResolvedState | null>(null);
+  const [cardState, setCardState] = useState<CardState | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     if (!accountId) return undefined;
@@ -33,14 +39,14 @@ export function SpeakingWeakPhonemesCard() {
     let disposed = false;
 
     void (async () => {
-      const ready = await whenGlobalReady(
-        () => Boolean(window.api?.getWith),
-        'window.api (speaking weak phonemes)',
-        { signal: controller.signal },
-      );
-      if (!ready || disposed || controller.signal.aborted) return;
-
       try {
+        const ready = await whenGlobalReady(
+          () => Boolean(window.api?.getWith),
+          'window.api (speaking weak phonemes)',
+          { signal: controller.signal },
+        );
+        if (!ready || disposed || controller.signal.aborted) return;
+
         const payload = await getBrowserJson(
           '/api/speaking/weak-phonemes',
           undefined,
@@ -48,10 +54,11 @@ export function SpeakingWeakPhonemesCard() {
           { noRedirect: true },
         );
         if (!disposed && !controller.signal.aborted && payload) {
-          setResolved({ accountId, payload });
+          setCardState({ status: 'resolved', accountId, payload });
         }
-      } catch {
-        // Optional insight card: hide silently when unavailable or unauthorized.
+      } catch (error) {
+        if (disposed || controller.signal.aborted || isAbortError(error)) return;
+        setCardState({ status: 'error', accountId });
       }
     })();
 
@@ -59,13 +66,45 @@ export function SpeakingWeakPhonemesCard() {
       disposed = true;
       controller.abort();
     };
-  }, [accountId]);
+  }, [accountId, retryCount]);
 
-  if (!accountId || !resolved || resolved.accountId !== accountId) {
+  if (!accountId || !cardState || cardState.accountId !== accountId) {
     return null;
   }
 
-  const { payload } = resolved;
+  if (cardState.status === 'error') {
+    return (
+      <section
+        aria-labelledby="speaking-weak-phonemes-error-title"
+        className={styles.card}
+        data-testid="speaking-weak-phonemes-error"
+        role="alert"
+      >
+        <div className={styles.errorRow}>
+          <div>
+            <h2 id="speaking-weak-phonemes-error-title" className={styles.title}>
+              Âm cần luyện
+            </h2>
+            <p className={styles.errorText}>
+              Không tải được dữ liệu phát âm. Vui lòng thử lại.
+            </p>
+          </div>
+          <button
+            type="button"
+            className={styles.retryButton}
+            onClick={() => {
+              setCardState(null);
+              setRetryCount((count) => count + 1);
+            }}
+          >
+            Thử lại
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const { payload } = cardState;
   const items = Array.isArray(payload.items)
     ? payload.items.slice(0, MAX_DISPLAY_ITEMS)
     : [];

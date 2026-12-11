@@ -88,3 +88,39 @@
   color: var(--av-text-secondary, var(--av-text-muted));
   overflow-wrap: anywhere;
 }
+
+.errorRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.errorText {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--av-error);
+}
+
+.retryButton {
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md, 0.5rem);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: 600 0.875rem var(--av-font-sans);
+  cursor: pointer;
+}
+
+.retryButton:hover {
+  border-color: var(--av-primary);
+  color: var(--av-primary);
+}
+
+.retryButton:focus-visible {
+  outline: 2px solid var(--av-primary);
+  outline-offset: 2px;
+}

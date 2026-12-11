@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const authState = vi.hoisted(() => ({
@@ -92,15 +92,52 @@ describe('SpeakingWeakPhonemesCard (SPK-WEAK-PHONEME-1)', () => {
     expect(screen.queryByTestId('speaking-weak-phonemes-card')).toBeNull();
   });
 
-  it('stays hidden on API error without crashing', async () => {
+  // PR #3153 P1 fix: non-abort API failures show a compact retryable error
+  // card instead of disappearing silently; clicking "Thử lại" re-fetches.
+  it('shows a retryable Vietnamese error state on API failure and recovers on retry', async () => {
+    const recoveredPayload: Payload = {
+      window_days: 30,
+      sample_count: 12,
+      items: [
+        {
+          symbol: 'th',
+          ipa: 'θ',
+          examples: ['think', 'bath'],
+          tip_vn: 'Lưỡi chạm răng trên.',
+          count: 5,
+        },
+      ],
+    };
+    const getWith = vi.fn()
+      .mockRejectedValueOnce(new Error('503'))
+      .mockResolvedValueOnce(recoveredPayload);
+    (window as any).api = { getWith };
+
+    render(<SpeakingWeakPhonemesCard />);
+
+    const errorBox = await screen.findByTestId('speaking-weak-phonemes-error');
+    expect(errorBox.getAttribute('role')).toBe('alert');
+    expect(screen.getByText('Không tải được dữ liệu phát âm. Vui lòng thử lại.')).toBeTruthy();
+    expect(screen.queryByTestId('speaking-weak-phonemes-card')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+
+    expect(await screen.findByTestId('speaking-weak-phonemes-card')).toBeTruthy();
+    expect(screen.queryByTestId('speaking-weak-phonemes-error')).toBeNull();
+    expect(getWith).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('/θ/')).toBeTruthy();
+  });
+
+  it('does not show the error state when the request fails with AbortError', async () => {
     const getWith = vi.fn(async () => {
-      throw new Error('503');
+      throw new DOMException('Aborted', 'AbortError');
     });
     (window as any).api = { getWith };
 
     render(<SpeakingWeakPhonemesCard />);
 
     await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('speaking-weak-phonemes-error')).toBeNull();
     expect(screen.queryByTestId('speaking-weak-phonemes-card')).toBeNull();
   });
 
