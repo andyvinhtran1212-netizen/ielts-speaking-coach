@@ -299,20 +299,25 @@ export function SpeakingShell() {
               </div>
 
               {/* Table (hidden until data loaded) */}
-              <div id="history-table-wrap" className="hidden overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr style={{ background: "var(--av-surface-sunken)", borderBottom: "1px solid var(--av-border-subtle)" }}>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Ngày</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Part</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chế độ</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chủ đề</th>
-                      <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Band</th>
-                      <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Xem lại</th>
-                    </tr>
-                  </thead>
-                  <tbody id="history-tbody" style={{ borderTop: "1px solid var(--av-border-subtle)" }}></tbody>
-                </table>
+              <div id="history-table-wrap" className="hidden speaking-history-wrap">
+                <div className="speaking-history-scroll-shell">
+                  <div className="overflow-x-auto speaking-history-scroll">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr style={{ background: "var(--av-surface-sunken)", borderBottom: "1px solid var(--av-border-subtle)" }}>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Ngày</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Part</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chế độ</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chủ đề</th>
+                          <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Band</th>
+                          <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Xem lại</th>
+                        </tr>
+                      </thead>
+                      <tbody id="history-tbody" style={{ borderTop: "1px solid var(--av-border-subtle)" }}></tbody>
+                    </table>
+                  </div>
+                </div>
+                <p className="speaking-history-swipe-hint">Vuốt ngang để xem Band</p>
               </div>
 
             </div>
