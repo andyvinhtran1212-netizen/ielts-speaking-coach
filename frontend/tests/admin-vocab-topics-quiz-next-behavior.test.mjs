@@ -48,7 +48,8 @@ describe('Admin Topics + Quick-Check native ownership', () => {
     assert.match(QUIZ, /dry_run=false&topic_id=/);
     assert.match(QUIZ, /normalizeImportResult/);
     assert.match(QUIZ, /const canonical = await fetchBanks\(skill\)/);
-    assert.match(QUIZ, /Không tự động retry write này/);
+    // S076-VOCAB-ADMIN-DOD-1 localized the one-shot write error copy to Vietnamese.
+    assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/);
     assert.match(QUIZ, /mutationLock\.current/);
     assert.match(QUIZ, /const \[committed, setCommitted\] = useState\(false\)/);
     assert.match(QUIZ, /!!preview && !committed/);
