@@ -1,6 +1,11 @@
 import type { Metadata } from 'next';
 
+import { getSiteInfo } from '@/lib/site-info';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
+
 import { LoginBehavior } from './login-behavior';
+
+export const instant = false;
 
 export const metadata: Metadata = {
   title: 'Đăng nhập — Aver Learning',
@@ -28,7 +33,13 @@ function GoogleIcon() {
   );
 }
 
-export default function LoginPage() {
+export default async function LoginPage() {
+  let contact = emptySiteInfo().contact;
+  try {
+    contact = (await getSiteInfo()).contact;
+  } catch {
+    contact = emptySiteInfo().contact;
+  }
   return (
     <div className="lx-shell">
       <aside className="lx-pitch" aria-label="Giới thiệu Aver Learning">
@@ -63,7 +74,7 @@ export default function LoginPage() {
           <div className="lx-form-card">
             <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
             <p className="lx-form-subheading">Đăng nhập bằng Google để vào học hoặc nhập <strong>mã kích hoạt</strong> từ lớp học của bạn.</p>
-            <LoginBehavior googleIcon={<GoogleIcon />} />
+            <LoginBehavior googleIcon={<GoogleIcon />} contact={contact} />
           </div>
         </main>
       </section>
