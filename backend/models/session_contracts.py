@@ -117,6 +117,7 @@ class SessionResponse(SessionWireModel):
     submission_revision: str | None = None
     persisted_at: str | None = None
     duration_seconds: float | None = None
+    words_per_minute: float | None = None
     audio_url: str | None = None
     audio_playback_url: str | None = None
     audio_available: bool = False

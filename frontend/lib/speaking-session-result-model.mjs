@@ -423,6 +423,17 @@ function responseBandPills(response, feedback, isPractice, isContentPurged = fal
   return pills;
 }
 
+function speechRateCopy(response, isContentPurged = false) {
+  if (!response || isContentPurged) return null;
+  const wpm = numeric(response.words_per_minute);
+  const duration = numeric(response.duration_seconds);
+  if (wpm == null || wpm <= 0 || duration == null || duration < 3) return null;
+  const roundedWpm = Math.round(wpm);
+  const roundedSeconds = Math.round(duration);
+  if (roundedWpm <= 0 || roundedSeconds <= 0) return null;
+  return `Tốc độ nói: ${roundedWpm} từ/phút (cả câu trả lời, ${roundedSeconds} giây)`;
+}
+
 function responseCards(questions, responses, audioUrlMap, isContentPurged = false) {
   const byQuestion = new Map(responses.map((response) => [String(response?.question_id || ''), response]));
   return questions.map((question, index) => {
@@ -458,6 +469,7 @@ function responseCards(questions, responses, audioUrlMap, isContentPurged = fals
       statusMessage,
       isPractice,
       bandPills: responseBandPills(response, feedback, isPractice, isContentPurged, gradingFailed),
+      speechRateText: speechRateCopy(response, isContentPurged),
       warnings: warnings(feedback),
       transcript: response?.transcript
         ? transcriptSegments(response.transcript, feedback?.grammar_check)
