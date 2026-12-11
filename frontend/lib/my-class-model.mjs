@@ -280,8 +280,16 @@ export function courseNeedsAction(row) {
       .includes(row.courseAction);
 }
 
+/** Attach `from=my-class` to a returned Writing result path only when opened from My Class. */
+export function classWritingResultHref(resultPath, from = null) {
+  if (typeof resultPath !== 'string' || !WRITING_RESULT_PATH.test(resultPath)) return null;
+  if (from !== 'my-class') return resultPath;
+  const sep = resultPath.includes('?') ? '&' : '?';
+  return `${resultPath}${sep}from=my-class`;
+}
+
 /** One canonical action decision for both current and history groups. */
-export function assignmentAction(row) {
+export function assignmentAction(row, options) {
   if (row?.assignment?.skill === 'grammar'
       && row.assignment.content?.assignmentType === 'grammar_lesson') {
     if (row.submittedAt || (row.isMissing && row.state === 'opened')) {
@@ -294,7 +302,10 @@ export function assignmentAction(row) {
     // (not a dead `closed` button) because an overdue essay can still be viewed
     // and, if the teacher left it open, submitted late there.
     if (row.reviewState === 'returned' && row.resultPath) {
-      return { kind: 'result', label: 'Xem kết quả' };
+      const href = options?.from === 'my-class' ? classWritingResultHref(row.resultPath, 'my-class') : null;
+      return href
+        ? { kind: 'result', label: 'Xem kết quả', href }
+        : { kind: 'result', label: 'Xem kết quả' };
     }
     if (row.submittedAt) return { kind: 'review', label: 'Xem bài đã nộp' };
     if (row.isMissing) return { kind: 'review', label: 'Mở bài viết' };
