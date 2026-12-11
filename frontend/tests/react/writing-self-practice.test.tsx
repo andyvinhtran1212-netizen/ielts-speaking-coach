@@ -1095,3 +1095,425 @@ describe('WRITINGSELF-0106 (D-020) dashboard & result UI', () => {
     expect(document.getElementById('writing-submit-notice')!.textContent).toContain('đã được nộp thành công');
   });
 });
+
+describe('WR-T2-OUTLINE-A-1 self-practice Task 2 optional outline panel', () => {
+  const savedInnerWidth = window.innerWidth;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: savedInnerWidth });
+  });
+
+  it('persists outline in localStorage across reload, keeps it out of network payloads, and clears it on submit', async () => {
+    const patchCalls: Array<{ path: string; body: any }> = [];
+    const postCalls: Array<{ path: string; body: any }> = [];
+    searchState.set('tab', 'prompt-bank');
+
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Học viên A' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/tips') return { tips: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return {
+            enabled: true,
+            prompts: [{ id: 'p-t2', task_type: 'task2', title: 'Public Transit', prompt_text: 'Discuss transit spending.' }],
+          };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string, body: any) => {
+        postCalls.push({ path, body });
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-outline-1',
+            prompt_id: 'p-t2',
+            status: 'in_progress',
+            draft_text: '',
+            word_count: 0,
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-t2', task_type: 'task2', title: 'Public Transit', prompt_text: 'Discuss transit spending.' },
+            quota: { limit: 3, used: 0, remaining: 3 },
+          };
+        }
+        if (path === '/api/writing/self-practice/sessions/sp-outline-1/submit') {
+          return { session_id: 'sp-outline-1', essay_id: 'e-t2-1', status: 'submitted', is_flagged: false };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (path: string, body: any) => {
+        patchCalls.push({ path, body });
+        return { session_id: 'sp-outline-1', word_count: 10, elapsed_seconds: 5 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    const panel = document.getElementById('sp-outline-panel') as HTMLDetailsElement;
+    expect(panel.classList.contains('hidden')).toBe(false);
+    expect(panel.open).toBe(true);
+    // Zero tips matching outline => link hidden.
+    expect(document.getElementById('sp-outline-samples-link')!.classList.contains('hidden')).toBe(true);
+
+    const thesisInput = document.getElementById('sp-outline-thesis') as HTMLTextAreaElement;
+    const body1Input = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
+    const body2Input = document.getElementById('sp-outline-body2') as HTMLTextAreaElement;
+    expect(thesisInput.maxLength).toBe(2000);
+    expect(body1Input.maxLength).toBe(2000);
+    expect(body2Input.maxLength).toBe(2000);
+
+    fireEvent.input(thesisInput, { target: { value: 'SECRET_OUTLINE_THESIS' } });
+    fireEvent.input(body1Input, { target: { value: 'SECRET_OUTLINE_BODY1' } });
+    fireEvent.input(body2Input, { target: { value: 'SECRET_OUTLINE_BODY2' } });
+
+    const key = 'aver:writing-sp-outline:v1:u-sp-1:sp-outline-1';
+    expect(window.localStorage.getItem(key)).toContain('SECRET_OUTLINE_THESIS');
+
+    // Simulate reload: unmount, remount, reopen session -> outline restored.
+    cleanup();
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    expect((document.getElementById('sp-outline-thesis') as HTMLTextAreaElement).value).toBe('SECRET_OUTLINE_THESIS');
+    expect((document.getElementById('sp-outline-body1') as HTMLTextAreaElement).value).toBe('SECRET_OUTLINE_BODY1');
+    expect((document.getElementById('sp-outline-body2') as HTMLTextAreaElement).value).toBe('SECRET_OUTLINE_BODY2');
+
+    // Write essay + save + submit -> zero network calls may include outline text; localStorage cleared after submit.
+    const essayTextarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    essayTextarea.value = 'Public transport reduces traffic jams across crowded urban centers.';
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchCalls.length).toBeGreaterThan(0));
+
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+    await waitFor(() => expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true));
+
+    const allPayloads = JSON.stringify([...patchCalls, ...postCalls]);
+    expect(allPayloads).not.toContain('SECRET_OUTLINE_THESIS');
+    expect(allPayloads).not.toContain('SECRET_OUTLINE_BODY1');
+    expect(allPayloads).not.toContain('SECRET_OUTLINE_BODY2');
+    expect(window.localStorage.getItem(key)).toBeNull();
+  });
+
+  it('hides outline panel for Task 1, exam_only self-practice, and assigned essays', async () => {
+    searchState.set('tab', 'prompt-bank');
+    const assignedDetail = {
+      assignment: { id: 'a-t2', created_at: '2026-12-04T00:00:00Z', writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } },
+      draft: { draft_text: '' },
+      timer: { time_limit_minutes: 40, remaining_seconds: 2400 },
+    };
+    const api = {
+      get: vi.fn(async (path: string) => {
+        if (path === '/api/writing/my-assignments/a-t2') return assignedDetail;
+        return {};
+      }),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') {
+          return {
+            student: { full_name: 'Học viên A' },
+            assignments: [{ id: 'a-t2', status: 'in_progress', created_at: '2026-12-04T00:00:00Z', writing_prompts: { id: 'pa', task_type: 'task2', title: 'Assigned T2', prompt_text: 'Assigned topic' } }],
+          };
+        }
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return {
+            enabled: true,
+            prompts: [
+              { id: 'p-t1', task_type: 'task1_academic', title: 'Chart', prompt_text: 'Describe the chart.' },
+              { id: 'p-exam', task_type: 'task2', title: 'Exam Mock', prompt_text: 'Mock prompt.', exam_only: true },
+            ],
+          };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        if (path === '/api/writing/my-assignments/a-t2') return assignedDetail;
+        return {};
+      }),
+      postWith: vi.fn(async (path: string) => {
+        if (path.endsWith('/start')) return { started: true, timer: { time_limit_minutes: 40, remaining_seconds: 2400 } };
+        return {};
+      }),
+      post: vi.fn(async (path: string, body: any) => {
+        if (path.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        if (path === '/api/writing/self-practice/sessions') {
+          if (body.prompt_id === 'p-t1') {
+            return {
+              session_id: 'sp-t1',
+              prompt_id: 'p-t1',
+              draft_text: '',
+              elapsed_seconds: 0,
+              paste_events: [],
+              prompt: { id: 'p-t1', task_type: 'task1_academic', title: 'Chart', prompt_text: 'Describe chart.' },
+            };
+          }
+          return {
+            session_id: 'sp-exam',
+            prompt_id: 'p-exam',
+            draft_text: '',
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-exam', task_type: 'task2', exam_only: true, title: 'Exam Mock', prompt_text: 'Mock prompt.' },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async () => ({})),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t1"]')).toBeTruthy());
+
+    // 1) Task 1 self-practice -> hidden
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t1"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    fireEvent.click(document.getElementById('modal-close')!);
+
+    // 2) exam_only Task 2 -> hidden
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-exam"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+    expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    fireEvent.click(document.getElementById('modal-close')!);
+
+    // 3) Assigned essay Task 2 via assignment_id -> hidden
+    cleanup();
+    window.history.replaceState({}, '', '/writing/dashboard?assignment_id=a-t2');
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => {
+      expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false);
+      expect(document.getElementById('modal-prompt-title')!.textContent).toBe('Assigned T2');
+    });
+    expect(document.getElementById('sp-outline-panel')!.classList.contains('hidden')).toBe(true);
+    window.history.replaceState({}, '', '/writing/dashboard?tab=prompt-bank');
+  });
+
+  it('collapses at <=640px, tracks /api/analytics/events on open, avoids false paste on self-outline copy, and opens Mẹo viết outline (task_2 + both)', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    searchState.set('tab', 'prompt-bank');
+    const analyticsCalls: any[] = [];
+    const patchPayloads: any[] = [];
+
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Học viên A' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/tips') {
+          return {
+            tips: [
+              { id: 'tip-o-t2', task_type: 'task_2', content_type: 'outline', title: 'Dàn bài Opinion Task 2', body_markdown: 'Intro + 2 Body' },
+              { id: 'tip-o-both', task_type: 'both', content_type: 'outline', title: 'Dàn bài Chung Task 1 & 2', body_markdown: 'General outline' },
+              { id: 'tip-o-t1', task_type: 'task_1', content_type: 'outline', title: 'Dàn bài Task 1 Only', body_markdown: 'Overview' },
+              { id: 'tip-tip-t2', task_type: 'task_2', content_type: 'tip', title: 'Mẹo Task 2 Không Phải Outline', body_markdown: 'Tip body' },
+            ],
+          };
+        }
+        if (path === '/api/writing/prompt-bank') {
+          return {
+            enabled: true,
+            prompts: [{ id: 'p-t2-mob', task_type: 'task2', title: 'Urban Green', prompt_text: 'Topic' }],
+          };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string, body: any) => {
+        if (path === '/api/analytics/events') {
+          analyticsCalls.push(body);
+          return { ok: true };
+        }
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-mob-1',
+            prompt_id: 'p-t2-mob',
+            draft_text: '',
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-t2-mob', task_type: 'task2', title: 'Urban Green', prompt_text: 'Topic' },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (_path: string, body: any) => {
+        patchPayloads.push(body);
+        return { session_id: 'sp-mob-1', word_count: 15, elapsed_seconds: 10 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2-mob"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2-mob"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    // 1) Mobile <=640px starts collapsed by default; analytics has NOT fired yet.
+    const panel = document.getElementById('sp-outline-panel') as HTMLDetailsElement;
+    expect(panel.open).toBe(false);
+    expect(analyticsCalls.length).toBe(0);
+
+    // 2) Opening panel fires /api/analytics/events once.
+    panel.open = true;
+    fireEvent(panel, new Event('toggle'));
+    expect(analyticsCalls).toEqual([{
+      event_name: 'writing_sp_outline_open',
+      event_data: { session_id: 'sp-mob-1', prompt_id: 'p-t2-mob', task_type: 'task2' },
+    }]);
+
+    // 3) Copy own >=50-char outline note into essay -> does NOT record paste event.
+    const ownNote = 'Public parks improve mental well-being and encourage daily physical activity across urban areas.';
+    const body1Input = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
+    fireEvent.input(body1Input, { target: { value: ownNote } });
+    fireEvent.copy(body1Input);
+
+    const essayTextarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    fireEvent.paste(essayTextarea, { clipboardData: { getData: () => ownNote } });
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(1));
+    expect(patchPayloads[0].paste_events).toEqual([]);
+
+    // 4) External >=50-char paste -> DOES record paste event.
+    const externalNote = 'This completely unrelated external essay snippet was pasted from somewhere else entirely.';
+    fireEvent.paste(essayTextarea, { clipboardData: { getData: () => externalNote } });
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(2));
+    expect(patchPayloads[1].paste_events.length).toBe(1);
+    expect(patchPayloads[1].paste_events[0].char_count).toBe(externalNote.length);
+
+    // 5) Sample link visible (2 matching outlines) -> clicking opens Mẹo viết filtered to task_2 + both & outline.
+    const samplesLink = document.getElementById('sp-outline-samples-link')!;
+    await waitFor(() => expect(samplesLink.classList.contains('hidden')).toBe(false));
+    fireEvent.click(samplesLink);
+
+    await waitFor(() => {
+      expect(document.getElementById('submit-modal')!.classList.contains('hidden')).toBe(true);
+      expect(document.getElementById('content-tips')!.classList.contains('hidden')).toBe(false);
+    });
+    const tipsList = document.getElementById('tips-list')!;
+    await waitFor(() => {
+      expect(tipsList.textContent).toContain('Dàn bài Opinion Task 2');
+    });
+    expect(tipsList.textContent).toContain('Dàn bài Chung Task 1 & 2');
+    expect(tipsList.textContent).not.toContain('Dàn bài Task 1 Only');
+    expect(tipsList.textContent).not.toContain('Mẹo Task 2 Không Phải Outline');
+  });
+
+  it('logs chunked external pastes into outline fields, enforces >200 block on essay, and exempts cutting own 60+ char outline notes', async () => {
+    searchState.set('tab', 'prompt-bank');
+    const patchPayloads: any[] = [];
+    const api = {
+      get: vi.fn(async () => ({})),
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/api/student/permissions') return { writing: true };
+        if (path === '/api/writing/my-assignments') return { student: { full_name: 'Học viên A' }, assignments: [] };
+        if (path === '/api/writing/my-essays') return { essays: [] };
+        if (path === '/api/writing/tips') return { tips: [] };
+        if (path === '/api/writing/prompt-bank') {
+          return { enabled: true, prompts: [{ id: 'p-t2-sec', task_type: 'task2', title: 'Paste Security', prompt_text: 'Topic' }] };
+        }
+        if (path === '/api/writing/self-practice/eligibility') {
+          return { enabled: true, eligible: true, limit: 3, used: 0, remaining: 3, active_sessions: [] };
+        }
+        return {};
+      }),
+      post: vi.fn(async (path: string) => {
+        if (path === '/api/writing/self-practice/sessions') {
+          return {
+            session_id: 'sp-sec-1',
+            prompt_id: 'p-t2-sec',
+            draft_text: '',
+            elapsed_seconds: 0,
+            paste_events: [],
+            prompt: { id: 'p-t2-sec', task_type: 'task2', title: 'Paste Security', prompt_text: 'Topic' },
+          };
+        }
+        return {};
+      }),
+      patch: vi.fn(async (_path: string, body: any) => {
+        patchPayloads.push(body);
+        return { session_id: 'sp-sec-1', word_count: 10, elapsed_seconds: 5 };
+      }),
+    };
+    Object.defineProperty(window, 'api', { configurable: true, value: api });
+
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2-sec"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2-sec"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    const body1Input = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
+    const essayTextarea = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+
+    // 1) Cutting >= 60 chars of learner's own outline note (clearing field value) -> 0 paste_events when pasted into essay.
+    const cutNote = 'Reducing private car use lowers emissions and improves air quality in dense city centers.';
+    fireEvent.input(body1Input, { target: { value: cutNote } });
+    fireEvent.cut(body1Input);
+    fireEvent.input(body1Input, { target: { value: '' } });
+    fireEvent.paste(essayTextarea, { clipboardData: { getData: () => cutNote } });
+
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(1));
+    expect(patchPayloads[0].paste_events).toEqual([]);
+
+    // 2) Chunked external pastes (180 chars x 3) into outline + copying >200 chars out to essay -> blocked & paste_events recorded.
+    const chunk1 = 'A'.repeat(180);
+    const chunk2 = 'B'.repeat(180);
+    const chunk3 = 'C'.repeat(180);
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => chunk1 } });
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => chunk2 } });
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => chunk3 } });
+
+    const combined = `${chunk1}${chunk2}${chunk3}`;
+    fireEvent.input(body1Input, { target: { value: combined } });
+    fireEvent.copy(body1Input);
+    fireEvent.paste(essayTextarea, { clipboardData: { getData: () => combined } });
+
+    expect(document.getElementById('modal-notice')!.textContent).toContain('Không dán được đoạn dài 540 ký tự');
+
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(2));
+    expect(patchPayloads[1].paste_events.map((e: any) => e.char_count)).toEqual([180, 180, 180, 540]);
+
+    // 3) External 120-char paste into outline before reload stays tainted after reload so copying to essay still logs paste_events.
+    const externalShort = 'External essay snippet pasted into outline before reloading page. '.repeat(2).trim();
+    expect(externalShort.length).toBeGreaterThanOrEqual(50);
+    expect(externalShort.length).toBeLessThanOrEqual(200);
+    fireEvent.paste(body1Input, { clipboardData: { getData: () => externalShort } });
+    fireEvent.input(body1Input, { target: { value: externalShort } });
+
+    cleanup();
+    render(<><WritingShell /><WritingBehavior /></>);
+    await waitFor(() => expect(document.querySelector('[data-pb-write-id="p-t2-sec"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('[data-pb-write-id="p-t2-sec"]')!);
+    await waitFor(() => expect(document.getElementById('modal-content')!.classList.contains('hidden')).toBe(false));
+
+    const reloadedBody1 = document.getElementById('sp-outline-body1') as HTMLTextAreaElement;
+    const reloadedEssay = document.getElementById('modal-essay-textarea') as HTMLTextAreaElement;
+    expect(reloadedBody1.value).toBe(externalShort);
+    fireEvent.copy(reloadedBody1);
+    fireEvent.paste(reloadedEssay, { clipboardData: { getData: () => externalShort } });
+    fireEvent.click(document.getElementById('modal-btn-save')!);
+    await waitFor(() => expect(patchPayloads.length).toBe(3));
+    expect(patchPayloads[2].paste_events.map((e: any) => e.char_count)).toEqual([externalShort.length]);
+  });
+});

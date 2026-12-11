@@ -4,6 +4,8 @@
 // — dựng lại từ đầu làm gãy cascade CSS và chỉ phát hiện được nhờ so ảnh chụp.
 // Ở đây còn một ràng buộc mạnh hơn: tầng hành vi (PR sau) với tay vào DOM theo **id**
 // và **class**, giống khuôn `home-behavior.tsx` + `speaking-behavior.tsx`. Trang này
+
+import { OUTLINE_FIELD_MAX_CHARS } from '@/lib/writing-task2-outline.mjs';
 // có ~60+ id riêng biệt; đổi tên bất kỳ chỗ nào là hỏng cả hai bản.
 //
 // ICON LUCIDE NHÚNG THẲNG, KHÔNG DÙNG `data-lucide` — CÓ CHỦ Ý.
@@ -367,6 +369,67 @@ export function WritingShell() {
                 {/* In-page notice for a blocked long paste (replaces the
                      browser alert box; filled by showModalNotice). */}
                 <div id="modal-notice" className="wd-submit-notice hidden" role="status"></div>
+
+                {/* WR-T2-OUTLINE-A-1: optional local-only 3-line outline for self-practice Task 2. */}
+                <details id="sp-outline-panel" className="wd-sp-outline hidden">
+                  <summary id="sp-outline-summary" className="wd-sp-outline__summary">
+                    <span className="wd-sp-outline__title">Dàn ý (tuỳ chọn)</span>
+                    <span className="wd-sp-outline__meta">Chỉ lưu trên máy này</span>
+                  </summary>
+                  <div id="sp-outline-fields" className="wd-sp-outline__body">
+                    <div className="wd-sp-outline__field">
+                      <label htmlFor="sp-outline-thesis" className="wd-sp-outline__label">Quan điểm</label>
+                      <textarea id="sp-outline-thesis"
+                                className="wd-sp-outline__input"
+                                rows={2}
+                                maxLength={OUTLINE_FIELD_MAX_CHARS}
+                                placeholder="Ví dụ: Đồng ý phần lớn — nêu rõ lập trường..."
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                data-gramm="false"
+                                data-gramm_editor="false"
+                                data-enable-grammarly="false"></textarea>
+                    </div>
+                    <div className="wd-sp-outline__field">
+                      <label htmlFor="sp-outline-body1" className="wd-sp-outline__label">Ý 1 + ví dụ</label>
+                      <textarea id="sp-outline-body1"
+                                className="wd-sp-outline__input"
+                                rows={2}
+                                maxLength={OUTLINE_FIELD_MAX_CHARS}
+                                placeholder="Luận điểm chính 1 và 1 ví dụ cụ thể..."
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                data-gramm="false"
+                                data-gramm_editor="false"
+                                data-enable-grammarly="false"></textarea>
+                    </div>
+                    <div className="wd-sp-outline__field">
+                      <label htmlFor="sp-outline-body2" className="wd-sp-outline__label">Ý 2 + ví dụ</label>
+                      <textarea id="sp-outline-body2"
+                                className="wd-sp-outline__input"
+                                rows={2}
+                                maxLength={OUTLINE_FIELD_MAX_CHARS}
+                                placeholder="Luận điểm chính 2 và 1 ví dụ cụ thể..."
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
+                                data-gramm="false"
+                                data-gramm_editor="false"
+                                data-enable-grammarly="false"></textarea>
+                    </div>
+                    <div className="wd-sp-outline__footer">
+                      <a id="sp-outline-samples-link"
+                         className="wd-sp-outline__samples-link hidden"
+                         href="/writing/dashboard?tab=tips&tip_task=task_2&tip_type=outline">Xem dàn bài mẫu Task 2</a>
+                      <span className="wd-sp-outline__hint">Không gửi khi nộp bài</span>
+                    </div>
+                  </div>
+                </details>
 
                 {/* Essay textarea — Grammarly + autocorrect + spellcheck disabled */}
                 <textarea id="modal-essay-textarea"
