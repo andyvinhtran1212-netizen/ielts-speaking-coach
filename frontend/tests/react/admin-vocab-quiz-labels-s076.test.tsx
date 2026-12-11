@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminVocabQuizImport } from '@/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import';
+import { metadata as quizMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/quiz/page';
 
 const params = vi.hoisted(() => new URLSearchParams());
 vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
@@ -42,6 +43,10 @@ describe('AdminVocabQuizImport Vietnamese labels (K-D52-S076)', () => {
     const { container } = render(<AdminVocabQuizImport />);
 
     expect(screen.getByRole('heading', { name: 'Quick‑Check Quiz', exact: true })).toBeTruthy();
+    expect(quizMetadata.title).toBe('Kiểm tra nhanh Từ vựng · Quản trị');
+    expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
+    expect(screen.getByText('Chưa chọn tệp')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Xóa tệp' })).toBeTruthy();
     expect(screen.getByText('01 · Kiểm tra')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Nhập một ngân hàng câu hỏi' })).toBeTruthy();
     expect(screen.getByText('02 · Xem trước')).toBeTruthy();

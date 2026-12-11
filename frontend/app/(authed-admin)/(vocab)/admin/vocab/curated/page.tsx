@@ -4,8 +4,8 @@ import { AdminAccessGate } from '@/components/admin-access-gate';
 import { AdminVocabEditorial } from './admin-vocab-editorial';
 
 export const metadata: Metadata = {
-  title: 'Curated learning units · Admin',
-  description: 'Review inbox, version diff và publication controls cho Vocab Curated.',
+  title: 'Biên tập học liệu Từ vựng · Quản trị',
+  description: 'Hộp chờ duyệt, so sánh phiên bản và kiểm soát xuất bản cho học liệu Từ vựng tinh chọn.',
   robots: { index: false, follow: false },
 };
 

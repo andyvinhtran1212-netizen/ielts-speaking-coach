@@ -484,7 +484,7 @@ await page.route('**/*', async (route) => {
 await stubAdminMfaStatus(page);
 
 await page.goto(`${BASE}/admin/vocab`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Vocabulary workspace', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Không gian Từ vựng', exact: true }).waitFor();
 check('hub qua backend-owned admin gate', requests.some((item) => item.path === '/auth/me'));
 check('hub ưu tiên bộ từ theo lớp và giữ đủ workspace hiện có', await page.locator('a.avv-card').count() === 11
   && await page.locator('a.avv-card').first().getAttribute('href') === '/admin/vocab/sets'
@@ -898,7 +898,7 @@ console.log(JSON.stringify({ exerciseRequests: requests.slice(exerciseRequestSta
 
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.goto(`${BASE}/admin/vocab`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Vocabulary workspace', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Không gian Từ vựng', exact: true }).waitFor();
 check('desktop hub dùng hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('.avv-grid')).gridTemplateColumns.split(' ').length === 2));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));
