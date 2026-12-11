@@ -1,12 +1,14 @@
 """Service-role reader for streak sources without direct learner RLS/column GRANTs.
 
-`class_assignment_items` (mig 177), `vocab_unit_attempts` (mig 235),
-`reading_test_attempts` / `listening_test_attempts` (`submitted_at` revoked from
-`authenticated` in mig 306), and `writing_self_practice_sessions` (mig 515)
-cannot be read directly via a learner JWT client. Keeping their narrowly scoped
-`user_id` lookup in this separate service-role module lets `dashboard_aggregator`
-and `routers/dashboard` remain strictly JWT-scoped for all learner-RLS tables
-while ensuring cross-skill streak parity across all surfaces.
+`class_assignment_items` (mig 177), `mock_exam_sittings` (mig 146),
+`vocab_unit_attempts` (mig 235), `reading_test_attempts` /
+`listening_test_attempts` (`submitted_at` revoked from `authenticated` in mig 306),
+and `writing_self_practice_sessions` (mig 515) cannot be read directly via a
+learner JWT client (`writing_assignments` is included in `STUDENT_STUDY_SOURCES`
+via the same single `students` lookup). Keeping their narrowly scoped `user_id`
+lookup in this separate service-role module lets `dashboard_aggregator` and
+`routers/dashboard` remain strictly JWT-scoped for all learner-RLS tables while
+ensuring cross-skill streak parity across all surfaces.
 """
 
 from __future__ import annotations
@@ -49,28 +51,13 @@ def collect_restricted_study_days(
         except Exception as exc:
             logger.debug("restricted study_day source %s failed: %s", table, type(exc).__name__)
 
-    try:
-        s_res = (
-            supabase_admin.table("students")
-            .select("id")
-            .eq("user_id", user_id)
-            .limit(1)
-            .execute()
+    days.update(
+        study_day.collect_student_study_days(
+            supabase_admin,
+            user_id,
+            cutoff_iso=cutoff_iso,
+            log_prefix="restricted study_day",
         )
-        student_rows = s_res.data or []
-        student_id = student_rows[0].get("id") if student_rows else None
-        if student_id:
-            days.update(
-                study_day._fetch_table_days(
-                    supabase_admin,
-                    "class_assignment_items",
-                    "student_id",
-                    str(student_id),
-                    "submitted_at",
-                    cutoff_iso=cutoff_iso,
-                )
-            )
-    except Exception as exc:
-        logger.debug("restricted study_day class_assignment_items failed: %s", type(exc).__name__)
+    )
 
     return days
