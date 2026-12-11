@@ -275,3 +275,37 @@ it('the room hides the page header and site bar while shown and gives them back'
   expect(header.style.display).toBe('grid');
   chrome.remove(); header.remove(); css.remove();
 });
+
+it.each([true, false])('manual card shows saved-word context copy in source modal (drill=%s)', async (drillOn) => {
+  setFlag(drillOn);
+  const manualStack = {
+    stack_id: 'auto:due',
+    cards: [
+      {
+        id: CARD_A,
+        headword: 'mitigate',
+        definition_vi: 'giảm nhẹ',
+        example_sentence: 'Trees mitigate urban heat.',
+        context_sentence: 'Policies mitigate carbon emissions.',
+        source_type: 'manual',
+        review: null,
+      },
+    ],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/api/flashcards/stacks/')) return new Response(JSON.stringify(manualStack));
+    return new Response('{}', { status: 404 });
+  }));
+
+  render(<FlashcardStudyPlayer />);
+  fireEvent.click(await screen.findByRole('button', { name: drillOn ? 'Lật thẻ' : 'Lật thẻ xem nghĩa' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem câu gốc' }));
+
+  const dialog = await screen.findByRole('dialog', { name: 'Câu bạn đã lưu' });
+  expect(within(dialog).getByText('Ngữ cảnh cá nhân')).toBeTruthy();
+  expect(within(dialog).getByText('Policies mitigate carbon emissions.')).toBeTruthy();
+  expect(
+    within(dialog).getByText('Câu được lưu cùng từ này. Nếu câu đến từ bài nói của bạn, câu có thể còn lỗi ngữ pháp.'),
+  ).toBeTruthy();
+  expect(dialog.textContent).not.toContain('chép lại từ bài nói');
+});

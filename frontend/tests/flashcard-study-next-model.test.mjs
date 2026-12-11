@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  flashcardSourceCopy,
   nextIntervalLabel,
   normalizePersonalStack,
   normalizePublicStack,
@@ -98,5 +99,22 @@ describe('flashcard-study canonical review ACK', () => {
     const normalized = normalizePersonalStack({ stack_id: 'auto:recent', cards: [personalCard] }, 'auto:recent');
     assert.equal(nextIntervalLabel(normalized.cards[0], 'again'), 'Hôm nay');
     assert.equal(nextIntervalLabel(normalized.cards[0], 'good'), '10 ngày');
+  });
+
+  test('flashcardSourceCopy preserves Speaking copy and uses saved-word copy for manual/null/unknown', () => {
+    const speakingCopy = {
+      title: 'Câu gốc của bạn',
+      note: 'Đây là câu chép lại từ bài nói và có thể còn lỗi ngữ pháp.',
+    };
+    const savedCopy = {
+      title: 'Câu bạn đã lưu',
+      note: 'Câu được lưu cùng từ này. Nếu câu đến từ bài nói của bạn, câu có thể còn lỗi ngữ pháp.',
+    };
+    for (const sourceType of ['used_well', 'needs_review', 'upgrade_suggested']) {
+      assert.deepEqual(flashcardSourceCopy(sourceType), speakingCopy);
+    }
+    assert.deepEqual(flashcardSourceCopy('manual'), savedCopy);
+    assert.deepEqual(flashcardSourceCopy(null), savedCopy);
+    assert.deepEqual(flashcardSourceCopy('grammar_lab_internal'), savedCopy);
   });
 });
