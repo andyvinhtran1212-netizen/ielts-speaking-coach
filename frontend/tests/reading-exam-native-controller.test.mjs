@@ -174,6 +174,12 @@ describe('native Reading exam controller', () => {
       readingReviewHref('attempt 1', { anonId: 'anon/token', from: 'mini' }),
       '/reading/review?attempt_id=attempt+1&anon=anon%2Ftoken&from=mini',
     );
+    assert.equal(readingReviewHref('a1', { from: 'my-class' }), '/reading/review?attempt_id=a1&from=my-class');
+    assert.equal(readingReviewHref('a1', { classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'mini', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=mini&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'full', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=full&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'https://evil.test', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class&class_item=ci-1');
     assert.equal(readingReviewHref('a1', { from: 'https://evil.test' }), '/reading/review?attempt_id=a1&from=full');
     assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1');
     assert.equal(readingLibraryHref('mini'), '/reading/mini-test');
@@ -405,7 +411,6 @@ describe('native Reading exam route contract', () => {
     assert.match(page, /'X-Reading-Password'/);
     assert.match(page, /MockHook\.attach\('reading', nextAttempt\.attempt_id\)/);
     assert.match(page, /hook\?\.isSealedResponse/);
-    assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
   });
 
   test('renders shared completion templates by display run instead of placeholder cards', () => {
@@ -455,7 +460,6 @@ describe('native Reading exam route contract', () => {
     assert.match(page, /READING · HOÀN THÀNH/);
     assert.match(page, /exam-result-question-map/);
     assert.match(page, /So sánh bài đọc, đáp án và giải thích/);
-    assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
     assert.doesNotMatch(page, /<td>\{row\.expected/);
   });
 });

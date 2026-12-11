@@ -95,6 +95,7 @@
 .mrr-essay-actions { display: flex; align-items: center; gap: var(--av-space-2); flex-wrap: wrap; }
 
 .mrr-speaking > label, .mrr-speaking-grid label, .mrr-comment { display: grid; gap: 6px; color: var(--av-text-secondary); font-size: 12px; font-weight: 700; }
+.mrr-machine-bands { margin: 0 0 var(--av-space-3); padding: var(--av-space-2) var(--av-space-3); border: 1px solid var(--av-border-subtle); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); color: var(--av-text-secondary); font-size: 13px; }
 .mrr-speaking textarea, .mrr-speaking input, .mrr-band-card textarea, .mrr-band-card input { width: 100%; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; }
 .mrr-speaking textarea, .mrr-band-card textarea { padding: var(--av-space-3); resize: vertical; }
 .mrr-speaking input, .mrr-band-card input[type='number'] { min-height: 42px; padding: 0 var(--av-space-3); }

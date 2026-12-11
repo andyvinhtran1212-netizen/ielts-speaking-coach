@@ -16,6 +16,7 @@ import { useEffect, useRef } from 'react';
 
 import type { AuthMeWire } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 
 // api.js is deferred; effects can run before it. Same readiness pattern the
 // AuthProvider uses for the supabase client.
@@ -186,7 +187,8 @@ export function ProfileBehavior() {
             // 400 validation / 403 / 503 kill switch: api.js already coerces
             // detail.message (vd. "Tính năng này đang tạm khóa…") into
             // err.message — legacy toast format shows it verbatim.
-            showToast('Lỗi: ' + (err?.message || err), true);
+            const saveMsg = learnerErrorMessage(err, 'Không lưu được thay đổi.');
+            if (saveMsg) showToast('Lỗi: ' + saveMsg, true);
           }
         } finally {
           inflightRef.current.delete(controller);

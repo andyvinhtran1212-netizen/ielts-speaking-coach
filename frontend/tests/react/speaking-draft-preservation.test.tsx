@@ -33,7 +33,7 @@ it('opens with no draft bar or notice when nothing was edited or restored, on an
     expect(el('speaking-draft-controls').hidden).toBe(true);expect(el('speaking-draft-notice').textContent).toBe('');
     mode('practice');edit('prac-custom-q','typed');
     expect(el('speaking-draft-controls').hidden).toBe(false);
-    expect(el('speaking-draft-notice').textContent).toContain(ok?'đã được lưu':'chưa được lưu');
+    expect(el('speaking-draft-notice').textContent).toContain(ok?'đã được lưu':'chưa lưu được nháp');
     view.unmount();window.sessionStorage.clear();
   }
   support.ok=false;get.mockImplementation(async(path:string)=>{if(path==='/auth/me')throw Error('offline');return [];});
@@ -150,7 +150,7 @@ it('preserves early edits in another panel and an explicit discard while account
 });
 it('shows unsaved preparation before account confirmation without assigning it to storage',()=>{
   auth.status='initial-loading';auth.user=null;mount();mode('practice');edit('prac-custom-q','unconfirmed');
-  expect(el('speaking-draft-controls').hidden).toBe(false);expect(el('speaking-draft-notice').textContent).toContain('chưa được lưu');
+  expect(el('speaking-draft-controls').hidden).toBe(false);expect(el('speaking-draft-notice').textContent).toContain('chưa lưu được nháp');
   expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).toBeNull();expect(post).not.toHaveBeenCalled();
 });
 it('does not expose a saved modal until fresh permissions authorize that mode',async()=>{
@@ -207,7 +207,7 @@ it('shows unsaved preparation inside the modal before account confirmation and c
   auth.status='initial-loading';auth.user=null;const view=mount();await act(async()=>{});click('history-empty-start');click('tab-myq');edit('myq-input','fresh modal');
   expect(el('speaking-draft-controls').hidden).toBe(true);
   expect(el('speaking-modal-draft-controls').hidden).toBe(false);
-  expect(el('speaking-modal-draft-notice').textContent).toContain('chưa được lưu');
+  expect(el('speaking-modal-draft-notice').textContent).toContain('chưa lưu được nháp');
   expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).toBeNull();
   auth.status='signed-out';view.rerender(<><SpeakingShell/><SpeakingBehavior/></>);
   expect(el('topic-modal').hidden).toBe(true);expect(el('speaking-draft-controls').hidden).toBe(true);
@@ -241,6 +241,57 @@ it('conceals unconfirmed account and BFCache text then requires a current sessio
   await act(async()=>resolve({data:{session:{user:{id:'B'}}}}));await waitFor(()=>expect(input('prac-custom-q').value).toBe('private B'));expect(post).not.toHaveBeenCalled();
 });
 it('keeps input usable and reports unsaved when persistence is unavailable; copied DOM is not a draft',async()=>{
-  const set=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('quota')});let view=mount();await ready();mode('practice');edit('prac-custom-q','editable');expect(input('prac-custom-q').value).toBe('editable');expect(el('speaking-draft-notice').textContent).toContain('chưa được lưu');
+  const set=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('quota')});let view=mount();await ready();mode('practice');edit('prac-custom-q','editable');expect(input('prac-custom-q').value).toBe('editable');expect(el('speaking-draft-notice').textContent).toContain('chưa lưu được nháp');
   view.unmount();set.mockRestore();window.sessionStorage.clear();view=mount();await ready();input('prac-custom-q').value='browser-restored';view.unmount();mount();await ready();expect(input('prac-custom-q').value).toBe('');expect(post).not.toHaveBeenCalled();expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).not.toContain('browser-restored');
+});
+
+it('SPK-DRAFT-FALSE-NOTICE-1: suppresses false unavailable notice on mode clicks and profile errors until an actual edit occurs', async () => {
+  const NEW_MSG = 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.';
+  support.ok = false;
+
+  // (1) Clicking mode cards without editing keeps notice empty; (2) typing 1 char shows new copy
+  let view = mount();
+  await ready();
+  await greeted();
+  mode('practice');
+  expect(el('speaking-draft-notice').textContent).toBe('');
+  mode('partbpart');
+  expect(el('speaking-draft-notice').textContent).toBe('');
+  mode('fulltest');
+  expect(el('speaking-draft-notice').textContent).toBe('');
+  mode('practice');
+  edit('prac-custom-q', 'a');
+  expect(el('speaking-draft-notice').textContent).toBe(NEW_MSG);
+  view.unmount();
+
+  // (3) Changing a topic select marks the scope edited and shows the new copy
+  view = mount();
+  await ready();
+  mode('practice');
+  expect(el('speaking-draft-notice').textContent).toBe('');
+  await waitFor(() => expect(input('prac-topic-select').disabled).toBe(false));
+  fireEvent.change(input('prac-topic-select'), { target: { value: 'Approved topic' } });
+  expect(el('speaking-draft-notice').textContent).toBe(NEW_MSG);
+  click('speaking-draft-discard');
+  expect(el('speaking-draft-notice').textContent).toBe(NEW_MSG);
+  view.unmount();
+
+  // (3') Profile read failure after clicking only a mode card without editing keeps notice empty
+  let rejectProfile!: (err: Error) => void;
+  get.mockImplementation(async (path: string) => {
+    if (path === '/auth/me') {
+      return new Promise((_resolve, reject) => {
+        rejectProfile = reject;
+      });
+    }
+    return [];
+  });
+  view = mount();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/auth/me'));
+  mode('practice');
+  expect(el('speaking-draft-notice').textContent).toBe('');
+  await act(async () => {
+    rejectProfile(new Error('profile read failed'));
+  });
+  expect(el('speaking-draft-notice').textContent).toBe('');
 });

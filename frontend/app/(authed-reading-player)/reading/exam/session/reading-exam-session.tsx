@@ -663,7 +663,7 @@ function QuestionRun({ run, part, answers, saveStates, flagged, flagReady, curre
   </section>;
 }
 
-export function ResultView({ result, title, attemptId, anonId, from, sittingId, testId, testType, module, adminPreview, share, classItem, onRetry }: {
+export function ResultView({ result, title, attemptId, anonId, from: rawFrom, sittingId, testId, testType, module, adminPreview, share, classItem, onRetry }: {
   result: any;
   title: string;
   attemptId: string | null;
@@ -678,6 +678,7 @@ export function ResultView({ result, title, attemptId, anonId, from, sittingId, 
   classItem?: string | null;
   onRetry?: () => void;
 }) {
+  const from = rawFrom || (classItem ? 'my-class' : null);
   const [nextTest, setNextTest] = useState<NextReadingTestLink | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -748,7 +749,7 @@ export function ResultView({ result, title, attemptId, anonId, from, sittingId, 
         <section className="exam-result-next-step" aria-labelledby="reading-next-title">
           <div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="reading-next-title">Làm gì tiếp</h2><p>{examResultNextStepSummaryVi(outcomes, 'So sánh bài đọc, đáp án và giải thích chi tiết từng câu.')}</p></div>
           <div className="exam-result-actions">
-            {attemptId ? <a className="exam-btn exam-btn--primary" href={readingReviewHref(attemptId, { anonId, from, sittingId })}>Xem lại đáp án <span aria-hidden="true">→</span></a> : null}
+            {attemptId ? <a className="exam-btn exam-btn--primary" href={readingReviewHref(attemptId, { anonId, from, sittingId, classItem })}>Xem lại đáp án <span aria-hidden="true">→</span></a> : null}
             {onRetry ? <button className="exam-btn" type="button" onClick={onRetry}>Làm lại đề này</button> : null}
             {nextTest ? <a className="exam-btn exam-btn--primary" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}
             <a className="exam-btn" href={readingLibraryHref(from, sittingId)}>Về danh sách đề</a>
@@ -1715,7 +1716,7 @@ export function ReadingExamSession() {
     title={test?.title || 'IELTS Reading Practice Test'}
     attemptId={attempt?.attempt_id || null}
     anonId={anonCapability() || null}
-    from={params?.from || null}
+    from={params?.from || (params?.classItem ? 'my-class' : null)}
     sittingId={params?.sittingId || null}
     testId={test?.test_id || params?.testId || null}
     testType={(test as any)?.test_type || null}

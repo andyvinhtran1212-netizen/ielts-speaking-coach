@@ -170,6 +170,38 @@ export function mockOverallReady(s) {
   return s.banded_skill_count >= need && s.overall != null && s.overall !== '';
 }
 
+function releaseTimestamp(s) {
+  if (!s || typeof s.released_at !== 'string' || !s.released_at) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(s.released_at);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+/**
+ * Pick the most recently released mock sitting whose backend readiness confirms
+ * an Overall (`banded_skill_count >= overall_min_skills`), ordered by
+ * `released_at` (not API `created_at` order). Shared by Home and `/progress`.
+ */
+export function latestReleasedOverall(sittings) {
+  const list = Array.isArray(sittings)
+    ? sittings
+    : Array.isArray(sittings?.sittings)
+      ? sittings.sittings
+      : [];
+  let best = null;
+  let bestTime = Number.NEGATIVE_INFINITY;
+  for (const s of list) {
+    if (!s || s.released !== true || !mockOverallReady(s)) continue;
+    const overall = Number(s.overall);
+    if (!Number.isFinite(overall) || overall < 0 || overall > 9) continue;
+    const ts = releaseTimestamp(s);
+    if (!best || ts > bestTime) {
+      best = { ...s, overall };
+      bestTime = ts;
+    }
+  }
+  return best;
+}
+
 export function isSkillComingSoon(skillData) {
   return Boolean(skillData && skillData.status === 'coming_soon');
 }

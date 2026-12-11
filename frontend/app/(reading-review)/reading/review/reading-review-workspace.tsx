@@ -29,6 +29,7 @@ import {
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
+  readingReviewTimeSummary,
   readingReviewTotals,
   readingSkillPracticeHref,
   splitReviewProse,
@@ -54,6 +55,7 @@ import {
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
 import { getBrowserJson } from '@/lib/browser-api';
+import { useClassReviewNextStep } from '@/lib/class-review-next';
 import {
   READING_MULTI_WEAK_ERROR_MODEL,
   READING_MULTI_WEAK_TIMEOUT_MS,
@@ -700,6 +702,7 @@ export function ReadingReviewWorkspace() {
   const currentItems = useMemo(() => allCurrentItems.filter((item: any) => readingReviewMatchesFilter(item, filter)), [allCurrentItems, filter]);
   const passage = useMemo(() => (data?.passages || []).find((item: any) => item.passage_order === currentPart) || null, [currentPart, data]);
   const back = useMemo(() => readingReviewBackTarget(params), [params]);
+  const timeSummary = useMemo(() => readingReviewTimeSummary(data, params), [data, params]);
   const skills = useMemo(() => readingReviewSkillRows(data?.skillBreakdown, SKILL_LABELS, data?.review), [data]);
   const totals = useMemo(() => readingReviewTotals(data?.review), [data]);
   const wrongCount = totals.incorrect + totals.blank;
@@ -861,6 +864,23 @@ export function ReadingReviewWorkspace() {
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
   const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
+  const showClassNextActions = Boolean(
+    phase === 'ready'
+    && nextActions
+    && params?.from === 'my-class'
+    && !params?.anonId
+    && !params?.adminTestId
+    && !params?.sittingId
+    && status !== 'signed-out',
+  );
+  const classNext = useClassReviewNextStep({
+    enabled: showClassNextActions,
+    skill: 'reading',
+    attemptId: data?.attemptId ?? params?.attemptId ?? null,
+    classItemId: data?.classAssignmentItemId ?? params?.classItem ?? null,
+    backHref: nextActions?.back.href || '/course/assigned',
+    ownerKey: ownerKey || '',
+  });
 
   return <>
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -877,6 +897,10 @@ export function ReadingReviewWorkspace() {
             <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
           )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
+        </div> : null}
+        {timeSummary ? <div className="rr-time-summary" data-testid="rr-time-summary">
+          <p className="rr-time-summary__line">{timeSummary.label}: <strong>{timeSummary.durationText}</strong></p>
+          {timeSummary.suggestionText ? <p className="rr-time-summary__hint">{timeSummary.suggestionText}</p> : null}
         </div> : null}
         {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <a
           href={readingSkillPracticeHref(skill.key)}
@@ -1032,7 +1056,20 @@ export function ReadingReviewWorkspace() {
           {nextActions ? (
             <section className="rr-next" aria-labelledby="rr-next-title">
               <h2 id="rr-next-title" className="rr-next__title">Làm gì tiếp</h2>
+              {showClassNextActions && classNext.openError ? <p className="rr-next__error" role="status">{classNext.openError}</p> : null}
               <div className="rr-next__actions">
+                {showClassNextActions && classNext.nextExit && classNext.row ? (
+                  <div>
+                    <button
+                      type="button"
+                      className="rr-next__btn"
+                      disabled={classNext.opening}
+                      onClick={() => void classNext.openNext()}
+                    >
+                      {classNext.opening ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit.detail}`}
+                    </button>
+                  </div>
+                ) : null}
                 {nextActions.retry ? (
                   <div>
                     <a className="rr-next__btn" href={nextActions.retry.href}>{nextActions.retry.label}</a>

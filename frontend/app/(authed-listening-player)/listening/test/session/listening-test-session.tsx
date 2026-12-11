@@ -473,9 +473,10 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
   </section>;
 }
 
-export function ResultView({ result, attempt, test, from, sittingId, classItem, adminPreview, onRetry }: {
+export function ResultView({ result, attempt, test, from: rawFrom, sittingId, classItem, adminPreview, onRetry }: {
   result: any; attempt: Attempt | null; test: ListeningTest; from: string | null; sittingId: string | null; classItem?: string | null; adminPreview?: boolean; onRetry?: () => void;
 }) {
+  const from = rawFrom || (classItem ? 'my-class' : null);
   const [nextTest, setNextTest] = useState<NextListeningTestLink | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -543,7 +544,7 @@ export function ResultView({ result, attempt, test, from, sittingId, classItem, 
         return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Câu ${row.q_num}: ${empty ? 'chưa làm' : row.correct ? 'đúng' : 'sai'}`} key={row.q_num}>{row.q_num}</span>;
       })}</div></section>
 
-      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from)}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
+      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from, { classItem })}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
     </section>
   </main>;
 }
@@ -1464,8 +1465,8 @@ export function ListeningTestSession() {
     if (response?.post_test_capture_required) { setResult(response); setPhase('capture'); return; }
     if (response && typeof response === 'object' && response.attempt_id) { setResult(response); setPhase('results'); return; }
     // Confirmed by the re-read only: the result lives on the review page.
-    if (attempt) window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null));
-  }, [attempt, params?.from, params?.mockEmbed, roomScope]);
+    if (attempt) window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null, { classItem: params?.classItem || null }));
+  }, [attempt, params?.classItem, params?.from, params?.mockEmbed, roomScope]);
 
   // FR-010: one submit, then the re-read and the automatic retries the pure
   // `listeningSubmitOutcome` asks for; never the full-page error.
@@ -1626,7 +1627,7 @@ export function ListeningTestSession() {
       if (classifyLeaseError(caught).kind === 'lost') { markLeaseLost(); setRoomNotice('Another tab is editing this test. Select “Use this tab” before abandoning.'); throw caught; }
       const reason = String(caught?.detail?.reason || '');
       if (caught?.status === 409 && reason === 'already_submitted') {
-        window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null));
+        window.location.assign(listeningReviewHref(attempt.attempt_id, params?.from || null, { classItem: params?.classItem || null }));
         return;
       }
       if (caught?.status === 409 && reason === 'resume_expired') {
@@ -1643,7 +1644,7 @@ export function ListeningTestSession() {
     audioRef.current?.pause();
     if (roomScope) clearLocalCopy(roomStorage(), roomScope);
     window.location.assign(backHref);
-  }, [attempt, backHref, leaseUnsettled, markLeaseLost, params?.from, roomScope]);
+  }, [attempt, backHref, leaseUnsettled, markLeaseLost, params?.classItem, params?.from, roomScope]);
 
   // FR-005: "Use this tab" takes the lease back and replays this tab's unsaved
   // answers against what the server holds now.
@@ -1758,7 +1759,7 @@ export function ListeningTestSession() {
     if (audio) audio.volume = Math.min(1, Math.max(0, volume));
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
-  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || null} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
+  if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || (params?.classItem ? 'my-class' : null)} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
   if (phase === 'capture' && result) return <MockPostTestCapture
     skill="listening"
     envelope={result}

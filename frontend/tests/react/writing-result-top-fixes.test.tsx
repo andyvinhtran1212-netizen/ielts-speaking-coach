@@ -188,3 +188,30 @@ it('still renders the block when the instructor hides band scores, without any b
   expect(document.querySelector('#band-display')).toBeNull();
   expect(block.textContent).not.toMatch(/band|\d\.\d/i);
 });
+
+it('renders localized Vietnamese section headings including instructor note while preserving section ids', async () => {
+  const base = payload({
+    ...FEEDBACK_JSON,
+    coherenceAnalysis: [{ location: 'Body 1', issue: 'Thiếu liên kết', explanation: 'Cần từ nối', suggestion: 'Dùng Furthermore' }],
+    ideaDevelopmentAnalysis: [{ paragraph: 'Body 1', originalIdea: 'Lập luận ngắn', development: 'Thêm ví dụ cụ thể' }],
+    counterargumentAnalysis: { present: true, evaluation: 'Có nêu phản biện', suggestion: 'Mở rộng thêm' },
+  });
+  mount({ ...base, instructor_note: 'Bài viết mạch lạc, cần giữ lập trường rõ hơn.' });
+
+  expect(await screen.findByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeTruthy();
+  expect(document.getElementById('section-key-takeaways')?.textContent).toContain('Điều cần nhớ');
+
+  fireEvent.click(screen.getByRole('tab', { name: /Phân tích sâu/ }));
+  expect(screen.getByRole('heading', { name: '🧩 Mạch lạc' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '💡 Phát triển ý' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '⚖ Phản biện' })).toBeTruthy();
+  expect(document.getElementById('section-coherence')).toBeTruthy();
+  expect(document.getElementById('section-idea-development')).toBeTruthy();
+  expect(document.getElementById('section-counterargument')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('tab', { name: /Giáo viên/ }));
+  expect(screen.getByRole('heading', { name: '💬 Ghi chú của giáo viên' })).toBeTruthy();
+  expect(document.getElementById('section-instructor-note')?.textContent).toContain('Bài viết mạch lạc');
+
+  expect(screen.queryByText(/Key Takeaways|Idea Development|Counterargument|Note từ giáo viên/)).toBeNull();
+});

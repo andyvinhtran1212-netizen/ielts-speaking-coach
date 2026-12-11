@@ -53,6 +53,15 @@ describe('K-P10 blind grading & review duration model', () => {
       grammaticalRange: '7',
     });
     assert.equal(CRITERION_BAND_SLOTS.length, 4);
+
+    const preserved = applyHumanCriterionBands(
+      { overallBandScore: 6.5, overallBandScoreSummary: 'Bài viết đạt band 6.5.', criteriaFeedback: updated.criteriaFeedback },
+      { mainCriterion: '8', coherenceCohesion: '7', lexicalResource: '7', grammaticalRange: '7' },
+      { preserveOverall: true },
+    );
+    assert.equal(preserved.overallBandScore, 6.5);
+    assert.equal(preserved.criteriaFeedback.mainCriterion.bandScore, 8);
+    assert.equal(computeIeltsOverallFromCriteria(preserved.criteriaFeedback), 7.5);
   });
 
   test('isBlindGradingIncomplete blocks saving only when blind_grading_active and any score is missing', () => {

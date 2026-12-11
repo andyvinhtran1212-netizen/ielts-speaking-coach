@@ -138,6 +138,29 @@ describe('Writing sample list', () => {
     expect(router.replace).toHaveBeenCalledWith('/library/writing-samples', { scroll: false });
   });
 
+  it('an empty shelf with no filter says so and points to grammar, with no clear-filters button', () => {
+    render(<WritingSamplesBrowser query={q()} data={list(0, { items: [] })} detailLive={false} />);
+    expect(screen.getByText('Kệ trống')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Kệ bài mẫu Writing chưa có bài nào' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Đọc ngữ pháp' }).getAttribute('href')).toBe('/grammar');
+    expect(screen.queryByRole('button', { name: 'Xóa bộ lọc' })).toBeNull();
+    expect(screen.queryByText('Bỏ bớt một bộ lọc để xem thêm đề.')).toBeNull();
+  });
+
+  it('an empty result with a search and a question type keeps the old words and the clear button', () => {
+    render(<WritingSamplesBrowser query={q({ dang: 'opinion', q: 'zzz' })} data={list(0, { items: [] })} detailLive={false} />);
+    expect(screen.getByRole('heading', { name: 'Không có đề nào khớp “zzz” trong dạng Opinion' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Kệ bài mẫu Writing chưa có bài nào' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Xóa bộ lọc' }).length).toBeGreaterThan(0);
+  });
+
+  it('total above zero but an empty page (no filter) keeps the old words, not the empty-shelf title', () => {
+    render(<WritingSamplesBrowser query={q({ trang: '9' })} data={list(30, { items: [], page: 9 })} detailLive={false} />);
+    expect(screen.getByRole('heading', { name: 'Không có đề nào khớp bộ lọc' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Kệ bài mẫu Writing chưa có bài nào' })).toBeNull();
+    expect(screen.queryByText('Kệ trống')).toBeNull();
+  });
+
   it('a failed read keeps the filters and "Tải lại" asks again for the same query', () => {
     render(<WritingSamplesBrowser query={q({ task: 'task2', dang: 'opinion' })} data={null} detailLive={false} />);
     expect(screen.getByRole('heading', { name: 'Chưa tải được danh sách đề' })).toBeTruthy();
