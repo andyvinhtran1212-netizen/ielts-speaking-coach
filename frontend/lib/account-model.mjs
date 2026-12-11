@@ -26,9 +26,11 @@ const int = (v) => (Number.isInteger(v) ? v : null);
 function normalizeCourse(row) {
   if (!row || typeof row !== 'object') return null;
   const credits = row.credits && typeof row.credits === 'object' ? row.credits : {};
+  const rawTitle = String(row.title || row.short_title || row.course_code || '').trim();
+  const title = rawTitle || (row.source === 'legacy_access_code' ? 'Mã kích hoạt cũ' : 'Khoá học');
   return {
     code: typeof row.course_code === 'string' ? row.course_code : '',
-    title: String(row.title || row.short_title || row.course_code || ''),
+    title,
     kind: row.kind ?? null,
     state: row.state,
     expiresAt: typeof row.expires_at === 'string' ? row.expires_at : null,
