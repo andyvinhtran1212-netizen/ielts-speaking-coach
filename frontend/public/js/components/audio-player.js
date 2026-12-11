@@ -319,7 +319,9 @@ export class AverAudioPlayer extends HTMLElement {
     // native `ended` with currentTime = duration < end. play() on ended media
     // restarts at 0:00, so treat `ended` as the clip end too.
     if (this._isSegmentMode() && (this._audio.ended || this._audio.currentTime >= this._segmentEnd() - 0.01)) {
-      this._audio.currentTime = this._segmentStart();
+      const start = this._segmentStart();
+      this._audio.currentTime = start;
+      if (this._pendingRefresh) this._pendingRefresh.targetTime = start;
     }
     const playback = this._audio.play();
     this._scheduleSegmentEnd();
@@ -625,12 +627,23 @@ export class AverAudioPlayer extends HTMLElement {
     a.addEventListener('ratechange', () => this._scheduleSegmentEnd());
 
     a.addEventListener('error', () => {
+      if (this._pendingRefresh && !this._pendingRefresh.applied) {
+        // Refresh fetch for this expired URL is still awaiting; ignore repeat
+        // error events triggered while the old src is still attached.
+        return;
+      }
       const refetchUrl = this.getAttribute('refetch-url');
       if (!this._refetched && refetchUrl) {
         this._refetched = true;
-        this._refreshSignedUrl(refetchUrl).catch(() => {
-          this._pendingRefresh = null;
-          this._emit('av-audio-error');
+        const prevTime = Number.isFinite(a.currentTime) && a.currentTime > 0 ? a.currentTime : 0;
+        const wasPlaying = !a.paused;
+        const token = { targetTime: prevTime, wantPlay: wasPlaying, applied: false };
+        this._pendingRefresh = token;
+        this._refreshSignedUrl(refetchUrl, token).catch(() => {
+          if (this._pendingRefresh === token) {
+            this._pendingRefresh = null;
+            this._emit('av-audio-error');
+          }
         });
         return;
       }
@@ -656,17 +669,19 @@ export class AverAudioPlayer extends HTMLElement {
     return await r.json();
   }
 
-  async _refreshSignedUrl(refetchUrl) {
+  async _refreshSignedUrl(refetchUrl, tokenArg = null) {
     const a = this._audio;
     if (!a) return;
-    const prevTime = Number.isFinite(a.currentTime) && a.currentTime > 0 ? a.currentTime : 0;
-    const wasPlaying = !a.paused;
-    this._pendingRefresh = { targetTime: prevTime, wantPlay: wasPlaying };
+    const token = tokenArg || {
+      targetTime: Number.isFinite(a.currentTime) && a.currentTime > 0 ? a.currentTime : 0,
+      wantPlay: !a.paused,
+      applied: false,
+    };
+    if (!tokenArg) this._pendingRefresh = token;
     const seq = this._srcSeq;
 
     const data = await this._fetchRefetchPayload(refetchUrl);
-    const pending = this._pendingRefresh;
-    if (!this._audio || this._srcSeq !== seq || !pending) return;
+    if (!this._audio || this._srcSeq !== seq || this._pendingRefresh !== token) return;
 
     const fresh = data && (
       data.audio_signed_url || data.signed_url || data.signedURL || data.audio_url
@@ -674,6 +689,7 @@ export class AverAudioPlayer extends HTMLElement {
     if (!fresh) throw new Error('refetch payload missing audio_signed_url');
 
     this._applySrc(fresh);
+    token.applied = true;
 
     const restore = () => {
       if (this._refreshRestoreHandler === restore) this._refreshRestoreHandler = null;

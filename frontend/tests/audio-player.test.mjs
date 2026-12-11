@@ -652,5 +652,122 @@ describe('D-130 — <audio-player> signed-URL refresh behavior', () => {
 
     assert.equal(a2.currentTime, 320);
     assert.equal(a2.playCalls, playCallsBeforeMetadata2 + 1);
+
+    // Case 3: paused at 40s -> error -> user calls play() while refresh is still awaiting -> resumes on loadedmetadata
+    let resolveFetch3;
+    globalThis.window.api = {
+      getWith: () => new Promise((resolve) => { resolveFetch3 = resolve; }),
+    };
+    const { el: el3, audio: a3 } = createPlayer({
+      src: 'https://cdn.example/expired-3.mp3',
+      'refetch-url': '/api/listening/tests/attempts/att-inflight-3/review',
+    });
+    a3.currentTime = 40;
+    a3.paused = true;
+    a3.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+
+    el3.play();
+    const playCallsBeforeMetadata3 = a3.playCalls;
+    resolveFetch3({ audio_url: 'https://cdn.example/fresh-3.mp3' });
+    await flushMicrotasks();
+    a3.duration = 600;
+    a3.currentTime = 0;
+    a3.paused = true;
+    a3.dispatchEvent(new Event('loadedmetadata'));
+    await flushMicrotasks();
+    assert.equal(a3.currentTime, 40);
+    assert.equal(a3.playCalls, playCallsBeforeMetadata3 + 1);
+  });
+
+  it('(i) ignores stale fetch rejection when src changes mid-refresh', async () => {
+    let rejectFirst;
+    let resolveSecond;
+    let callIdx = 0;
+    globalThis.window.api = {
+      getWith: () => new Promise((resolve, reject) => {
+        callIdx += 1;
+        if (callIdx === 1) rejectFirst = reject;
+        else resolveSecond = resolve;
+      }),
+    };
+
+    const { el, audio } = createPlayer({
+      src: 'https://cdn.example/old-expired.mp3',
+      'refetch-url': '/api/listening/tests/attempts/att-stale-catch/review',
+    });
+    let errorEvents = 0;
+    el.addEventListener('av-audio-error', () => { errorEvents += 1; });
+
+    audio.currentTime = 55;
+    audio.paused = false;
+    audio.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+
+    // Host swaps src to another track which also starts refreshing
+    el.setAttribute('src', 'https://cdn.example/new-expired.mp3');
+    audio.currentTime = 12;
+    audio.paused = false;
+    audio.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+    assert.equal(callIdx, 2);
+
+    // Stale first fetch rejects -> must NOT emit error or clobber new source's refresh
+    rejectFirst(new Error('stale 500'));
+    await flushMicrotasks();
+    assert.equal(errorEvents, 0);
+
+    resolveSecond({ audio_url: 'https://cdn.example/new-fresh.mp3' });
+    await flushMicrotasks();
+    assert.equal(audio.src, 'https://cdn.example/new-fresh.mp3');
+    audio.duration = 400;
+    audio.currentTime = 0;
+    audio.paused = true;
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    await flushMicrotasks();
+    assert.equal(audio.currentTime, 12);
+    assert.equal(errorEvents, 0);
+  });
+
+  it('(j) ignores repeated error events on expired src while refresh fetch is in flight', async () => {
+    let resolveFetch;
+    let calls = 0;
+    globalThis.window.api = {
+      getWith: () => {
+        calls += 1;
+        return new Promise((resolve) => { resolveFetch = resolve; });
+      },
+    };
+
+    const { el, audio } = createPlayer({
+      src: 'https://cdn.example/expired.mp3',
+      'refetch-url': '/api/listening/tests/attempts/att-repeat-err/review',
+    });
+    let errorEvents = 0;
+    el.addEventListener('av-audio-error', () => { errorEvents += 1; });
+
+    audio.currentTime = 75;
+    audio.paused = false;
+    audio.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+
+    // User triggers seekTo while expired src is still attached, causing another error before fetch finishes
+    el.seekTo(140);
+    audio.dispatchEvent(new Event('error'));
+    await flushMicrotasks();
+    assert.equal(errorEvents, 0);
+    assert.equal(calls, 1);
+
+    resolveFetch({ audio_url: 'https://cdn.example/fresh-after-repeat.mp3' });
+    await flushMicrotasks();
+    assert.equal(audio.src, 'https://cdn.example/fresh-after-repeat.mp3');
+
+    audio.duration = 500;
+    audio.currentTime = 0;
+    audio.paused = true;
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    await flushMicrotasks();
+    assert.equal(audio.currentTime, 140);
+    assert.equal(errorEvents, 0);
   });
 });
