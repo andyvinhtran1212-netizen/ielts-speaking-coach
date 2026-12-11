@@ -19,11 +19,13 @@ import '@/styles/av2/base.css';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { av2FontClass } from '@/styles/av2/fonts';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { resolveCorePlayerAdmissionForNavigation } from '@/lib/core-player-affinity.mjs';
 import {
@@ -316,16 +318,20 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
     ? [{ label: 'Luyện tập', href: PRACTICE }, { label }]
     : [];
   return (
-    <div className={styles.page} data-skill-hub={skill}>
-      <main className={styles.main}>
-        <header className={styles.header}>
-          {crumbs.length ? <Breadcrumb items={crumbs} /> : null}
-          <h1 className={styles.heading}>{label}</h1>
-          <SkillTabs skill={skill} />
-          {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
-        </header>
-        {body}
-      </main>
+    <div className={`av2-root ${av2FontClass}`}>
+      <LearnerFrame>
+        <div className={styles.page} data-skill-hub={skill}>
+          <main className={styles.main}>
+            <header className={styles.header}>
+              {crumbs.length ? <Breadcrumb items={crumbs} /> : null}
+              <h1 className={styles.heading}>{label}</h1>
+              <SkillTabs skill={skill} />
+              {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
+            </header>
+            {body}
+          </main>
+        </div>
+      </LearnerFrame>
     </div>
   );
 }

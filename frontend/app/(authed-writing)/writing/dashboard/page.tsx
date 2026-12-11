@@ -31,16 +31,14 @@ export const metadata: Metadata = {
 
 export default function WritingDashboardPage() {
   return (
-    <>
+    /* LEARNERCORE-0063 FR-111: the page unchanged unless learner_v2 is on. */
+    <SkillHubSwitch skill="writing">
       {/* Chrome chung. Layout chỉ NẠP script; phần tử phải do từng trang dựng —
           bài học PR #897: thiếu dòng này là mất toàn bộ điều hướng mà build vẫn xanh. */}
       {/* @ts-ignore */}
       <aver-chrome active="writing" />
-      {/* LEARNERCORE-0063 FR-111: the page unchanged unless learner_v2 is on. */}
-      <SkillHubSwitch skill="writing">
-        <WritingShell />
-        <WritingBehavior />
-      </SkillHubSwitch>
-    </>
+      <WritingShell />
+      <WritingBehavior />
+    </SkillHubSwitch>
   );
 }

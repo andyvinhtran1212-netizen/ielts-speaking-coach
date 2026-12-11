@@ -7,7 +7,7 @@
 // same redirect, so nobody is left on a spinner.
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { PageState } from '@/components/ui/page-state';
 import { readingFallbackHref } from '@/lib/skill-hub-model.mjs';
@@ -18,7 +18,7 @@ const SkillHub = dynamic(() => import('./skill-hub').then((m) => m.SkillHub), { 
 
 export const READING_FLAG_WAIT_MS = 4000;
 
-export function ReadingHubEntry() {
+export function ReadingHubEntry({ children }: { children?: ReactNode }) {
   const router = useRouter();
   const { state, accountId } = useLearnerV2();
   const [timedOut, setTimedOut] = useState(false);
@@ -35,5 +35,10 @@ export function ReadingHubEntry() {
   }, [fallback, router]);
 
   if (state === 'on' && accountId) return <SkillHub skill="reading" accountId={accountId} />;
-  return <PageState kind="loading" title="Đang mở Reading" />;
+  return (
+    <>
+      {children}
+      <PageState kind="loading" title="Đang mở Reading" />
+    </>
+  );
 }
