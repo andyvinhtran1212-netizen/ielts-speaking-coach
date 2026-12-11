@@ -896,12 +896,28 @@ function hasDetailedFeedback(feedback: any): boolean {
   );
 }
 
+let activeSampleSpeechOwner: symbol | null = null;
+const sampleSpeechOwnerListeners = new Set<(nextOwner: symbol | null) => void>();
+
+function claimSampleSpeechOwner(owner: symbol | null) {
+  activeSampleSpeechOwner = owner;
+  for (const listener of sampleSpeechOwnerListeners) listener(owner);
+}
+
+function releaseSampleSpeechOwner(owner: symbol): boolean {
+  if (activeSampleSpeechOwner !== owner) return false;
+  activeSampleSpeechOwner = null;
+  return true;
+}
+
 function SampleAnswerSpeech({
   text,
   onAnalytics,
+  onBeforePlay,
 }: {
   text: string;
   onAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
+  onBeforePlay?: () => void;
 }) {
   const sentences = useMemo(() => splitSampleSentences(text), [text]);
   const blockedByLanguage = useMemo(() => hasVietnameseText(text), [text]);
@@ -909,13 +925,31 @@ function SampleAnswerSpeech({
   const [mode, setMode] = useState<'idle' | 'listen' | 'shadow'>('idle');
   const [shadowIndex, setShadowIndex] = useState(0);
   const runIdRef = useRef(0);
+  const ownerRef = useRef<symbol | null>(null);
+  if (!ownerRef.current) ownerRef.current = Symbol('sample-speech');
 
   const stopSpeech = useCallback(() => {
     runIdRef.current += 1;
-    if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
-      window.speechSynthesis.cancel();
+    if (ownerRef.current && releaseSampleSpeechOwner(ownerRef.current)) {
+      if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+        window.speechSynthesis.cancel();
+      }
     }
     setMode('idle');
+  }, []);
+
+  useEffect(() => {
+    const owner = ownerRef.current;
+    const onOwnerChange = (nextOwner: symbol | null) => {
+      if (nextOwner !== owner) {
+        runIdRef.current += 1;
+        setMode('idle');
+      }
+    };
+    sampleSpeechOwnerListeners.add(onOwnerChange);
+    return () => {
+      sampleSpeechOwnerListeners.delete(onOwnerChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -974,8 +1008,10 @@ function SampleAnswerSpeech({
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       runIdRef.current += 1;
-      if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
-        window.speechSynthesis.cancel();
+      if (ownerRef.current && releaseSampleSpeechOwner(ownerRef.current)) {
+        if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+          window.speechSynthesis.cancel();
+        }
       }
     };
   }, [stopSpeech]);
@@ -1006,15 +1042,20 @@ function SampleAnswerSpeech({
       stopSpeech();
       return;
     }
+    onBeforePlay?.();
     const runId = runIdRef.current + 1;
     runIdRef.current = runId;
+    claimSampleSpeechOwner(ownerRef.current);
     synth.cancel?.();
     setMode('listen');
     onAnalytics('listen', sentences.length);
     sentences.forEach((sentence, index) => {
       const isLast = index === sentences.length - 1;
       speakSentence(sentence, isLast ? () => {
-        if (runIdRef.current === runId) setMode('idle');
+        if (runIdRef.current === runId) {
+          if (ownerRef.current) releaseSampleSpeechOwner(ownerRef.current);
+          setMode('idle');
+        }
       } : undefined);
     });
   };
@@ -1022,7 +1063,9 @@ function SampleAnswerSpeech({
   const startShadow = () => {
     const synth = window.speechSynthesis;
     if (!synth || !voice || !sentences.length) return;
+    onBeforePlay?.();
     runIdRef.current += 1;
+    claimSampleSpeechOwner(ownerRef.current);
     synth.cancel?.();
     setMode('shadow');
     setShadowIndex(0);
@@ -1033,6 +1076,8 @@ function SampleAnswerSpeech({
   const replayShadowSentence = () => {
     const synth = window.speechSynthesis;
     if (!synth || !voice || !sentences[shadowIndex]) return;
+    onBeforePlay?.();
+    claimSampleSpeechOwner(ownerRef.current);
     synth.cancel?.();
     speakSentence(sentences[shadowIndex]);
   };
@@ -1043,6 +1088,8 @@ function SampleAnswerSpeech({
       stopSpeech();
       return;
     }
+    onBeforePlay?.();
+    claimSampleSpeechOwner(ownerRef.current);
     setShadowIndex(nextIdx);
     window.speechSynthesis?.cancel?.();
     speakSentence(sentences[nextIdx]);
@@ -1109,10 +1156,12 @@ function QuestionFeedback({
   card,
   practiceMap,
   onSampleAnalytics,
+  onBeforeSpeechPlay,
 }: {
   card: any;
   practiceMap: ReadonlyMap<string, string>;
   onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
+  onBeforeSpeechPlay?: () => void;
 }) {
   const feedback = card.feedback;
   return (
@@ -1149,7 +1198,11 @@ function QuestionFeedback({
           <BulletSection items={feedback?.pronunciation_issues} title="Luyện phát âm — gợi ý chung" tone="var(--av-info)" />
           <Corrections corrections={feedback?.corrections} />
           {feedback?.sample_answer ? (
-            <SampleAnswerSpeech text={feedback.sample_answer} onAnalytics={onSampleAnalytics} />
+            <SampleAnswerSpeech
+              text={feedback.sample_answer}
+              onAnalytics={onSampleAnalytics}
+              onBeforePlay={onBeforeSpeechPlay}
+            />
           ) : null}
         </>
       ) : hasDetailedFeedback(feedback) ? (
@@ -1196,6 +1249,7 @@ function QuestionAccordion({
   onDownload,
   practiceMap,
   onSampleAnalytics,
+  onBeforeSpeechPlay,
 }: {
   cards: any[];
   activeAudio: string;
@@ -1203,6 +1257,7 @@ function QuestionAccordion({
   onDownload: (url: string, filename: string) => void;
   practiceMap: ReadonlyMap<string, string>;
   onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
+  onBeforeSpeechPlay?: () => void;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
@@ -1271,7 +1326,12 @@ function QuestionAccordion({
               {card.cueReflection ? <p className="result-cue-card__reflection">{card.cueReflection}</p> : null}
             </div>
           ) : null}
-          <QuestionFeedback card={card} practiceMap={practiceMap} onSampleAnalytics={onSampleAnalytics} />
+          <QuestionFeedback
+            card={card}
+            practiceMap={practiceMap}
+            onSampleAnalytics={onSampleAnalytics}
+            onBeforeSpeechPlay={onBeforeSpeechPlay}
+          />
         </div>
       </div>
     );
@@ -1444,6 +1504,14 @@ function ResultContent({
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const pauseActiveAudio = useCallback(() => {
+    if (!audioRef.current) return;
+    audioRef.current.pause();
+    audioRef.current.src = '';
+    audioRef.current = null;
+    setActiveAudio('');
+  }, []);
+
   const toggleAudio = (key: string, url: string) => {
     if (audioRef.current) {
       audioRef.current.pause();
@@ -1452,6 +1520,10 @@ function ResultContent({
       const wasSame = activeAudio === key;
       setActiveAudio('');
       if (wasSame) return;
+    }
+    if (activeSampleSpeechOwner !== null) {
+      claimSampleSpeechOwner(null);
+      window.speechSynthesis?.cancel?.();
     }
     const audio = new Audio(url);
     audioRef.current = audio;
@@ -1689,6 +1761,7 @@ function ResultContent({
             onDownload={downloadAudio}
             practiceMap={grammarPracticeMap}
             onSampleAnalytics={reportSampleAnalytics}
+            onBeforeSpeechPlay={pauseActiveAudio}
           />
         </div>
       </section>

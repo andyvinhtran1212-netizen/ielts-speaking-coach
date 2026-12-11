@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { SessionResultBehavior } from '@/app/(authed-session-result)/result/session-result-behavior';
@@ -536,16 +536,93 @@ it('speaks sample answers sentence-by-sentence, supports shadow mode, cancels on
 
   fireEvent.click(within(q1Card).getByRole('button', { name: 'Câu kế' }));
   expect(within(q1Card).getByText('Câu 2/2')).toBeTruthy();
+  expect(within(q1Card).getByRole('button', { name: 'Xong' })).toBeTruthy();
   expect(speak.mock.calls[5][0].text).toBe('They help me relax!');
 
+  cancel.mockClear();
+  fireEvent.click(within(q1Card).getByRole('button', { name: 'Thoát' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(within(q1Card).queryByText('Câu 2/2')).toBeNull();
+
+  // Start shadow again, verify visibilitychange hidden cancels and resets UI.
+  fireEvent.click(within(q1Card).getByRole('button', { name: 'Nhại từng câu' }));
+  expect(within(q1Card).getByText('Câu 1/2')).toBeTruthy();
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
   fireEvent(document, new Event('visibilitychange'));
-  expect(within(q1Card).queryByText('Câu 2/2')).toBeNull();
+  expect(within(q1Card).queryByText('Câu 1/2')).toBeNull();
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 
+  // Start listen, then unmount while active -> cancel is called cleanly.
+  fireEvent.click(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' }));
   cancel.mockClear();
   view.unmount();
-  expect(cancel).toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+it('coordinates multiple SampleAnswerSpeech cards, resolves voiceschanged, and hides after 1s timeout', async () => {
+  const speak = vi.fn();
+  const cancel = vi.fn();
+  let voices: SpeechSynthesisVoice[] = [];
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('speechSynthesis', {
+    speak,
+    cancel,
+    getVoices: () => voices,
+    addEventListener: (_event: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_event: string, fn: () => void) => listeners.delete(fn),
+  });
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { base: '', getWith: vi.fn(async () => []), get: vi.fn(async () => []), post: vi.fn(async () => ({})) },
+  });
+
+  api.session = session([
+    practiceResponse('q1', { sample_answer: 'First answer one. Second sentence.' }),
+    practiceResponse('q2', { sample_answer: 'Second card sample.' }),
+  ]);
+
+  render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
+
+  // Initially empty voices -> no buttons.
+  expect(within(q1Card).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
+
+  // voiceschanged brings an English voice -> both cards expose controls.
+  voices = [{ name: 'Samantha', lang: 'en-US', default: true } as SpeechSynthesisVoice];
+  await act(async () => {
+    for (const fn of listeners) fn();
+  });
+  expect(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' })).toBeTruthy();
+
+  // Start shadow on Q1, then start listen on Q2 -> Q1 returns to idle without cancelling Q2.
+  fireEvent.click(within(q1Card).getByRole('button', { name: 'Nhại từng câu' }));
+  expect(within(q1Card).getByText('Câu 1/2')).toBeTruthy();
+  cancel.mockClear();
+  fireEvent.click(within(q2Card).getByRole('button', { name: '▶ Nghe bài mẫu' }));
+  expect(within(q1Card).queryByText('Câu 1/2')).toBeNull();
+  expect(within(q1Card).getByRole('button', { name: 'Nhại từng câu' })).toBeTruthy();
+  expect(within(q2Card).getByRole('button', { name: '■ Dừng' })).toBeTruthy();
+  expect(cancel).toHaveBeenCalledTimes(1);
+
+  // Stop on Q2 calls cancel once and clears active owner.
+  cancel.mockClear();
+  fireEvent.click(within(q2Card).getByRole('button', { name: '■ Dừng' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
+
+  // If voices remain empty past 1000ms timeout, controls stay hidden.
+  cleanup();
+  voices = [];
+  vi.useFakeTimers();
+  try {
+    render(<SessionResultBehavior />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    const q1After = screen.getByText('Q1').closest('.card') as HTMLElement;
+    expect(within(q1After).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('hides sample speech controls when speechSynthesis is absent or sample_answer has Vietnamese text', async () => {
