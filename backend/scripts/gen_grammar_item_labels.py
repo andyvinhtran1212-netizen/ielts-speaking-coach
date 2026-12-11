@@ -24,6 +24,12 @@ _HEADING_RE = re.compile(r"^#\s*=+\s*item_key\s+\d+\s*·\s*(.+?)\s*=*\s*$")
 _FRONTMATTER_SEP_RE = re.compile(r"^---\s*$", flags=re.M)
 
 
+def _strip_headword_prefix(headword: str, raw_label: str) -> str:
+    """Strip `<item_key> (<inner label>)` prefixes present in Reading-grammar headings."""
+    prefixed = re.match(rf"^{re.escape(headword)}\s*\((.+)\)$", raw_label)
+    return prefixed.group(1).strip() if prefixed else raw_label
+
+
 def _extract_bank_code(text: str, fallback_stem: str) -> str:
     for chunk in _FRONTMATTER_SEP_RE.split(text):
         stripped = chunk.strip()
@@ -66,10 +72,11 @@ def inspect_grammar_item_labels(
                                     f"Missing item_key section heading before headword {headword!r} in {path}"
                                 )
                             banks_per_item_key[headword].add(bank_code)
+                            resolved_label = _strip_headword_prefix(headword, current_label)
                             seen_list = labels_seen_per_pair[(bank_code, headword)]
-                            if current_label not in seen_list:
-                                seen_list.append(current_label)
-                            bank_map.setdefault(headword, current_label)
+                            if resolved_label not in seen_list:
+                                seen_list.append(resolved_label)
+                            bank_map.setdefault(headword, resolved_label)
                 else:
                     yaml_lines = []
                     in_yaml_block = True

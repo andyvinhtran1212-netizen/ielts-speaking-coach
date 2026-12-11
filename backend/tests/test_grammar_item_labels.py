@@ -39,6 +39,19 @@ def test_grammar_item_labels_json_matches_docs_and_invariants():
         labels_by_bank["G-tenses-present-simple"]["ps-adverbs-frequency"]
         == "Trạng từ tần suất (always/usually/often/never...)"
     )
+    assert (
+        labels_by_bank["G-grammar-for-reading-appositives-and-parentheticals"]["appositive-function"]
+        == "Chêm để làm gì"
+    )
+
+    # Zero stored labels may expose their own internal item_key code.
+    leaked = [
+        (bank_code, item_key, label)
+        for bank_code, mapping in committed.items()
+        for item_key, label in mapping.items()
+        if item_key in label
+    ]
+    assert leaked == []
 
 
 def test_grammar_item_labels_check_fails_when_docs_drift(tmp_path):

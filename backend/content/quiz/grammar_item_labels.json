@@ -302,16 +302,16 @@
     "such-noun-phrase": "Such + cụm danh từ"
   },
   "G-grammar-for-reading-appositives-and-parentheticals": {
-    "appositive-function": "appositive-function (Chêm để làm gì)",
-    "appositive-reading-strategy": "appositive-reading-strategy (Chiến lược đọc)",
-    "appositive-recognition": "appositive-recognition (Nhận ra phần chêm)",
-    "appositive-with-punctuation": "appositive-with-punctuation (Phân biệt dấu câu)"
+    "appositive-function": "Chêm để làm gì",
+    "appositive-reading-strategy": "Chiến lược đọc",
+    "appositive-recognition": "Nhận ra phần chêm",
+    "appositive-with-punctuation": "Phân biệt dấu câu"
   },
   "G-grammar-for-reading-comparison-structures-in-reading": {
-    "comparison-degree": "comparison-degree (Mức độ thay đổi)",
-    "comparison-direction": "comparison-direction (Chiều so sánh)",
-    "comparison-multiples": "comparison-multiples (Gấp bội)",
-    "comparison-not-as-as": "comparison-not-as-as (Cấu trúc not as...as)"
+    "comparison-degree": "Mức độ thay đổi",
+    "comparison-direction": "Chiều so sánh",
+    "comparison-multiples": "Gấp bội",
+    "comparison-not-as-as": "Cấu trúc not as...as"
   },
   "G-grammar-for-reading-complex-noun-phrases": {
     "cnp-agreement": "Phù hợp số (agreement) với head noun",
@@ -319,10 +319,10 @@
     "cnp-premod-postmod": "Modifier trước (pre-modifier) và sau (post-modifier)"
   },
   "G-grammar-for-reading-ellipsis-and-substitution": {
-    "ellipsis-in-coordinate-clauses": "ellipsis-in-coordinate-clauses (Lược bỏ sau and/but)",
-    "substitution-do-so": "substitution-do-so (Thay bằng do so)",
-    "substitution-one-ones": "substitution-one-ones (Thay bằng one/ones)",
-    "substitution-so-neither": "substitution-so-neither (Thay bằng so/neither)"
+    "ellipsis-in-coordinate-clauses": "Lược bỏ sau and/but",
+    "substitution-do-so": "Thay bằng do so",
+    "substitution-one-ones": "Thay bằng one/ones",
+    "substitution-so-neither": "Thay bằng so/neither"
   },
   "G-grammar-for-reading-hedging-and-certainty-in-reading": {
     "hc-certainty-scale": "Thang mức chắc chắn: khẳng định mạnh ↔ thận trọng (hedging)",
@@ -363,10 +363,10 @@
     "pass-spot-passive": "Nhận ra bị động"
   },
   "G-grammar-for-reading-punctuation-as-meaning-signals": {
-    "colon-meaning": "colon-meaning (Dấu hai chấm)",
-    "dash-and-brackets": "dash-and-brackets (Gạch ngang & ngoặc)",
-    "punctuation-reading-strategy": "punctuation-reading-strategy (Đọc theo dấu câu)",
-    "semicolon-meaning": "semicolon-meaning (Dấu chấm phẩy)"
+    "colon-meaning": "Dấu hai chấm",
+    "dash-and-brackets": "Gạch ngang & ngoặc",
+    "punctuation-reading-strategy": "Đọc theo dấu câu",
+    "semicolon-meaning": "Dấu chấm phẩy"
   },
   "G-grammar-for-reading-reduced-relative-clauses": {
     "rrc-active-ing": "Rút gọn chủ động → V-ing",

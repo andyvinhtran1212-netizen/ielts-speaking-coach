@@ -56,7 +56,7 @@ def _load_grammar_item_labels() -> tuple[dict[tuple[str, str], str], dict[str, s
     by_key: dict[str, str] = {}
     try:
         raw = json.loads(_GRAMMAR_LABELS_PATH.read_text(encoding="utf-8"))
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         logger.warning("[quiz] grammar item labels unavailable: %s", exc)
         return by_bank_key, by_key
     if not isinstance(raw, dict):
