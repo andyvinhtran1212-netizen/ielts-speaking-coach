@@ -4,7 +4,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { ContactForm } from '@/components/contact/contact-form';
+import { ContactDraftProvider, ContactForm } from '@/components/contact/contact-form';
+import { ContactFormFromUrl } from '@/app/(public-v2)/contact/contact-form-from-url';
 
 const transport = vi.hoisted(() => ({ whenGlobalReady: vi.fn<() => Promise<boolean>>(async () => true) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: transport.whenGlobalReady }));
@@ -27,7 +28,10 @@ beforeEach(() => {
     },
   } });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 function fill(overrides: Partial<Record<'Họ tên' | 'Email' | 'Chủ đề' | 'Nội dung', string>> = {}) {
   const v = { 'Họ tên': 'Minh Anh', Email: 'khach@example.test', 'Chủ đề': 'enrollment', 'Nội dung': 'Em muốn hỏi về khoá IELTS 6.5.', ...overrides };
@@ -144,4 +148,45 @@ it('"Gửi câu hỏi khác" returns an empty form after a send', async () => {
   await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi khác' }));
   expect((screen.getByLabelText('Họ tên') as HTMLInputElement).value).toBe('');
+});
+
+it('URL error prefill sets body, topic=other, focuses Nội dung at end, and preserves existing draft without duplicating', () => {
+  window.history.replaceState(null, '', '/contact?ref=abc-123&from=/reading');
+  render(<ContactFormFromUrl />);
+
+  const body = screen.getByLabelText('Nội dung') as HTMLTextAreaElement;
+  const topic = screen.getByLabelText('Chủ đề') as HTMLSelectElement;
+  expect(body.value).toBe('Mã tham chiếu: abc-123\nTrang: /reading\nMô tả lỗi: ');
+  expect(topic.value).toBe('other');
+  expect(document.activeElement).toBe(body);
+  expect(body.selectionStart).toBe(body.value.length);
+
+  cleanup();
+  const view = render(
+    <ContactDraftProvider accountId="acc-1">
+      <ContactForm prefillTopic="invalid-topic" />
+    </ContactDraftProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Chủ đề'), { target: { value: 'account' } });
+  fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Em bị kẹt ở màn nộp.' } });
+
+  view.rerender(
+    <ContactDraftProvider accountId="acc-1">
+      <ContactFormFromUrl />
+    </ContactDraftProvider>,
+  );
+  const draftBody = screen.getByLabelText('Nội dung') as HTMLTextAreaElement;
+  const draftTopic = screen.getByLabelText('Chủ đề') as HTMLSelectElement;
+  expect(draftBody.value).toBe('Mã tham chiếu: abc-123\nTrang: /reading\nEm bị kẹt ở màn nộp.');
+  expect(draftTopic.value).toBe('account');
+
+  // Re-mounting with the same URL does not duplicate the ref header.
+  view.rerender(
+    <ContactDraftProvider accountId="acc-1">
+      <ContactFormFromUrl key="remount" />
+    </ContactDraftProvider>,
+  );
+  expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe(
+    'Mã tham chiếu: abc-123\nTrang: /reading\nEm bị kẹt ở màn nộp.',
+  );
 });

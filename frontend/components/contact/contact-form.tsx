@@ -14,7 +14,8 @@ import {
 import { Button, Notice, Select, TextArea, TextField } from '@/components/ui';
 import { postBrowserJsonAtWith } from '@/lib/browser-api';
 import {
-  CONTACT_COPY, CONTACT_LIMITS, CONTACT_TOPICS, contactErrorMessage, contactPayload, validateContact,
+  CONTACT_COPY, CONTACT_LIMITS, CONTACT_TOPICS,
+  applyErrorReportPrefill, contactErrorMessage, contactPayload, validateContact,
 } from '@/lib/contact-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -125,13 +126,27 @@ async function transportReady(): Promise<void> {
   }
 }
 
+type ErrorReportPrefill = { body: string; topic?: string };
+
 type ContactFormProps = {
   headingLevel?: 2 | 3;
   prefillBody?: string;
+  prefillTopic?: string;
   prefillSignal?: number;
+  errorPrefill?: ErrorReportPrefill | null;
 };
 
-export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }: ContactFormProps = {}) {
+function validContactTopic(value: unknown): string {
+  return typeof value === 'string' && CONTACT_TOPICS.some((t) => t.value === value) ? value : '';
+}
+
+export function ContactForm({
+  headingLevel = 2,
+  prefillBody,
+  prefillTopic,
+  prefillSignal = 0,
+  errorPrefill,
+}: ContactFormProps = {}) {
   const shared = useContext(ContactDraftContext);
   const [localValues, setLocalValues] = useState<ContactValues>(EMPTY_VALUES);
   const [localErrors, setLocalErrors] = useState<Errors>({});
@@ -153,7 +168,9 @@ export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }
   const mounted = shared ? shared.mounted : localMounted;
   const epochRef = shared ? shared.epochRef : localEpochRef;
   const summary = useRef<HTMLDivElement>(null);
+  const appliedErrorPrefillRef = useRef<string | null>(null);
   const [focusSummary, setFocusSummary] = useState(0);
+  const [focusBodyAtEnd, setFocusBodyAtEnd] = useState(0);
 
   useEffect(() => {
     if (shared) return undefined;
@@ -164,13 +181,38 @@ export function ContactForm({ headingLevel = 2, prefillBody, prefillSignal = 0 }
     if (focusSummary > 0) summary.current?.focus();
   }, [focusSummary]);
   useEffect(() => {
+    if (focusBodyAtEnd <= 0) return;
+    const textarea = document.getElementById(FIELD_ID.body) as HTMLTextAreaElement | null;
+    if (!textarea) return;
+    textarea.focus();
+    const end = textarea.value.length;
+    textarea.setSelectionRange?.(end, end);
+    textarea.scrollIntoView?.({ block: 'center' });
+  }, [focusBodyAtEnd]);
+  useEffect(() => {
     if (!prefillSignal) return;
+    const topic = validContactTopic(prefillTopic);
     setSent(false);
     setFailure(null);
-    setValues((current) => ({ ...current, body: prefillBody ?? '' }));
+    setValues((current) => ({
+      ...current,
+      body: prefillBody ?? '',
+      topic: topic ? (current.topic || topic) : current.topic,
+    }));
     setErrors((current) => (current.body ? { ...current, body: undefined } : current));
     document.getElementById(FIELD_ID.body)?.focus();
-  }, [prefillBody, prefillSignal]);
+  }, [prefillBody, prefillSignal, prefillTopic]);
+  useEffect(() => {
+    const body = errorPrefill?.body;
+    if (!body || appliedErrorPrefillRef.current === body) return;
+    appliedErrorPrefillRef.current = body;
+    const topic = validContactTopic(errorPrefill?.topic ?? prefillTopic);
+    setSent(false);
+    setFailure(null);
+    setValues((current) => applyErrorReportPrefill(current, { body, topic }));
+    setErrors((current) => (current.body ? { ...current, body: undefined } : current));
+    setFocusBodyAtEnd((n) => n + 1);
+  }, [errorPrefill, prefillTopic]);
 
   function change(field: Field, value: string) {
     setValues((current) => ({ ...current, [field]: value }));
