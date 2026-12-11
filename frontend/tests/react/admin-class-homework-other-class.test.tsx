@@ -167,7 +167,19 @@ it('D-137 shows button only after successful give, filters same-course active co
   // Successful / 409-already checkboxes are locked disabled; only C has retry button
   expect((within(modal).getByLabelText(/Lớp B/) as HTMLInputElement).disabled).toBe(true);
   expect((within(modal).getByLabelText(/Lớp D/) as HTMLInputElement).disabled).toBe(true);
-  const retryButtons = within(modal).getAllByRole('button', { name: 'Thử lại lớp này' });
+  expect(within(modal).getAllByRole('button', { name: 'Thử lại lớp này' })).toHaveLength(1);
+
+  // Close and reopen the modal for the same lastGive -> B/D remain locked & C retry reuses the exact same give_request_id
+  fireEvent.click(within(modal).getAllByRole('button', { name: 'Đóng' })[1]);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Giao bài này cho lớp khác' })).toBeNull());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Giao bài này cho lớp khác' }));
+  const reopened = await screen.findByRole('dialog', { name: 'Giao bài này cho lớp khác' });
+  await waitFor(() => expect((within(reopened).getByLabelText(/Lớp B/) as HTMLInputElement).disabled).toBe(true));
+  expect((within(reopened).getByLabelText(/Lớp D/) as HTMLInputElement).disabled).toBe(true);
+  const reopenedStatus = within(reopened).getByRole('status');
+  expect(reopenedStatus.textContent).toContain('Lớp B: đã giao 12 học viên (1 chưa kích hoạt)');
+  const retryButtons = within(reopened).getAllByRole('button', { name: 'Thử lại lớp này' });
   expect(retryButtons).toHaveLength(1);
 
   post.mockResolvedValueOnce({ student_count: 8, unactivated_count: 0 });
@@ -176,19 +188,22 @@ it('D-137 shows button only after successful give, filters same-course active co
   const retryCBody = post.mock.calls[4][1] as Record<string, unknown>;
   // Retry keeps the EXACT same give_request_id for Lớp C
   expect(retryCBody.give_request_id).toBe(bodyC.give_request_id);
-  await waitFor(() => expect(statusRegion.textContent).toContain('Lớp C: đã giao 8 học viên'));
+  await waitFor(() => expect(reopenedStatus.textContent).toContain('Lớp C: đã giao 8 học viên'));
 });
 
-it('D-137 omits give_request_id when original give had none and hides button when switching cohort', async () => {
+it('D-137 omits give_request_id when original give had none, filters strictly by courseId, and hides button when switching cohort', async () => {
   const { post } = setupHomeworkApi({ skillCatalog: 'grammar' });
   getAdminCohortsMock.mockResolvedValue({
-    cohorts: [{ id: 'cohort-b', name: 'Lớp B', code_prefix: null, course_id: null, is_active: true }],
+    cohorts: [
+      { id: 'cohort-b', name: 'Lớp B', code_prefix: null, course_id: 'course-2', is_active: true },
+      { id: 'cohort-other-course', name: 'Lớp khác khoá', code_prefix: null, course_id: 'course-999', is_active: true },
+    ],
   });
 
   const { rerender } = render(
     <AdminClassHomework
       cohortId="cohort-a"
-      courseId={null}
+      courseId="course-2"
       members={MEMBERS}
       refreshKey={0}
       onMutation={vi.fn()}
@@ -209,8 +224,9 @@ it('D-137 omits give_request_id when original give had none and hides button whe
   expect('give_request_id' in (post.mock.calls[0][1] as Record<string, unknown>)).toBe(false);
 
   fireEvent.click(screen.getByRole('button', { name: 'Giao bài này cho lớp khác' }));
-  expect(getAdminCohortsMock).toHaveBeenCalledWith({ isActive: true });
+  expect(getAdminCohortsMock).toHaveBeenCalledWith({ isActive: true, courseId: 'course-2' });
   const modal = await screen.findByRole('dialog', { name: 'Giao bài này cho lớp khác' });
+  expect(within(modal).queryByText(/Lớp khác khoá/)).toBeNull();
   fireEvent.click(within(modal).getByLabelText('Lớp B'));
   fireEvent.click(within(modal).getByRole('button', { name: 'Giao cho 1 lớp' }));
 
@@ -224,11 +240,40 @@ it('D-137 omits give_request_id when original give had none and hides button whe
   rerender(
     <AdminClassHomework
       cohortId="cohort-b"
-      courseId={null}
+      courseId="course-2"
       members={MEMBERS}
       refreshKey={0}
       onMutation={vi.fn()}
     />,
   );
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Giao bài này cho lớp khác' })).toBeNull());
+});
+
+it('D-137 keeps "Giao bài này cho lớp khác" hidden when cohort has no courseId', async () => {
+  const { post } = setupHomeworkApi({ skillCatalog: 'grammar' });
+
+  render(
+    <AdminClassHomework
+      cohortId="cohort-a"
+      courseId={null}
+      members={MEMBERS}
+      refreshKey={0}
+      onMutation={vi.fn()}
+    />,
+  );
+  await screen.findByText('Chưa giao bài nào');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Giao bài lớp' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Giao bài mới' });
+  fireEvent.change(within(dialog).getByLabelText('Kỹ năng'), { target: { value: 'grammar' } });
+  const contentSelect = await within(dialog).findByLabelText('Đề');
+  await waitFor(() => expect(within(contentSelect).getByText(/Grammar Quick 15/)).toBeTruthy());
+  fireEvent.change(contentSelect, { target: { value: 'master30-quick' } });
+  fireEvent.change(within(dialog).getByLabelText('Tên bài giao'), { target: { value: 'Grammar Quick' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Giao cho cả lớp' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Giao bài mới' })).toBeNull());
+
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Giao bài này cho lớp khác' })).toBeNull();
+  expect(getAdminCohortsMock).not.toHaveBeenCalled();
 });

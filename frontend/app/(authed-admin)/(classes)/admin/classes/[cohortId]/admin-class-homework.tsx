@@ -187,6 +187,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const grammarGiveRetry = useRef<{ body: string; id: string } | null>(null);
   const lastGive = useRef<{ cohortId: string; body: Record<string, unknown> } | null>(null);
   const otherClassRequestIds = useRef<Record<string, string>>({});
+  const otherClassResultsRef = useRef<Record<string, OtherClassResult>>({});
   const [previewingQuestion, setPreviewingQuestion] = useState<string | null>(null);
 
   const loadAssignments = useCallback(async (silent = false) => {
@@ -369,7 +370,10 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const canonicalMutation = async (success: string, { preserveOtherClass = false }: { preserveOtherClass?: boolean } = {}) => {
     if (!preserveOtherClass) {
       lastGive.current = null;
+      otherClassRequestIds.current = {};
+      otherClassResultsRef.current = {};
       setCanGiveOtherClass(false);
+      setOtherClassModal(null);
     }
     const canonical = await loadAssignments(true);
     onMutation();
@@ -381,25 +385,27 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     otherClassSequence.current += 1;
     lastGive.current = null;
     otherClassRequestIds.current = {};
+    otherClassResultsRef.current = {};
     setCanGiveOtherClass(false);
     setOtherClassModal(null);
-  }, [cohortId]);
+  }, [cohortId, courseId]);
 
   const loadOtherClassCohorts = useCallback(async () => {
+    if (!courseId) return;
     const requestId = ++otherClassSequence.current;
     setOtherClassModal((current) => current
       ? { ...current, loading: true, loadError: '' }
-      : { loading: true, loadError: '', cohorts: [], selectedIds: [], submitting: false, results: {} });
+      : { loading: true, loadError: '', cohorts: [], selectedIds: [], submitting: false, results: { ...otherClassResultsRef.current } });
     try {
-      const payload = await getAdminCohorts({ isActive: true, ...(courseId ? { courseId } : {}) });
+      const payload = await getAdminCohorts({ isActive: true, courseId });
       if (requestId !== otherClassSequence.current) return;
       const normalized = normalizeCohortsPayload(payload) as { cohorts: OtherClassCohortOption[] };
       const cohorts = (normalized.cohorts || []).filter(
-        (item) => item.id !== cohortId && item.is_active !== false,
+        (item) => item.id !== cohortId && item.is_active !== false && item.course_id === courseId,
       );
       setOtherClassModal((current) => current
         ? { ...current, loading: false, loadError: '', cohorts }
-        : { loading: false, loadError: '', cohorts, selectedIds: [], submitting: false, results: {} });
+        : { loading: false, loadError: '', cohorts, selectedIds: [], submitting: false, results: { ...otherClassResultsRef.current } });
     } catch (caught) {
       if (requestId !== otherClassSequence.current) return;
       setOtherClassModal((current) => current
@@ -409,9 +415,15 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   }, [cohortId, courseId]);
 
   const openOtherClassModal = () => {
-    if (!lastGive.current || lastGive.current.cohortId !== cohortId || busy) return;
-    otherClassRequestIds.current = {};
-    setOtherClassModal({ loading: true, loadError: '', cohorts: [], selectedIds: [], submitting: false, results: {} });
+    if (!courseId || !lastGive.current || lastGive.current.cohortId !== cohortId || busy) return;
+    setOtherClassModal({
+      loading: true,
+      loadError: '',
+      cohorts: [],
+      selectedIds: [],
+      submitting: false,
+      results: { ...otherClassResultsRef.current },
+    });
     void loadOtherClassCohorts();
   };
 
@@ -423,7 +435,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
 
   const sendOtherClassTargets = async (targetIds: string[]) => {
     const give = lastGive.current;
-    if (!give || give.cohortId !== cohortId || !targetIds.length) return;
+    if (!courseId || !give || give.cohortId !== cohortId || !targetIds.length) return;
     const seq = otherClassSequence.current;
     const hasRequestId = typeof give.body.give_request_id === 'string' && give.body.give_request_id.trim().length > 0;
     setOtherClassModal((current) => current ? { ...current, submitting: true } : current);
@@ -444,32 +456,30 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
             payload,
           );
           if (seq !== otherClassSequence.current) return;
+          const nextResult: OtherClassResult = {
+            status: 'success',
+            studentCount: result?.student_count || 0,
+            unactivatedCount: result?.unactivated_count || 0,
+          };
+          otherClassResultsRef.current = { ...otherClassResultsRef.current, [targetId]: nextResult };
           setOtherClassModal((current) => current ? {
             ...current,
             selectedIds: current.selectedIds.filter((id) => id !== targetId),
-            results: {
-              ...current.results,
-              [targetId]: {
-                status: 'success',
-                studentCount: result?.student_count || 0,
-                unactivatedCount: result?.unactivated_count || 0,
-              },
-            },
+            results: { ...current.results, [targetId]: nextResult },
           } : current);
         } catch (caught) {
           if (seq !== otherClassSequence.current) return;
           const errStatus = caught && typeof caught === 'object' ? (caught as { status?: unknown }).status : null;
           const msg = messageOf(caught);
           const isAlready = errStatus === 409 && msg.includes('đã được giao');
+          const nextResult: OtherClassResult = isAlready
+            ? { status: 'already', message: msg }
+            : { status: 'error', message: msg };
+          otherClassResultsRef.current = { ...otherClassResultsRef.current, [targetId]: nextResult };
           setOtherClassModal((current) => current ? {
             ...current,
             selectedIds: isAlready ? current.selectedIds.filter((id) => id !== targetId) : current.selectedIds,
-            results: {
-              ...current.results,
-              [targetId]: isAlready
-                ? { status: 'already', message: msg }
-                : { status: 'error', message: msg },
-            },
+            results: { ...current.results, [targetId]: nextResult },
           } : current);
         }
       }
@@ -499,10 +509,11 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       const result = await window.api.post<{ student_count?: number; unactivated_count?: number }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, validation.body);
       lastGive.current = { cohortId, body: validation.body };
       otherClassRequestIds.current = {};
+      otherClassResultsRef.current = {};
       closeEditor();
       const base = `Đã giao bài cho ${result?.student_count || 0} học viên.`;
       const canonical = await canonicalMutation(base, { preserveOtherClass: true });
-      if (lastGive.current?.cohortId === cohortId) setCanGiveOtherClass(true);
+      if (courseId && lastGive.current?.cohortId === cohortId) setCanGiveOtherClass(true);
       if (canonical && result?.unactivated_count) setBanner({ kind: 'error', text: `${base} ${result.unactivated_count} bạn chưa kích hoạt nên chưa nhận được bài.` });
     } catch (caught) { setEditor({ ...editor, error: messageOf(caught) }); }
     finally { setBusy(false); }
@@ -662,7 +673,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
       <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp từ sổ cái chuẩn. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
-      <StatusBanner banner={banner} action={canGiveOtherClass && lastGive.current?.cohortId === cohortId
+      <StatusBanner banner={banner} action={canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
         ? <button className="adm-btn-secondary adm-btn-sm ach-banner-action" type="button" onClick={openOtherClassModal} disabled={busy}>Giao bài này cho lớp khác</button>
         : null}
       />
