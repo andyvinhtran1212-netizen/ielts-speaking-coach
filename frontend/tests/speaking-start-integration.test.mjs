@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { createSpeakingStartController } from '../lib/speaking-start-intent.mjs';
 import { coreOperationHeaders } from '../lib/core-operation-intent.mjs';
 import { speakingRateLimitNotice } from '../lib/speaking-error-notice.mjs';
+import { learnerErrorMessage } from '../lib/learner-error-message.mjs';
 
 const source = readFileSync(new URL('../app/(authed-speaking)/speaking/speaking-behavior.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('behavior.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -40,11 +41,12 @@ function harness() {
   const account = { user: { id: randomUUID() }, access_token: 'test-only-token' };
   const window = { sessionStorage: store, location: { href: '' },
     getSupabase: () => ({ auth: { getSession: async () => ({ data: { session: account } }) } }) };
-  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', 'speakingRateLimitNotice', compiled)(
+  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', 'speakingRateLimitNotice', 'learnerErrorMessage', compiled)(
     window, { getElementById: element, createElement: () => element(Symbol()) }, store, createSpeakingStartController,
     (surface, params) => `/practice?session_id=${params.session_id}`,
     coreOperationHeaders,
     speakingRateLimitNotice,
+    learnerErrorMessage,
   );
   return { handlers, window, element, rows, account, state: () => ({ dead: false, starter: null }) };
 }
@@ -69,6 +71,21 @@ test('actual topic handler retries lost create acknowledgement across remount an
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(h.window.location.href, `/practice?session_id=${calls[0].client_session_id}`);
   assert.equal(h.rows.size, 0);
+});
+
+test('showStartError translates Failed to fetch and HTTP 500 into Vietnamese copy', async () => {
+  const h = harness();
+  const apiNet = { postWith: async () => { throw new TypeError('Failed to fetch'); } };
+  await h.handlers.startFromTopic({
+    topic: 'Library', mode: 'practice', part: 1, errorId: 'error', btn: h.element('button'), idleLabel: 'Start', api: apiNet, st: h.state(),
+  });
+  assert.equal(h.element('error').textContent, 'Lỗi: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.');
+
+  const api500 = { postWith: async () => { throw Object.assign(new Error('HTTP 500'), { status: 500, ref: 'SPK-99' }); } };
+  await h.handlers.startFromTopic({
+    topic: 'Library', mode: 'practice', part: 1, errorId: 'error', btn: h.element('button'), idleLabel: 'Start', api: api500, st: h.state(),
+  });
+  assert.equal(h.element('error').textContent, 'Lỗi: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút. Mã lỗi: SPK-99');
 });
 
 test('actual recovery button discards only on explicit click and never automatically creates a new session', async () => {

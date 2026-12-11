@@ -22,6 +22,7 @@ import {
   retestSkillRefusal,
   retestSkillTickable,
   reviewBandSkills,
+  speakingMachineBandsText,
 } from '@/lib/admin-mock-reviews-model.mjs';
 
 type Notice = { kind: 'success' | 'warning' | 'error'; message: string };
@@ -34,10 +35,12 @@ type RosterRow = {
   reviewStatus: string | null; claimed: boolean; needsRetest: boolean; writingNotApplicable: boolean; writingNaEligible: boolean; retestFlags: Record<string, boolean>; retestSkills: string[] | null;
 };
 type RetestSummary = { totalSittings: number; reviewedSittings: number; needsRetestCount: number; perSkill: Record<string, number>; students: { sittingId: string; userId: string | null; studentName: string; skills: string[] }[] };
+type SpeakingMachineBands = { fc: number | null; lr: number | null; gra: number | null; p: number | null; overall: number | null; sessionCount: number };
 type Detail = {
   review: { id: string; sittingId: string; status: string; claimedBy: string | null; aiDraft: Record<string, unknown>; finalBands: Record<string, number>; perSkillNotes: Record<string, unknown>; retestFlags: Record<string, boolean>; examinerComment: string };
   sitting: { id: string; studentName: string; status: string; listeningAttemptId: string | null; readingAttemptId: string | null; essayTask1Id: string | null; essayTask2Id: string | null; speakingSessionIds: string[]; writingSubmission: Record<string, unknown> };
   requiredSkills: string[]; blankableSkills: string[];
+  speakingMachineBands: SpeakingMachineBands | null;
 };
 type EssayState = { status: string };
 type SkillReview = { score_mode?: string; score?: number | null; max_score?: number; band_estimate?: number; review?: { q_num?: number; user_answer?: string; expected?: string; correct?: boolean }[]; skill_breakdown?: Record<string, { correct?: number; total?: number }>; trap_analytics?: Record<string, { caught?: number; missed?: number }> };
@@ -372,5 +375,6 @@ function WritingPanel({ detail, states, errors, tier, setTier, busy, onStart }: 
 }
 
 function SpeakingPanel({ detail, draft, setDraft, busy, onSave }: { detail: Detail; draft: Record<string, string>; setDraft: (value: Record<string, string>) => void; busy: boolean; onSave: () => Promise<void> }) {
-  return <div className="mrr-speaking"><label><span>Nhận xét chung</span><textarea rows={3} value={draft.intro || ''} onChange={(event) => setDraft({ ...draft, intro: event.target.value })}/></label><div className="mrr-speaking-grid">{CRITERIA.map(([key, label], index) => <label key={key}><span>{label}</span><input type="number" min="0" max="9" step="0.5" value={draft[key] || ''} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}/><textarea rows={2} placeholder="Nhận xét" value={draft[`body${index}`] || ''} onChange={(event) => setDraft({ ...draft, [`body${index}`]: event.target.value })}/><textarea rows={2} placeholder="Cách luyện" value={draft[`advice${index}`] || ''} onChange={(event) => setDraft({ ...draft, [`advice${index}`]: event.target.value })}/></label>)}</div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void onSave()}>Lưu bài chấm Speaking</button>{detail.sitting.speakingSessionIds.length > 0 && <div className="mrr-session-links"><strong>{detail.sitting.speakingSessionIds.length} session đã gắn:</strong>{detail.sitting.speakingSessionIds.map((id, index) => <a key={id} target="_blank" rel="noreferrer" href={`/speaking/full-test/result?session_id=${encodeURIComponent(id)}`}>Session {index + 1} ↗</a>)}</div>}</div>;
+  const machineBandsLine = speakingMachineBandsText(detail.speakingMachineBands);
+  return <div className="mrr-speaking">{machineBandsLine && <p className="mrr-machine-bands">{machineBandsLine}</p>}<label><span>Nhận xét chung</span><textarea rows={3} value={draft.intro || ''} onChange={(event) => setDraft({ ...draft, intro: event.target.value })}/></label><div className="mrr-speaking-grid">{CRITERIA.map(([key, label], index) => <label key={key}><span>{label}</span><input type="number" min="0" max="9" step="0.5" value={draft[key] || ''} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}/><textarea rows={2} placeholder="Nhận xét" value={draft[`body${index}`] || ''} onChange={(event) => setDraft({ ...draft, [`body${index}`]: event.target.value })}/><textarea rows={2} placeholder="Cách luyện" value={draft[`advice${index}`] || ''} onChange={(event) => setDraft({ ...draft, [`advice${index}`]: event.target.value })}/></label>)}</div><button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void onSave()}>Lưu bài chấm Speaking</button>{detail.sitting.speakingSessionIds.length > 0 && <div className="mrr-session-links"><strong>{detail.sitting.speakingSessionIds.length} session đã gắn:</strong>{detail.sitting.speakingSessionIds.map((id, index) => <a key={id} target="_blank" rel="noreferrer" href={`/speaking/full-test/result?session_id=${encodeURIComponent(id)}`}>Session {index + 1} ↗</a>)}</div>}</div>;
 }

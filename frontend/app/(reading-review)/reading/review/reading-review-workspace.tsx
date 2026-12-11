@@ -29,6 +29,7 @@ import {
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
+  readingReviewTimeSummary,
   readingReviewTotals,
   readingSkillPracticeHref,
   splitReviewProse,
@@ -701,6 +702,7 @@ export function ReadingReviewWorkspace() {
   const currentItems = useMemo(() => allCurrentItems.filter((item: any) => readingReviewMatchesFilter(item, filter)), [allCurrentItems, filter]);
   const passage = useMemo(() => (data?.passages || []).find((item: any) => item.passage_order === currentPart) || null, [currentPart, data]);
   const back = useMemo(() => readingReviewBackTarget(params), [params]);
+  const timeSummary = useMemo(() => readingReviewTimeSummary(data, params), [data, params]);
   const skills = useMemo(() => readingReviewSkillRows(data?.skillBreakdown, SKILL_LABELS, data?.review), [data]);
   const totals = useMemo(() => readingReviewTotals(data?.review), [data]);
   const wrongCount = totals.incorrect + totals.blank;
@@ -895,6 +897,10 @@ export function ReadingReviewWorkspace() {
             <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
           )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
+        </div> : null}
+        {timeSummary ? <div className="rr-time-summary" data-testid="rr-time-summary">
+          <p className="rr-time-summary__line">{timeSummary.label}: <strong>{timeSummary.durationText}</strong></p>
+          {timeSummary.suggestionText ? <p className="rr-time-summary__hint">{timeSummary.suggestionText}</p> : null}
         </div> : null}
         {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <a
           href={readingSkillPracticeHref(skill.key)}

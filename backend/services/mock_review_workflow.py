@@ -33,6 +33,7 @@ from uuid import UUID
 from database import supabase_admin
 from services.band_rounding import ielts_round, overall_from_criteria
 from services.errors import clip_user_value
+from services.speaking_band_math import compute_speaking_machine_bands
 
 logger = logging.getLogger(__name__)
 
@@ -1305,6 +1306,26 @@ def resolve_display_names(user_ids: Iterable[str]) -> dict:
         r["id"]: (r.get("display_name") or r.get("email") or "—")
         for r in (res.data or [])
     }
+
+
+def speaking_machine_bands_for_sessions(session_ids: Iterable[str]) -> Optional[dict]:
+    """Read-only aggregate of machine-graded Speaking bands for a sitting's sessions."""
+    ordered_ids = list(dict.fromkeys(str(sid) for sid in (session_ids or []) if sid))
+    if not ordered_ids:
+        return None
+    try:
+        res = supabase_admin.table("sessions").select(
+            "id, band_fc, band_lr, band_gra, band_p",
+        ).in_("id", ordered_ids).execute()
+    except Exception as exc:  # noqa: BLE001 — reference-only lookup never blocks review load
+        logger.warning("[mock-review] speaking machine bands lookup failed: %s", exc)
+        return None
+    rows = res.data or []
+    if not rows:
+        return None
+    by_id = {str(r["id"]): r for r in rows if r.get("id") is not None}
+    ordered_rows = [by_id.get(sid, {}) for sid in ordered_ids]
+    return compute_speaking_machine_bands(ordered_rows)
 
 
 def retest_summary(mock_exam_id: str) -> dict:

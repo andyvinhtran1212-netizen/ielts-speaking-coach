@@ -2,12 +2,15 @@
 export const GRAMMAR_SITE_ORIGIN = 'https://www.averlearning.com';
 
 /**
- * "grammar-for-writing" → "Grammar for writing" (shared with subpage-frame).
+ * "grammar-for-writing" → "Grammar for writing", "ielts-grammar-lab" → "IELTS grammar lab"
+ * (shared with subpage-frame and breadcrumbs).
  * @param {string | null | undefined} category
  */
 export function categoryLabel(category) {
   const words = (category || '').replace(/-/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : '';
+  if (!words) return '';
+  const capitalized = words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalized.replace(/\bielts\b/gi, 'IELTS');
 }
 
 /**

@@ -103,6 +103,7 @@ export const SPEAKING_PLAYER_INITIAL_VIEW = Object.freeze({
     speakTimer: '2:00',
     speakUrgent: false,
     speakMinHint: '',
+    speakNotes: '',
     earlyStopDialogVisible: false,
     earlyStopSpokenText: '',
     earlyStopMinText: '',

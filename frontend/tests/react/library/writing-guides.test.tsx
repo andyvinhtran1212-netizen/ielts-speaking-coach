@@ -58,7 +58,11 @@ describe('Kiến thức Writing list (FR-020)', () => {
 
   it('shows the empty state when no group has a guide', () => {
     render(<GuideGroups data={{ total: 0, groups: LIST.groups.map((g) => ({ ...g, items: [] })) }} />);
-    expect(screen.getByTestId('guides-empty').textContent).toContain('Chưa có bài kiến thức nào');
+    const empty = screen.getByTestId('guides-empty');
+    expect(empty.textContent).toContain('Chưa có bài kiến thức nào');
+    expect(empty.textContent).not.toContain('bài mẫu Writing');
+    expect(within(empty).getByRole('link', { name: 'Đọc ngữ pháp' }).getAttribute('href')).toBe('/grammar');
+    expect(within(empty).getByRole('link', { name: 'Về Thư viện' }).getAttribute('href')).toBe('/library');
     expect(screen.queryByRole('navigation', { name: 'Các nhóm bài' })).toBeNull();
   });
 
