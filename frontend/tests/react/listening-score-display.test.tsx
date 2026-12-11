@@ -60,7 +60,7 @@ it('catalog shows known paper size before submission without inventing a score d
     { id: 'draft', title: 'Draft', source_item_count: 40, user_best_score: null,
       user_attempt_count: 2, user_submitted_attempt_count: 0 },
     { id: 'mixed', title: 'Mixed', source_item_count: 40, max_score: 36, score_mode: 'mixed',
-      user_best_score: 36, user_submitted_attempt_count: 1 },
+      self_check_count: 4, user_best_score: 36, user_submitted_attempt_count: 1 },
     { id: 'unknown', title: 'Unknown', user_submitted_attempt_count: 0 },
   ] })) } });
   const view = render(<ListeningTestsBehavior />);
@@ -71,7 +71,7 @@ it('catalog shows known paper size before submission without inventing a score d
   expect(draft.querySelector('.lt-card-stats')?.textContent).not.toContain('/40');
   const mixed = view.container.querySelector('[data-test-id="mixed"]')!;
   expect(mixed.querySelector('.lt-card-facts')?.textContent).toContain('40 câu');
-  expect(mixed.querySelector('.lt-card-stats')?.textContent).toContain('36/36');
+  expect(mixed.querySelector('.lt-card-stats')?.textContent).toContain('Điểm tốt nhất 36/36 · 4 câu tự đối chiếu');
   expect(mixed.querySelector('.lt-card-stats')?.textContent).not.toContain('/40');
   expect(view.container.querySelector('[data-test-id="unknown"] .lt-card-facts')?.textContent).not.toContain('câu');
 });
