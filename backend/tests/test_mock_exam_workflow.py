@@ -6884,3 +6884,84 @@ def test_mock_listening_guard_fails_closed_on_lookup_error(fake_db, monkeypatch,
     monkeypatch.setattr(svc, "_listening_score_modes", lambda ids: (_ for _ in ()).throw(RuntimeError("lookup failed")))
     with pytest.raises(RuntimeError, match="lookup failed"):
         svc._guard_listening_attachment({"listening_test_id": "paper"})
+
+
+def test_speaking_band_math_empty_list_returns_none():
+    from services.speaking_band_math import canonical_average, compute_speaking_machine_bands
+
+    assert canonical_average([], "band_fc") is None
+    assert compute_speaking_machine_bands([]) is None
+
+
+@pytest.mark.parametrize(
+    ("session_bands", "review_status", "expected"),
+    [
+        # (a) 3/3 sessions have all criterion bands -> full numbers
+        (
+            [
+                {"band_fc": 7.0, "band_lr": 6.0, "band_gra": 6.5, "band_p": 7.0},
+                {"band_fc": 6.5, "band_lr": 7.0, "band_gra": 6.5, "band_p": 6.5},
+                {"band_fc": 7.0, "band_lr": 6.5, "band_gra": 6.5, "band_p": 7.0},
+            ],
+            "claimed",
+            {"fc": 7.0, "lr": 6.5, "gra": 6.5, "p": 7.0, "overall": 7.0, "session_count": 3},
+        ),
+        # (b) 2/3 sessions have band_p -> p and overall become None
+        (
+            [
+                {"band_fc": 7.0, "band_lr": 6.5, "band_gra": 6.5, "band_p": 7.0},
+                {"band_fc": 7.0, "band_lr": 6.5, "band_gra": 6.5, "band_p": 7.0},
+                {"band_fc": 7.0, "band_lr": 6.5, "band_gra": 6.5, "band_p": None},
+            ],
+            "claimed",
+            {"fc": 7.0, "lr": 6.5, "gra": 6.5, "p": None, "overall": None, "session_count": 3},
+        ),
+        # (c) direct speaking / no sessions -> None
+        ([], "claimed", None),
+        # (d) released/published review still returns machine bands to admin
+        (
+            [
+                {"band_fc": 6.0, "band_lr": 6.5, "band_gra": 6.0, "band_p": 6.5},
+                {"band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5},
+                {"band_fc": 6.5, "band_lr": 6.5, "band_gra": 6.5, "band_p": 6.5},
+            ],
+            "released",
+            {"fc": 6.5, "lr": 6.5, "gra": 6.5, "p": 6.5, "overall": 6.5, "session_count": 3},
+        ),
+    ],
+    ids=["full-3-of-3", "partial-2-of-3-null-criterion", "no-sessions", "released-still-visible"],
+)
+def test_admin_get_review_speaking_machine_bands(
+    fake_db, svc, monkeypatch, session_bands, review_status, expected
+):
+    import asyncio
+    from unittest.mock import AsyncMock
+    from routers import admin_mock_reviews
+
+    exam = _seed_exam(fake_db)
+    user_id = str(uuid4())
+    sitting = svc.create_sitting(user_id, exam["code"])
+    stored_sitting = next(
+        s for s in fake_db.rows("mock_exam_sittings") if s["id"] == sitting["id"]
+    )
+    stored_sitting["status"] = "all_submitted"
+    session_ids = []
+    for bands in session_bands:
+        sid = str(uuid4())
+        session_ids.append(sid)
+        fake_db.seed("sessions", {"id": sid, "user_id": user_id, **bands})
+    stored_sitting["speaking_session_ids"] = session_ids
+
+    review_id = uuid4()
+    fake_db.seed("mock_exam_reviews", {
+        "id": str(review_id),
+        "sitting_id": sitting["id"],
+        "status": review_status,
+    })
+    authorize = AsyncMock(return_value={"id": str(uuid4())})
+    monkeypatch.setattr(admin_mock_reviews, "require_admin", authorize)
+
+    detail = asyncio.run(admin_mock_reviews.get_review(review_id, "Bearer qa"))
+
+    authorize.assert_awaited_once_with("Bearer qa")
+    assert detail["speaking_machine_bands"] == expected
