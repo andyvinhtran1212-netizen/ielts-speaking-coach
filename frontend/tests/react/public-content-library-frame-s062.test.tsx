@@ -7,6 +7,25 @@ const navState = vi.hoisted(() => ({
   search: '',
   redirectedTo: [] as string[],
 }));
+const sleepHook = vi.hoisted(() => ({
+  sleep: undefined as ((ms: number) => Promise<void>) | undefined,
+  calls: [] as Array<{ what: string; signal?: AbortSignal }>,
+}));
+vi.mock('@/lib/when-global-ready.mjs', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/when-global-ready.mjs')>(
+    '@/lib/when-global-ready.mjs',
+  );
+  return {
+    ...actual,
+    whenGlobalReady: (ready: () => boolean, what: string, opts: Record<string, unknown> = {}) => {
+      sleepHook.calls.push({ what, signal: opts.signal as AbortSignal | undefined });
+      return actual.whenGlobalReady(ready, what, {
+        ...opts,
+        ...(sleepHook.sleep ? { sleep: sleepHook.sleep } : {}),
+      });
+    },
+  };
+});
 vi.mock('next/navigation', () => ({
   usePathname: () => navState.pathname,
   useSearchParams: () => new URLSearchParams(navState.search),
@@ -35,6 +54,7 @@ import GrammarHomePage from '@/app/(public-content)/grammar/page';
 import GrammarComparePage from '@/app/(public-content)/grammar/compare/page';
 import ArticleLoading from '@/app/(public-content)/grammar/[category]/[slug]/loading';
 import { ArticleShell, type GrammarArticle } from '@/app/(public-content)/grammar/[category]/[slug]/page-shell';
+import { SaveControl } from '@/app/(public-content)/grammar/[category]/[slug]/save-control';
 import GrammarNotFound from '@/app/(public-content)/grammar/not-found';
 import { SubpageFrame } from '@/app/(public-content)/grammar/subpage-frame';
 import VocabularyPage from '@/app/(public-content)/vocabulary/page';
@@ -91,6 +111,8 @@ const SAMPLE_ARTICLE: GrammarArticle = {
 
 describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome>', () => {
   beforeEach(() => {
+    sleepHook.sleep = undefined;
+    sleepHook.calls = [];
     navState.pathname = '/grammar';
     navState.search = '';
     navState.redirectedTo = [];
@@ -303,5 +325,52 @@ describe('K-D52-S062: (public-content) uses LibraryFrame instead of <aver-chrome
     expect(
       screen.queryByText(/Liên kết bạn vừa mở chưa đủ thông tin nên bạn được đưa về trang bài tập ngữ pháp\./),
     ).toBeNull();
+  });
+
+  it('SaveControl aborts whenGlobalReady on unmount so window is never touched afterward', async () => {
+    let windowReads = 0;
+    let resumeSleep: (() => void) | undefined;
+    sleepHook.sleep = () => new Promise<void>((resolve) => {
+      resumeSleep = resolve;
+    });
+    const reportError = (window as any).aver.reportError as ReturnType<typeof vi.fn>;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      get() {
+        windowReads += 1;
+        return undefined;
+      },
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      get() {
+        windowReads += 1;
+        return undefined;
+      },
+    });
+
+    const view = render(<SaveControl slug="present-simple" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const saveCall = sleepHook.calls.find((c) => c.what === 'window.api (nút Lưu bài)');
+    expect(saveCall?.signal).toBeDefined();
+    expect(saveCall?.signal?.aborted).toBe(false);
+    expect(resumeSleep).toBeTypeOf('function');
+
+    windowReads = 0;
+    view.unmount();
+    expect(saveCall?.signal?.aborted).toBe(true);
+
+    resumeSleep?.();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(windowReads).toBe(0);
+    expect(reportError).not.toHaveBeenCalled();
+    expect(errSpy).not.toHaveBeenCalled();
   });
 });
