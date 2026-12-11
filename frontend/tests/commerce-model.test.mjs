@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import {
   COURSE_BUNDLE_MIN_OPEN, ORDER_STATUS_LABELS, carryOverSentence, catalogCounts, courseRowLabel, courseRowState,
-  enrollErrorView, enrollHref, formatViDate, formatVnd, internalHref, nextActionForOrder, orderHref, orderBlocks, orderScreen,
+  creditScopeText, enrollErrorView, enrollHref, formatViDate, formatVnd, internalHref, nextActionForOrder, orderHref, orderBlocks, orderScreen,
 } from '../lib/commerce-model.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/commerce/${name}`, import.meta.url), 'utf8'));
@@ -148,4 +148,30 @@ test('enrollErrorView words the G04 create-order refusals and keeps retrying ope
   }
   assert.equal(enrollErrorView(err(409, 'constructor')).code, 'constructor', 'no prototype key is a known code');
   assert.equal(enrollErrorView(err(409, 'constructor')).final, false);
+});
+
+test('creditScopeText distinguishes shared, single-skill, zero-credit, and missing-features courses (D-101)', () => {
+  assert.equal(
+    creditScopeText(['writing', 'speaking'], 40),
+    'Writing và Speaking của khoá này dùng chung lượt',
+  );
+  assert.equal(
+    creditScopeText(['Reading', 'WRITING'], 40),
+    'chỉ dùng cho Writing',
+  );
+  assert.equal(
+    creditScopeText(['speaking'], 120),
+    'chỉ dùng cho Speaking',
+  );
+  assert.equal(
+    creditScopeText(['writing', 'speaking'], 0),
+    'Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.',
+  );
+  assert.equal(
+    creditScopeText(['reading'], null),
+    'Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.',
+  );
+  assert.equal(creditScopeText([], 40), '');
+  assert.equal(creditScopeText(null, 40), '');
+  assert.equal(creditScopeText(['reading', 'listening'], 40), '');
 });
