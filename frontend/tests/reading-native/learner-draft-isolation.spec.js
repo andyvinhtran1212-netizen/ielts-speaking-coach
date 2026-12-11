@@ -134,7 +134,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
     await openPractice();
     await page.locator('#prac-custom-q').fill(`editable Speaking despite ${fault}`);
     await expect(page.locator('#prac-custom-q')).toHaveValue(`editable Speaking despite ${fault}`);
-    await expect(page.locator('#speaking-draft-notice')).toContainText('chưa được lưu');
+    await expect(page.locator('#speaking-draft-notice')).toContainText('chưa lưu được nháp');
     await page.reload();
     await openPractice();
     await expect(page.locator('#prac-custom-q')).toHaveValue('');
