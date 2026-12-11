@@ -46,3 +46,49 @@ it('keeps the correct/checked count when items were checked, and hides an empty 
   expect(document.body.textContent).not.toMatch(/Hoàn thành 0\/0/);
   expect(document.body.textContent).not.toContain('0/0');
 });
+
+it('shows truthful assisted notice when checked_count is 0 (self-review or all blank) and keeps existing copy otherwise', async () => {
+  const mkPayload = (programmeId: string, assisted: boolean, summary: Record<string, number>, review: Array<Record<string, unknown>>) => async () => ({
+    programme_id: programmeId,
+    scoring_policy: 'report_only',
+    title: 'Assisted notice test',
+    assisted,
+    result_summary: summary,
+    review,
+  });
+
+  // (1) Assisted + checked_count > 0 keeps existing checked notice
+  window.api.getWith = vi.fn(mkPayload('general-listening-practice', true, { checked_count: 2, correct_count: 2, item_count: 2, completion_count: 2 }, []));
+  render(<ProgrammeResult attemptId="assisted-checked" />);
+  await screen.findByRole('heading', { name: 'Assisted notice test' });
+  expect(screen.getByText('Bạn đã xem đối chiếu trong lúc làm. Số câu đúng dưới đây là bản cuối sau khi sửa, không phải kết quả làm độc lập.')).toBeTruthy();
+
+  // (2) Assisted + checked_count === 0 + allSelfReview shows self-review assisted notice
+  cleanup();
+  window.api.getWith = vi.fn(mkPayload('general-listening-practice', true, { checked_count: 0, unscored_count: 2, item_count: 2, completion_count: 2 }, [unscored(1), unscored(2)]));
+  render(<ProgrammeResult attemptId="assisted-self-review" />);
+  await screen.findByRole('heading', { name: 'Assisted notice test' });
+  expect(screen.getByText('Bạn đã xem đối chiếu trong lúc làm. Bài này chỉ có câu tự đối chiếu, nên không có số câu đúng.')).toBeTruthy();
+  expect(screen.queryByText(/Số câu đúng dưới đây/)).toBeNull();
+
+  // (3) Assisted + checked_count === 0 + NOT allSelfReview (all blank) shows self-review assisted notice
+  cleanup();
+  window.api.getWith = vi.fn(mkPayload('general-listening-practice', true, { checked_count: 0, blank_count: 2, item_count: 2 }, [{ q_num: 1, state: 'blank', prompt: 'Blank 1', expected: 'A' }]));
+  render(<ProgrammeResult attemptId="assisted-blank" />);
+  await screen.findByRole('heading', { name: 'Assisted notice test' });
+  expect(screen.getByText('Bạn đã xem đối chiếu trong lúc làm. Bài này chỉ có câu tự đối chiếu, nên không có số câu đúng.')).toBeTruthy();
+
+  // (4) Not assisted (General) keeps standard independent notice
+  cleanup();
+  window.api.getWith = vi.fn(mkPayload('general-listening-practice', false, { checked_count: 0, unscored_count: 1, item_count: 1 }, [unscored(1)]));
+  render(<ProgrammeResult attemptId="general-indep" />);
+  await screen.findByRole('heading', { name: 'Assisted notice test' });
+  expect(screen.getByText('Câu lựa chọn/bản đồ được kiểm tra chính xác; câu viết được giữ nguyên để bạn tự so với gợi ý.')).toBeTruthy();
+
+  // (5) Not assisted (80 days) keeps 80-days independent notice
+  cleanup();
+  window.api.getWith = vi.fn(mkPayload('ielts-80-days-listening', false, { checked_count: 1, correct_count: 1, item_count: 1 }, []));
+  render(<ProgrammeResult attemptId="80-days-indep" />);
+  await screen.findByRole('heading', { name: 'Assisted notice test' });
+  expect(screen.getByText('Chỉ câu đã được kiểm duyệt và đủ điều kiện chấm mới có kết quả đúng/sai. Các câu còn lại được giữ ở chế độ tự đối chiếu.')).toBeTruthy();
+});
