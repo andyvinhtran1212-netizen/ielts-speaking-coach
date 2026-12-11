@@ -77,7 +77,7 @@ def test_flag_on_returns_browse_safe_prompts(monkeypatch):
     p = body["prompts"][0]
     assert set(p) == {
         "id", "title", "prompt_text", "task_type", "difficulty",
-        "has_prompt_image", "prompt_image_url",
+        "tags", "has_prompt_image", "prompt_image_url",
     }
     # Private bucket: anonymous browse learns a chart exists but gets no URL.
     assert p["has_prompt_image"] is True and p["prompt_image_url"] is None
@@ -108,3 +108,38 @@ def test_no_auth_dependency():
     sig = inspect.signature(ws.get_prompt_bank)
     for p in sig.parameters.values():
         assert "get_current_student" not in repr(p.default), "prompt-bank must be public-read"
+
+
+def test_prompt_bank_includes_tags_and_strips_course_prefix(monkeypatch):
+    rows = [
+        {
+            "id": "p-course",
+            "title": "Education essay",
+            "prompt_text": "Discuss education.",
+            "task_type": "task2",
+            "difficulty": "intermediate",
+            "tags": ["course:2", "education", "Course:99", "opinion"],
+            "prompt_image_url": None,
+            "updated_at": "2026-10-01T00:00:00Z",
+        },
+        {
+            "id": "p-none",
+            "title": "Untagged prompt",
+            "prompt_text": "Write an essay.",
+            "task_type": "task2",
+            "difficulty": "beginner",
+            "tags": None,
+            "prompt_image_url": None,
+            "updated_at": "2026-10-01T00:00:00Z",
+        },
+    ]
+    _enable(monkeypatch, on=True, data=rows)
+    body = _body(_run(ws.get_prompt_bank(_Req(), task_type=None)))
+    assert body["enabled"] is True
+    assert body["prompts"][0]["tags"] == ["education", "opinion"]
+    assert all(not tag.lower().startswith("course:") for tag in body["prompts"][0]["tags"])
+    assert body["prompts"][1]["tags"] == []
+
+    _enable(monkeypatch, on=False, data=rows)
+    disabled = _run(ws.get_prompt_bank(_Req(), task_type=None))
+    assert disabled == {"enabled": False, "prompts": []}

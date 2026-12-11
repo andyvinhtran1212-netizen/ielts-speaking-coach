@@ -479,6 +479,28 @@ main { position: relative; z-index: 1; }
   color: var(--av-primary);
 }
 
+.pb-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-bottom: 0.75rem;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-width: thin;
+}
+.pb-chip-row .essay-filter-btn {
+  flex: 0 0 auto;
+}
+.pb-chip-row__label {
+  flex: 0 0 auto;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-muted);
+  margin-right: 0.25rem;
+  white-space: nowrap;
+}
+
 
 /* ── Band-score pill on essay cards (4 thresholds) ───────────────── */
 

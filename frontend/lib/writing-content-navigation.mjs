@@ -51,7 +51,9 @@ export function validWritingLibraryMarker(marker, account, tab) {
     && Number.isFinite(marker.scroll) && marker.scroll >= 0
     && ['all', 'task_1', 'task_2', 'both'].includes(marker.tipFilter)
     && ['all', 'tip', 'knowledge', 'sample', 'outline'].includes(marker.tipTypeFilter)
-    && ['all', 'task1_academic', 'task1_general', 'task2'].includes(marker.pbFilter));
+    && ['all', 'task1_academic', 'task1_general', 'task2'].includes(marker.pbFilter)
+    && (!('pbTopicFilter' in marker) || typeof marker.pbTopicFilter === 'string')
+    && (!('pbDifficultyFilter' in marker) || typeof marker.pbDifficultyFilter === 'string'));
 }
 
 export function normalizeWritingContentList(kind, payload) {

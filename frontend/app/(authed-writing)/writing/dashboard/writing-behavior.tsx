@@ -54,6 +54,13 @@ import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
 import {
+  filterPromptBank,
+  promptBankDifficulties,
+  promptBankDifficultyLabel,
+  promptBankTaskCounts,
+  promptBankTopics,
+} from '@/lib/writing-prompt-bank-model.mjs';
+import {
   clearWritingBootstrapError,
   runWritingBootstrap,
   showWritingBootstrapError,
@@ -117,6 +124,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  pbTopicFilter: string;
+  pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
   selfPracticeLoading: boolean;
   writingPermitted: boolean;
@@ -139,7 +148,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -1174,11 +1183,63 @@ function spHooks(): SelfPracticeUiHooks {
 function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
   renderSelfPracticeBanner($, ps.selfPractice);
+  const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
+  if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
+  document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
+    const key = btn.getAttribute('data-pb-filter') || 'all';
+    const hideTab = key !== 'all' && ps.allPrompts.length > 0 && !taskCounts[key];
+    btn.hidden = hideTab;
+    btn.classList.toggle('hidden', hideTab);
+    btn.classList.toggle('is-active', key === ps.pbFilter);
+  });
+
+  const topics = promptBankTopics(ps.allPrompts);
+  if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
+    ps.pbTopicFilter = 'all';
+  }
+  const topicRow = $('pb-topic-filters');
+  if (topicRow) {
+    if (topics.length === 0) {
+      topicRow.classList.add('hidden');
+      topicRow.replaceChildren();
+    } else {
+      topicRow.classList.remove('hidden');
+      topicRow.innerHTML = '<span class="pb-chip-row__label">Chủ đề</span>'
+        + [{ key: 'all', label: 'Tất cả' }, ...topics].map((item) => (
+          '<button type="button" class="essay-filter-btn' + (ps.pbTopicFilter === item.key ? ' is-active' : '') + '"'
+          + ' data-pb-topic="' + escapeHtml(item.key) + '">'
+          + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>'
+        )).join('');
+    }
+  }
+
+  const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbDifficultyFilter !== 'all' && !difficulties.some((diff) => diff.key === ps.pbDifficultyFilter)) {
+    ps.pbDifficultyFilter = 'all';
+  }
+  const diffRow = $('pb-difficulty-filters');
+  if (diffRow) {
+    if (difficulties.length === 0) {
+      diffRow.classList.add('hidden');
+      diffRow.replaceChildren();
+    } else {
+      diffRow.classList.remove('hidden');
+      diffRow.innerHTML = '<span class="pb-chip-row__label">Độ khó</span>'
+        + [{ key: 'all', label: 'Tất cả' }, ...difficulties].map((item) => (
+          '<button type="button" class="essay-filter-btn' + (ps.pbDifficultyFilter === item.key ? ' is-active' : '') + '"'
+          + ' data-pb-difficulty="' + escapeHtml(item.key) + '">'
+          + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>'
+        )).join('');
+    }
+  }
+
   const list = $('pb-list');
   if (!list) return;
-  const filtered = ps.pbFilter === 'all'
-    ? ps.allPrompts
-    : ps.allPrompts.filter((p: any) => p.task_type === ps.pbFilter);
+  const filtered = filterPromptBank(ps.allPrompts, {
+    taskType: ps.pbFilter,
+    topic: ps.pbTopicFilter,
+    difficulty: ps.pbDifficultyFilter,
+  });
   if (!filtered.length) {
     list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
     return;
@@ -1188,7 +1249,8 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   const activeMap = new Map((sp?.activeSessions || []).map((s: any) => [s.promptId, s]));
   list.innerHTML = filtered.map((p: any) => {
     const taskPill = '<span class="pill pill-wait">' + escapeHtml(PB_TASK_LABELS[p.task_type] || p.task_type) + '</span>';
-    const diff = p.difficulty ? '<span class="tip-card__cat">' + escapeHtml(p.difficulty) + '</span>' : '';
+    const diffLabel = promptBankDifficultyLabel(p.difficulty);
+    const diff = diffLabel ? '<span class="tip-card__cat">' + escapeHtml(diffLabel) + '</span>' : '';
     const imgFlag = p.prompt_image_url || p.has_prompt_image ? ' 🖼️' : '';
     const existing = activeMap.get(String(p.id));
     const writeBtn = canPractice
@@ -1238,6 +1300,18 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
       renderPromptBank(ps, ms);
     });
   });
+  on($('pb-topic-filters'), 'click', (event: Event) => {
+    const target = (event.target as Element | null)?.closest<HTMLElement>('[data-pb-topic]');
+    if (!target) return;
+    ps.pbTopicFilter = target.getAttribute('data-pb-topic') || 'all';
+    renderPromptBank(ps, ms);
+  });
+  on($('pb-difficulty-filters'), 'click', (event: Event) => {
+    const target = (event.target as Element | null)?.closest<HTMLElement>('[data-pb-difficulty]');
+    if (!target) return;
+    ps.pbDifficultyFilter = target.getAttribute('data-pb-difficulty') || 'all';
+    renderPromptBank(ps, ms);
+  });
 }
 
 function openPromptModal(p: any, ps: PageState, card: HTMLElement) {
@@ -1256,7 +1330,8 @@ function renderPromptModal(p: any) {
   const titleEl = $('tip-modal-title');
   if (titleEl) titleEl.textContent = p.title?.trim() || 'Đề bài';
   const meta = [PB_TASK_LABELS[p.task_type] || p.task_type];
-  if (p.difficulty) meta.push(p.difficulty);
+  const diffLabel = promptBankDifficultyLabel(p.difficulty);
+  if (diffLabel) meta.push(diffLabel);
   const metaEl = $('tip-modal-meta');
   if (metaEl) metaEl.textContent = meta.join(' · ');
   // Charts are private: the backend signs them only for a signed-in active
@@ -2847,9 +2922,21 @@ export function WritingBehavior() {
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
-    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
+    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
     document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
+    });
+    document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
+      btn.hidden = false;
+      btn.classList.remove('hidden');
+      btn.classList.toggle('is-active', btn.getAttribute('data-pb-filter') === 'all');
+    });
+    ['pb-topic-filters', 'pb-difficulty-filters'].forEach((id) => {
+      const row = $(id);
+      if (row) {
+        row.classList.add('hidden');
+        row.replaceChildren();
+      }
     });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
     ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
@@ -2972,12 +3059,25 @@ export function WritingBehavior() {
             });
           }
         },
-        filters: () => ({ tipFilter: ps.tipFilter, tipTypeFilter: ps.tipTypeFilter, pbFilter: ps.pbFilter }),
+        filters: () => ({
+          tipFilter: ps.tipFilter,
+          tipTypeFilter: ps.tipTypeFilter,
+          pbFilter: ps.pbFilter,
+          pbTopicFilter: ps.pbTopicFilter,
+          pbDifficultyFilter: ps.pbDifficultyFilter,
+        }),
         restoreFilters: filters => {
-          Object.assign(ps, { tipFilter: filters.tipFilter, tipTypeFilter: filters.tipTypeFilter, pbFilter: filters.pbFilter });
+          Object.assign(ps, {
+            tipFilter: filters.tipFilter,
+            tipTypeFilter: filters.tipTypeFilter,
+            pbFilter: filters.pbFilter,
+            pbTopicFilter: filters.pbTopicFilter || 'all',
+            pbDifficultyFilter: filters.pbDifficultyFilter || 'all',
+          });
           for (const [attribute, value] of [['data-tip-filter', ps.tipFilter], ['data-tip-type-filter', ps.tipTypeFilter], ['data-pb-filter', ps.pbFilter]]) {
             document.querySelectorAll(`[${attribute}]`).forEach(btn => btn.classList.toggle('is-active', btn.getAttribute(attribute) === value));
           }
+          if (ps.pbRendered) renderPromptBank(ps, ms);
         },
       });
       contentNavigation = nav;
