@@ -23,9 +23,11 @@
  *                     while metadata loads. Native <audio> overwrites this
  *                     on `loadedmetadata`.
  *   refetch-url     — optional URL that, when GET'd, returns
- *                     {audio_signed_url: "..."} — used to refresh the src
- *                     transparently when the signed URL TTL expires. The
- *                     dictation page wires this to /api/listening/content/{id}.
+ *                     {audio_signed_url | signed_url | signedURL | audio_url}
+ *                     — used to refresh the src transparently when the signed
+ *                     URL TTL expires. The dictation page wires this to
+ *                     /api/listening/content/{id}; listening review wires it
+ *                     to the attempt review or admin preview endpoint.
  *
  * Methods:
  *   play() / pause() — control transport from page JS.
@@ -45,11 +47,12 @@
  * (same convention as the speaking timer).
  *
  * Signed URL refresh:
- *   Supabase signed URLs have a 1h TTL. If <audio> errors AND a
- *   refetch-url attribute is set, we GET it once (with Bearer token
- *   if supabase is initialised) and swap src silently. A second
- *   error after refresh surfaces the av-audio-error event — pages
- *   handle (e.g. show "Audio expired, refresh the page").
+ *   Signed audio URLs expire per endpoint TTL (e.g. 2h on Listening test
+ *   review, 1h on legacy content endpoints). If <audio> errors AND a
+ *   refetch-url attribute is set, we GET it once via window.api.getWith
+ *   (noRedirect: true) when available, swap src silently, restore position
+ *   & playing state on loadedmetadata, and reset the retry latch once
+ *   playing resumes. An error before playing surfaces av-audio-error.
  */
 
 import { segmentStopDelayMs } from './media-segment-stop.js';
@@ -250,6 +253,8 @@ export class AverAudioPlayer extends HTMLElement {
     super();
     this._audio = null;
     this._refetched = false;
+    this._srcSeq = 0;
+    this._refreshRestoreHandler = null;
     this._loopTimer = null;
     this._segmentTimer = null;
   }
@@ -276,6 +281,8 @@ export class AverAudioPlayer extends HTMLElement {
 
   disconnectedCallback() {
     this._clearPlaybackTimers();
+    this._clearRefreshRestore();
+    this._srcSeq += 1;
     if (this._audio) {
       try { this._audio.pause(); } catch { /* swallow */ }
       this._audio.src = '';
@@ -322,6 +329,7 @@ export class AverAudioPlayer extends HTMLElement {
   reset() {
     if (!this._audio) return;
     this._clearPlaybackTimers();
+    this._clearRefreshRestore();
     this._audio.pause();
     this._audio.currentTime = this._segmentStart();
   }
@@ -330,6 +338,7 @@ export class AverAudioPlayer extends HTMLElement {
   seekTo(sec) {
     if (!this._audio) return;
     this._clearPlaybackTimers();
+    this._clearRefreshRestore();
     const t = Math.max(0, Number(sec) || 0);
     try { this._audio.currentTime = t; } catch (e) { /* metadata not ready yet */ }
     this._audio.play().catch(() => { /* error event handles it */ });
@@ -439,9 +448,18 @@ export class AverAudioPlayer extends HTMLElement {
 
   // ── Internals ─────────────────────────────────────────────────────
 
+  _clearRefreshRestore() {
+    if (this._refreshRestoreHandler && this._audio) {
+      this._audio.removeEventListener('loadedmetadata', this._refreshRestoreHandler);
+    }
+    this._refreshRestoreHandler = null;
+  }
+
   _applySrc(url) {
     if (!this._audio) return;
     this._clearPlaybackTimers();
+    this._clearRefreshRestore();
+    this._srcSeq += 1;
     if (!url) { this._audio.src = ''; return; }
     this._audio.src = url;
     this._audio.load();
@@ -558,6 +576,12 @@ export class AverAudioPlayer extends HTMLElement {
       this._emit('av-audio-play');
     });
 
+    a.addEventListener('playing', () => {
+      // Only allow another signed-URL refresh after the refreshed source
+      // actually begins playing; immediate failure still emits av-audio-error.
+      this._refetched = false;
+    });
+
     a.addEventListener('pause', () => {
       if (this._segmentTimer) { clearTimeout(this._segmentTimer); this._segmentTimer = null; }
       this._syncIcon();
@@ -587,20 +611,65 @@ export class AverAudioPlayer extends HTMLElement {
     });
   }
 
-  async _refreshSignedUrl(refetchUrl) {
-    // Prefer the global api helper so the Authorization header gets attached.
-    if (window.api && typeof window.api.get === 'function') {
-      const data = await window.api.get(refetchUrl);
-      const fresh = data && (data.audio_signed_url || data.signed_url || data.signedURL);
-      if (fresh) { this._applySrc(fresh); return; }
+  async _fetchRefetchPayload(refetchUrl) {
+    // Prefer getWith({ noRedirect: true }) so an expired session (401)
+    // raises to av-audio-error instead of redirecting mid-review.
+    if (typeof window !== 'undefined' && window.api) {
+      if (typeof window.api.getWith === 'function') {
+        return await window.api.getWith(refetchUrl, undefined, { noRedirect: true });
+      }
+      if (typeof window.api.get === 'function') {
+        return await window.api.get(refetchUrl);
+      }
     }
     // Fallback: raw fetch (no auth header — only works for public endpoints).
     const r = await fetch(refetchUrl);
     if (!r.ok) throw new Error(`refetch HTTP ${r.status}`);
-    const data = await r.json();
-    const fresh = data && (data.audio_signed_url || data.signed_url || data.signedURL);
+    return await r.json();
+  }
+
+  async _refreshSignedUrl(refetchUrl) {
+    const a = this._audio;
+    if (!a) return;
+    const prevTime = Number.isFinite(a.currentTime) && a.currentTime > 0 ? a.currentTime : 0;
+    const wasPlaying = !a.paused;
+    const seq = this._srcSeq;
+
+    const data = await this._fetchRefetchPayload(refetchUrl);
+    if (!this._audio || this._srcSeq !== seq) return;
+
+    const fresh = data && (
+      data.audio_signed_url || data.signed_url || data.signedURL || data.audio_url
+    );
     if (!fresh) throw new Error('refetch payload missing audio_signed_url');
+
     this._applySrc(fresh);
+
+    if (prevTime > 0 || wasPlaying || this._isSegmentMode()) {
+      const restore = () => {
+        if (this._refreshRestoreHandler === restore) this._refreshRestoreHandler = null;
+        if (!this._audio) return;
+        let target = prevTime;
+        if (Number.isFinite(this._audio.duration) && this._audio.duration >= 0) {
+          target = Math.min(target, this._audio.duration);
+        }
+        if (this._isSegmentMode()) {
+          target = Math.max(this._segmentStart(), Math.min(target, this._segmentEnd()));
+        }
+        target = Math.max(0, target);
+        if (target > 0 || this._isSegmentMode()) {
+          this._audio.currentTime = target;
+          const scrub = this._$('scrub');
+          if (scrub) scrub.value = target;
+          this._updateTimeReadout();
+        }
+        if (wasPlaying) {
+          Promise.resolve(this._audio.play()).catch(() => {});
+        }
+      };
+      this._refreshRestoreHandler = restore;
+      this._audio.addEventListener('loadedmetadata', restore, { once: true });
+    }
   }
 }
 
