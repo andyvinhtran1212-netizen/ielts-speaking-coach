@@ -503,6 +503,9 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const examRoom = view.frame.examRoomMode === true ? speakingRoomSlots(view, activeState) : null;
   const room = examRoom?.slots ?? null;
   const fullTestGate = useFullTestGate({ attemptActive: true });
+  const p2CueQuestion = String(view.part2.question || view.part2.prepQuestion || '');
+  const p2HasCueCard = Boolean(p2CueQuestion || view.part2.bullets.length > 0 || view.part2.reflection);
+  const p2SpeakNotes = String(view.part2.speakNotes || '').trim() ? String(view.part2.speakNotes) : '';
   const showLegacyNarrowNotice = !examRoom
     && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
     && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
@@ -673,9 +676,30 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
 
         <div id="state-p2c" className={stateClass('p2c', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           {room?.part2Speaking}
-          <div className="text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          {(p2HasCueCard || p2SpeakNotes) ? (
+            <details data-p2c-reference="" className="card practice-p2c-reference p-4 mb-5" open>
+              <summary className="practice-p2c-reference__toggle text-xs font-bold uppercase tracking-wider">Thẻ đề &amp; ghi chú</summary>
+              <div className="practice-p2c-reference__body">
+                {p2HasCueCard ? (
+                  <div data-p2c-cue="" className="practice-p2c-cue">
+                    <p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-2">Cue Card</p>
+                    {p2CueQuestion ? <p className="practice-p2a-question text-sm font-semibold mb-2">{p2CueQuestion}</p> : null}
+                    {view.part2.bullets.length > 0 ? <ul className="space-y-1 mb-2" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul> : null}
+                    {view.part2.reflection ? <p className="practice-p2a-reflection text-xs">{view.part2.reflection}</p> : null}
+                  </div>
+                ) : null}
+                {p2SpeakNotes ? (
+                  <div data-p2c-notes="" className="practice-p2c-notes">
+                    <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-1">Ghi chú của bạn (chỉ đọc)</p>
+                    <p className="practice-p2c-notes__text text-sm">{p2SpeakNotes}</p>
+                  </div>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
           <canvas id="p2c-canvas" width="600" height="56" className="practice-rec-canvas practice-rec-canvas--p2c" />
-          <button type="button" className="btn-danger practice-icon-btn w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
+          <button type="button" className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
         </div>
 
         <div id="state-processing" className={stateClass('processing', 'state flex-1 items-center justify-center flex-col gap-6 px-6 text-center')}><div className="spinner" /><div><p id="processing-text" className="practice-processing-text text-base font-semibold">{view.processing.text}</p><p className="practice-processing-sub text-xs mt-2">Vui lòng không đóng trang này</p></div></div>
