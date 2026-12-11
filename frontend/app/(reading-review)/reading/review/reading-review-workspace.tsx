@@ -875,7 +875,7 @@ export function ReadingReviewWorkspace() {
     enabled: showClassNextActions,
     skill: 'reading',
     attemptId: data?.attemptId ?? params?.attemptId ?? null,
-    classItemId: data?.classAssignmentItemId ?? null,
+    classItemId: data?.classAssignmentItemId ?? params?.classItem ?? null,
     backHref: nextActions?.back.href || '/course/assigned',
     ownerKey: ownerKey || '',
   });

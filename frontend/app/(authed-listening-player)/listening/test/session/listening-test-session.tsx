@@ -544,7 +544,7 @@ export function ResultView({ result, attempt, test, from: rawFrom, sittingId, cl
         return <span className={empty ? 'is-empty' : row.correct ? 'is-correct' : 'is-wrong'} aria-label={`Câu ${row.q_num}: ${empty ? 'chưa làm' : row.correct ? 'đúng' : 'sai'}`} key={row.q_num}>{row.q_num}</span>;
       })}</div></section>
 
-      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from)}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
+      <section className="exam-result-next-step" aria-labelledby="listening-next-title"><div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="listening-next-title">Làm gì tiếp</h2><p>{selfCheckOnly ? 'Đối chiếu đáp án với transcript và giải thích cho từng câu.' : examResultNextStepSummaryVi(outcomes, 'Nghe lại đoạn liên quan và đối chiếu transcript cùng giải thích chi tiết.')}</p></div><div className="exam-result-actions">{attempt ? <a className="ft-control-btn" href={listeningReviewHref(attempt.attempt_id, from, { classItem })}>{selfCheckOnly ? 'Đối chiếu đáp án' : 'Xem lại đáp án'} <span aria-hidden="true">→</span></a> : null}{onRetry ? <button className="ft-control-btn ghost" type="button" onClick={onRetry}>Làm lại đề này</button> : null}{nextTest ? <a className="ft-control-btn" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}{drillDictationHref ? <a className="ft-control-btn" href={drillDictationHref}>{drill.dictation_required ? 'Làm phần chép chính tả bắt buộc' : 'Chép chính tả (tùy chọn)'}</a> : !classItem && !drill && <a className="ft-control-btn ghost" href={listeningDictationHref(test.id)}>Chép chính tả</a>}<a className="ft-control-btn ghost" href={listeningLibraryHref(from, sittingId)}>Về danh sách đề</a></div></section>
     </section>
   </main>;
 }
@@ -1644,7 +1644,7 @@ export function ListeningTestSession() {
     audioRef.current?.pause();
     if (roomScope) clearLocalCopy(roomStorage(), roomScope);
     window.location.assign(backHref);
-  }, [attempt, backHref, leaseUnsettled, markLeaseLost, params?.from, roomScope]);
+  }, [attempt, backHref, leaseUnsettled, markLeaseLost, params?.classItem, params?.from, roomScope]);
 
   // FR-005: "Use this tab" takes the lease back and replays this tab's unsaved
   // answers against what the server holds now.

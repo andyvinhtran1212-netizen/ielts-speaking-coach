@@ -547,7 +547,7 @@ export function ListeningReviewWorkspace() {
     enabled: showClassNextActions,
     skill: 'listening',
     attemptId: data?.attemptId ?? params?.attemptId ?? null,
-    classItemId: data?.classAssignmentItemId ?? null,
+    classItemId: data?.classAssignmentItemId ?? params?.classItem ?? null,
     backHref: back.href,
     ownerKey: ownerKey || '',
   });

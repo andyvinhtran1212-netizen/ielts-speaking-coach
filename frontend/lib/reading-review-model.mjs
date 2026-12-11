@@ -26,7 +26,8 @@ export function readingReviewParams(search) {
   const hasExplicitOrigin = ORIGINS.has(requestedOrigin);
   const from = hasExplicitOrigin ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(params.get('sitting')) || null) : null;
-  const parsed = { attemptId, adminTestId, anonId, from, sittingId };
+  const classItem = text(params.get('class_item')) || null;
+  const parsed = { attemptId, adminTestId, anonId, from, sittingId, classItem };
   Object.defineProperty(parsed, 'fromSpecified', { value: hasExplicitOrigin, enumerable: false });
   return Object.freeze(parsed);
 }

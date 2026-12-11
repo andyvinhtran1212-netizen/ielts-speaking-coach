@@ -749,7 +749,7 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
         <section className="exam-result-next-step" aria-labelledby="reading-next-title">
           <div><p className="exam-result-eyebrow">BƯỚC TIẾP THEO</p><h2 id="reading-next-title">Làm gì tiếp</h2><p>{examResultNextStepSummaryVi(outcomes, 'So sánh bài đọc, đáp án và giải thích chi tiết từng câu.')}</p></div>
           <div className="exam-result-actions">
-            {attemptId ? <a className="exam-btn exam-btn--primary" href={readingReviewHref(attemptId, { anonId, from, sittingId })}>Xem lại đáp án <span aria-hidden="true">→</span></a> : null}
+            {attemptId ? <a className="exam-btn exam-btn--primary" href={readingReviewHref(attemptId, { anonId, from, sittingId, classItem })}>Xem lại đáp án <span aria-hidden="true">→</span></a> : null}
             {onRetry ? <button className="exam-btn" type="button" onClick={onRetry}>Làm lại đề này</button> : null}
             {nextTest ? <a className="exam-btn exam-btn--primary" href={nextTest.href}>Đề tiếp: {nextTest.title} <span aria-hidden="true">→</span></a> : null}
             <a className="exam-btn" href={readingLibraryHref(from, sittingId)}>Về danh sách đề</a>

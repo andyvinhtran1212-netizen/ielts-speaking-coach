@@ -133,7 +133,7 @@ afterEach(() => {
 
 describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step block', () => {
   it('(c) excludes the current assignment by itemId/attemptId, opens the next assignment via openClassAssignment, and hides library retry/next', async () => {
-    window.history.replaceState(null, '', '/listening/review?attempt_id=att-lst-1&from=my-class');
+    window.history.replaceState(null, '', '/listening/review?attempt_id=att-lst-1&from=my-class&class_item=item-current');
     const currentRow = makeAssignmentRow({
       itemId: 'item-current',
       title: 'Listening hiện tại',
@@ -148,7 +148,7 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
       dueAt: '2026-12-12T00:00:00Z',
     });
     getWith.mockImplementation(async (path: string) => {
-      if (path.includes('/review')) return makeListeningPayload({ class_assignment_item_id: 'item-current' });
+      if (path.includes('/review')) return makeListeningPayload();
       if (path === '/api/class/me') return makeClassResponse([currentRow, nextRow]);
       return { items: [] };
     });
@@ -168,7 +168,7 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
   });
 
   it('(c)+(a) excludes current Reading assignment by itemId (and submitted rows) and shows only back-to-class when none remain', async () => {
-    window.history.replaceState(null, '', '/reading/review?attempt_id=att-rd-1&from=my-class');
+    window.history.replaceState(null, '', '/reading/review?attempt_id=att-rd-1&from=my-class&class_item=item-rd-current');
     const currentByItem = makeAssignmentRow({
       itemId: 'item-rd-current',
       title: 'Reading đang chữa',
@@ -183,7 +183,7 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
       submittedAt: '2026-12-10T01:00:00Z',
     });
     getWith.mockImplementation(async (path: string) => {
-      if (path.includes('/review')) return makeReadingPayload({ class_assignment_item_id: 'item-rd-current' });
+      if (path.includes('/review')) return makeReadingPayload();
       if (path === '/api/class/me') return makeClassResponse([currentByItem, alreadySubmitted]);
       return {};
     });
@@ -254,7 +254,7 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
     getWith.mockReset();
 
     // Reading with from=my-class and remaining Reading assignment opens it cleanly
-    window.history.replaceState(null, '', '/reading/review?attempt_id=att-rd-1&from=my-class');
+    window.history.replaceState(null, '', '/reading/review?attempt_id=att-rd-1&from=my-class&class_item=item-rd-done');
     const nextRdRow = makeAssignmentRow({
       itemId: 'item-next-rd',
       title: 'Reading Tuần 3',
@@ -262,7 +262,7 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
       dueAt: '2026-12-14T00:00:00Z',
     });
     getWith.mockImplementation(async (path: string) => {
-      if (path.includes('/review')) return makeReadingPayload({ class_assignment_item_id: 'item-rd-done' });
+      if (path.includes('/review')) return makeReadingPayload();
       if (path === '/api/class/me') return makeClassResponse([nextRdRow]);
       return {};
     });
@@ -274,12 +274,24 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
     expect(openAssignmentMock.mock.calls[0][0]).toMatchObject({ itemId: 'item-next-rd' });
   });
 
-  it('(e) preserves from=my-class from Listening and Reading player Xem lai dap an links straight into review class-next navigation', async () => {
+  it('(e) preserves from=my-class and class_item from Listening and Reading player Xem lai dap an links to exclude reviewed item without backend class_assignment_item_id', async () => {
+    const doneLstRow = makeAssignmentRow({
+      itemId: 'item-lst-done',
+      title: 'Listening vừa nộp',
+      skill: 'listening',
+      dueAt: '2026-12-15T00:00:00Z',
+    });
     const nextLstRow = makeAssignmentRow({
       itemId: 'item-next-lst',
       title: 'Listening Tuần 4',
       skill: 'listening',
       dueAt: '2026-12-16T00:00:00Z',
+    });
+    const doneRdRow = makeAssignmentRow({
+      itemId: 'item-rd-done',
+      title: 'Reading vừa nộp',
+      skill: 'reading',
+      dueAt: '2026-12-15T12:00:00Z',
     });
     const nextRdRow = makeAssignmentRow({
       itemId: 'item-next-rd',
@@ -288,9 +300,9 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
       dueAt: '2026-12-17T00:00:00Z',
     });
     getWith.mockImplementation(async (path: string) => {
-      if (path.includes('/listening/') && path.includes('/review')) return makeListeningPayload({ class_assignment_item_id: 'item-lst-done' });
-      if (path.includes('/reading/') && path.includes('/review')) return makeReadingPayload({ class_assignment_item_id: 'item-rd-done' });
-      if (path === '/api/class/me') return makeClassResponse([nextLstRow, nextRdRow]);
+      if (path.includes('/listening/') && path.includes('/review')) return makeListeningPayload();
+      if (path.includes('/reading/') && path.includes('/review')) return makeReadingPayload();
+      if (path === '/api/class/me') return makeClassResponse([doneLstRow, nextLstRow, doneRdRow, nextRdRow]);
       return { items: [] };
     });
 
@@ -306,14 +318,15 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
       />,
     );
     const lstReviewHref = screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href');
-    expect(lstReviewHref).toBe('/listening/review?attempt_id=att-lst-1&from=my-class');
+    expect(lstReviewHref).toBe('/listening/review?attempt_id=att-lst-1&from=my-class&class_item=item-lst-done');
     cleanup();
 
-    // Navigating directly from that generated href mounts ListeningReviewWorkspace with class next-step block
+    // Navigating directly from that generated href mounts ListeningReviewWorkspace and excludes item-lst-done
     window.history.replaceState(null, '', lstReviewHref!);
     render(<ListeningReviewWorkspace />);
     const lrNext = await screen.findByRole('region', { name: 'Làm gì tiếp' });
     await within(lrNext).findByRole('button', { name: 'Bài giao tiếp theo: Listening Tuần 4' });
+    expect(within(lrNext).queryByText(/Listening vừa nộp/)).toBeNull();
     expect(within(lrNext).getByRole('link', { name: 'Về Lớp học của tôi' }).getAttribute('href')).toBe('/course/assigned');
     cleanup();
 
@@ -332,13 +345,61 @@ describe('CLASS-REVIEW-NEXT-1 Listening & Reading class assignment next-step blo
       />,
     );
     const rdReviewHref = screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href');
-    expect(rdReviewHref).toBe('/reading/review?attempt_id=att-rd-1&from=my-class');
+    expect(rdReviewHref).toBe('/reading/review?attempt_id=att-rd-1&from=my-class&class_item=item-rd-done');
     cleanup();
 
     window.history.replaceState(null, '', rdReviewHref!);
     render(<ReadingReviewWorkspace />);
     const rdNext = await screen.findByRole('region', { name: 'Làm gì tiếp' });
     await within(rdNext).findByRole('button', { name: 'Bài giao tiếp theo: Reading Tuần 4' });
+    expect(within(rdNext).queryByText(/Reading vừa nộp/)).toBeNull();
     expect(within(rdNext).getByRole('link', { name: 'Về Lớp học của tôi' }).getAttribute('href')).toBe('/course/assigned');
+  });
+
+  it('(f) preserves valid from (mock/mini/full) and falls back invalid from to my-class when classItem is present in ResultView', () => {
+    const lstCases = [
+      { from: 'bogus', sittingId: null, expected: '/listening/review?attempt_id=att-lst-1&from=my-class&class_item=ci-1' },
+      { from: 'mock', sittingId: 'sit-1', expected: '/listening/review?attempt_id=att-lst-1&from=mock&class_item=ci-1' },
+      { from: 'mini', sittingId: null, expected: '/listening/review?attempt_id=att-lst-1&from=mini&class_item=ci-1' },
+      { from: 'full', sittingId: null, expected: '/listening/review?attempt_id=att-lst-1&from=full&class_item=ci-1' },
+    ];
+    for (const c of lstCases) {
+      render(
+        <ListeningResultView
+          result={{ score: 3, max_score: 4, band_estimate: 6.5, per_question: [] }}
+          attempt={{ attempt_id: 'att-lst-1', test_id: 'LST-1' } as any}
+          test={{ id: 'LST-1', title: 'Listening Assignment', test_type: 'full', audio_url: '', sections: [] } as any}
+          from={c.from}
+          sittingId={c.sittingId}
+          classItem="ci-1"
+        />,
+      );
+      expect(screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href')).toBe(c.expected);
+      cleanup();
+    }
+
+    const rdCases = [
+      { from: 'bogus', anonId: null, sittingId: null, expected: '/reading/review?attempt_id=att-rd-1&from=my-class&class_item=ci-1' },
+      { from: 'mini', anonId: 'anon-1', sittingId: 'sit-2', expected: '/reading/review?attempt_id=att-rd-1&anon=anon-1&from=mini&class_item=ci-1' },
+      { from: 'mock', anonId: null, sittingId: 'sit-1', expected: '/reading/review?attempt_id=att-rd-1&from=mock&sitting=sit-1&class_item=ci-1' },
+      { from: 'full', anonId: null, sittingId: null, expected: '/reading/review?attempt_id=att-rd-1&from=full&class_item=ci-1' },
+    ];
+    for (const c of rdCases) {
+      render(
+        <ReadingResultView
+          result={{ score: 3, max_score: 4, band_estimate: 6.5, per_question: [] }}
+          title="Reading Assignment"
+          attemptId="att-rd-1"
+          anonId={c.anonId}
+          from={c.from}
+          sittingId={c.sittingId}
+          testId="RD-1"
+          testType="full"
+          classItem="ci-1"
+        />,
+      );
+      expect(screen.getByRole('link', { name: /Xem lại đáp án/ }).getAttribute('href')).toBe(c.expected);
+      cleanup();
+    }
   });
 });

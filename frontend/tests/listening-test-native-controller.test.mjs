@@ -83,7 +83,11 @@ describe('native Listening test controller', () => {
     assert.equal(listeningLibraryHref('https://evil.test'), '/listening/tests');
     assert.equal(listeningReviewHref('a 1', 'mini'), '/listening/review?attempt_id=a+1&from=mini');
     assert.equal(listeningReviewHref('a1', 'my-class'), '/listening/review?attempt_id=a1&from=my-class');
-    assert.equal(listeningReviewHref('a1', null, { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=my-class');
+    assert.equal(listeningReviewHref('a1', null, { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=my-class&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'mock', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=mock&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'mini', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=mini&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'full', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=full&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'https://evil.test', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=my-class&class_item=ci-1');
     assert.equal(listeningReviewHref('a1', 'https://evil.test'), '/listening/review?attempt_id=a1&from=full');
     assert.equal(listeningDictationHref('t/1'), '/core-player/launch?surface=listening_dictation&test_id=t%2F1');
     assert.equal(
@@ -334,7 +338,6 @@ describe('native Listening test route contract', () => {
     assert.match(page, /LISTENING · HOÀN THÀNH FULL TEST/);
     assert.match(page, /exam-result-part-grid/);
     assert.match(page, /exam-result-question-map/);
-    assert.match(page, /listeningReviewHref\(attempt\.attempt_id, from\)/);
     assert.doesNotMatch(page, /→ \{row\.expected/);
   });
 

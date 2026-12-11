@@ -298,11 +298,13 @@ export function readingQuestionInstruction(run, part = 1) {
 export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null, classItem = null } = {}) {
   const query = new URLSearchParams({ attempt_id: requiredText(attemptId, 'missing-reading-attempt') });
   if (anonId) query.set('anon', String(anonId));
+  const cleanClassItem = String(classItem ?? '').trim() || null;
   const origin = READING_ORIGINS.has(String(from || ''))
     ? String(from)
-    : (classItem ? 'my-class' : 'full');
+    : (cleanClassItem ? 'my-class' : 'full');
   query.set('from', origin);
   if (origin === 'mock' && sittingId) query.set('sitting', String(sittingId));
+  if (cleanClassItem) query.set('class_item', cleanClassItem);
   return `/reading/review?${query.toString()}`;
 }
 

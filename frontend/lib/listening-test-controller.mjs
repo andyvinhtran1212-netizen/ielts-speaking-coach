@@ -261,13 +261,15 @@ export function listeningLibraryHref(from, sittingId = null) {
  * @param {{ classItem?: string | null }} [options]
  */
 export function listeningReviewHref(attemptId, from = null, { classItem = null } = {}) {
+  const cleanClassItem = String(classItem ?? '').trim() || null;
   const origin = LISTENING_ORIGINS.has(String(from || ''))
     ? String(from)
-    : (classItem ? 'my-class' : 'full');
+    : (cleanClassItem ? 'my-class' : 'full');
   const query = new URLSearchParams({
     attempt_id: requiredText(attemptId, 'missing-listening-attempt'),
     from: origin,
   });
+  if (cleanClassItem) query.set('class_item', cleanClassItem);
   return `/listening/review?${query.toString()}`;
 }
 

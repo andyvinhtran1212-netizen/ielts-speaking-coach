@@ -47,7 +47,8 @@ export function listeningReviewParams(search) {
   const requestedOrigin = text(query.get('from'));
   const from = ORIGINS.has(requestedOrigin) ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(query.get('sitting')) || null) : null;
-  return Object.freeze({ attemptId, adminTestId, from, sittingId });
+  const classItem = text(query.get('class_item')) || null;
+  return Object.freeze({ attemptId, adminTestId, from, sittingId, classItem });
 }
 
 /**

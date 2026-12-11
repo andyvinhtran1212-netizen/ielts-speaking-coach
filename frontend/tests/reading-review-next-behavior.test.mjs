@@ -106,10 +106,13 @@ describe('native Reading review model', () => {
   });
   test('parses attempt/admin identities and allowlists the back origin', () => {
     assert.deepEqual(readingReviewParams('?attempt_id=a%2F1&anon=cap&from=mini'), {
-      attemptId: 'a/1', adminTestId: null, anonId: 'cap', from: 'mini', sittingId: null,
+      attemptId: 'a/1', adminTestId: null, anonId: 'cap', from: 'mini', sittingId: null, classItem: null,
     });
     assert.deepEqual(readingReviewParams('?admin_test_id=RD-1&anon=must-not-win&from=mock&sitting=s%2F1'), {
-      attemptId: null, adminTestId: 'RD-1', anonId: null, from: 'mock', sittingId: 's/1',
+      attemptId: null, adminTestId: 'RD-1', anonId: null, from: 'mock', sittingId: 's/1', classItem: null,
+    });
+    assert.deepEqual(readingReviewParams('?attempt_id=a1&from=my-class&class_item=ci-2'), {
+      attemptId: 'a1', adminTestId: null, anonId: null, from: 'my-class', sittingId: null, classItem: 'ci-2',
     });
     assert.deepEqual(readingReviewBackTarget(readingReviewParams('?from=https://evil.test')), {
       href: '/reading/test', label: '← Thư viện',
