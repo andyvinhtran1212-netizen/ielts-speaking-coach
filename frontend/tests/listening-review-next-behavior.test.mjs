@@ -180,7 +180,10 @@ describe('Listening review native model', () => {
   });
   test('parses only allowlisted origins and requires a sitting to return to mock', () => {
     assert.deepEqual(listeningReviewParams('?attempt_id=a&from=practice'), {
-      attemptId: 'a', adminTestId: null, from: 'practice', sittingId: null,
+      attemptId: 'a', adminTestId: null, from: 'practice', sittingId: null, classItem: null,
+    });
+    assert.deepEqual(listeningReviewParams('?attempt_id=a&from=my-class&class_item=ci-1'), {
+      attemptId: 'a', adminTestId: null, from: 'my-class', sittingId: null, classItem: 'ci-1',
     });
     const hostile = listeningReviewParams('?attempt_id=a&from=https://evil.test&sitting=x');
     assert.equal(hostile.from, 'full');

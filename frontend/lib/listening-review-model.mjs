@@ -47,7 +47,8 @@ export function listeningReviewParams(search) {
   const requestedOrigin = text(query.get('from'));
   const from = ORIGINS.has(requestedOrigin) ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(query.get('sitting')) || null) : null;
-  return Object.freeze({ attemptId, adminTestId, from, sittingId });
+  const classItem = text(query.get('class_item')) || null;
+  return Object.freeze({ attemptId, adminTestId, from, sittingId, classItem });
 }
 
 /**
@@ -252,6 +253,7 @@ export function normalizeListeningReview(payload) {
 
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
+    classAssignmentItemId: text(payload.class_assignment_item_id || payload.class_task?.item_id) || null,
     status: 'submitted',
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Listening',
