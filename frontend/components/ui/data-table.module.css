@@ -161,9 +161,9 @@
 }
 .end { text-align: right; }
 .rowName { font-weight: var(--av2-fw-strong); }
-.rowName.rowName a { color: var(--av2-ink); text-decoration: none; }
+.rowName.rowName.rowName a { color: var(--av2-ink); text-decoration: none; }
 .row:hover .cell { background: var(--av2-paper); }
-.row:hover .rowName.rowName a { text-decoration: underline; }
+.row:hover .rowName.rowName.rowName a { text-decoration: underline; }
 .chosen .cell,
 .chosen:hover .cell { background: var(--av2-tint); }
 .missing { color: var(--av2-muted); }
