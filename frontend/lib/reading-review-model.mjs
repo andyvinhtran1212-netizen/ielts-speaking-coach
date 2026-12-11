@@ -141,6 +141,17 @@ export function normalizeReadingReview(payload) {
     }
   }
 
+  const byPart = {};
+  if (payload.by_part && typeof payload.by_part === 'object') {
+    for (const [key, value] of Object.entries(payload.by_part)) {
+      const correct = finiteNumber(value?.correct);
+      const total = finiteNumber(value?.total);
+      if (correct !== null && total !== null && total > 0 && correct >= 0 && correct <= total) {
+        byPart[key] = { correct, total };
+      }
+    }
+  }
+
   const score = finiteNumber(payload.score);
   const band = finiteNumber(payload.band_estimate);
   const maxScore = finiteNumber(payload.max_score);
@@ -158,17 +169,83 @@ export function normalizeReadingReview(payload) {
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Reading',
     module: text(payload.module) || null,
     preview,
+    // Keep admin preview explicit so synthetic attempts never surface wall-clock time.
+    sittingId: preview ? null : (text(payload.sitting_id) || null),
+    timeSpentSeconds: preview ? null : finiteNumber(payload.time_spent_seconds),
+    timeLimitMinutes: preview ? null : finiteNumber(payload.time_limit_minutes),
     contextSource: payload.context_source && typeof payload.context_source === 'object' ? payload.context_source : null,
     webExplanationAccess: payload.web_explanation_access && typeof payload.web_explanation_access === 'object' ? payload.web_explanation_access : null,
     score,
     maxScore: maxScore ?? review.length,
     bandEstimate: band,
     skillBreakdown: skills,
+    byPart,
     passages,
     review,
     // LEARNERCORE-0063 FR-109: questions this caller already flagged (missing → none).
     myFlaggedQNums: flaggedQNums(payload),
   });
+}
+
+/**
+ * Wall-clock duration & lowest-accuracy passage hint for Reading review (RD-REVIEW-TIME-1).
+ * Explicitly hidden on admin previews (`data.preview`), mock sittings (`sittingId` / `from=mock`),
+ * or missing / zero-rounded timing values (including legacy attempts without `time_spent_seconds`).
+ */
+export function readingReviewTimeSummary(data, params) {
+  if (!data || data.preview === true) return null;
+  if (data.sittingId || params?.sittingId || params?.from === 'mock') return null;
+
+  const spentSeconds = finiteNumber(data.timeSpentSeconds);
+  const limitMinutes = finiteNumber(data.timeLimitMinutes);
+  if (spentSeconds === null || spentSeconds <= 0) return null;
+  if (limitMinutes === null || limitMinutes <= 0) return null;
+
+  const spentMinutes = Math.round(spentSeconds / 60);
+  const limit = Math.round(limitMinutes);
+  if (spentMinutes <= 0 || limit <= 0) return null;
+
+  const durationText = spentMinutes > limit
+    ? `≥ ${limit} phút`
+    : `${spentMinutes} / ${limit} phút`;
+
+  const partStats = [];
+  if (data.byPart && typeof data.byPart === 'object') {
+    for (const [key, value] of Object.entries(data.byPart)) {
+      const match = /^p(\d+)$/.exec(key);
+      if (!match) continue;
+      const order = Number(match[1]);
+      const correct = finiteNumber(value?.correct);
+      const total = finiteNumber(value?.total);
+      if (!Number.isInteger(order) || order < 1 || correct === null || total === null || total <= 0 || correct < 0 || correct > total) {
+        continue;
+      }
+      partStats.push({ order, correct, total });
+    }
+  }
+  partStats.sort((a, b) => a.order - b.order);
+
+  let suggestionText = null;
+  if (partStats.length >= 2) {
+    let lowest = partStats[0];
+    for (let i = 1; i < partStats.length; i += 1) {
+      // Strictly `<` preserves the earlier passage on exact accuracy ties.
+      if (partStats[i].correct * lowest.total < lowest.correct * partStats[i].total) {
+        lowest = partStats[i];
+      }
+    }
+    if (lowest.correct < lowest.total) {
+      const percent = Math.round((lowest.correct / lowest.total) * 100);
+      suggestionText = `Gợi ý: Passage ${lowest.order} có tỉ lệ đúng thấp nhất (${lowest.correct}/${lowest.total} câu, ${percent}%).`;
+    }
+  }
+
+  return {
+    label: 'Từ lúc bắt đầu đến lúc nộp',
+    durationText,
+    lineText: `Từ lúc bắt đầu đến lúc nộp: ${durationText}`,
+    suggestionText,
+  };
 }
 
 export function readingReviewSkillRows(skillBreakdown, labels = {}, review = []) {
