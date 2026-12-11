@@ -48,4 +48,12 @@ describe('Reading passage workspace redesign', () => {
         `missing keyboard focus treatment for ${selector}`);
     }
   });
+
+  test('RD-INPUT-OVERFLOW-1: .rq-input uses border-box and stays bounded inside question cards', () => {
+    const match = css.match(/\.rq-input\s*\{([^}]*)\}/);
+    assert.ok(match, 'missing .rq-input rule in reading-vocab.css');
+    assert.match(match[1], /box-sizing:\s*border-box/);
+    assert.match(match[1], /max-width:\s*100%/);
+    assert.match(match[1], /min-width:\s*0/);
+  });
 });
