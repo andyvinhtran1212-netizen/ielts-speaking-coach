@@ -82,14 +82,12 @@ describe('Reading libraries — shared information hierarchy', () => {
 // `reading-test-meta-s072.test.tsx`, `reading-libraries-and-search-labels.test.tsx`).
 
 describe('Reading libraries — responsive and accessible styling', () => {
-  // RD-LIBNAV-390-1 (D-091): narrow screens switch `.rv-libnav` from horizontal snap scroll
-  // to a 2x2 grid inside `@media (max-width: 620px)` so all 4 library links stay visible.
-  it('provides touch targets, 2-column mobile grid tabs, and reduced motion', () => {
+  // RD-LIBNAV-390-1 (D-091): `.rv-libnav` mobile horizontal-scroll CSS regexes
+  // retired under TESTPOLICY-0057 (see docs/TEST_INVARIANT_LEDGER.md);
+  // 4-tab switcher & `/css/reading-vocab.css` attachment verified in
+  // `frontend/tests/react/reading-libnav-grid.test.tsx`.
+  it('provides touch targets and reduced motion', () => {
     assert.match(CSS, /\.rv-filters select[\s\S]*min-height: 44px/);
-    assert.match(
-      CSS,
-      /@media \(max-width: 620px\)[\s\S]*\.rv-libnav\s*\{[\s\S]*display:\s*grid;[\s\S]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
-    );
     assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)/);
   });
 });
