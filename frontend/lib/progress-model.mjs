@@ -11,6 +11,8 @@
 // delivered Writing essay, or a full Listening/Reading test that carries one).
 // Mini tests without a band, Vocabulary, and Grammar attempts show "Đúng a trên b câu"
 // (b > 0). Nothing is guessed: no "0/0", no lone dash, no internal codes.
+import { formatVnDate } from './account-model.mjs';
+import { latestReleasedOverall } from './home-metrics.mjs';
 import { normalizeSkillHub, resultCopy } from './skill-hub-model.mjs';
 
 const isBand = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
@@ -99,6 +101,34 @@ export function goalFromMe(me) {
   const band = typeof me?.target_band === 'number' && Number.isFinite(me.target_band) ? me.target_band.toFixed(1) : '';
   const examDate = typeof me?.exam_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(me.exam_date) ? me.exam_date.slice(0, 10) : '';
   return { band, examDate };
+}
+
+/**
+ * Latest released mock-exam overall summary for `/progress` (PROG-MOCK-OVERALL-1).
+ * Reads only backend-confirmed readiness via shared `latestReleasedOverall`;
+ * returns null when no released sitting qualifies.
+ */
+export function mockOverallLine(sittings, me = null) {
+  const latest = latestReleasedOverall(sittings);
+  if (!latest) return null;
+  const title = typeof latest.title === 'string' && latest.title.trim() ? latest.title.trim() : 'Bài thi thử';
+  const date = formatVnDate(latest.released_at);
+  const summary = `${formatBand(latest.overall)} · thi thử ${title}${date ? `, ${date}` : ''}`;
+  const goal = goalFromMe(me);
+  const target = goal.band ? Number(goal.band) : null;
+  let goalNote = null;
+  if (target != null && Number.isFinite(target) && target > 0) {
+    const diff = Math.round((target - latest.overall) * 10) / 10;
+    goalNote = diff > 0
+      ? `còn thiếu ${diff.toFixed(1)} band so với mục tiêu ${target.toFixed(1)}`
+      : 'đã đạt mục tiêu';
+  }
+  return {
+    sittingId: typeof latest.sitting_id === 'string' && latest.sitting_id ? latest.sitting_id : null,
+    overall: latest.overall,
+    summary,
+    goalNote,
+  };
 }
 
 /** True when a PATCH failed because the `profile_update` kill switch is off. */
