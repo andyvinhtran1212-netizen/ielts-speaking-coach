@@ -5,7 +5,7 @@
 // - One row per skill: work done, latest result under FR-077, and a link to the
 //   history page that already exists. Only existing APIs are read (see
 //   `lib/progress-model.mjs`); each source is read on its own, so one failure
-//   marks only that row. Reading reads `GET /api/student/skill-hub?skill=reading`.
+//   marks only that row. Listening and Reading read `GET /api/student/skill-hub`.
 // - Goal band and exam date are edited here and saved through
 //   `PATCH /auth/profile`, the same place "Lần đầu vào" and Today use. When the
 //   `profile_update` kill switch answers 503 `feature_disabled`, the two fields
@@ -51,7 +51,6 @@ type RowState =
 type SkillPath =
   | '/sessions'
   | '/api/writing/my-essays'
-  | '/api/listening/overview'
   | '/api/student/skill-hub'
   | '/api/quiz/progress';
 type Skill = {
@@ -62,7 +61,7 @@ type Skill = {
 const SKILLS: readonly Skill[] = [
   { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
   { id: 'writing', name: 'Writing', path: '/api/writing/my-essays', query: null, build: writingRow, href: liveHref({ href: '/writing/dashboard', today: null }), linkLabel: 'Xem bài Writing' },
-  { id: 'listening', name: 'Listening', path: '/api/listening/overview', query: null, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
+  { id: 'listening', name: 'Listening', path: '/api/student/skill-hub', query: { skill: 'listening' }, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
   { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },
   { id: 'vocab', name: 'Từ vựng', path: '/api/quiz/progress', query: { skill_area: 'vocab' }, build: vocabRow, href: liveHref({ href: '/vocabulary/hub', today: null }), linkLabel: 'Xem Từ vựng' },
   { id: 'grammar', name: 'Grammar', path: '/api/quiz/progress', query: { skill_area: 'grammar' }, build: grammarRow, href: liveHref({ href: '/quiz/progress?skill_area=grammar', today: '/grammar/exercises' }), linkLabel: 'Xem Grammar' },
