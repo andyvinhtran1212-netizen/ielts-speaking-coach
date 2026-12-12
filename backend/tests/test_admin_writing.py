@@ -554,6 +554,61 @@ def test_single_mark_delivered_maps_not_reviewed_to_409():
     assert "reviewed" in r.json()["detail"]
 
 
+def test_bulk_mark_delivered_hide_subbands_true_persists():
+    """K-D52-S084: hide_subbands=true forwards p_hide_subbands=True to RPC and echoes true."""
+    fake = _fake_supabase(status="reviewed")
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake):
+        r = _client().post(
+            "/admin/writing/essays/bulk-mark-delivered",
+            json={"essay_ids": [_E1, _E2], "hide_subbands": True},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["delivered"] == [_E1, _E2]
+    assert body["delivered_count"] == 2
+    assert body["hide_subbands"] is True
+    assert [c.args[1]["p_hide_subbands"] for c in fake.rpc.call_args_list] == [True, True]
+
+
+def test_bulk_mark_delivered_hide_subbands_defaults_false():
+    """K-D52-S084: omitted hide_subbands defaults to false (show sub-bands)."""
+    fake = _fake_supabase(status="reviewed")
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake):
+        r = _client().post(
+            "/admin/writing/essays/bulk-mark-delivered",
+            json={"essay_ids": [_E1]},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["hide_subbands"] is False
+    assert fake.rpc.call_args.args[1]["p_hide_subbands"] is False
+
+
+def test_bulk_mark_delivered_hide_subbands_respects_review_guard():
+    """K-D52-S084: hide_subbands=true does not bypass the reviewed->delivered guard."""
+    fake = _fake_supabase(status="graded")
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake):
+        r = _client().post(
+            "/admin/writing/essays/bulk-mark-delivered",
+            json={"essay_ids": [_E1], "hide_subbands": True},
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["delivered_count"] == 0
+    assert body["skipped_count"] == 1
+    assert body["skipped"][0]["reason"] == "not_reviewed"
+    assert body["hide_subbands"] is True
+
+
 # ── W3 render endpoint ───────────────────────────────────────────────
 
 def test_render_endpoint_returns_html_and_plain_text():
@@ -701,11 +756,30 @@ def _fake_supabase(*, status: str | None, update_data: list | None = None) -> Ma
     table.update.return_value.eq.return_value.execute.return_value = (
         MagicMock(data=update_data)
     )
-    fake.rpc.return_value.execute.return_value = MagicMock(data={
-        "ok": status == "reviewed",
-        "status": "delivered" if status == "reviewed" else status,
-        "reason": None if status == "reviewed" else ("not_found" if status is None else "not_reviewed"),
-    })
+    def _fake_rpc(_name, params):
+        rpc_call = MagicMock()
+        rpc_call.execute.return_value = MagicMock(data={
+            "ok": status == "reviewed",
+            "status": "delivered" if status == "reviewed" else status,
+            "reason": None if status == "reviewed" else ("not_found" if status is None else "not_reviewed"),
+        })
+        if status == "reviewed" and isinstance(params, dict) and "p_essay_id" in params:
+            persisted_flags[str(params["p_essay_id"])] = bool(params.get("p_hide_subbands", False))
+        return rpc_call
+
+    persisted_flags: dict[str, bool] = {}
+    fake.rpc.side_effect = _fake_rpc
+
+    def _fake_in(_col, vals):
+        q = MagicMock()
+        q.execute.return_value = MagicMock(data=[
+            {"id": str(eid), "hide_subbands": persisted_flags[str(eid)]}
+            for eid in vals
+            if str(eid) in persisted_flags
+        ])
+        return q
+
+    table.select.return_value.in_.side_effect = _fake_in
     return fake
 
 

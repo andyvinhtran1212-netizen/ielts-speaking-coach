@@ -167,10 +167,11 @@ def test_doc_contains_overall_band_text():
 
 
 def test_doc_hide_scores_omits_band_and_criteria_keeps_narrative():
-    """U2 — the .docx leak fix: when hide_scores=True the numeric scores are
-    gone (no 72pt band, no Criteria Breakdown table), but the qualitative
-    narrative (Overall Band Score summary + Key Takeaways) stays."""
-    fb = WritingFeedback(**_l1_payload())
+    """U2 + S-084 — when hide_scores=True, numeric scores, Criteria Breakdown,
+    and band claims in prose are omitted while qualitative narrative stays."""
+    payload = _l1_payload()
+    payload["overallBandScoreSummary"] = "Lập luận rõ ràng, cần đa dạng cấu trúc. Bài đạt mức Band 6.0."
+    fb = WritingFeedback(**payload)
     docx_bytes, _ = render_essay_to_docx(
         feedback=fb, essay_text="My essay.", prompt_text="P",
         task_type="task2", student_name="Trần Trọng Vinh", student_code="S001",
@@ -180,11 +181,12 @@ def test_doc_hide_scores_omits_band_and_criteria_keeps_narrative():
     full = "\n".join(p.text for p in doc.paragraphs)
     headings = [p.text for p in doc.paragraphs
                 if p.style and p.style.name.startswith("Heading")]
-    # Scores gone.
+    # Scores and numeric band claims gone.
     assert "6.0 / 9.0" not in full, "72pt overall band must be omitted"
+    assert "Band 6.0" not in full, "band claim inside summary prose must be stripped"
     assert "Criteria Breakdown" not in headings, "per-criterion scores must be omitted"
-    # Narrative kept.
-    assert "Bài đạt mức Band 6.0." in full          # overall summary
+    # Qualitative narrative kept.
+    assert "Lập luận rõ ràng, cần đa dạng cấu trúc." in full
     assert "Key Takeaways" in headings
 
 

@@ -83,6 +83,43 @@ def _band_color(score) -> RGBColor:
 
 # ── Public API ───────────────────────────────────────────────────────
 
+_EXPORT_PROSE_KEYS = (
+    "keyTakeaways",
+    "improvedEssay",
+    "ideaDevelopmentAnalysis",
+    "coherenceAnalysis",
+    "counterargumentAnalysis",
+    "lexicalAnalysis",
+    "sentenceStructureAnalysis",
+    "recurringPatterns",
+    "aiContentAnalysis",
+)
+
+
+def _redact_feedback_for_export(feedback: WritingFeedback) -> WritingFeedback:
+    """Strip bandTrajectoryAnalysis and band claims from prose when hide_scores=True.
+
+    Preserves student-authored `original` quotes in `mistakeAnalysis` so
+    essay highlight span matching stays intact.
+    """
+    from services import essay_service
+
+    data = feedback.model_dump()
+    data["overallBandScoreSummary"] = essay_service._strip_band_claims(
+        data.get("overallBandScoreSummary"),
+        empty_fallback="",
+    )
+    data["bandTrajectoryAnalysis"] = None
+    if isinstance(data.get("mistakeAnalysis"), list):
+        data["mistakeAnalysis"] = essay_service.redact_mistake_analysis(
+            data["mistakeAnalysis"], keep_required_fields=True
+        )
+    for key in (*_EXPORT_PROSE_KEYS, "nextSteps", "sentenceRewrites"):
+        if key in data and data.get(key) is not None:
+            data[key] = essay_service._redact_prose_tree(data[key], _parent_key=key)
+    return feedback.__class__(**data)
+
+
 def render_essay_to_docx(
     *,
     feedback: WritingFeedback,
@@ -96,11 +133,13 @@ def render_essay_to_docx(
     """Build .docx bytes + suggested filename for one essay's feedback.
 
     U2 — when hide_scores is True (student download of an essay delivered with
-    the "Ẩn điểm" flag), the numeric scores are omitted from the Word file too:
-    the 72pt overall band block AND the per-criterion Criteria Breakdown table.
-    The qualitative narrative (Overall Band Score summary, Key Takeaways,
-    per-section feedback) is kept. Default False = full export (admin path).
+    the "Ẩn điểm" flag), the numeric scores and band claims are omitted from the
+    Word file too: the 72pt overall band block, Criteria Breakdown table,
+    bandTrajectoryAnalysis, and score-bearing prose (e.g. "Bài viết đạt band 7.5").
+    Qualitative narrative (redacted summary, Key Takeaways, section feedback) stays.
     """
+    if hide_scores:
+        feedback = _redact_feedback_for_export(feedback)
     doc = Document()
     _build_document(
         doc=doc,

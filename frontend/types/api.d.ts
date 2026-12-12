@@ -18155,6 +18155,11 @@ export interface components {
              * @default google_docs_paste
              */
             method: string;
+            /**
+             * Hide Subbands
+             * @default false
+             */
+            hide_subbands: boolean;
         };
         /** BulkReleaseBody */
         BulkReleaseBody: {
