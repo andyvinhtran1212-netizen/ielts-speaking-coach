@@ -1545,7 +1545,15 @@ def _l4_full_payload():
     [
         {},
         [],
+        [None],
+        [{}],
+        "",
+        "null",
+        17,
+        False,
         {"wordsToUpgrade": []},
+        {"wordsToUpgrade": [None]},
+        {"wordsToUpgrade": [{}]},
         {"wordsToUpgrade": [], "extra": "x"},
         {"wordsToUpgrade": None},
         {"wordsToUpgrade": {}},
@@ -1577,6 +1585,14 @@ def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(lev
     [
         {},
         [],
+        [None],
+        [{}],
+        "",
+        "null",
+        17,
+        False,
+        {"summary": 17},
+        {"summary": "   "},
         {"sentenceUpgrades": None},
         {"sentenceUpgrades": {}},
         {"sentenceUpgrades": [], "extra": "x"},
@@ -1604,8 +1620,80 @@ def test_empty_sentence_structure_survives_parser_and_reports_missing_coverage(l
         }),
         schema=GeneratedWritingFeedback,
     )
-    assert phase15c_parsed.sentenceStructureAnalysis is not None
+    assert phase15c_parsed.sentenceStructureAnalysis == {"summary": "Custom summary"}
     assert validate_level_coverage(phase15c_parsed, level=level, task_type="task2") == []
+
+    issues_only_parsed = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "summary": "   ",
+                "common_issues": [{"pattern": "Fragment", "count": 2, "examples": ["Because I studied."]}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert issues_only_parsed.sentenceStructureAnalysis == {
+        "common_issues": [{"pattern": "Fragment", "count": 2, "examples": ["Because I studied."]}],
+    }
+    assert validate_level_coverage(issues_only_parsed, level=level, task_type="task2") == []
+
+
+def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+    from services.writing_feedback_grounding import validate_writing_grounding
+    from services.writing_render import render_feedback_html
+    from services.writing_word_exporter import render_essay_to_docx
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    essay = f"{GROUNDED_ESSAY} That is a good idea. I has been study."
+    base_payload = _l4_full_payload()
+
+    summary_bad_upgrades = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {"summary": "Summary", "sentenceUpgrades": 17},
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert summary_bad_upgrades.sentenceStructureAnalysis == {"summary": "Summary"}
+    assert validate_level_coverage(summary_bad_upgrades, level=4, task_type="task2") == []
+    validate_writing_grounding(summary_bad_upgrades, essay)
+
+    mixed_upgrades = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "summary": "Summary",
+                "sentenceUpgrades": [None, {"original": "I has been study", "improved": "I have been studying"}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert mixed_upgrades.sentenceStructureAnalysis == {
+        "summary": "Summary",
+        "sentenceUpgrades": [{"original": "I has been study", "improved": "I have been studying"}],
+    }
+    assert validate_level_coverage(mixed_upgrades, level=4, task_type="task2") == []
+    validate_writing_grounding(mixed_upgrades, essay)
+    html_out = render_feedback_html(
+        feedback=mixed_upgrades,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "I has been study" in html_out
+    docx_bytes, _ = render_essay_to_docx(
+        feedback=mixed_upgrades,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_bytes) > 0
 
 
 def test_validate_writing_grounding_accepts_prompt_proposal_pattern():

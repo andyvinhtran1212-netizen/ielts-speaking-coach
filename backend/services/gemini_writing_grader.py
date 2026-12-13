@@ -1662,43 +1662,61 @@ class GeminiWritingGrader:
 
     @staticmethod
     def _coerce_wrapped_list_shapes(data: dict) -> None:
-        """Tolerate wrapped-list dict slips while preserving missing-section signals.
+        """Normalize wrapped-list sections and drop unusable shapes before validation.
 
         `sentenceStructureAnalysis` ({sentenceUpgrades: [...]}) and
         `lexicalAnalysis` ({wordsToUpgrade: [...]}) are dict-typed in
-        WritingFeedback; providers sometimes drop the wrapper and return the
-        inner list directly, or emit `{}` / `[]` / malformed empty dicts.
-        Non-empty bare lists wrap into `{inner_key: val}`; empty or invalid-shape
-        dicts without usable content (besides populated Phase-1.5c keys on
-        `sentenceStructureAnalysis`) collapse to `None` so validation recovers
-        valid JSON without masking missing L3–L5 sections from
-        `validate_level_coverage`.
+        WritingFeedback; providers sometimes emit bare lists, scalars (`""`,
+        `"null"`, `17`, `false`), or dicts with malformed/empty members.
+        Retain only usable non-empty dict entries (or populated Phase-1.5c
+        fields on `sentenceStructureAnalysis`), collapsing empty or unsupported
+        values to `None` so valid JSON recovers without masking missing L3–L5
+        coverage or crashing downstream grounding/export consumers.
         """
-        lex = data.get("lexicalAnalysis")
-        if isinstance(lex, list):
-            data["lexicalAnalysis"] = None if len(lex) == 0 else {"wordsToUpgrade": lex}
-        elif isinstance(lex, dict):
-            words = lex.get("wordsToUpgrade")
-            if not (isinstance(words, list) and len(words) > 0):
+        def _nonempty_dicts(items: object) -> list[dict]:
+            if not isinstance(items, list):
+                return []
+            return [item for item in items if isinstance(item, dict) and item]
+
+        if "lexicalAnalysis" in data:
+            lex = data["lexicalAnalysis"]
+            if isinstance(lex, list):
+                words = _nonempty_dicts(lex)
+                data["lexicalAnalysis"] = {"wordsToUpgrade": words} if words else None
+            elif isinstance(lex, dict):
+                words = _nonempty_dicts(lex.get("wordsToUpgrade"))
+                data["lexicalAnalysis"] = {"wordsToUpgrade": words} if words else None
+            else:
                 data["lexicalAnalysis"] = None
 
-        ss = data.get("sentenceStructureAnalysis")
-        if isinstance(ss, list):
-            data["sentenceStructureAnalysis"] = None if len(ss) == 0 else {"sentenceUpgrades": ss}
-        elif isinstance(ss, dict):
-            upgrades = ss.get("sentenceUpgrades")
-            has_upgrades = isinstance(upgrades, list) and len(upgrades) > 0
-            has_phase15c = any(
-                bool(ss.get(k))
-                for k in (
-                    "summary",
-                    "common_issues",
-                    "complexity_indicator",
-                    "current_essay_observation",
-                    "focus_theme",
-                )
-            )
-            if not (has_upgrades or has_phase15c):
+        if "sentenceStructureAnalysis" in data:
+            ss = data["sentenceStructureAnalysis"]
+            if isinstance(ss, list):
+                upgrades = _nonempty_dicts(ss)
+                data["sentenceStructureAnalysis"] = {"sentenceUpgrades": upgrades} if upgrades else None
+            elif isinstance(ss, dict):
+                cleaned: dict = {}
+                upgrades = _nonempty_dicts(ss.get("sentenceUpgrades"))
+                if upgrades:
+                    cleaned["sentenceUpgrades"] = upgrades
+                for key in ("summary", "complexity_indicator", "current_essay_observation"):
+                    val = ss.get(key)
+                    if isinstance(val, str) and val.strip():
+                        cleaned[key] = val
+                common = _nonempty_dicts(ss.get("common_issues"))
+                if common:
+                    cleaned["common_issues"] = common
+                focus = ss.get("focus_theme")
+                if isinstance(focus, dict):
+                    focus_clean = {
+                        fk: fv
+                        for fk in ("title", "why", "this_week_practice")
+                        if isinstance((fv := focus.get(fk)), str) and fv.strip()
+                    }
+                    if focus_clean:
+                        cleaned["focus_theme"] = focus_clean
+                data["sentenceStructureAnalysis"] = cleaned if cleaned else None
+            else:
                 data["sentenceStructureAnalysis"] = None
 
     @staticmethod
