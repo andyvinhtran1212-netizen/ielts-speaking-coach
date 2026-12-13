@@ -1581,7 +1581,15 @@ class GeminiWritingGrader:
         try:
             data, _ = json.JSONDecoder(strict=False).raw_decode(response_text, first)
         except json.JSONDecodeError as e:
-            raise InvalidJSONError(f"JSON parse failed: {e}") from e
+            cleaned = self._strip_trailing_json_commas(response_text)
+            if cleaned != response_text:
+                cleaned_first = cleaned.find("{")
+                try:
+                    data, _ = json.JSONDecoder(strict=False).raw_decode(cleaned, cleaned_first)
+                except json.JSONDecodeError as e2:
+                    raise InvalidJSONError(f"JSON parse failed: {e2}") from e2
+            else:
+                raise InvalidJSONError(f"JSON parse failed: {e}") from e
 
         self._coerce_wrapped_list_shapes(data)
 
@@ -1619,6 +1627,37 @@ class GeminiWritingGrader:
         }
 
     @staticmethod
+    def _strip_trailing_json_commas(text: str) -> str:
+        """Remove trailing commas before `}`/`]` outside JSON string literals."""
+        out: list[str] = []
+        in_string = False
+        escaped = False
+        n = len(text)
+        for i, ch in enumerate(text):
+            if in_string:
+                out.append(ch)
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+                out.append(ch)
+            elif ch == ",":
+                j = i + 1
+                while j < n and text[j] in " \t\r\n":
+                    j += 1
+                if j < n and text[j] in "}]":
+                    continue
+                out.append(ch)
+            else:
+                out.append(ch)
+        return "".join(out)
+
+    @staticmethod
     def _coerce_wrapped_list_shapes(data: dict) -> None:
         """Tolerate the common LLM mistake of emitting a wrapped-list dict field
         as a bare list. `sentenceStructureAnalysis` ({sentenceUpgrades: [...]})
@@ -1638,6 +1677,9 @@ class GeminiWritingGrader:
             val = data.get(field)
             if isinstance(val, list):
                 data[field] = {inner_key: val}
+        lex = data.get("lexicalAnalysis")
+        if isinstance(lex, dict) and not lex:
+            lex["wordsToUpgrade"] = []
 
     @staticmethod
     def _run_cost(served_cost: Optional[float], attempts: list) -> Optional[float]:

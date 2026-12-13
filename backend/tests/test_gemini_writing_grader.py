@@ -1481,3 +1481,24 @@ async def test_claude_empty_answer_is_served_when_the_gemini_fallback_fails(writ
     assert len(state.gemini_calls) == gwg.MAX_RETRIES
     assert result.model_used == "claude-sonnet-5-5" and result.feedback.mistakeAnalysis == []
     assert result.cost_usd and result.cost_usd > 0
+
+
+def test_parse_response_recovers_trailing_commas_and_empty_lexical_dict():
+    from models.writing_feedback import GeneratedWritingFeedback
+    from services.gemini_writing_grader import GeminiWritingGrader, InvalidJSONError
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base = json.loads(GOOD_CLAUDE)
+    base["overallBandScoreSummary"] = "Mạch lạc, có ví dụ thực tế, } rất tốt."
+    raw = (
+        "```json\n"
+        + json.dumps(base, ensure_ascii=False).rstrip("}")
+        + ', "lexicalAnalysis": {}, }\n```'
+    )
+    parsed = grader._parse_response(raw, schema=GeneratedWritingFeedback)
+    assert parsed.overallBandScoreSummary == "Mạch lạc, có ví dụ thực tế, } rất tốt."
+    assert parsed.lexicalAnalysis is not None
+    assert parsed.lexicalAnalysis.wordsToUpgrade == []
+
+    with pytest.raises(InvalidJSONError):
+        grader._parse_response('{"overallBandScore": "high",}', schema=GeneratedWritingFeedback)

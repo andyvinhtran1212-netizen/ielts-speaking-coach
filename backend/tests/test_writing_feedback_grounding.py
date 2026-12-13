@@ -1393,3 +1393,47 @@ def test_missing_mistake_error_code_mapping():
     assert ai_router.VALIDATION_ERROR_CODES["MissingMistakeAnalysisError"] == "missing_mistake_analysis"
     assert ai_router.validation_error_code(
         grounding.MissingMistakeAnalysisError(6.0)) == "missing_mistake_analysis"
+
+
+@pytest.mark.parametrize("claim", [
+    "Nâng cấp 'Discounted tickets' thành 'targeted subsidies'.",
+    "Em cần nâng cấp vốn từ như 'targeted subsidies'.",
+    "Cần cải thiện cách diễn đạt, ví dụ dùng 'targeted subsidies'.",
+    "Đổi 'Discounted tickets' sang 'targeted subsidies'.",
+    "'targeted subsidies' sẽ tự nhiên hơn trong ngữ cảnh này.",
+    "'targeted subsidies' hay 'financial support' là lựa chọn nâng cấp phù hợp hơn.",
+    "'targeted subsidies' có thể dùng để thay thế lặp từ.",
+])
+def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
+    validate_writing_grounding(feedback(claim), ESSAY)
+
+
+@pytest.mark.parametrize("claim", [
+    "Em đã dùng 'targeted subsidies' sẽ tự nhiên hơn.",
+    "Vốn từ đạt Band 7 nhờ 'targeted subsidies' tự nhiên hơn.",
+    "Có một số collocation tốt như 'targeted subsidies' giúp bài tự nhiên hơn.",
+    "Em viết 'targeted subsidies' có thể dùng ở đây.",
+    "'targeted subsidies' sẽ tự nhiên hơn nếu được xem là từ em đã dùng.",
+])
+def test_trailing_proposal_never_exempts_attribution_or_lexis_credit(claim):
+    with pytest.raises(UngroundedWritingFeedbackError):
+        validate_writing_grounding(feedback(claim), ESSAY)
+
+
+@pytest.mark.parametrize("field", ["strengths", "originalIdea", "location", "current_essay_observation"])
+def test_source_only_fields_still_reject_trailing_proposal_phrasings(field):
+    data = feedback().model_dump()
+    claim = "'targeted subsidies' sẽ tự nhiên hơn."
+    proposed = {"instruction": "Add detail", "example": "Targeted subsidies could help."}
+    if field == "strengths":
+        data["keyTakeaways"]["strengths"] = [claim]
+    elif field == "originalIdea":
+        data["ideaDevelopmentAnalysis"] = [{"paragraph": 2, "originalIdea": claim,
+            "issue": "Needs detail", "explanation": "Explain", "suggestion": proposed}]
+    elif field == "location":
+        data["coherenceAnalysis"] = [{"location": claim, "issue": "Needs a transition",
+            "explanation": "Clarify", "suggestion": proposed}]
+    else:
+        data["sentenceStructureAnalysis"] = {field: claim}
+    with pytest.raises(UngroundedWritingFeedbackError):
+        validate_writing_grounding(WritingFeedback(**data), ESSAY)

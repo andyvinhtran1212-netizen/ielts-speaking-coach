@@ -62,17 +62,36 @@ _QUOTES = re.compile(
 # new language too. Later explicit learner attribution still takes precedence;
 # source-only fields never use this proposal exemption.
 _PROPOSAL = re.compile(
-    r"\b(?:có thể|nên|hãy|gợi ý|đề xuất|thử dùng|thay(?: thế)?\b[^.!?;]*?\bbằng|"
+    r"\b(?:có thể|nên|hãy|gợi ý|đề xuất|thử dùng|"
+    r"(?:thay(?: thế)?|đổi|chuyển)\b[^.!?;]*?\b(?:bằng|thành|sang)|"
+    r"nâng cấp\b[^.!?;]*?\b(?:thành|lên|sang)|"
     r"thay vì|thay cho|nhầm lẫn giữa|phân biệt giữa|"
     r"(?:quên|bỏ sót)\s+(?:nêu|gọi tên|ghi|định danh|tên|nhãn)|"
     r"không rõ\s+là\s+(?:nhóm|danh mục)|"
     r"chưa giới thiệu(?: rõ)?\s+(?:nhóm|danh mục)|"
-    r"cần\s+(?:dùng|sử dụng|thêm|bổ sung|viết|giải thích|nêu|định danh|gọi tên)|"
+    r"cần\s+(?:dùng|sử dụng|thêm|bổ sung|viết|giải thích|nêu|định danh|gọi tên|"
+    r"nâng cấp|cải thiện|mở rộng|đa dạng(?: hóa)?|thay thế)|"
     r"chưa dùng|chưa sử dụng|không dùng|không sử dụng|thiếu|"
     r"ít\s+(?:dùng|sử dụng)\s+(?:các\s+|những\s+)?(?:từ|cụm(?: từ)?)\s+(?:thay thế|đồng nghĩa)|"
     r"(?:tự nhiên|chính xác|học thuật) hơn(?=\s*[:：])|more (?:natural|precise|idiomatic)(?=\s*[:：])|"
-    r"could|should|need(?:s)? to (?:use|add|explain)|consider|suggest|replace\b[^.!?;]*?\bwith|instead use|"
+    r"could|should|need(?:s)? to (?:use|add|explain)|consider|suggest|"
+    r"replace\b[^.!?;]*?\bwith|upgrade\b[^.!?;]*?\bto\b|instead use|"
     r"does not use|did not use|doesn't use|missing)\b", re.I
+)
+# Proposal/upgrade wording immediately following the quote in the same clause
+# ("'beneficial' sẽ tự nhiên hơn trong ngữ cảnh này"). Only applied in
+# allow_proposals fields when the clause has NO learner attribution or
+# vocabulary credit, so praise such as "Vốn từ Band 7 nhờ 'X' tự nhiên hơn"
+# still rejects.
+_PROPOSAL_AFTER = re.compile(
+    r"^\s*(?:hay|hoặc|or|,|/|\x00|\s)*"
+    r"(?:(?:là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)(?:\s+(?:nâng cấp|thay thế))?\s+)?"
+    r"(?:(?:sẽ|là|giúp)\s+)?(?:tự nhiên|chính xác|học thuật|trang trọng|phù hợp|hiệu quả|rõ ràng)\s+hơn\b|"
+    r"là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)\s+(?:nâng cấp|thay thế)\b|"
+    r"(?:có thể|nên)\s+(?:được\s+)?(?:dùng|sử dụng|thay(?: thế)?)\b|"
+    r"(?:would be|is)\s+more\s+(?:natural|precise|academic|idiomatic|appropriate)\b|"
+    r"could\s+(?:replace|be used)\b)",
+    re.I,
 )
 _ATTRIBUTION = re.compile(
     r"\b(?:(?:em|bạn|anh|chị|học viên)\s+(?:đã\s+)?(?:sử dụng|dùng|viết|nêu)|"
@@ -701,6 +720,13 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
                 if task_question(excerpt, prefix, scope):
                     continue
                 if _TERM_LABEL.search(prefix):
+                    continue
+                if (
+                    _PROPOSAL_AFTER.match(scope[1])
+                    and not _ATTRIBUTION.search(scope[1])
+                    and not _USAGE_CLAIM.search(scope[1])
+                    and not credits_wording(prefix, (scope[0], ""))
+                ):
                     continue
             sentence = (re.split(r"[.!?;\n]", preceding)[-1]
                         + re.split(r"[.!?;\n]", text[match.start():])[0])
