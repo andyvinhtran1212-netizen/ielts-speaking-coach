@@ -197,11 +197,33 @@ class AccessCodeOut(BaseModel):
 # `in.(...)` filter near 5.6 KB. Same reason as _ID_CHUNK in
 # services/class_assignment_service.py.
 _ACCESS_CODE_ID_CHUNK = 150
+_EPOCH_MIN_UTC = datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _access_code_id_chunks(ids: list[str]) -> list[list[str]]:
     return [ids[i : i + _ACCESS_CODE_ID_CHUNK]
             for i in range(0, len(ids), _ACCESS_CODE_ID_CHUNK)]
+
+
+def _access_code_sort_key(row: dict) -> tuple[bool, datetime, str]:
+    """Order ``list_access_codes`` by ``(created_at desc, id desc)``, nulls last.
+
+    Parsed timestamps stay out of ``row`` so ``AccessCodeOut`` and JSON retain
+    the stored ``created_at`` string unchanged.
+    """
+    raw = row.get("created_at")
+    if isinstance(raw, datetime):
+        dt = raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+        return (True, dt, str(row.get("id") or ""))
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return (True, dt, str(row.get("id") or ""))
+        except (TypeError, ValueError):
+            pass
+    return (False, _EPOCH_MIN_UTC, "")
 
 
 @router.get("/access-codes", response_model=list[AccessCodeOut])
@@ -210,21 +232,18 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
 
     try:
-        codes_res = (
-            supabase_admin.table("access_codes")
-            .select(
+        codes = _usage_paged(
+            lambda: supabase_admin.table("access_codes").select(
                 "id, code, is_used, is_revoked, is_active, used_by, used_at, "
                 "created_at, permissions, session_limit, expires_at, "
                 "code_type, cohort_id, notes, product_id, grant_days, grant_credits"
             )
-            .order("created_at", desc=True)
-            .execute()
         )
     except Exception as exc:
         logger.error("[admin] list access codes failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải access codes. Vui lòng thử lại.") from None
 
-    codes = codes_res.data or []
+    codes.sort(key=_access_code_sort_key, reverse=True)
 
     if not codes:
         return codes
