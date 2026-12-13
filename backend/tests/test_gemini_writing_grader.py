@@ -1503,3 +1503,17 @@ def test_parse_response_recovers_trailing_commas_and_empty_lexical_dict():
     for bad in ('{"overallBandScore": "high",}', '{,}', '[,]', '{"a": [1,,]}'):
         with pytest.raises(InvalidJSONError):
             grader._parse_response(bad, schema=GeneratedWritingFeedback)
+
+
+def test_validate_writing_grounding_accepts_prompt_proposal_pattern():
+    import copy
+    from models.writing_feedback import WritingFeedback
+    from services.writing_feedback_grounding import validate_writing_grounding
+
+    essay = "Public libraries provide free access to big data and good knowledge for residents."
+    payload = copy.deepcopy(VALID_FEEDBACK)
+    payload["mistakeAnalysis"] = []
+    payload["criteriaFeedback"]["lexicalResource"]["feedback"] = (
+        "Nên dùng 'valuable knowledge' thay cho 'good knowledge'."
+    )
+    validate_writing_grounding(WritingFeedback(**payload), essay)

@@ -64,7 +64,7 @@ outside the JSON** — no preamble, no postamble, no markdown code fences.
 7. **Be specific:** No placeholder text like "good vocabulary" — explain WHICH words and WHY.
 8. **Address as "{{FORM_OF_ADDRESS}}":** All Vietnamese text uses this pronoun consistently.
 9. **Overview = general only (NO component scores):** `overallBandScoreSummary` is a qualitative overall impression PLUS actionable advice for {{FORM_OF_ADDRESS}}. Do NOT mention, list, cite, or break down the four component/criterion band scores (Task Response/Achievement, Coherence & Cohesion, Lexical Resource, Grammatical Range) — those belong in `criteriaFeedback`. The overview is general assessment + advice, nothing about per-criterion numbers.
-10. **Grounding in `criteriaFeedback` (especially `lexicalResource`):** Only put verbatim essay excerpts inside quotation marks (`'...'` / `"..."`). When suggesting new vocabulary or upgrades, either state them unquoted in Vietnamese prose OR explicitly introduce them as proposals before the quote (e.g. `Nên dùng 'X' thay cho 'Y'`, `Nâng cấp 'Y' thành 'X'`).
+10. **Grounding in `criteriaFeedback` (especially `lexicalResource`):** Only put verbatim essay excerpts inside quotation marks (`'...'` / `"..."`). When suggesting new vocabulary or upgrades, either state them unquoted in Vietnamese prose OR explicitly introduce them as proposals before the quote (e.g. `Nên dùng 'X' thay cho 'Y'`).
 
 ## Conditional Field Rules (per analysis level)
 
