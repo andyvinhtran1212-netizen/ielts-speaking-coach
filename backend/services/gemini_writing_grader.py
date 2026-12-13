@@ -1662,16 +1662,15 @@ class GeminiWritingGrader:
 
     @staticmethod
     def _coerce_wrapped_list_shapes(data: dict) -> None:
-        """Tolerate the common LLM mistake of emitting a wrapped-list dict field
-        as a bare list. `sentenceStructureAnalysis` ({sentenceUpgrades: [...]})
-        and `lexicalAnalysis` ({wordsToUpgrade: [...]}) are dict-typed in
-        WritingFeedback; Gemini sometimes drops the wrapper and returns the
-        inner list directly, which fails validation and sinks the whole grading.
-        Wrap a bare list back into its canonical key in-place. No-op for the
-        correct dict shape, for None, or for the Phase-1.5c structured shape.
+        """Tolerate wrapped-list dict slips while preserving missing-section signals.
 
-        Surfaced when sentenceStructureAnalysis turned on at L3 (Sprint W-L3),
-        but the fragility was always present at L4/L5 — this hardens both.
+        `sentenceStructureAnalysis` ({sentenceUpgrades: [...]}) and
+        `lexicalAnalysis` ({wordsToUpgrade: [...]}) are dict-typed in
+        WritingFeedback; providers sometimes drop the wrapper and return the
+        inner list directly, or emit `{}` / `[]` when omitting a section.
+        Non-empty bare lists wrap into `{inner_key: val}`; empty `{}` / `[]` or
+        empty `{inner_key: []}` collapse to `None` so validation recovers valid
+        JSON without hiding missing L3–L5 sections from `validate_level_coverage`.
         """
         for field, inner_key in (
             ("sentenceStructureAnalysis", "sentenceUpgrades"),
@@ -1679,10 +1678,11 @@ class GeminiWritingGrader:
         ):
             val = data.get(field)
             if isinstance(val, list):
-                data[field] = {inner_key: val}
-        lex = data.get("lexicalAnalysis")
-        if isinstance(lex, dict) and not lex:
-            lex["wordsToUpgrade"] = []
+                data[field] = None if len(val) == 0 else {inner_key: val}
+            elif isinstance(val, dict):
+                inner = val.get(inner_key)
+                if len(val) == 0 or (len(val) == 1 and isinstance(inner, list) and len(inner) == 0):
+                    data[field] = None
 
     @staticmethod
     def _run_cost(served_cost: Optional[float], attempts: list) -> Optional[float]:

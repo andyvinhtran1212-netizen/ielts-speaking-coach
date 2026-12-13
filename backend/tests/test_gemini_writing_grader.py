@@ -1497,12 +1497,63 @@ def test_parse_response_recovers_trailing_commas_and_empty_lexical_dict():
     )
     parsed = grader._parse_response(raw, schema=GeneratedWritingFeedback)
     assert parsed.overallBandScoreSummary == 'Mạch lạc, "nháy" có ví dụ, } rất tốt.'
-    assert parsed.lexicalAnalysis is not None
-    assert parsed.lexicalAnalysis.wordsToUpgrade == []
+    assert parsed.lexicalAnalysis is None
 
     for bad in ('{"overallBandScore": "high",}', '{,}', '[,]', '{"a": [1,,]}'):
         with pytest.raises(InvalidJSONError):
             grader._parse_response(bad, schema=GeneratedWritingFeedback)
+
+
+@pytest.mark.parametrize("level", [4, 5])
+@pytest.mark.parametrize("empty_lexical", [{}, [], {"wordsToUpgrade": []}])
+def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(level, empty_lexical):
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base_payload = json.loads(GOOD_CLAUDE)
+    base_payload.update({
+        "coherenceAnalysis": [{
+            "location": "Body 1",
+            "issue": "Abrupt jump",
+            "explanation": "Missing transition",
+            "suggestion": {"instruction": "Add transition", "example": "Furthermore, public transit cuts traffic."},
+        }],
+        "ideaDevelopmentAnalysis": [{
+            "paragraph": 1,
+            "originalIdea": "Public transport helps",
+            "issue": "Underdeveloped",
+            "explanation": "Needs mechanism",
+            "suggestion": {"instruction": "Explain how", "example": "Specifically, dedicated lanes reduce congestion."},
+        }],
+        "counterargumentAnalysis": {
+            "isPresent": True,
+            "feedback": "Clear",
+            "suggestion": "Add nuance",
+            "context": {"insertionPoint": "Body 2", "reasoning": "Strengthens balance"},
+        },
+        "sentenceStructureAnalysis": {
+            "sentenceUpgrades": [{"original": "A. B.", "rewritten": "A, so B.", "explanation": "Link"}],
+        },
+    })
+
+    empty_payload = {**base_payload, "lexicalAnalysis": empty_lexical}
+    parsed = grader._parse_response(json.dumps(empty_payload), schema=GeneratedWritingFeedback)
+    assert parsed.lexicalAnalysis is None
+    assert validate_level_coverage(parsed, level=level, task_type="task2") == ["lexicalAnalysis"]
+
+    full_payload = {
+        **base_payload,
+        "lexicalAnalysis": [{
+            "original": "good",
+            "context": "good idea",
+            "suggestions": ["sound"],
+            "category": "Adjective",
+        }],
+    }
+    full_parsed = grader._parse_response(json.dumps(full_payload), schema=GeneratedWritingFeedback)
+    assert full_parsed.lexicalAnalysis is not None
+    assert validate_level_coverage(full_parsed, level=level, task_type="task2") == []
 
 
 def test_validate_writing_grounding_accepts_prompt_proposal_pattern():
