@@ -58,6 +58,7 @@ import {
   filterPromptBank,
   promptBankDifficulties,
   promptBankDifficultyLabel,
+  promptBankFacetCounts,
   promptBankTaskCounts,
   promptBankTopics,
 } from '@/lib/writing-prompt-bank-model.mjs';
@@ -1329,23 +1330,34 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
   renderSelfPracticeBanner($, ps.selfPractice);
   const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
+  const topics = promptBankTopics(ps.allPrompts);
+  const difficulties = promptBankDifficulties(ps.allPrompts);
   if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
+  if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
+    ps.pbTopicFilter = 'all';
+  }
+  if (ps.pbDifficultyFilter !== 'all' && !difficulties.some((diff) => diff.key === ps.pbDifficultyFilter)) {
+    ps.pbDifficultyFilter = 'all';
+  }
+  const facetCounts = promptBankFacetCounts(ps.allPrompts, {
+    taskType: ps.pbFilter,
+    topic: ps.pbTopicFilter,
+    difficulty: ps.pbDifficultyFilter,
+  });
   document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
     const key = btn.getAttribute('data-pb-filter') || 'all';
     const hideTab = key !== 'all' && ps.allPrompts.length > 0 && !taskCounts[key];
+    const isActive = key === ps.pbFilter;
     btn.hidden = hideTab;
     btn.classList.toggle('hidden', hideTab);
-    btn.classList.toggle('is-active', key === ps.pbFilter);
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
   });
 
   const activeEl = typeof document !== 'undefined' && typeof (document.activeElement as HTMLElement | null)?.closest === 'function'
     ? (document.activeElement as HTMLElement)
     : null;
 
-  const topics = promptBankTopics(ps.allPrompts);
-  if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
-    ps.pbTopicFilter = 'all';
-  }
   const topicRow = $('pb-topic-filters');
   const focusedTopic = topicRow && activeEl && typeof topicRow.contains === 'function' && topicRow.contains(activeEl)
     ? activeEl.closest<HTMLElement>('[data-pb-topic]')?.getAttribute('data-pb-topic')
@@ -1357,11 +1369,16 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     } else {
       topicRow.classList.remove('hidden');
       topicRow.innerHTML = '<span class="pb-chip-row__label">Chủ đề</span>'
-        + [{ key: 'all', label: 'Tất cả' }, ...topics].map((item) => (
-          '<button type="button" class="essay-filter-btn' + (ps.pbTopicFilter === item.key ? ' is-active' : '') + '"'
-          + ' data-pb-topic="' + escapeHtml(item.key) + '">'
-          + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>'
-        )).join('');
+        + [{ key: 'all', label: 'Tất cả' }, ...topics].map((item) => {
+          const isActive = ps.pbTopicFilter === item.key;
+          const count = item.key === 'all' ? facetCounts.topics.all : (facetCounts.topics[item.key] || 0);
+          const disabledAttr = item.key !== 'all' && !isActive && count === 0 ? ' disabled' : '';
+          return '<button type="button" class="essay-filter-btn' + (isActive ? ' is-active' : '') + '"'
+            + ' data-pb-topic="' + escapeHtml(item.key) + '"'
+            + ' aria-pressed="' + (isActive ? 'true' : 'false') + '"'
+            + disabledAttr + '>'
+            + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>';
+        }).join('');
       if (focusedTopic != null) {
         const nextBtn = Array.from(topicRow.querySelectorAll<HTMLElement>('[data-pb-topic]'))
           .find((btn) => btn.getAttribute('data-pb-topic') === focusedTopic);
@@ -1370,10 +1387,6 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     }
   }
 
-  const difficulties = promptBankDifficulties(ps.allPrompts);
-  if (ps.pbDifficultyFilter !== 'all' && !difficulties.some((diff) => diff.key === ps.pbDifficultyFilter)) {
-    ps.pbDifficultyFilter = 'all';
-  }
   const diffRow = $('pb-difficulty-filters');
   const focusedDifficulty = diffRow && activeEl && typeof diffRow.contains === 'function' && diffRow.contains(activeEl)
     ? activeEl.closest<HTMLElement>('[data-pb-difficulty]')?.getAttribute('data-pb-difficulty')
@@ -1385,11 +1398,16 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     } else {
       diffRow.classList.remove('hidden');
       diffRow.innerHTML = '<span class="pb-chip-row__label">Độ khó</span>'
-        + [{ key: 'all', label: 'Tất cả' }, ...difficulties].map((item) => (
-          '<button type="button" class="essay-filter-btn' + (ps.pbDifficultyFilter === item.key ? ' is-active' : '') + '"'
-          + ' data-pb-difficulty="' + escapeHtml(item.key) + '">'
-          + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>'
-        )).join('');
+        + [{ key: 'all', label: 'Tất cả' }, ...difficulties].map((item) => {
+          const isActive = ps.pbDifficultyFilter === item.key;
+          const count = item.key === 'all' ? facetCounts.difficulties.all : (facetCounts.difficulties[item.key] || 0);
+          const disabledAttr = item.key !== 'all' && !isActive && count === 0 ? ' disabled' : '';
+          return '<button type="button" class="essay-filter-btn' + (isActive ? ' is-active' : '') + '"'
+            + ' data-pb-difficulty="' + escapeHtml(item.key) + '"'
+            + ' aria-pressed="' + (isActive ? 'true' : 'false') + '"'
+            + disabledAttr + '>'
+            + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>';
+        }).join('');
       if (focusedDifficulty != null) {
         const nextBtn = Array.from(diffRow.querySelectorAll<HTMLElement>('[data-pb-difficulty]'))
           .find((btn) => btn.getAttribute('data-pb-difficulty') === focusedDifficulty);
@@ -1397,6 +1415,8 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
       }
     }
   }
+
+  revealPromptBankChips();
 
   const list = $('pb-list');
   if (!list) return;
@@ -1406,7 +1426,23 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
     difficulty: ps.pbDifficultyFilter,
   });
   if (!filtered.length) {
-    list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
+    const hasFacetFilter = ps.pbTopicFilter !== 'all' || ps.pbDifficultyFilter !== 'all';
+    if (hasFacetFilter) {
+      list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào khớp cả ba lựa chọn.</p>'
+        + '<button type="button" class="wd-retry-btn" data-pb-clear-facets="1">Bỏ lọc chủ đề và độ khó</button></div>';
+      const resetBtn = list.querySelector<HTMLButtonElement>('[data-pb-clear-facets]');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+          ps.pbTopicFilter = 'all';
+          ps.pbDifficultyFilter = 'all';
+          renderPromptBank(ps, activeMs);
+          const activeTaskBtn = document.querySelector<HTMLElement>('[data-pb-filter].is-active');
+          if (typeof activeTaskBtn?.focus === 'function') activeTaskBtn.focus({ preventScroll: true });
+        });
+      }
+    } else {
+      list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
+    }
     return;
   }
   const sp = ps.selfPractice;
@@ -1461,19 +1497,23 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
-      btns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      btns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
       renderPromptBank(ps, ms);
     });
   });
   on($('pb-topic-filters'), 'click', (event: Event) => {
-    const target = (event.target as Element | null)?.closest<HTMLElement>('[data-pb-topic]');
-    if (!target) return;
+    const target = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-pb-topic]');
+    if (!target || target.disabled) return;
     ps.pbTopicFilter = target.getAttribute('data-pb-topic') || 'all';
     renderPromptBank(ps, ms);
   });
   on($('pb-difficulty-filters'), 'click', (event: Event) => {
-    const target = (event.target as Element | null)?.closest<HTMLElement>('[data-pb-difficulty]');
-    if (!target) return;
+    const target = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-pb-difficulty]');
+    if (!target || target.disabled) return;
     ps.pbDifficultyFilter = target.getAttribute('data-pb-difficulty') || 'all';
     renderPromptBank(ps, ms);
   });
@@ -2902,13 +2942,28 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
 }
 
 // Horizontal-only reveal: scrollIntoView would also scroll the page vertically.
-function revealActiveTab(tabs: HTMLElement) {
-  const active = tabs.querySelector<HTMLElement>('.tab-btn.active:not([hidden])');
+function revealActiveTab(tabs: HTMLElement, selector = '.tab-btn.active:not([hidden])') {
+  const active = tabs.querySelector<HTMLElement>(selector);
   if (!active) return;
   const item = active.getBoundingClientRect();
   const strip = tabs.getBoundingClientRect();
   if (item.left < strip.left) tabs.scrollLeft -= strip.left - item.left;
   else if (item.right > strip.right) tabs.scrollLeft += item.right - strip.right;
+}
+
+function revealPromptBankChips() {
+  const taskStrip = $('pb-filter-tabs');
+  if (taskStrip && !taskStrip.classList.contains('hidden')) {
+    revealActiveTab(taskStrip, '.essay-filter-btn.is-active:not([hidden])');
+  }
+  const topicRow = $('pb-topic-filters');
+  if (topicRow && !topicRow.classList.contains('hidden')) {
+    revealActiveTab(topicRow, '.essay-filter-btn.is-active:not([hidden])');
+  }
+  const diffRow = $('pb-difficulty-filters');
+  if (diffRow && !diffRow.classList.contains('hidden')) {
+    revealActiveTab(diffRow, '.essay-filter-btn.is-active:not([hidden])');
+  }
 }
 
 function setTabActive(tab: string, ps: PageState, api: any) {
@@ -2935,6 +2990,7 @@ function setTabActive(tab: string, ps: PageState, api: any) {
   if (contEssays) contEssays.classList.toggle('hidden', tab !== 'essays');
   if (contTips) contTips.classList.toggle('hidden', tab !== 'tips');
   if (contPB) contPB.classList.toggle('hidden', tab !== 'prompt-bank');
+  if (tab === 'prompt-bank') revealPromptBankChips();
 
   // The bounded content controller owns canonical reads on tab/history changes.
 }
@@ -3104,9 +3160,11 @@ export function WritingBehavior() {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
     });
     document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
+      const active = btn.getAttribute('data-pb-filter') === 'all';
       btn.hidden = false;
       btn.classList.remove('hidden');
-      btn.classList.toggle('is-active', btn.getAttribute('data-pb-filter') === 'all');
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
     ['pb-topic-filters', 'pb-difficulty-filters'].forEach((id) => {
       const row = $(id);
@@ -3206,6 +3264,7 @@ export function WritingBehavior() {
           // Late tab/count reads may resize the strip while the learner is
           // reading below it. Adjust this scroller without moving the page.
           revealActiveTab(tabs);
+          if (!$('content-prompt-bank')?.classList.contains('hidden')) revealPromptBankChips();
           updateOverflow();
         });
         resize.observe(tabs);
@@ -3256,7 +3315,11 @@ export function WritingBehavior() {
             pbDifficultyFilter: filters.pbDifficultyFilter || 'all',
           });
           for (const [attribute, value] of [['data-tip-filter', ps.tipFilter], ['data-tip-type-filter', ps.tipTypeFilter], ['data-pb-filter', ps.pbFilter]]) {
-            document.querySelectorAll(`[${attribute}]`).forEach(btn => btn.classList.toggle('is-active', btn.getAttribute(attribute) === value));
+            document.querySelectorAll(`[${attribute}]`).forEach((btn) => {
+              const active = btn.getAttribute(attribute) === value;
+              btn.classList.toggle('is-active', active);
+              if (attribute === 'data-pb-filter') btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
           }
           if (ps.pbRendered) renderPromptBank(ps, ms);
         },
