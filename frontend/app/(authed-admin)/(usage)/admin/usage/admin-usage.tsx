@@ -25,8 +25,15 @@ const SORTS = [
   ['name', 'Tên A–Z'],
 ] as const;
 
+const ROLE_LABELS: Record<string, string> = {
+  user: 'Học viên',
+  student: 'Học viên',
+  instructor: 'Giảng viên',
+  admin: 'Quản trị',
+};
+
 function roleLabel(value: string | null) {
-  return ({ student: 'Học viên', instructor: 'Giảng viên', admin: 'Quản trị' } as Record<string, string>)[value || ''] || value || 'Chưa rõ vai trò';
+  return ROLE_LABELS[value || ''] || value || 'Chưa rõ vai trò';
 }
 
 function UsageTable({ rows }: { rows: UsageUser[] }) {
