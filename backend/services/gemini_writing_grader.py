@@ -1703,7 +1703,8 @@ class GeminiWritingGrader:
                     val = ss.get(key)
                     if isinstance(val, str) and val.strip():
                         cleaned[key] = val
-                common = _nonempty_dicts(ss.get("common_issues"))
+                common_raw = ss.get("common_issues")
+                common = _nonempty_dicts(common_raw)
                 if common:
                     cleaned["common_issues"] = common
                 focus = ss.get("focus_theme")
@@ -1715,6 +1716,8 @@ class GeminiWritingGrader:
                     }
                     if focus_clean:
                         cleaned["focus_theme"] = focus_clean
+                if cleaned and isinstance(common_raw, list) and "common_issues" not in cleaned:
+                    cleaned["common_issues"] = []
                 data["sentenceStructureAnalysis"] = cleaned if cleaned else None
             else:
                 data["sentenceStructureAnalysis"] = None
