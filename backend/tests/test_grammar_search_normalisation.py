@@ -138,3 +138,9 @@ def test_token_fallback_never_exposes_unpublished_or_single_token_queries(tmp_pa
     # Single-token (or 1 non-digit char + 1 token) never triggers multi-token fallback.
     assert [row["slug"] for row in service.search("conditional")] == ["public-type"]
     assert service.search("a 2") == []
+
+
+def test_real_corpus_conditional_type_2_returns_conditional_articles():
+    slugs = [row["slug"] for row in gc.GrammarContentService().search("conditional type 2")]
+    assert "conditionals" in slugs
+    assert "conditionals-in-speaking" in slugs
