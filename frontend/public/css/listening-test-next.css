@@ -168,6 +168,10 @@
 @media (max-width: 768px) {
   .listening-next-shell .ielts-table th,
   .listening-next-shell .ielts-table td { font-size: .875em; }
+  .listening-next-shell .ielts-table th .ielts-gap-input,
+  .listening-next-shell .ielts-table td .ielts-gap-input { font-size: 1.0714em; }
+  .listening-next-shell .ielts-table th .ielts-question-num,
+  .listening-next-shell .ielts-table td .ielts-question-num { font-size: .9286em; }
 }
 @media (max-width: 480px) {
   .listening-next-shell { width: min(100% - 20px, 1040px); padding-top: 16px; }
