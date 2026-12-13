@@ -81,51 +81,6 @@ _ATTRIBUTION = re.compile(
     r"(?:the essay|this essay|the writing)\s+(?:has\s+)?(?:used|uses|wrote|states|calls|called))\b",
     re.I,
 )
-# Strict whole-sentence whitelist for paired upgrade suggestions (`Nâng cấp 'X'
-# thành 'Y'`, `Đổi 'X' sang 'Y'`, `Upgrade 'X' to 'Y'`). Does not split on `,`,
-# `:`, `(`, or `;` so praise/attribution prefixes or retrospective tails stay
-# in scope and fail closed (`allow_proposals=True` only).
-_PAIRED_UPGRADE_PREFIX = re.compile(
-    r"^\s*(?:(?:(?:ở|trong)\s+)?(?:đoạn|câu)\s*\d+\s*[,:]\s*)?"
-    r"(?:(?:(?:em|bạn|học viên|you)\s+)?(?:nên|cần|có thể|hãy|thử|"
-    r"should|could|must|need\s+to|try\s+to|consider)\s+)?"
-    r"(?:nâng\s+cấp|đổi|upgrade)\s+"
-    r"(?:(?:từ|cụm|cụm\s+từ|the\s+(?:phrase|word))\s+)?\x00\s+"
-    r"(?:thành|lên|sang|to)\s+"
-    r"(?:(?:cụm|cụm\s+từ|the\s+(?:phrase|word))\s+)?$",
-    re.I,
-)
-_PAIRED_UPGRADE_SUFFIX = re.compile(
-    r"^\s*[,;]*\s*$|"
-    r"^\s*[,;]?\s*(?:"
-    r"(?:ở|trong)\s+(?:đoạn|câu)\s*\d+|"
-    r"trong\s+ngữ\s+cảnh\s+này|"
-    r"ở\s+(?:đây|phần\s+(?:này|mở\s+bài|thân\s+bài|kết\s+bài))|"
-    r"(?:để|nhằm)\s+[^.!?\n]*|"
-    r"\bfor\s+(?:better|more|stronger|clearer|natural|academic)\b[^.!?\n]*|"
-    r"\bto\s+(?:avoid|improve|make|sound|be|express|clarify|strengthen|replace)\b[^.!?\n]*"
-    r")\s*$",
-    re.I,
-)
-_PAIRED_UPGRADE_BANNED_SUFFIX = re.compile(
-    r"\b(?:đã|từng|vừa|như em|như bạn|học viên|người viết|em|bạn|bài viết|điểm mạnh|"
-    r"giúp|thể hiện|band|did|used|wrote|written|learner|student|writer|candidate|"
-    r"you|your|helped|shows?|as in|same as)\b",
-    re.I,
-)
-_RETROSPECTIVE_PRONOUN = re.compile(
-    r"\b(?:nó|cụm\s+này|cụm\s+đó|từ\s+này|từ\s+đó|cách\s+diễn\s+đạt\s+này|"
-    r"it|this\s+phrase|that\s+phrase|this\s+word|that\s+word|this\s+expression)\b",
-    re.I,
-)
-_RETROSPECTIVE_ACTION = re.compile(
-    r"\b(?:đã\s+(?:dùng|sử dụng|viết|làm|nêu|vận dụng)|"
-    r"(?:em|bạn|anh|chị|học viên|người viết)\s+(?:đã\s+)?(?:dùng|sử dụng|viết|làm|nêu|vận dụng)|"
-    r"(?:bài\s+viết|bài\s+làm|đoạn\s*\d+|this\s+essay|the\s+essay)\s+(?:đã\s+|has\s+)?(?:dùng|sử dụng|viết|uses?|used)|"
-    r"(?:you|the\s+(?:learner|student|writer))\s+(?:have\s+|has\s+)?(?:used|wrote|written|did)|"
-    r"(?:was|were|is|are|been)\s+used)\b",
-    re.I,
-)
 # Advice to KEEP a usage presupposes that the learner already used it.
 _CONTINUATION = re.compile(
     r"\b(?:tiếp tục|duy trì|phát huy|giữ lại|continue(?: to)? (?:use|using)|"
@@ -733,28 +688,6 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
                     and _normalize(excerpt).rstrip(" ?!:") in _QUESTION_LABELS):
                 continue
             if proposals and proposals[-1].start() > last_attribution:
-                continue
-            sentence_prefix = re.split(
-                r"[.!?\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", preceding))
-            )[-1]
-            tail_after_match = _ABBREVIATION.sub(" ", text[match.end():])
-            sentence_parts = re.split(r"[.!?\n]", tail_after_match, maxsplit=1)
-            sentence_suffix = _QUOTES.sub(" ", sentence_parts[0])
-            following_sentences = (
-                re.split(r"[.!?\n]", _QUOTES.sub(" ", sentence_parts[1]))
-                if len(sentence_parts) > 1
-                else ()
-            )
-            has_cross_sentence_pronoun_attr = any(
-                _RETROSPECTIVE_PRONOUN.search(sent) and _RETROSPECTIVE_ACTION.search(sent)
-                for sent in following_sentences
-            )
-            if (
-                _PAIRED_UPGRADE_PREFIX.match(sentence_prefix)
-                and _PAIRED_UPGRADE_SUFFIX.match(sentence_suffix)
-                and not _PAIRED_UPGRADE_BANNED_SUFFIX.search(sentence_suffix)
-                and not has_cross_sentence_pronoun_attr
-            ):
                 continue
             if _ABSENCE.search(prefix):
                 continue
