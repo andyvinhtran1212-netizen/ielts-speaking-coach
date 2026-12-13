@@ -31,6 +31,7 @@ from typing import Optional
 import httpx
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
+from pydantic import ValidationError
 
 from config import settings
 from models.writing_feedback import (
@@ -40,6 +41,7 @@ from models.writing_feedback import (
     GradingTier,
     Pass2Refinement,
     Pass3Rewrites,
+    WordToUpgradeItem,
     WritingFeedback,
     WritingFeedbackDeep,
 )
@@ -1661,50 +1663,95 @@ class GeminiWritingGrader:
         return "".join(out)
 
     @staticmethod
-    def _coerce_wrapped_list_shapes(data: dict) -> None:
+    def _valid_lexical_items(raw: object) -> list[dict]:
+        """Validate lexical upgrade dicts against WordToUpgradeItem, dropping bad rows."""
+        if not isinstance(raw, list):
+            return []
+        valid: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                valid.append(WordToUpgradeItem.model_validate(item).model_dump())
+            except ValidationError:
+                continue
+        return valid
+
+    @staticmethod
+    def _valid_sentence_upgrade_rows(raw: object) -> list[dict]:
+        """Retain sentence upgrade/example dicts with non-blank original and rewrite strings."""
+        if not isinstance(raw, list):
+            return []
+        valid: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            cleaned = {
+                key: val
+                for key in ("original", "rewritten", "improved", "explanation", "technique")
+                if isinstance((val := item.get(key)), str) and val.strip()
+            }
+            if "original" in cleaned and ("rewritten" in cleaned or "improved" in cleaned):
+                valid.append(cleaned)
+        return valid
+
+    @staticmethod
+    def _valid_common_issues(raw: object) -> list[dict]:
+        """Retain Phase-1.5c common_issues entries with valid pattern/count/examples types."""
+        if not isinstance(raw, list):
+            return []
+        valid: list[dict] = []
+        for issue in raw:
+            if not isinstance(issue, dict):
+                continue
+            pattern = issue.get("pattern")
+            if not isinstance(pattern, str) or not pattern.strip():
+                continue
+            cleaned: dict = {"pattern": pattern}
+            count = issue.get("count")
+            if isinstance(count, (int, float)) and not isinstance(count, bool):
+                cleaned["count"] = count
+            examples = issue.get("examples")
+            if isinstance(examples, list):
+                valid_examples = [e for e in examples if isinstance(e, str) and e.strip()]
+                if valid_examples:
+                    cleaned["examples"] = valid_examples
+            valid.append(cleaned)
+        return valid
+
+    @classmethod
+    def _coerce_wrapped_list_shapes(cls, data: dict) -> None:
         """Normalize wrapped-list sections and drop unusable shapes before validation.
 
-        `sentenceStructureAnalysis` ({sentenceUpgrades: [...]}) and
-        `lexicalAnalysis` ({wordsToUpgrade: [...]}) are dict-typed in
-        WritingFeedback; providers sometimes emit bare lists, scalars (`""`,
-        `"null"`, `17`, `false`), or dicts with malformed/empty members.
-        Retain only usable non-empty dict entries (or populated Phase-1.5c
-        fields on `sentenceStructureAnalysis`), collapsing empty or unsupported
-        values to `None` so valid JSON recovers without masking missing L3–L5
-        coverage or crashing downstream grounding/export consumers.
+        Matches every downstream consumer (`WordToUpgradeItem`, `writing_render.py`
+        `sentenceUpgrades`/`examples`, `writing_word_exporter.py` Phase-1.5c fields,
+        `writing_feedback_grounding.py`, `writing_feedback_consistency.py`) so invalid
+        rows/scalars are filtered cleanly without rejecting valid grading passes or
+        masking missing L3–L5 sections from `validate_level_coverage`.
         """
-        def _nonempty_dicts(items: object) -> list[dict]:
-            if not isinstance(items, list):
-                return []
-            return [item for item in items if isinstance(item, dict) and item]
-
         if "lexicalAnalysis" in data:
             lex = data["lexicalAnalysis"]
-            if isinstance(lex, list):
-                words = _nonempty_dicts(lex)
-                data["lexicalAnalysis"] = {"wordsToUpgrade": words} if words else None
-            elif isinstance(lex, dict):
-                words = _nonempty_dicts(lex.get("wordsToUpgrade"))
-                data["lexicalAnalysis"] = {"wordsToUpgrade": words} if words else None
-            else:
-                data["lexicalAnalysis"] = None
+            raw_words = lex if isinstance(lex, list) else lex.get("wordsToUpgrade") if isinstance(lex, dict) else None
+            words = cls._valid_lexical_items(raw_words)
+            data["lexicalAnalysis"] = {"wordsToUpgrade": words} if words else None
 
         if "sentenceStructureAnalysis" in data:
             ss = data["sentenceStructureAnalysis"]
             if isinstance(ss, list):
-                upgrades = _nonempty_dicts(ss)
+                upgrades = cls._valid_sentence_upgrade_rows(ss)
                 data["sentenceStructureAnalysis"] = {"sentenceUpgrades": upgrades} if upgrades else None
             elif isinstance(ss, dict):
                 cleaned: dict = {}
-                upgrades = _nonempty_dicts(ss.get("sentenceUpgrades"))
-                if upgrades:
-                    cleaned["sentenceUpgrades"] = upgrades
-                for key in ("summary", "complexity_indicator", "current_essay_observation"):
-                    val = ss.get(key)
+                for list_key in ("sentenceUpgrades", "examples"):
+                    rows = cls._valid_sentence_upgrade_rows(ss.get(list_key))
+                    if rows:
+                        cleaned[list_key] = rows
+                for str_key in ("summary", "complexity_indicator", "current_essay_observation"):
+                    val = ss.get(str_key)
                     if isinstance(val, str) and val.strip():
-                        cleaned[key] = val
+                        cleaned[str_key] = val
                 common_raw = ss.get("common_issues")
-                common = _nonempty_dicts(common_raw)
+                common = cls._valid_common_issues(common_raw)
                 if common:
                     cleaned["common_issues"] = common
                 focus = ss.get("focus_theme")
@@ -1716,7 +1763,7 @@ class GeminiWritingGrader:
                     }
                     if focus_clean:
                         cleaned["focus_theme"] = focus_clean
-                if cleaned and isinstance(common_raw, list) and "common_issues" not in cleaned:
+                if cleaned and isinstance(common_raw, list) and len(common_raw) == 0 and "common_issues" not in cleaned:
                     cleaned["common_issues"] = []
                 data["sentenceStructureAnalysis"] = cleaned if cleaned else None
             else:

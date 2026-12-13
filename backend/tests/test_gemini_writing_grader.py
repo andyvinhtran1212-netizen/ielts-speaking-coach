@@ -1557,6 +1557,7 @@ def _l4_full_payload():
         {"wordsToUpgrade": [], "extra": "x"},
         {"wordsToUpgrade": None},
         {"wordsToUpgrade": {}},
+        {"wordsToUpgrade": [{"original": 17}]},
         {"extra": "x"},
     ],
 )
@@ -1574,9 +1575,19 @@ def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(lev
     assert parsed.lexicalAnalysis is None
     assert validate_level_coverage(parsed, level=level, task_type="task2") == ["lexicalAnalysis"]
 
-    full_parsed = grader._parse_response(json.dumps(base_payload), schema=GeneratedWritingFeedback)
-    assert full_parsed.lexicalAnalysis is not None
-    assert validate_level_coverage(full_parsed, level=level, task_type="task2") == []
+    valid_word = base_payload["lexicalAnalysis"][0]
+    for mixed_lexical in (
+        [{"original": 17}, valid_word],
+        {"wordsToUpgrade": [{"original": 17}, valid_word]},
+    ):
+        mixed_parsed = grader._parse_response(
+            json.dumps({**base_payload, "lexicalAnalysis": mixed_lexical}),
+            schema=GeneratedWritingFeedback,
+        )
+        assert mixed_parsed.lexicalAnalysis is not None
+        assert len(mixed_parsed.lexicalAnalysis.wordsToUpgrade) == 1
+        assert mixed_parsed.lexicalAnalysis.wordsToUpgrade[0].original == "good"
+        assert validate_level_coverage(mixed_parsed, level=level, task_type="task2") == []
 
 
 @pytest.mark.parametrize("level", [3, 4, 5])
@@ -1596,6 +1607,8 @@ def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(lev
         {"sentenceUpgrades": None},
         {"sentenceUpgrades": {}},
         {"sentenceUpgrades": [], "extra": "x"},
+        {"sentenceUpgrades": [{"rewritten": 17}]},
+        {"common_issues": [{"pattern": 17}]},
         {"unknown": "x"},
     ],
 )
@@ -1694,6 +1707,78 @@ def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
         student_code="ST001",
     )
     assert len(docx_bytes) > 0
+
+    bad_common_with_summary = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "summary": "Summary",
+                "common_issues": [{"pattern": 17}, {"pattern": "Run-on", "count": 2, "examples": [17, "A, B."]}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert bad_common_with_summary.sentenceStructureAnalysis == {
+        "summary": "Summary",
+        "common_issues": [{"pattern": "Run-on", "count": 2, "examples": ["A, B."]}],
+    }
+    assert validate_level_coverage(bad_common_with_summary, level=4, task_type="task2") == []
+    docx_common, _ = render_essay_to_docx(
+        feedback=bad_common_with_summary,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_common) > 0
+
+    all_bad_common_with_summary = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {"summary": "S", "common_issues": [{"pattern": 17}]},
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert all_bad_common_with_summary.sentenceStructureAnalysis == {"summary": "S"}
+    assert validate_level_coverage(all_bad_common_with_summary, level=4, task_type="task2") == []
+    docx_summary_only, _ = render_essay_to_docx(
+        feedback=all_bad_common_with_summary,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_summary_only) > 0
+
+    for ss_examples in (
+        {"examples": [{"original": "I has been study", "improved": "I have been studying", "technique": "Tense"}]},
+        {"summary": "Summary", "examples": [{"original": "I has been study", "improved": "I have been studying"}]},
+    ):
+        ex_parsed = grader._parse_response(
+            json.dumps({**base_payload, "sentenceStructureAnalysis": ss_examples}),
+            schema=GeneratedWritingFeedback,
+        )
+        assert ex_parsed.sentenceStructureAnalysis == ss_examples
+        assert validate_level_coverage(ex_parsed, level=4, task_type="task2") == []
+        ex_html = render_feedback_html(
+            feedback=ex_parsed,
+            essay_text=essay,
+            prompt_text="Discuss study habits.",
+            task_type="task2",
+            student_name="Test Learner",
+        )
+        assert "I have been studying" in ex_html
+        ex_docx, _ = render_essay_to_docx(
+            feedback=ex_parsed,
+            essay_text=essay,
+            prompt_text="Discuss study habits.",
+            task_type="task2",
+            student_name="Test Learner",
+            student_code="ST001",
+        )
+        assert len(ex_docx) > 0
 
 
 def test_validate_writing_grounding_accepts_prompt_proposal_pattern():
