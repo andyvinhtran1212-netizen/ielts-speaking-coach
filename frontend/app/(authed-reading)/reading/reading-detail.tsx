@@ -19,6 +19,7 @@ import {
   validReadingSlug,
 } from '@/lib/reading-detail-model.mjs';
 import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
+import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
@@ -602,7 +603,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                   <p className="rv-kicker">{kicker}</p>
                   {library === 'skill' && detail.skillFocus && <div className="rv-skill-banner">Kỹ năng trọng tâm · {SKILL_LABEL[detail.skillFocus] || detail.skillFocus}</div>}
                   <h1 className="rv-passage__title">{detail.title}</h1>
-                  {detail.topics.length > 0 && <div className="rv-detail__topics" aria-label="Chủ đề bài luyện">{detail.topics.map((topic) => <span key={topic}>{topic}</span>)}</div>}
+                  {detail.topics.length > 0 && <div className="rv-detail__topics" aria-label="Chủ đề bài luyện">{detail.topics.map((topic) => <span key={topic}>{readingTopicLabel(topic)}</span>)}</div>}
                 </div>
                 <dl className="rv-detail__facts" aria-label="Thông tin bài luyện">
                   <div><dt>{detail.difficulty ? DIFFICULTY_LABEL[detail.difficulty] || detail.difficulty : 'Mọi trình độ'}</dt><dd>Trình độ</dd></div>
