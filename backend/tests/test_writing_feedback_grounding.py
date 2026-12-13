@@ -1398,22 +1398,21 @@ def test_missing_mistake_error_code_mapping():
 @pytest.mark.parametrize("claim", [
     "Nâng cấp 'Discounted tickets' thành 'targeted subsidies'.",
     "Đổi 'Discounted tickets' sang 'targeted subsidies'.",
-    "'targeted subsidies' sẽ tự nhiên hơn trong ngữ cảnh này.",
-    "'targeted subsidies' hay 'financial support' là lựa chọn nâng cấp phù hợp hơn.",
-    "'targeted subsidies' có thể dùng để thay thế lặp từ.",
-    "'targeted subsidies' would be more natural here.",
-    "Nên dùng 'targeted subsidies' thay cho 'Discounted tickets' mà em đã dùng ở đoạn 2.",
-    "'targeted subsidies' có thể dùng ở đoạn 2.",
-    "'targeted subsidies' sẽ tự nhiên hơn ở đoạn 2.",
-    "'targeted subsidies' would be more natural than the current phrasing.",
+    "Em nên đổi 'Discounted tickets' sang 'targeted subsidies'.",
+    "Em có thể nâng cấp 'Discounted tickets' thành 'targeted subsidies'.",
+    "Ở đoạn 2, hãy nâng cấp 'Discounted tickets' thành 'targeted subsidies'.",
+    "Upgrade 'Discounted tickets' to 'targeted subsidies'.",
+    "You could upgrade 'Discounted tickets' to 'targeted subsidies'.",
+    "Try to upgrade 'Discounted tickets' to 'targeted subsidies'.",
 ])
-def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
+def test_strict_paired_upgrade_phrasings_pass(claim):
     validate_writing_grounding(feedback(claim), ESSAY)
 
 
 @pytest.mark.parametrize("claim", [
     "Em đã dùng 'targeted subsidies' sẽ tự nhiên hơn.",
     "Em đã đổi 'Discounted tickets' sang 'targeted subsidies' rất khéo.",
+    "Em đã khéo léo đổi 'Discounted tickets' sang 'targeted subsidies'.",
     "Nâng cấp 'Discounted tickets' thành 'targeted subsidies', as used by the learner.",
     "Vốn từ đạt Band 7 nhờ 'targeted subsidies' tự nhiên hơn.",
     "Có một số collocation tốt như 'targeted subsidies' giúp bài tự nhiên hơn.",
@@ -1424,6 +1423,7 @@ def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
     "Bài viết chuyển ý sang 'targeted subsidies'.",
     "Cách em dùng từ cho thấy cần nâng cấp 'targeted subsidies'.",
     "Nâng cấp 'Discounted tickets' thành 'targeted subsidies' mà em đã dùng ở đoạn 2.",
+    "Nên dùng 'targeted subsidies' thay cho 'Discounted tickets' vì em đã dùng cụm đầu tiên rất tốt.",
     "Ở đoạn 2, 'targeted subsidies' rõ ràng hơn đoạn 1.",
     "Câu mở bài 'targeted subsidies' rõ ràng hơn.",
     "Your essay is strong: 'targeted subsidies' is more natural than most.",
@@ -1434,19 +1434,28 @@ def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
     "'very good thing' would be more natural and shows Band 7 range.",
     "'targeted subsidies' would be more natural here and helped the essay score Band 7.",
     "'targeted subsidies' could be used again in your next essay.",
+    "'targeted subsidies' could be used — again.",
     "'very good thing' could be used again, as the writer did well.",
     "'very good thing' sẽ tự nhiên hơn, như trong bài.",
     "Cụm 'very good thing' sẽ rõ ràng hơn so với phần mở bài.",
+    "'very good thing' sẽ tự nhiên hơn; em đã dùng nó ở đoạn 2.",
+    "'very good thing' would be more natural; the learner used it in paragraph 2.",
+    "'very good thing' sẽ tự nhiên hơn. Em đã dùng nó ở đoạn 2.",
+    "'very good thing' sẽ tự nhiên hơn; em đã dùng cụm này trong mở bài.",
+    "'very good thing' could be used to improve the score, as the learner did.",
+    "'very good thing' có thể dùng, như em đã làm trong bài.",
+    "'very good thing' would be more natural, as you did in paragraph 2.",
+    "'targeted subsidies' could replace 'fake_src'.",
 ])
-def test_trailing_proposal_never_exempts_attribution_or_lexis_credit(claim):
+def test_ungrounded_trailing_and_attributed_upgrades_always_reject(claim):
     with pytest.raises(UngroundedWritingFeedbackError):
         validate_writing_grounding(feedback(claim), ESSAY)
 
 
 @pytest.mark.parametrize("field", ["strengths", "originalIdea", "location", "current_essay_observation"])
-def test_source_only_fields_still_reject_trailing_proposal_phrasings(field):
+def test_source_only_fields_still_reject_paired_upgrade_phrasings(field):
     data = feedback().model_dump()
-    claim = "'targeted subsidies' sẽ tự nhiên hơn."
+    claim = "Nâng cấp 'Discounted tickets' thành 'targeted subsidies'."
     proposed = {"instruction": "Add detail", "example": "Targeted subsidies could help."}
     if field == "strengths":
         data["keyTakeaways"]["strengths"] = [claim]

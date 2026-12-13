@@ -62,9 +62,7 @@ _QUOTES = re.compile(
 # new language too. Later explicit learner attribution still takes precedence;
 # source-only fields never use this proposal exemption.
 _PROPOSAL = re.compile(
-    r"\b(?:có thể|nên|hãy|gợi ý|đề xuất|thử dùng|"
-    r"(?:thay(?: thế)?|đổi)\b[^.!?;]*?\b(?:bằng|thành|sang)|"
-    r"nâng cấp\b[^.!?;]*?\b(?:thành|lên|sang)|"
+    r"\b(?:có thể|nên|hãy|gợi ý|đề xuất|thử dùng|thay(?: thế)?\b[^.!?;]*?\bbằng|"
     r"thay vì|thay cho|nhầm lẫn giữa|phân biệt giữa|"
     r"(?:quên|bỏ sót)\s+(?:nêu|gọi tên|ghi|định danh|tên|nhãn)|"
     r"không rõ\s+là\s+(?:nhóm|danh mục)|"
@@ -73,51 +71,24 @@ _PROPOSAL = re.compile(
     r"chưa dùng|chưa sử dụng|không dùng|không sử dụng|thiếu|"
     r"ít\s+(?:dùng|sử dụng)\s+(?:các\s+|những\s+)?(?:từ|cụm(?: từ)?)\s+(?:thay thế|đồng nghĩa)|"
     r"(?:tự nhiên|chính xác|học thuật) hơn(?=\s*[:：])|more (?:natural|precise|idiomatic)(?=\s*[:：])|"
-    r"could|should|need(?:s)? to (?:use|add|explain)|consider|suggest|"
-    r"replace\b[^.!?;]*?\bwith|upgrade\b[^.!?;]*?\bto\b|instead use|"
+    r"could|should|need(?:s)? to (?:use|add|explain)|consider|suggest|replace\b[^.!?;]*?\bwith|instead use|"
     r"does not use|did not use|doesn't use|missing)\b", re.I
 )
-# Explicit recommendation/upgrade wording immediately following the quote in
-# the same clause ("'beneficial' sẽ tự nhiên hơn trong ngữ cảnh này"). Requires
-# a recommendation modal (sẽ, nên, có thể dùng/thay, would be, could ...) —
-# never bare comparatives ("rõ ràng hơn", "is more natural") or re-use praise.
-_PROPOSAL_AFTER = re.compile(
-    r"^\s*(?:hay|hoặc|or|,|/|\s)*"
-    r"(?:(?:sẽ\s+(?:là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)(?:\s+(?:nâng cấp|thay thế))?\s+)?"
-    r"(?:tự nhiên|chính xác|học thuật|trang trọng|phù hợp|hiệu quả|rõ ràng)\s+hơn\b)|"
-    r"(?:sẽ\s+)?là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)\s+(?:nâng cấp|thay thế)\b|"
-    r"(?:có thể|nên)\s+(?:được\s+)?(?:dùng|sử dụng|thay(?: thế)?)(?!\s+lại\b)\b|"
-    r"would\s+be\s+more\s+(?:natural|precise|academic|idiomatic|appropriate)\b|"
-    r"could\s+(?:replace|be\s+used(?!\s+again\b))\b)",
-    re.I,
-)
-_COMPARATIVE_TARGET = re.compile(
-    r"\b(?:hơn\s+đoạn\s*\d+|hơn\s+hẳn|"
-    r"than\s+(?:most|before|usual|other\b|previous\b|many\b|ever\b|average\b)|"
-    r"so\s+với|bài\s+(?:khác|trước)|các\s+bài|lại\s+cho)\b",
-    re.I,
-)
-_POST_PROPOSAL_DISALLOWED = re.compile(
-    r"\b(?:như\s+(?:trong\s+)?(?:bài|đoạn)|"
-    r"in\s+(?:the|your|this)(?:\s+next)?\s+essay|"
-    r"(?:phần\s+)?(?:mở bài|thân bài|kết bài)|"
-    r"(?:the\s+)?writer|người\s+viết|"
-    r"help(?:s|ed|ing)?\s+(?:the|this|your)\s+essay|"
-    r"(?:shows?|demonstrates?|reflects?|proves?|evidences?)\b[^.!?;]*?\b(?:band|range|level|score|lexical|vocabulary|proficiency|mastery)|"
-    r"(?:đạt|giúp(?:\s+vốn từ)?\s+đạt)\s+(?:band|mức)\s*\d|"
-    r"band\s*\d+(?:\.\d+)?\s+range)\b",
-    re.I,
-)
-_CONTRASTED_SOURCE = re.compile(
-    r"\b(?:thay cho|thay vì|instead of|rather than)\s+"
-    r"(?:(?:từ|cụm(?: từ)?|cách\s+(?:viết|diễn đạt)|the\s+(?:word|phrase|expression))\s+)?\x00[^,;]*",
+_PAIRED_UPGRADE = re.compile(
+    r"(?:(?:^|[,:(]\s*)|"
+    r"\b(?:nên|cần|có thể|hãy|thử|nên thử|có thể thử|"
+    r"should|could|must|need(?:s)?\s+to|consider|suggest|try\s+to)\s+)"
+    r"(?:nâng cấp|đổi|upgrade|upgrading)\s+"
+    r"(?:(?:từ|cụm(?: từ)?|the\s+(?:word|phrase|expression))\s+)?\x00\s+"
+    r"(?:thành|lên|sang|to)\s+"
+    r"(?:(?:từ|cụm(?: từ)?|the\s+(?:word|phrase|expression))\s+)?$",
     re.I,
 )
 _WORDING_AFTER_EXPLICIT = re.compile(
     r"\b(?:được\s+(?:em|bạn|anh|chị|học viên|người viết)\s+(?:dùng|sử dụng|viết|vận dụng|đổi|thay(?: thế)?|nâng cấp)|"
     r"(?:em|bạn|anh|chị|học viên|người viết)\s+(?:đã\s+)?(?:dùng|sử dụng|viết|vận dụng|đổi|thay(?: thế)?|nâng cấp)|"
     r"(?:used|written|employed|applied|chosen|changed|replaced|upgraded)\s+by\s+(?:the\s+)?(?:student|learner|writer|candidate)\b|"
-    r"(?:used|written|employed|applied|chosen)\s+by\s+you)\b",
+    r"(?:used|written|employed|applied|chosen|changed|replaced|upgraded)\s+by\s+you)\b",
     re.I,
 )
 _ATTRIBUTION = re.compile(
@@ -709,15 +680,12 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             preceding = text[:match.start()]
             masked_prefix = _QUOTES.sub("", preceding)
             prefix = re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", masked_prefix))[-1]
-            raw_after = _CONTRASTED_SOURCE.sub(
-                " ",
-                re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", text[match.end():])))[0],
-            )
+            masked_clause_prefix = re.split(
+                r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", preceding))
+            )[-1]
             scope = _quote_clause(
-                re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", preceding)))[-1],
-                raw_after,
-            )
-            raw_after_text = raw_after.replace("\x00", " ")
+                masked_clause_prefix,
+                re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", text[match.end():])))[0])
             # Abstract grammar notation is a structural description, not a
             # verbatim citation, including in strengths/current observations.
             # Strict source excerpts, original ideas and locations never opt in.
@@ -742,12 +710,23 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             if (question and question.start() > last_attribution
                     and _normalize(excerpt).rstrip(" ?!:") in _QUESTION_LABELS):
                 continue
+            scope_attributed = (
+                _ATTRIBUTION.search(scope[1])
+                or _USAGE_CLAIM.search(scope[1])
+                or _WORDING_AFTER_EXPLICIT.search(scope[1])
+            )
             if (
                 proposals
                 and proposals[-1].start() >= last_attribution_end
-                and not _ATTRIBUTION.search(scope[1])
-                and not _USAGE_CLAIM.search(scope[1])
-                and not _WORDING_AFTER_EXPLICIT.search(scope[1])
+                and not scope_attributed
+            ):
+                continue
+            paired_upgrade = _PAIRED_UPGRADE.search(masked_clause_prefix)
+            if (
+                paired_upgrade
+                and last_attribution < 0
+                and _USAGE_CLAIM.search(prefix) is None
+                and not scope_attributed
             ):
                 continue
             if _ABSENCE.search(prefix):
@@ -763,31 +742,6 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
                     continue
                 if _TERM_LABEL.search(prefix):
                     continue
-                after_match = _PROPOSAL_AFTER.match(scope[1])
-                if after_match is not None:
-                    after_tail = scope[1][after_match.end():]
-                    credit_tail = re.sub(
-                        r"\bthan\s+(?:the\s+|your\s+)?(?:current|existing|original|previous)\s+"
-                        r"(?:phrasing|wording|phrase|words?|expression)\b",
-                        " ",
-                        after_tail,
-                        flags=re.I,
-                    )
-                    raw_after_match = _PROPOSAL_AFTER.match(raw_after_text)
-                    post_clause = (
-                        raw_after_text[raw_after_match.end():]
-                        if raw_after_match is not None
-                        else after_tail
-                    )
-                    if (
-                        not _ATTRIBUTION.search(scope[1])
-                        and not _USAGE_CLAIM.search(scope[1])
-                        and not _WORDING_AFTER_EXPLICIT.search(scope[1])
-                        and not _COMPARATIVE_TARGET.search(scope[1])
-                        and not _POST_PROPOSAL_DISALLOWED.search(post_clause)
-                        and not credits_wording(prefix, (scope[0], credit_tail))
-                    ):
-                        continue
             sentence = (re.split(r"[.!?;\n]", preceding)[-1]
                         + re.split(r"[.!?;\n]", text[match.start():])[0])
             words = set(_tokens(_normalize(excerpt)))
