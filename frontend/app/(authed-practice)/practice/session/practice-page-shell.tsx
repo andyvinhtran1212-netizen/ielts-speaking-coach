@@ -603,7 +603,8 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       player.updateView('part2', { speakNotes: notesValue });
     }
     notesEl?.blur();
-    const micBox = p2bRef.current?.querySelector<HTMLElement>('[data-mic-state], [data-room-slot="part2-prep"]');
+    const micBox = p2bRef.current?.querySelector<HTMLElement>('[data-mic-state]')
+      ?? p2bRef.current?.querySelector<HTMLElement>('[data-room-slot="part2-prep"]');
     micBox?.scrollIntoView?.({ block: 'nearest' });
   }, [activeState, currentMicState, examRoomMode, notesRevision, player, prepExpired]);
   const showLegacyNarrowNotice = !examRoom
@@ -766,7 +767,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
 
-        <div id="state-p2b" ref={p2bRef} className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
+        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')} ref={p2bRef}>
           <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" style={{ color: view.part2.prepUrgent ? '#ef4444' : '#f97316' }}>{view.part2.prepTimer}</p>
           <div className="card p-4 mb-4">
             <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Thẻ đề</p>
