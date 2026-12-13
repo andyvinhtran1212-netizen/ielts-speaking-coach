@@ -20,6 +20,7 @@ type SaveState = 'pending' | 'retrying' | 'failed';
 export type ListeningRoomAudio = {
   policy: 'practice' | 'test';
   playing: boolean;
+  buffering?: boolean;
   started: boolean;
   ended: boolean;
   current: number;
@@ -124,9 +125,12 @@ export function listeningRoomSaveStatus(saveStates: Map<number, SaveState>, last
 }
 
 /** FR-004: audio progress in words; Listening has no server clock, so no "Time remaining". */
-export function listeningAudioStatus(audio: Pick<ListeningRoomAudio, 'policy' | 'playing' | 'started' | 'ended' | 'current' | 'duration'>) {
+export function listeningAudioStatus(
+  audio: Pick<ListeningRoomAudio, 'policy' | 'playing' | 'started' | 'ended' | 'current' | 'duration' | 'buffering'>,
+) {
   if (audio.policy === 'practice') return audio.playing ? 'Practice audio playing' : 'Practice audio ready';
   if (audio.ended) return 'Audio has ended';
+  if (audio.buffering) return `Audio loading (slow connection) · ${formatTime(audio.current)} / ${formatTime(audio.duration)}`;
   if (audio.playing) return `Audio ${formatTime(audio.current)} / ${formatTime(audio.duration)}`;
   return audio.started ? 'Audio paused by the browser' : 'Audio ready';
 }
@@ -234,6 +238,9 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
         />
       </label>
       {audio.element}
+      <span className="sr-only" aria-live="polite">
+        {audio.policy !== 'practice' && audio.buffering && !audio.ended ? 'Audio loading, slow connection' : ''}
+      </span>
     </section>
     {lease?.lost ? <section className="error-banner" role="alert" data-lease-lost>
       <p>This test is open for editing in another tab or window, so this tab is read-only. Your answers here are kept on this device.</p>

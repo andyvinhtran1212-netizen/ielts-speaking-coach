@@ -576,6 +576,8 @@ export function ListeningTestSession() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [playbackStarted, setPlaybackStarted] = useState(false);
   const [audioEnded, setAudioEnded] = useState(false);
   const [audioError, setAudioError] = useState('');
@@ -1754,6 +1756,38 @@ export function ListeningTestSession() {
     if (leaseStateRef.current === 'pending') void applyLease(true);
   }, [applyLease]);
 
+  const clearBufferingTimer = useCallback(() => {
+    if (bufferingTimerRef.current !== null) {
+      clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
+  }, []);
+
+  const stopBuffering = useCallback(() => {
+    clearBufferingTimer();
+    setBuffering(false);
+  }, [clearBufferingTimer]);
+
+  const startBufferingDelay = useCallback(() => {
+    if (bufferingTimerRef.current !== null) return;
+    bufferingTimerRef.current = setTimeout(() => {
+      bufferingTimerRef.current = null;
+      setBuffering(true);
+    }, 1000);
+  }, []);
+
+  const isActiveAudioPhase = phase === 'inprogress' || phase === 'submitting';
+  useEffect(() => {
+    if (!isActiveAudioPhase || audioError) stopBuffering();
+  }, [audioError, isActiveAudioPhase, stopBuffering]);
+
+  useEffect(() => {
+    stopBuffering();
+    return () => {
+      clearBufferingTimer();
+    };
+  }, [audioReloadKey, testData?.audio_url, clearBufferingTimer, stopBuffering]);
+
   useEffect(() => {
     const audio = audioRef.current;
     if (audio) audio.volume = Math.min(1, Math.max(0, volume));
@@ -1780,8 +1814,11 @@ export function ListeningTestSession() {
         setAudioError(''); setAudioRetrying(false);
       }}
       onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-      onPlay={() => { setPlaying(true); setAudioEnded(false); }} onPause={() => setPlaying(false)}
-      onEnded={() => { setPlaying(false); setAudioEnded(!practice); if (practice) setPlaybackStarted(false); }}
+      onWaiting={startBufferingDelay}
+      onPlaying={stopBuffering}
+      onPlay={() => { setPlaying(true); setAudioEnded(false); }}
+      onPause={() => { stopBuffering(); setPlaying(false); }}
+      onEnded={() => { stopBuffering(); setPlaying(false); setAudioEnded(!practice); if (practice) setPlaybackStarted(false); }}
       onError={() => setAudioError(navigator.onLine
         ? 'Unable to load audio. Reload the audio; the test timer continues.'
         : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.')}
@@ -1826,6 +1863,7 @@ export function ListeningTestSession() {
       audio={{
         policy,
         playing,
+        buffering,
         started: playbackStarted,
         ended: audioEnded,
         current: currentTime,
@@ -1906,8 +1944,8 @@ export function ListeningTestSession() {
         <div className="exam-topbar__section">{practice ? 'IELTS Listening Practice' : 'IELTS Listening'} · {testData?.title || 'Listening Test'}</div>
       </div>
       <div className="listening-next-audio-state" aria-live="polite" hidden={!['inprogress', 'submitting'].includes(phase)}>
-        <strong>{practice ? (playing ? 'Practice audio playing' : 'Practice audio ready') : audioEnded ? 'Audio has ended' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused' : 'Audio ready'}</strong>
-        {practice ? <span>{formatTime(currentTime)} / {formatTime(duration)}</span> : <span>{playing ? 'Do not close this page' : 'Listening test'}</span>}
+        <strong>{practice ? (playing ? 'Practice audio playing' : 'Practice audio ready') : audioEnded ? 'Audio has ended' : buffering ? 'Audio is loading (slow connection)…' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused' : 'Audio ready'}</strong>
+        {practice ? <span>{formatTime(currentTime)} / {formatTime(duration)}</span> : <span>{!audioEnded && buffering ? 'Please wait. Do not reload this page.' : playing ? 'Do not close this page' : 'Listening test'}</span>}
       </div>
       <div className="exam-topbar__right"><span className="listening-next-topbar-progress">{answers.size}/{total || '—'} answered</span></div>
     </header>
