@@ -9,7 +9,7 @@ import {
   TEXT_SIZES,
 } from '../lib/listening-text-size.mjs';
 
-const CSS = ['ielts-test-paper.css', 'listening-test-next.css']
+const CSS = ['reading-exam-mockup.css', 'ielts-test-paper.css', 'listening-test-next.css']
   .map((name) => readFileSync(new URL(`../public/css/${name}`, import.meta.url), 'utf8'));
 
 function stylesAtWidth(width) {
@@ -36,6 +36,7 @@ function resolveFontPx(el, getComputedStyle) {
   let cur = el;
   while (cur && cur.nodeType === 1) {
     const fs = getComputedStyle(cur).fontSize;
+    if (!fs) { cur = cur.parentElement; continue; }
     if (fs.endsWith('px')) return Number.parseFloat(fs) * factor;
     if (fs.endsWith('em') && !fs.endsWith('rem')) factor *= Number.parseFloat(fs);
     else return Number.NaN;
