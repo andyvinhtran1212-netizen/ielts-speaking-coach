@@ -1402,6 +1402,10 @@ def test_missing_mistake_error_code_mapping():
     "'targeted subsidies' hay 'financial support' là lựa chọn nâng cấp phù hợp hơn.",
     "'targeted subsidies' có thể dùng để thay thế lặp từ.",
     "'targeted subsidies' would be more natural here.",
+    "Nên dùng 'targeted subsidies' thay cho 'Discounted tickets' mà em đã dùng ở đoạn 2.",
+    "'targeted subsidies' có thể dùng ở đoạn 2.",
+    "'targeted subsidies' sẽ tự nhiên hơn ở đoạn 2.",
+    "'targeted subsidies' would be more natural than the current phrasing.",
 ])
 def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
     validate_writing_grounding(feedback(claim), ESSAY)
@@ -1409,6 +1413,8 @@ def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
 
 @pytest.mark.parametrize("claim", [
     "Em đã dùng 'targeted subsidies' sẽ tự nhiên hơn.",
+    "Em đã đổi 'Discounted tickets' sang 'targeted subsidies' rất khéo.",
+    "Nâng cấp 'Discounted tickets' thành 'targeted subsidies', as used by the learner.",
     "Vốn từ đạt Band 7 nhờ 'targeted subsidies' tự nhiên hơn.",
     "Có một số collocation tốt như 'targeted subsidies' giúp bài tự nhiên hơn.",
     "Em viết 'targeted subsidies' có thể dùng ở đây.",
@@ -1425,6 +1431,12 @@ def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
     "Kết bài 'targeted subsidies' có thể dùng lại cho bài khác.",
     "'targeted subsidies' tự nhiên hơn khi được em vận dụng trong đoạn 2.",
     "'targeted subsidies' sẽ tự nhiên hơn và giúp vốn từ đạt Band 7.",
+    "'very good thing' would be more natural and shows Band 7 range.",
+    "'targeted subsidies' would be more natural here and helped the essay score Band 7.",
+    "'targeted subsidies' could be used again in your next essay.",
+    "'very good thing' could be used again, as the writer did well.",
+    "'very good thing' sẽ tự nhiên hơn, như trong bài.",
+    "Cụm 'very good thing' sẽ rõ ràng hơn so với phần mở bài.",
 ])
 def test_trailing_proposal_never_exempts_attribution_or_lexis_credit(claim):
     with pytest.raises(UngroundedWritingFeedbackError):

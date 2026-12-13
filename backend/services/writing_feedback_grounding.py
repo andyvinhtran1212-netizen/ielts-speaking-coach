@@ -88,22 +88,45 @@ _PROPOSAL_AFTER = re.compile(
     r"(?:sẽ\s+)?là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)\s+(?:nâng cấp|thay thế)\b|"
     r"(?:có thể|nên)\s+(?:được\s+)?(?:dùng|sử dụng|thay(?: thế)?)(?!\s+lại\b)\b|"
     r"would\s+be\s+more\s+(?:natural|precise|academic|idiomatic|appropriate)\b|"
-    r"could\s+(?:replace|be used)\b)",
+    r"could\s+(?:replace|be\s+used(?!\s+again\b))\b)",
     re.I,
 )
 _COMPARATIVE_TARGET = re.compile(
-    r"\b(?:đoạn|hơn hẳn|than|bài khác|các bài|lại cho)\b", re.I,
+    r"\b(?:hơn\s+đoạn\s*\d+|hơn\s+hẳn|"
+    r"than\s+(?:most|before|usual|other\b|previous\b|many\b|ever\b|average\b)|"
+    r"so\s+với|bài\s+(?:khác|trước)|các\s+bài|lại\s+cho)\b",
+    re.I,
+)
+_POST_PROPOSAL_DISALLOWED = re.compile(
+    r"\b(?:như\s+(?:trong\s+)?(?:bài|đoạn)|"
+    r"in\s+(?:the|your|this)(?:\s+next)?\s+essay|"
+    r"(?:phần\s+)?(?:mở bài|thân bài|kết bài)|"
+    r"(?:the\s+)?writer|người\s+viết|"
+    r"help(?:s|ed|ing)?\s+(?:the|this|your)\s+essay|"
+    r"(?:shows?|demonstrates?|reflects?|proves?|evidences?)\b[^.!?;]*?\b(?:band|range|level|score|lexical|vocabulary|proficiency|mastery)|"
+    r"(?:đạt|giúp(?:\s+vốn từ)?\s+đạt)\s+(?:band|mức)\s*\d|"
+    r"band\s*\d+(?:\.\d+)?\s+range)\b",
+    re.I,
+)
+_CONTRASTED_SOURCE = re.compile(
+    r"\b(?:thay cho|thay vì|instead of|rather than)\s+"
+    r"(?:(?:từ|cụm(?: từ)?|cách\s+(?:viết|diễn đạt)|the\s+(?:word|phrase|expression))\s+)?\x00[^,;]*",
+    re.I,
 )
 _WORDING_AFTER_EXPLICIT = re.compile(
-    r"\b(?:được\s+(?:em|bạn|anh|chị|học viên|người viết)\s+(?:dùng|sử dụng|viết|vận dụng)|"
-    r"(?:em|bạn|anh|chị|học viên)\s+(?:đã\s+)?(?:dùng|sử dụng|viết|vận dụng))\b",
+    r"\b(?:được\s+(?:em|bạn|anh|chị|học viên|người viết)\s+(?:dùng|sử dụng|viết|vận dụng|đổi|thay(?: thế)?|nâng cấp)|"
+    r"(?:em|bạn|anh|chị|học viên|người viết)\s+(?:đã\s+)?(?:dùng|sử dụng|viết|vận dụng|đổi|thay(?: thế)?|nâng cấp)|"
+    r"(?:used|written|employed|applied|chosen|changed|replaced|upgraded)\s+by\s+(?:the\s+)?(?:student|learner|writer|candidate)\b|"
+    r"(?:used|written|employed|applied|chosen)\s+by\s+you)\b",
     re.I,
 )
 _ATTRIBUTION = re.compile(
-    r"\b(?:(?:em|bạn|anh|chị|học viên)\s+(?:đã\s+)?(?:sử dụng|dùng|viết|nêu)|"
-    r"(?:bài viết|bài làm)(?: này)?\s+(?:đã\s+)?(?:sử dụng|dùng|viết|nêu|gọi)|"
-    r"(?:you|the student|the learner)\s+(?:have\s+|has\s+)?(?:used|use|wrote|write)|"
-    r"(?:the essay|this essay|the writing)\s+(?:has\s+)?(?:used|uses|wrote|states|calls|called))\b",
+    r"\b(?:(?:em|bạn|anh|chị|học viên)\s+(?:đã\s+(?:sử dụng|dùng|viết|nêu|đổi|thay(?: thế)?|nâng cấp)|"
+    r"(?:sử dụng|dùng|viết|nêu)|(?!(?:nên|cần|có thể|hãy|thử|muốn)\b)(?:đổi|thay(?: thế)?|nâng cấp))|"
+    r"(?:bài viết|bài làm)(?: này)?\s+(?:đã\s+)?(?:sử dụng|dùng|viết|nêu|gọi|đổi|thay(?: thế)?|nâng cấp)|"
+    r"(?:you|the student|the learner|the writer)\s+(?:(?:have|has)\s+(?:used|wrote|written|changed|replaced|upgraded|switched)|"
+    r"used|use|wrote|write|changed|replaced|upgraded|switched)|"
+    r"(?:the essay|this essay|the writing)\s+(?:has\s+)?(?:used|uses|wrote|states|calls|called|changed|replaced|upgraded))\b",
     re.I,
 )
 # Advice to KEEP a usage presupposes that the learner already used it.
@@ -686,9 +709,15 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             preceding = text[:match.start()]
             masked_prefix = _QUOTES.sub("", preceding)
             prefix = re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", masked_prefix))[-1]
+            raw_after = _CONTRASTED_SOURCE.sub(
+                " ",
+                re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", text[match.end():])))[0],
+            )
             scope = _quote_clause(
                 re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", preceding)))[-1],
-                re.split(r"[.!?;\n]", _ABBREVIATION.sub(" ", _QUOTES.sub("\x00", text[match.end():])))[0])
+                raw_after,
+            )
+            raw_after_text = raw_after.replace("\x00", " ")
             # Abstract grammar notation is a structural description, not a
             # verbatim citation, including in strengths/current observations.
             # Strict source excerpts, original ideas and locations never opt in.
@@ -706,6 +735,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             proposals = list(_PROPOSAL.finditer(prefix))
             attributions = list(_ATTRIBUTION.finditer(prefix)) + list(_CONTINUATION.finditer(prefix))
             last_attribution = max((m.start() for m in attributions), default=-1)
+            last_attribution_end = max((m.end() for m in attributions), default=-1)
             # The shipped L3 calibration asks the learner to answer "NHƯ THẾ
             # NÀO". That is a teaching question, not quoted learner vocabulary.
             question = _PEDAGOGICAL_QUESTION.search(prefix)
@@ -714,7 +744,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
                 continue
             if (
                 proposals
-                and proposals[-1].start() > last_attribution
+                and proposals[-1].start() >= last_attribution_end
                 and not _ATTRIBUTION.search(scope[1])
                 and not _USAGE_CLAIM.search(scope[1])
                 and not _WORDING_AFTER_EXPLICIT.search(scope[1])
@@ -734,15 +764,30 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
                 if _TERM_LABEL.search(prefix):
                     continue
                 after_match = _PROPOSAL_AFTER.match(scope[1])
-                if (
-                    after_match is not None
-                    and not _ATTRIBUTION.search(scope[1])
-                    and not _USAGE_CLAIM.search(scope[1])
-                    and not _WORDING_AFTER_EXPLICIT.search(scope[1])
-                    and not _COMPARATIVE_TARGET.search(scope[1])
-                    and not credits_wording(prefix, (scope[0], scope[1][after_match.end():]))
-                ):
-                    continue
+                if after_match is not None:
+                    after_tail = scope[1][after_match.end():]
+                    credit_tail = re.sub(
+                        r"\bthan\s+(?:the\s+|your\s+)?(?:current|existing|original|previous)\s+"
+                        r"(?:phrasing|wording|phrase|words?|expression)\b",
+                        " ",
+                        after_tail,
+                        flags=re.I,
+                    )
+                    raw_after_match = _PROPOSAL_AFTER.match(raw_after_text)
+                    post_clause = (
+                        raw_after_text[raw_after_match.end():]
+                        if raw_after_match is not None
+                        else after_tail
+                    )
+                    if (
+                        not _ATTRIBUTION.search(scope[1])
+                        and not _USAGE_CLAIM.search(scope[1])
+                        and not _WORDING_AFTER_EXPLICIT.search(scope[1])
+                        and not _COMPARATIVE_TARGET.search(scope[1])
+                        and not _POST_PROPOSAL_DISALLOWED.search(post_clause)
+                        and not credits_wording(prefix, (scope[0], credit_tail))
+                    ):
+                        continue
             sentence = (re.split(r"[.!?;\n]", preceding)[-1]
                         + re.split(r"[.!?;\n]", text[match.start():])[0])
             words = set(_tokens(_normalize(excerpt)))
