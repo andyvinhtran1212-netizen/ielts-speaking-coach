@@ -277,3 +277,76 @@ it('D-137 keeps "Giao bài này cho lớp khác" hidden when cohort has no cours
   expect(screen.queryByRole('button', { name: 'Giao bài này cho lớp khác' })).toBeNull();
   expect(getAdminCohortsMock).not.toHaveBeenCalled();
 });
+
+it('D-137 snapshots resolved question_ids from canonical refresh when copying a random Speaking assignment', async () => {
+  const { get, post } = setupHomeworkApi({ skillCatalog: 'course' });
+  let createdAssignments: Array<Record<string, unknown>> = [];
+  get.mockImplementation(async (path: string) => {
+    if (path.endsWith('/assignments')) return { assignments: createdAssignments, reconcile_failed: false };
+    if (path.includes('/speaking-topics')) {
+      return { items: [{ id: 'topic-1', title: 'Education', ready: true, already_given: false }] };
+    }
+    return { items: [] };
+  });
+  post.mockImplementationOnce(async () => {
+    createdAssignments = [
+      {
+        id: 'asg-speaking-1',
+        cohort_id: 'cohort-a',
+        kind: 'daily',
+        skill: 'speaking',
+        title: 'Education Part 1',
+        content_id: 'topic-1',
+        content_config: {
+          topic: 'Education',
+          mode: 'practice',
+          part: 1,
+          question_ids: ['q-101', 'q-102'],
+        },
+        status: 'published',
+        recipient_scope: 'class',
+        due_at: null,
+        created_at: '2026-12-13T10:00:00Z',
+      },
+    ];
+    return { id: 'asg-speaking-1', student_count: 2, unactivated_count: 0 };
+  });
+
+  getAdminCohortsMock.mockResolvedValue({
+    cohorts: [
+      { id: 'cohort-b', name: 'Lớp B', code_prefix: null, course_id: 'course-2', is_active: true },
+    ],
+  });
+
+  render(
+    <AdminClassHomework
+      cohortId="cohort-a"
+      courseId="course-2"
+      members={MEMBERS}
+      refreshKey={0}
+      onMutation={vi.fn()}
+    />,
+  );
+  await screen.findByText('Chưa giao bài nào');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Giao bài lớp' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Giao bài mới' });
+  const topicSelect = await within(dialog).findByLabelText('Chủ đề');
+  await waitFor(() => expect(within(topicSelect).getByText(/Education/)).toBeTruthy());
+  fireEvent.change(topicSelect, { target: { value: 'topic-1' } });
+  fireEvent.change(within(dialog).getByLabelText('Tên bài giao'), { target: { value: 'Education Part 1' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Giao cho cả lớp' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Giao bài mới' })).toBeNull());
+
+  expect(post).toHaveBeenCalledTimes(1);
+  expect((post.mock.calls[0][1] as Record<string, unknown>).question_ids).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Giao bài này cho lớp khác' }));
+  const modal = await screen.findByRole('dialog', { name: 'Giao bài này cho lớp khác' });
+  fireEvent.click(within(modal).getByLabelText('Lớp B'));
+  fireEvent.click(within(modal).getByRole('button', { name: 'Giao cho 1 lớp' }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(post.mock.calls[1][0]).toBe('/admin/cohorts/cohort-b/assignments');
+  expect((post.mock.calls[1][1] as Record<string, unknown>).question_ids).toEqual(['q-101', 'q-102']);
+});

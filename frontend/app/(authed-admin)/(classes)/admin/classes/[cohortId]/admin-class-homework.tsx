@@ -196,18 +196,18 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     setError(null);
     try {
       const value = await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`);
-      if (requestId !== listSequence.current) return false;
+      if (requestId !== listSequence.current) return null;
       const normalized = normalizeAssignmentsPayload(value) as { assignments: ClassAssignment[]; reconcile_failed: boolean } | null;
       if (!normalized) throw new Error('Dữ liệu bài giao không đúng định dạng.');
       setAssignments(normalized.assignments);
       setReconcileFailed(normalized.reconcile_failed);
       setLoading(false);
-      return true;
+      return normalized.assignments;
     } catch (caught) {
-      if (requestId !== listSequence.current) return false;
+      if (requestId !== listSequence.current) return null;
       setError(messageOf(caught));
       setLoading(false);
-      return false;
+      return null;
     }
   }, [cohortId]);
 
@@ -505,14 +505,41 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       validation.body.give_request_id = grammarGiveRetry.current.id;
     }
     setBusy(true);
+    const submittedBody = validation.body;
     try {
-      const result = await window.api.post<{ student_count?: number; unactivated_count?: number }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, validation.body);
-      lastGive.current = { cohortId, body: validation.body };
+      const result = await window.api.post<{
+        id?: string;
+        student_count?: number;
+        unactivated_count?: number;
+        content_config?: Record<string, unknown>;
+      }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, submittedBody);
+      lastGive.current = { cohortId, body: submittedBody };
       otherClassRequestIds.current = {};
       otherClassResultsRef.current = {};
       closeEditor();
       const base = `Đã giao bài cho ${result?.student_count || 0} học viên.`;
       const canonical = await canonicalMutation(base, { preserveOtherClass: true });
+      if (
+        lastGive.current?.cohortId === cohortId
+        && submittedBody.skill === 'speaking'
+        && submittedBody.question_ids == null
+      ) {
+        const created = typeof result?.id === 'string' && result.id
+          ? canonical?.find((item) => item.id === result.id)
+          : canonical?.find((item) => item.content_id === submittedBody.content_id && item.title === submittedBody.title);
+        const rawIds = Array.isArray(created?.content_config?.question_ids)
+          ? created.content_config.question_ids
+          : result?.content_config?.question_ids;
+        const resolvedIds = Array.isArray(rawIds)
+          ? rawIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : [];
+        if (resolvedIds.length > 0) {
+          lastGive.current = {
+            cohortId,
+            body: { ...lastGive.current.body, question_ids: resolvedIds },
+          };
+        }
+      }
       if (courseId && lastGive.current?.cohortId === cohortId) setCanGiveOtherClass(true);
       if (canonical && result?.unactivated_count) setBanner({ kind: 'error', text: `${base} ${result.unactivated_count} bạn chưa kích hoạt nên chưa nhận được bài.` });
     } catch (caught) { setEditor({ ...editor, error: messageOf(caught) }); }
