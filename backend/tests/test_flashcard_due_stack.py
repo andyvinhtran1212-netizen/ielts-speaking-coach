@@ -203,3 +203,50 @@ def test_unknown_auto_stack_returns_404_and_flag_off_blocks_all(monkeypatch):
         with pytest.raises(HTTPException) as exc:
             _run(call)
         assert exc.value.status_code == 403
+
+
+def test_auto_due_count_matches_cards_over_100_ineligible_rows(monkeypatch):
+    db = _setup(monkeypatch, enabled=True)
+    # Replace with 150 due review rows where earliest 105 are ineligible
+    # (archived / skipped / needs_review) and remaining 45 are eligible.
+    base_ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    vocab_rows = []
+    review_rows = []
+    expected_ids = []
+    for idx in range(150):
+        vid = f"v-{idx:03d}"
+        ts = (base_ts + timedelta(minutes=idx)).isoformat()
+        is_archived = idx < 40
+        is_skipped = 40 <= idx < 75
+        source_type = "needs_review" if 75 <= idx < 105 else "manual"
+        vocab_rows.append({
+            "id": vid,
+            "headword": f"word{idx}",
+            "source_type": source_type,
+            "is_archived": is_archived,
+            "is_skipped": is_skipped,
+            "is_pending": False,
+            "created_at": ts,
+        })
+        review_rows.append({
+            "id": f"r-{idx:03d}",
+            "vocabulary_id": vid,
+            "next_review_at": ts,
+            "interval_days": 1,
+            "ease_factor": 2.5,
+            "review_count": 1,
+            "lapse_count": 0,
+        })
+        if idx >= 105:
+            expected_ids.append(vid)
+
+    db._tables["user_vocabulary"] = vocab_rows
+    db._tables["flashcard_reviews"] = review_rows
+
+    due_count = _run(fc.get_due_count(authorization="Bearer jwt"))
+    detail_due = _run(fc.get_stack("auto:due", authorization="Bearer jwt"))
+    cards_out = _run(fc.list_cards_in_stack("auto:due", authorization="Bearer jwt"))
+
+    assert due_count["count"] == 45
+    assert detail_due["card_count"] == 45
+    assert [c["id"] for c in cards_out["cards"]] == expected_ids

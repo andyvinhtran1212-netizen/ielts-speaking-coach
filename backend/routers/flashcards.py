@@ -332,15 +332,14 @@ def _count_due_vocab(sb) -> int:
     return len(rows)
 
 
-def _fetch_due_vocab_cards(sb, *, limit: int = 100) -> list[dict]:
-    """Fetch due vocabulary rows ordered earliest next_review_at first."""
+def _fetch_due_vocab_cards(sb) -> list[dict]:
+    """Fetch all eligible due vocabulary rows ordered earliest next_review_at first."""
     now_iso = datetime.now(timezone.utc).isoformat()
     review_rows = (
         sb.table("flashcard_reviews")
         .select("vocabulary_id, next_review_at")
         .lte("next_review_at", now_iso)
         .order("next_review_at", desc=False)
-        .limit(limit)
         .execute()
     ).data or []
     vocab_ids: list[str] = []
