@@ -439,7 +439,6 @@ routers/flashcards.py::delete_stack::routers.flashcards._require_flashcards_enab
 routers/flashcards.py::get_due_cards::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
 routers/flashcards.py::get_due_cards::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::get_due_cards::routers.flashcards._with_audio	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/flashcards.py::get_due_count::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
 routers/flashcards.py::get_due_count::routers.flashcards._require_flashcards_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/flashcards.py::get_stack::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
 routers/flashcards.py::get_stack::routers.flashcards._count_struggling_vocab	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.

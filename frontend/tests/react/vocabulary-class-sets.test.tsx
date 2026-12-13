@@ -509,3 +509,37 @@ it('directs empty-sets learners to open lookup/flashcards without falling into e
   expect(screen.getByRole('link', { name: 'Xem bộ từ của lớp' })).toBeTruthy();
   expect(screen.queryByRole('heading', { name: 'Bắt đầu với từ vựng mở' })).toBeNull();
 });
+
+it('links "Ôn từ đã lưu" to auto:due with due count when N > 0, and keeps old link when N = 0 or due/count fails (FLASHCARD-DUE-STACK-1)', async () => {
+  mocks.view = 'review';
+  api(async url => {
+    if (url.includes('/api/flashcards/due/count')) return { count: 4 };
+    if (url.includes('home-summary')) return { skills: { vocabulary: { wallet_words: 8, quiz_words_mastered: 0, quiz_sessions: 0 } } };
+    return catalog;
+  });
+  const view1 = render(<VocabularyHubBehavior />);
+  const dueLink = await screen.findByRole('link', { name: 'Ôn từ đã lưu · 4 thẻ đến hạn' });
+  expect(dueLink.getAttribute('href')).toBe('/vocabulary/flashcards/study?stack=auto:due');
+  view1.unmount();
+
+  api(async url => {
+    if (url.includes('/api/flashcards/due/count')) return { count: 0 };
+    if (url.includes('home-summary')) return { skills: { vocabulary: { wallet_words: 8, quiz_words_mastered: 0, quiz_sessions: 0 } } };
+    return catalog;
+  });
+  const view2 = render(<VocabularyHubBehavior />);
+  const zeroLink = await screen.findByRole('link', { name: 'Ôn từ đã lưu' });
+  expect(zeroLink.getAttribute('href')).toBe('/vocabulary/flashcards');
+  expect(screen.queryByText(/thẻ đến hạn/)).toBeNull();
+  view2.unmount();
+
+  api(async url => {
+    if (url.includes('/api/flashcards/due/count')) throw new Error('503');
+    if (url.includes('home-summary')) return { skills: { vocabulary: { wallet_words: 8, quiz_words_mastered: 0, quiz_sessions: 0 } } };
+    return catalog;
+  });
+  render(<VocabularyHubBehavior />);
+  const errLink = await screen.findByRole('link', { name: 'Ôn từ đã lưu' });
+  expect(errLink.getAttribute('href')).toBe('/vocabulary/flashcards');
+  expect(screen.queryByText(/thẻ đến hạn/)).toBeNull();
+});
