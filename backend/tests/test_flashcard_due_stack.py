@@ -23,9 +23,10 @@ def _run(coro):
 
 
 class _Query:
-    def __init__(self, tables: dict[str, list[dict]], name: str):
+    def __init__(self, tables: dict[str, list[dict]], name: str, db: _FakeDB):
         self._tables = tables
         self._name = name
+        self._db = db
         self._eq: list[tuple[str, object]] = []
         self._neq: list[tuple[str, object]] = []
         self._gt: list[tuple[str, object]] = []
@@ -33,6 +34,7 @@ class _Query:
         self._in: list[tuple[str, list]] = []
         self._orders: list[tuple[str, bool]] = []
         self._limit: int | None = None
+        self._range: tuple[int, int] | None = None
         self._want_count = False
 
     def select(self, *_args, **kwargs):
@@ -56,7 +58,9 @@ class _Query:
         return self
 
     def in_(self, col, vals):
-        self._in.append((col, list(vals)))
+        vals_list = list(vals)
+        self._in.append((col, vals_list))
+        self._db.in_calls.append((self._name, col, vals_list))
         return self
 
     def order(self, col, *, desc=False):
@@ -65,6 +69,10 @@ class _Query:
 
     def limit(self, n):
         self._limit = n
+        return self
+
+    def range(self, start, end):
+        self._range = (start, end)
         return self
 
     def execute(self):
@@ -83,8 +91,14 @@ class _Query:
         for col, desc in reversed(self._orders):
             rows.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
         total = len(rows)
+        if self._range is not None:
+            start, end = self._range
+            self._db.ranges.append((self._name, start, end))
+            rows = rows[start : end + 1]
         if self._limit is not None:
             rows = rows[: self._limit]
+        # Simulate PostgREST max-rows=1000 cap so unpaged >1000 reads fail.
+        rows = rows[:1000]
         res = type("Result", (), {"data": rows, "count": total if self._want_count else None})()
         return res
 
@@ -92,9 +106,11 @@ class _Query:
 class _FakeDB:
     def __init__(self, tables: dict[str, list[dict]]):
         self._tables = tables
+        self.ranges: list[tuple[str, int, int]] = []
+        self.in_calls: list[tuple[str, str, list]] = []
 
     def table(self, name: str):
-        return _Query(self._tables, name)
+        return _Query(self._tables, name, self)
 
 
 def _setup(monkeypatch, *, enabled: bool = True):
@@ -250,3 +266,46 @@ def test_auto_due_count_matches_cards_over_100_ineligible_rows(monkeypatch):
     assert due_count["count"] == 45
     assert detail_due["card_count"] == 45
     assert [c["id"] for c in cards_out["cards"]] == expected_ids
+
+
+def test_auto_due_paginates_past_1000_ineligible_reviews_and_chunks_vocab_ids(monkeypatch):
+    db = _setup(monkeypatch, enabled=True)
+    # 1,000 earliest due review rows are ineligible (archived / skipped / needs_review),
+    # followed by 1 eligible due card at index 1000 -> crosses PostgREST 1000-row cap.
+    base_ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    vocab_rows = []
+    review_rows = []
+    for idx in range(1001):
+        vid = f"v-{idx:04d}"
+        ts = (base_ts + timedelta(minutes=idx)).isoformat()
+        vocab_rows.append({
+            "id": vid,
+            "headword": f"word{idx}",
+            "source_type": "needs_review" if idx < 1000 and idx % 3 == 2 else "manual",
+            "is_archived": idx < 1000 and idx % 3 == 0,
+            "is_skipped": idx < 1000 and idx % 3 == 1,
+            "is_pending": False,
+            "created_at": ts,
+        })
+        review_rows.append({
+            "id": f"r-{idx:04d}",
+            "vocabulary_id": vid,
+            "next_review_at": ts,
+            "interval_days": 1,
+            "ease_factor": 2.5,
+            "review_count": 1,
+            "lapse_count": 0,
+        })
+
+    db._tables["user_vocabulary"] = vocab_rows
+    db._tables["flashcard_reviews"] = review_rows
+
+    due_count = _run(fc.get_due_count(authorization="Bearer jwt"))
+    cards_out = _run(fc.list_cards_in_stack("auto:due", authorization="Bearer jwt"))
+
+    assert due_count == {"count": 1}
+    assert [c["id"] for c in cards_out["cards"]] == ["v-1000"]
+    assert ("flashcard_reviews", 0, 999) in db.ranges
+    assert ("flashcard_reviews", 1000, 1999) in db.ranges
+    vocab_in_sizes = [len(vals) for (t, col, vals) in db.in_calls if t == "user_vocabulary" and col == "id"]
+    assert vocab_in_sizes and max(vocab_in_sizes) <= 200
