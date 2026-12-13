@@ -1476,8 +1476,20 @@ class GeminiWritingGrader:
         parsed = self._parse_response(text, schema=schema)
         if source_essay is None:
             return text, {}
-        report = validate_writing_grounding(parsed, source_essay, task_type=task_type,
+        ss = getattr(parsed, "sentenceStructureAnalysis", None)
+        examples_proxy = isinstance(ss, dict) and "examples" in ss and "sentenceUpgrades" not in ss
+        target = parsed.model_copy(deep=True) if examples_proxy else parsed
+        if examples_proxy:
+            target.sentenceStructureAnalysis["sentenceUpgrades"] = target.sentenceStructureAnalysis.pop("examples")
+        report = validate_writing_grounding(target, source_essay, task_type=task_type,
                                             prompt_text=prompt_text)
+        if examples_proxy:
+            kept_examples = target.sentenceStructureAnalysis.pop("sentenceUpgrades", [])
+            if kept_examples:
+                target.sentenceStructureAnalysis["examples"] = kept_examples
+            elif not target.sentenceStructureAnalysis:
+                target.sentenceStructureAnalysis = None
+            parsed = target
         if report.dropped:
             logger.warning("[grader] dropped %d ungrounded item(s): %s",
                            len(report.dropped), ", ".join(report.dropped))
@@ -1664,7 +1676,7 @@ class GeminiWritingGrader:
 
     @staticmethod
     def _valid_lexical_items(raw: object) -> list[dict]:
-        """Validate lexical upgrade dicts against WordToUpgradeItem, dropping bad rows."""
+        """Validate lexical upgrade dicts against WordToUpgradeItem, dropping blank or invalid rows."""
         if not isinstance(raw, list):
             return []
         valid: list[dict] = []
@@ -1672,14 +1684,22 @@ class GeminiWritingGrader:
             if not isinstance(item, dict):
                 continue
             try:
-                valid.append(WordToUpgradeItem.model_validate(item).model_dump())
+                validated = WordToUpgradeItem.model_validate(item)
             except ValidationError:
                 continue
+            if not validated.original.strip() or not validated.context.strip():
+                continue
+            suggestions = [s for s in validated.suggestions if s.strip()]
+            if not suggestions:
+                continue
+            dumped = validated.model_dump()
+            dumped["suggestions"] = suggestions
+            valid.append(dumped)
         return valid
 
     @staticmethod
-    def _valid_sentence_upgrade_rows(raw: object) -> list[dict]:
-        """Retain sentence upgrade/example dicts with non-blank original and rewrite strings."""
+    def _valid_sentence_upgrade_rows(raw: object, *, require_both: bool = True) -> list[dict]:
+        """Retain sentence upgrade/example dicts with valid non-blank string fields."""
         if not isinstance(raw, list):
             return []
         valid: list[dict] = []
@@ -1691,7 +1711,8 @@ class GeminiWritingGrader:
                 for key in ("original", "rewritten", "improved", "explanation", "technique")
                 if isinstance((val := item.get(key)), str) and val.strip()
             }
-            if "original" in cleaned and ("rewritten" in cleaned or "improved" in cleaned):
+            has_rewrite = "rewritten" in cleaned or "improved" in cleaned
+            if ("original" in cleaned and has_rewrite) if require_both else ("original" in cleaned or has_rewrite):
                 valid.append(cleaned)
         return valid
 
@@ -1742,8 +1763,8 @@ class GeminiWritingGrader:
                 data["sentenceStructureAnalysis"] = {"sentenceUpgrades": upgrades} if upgrades else None
             elif isinstance(ss, dict):
                 cleaned: dict = {}
-                for list_key in ("sentenceUpgrades", "examples"):
-                    rows = cls._valid_sentence_upgrade_rows(ss.get(list_key))
+                for list_key, require_both in (("sentenceUpgrades", True), ("examples", False)):
+                    rows = cls._valid_sentence_upgrade_rows(ss.get(list_key), require_both=require_both)
                     if rows:
                         cleaned[list_key] = rows
                 for str_key in ("summary", "complexity_indicator", "current_essay_observation"):
