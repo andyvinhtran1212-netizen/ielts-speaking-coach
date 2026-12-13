@@ -46,6 +46,7 @@ type ContactFormStore = {
   setSent: Dispatch<SetStateAction<boolean>>;
   mounted: MutableRefObject<boolean>;
   epochRef: MutableRefObject<number>;
+  appliedErrorPrefillRef: MutableRefObject<string | null>;
 };
 
 const EMPTY_VALUES: ContactValues = { name: '', email: '', topic: '', body: '', website: '' };
@@ -64,6 +65,7 @@ export function ContactDraftProvider({ accountId, children }: { accountId: strin
   const [slot, setSlot] = useState<ContactSlot>(() => emptySlot(accountId));
   const mounted = useRef(true);
   const epochRef = useRef(slot.epoch);
+  const appliedErrorPrefillRef = useRef<string | null>(null);
 
   if (accountId && slot.owner !== accountId) {
     if (slot.owner === null) {
@@ -71,6 +73,7 @@ export function ContactDraftProvider({ accountId, children }: { accountId: strin
     } else {
       const nextEpoch = slot.epoch + 1;
       epochRef.current = nextEpoch;
+      appliedErrorPrefillRef.current = null;
       setSlot(emptySlot(accountId, nextEpoch));
     }
   }
@@ -107,6 +110,7 @@ export function ContactDraftProvider({ accountId, children }: { accountId: strin
         setSent,
         mounted,
         epochRef,
+        appliedErrorPrefillRef,
       }}
     >
       {children}
@@ -155,6 +159,7 @@ export function ContactForm({
   const [localSent, setLocalSent] = useState(false);
   const localMounted = useRef(true);
   const localEpochRef = useRef(0);
+  const localAppliedErrorPrefillRef = useRef<string | null>(null);
   const values = shared ? shared.values : localValues;
   const setValues = shared ? shared.setValues : setLocalValues;
   const errors = shared ? shared.errors : localErrors;
@@ -168,7 +173,7 @@ export function ContactForm({
   const mounted = shared ? shared.mounted : localMounted;
   const epochRef = shared ? shared.epochRef : localEpochRef;
   const summary = useRef<HTMLDivElement>(null);
-  const appliedErrorPrefillRef = useRef<string | null>(null);
+  const appliedErrorPrefillRef = shared ? shared.appliedErrorPrefillRef : localAppliedErrorPrefillRef;
   const [focusSummary, setFocusSummary] = useState(0);
   const [focusBodyAtEnd, setFocusBodyAtEnd] = useState(0);
 

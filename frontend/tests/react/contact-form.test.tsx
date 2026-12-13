@@ -190,3 +190,26 @@ it('URL error prefill sets body, topic=other, focuses Nội dung at end, and pre
     'Mã tham chiếu: abc-123\nTrang: /reading\nEm bị kẹt ở màn nộp.',
   );
 });
+
+it('keeps sent confirmation intact when ContactForm remounts with the same ?ref= across a shell transition', async () => {
+  window.history.replaceState(null, '', '/contact?ref=abc-123&from=/reading');
+  const view = render(
+    <ContactDraftProvider accountId={null}>
+      <ContactFormFromUrl key="public-shell" />
+    </ContactDraftProvider>,
+  );
+
+  fireEvent.change(screen.getByLabelText('Họ tên'), { target: { value: 'Minh Anh' } });
+  fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'khach@example.test' } });
+  send();
+  await waitFor(() => expect(screen.getByText('Đã gửi.')).toBeTruthy());
+
+  // Remount under a swapped shell (cold hydration null -> acc-1, same URL ?ref=).
+  view.rerender(
+    <ContactDraftProvider accountId="acc-1">
+      <ContactFormFromUrl key="learner-shell" />
+    </ContactDraftProvider>,
+  );
+  expect(screen.getByText('Đã gửi.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Gửi' })).toBeNull();
+});
