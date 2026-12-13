@@ -36,6 +36,8 @@
   gap: var(--av-space-4); padding: var(--av-space-4) var(--av-space-6);
   background: var(--av-surface-sunken); border-bottom: 1px solid var(--av-border-subtle); }
 .trf-stamp { text-align: right; font-size: var(--av-fs-xs); color: var(--av-text-muted); }
+.trf-head-actions { display: flex; flex-direction: column; align-items: flex-end;
+  gap: var(--av-space-2); }
 .trf-card__body { display: grid; grid-template-columns: 168px 1fr;
   gap: var(--av-space-6); padding: var(--av-space-6); align-items: center; }
 .trf-card__foot { padding: var(--av-space-3) var(--av-space-6);
@@ -148,6 +150,7 @@
      sẽ CẮT mất thanh với con số (Codex #875). */
   .trf-card__head { flex-direction: column; }
   .trf-stamp { text-align: left; }
+  .trf-head-actions { align-items: flex-start; }
   .trf-card__body { grid-template-columns: 1fr; justify-items: center;
     gap: var(--av-space-4); }
   .trf-ring { width: 132px; height: 132px; }
@@ -157,4 +160,46 @@
   .trf-sk { grid-template-columns: 80px 1fr 40px; }
   .trf-state__actions { flex-direction: column; align-items: stretch; }
   .trf-state__btn { width: 100%; }
+}
+
+@media print {
+  /* Print stylesheet exception: explicit #FFFFFF / #111827 ink and #1A3561
+     accent keep printed TRF sheets legible even when dark theme is active. */
+  aver-chrome, .av-theme-toggle, .trf-noprint { display: none !important; }
+  html, body, .trf-wrap, .trf-card, .trf-card__head, .trf-box, .trf-note,
+  .trf-overall-none, .trf-gap, .trf-retest {
+    background: #ffffff !important;
+    color: #111827 !important;
+    box-shadow: none !important;
+  }
+  .trf-wrap { max-width: 100%; padding: 0; }
+  .trf-card { border-color: #d1d5db !important; }
+  .trf-card__head { border-bottom-color: #e5e7eb !important; }
+  .trf-card__foot { border-top-color: #d1d5db !important; color: #4b5563 !important; }
+  .trf-released, .trf-eyebrow, .trf-stamp, .trf-sk__name, .trf-sk--empty .trf-sk__val,
+  .trf-note__body, .trf-spk-metrics th, .trf-spk-metrics td, .trf-foot,
+  .trf-ring span, .trf-overall-none span, .trf-gap__detail, .trf-retest__detail {
+    color: #374151 !important;
+  }
+  .trf-h1, .trf-h2, .trf-ring b, .trf-sk__val, .trf-note__skill, .trf-overall-none b,
+  .trf-gap__title, .trf-retest__title { color: #111827 !important; }
+  .trf-ring {
+    --av-primary: #1A3561;
+    --av-border-subtle: #e5e7eb;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trf-ring > div { background: #ffffff !important; }
+  .trf-sk__bar {
+    background: #e5e7eb !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trf-sk__bar > i {
+    background: #1A3561 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trf-h2 { border-left-color: #1A3561 !important; }
+  .trf-card, .trf-note, .trf-gap, .trf-retest, .trf-overall-none { break-inside: avoid; }
 }
