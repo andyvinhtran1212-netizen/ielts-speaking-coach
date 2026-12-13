@@ -55,7 +55,7 @@ outside the JSON** — no preamble, no postamble, no markdown code fences.
 
 ## Critical Rules
 
-1. **Strict JSON:** Output starts with `{` and ends with `}`. No surrounding text, no `//` comments, and no trailing commas.
+1. **Strict JSON:** Output starts with `{` and ends with `}`. No surrounding text, no `//` comments (the schema snippet below has explanatory `//` notes that you must omit), and no trailing commas.
 2. **Use `null` not "null":** For empty optional fields, use JSON `null`, not the string `"null"`.
 3. **Use empty arrays `[]`:** For list fields with no items, use `[]`, not `null`.
 4. **Vietnamese for explanations:** All `feedback`, `explanation`, `summary` fields in Vietnamese.

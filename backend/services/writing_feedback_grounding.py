@@ -63,14 +63,13 @@ _QUOTES = re.compile(
 # source-only fields never use this proposal exemption.
 _PROPOSAL = re.compile(
     r"\b(?:có thể|nên|hãy|gợi ý|đề xuất|thử dùng|"
-    r"(?:thay(?: thế)?|đổi|chuyển)\b[^.!?;]*?\b(?:bằng|thành|sang)|"
+    r"(?:thay(?: thế)?|đổi)\b[^.!?;]*?\b(?:bằng|thành|sang)|"
     r"nâng cấp\b[^.!?;]*?\b(?:thành|lên|sang)|"
     r"thay vì|thay cho|nhầm lẫn giữa|phân biệt giữa|"
     r"(?:quên|bỏ sót)\s+(?:nêu|gọi tên|ghi|định danh|tên|nhãn)|"
     r"không rõ\s+là\s+(?:nhóm|danh mục)|"
     r"chưa giới thiệu(?: rõ)?\s+(?:nhóm|danh mục)|"
-    r"cần\s+(?:dùng|sử dụng|thêm|bổ sung|viết|giải thích|nêu|định danh|gọi tên|"
-    r"nâng cấp|cải thiện|mở rộng|đa dạng(?: hóa)?|thay thế)|"
+    r"cần\s+(?:dùng|sử dụng|thêm|bổ sung|viết|giải thích|nêu|định danh|gọi tên)|"
     r"chưa dùng|chưa sử dụng|không dùng|không sử dụng|thiếu|"
     r"ít\s+(?:dùng|sử dụng)\s+(?:các\s+|những\s+)?(?:từ|cụm(?: từ)?)\s+(?:thay thế|đồng nghĩa)|"
     r"(?:tự nhiên|chính xác|học thuật) hơn(?=\s*[:：])|more (?:natural|precise|idiomatic)(?=\s*[:：])|"
@@ -78,19 +77,26 @@ _PROPOSAL = re.compile(
     r"replace\b[^.!?;]*?\bwith|upgrade\b[^.!?;]*?\bto\b|instead use|"
     r"does not use|did not use|doesn't use|missing)\b", re.I
 )
-# Proposal/upgrade wording immediately following the quote in the same clause
-# ("'beneficial' sẽ tự nhiên hơn trong ngữ cảnh này"). Only applied in
-# allow_proposals fields when the clause has NO learner attribution or
-# vocabulary credit, so praise such as "Vốn từ Band 7 nhờ 'X' tự nhiên hơn"
-# still rejects.
+# Explicit recommendation/upgrade wording immediately following the quote in
+# the same clause ("'beneficial' sẽ tự nhiên hơn trong ngữ cảnh này"). Requires
+# a recommendation modal (sẽ, nên, có thể dùng/thay, would be, could ...) —
+# never bare comparatives ("rõ ràng hơn", "is more natural") or re-use praise.
 _PROPOSAL_AFTER = re.compile(
-    r"^\s*(?:hay|hoặc|or|,|/|\x00|\s)*"
-    r"(?:(?:là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)(?:\s+(?:nâng cấp|thay thế))?\s+)?"
-    r"(?:(?:sẽ|là|giúp)\s+)?(?:tự nhiên|chính xác|học thuật|trang trọng|phù hợp|hiệu quả|rõ ràng)\s+hơn\b|"
-    r"là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)\s+(?:nâng cấp|thay thế)\b|"
-    r"(?:có thể|nên)\s+(?:được\s+)?(?:dùng|sử dụng|thay(?: thế)?)\b|"
-    r"(?:would be|is)\s+more\s+(?:natural|precise|academic|idiomatic|appropriate)\b|"
+    r"^\s*(?:hay|hoặc|or|,|/|\s)*"
+    r"(?:(?:sẽ\s+(?:là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)(?:\s+(?:nâng cấp|thay thế))?\s+)?"
+    r"(?:tự nhiên|chính xác|học thuật|trang trọng|phù hợp|hiệu quả|rõ ràng)\s+hơn\b)|"
+    r"(?:sẽ\s+)?là\s+(?:từ|cụm(?: từ)?|lựa chọn|cách diễn đạt)\s+(?:nâng cấp|thay thế)\b|"
+    r"(?:có thể|nên)\s+(?:được\s+)?(?:dùng|sử dụng|thay(?: thế)?)(?!\s+lại\b)\b|"
+    r"would\s+be\s+more\s+(?:natural|precise|academic|idiomatic|appropriate)\b|"
     r"could\s+(?:replace|be used)\b)",
+    re.I,
+)
+_COMPARATIVE_TARGET = re.compile(
+    r"\b(?:đoạn|hơn hẳn|than|bài khác|các bài|lại cho)\b", re.I,
+)
+_WORDING_AFTER_EXPLICIT = re.compile(
+    r"\b(?:được\s+(?:em|bạn|anh|chị|học viên|người viết)\s+(?:dùng|sử dụng|viết|vận dụng)|"
+    r"(?:em|bạn|anh|chị|học viên)\s+(?:đã\s+)?(?:dùng|sử dụng|viết|vận dụng))\b",
     re.I,
 )
 _ATTRIBUTION = re.compile(
@@ -706,7 +712,13 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             if (question and question.start() > last_attribution
                     and _normalize(excerpt).rstrip(" ?!:") in _QUESTION_LABELS):
                 continue
-            if proposals and proposals[-1].start() > last_attribution:
+            if (
+                proposals
+                and proposals[-1].start() > last_attribution
+                and not _ATTRIBUTION.search(scope[1])
+                and not _USAGE_CLAIM.search(scope[1])
+                and not _WORDING_AFTER_EXPLICIT.search(scope[1])
+            ):
                 continue
             if _ABSENCE.search(prefix):
                 continue
@@ -721,11 +733,14 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
                     continue
                 if _TERM_LABEL.search(prefix):
                     continue
+                after_match = _PROPOSAL_AFTER.match(scope[1])
                 if (
-                    _PROPOSAL_AFTER.match(scope[1])
+                    after_match is not None
                     and not _ATTRIBUTION.search(scope[1])
                     and not _USAGE_CLAIM.search(scope[1])
-                    and not credits_wording(prefix, (scope[0], ""))
+                    and not _WORDING_AFTER_EXPLICIT.search(scope[1])
+                    and not _COMPARATIVE_TARGET.search(scope[1])
+                    and not credits_wording(prefix, (scope[0], scope[1][after_match.end():]))
                 ):
                     continue
             sentence = (re.split(r"[.!?;\n]", preceding)[-1]

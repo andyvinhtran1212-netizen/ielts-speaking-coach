@@ -1397,12 +1397,11 @@ def test_missing_mistake_error_code_mapping():
 
 @pytest.mark.parametrize("claim", [
     "Nâng cấp 'Discounted tickets' thành 'targeted subsidies'.",
-    "Em cần nâng cấp vốn từ như 'targeted subsidies'.",
-    "Cần cải thiện cách diễn đạt, ví dụ dùng 'targeted subsidies'.",
     "Đổi 'Discounted tickets' sang 'targeted subsidies'.",
     "'targeted subsidies' sẽ tự nhiên hơn trong ngữ cảnh này.",
     "'targeted subsidies' hay 'financial support' là lựa chọn nâng cấp phù hợp hơn.",
     "'targeted subsidies' có thể dùng để thay thế lặp từ.",
+    "'targeted subsidies' would be more natural here.",
 ])
 def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
     validate_writing_grounding(feedback(claim), ESSAY)
@@ -1414,6 +1413,18 @@ def test_lexical_upgrade_and_trailing_proposal_phrasings_pass(claim):
     "Có một số collocation tốt như 'targeted subsidies' giúp bài tự nhiên hơn.",
     "Em viết 'targeted subsidies' có thể dùng ở đây.",
     "'targeted subsidies' sẽ tự nhiên hơn nếu được xem là từ em đã dùng.",
+    "Em cần nâng cấp 'targeted subsidies'.",
+    "Cần nâng cấp 'targeted subsidies'.",
+    "Bài viết chuyển ý sang 'targeted subsidies'.",
+    "Cách em dùng từ cho thấy cần nâng cấp 'targeted subsidies'.",
+    "Nâng cấp 'Discounted tickets' thành 'targeted subsidies' mà em đã dùng ở đoạn 2.",
+    "Ở đoạn 2, 'targeted subsidies' rõ ràng hơn đoạn 1.",
+    "Câu mở bài 'targeted subsidies' rõ ràng hơn.",
+    "Your essay is strong: 'targeted subsidies' is more natural than most.",
+    "'targeted subsidies' hiệu quả hơn hẳn các bài trước.",
+    "Kết bài 'targeted subsidies' có thể dùng lại cho bài khác.",
+    "'targeted subsidies' tự nhiên hơn khi được em vận dụng trong đoạn 2.",
+    "'targeted subsidies' sẽ tự nhiên hơn và giúp vốn từ đạt Band 7.",
 ])
 def test_trailing_proposal_never_exempts_attribution_or_lexis_credit(claim):
     with pytest.raises(UngroundedWritingFeedbackError):

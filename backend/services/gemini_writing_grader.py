@@ -1581,11 +1581,11 @@ class GeminiWritingGrader:
         try:
             data, _ = json.JSONDecoder(strict=False).raw_decode(response_text, first)
         except json.JSONDecodeError as e:
-            cleaned = self._strip_trailing_json_commas(response_text)
-            if cleaned != response_text:
-                cleaned_first = cleaned.find("{")
+            json_slice = response_text[first:]
+            cleaned = self._strip_trailing_json_commas(json_slice)
+            if cleaned != json_slice:
                 try:
-                    data, _ = json.JSONDecoder(strict=False).raw_decode(cleaned, cleaned_first)
+                    data, _ = json.JSONDecoder(strict=False).raw_decode(cleaned, 0)
                 except json.JSONDecodeError as e2:
                     raise InvalidJSONError(f"JSON parse failed: {e2}") from e2
             else:
@@ -1628,10 +1628,11 @@ class GeminiWritingGrader:
 
     @staticmethod
     def _strip_trailing_json_commas(text: str) -> str:
-        """Remove trailing commas before `}`/`]` outside JSON string literals."""
+        """Remove trailing commas after a value and before `}`/`]` outside strings."""
         out: list[str] = []
         in_string = False
         escaped = False
+        prev_sig: str | None = None
         n = len(text)
         for i, ch in enumerate(text):
             if in_string:
@@ -1642,19 +1643,21 @@ class GeminiWritingGrader:
                     escaped = True
                 elif ch == '"':
                     in_string = False
+                    prev_sig = '"'
                 continue
             if ch == '"':
                 in_string = True
                 out.append(ch)
-            elif ch == ",":
+                continue
+            if ch == "," and prev_sig not in (None, "{", "[", ","):
                 j = i + 1
                 while j < n and text[j] in " \t\r\n":
                     j += 1
                 if j < n and text[j] in "}]":
                     continue
-                out.append(ch)
-            else:
-                out.append(ch)
+            out.append(ch)
+            if ch not in " \t\r\n":
+                prev_sig = ch
         return "".join(out)
 
     @staticmethod

@@ -1489,16 +1489,17 @@ def test_parse_response_recovers_trailing_commas_and_empty_lexical_dict():
 
     grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
     base = json.loads(GOOD_CLAUDE)
-    base["overallBandScoreSummary"] = "Mạch lạc, có ví dụ thực tế, } rất tốt."
+    base["overallBandScoreSummary"] = 'Mạch lạc, "nháy" có ví dụ, } rất tốt.'
     raw = (
-        "```json\n"
+        'Preamble with stray "quote before json:\n```json\n'
         + json.dumps(base, ensure_ascii=False).rstrip("}")
         + ', "lexicalAnalysis": {}, }\n```'
     )
     parsed = grader._parse_response(raw, schema=GeneratedWritingFeedback)
-    assert parsed.overallBandScoreSummary == "Mạch lạc, có ví dụ thực tế, } rất tốt."
+    assert parsed.overallBandScoreSummary == 'Mạch lạc, "nháy" có ví dụ, } rất tốt.'
     assert parsed.lexicalAnalysis is not None
     assert parsed.lexicalAnalysis.wordsToUpgrade == []
 
-    with pytest.raises(InvalidJSONError):
-        grader._parse_response('{"overallBandScore": "high",}', schema=GeneratedWritingFeedback)
+    for bad in ('{"overallBandScore": "high",}', '{,}', '[,]', '{"a": [1,,]}'):
+        with pytest.raises(InvalidJSONError):
+            grader._parse_response(bad, schema=GeneratedWritingFeedback)
