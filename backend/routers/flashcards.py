@@ -10,9 +10,9 @@ Step 3 of Phase D Wave 2 ships the stack-management endpoints (list /
 preview / create / detail / delete).  Card listing, due-queue, review
 submission, and stats land in step 4 against the same router.
 
-Auto-stacks are virtual: GET /stacks returns three entries with ids
-"auto:all_vocab" / "auto:recent" / "auto:needs_review" and dynamic counts
-sourced from user_vocabulary on every call.  None of those entries is
+Auto-stacks are virtual: GET /stacks returns four entries with ids
+"auto:due" / "auto:all_vocab" / "auto:recent" / "auto:needs_review" and dynamic counts
+sourced from user_vocabulary / flashcard_reviews on every call.  None of those entries is
 persisted in flashcard_stacks — that table only holds manual stacks.
 """
 
@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import create_client
 
@@ -44,9 +45,10 @@ user_router = APIRouter(prefix="/api/flashcards", tags=["flashcards"])
 # ── Constants ────────────────────────────────────────────────────────────────
 
 
-AUTO_STACK_IDS = ("auto:all_vocab", "auto:recent", "auto:needs_review")
+AUTO_STACK_IDS = ("auto:due", "auto:all_vocab", "auto:recent", "auto:needs_review")
 
 _AUTO_STACK_NAMES = {
+    "auto:due":           "Đến hạn hôm nay",
     "auto:all_vocab":     "Tất cả từ vựng",
     "auto:recent":        "Mới thêm gần đây",
     "auto:needs_review":  "Cần ôn tập",
@@ -295,6 +297,75 @@ def _count_struggling_vocab(sb) -> int:
     return len(rows)
 
 
+def _count_due_vocab(sb) -> int:
+    """Shared sync count of eligible flashcards due at or before now (UTC)."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        due_reviews = (
+            sb.table("flashcard_reviews")
+            .select("vocabulary_id")
+            .lte("next_review_at", now_iso)
+            .execute()
+        ).data or []
+    except Exception as e:
+        logger.warning("[flashcards] due-review count failed: %s", e)
+        return 0
+
+    vocab_ids = list({r.get("vocabulary_id") for r in due_reviews if r.get("vocabulary_id")})
+    if not vocab_ids:
+        return 0
+
+    try:
+        rows = (
+            sb.table("user_vocabulary")
+            .select("id")
+            .in_("id", vocab_ids)
+            .eq("is_archived", False)
+            .eq("is_skipped", False)
+            .eq("is_pending", False)
+            .neq("source_type", "needs_review")
+            .execute()
+        ).data or []
+    except Exception as e:
+        logger.warning("[flashcards] due-vocab count resolve failed: %s", e)
+        return 0
+    return len(rows)
+
+
+def _fetch_due_vocab_cards(sb, *, limit: int = 100) -> list[dict]:
+    """Fetch due vocabulary rows ordered earliest next_review_at first."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    review_rows = (
+        sb.table("flashcard_reviews")
+        .select("vocabulary_id, next_review_at")
+        .lte("next_review_at", now_iso)
+        .order("next_review_at", desc=False)
+        .limit(limit)
+        .execute()
+    ).data or []
+    vocab_ids: list[str] = []
+    seen_ids: set[str] = set()
+    for r in review_rows:
+        vid = r.get("vocabulary_id")
+        if vid and vid not in seen_ids:
+            seen_ids.add(vid)
+            vocab_ids.append(vid)
+    if not vocab_ids:
+        return []
+    fetched = (
+        sb.table("user_vocabulary")
+        .select(_VOCAB_FIELDS)
+        .in_("id", vocab_ids)
+        .eq("is_archived", False)
+        .eq("is_skipped", False)
+        .eq("is_pending", False)
+        .neq("source_type", "needs_review")
+        .execute()
+    ).data or []
+    by_id = {v["id"]: v for v in fetched if v.get("id")}
+    return [by_id[vid] for vid in vocab_ids if vid in by_id]
+
+
 # ── Pydantic schemas ─────────────────────────────────────────────────────────
 
 
@@ -504,11 +575,18 @@ async def list_stacks(authorization: str | None = Header(default=None)):
     # rows (those are AI grammar verdicts triaged on the My Vocab page).
     # The stack now represents vocab the user has LAPSED on during flashcard
     # study — i.e. SRS struggle, where re-study is the right intervention.
+    due_count = await run_in_threadpool(_count_due_vocab, sb)
     all_count = _count_user_vocab(sb)
     recent_count = min(_RECENT_LIMIT, all_count)
     needs_review_count = _count_struggling_vocab(sb)
 
     auto_stacks = [
+        {
+            "id":         "auto:due",
+            "name":       _AUTO_STACK_NAMES["auto:due"],
+            "type":       "auto",
+            "card_count": due_count,
+        },
         {
             "id":         "auto:all_vocab",
             "name":       _AUTO_STACK_NAMES["auto:all_vocab"],
@@ -758,12 +836,16 @@ async def get_stack(
     if stack_id.startswith("auto:"):
         if not _is_auto_stack_id(stack_id):
             raise HTTPException(404, "Stack not found.")
-        if stack_id == "auto:all_vocab":
+        if stack_id == "auto:due":
+            count = await run_in_threadpool(_count_due_vocab, sb)
+        elif stack_id == "auto:all_vocab":
             count = _count_user_vocab(sb)
         elif stack_id == "auto:recent":
             count = min(_RECENT_LIMIT, _count_user_vocab(sb))
-        else:  # auto:needs_review — see PR-B redefine in _count_struggling_vocab
+        elif stack_id == "auto:needs_review":
             count = _count_struggling_vocab(sb)
+        else:
+            raise HTTPException(404, "Stack not found.")
         return {
             "id":         stack_id,
             "name":       _AUTO_STACK_NAMES[stack_id],
@@ -899,7 +981,9 @@ async def list_cards_in_stack(
             if not _is_auto_stack_id(stack_id):
                 raise HTTPException(404, "Stack not found.")
 
-            if stack_id == "auto:needs_review":
+            if stack_id == "auto:due":
+                vocab_rows = await run_in_threadpool(_fetch_due_vocab_cards, sb)
+            elif stack_id == "auto:needs_review":
                 # PR-B redefine: this stack now represents SRS struggle —
                 # vocab the user has lapsed on at least once during flashcard
                 # review.  Re-study is the right intervention (vs the AI
@@ -941,6 +1025,8 @@ async def list_cards_in_stack(
                     by_id = {v["id"]: v for v in fetched if v.get("id")}
                     vocab_rows = [by_id[vid] for vid in vocab_ids if vid in by_id]
             else:
+                if stack_id not in ("auto:all_vocab", "auto:recent"):
+                    raise HTTPException(404, "Stack not found.")
                 builder = sb.table("user_vocabulary").select(_VOCAB_FIELDS)
                 builder = builder.eq("is_archived", False)
                 # PR-A: triage skips hide everywhere, including auto-stack queues.
@@ -1174,19 +1260,7 @@ async def get_due_count(authorization: str | None = Header(default=None)):
     auth_user = await get_supabase_user(authorization)
     _require_flashcards_enabled(auth_user["id"])
     sb = _user_sb(_bearer_token(authorization))
-    now_iso = datetime.now(timezone.utc).isoformat()
-    try:
-        res = (
-            sb.table("flashcard_reviews")
-            .select("id", count="exact")
-            .lte("next_review_at", now_iso)
-            .limit(1)
-            .execute()
-        )
-        return {"count": int(res.count or 0)}
-    except Exception as e:
-        logger.warning("[flashcards] due count failed: %s", e)
-        return {"count": 0}
+    return {"count": await run_in_threadpool(_count_due_vocab, sb)}
 
 
 def _load_review_receipt(sb, user_id: str, client_review_id: str) -> dict | None:

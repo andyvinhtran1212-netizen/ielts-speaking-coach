@@ -1,0 +1,205 @@
+"""Route-level tests for D-218 (`auto:due` auto-stack and shared `/due/count`)."""
+from __future__ import annotations
+
+import asyncio
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from routers import flashcards as fc
+
+
+def _run(coro):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+class _Query:
+    def __init__(self, tables: dict[str, list[dict]], name: str):
+        self._tables = tables
+        self._name = name
+        self._eq: list[tuple[str, object]] = []
+        self._neq: list[tuple[str, object]] = []
+        self._gt: list[tuple[str, object]] = []
+        self._lte: list[tuple[str, object]] = []
+        self._in: list[tuple[str, list]] = []
+        self._orders: list[tuple[str, bool]] = []
+        self._limit: int | None = None
+        self._want_count = False
+
+    def select(self, *_args, **kwargs):
+        self._want_count = kwargs.get("count") == "exact"
+        return self
+
+    def eq(self, col, val):
+        self._eq.append((col, val))
+        return self
+
+    def neq(self, col, val):
+        self._neq.append((col, val))
+        return self
+
+    def gt(self, col, val):
+        self._gt.append((col, val))
+        return self
+
+    def lte(self, col, val):
+        self._lte.append((col, val))
+        return self
+
+    def in_(self, col, vals):
+        self._in.append((col, list(vals)))
+        return self
+
+    def order(self, col, *, desc=False):
+        self._orders.append((col, desc))
+        return self
+
+    def limit(self, n):
+        self._limit = n
+        return self
+
+    def execute(self):
+        rows = [dict(r) for r in self._tables.get(self._name, [])]
+        for col, val in self._eq:
+            rows = [r for r in rows if r.get(col) == val]
+        for col, val in self._neq:
+            rows = [r for r in rows if r.get(col) != val]
+        for col, val in self._gt:
+            rows = [r for r in rows if (r.get(col) or 0) > val]
+        for col, val in self._lte:
+            rows = [r for r in rows if str(r.get(col) or "") <= str(val)]
+        for col, vals in self._in:
+            allowed = set(vals)
+            rows = [r for r in rows if r.get(col) in allowed]
+        for col, desc in reversed(self._orders):
+            rows.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
+        total = len(rows)
+        if self._limit is not None:
+            rows = rows[: self._limit]
+        res = type("Result", (), {"data": rows, "count": total if self._want_count else None})()
+        return res
+
+
+class _FakeDB:
+    def __init__(self, tables: dict[str, list[dict]]):
+        self._tables = tables
+
+    def table(self, name: str):
+        return _Query(self._tables, name)
+
+
+def _setup(monkeypatch, *, enabled: bool = True):
+    now = datetime.now(timezone.utc)
+    t_oldest = (now - timedelta(hours=3)).isoformat()
+    t_newer = (now - timedelta(minutes=10)).isoformat()
+    t_future = (now + timedelta(days=2)).isoformat()
+
+    tables = {
+        "user_vocabulary": [
+            {"id": "v-due-2", "headword": "mitigate", "source_type": "manual",
+             "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
+            {"id": "v-due-1", "headword": "alleviate", "source_type": "used_well",
+             "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_newer},
+            {"id": "v-future", "headword": "futureword", "source_type": "manual",
+             "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_newer},
+            {"id": "v-archived", "headword": "archived", "source_type": "manual",
+             "is_archived": True, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
+            {"id": "v-skipped", "headword": "skipped", "source_type": "manual",
+             "is_archived": False, "is_skipped": True, "is_pending": False, "created_at": t_oldest},
+            {"id": "v-pending", "headword": "pending", "source_type": "manual",
+             "is_archived": False, "is_skipped": False, "is_pending": True, "created_at": t_oldest},
+            {"id": "v-needs-rev", "headword": "grammarerr", "source_type": "needs_review",
+             "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
+            {"id": "v-lapse-only", "headword": "struggled", "source_type": "manual",
+             "is_archived": False, "is_skipped": False, "is_pending": False, "created_at": t_oldest},
+        ],
+        "flashcard_reviews": [
+            {"id": "r1", "vocabulary_id": "v-due-2", "next_review_at": t_newer,
+             "interval_days": 1, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
+            {"id": "r2", "vocabulary_id": "v-due-1", "next_review_at": t_oldest,
+             "interval_days": 0, "ease_factor": 2.3, "review_count": 2, "lapse_count": 0},
+            {"id": "r3", "vocabulary_id": "v-future", "next_review_at": t_future,
+             "interval_days": 4, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
+            {"id": "r4", "vocabulary_id": "v-archived", "next_review_at": t_oldest,
+             "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
+            {"id": "r5", "vocabulary_id": "v-skipped", "next_review_at": t_oldest,
+             "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
+            {"id": "r6", "vocabulary_id": "v-pending", "next_review_at": t_oldest,
+             "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
+            {"id": "r7", "vocabulary_id": "v-needs-rev", "next_review_at": t_oldest,
+             "interval_days": 0, "ease_factor": 2.5, "review_count": 1, "lapse_count": 0},
+            {"id": "r8", "vocabulary_id": "v-lapse-only", "next_review_at": t_future,
+             "interval_days": 3, "ease_factor": 2.1, "review_count": 3, "lapse_count": 2},
+        ],
+        "flashcard_stacks": [],
+        "flashcard_cards": [],
+    }
+    db = _FakeDB(tables)
+
+    async def _fake_auth(_authz):
+        return {"id": "learner-1"}
+
+    def _gate(_uid):
+        if not enabled:
+            raise HTTPException(403, "Flashcards disabled")
+
+    monkeypatch.setattr(fc, "get_supabase_user", _fake_auth)
+    monkeypatch.setattr(fc, "_require_flashcards_enabled", _gate)
+    monkeypatch.setattr(fc, "_user_sb", lambda _token: db)
+    monkeypatch.setattr(fc, "_audio_by_headword", lambda _words: {})
+    return db
+
+
+def test_auto_due_first_in_stacks_matches_detail_due_count_and_ordered_cards(monkeypatch):
+    _setup(monkeypatch, enabled=True)
+
+    stacks_out = _run(fc.list_stacks(authorization="Bearer jwt"))
+    auto_ids = [s["id"] for s in stacks_out["stacks"]]
+    assert auto_ids == ["auto:due", "auto:all_vocab", "auto:recent", "auto:needs_review"]
+    assert stacks_out["stacks"][0]["name"] == "Đến hạn hôm nay"
+    assert stacks_out["stacks"][0]["card_count"] == 2
+    assert stacks_out["stacks"][1]["card_count"] == 5  # excludes archived/skipped/pending
+    assert stacks_out["stacks"][3]["card_count"] == 1  # lapse_count > 0 only
+
+    detail_due = _run(fc.get_stack("auto:due", authorization="Bearer jwt"))
+    due_count = _run(fc.get_due_count(authorization="Bearer jwt"))
+    assert detail_due == {
+        "id": "auto:due", "name": "Đến hạn hôm nay", "type": "auto", "card_count": 2,
+    }
+    assert due_count == {"count": 2}
+
+    cards_out = _run(fc.list_cards_in_stack("auto:due", authorization="Bearer jwt"))
+    assert cards_out["stack_id"] == "auto:due"
+    # Ordered earliest next_review_at first; excludes non-due, archived, skipped, pending, needs_review.
+    assert [c["id"] for c in cards_out["cards"]] == ["v-due-1", "v-due-2"]
+
+
+def test_unknown_auto_stack_returns_404_and_flag_off_blocks_all(monkeypatch):
+    _setup(monkeypatch, enabled=True)
+    for call in (
+        fc.get_stack("auto:foo", authorization="Bearer jwt"),
+        fc.list_cards_in_stack("auto:foo", authorization="Bearer jwt"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _run(call)
+        assert exc.value.status_code == 404
+
+    _setup(monkeypatch, enabled=False)
+    for call in (
+        fc.list_stacks(authorization="Bearer jwt"),
+        fc.get_stack("auto:due", authorization="Bearer jwt"),
+        fc.list_cards_in_stack("auto:due", authorization="Bearer jwt"),
+        fc.get_due_count(authorization="Bearer jwt"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            _run(call)
+        assert exc.value.status_code == 403
