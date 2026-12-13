@@ -79,9 +79,10 @@ describe('helpers', () => {
     expect(listeningAudioStatus({ ...audio, policy: 'practice' })).toBe('Practice audio playing');
   });
 
-  it('LIS-AUDIO-BUFFERING-1: buffering status keeps timestamps and yields to ended/practice', () => {
+  it('LIS-AUDIO-BUFFERING-1: buffering status keeps timestamps and yields to ended/error/practice', () => {
     const audio = { policy: 'test' as const, playing: true, started: true, ended: false, current: 750, duration: 1800, buffering: true };
     expect(listeningAudioStatus(audio)).toBe('Audio loading (slow connection) · 12:30 / 30:00');
+    expect(listeningAudioStatus({ ...audio, error: 'Unable to load audio.' })).toBe('Audio interrupted · Reload audio');
     expect(listeningAudioStatus({ ...audio, ended: true })).toBe('Audio has ended');
     expect(listeningAudioStatus({ ...audio, policy: 'practice' })).toBe('Practice audio playing');
     expect(listeningAudioStatus({ ...audio, policy: 'practice', playing: false })).toBe('Practice audio ready');
@@ -194,6 +195,10 @@ describe('ListeningTestRoom', () => {
     expect(subtitle.closest('[aria-live]')).toBeNull();
     // playerState stays in playing rather than switching ExamRoomAudioPlayer into loading skeleton.
     expect(container.querySelector('[data-audio-state]')?.getAttribute('data-audio-state')).not.toBe('loading');
+
+    rerender(<ListeningTestRoom {...props({ audio: { ...props().audio, buffering: true, error: 'Unable to load audio.' } })} />);
+    expect(live.textContent).toBe('');
+    expect(screen.getAllByText(/Part 2 of 4 · Audio interrupted · Reload audio/).length).toBeGreaterThan(0);
 
     rerender(<ListeningTestRoom {...props({ audio: { ...props().audio, buffering: true, ended: true } })} />);
     expect(live.textContent).toBe('');

@@ -192,28 +192,45 @@ describe('LIS-AUDIO-BUFFERING-1 — ListeningTestSession buffering lifecycle', (
     const subtitle = screen.getAllByText(/Audio loading \(slow connection\) · 0:42/)[0];
     expect(subtitle.closest('[aria-live]')).toBeNull();
 
-    // Error + reload increments audioReloadKey (and changes audio_url), resetting buffering cleanly.
+    // Error cancels an in-flight waiting timer, suppresses buffering for stale waiting, and prioritizes error until retry.
     testData = makeTestData('https://fixture.test/audio-v2.wav');
-    act(() => {
-      fireEvent(audio, new Event('waiting'));
-    });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(srRegion.textContent).toBe('Audio loading, slow connection');
-
-    // Trigger Reload audio via error -> Reload audio button (increments audioReloadKey).
+    act(() => { fireEvent(audio, new Event('waiting')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     act(() => { fireEvent(audio, new Event('error')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(srRegion.textContent).toBe('');
+    expect(screen.getAllByText(/Audio interrupted · Reload audio/).length).toBeGreaterThan(0);
 
-    // Re-enter buffering, then trigger online event while audioError is set so retryAudio() bumps audioReloadKey while buffering was just re-armed.
+    // `error -> stale waiting` must NOT schedule buffering or show loading status while Reload audio is shown.
+    act(() => { fireEvent(audio, new Event('waiting')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+    expect(srRegion.textContent).toBe('');
+    expect(screen.queryByText(/Audio loading \(slow connection\)/)).toBeNull();
+    expect(screen.getAllByText(/Audio interrupted · Reload audio/).length).toBeGreaterThan(0);
+
+    // Retry mounts a fresh audio element; stale waiting on old element stays ignored, while `retry -> new waiting -> playing` announces and clears.
+    const reloadBtn = screen.getByRole('button', { name: 'Reload audio' });
+    await act(async () => {
+      fireEvent.click(reloadBtn);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const reloadedAudio = container.querySelector('audio') as HTMLAudioElement;
+    expect(reloadedAudio).not.toBeNull();
+    expect(reloadedAudio).not.toBe(audio);
+
     act(() => { fireEvent(audio, new Event('waiting')); });
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(srRegion.textContent).toBe('Audio loading, slow connection');
-    await act(async () => {
-      window.dispatchEvent(new Event('online'));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
     expect(srRegion.textContent).toBe('');
+
+    act(() => { fireEvent(reloadedAudio, new Event('waiting')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(screen.getAllByText(/Audio loading \(slow connection\) · /).length).toBeGreaterThan(0);
+    expect(srRegion.textContent).toBe('Audio loading, slow connection');
+
+    act(() => { fireEvent(reloadedAudio, new Event('playing')); });
+    expect(srRegion.textContent).toBe('');
+    expect(screen.queryByText(/Audio loading \(slow connection\)/)).toBeNull();
     observer.disconnect();
   });
 });

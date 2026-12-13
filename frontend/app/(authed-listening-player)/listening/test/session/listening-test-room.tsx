@@ -126,10 +126,11 @@ export function listeningRoomSaveStatus(saveStates: Map<number, SaveState>, last
 
 /** FR-004: audio progress in words; Listening has no server clock, so no "Time remaining". */
 export function listeningAudioStatus(
-  audio: Pick<ListeningRoomAudio, 'policy' | 'playing' | 'started' | 'ended' | 'current' | 'duration' | 'buffering'>,
+  audio: Pick<ListeningRoomAudio, 'policy' | 'playing' | 'started' | 'ended' | 'current' | 'duration' | 'buffering'> & { error?: string },
 ) {
   if (audio.policy === 'practice') return audio.playing ? 'Practice audio playing' : 'Practice audio ready';
   if (audio.ended) return 'Audio has ended';
+  if (audio.error) return 'Audio interrupted · Reload audio';
   if (audio.buffering) return `Audio loading (slow connection) · ${formatTime(audio.current)} / ${formatTime(audio.duration)}`;
   if (audio.playing) return `Audio ${formatTime(audio.current)} / ${formatTime(audio.duration)}`;
   return audio.started ? 'Audio paused by the browser' : 'Audio ready';
@@ -239,7 +240,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       </label>
       {audio.element}
       <span className="sr-only" aria-live="polite">
-        {audio.policy !== 'practice' && audio.buffering && !audio.ended ? 'Audio loading, slow connection' : ''}
+        {audio.policy !== 'practice' && !audio.error && !audio.ended && audio.buffering ? 'Audio loading, slow connection' : ''}
       </span>
     </section>
     {lease?.lost ? <section className="error-banner" role="alert" data-lease-lost>
