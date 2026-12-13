@@ -1667,22 +1667,39 @@ class GeminiWritingGrader:
         `sentenceStructureAnalysis` ({sentenceUpgrades: [...]}) and
         `lexicalAnalysis` ({wordsToUpgrade: [...]}) are dict-typed in
         WritingFeedback; providers sometimes drop the wrapper and return the
-        inner list directly, or emit `{}` / `[]` when omitting a section.
-        Non-empty bare lists wrap into `{inner_key: val}`; empty `{}` / `[]` or
-        empty `{inner_key: []}` collapse to `None` so validation recovers valid
-        JSON without hiding missing L3–L5 sections from `validate_level_coverage`.
+        inner list directly, or emit `{}` / `[]` / malformed empty dicts.
+        Non-empty bare lists wrap into `{inner_key: val}`; empty or invalid-shape
+        dicts without usable content (besides populated Phase-1.5c keys on
+        `sentenceStructureAnalysis`) collapse to `None` so validation recovers
+        valid JSON without masking missing L3–L5 sections from
+        `validate_level_coverage`.
         """
-        for field, inner_key in (
-            ("sentenceStructureAnalysis", "sentenceUpgrades"),
-            ("lexicalAnalysis", "wordsToUpgrade"),
-        ):
-            val = data.get(field)
-            if isinstance(val, list):
-                data[field] = None if len(val) == 0 else {inner_key: val}
-            elif isinstance(val, dict):
-                inner = val.get(inner_key)
-                if len(val) == 0 or (len(val) == 1 and isinstance(inner, list) and len(inner) == 0):
-                    data[field] = None
+        lex = data.get("lexicalAnalysis")
+        if isinstance(lex, list):
+            data["lexicalAnalysis"] = None if len(lex) == 0 else {"wordsToUpgrade": lex}
+        elif isinstance(lex, dict):
+            words = lex.get("wordsToUpgrade")
+            if not (isinstance(words, list) and len(words) > 0):
+                data["lexicalAnalysis"] = None
+
+        ss = data.get("sentenceStructureAnalysis")
+        if isinstance(ss, list):
+            data["sentenceStructureAnalysis"] = None if len(ss) == 0 else {"sentenceUpgrades": ss}
+        elif isinstance(ss, dict):
+            upgrades = ss.get("sentenceUpgrades")
+            has_upgrades = isinstance(upgrades, list) and len(upgrades) > 0
+            has_phase15c = any(
+                bool(ss.get(k))
+                for k in (
+                    "summary",
+                    "common_issues",
+                    "complexity_indicator",
+                    "current_essay_observation",
+                    "focus_theme",
+                )
+            )
+            if not (has_upgrades or has_phase15c):
+                data["sentenceStructureAnalysis"] = None
 
     @staticmethod
     def _run_cost(served_cost: Optional[float], attempts: list) -> Optional[float]:

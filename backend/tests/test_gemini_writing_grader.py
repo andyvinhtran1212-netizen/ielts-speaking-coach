@@ -1504,15 +1504,9 @@ def test_parse_response_recovers_trailing_commas_and_empty_lexical_dict():
             grader._parse_response(bad, schema=GeneratedWritingFeedback)
 
 
-@pytest.mark.parametrize("level", [4, 5])
-@pytest.mark.parametrize("empty_lexical", [{}, [], {"wordsToUpgrade": []}])
-def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(level, empty_lexical):
-    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
-    from services.gemini_writing_grader import GeminiWritingGrader
-
-    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
-    base_payload = json.loads(GOOD_CLAUDE)
-    base_payload.update({
+def _l4_full_payload():
+    payload = json.loads(GOOD_CLAUDE)
+    payload.update({
         "coherenceAnalysis": [{
             "location": "Body 1",
             "issue": "Abrupt jump",
@@ -1532,39 +1526,113 @@ def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(lev
             "suggestion": "Add nuance",
             "context": {"insertionPoint": "Body 2", "reasoning": "Strengthens balance"},
         },
-        "sentenceStructureAnalysis": {
-            "sentenceUpgrades": [{"original": "A. B.", "rewritten": "A, so B.", "explanation": "Link"}],
-        },
-    })
-
-    empty_payload = {**base_payload, "lexicalAnalysis": empty_lexical}
-    parsed = grader._parse_response(json.dumps(empty_payload), schema=GeneratedWritingFeedback)
-    assert parsed.lexicalAnalysis is None
-    assert validate_level_coverage(parsed, level=level, task_type="task2") == ["lexicalAnalysis"]
-
-    full_payload = {
-        **base_payload,
         "lexicalAnalysis": [{
             "original": "good",
             "context": "good idea",
             "suggestions": ["sound"],
             "category": "Adjective",
         }],
-    }
-    full_parsed = grader._parse_response(json.dumps(full_payload), schema=GeneratedWritingFeedback)
+        "sentenceStructureAnalysis": {
+            "sentenceUpgrades": [{"original": "A. B.", "rewritten": "A, so B.", "explanation": "Link"}],
+        },
+    })
+    return payload
+
+
+@pytest.mark.parametrize("level", [4, 5])
+@pytest.mark.parametrize(
+    "empty_lexical",
+    [
+        {},
+        [],
+        {"wordsToUpgrade": []},
+        {"wordsToUpgrade": [], "extra": "x"},
+        {"wordsToUpgrade": None},
+        {"wordsToUpgrade": {}},
+        {"extra": "x"},
+    ],
+)
+def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(level, empty_lexical):
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base_payload = _l4_full_payload()
+
+    parsed = grader._parse_response(
+        json.dumps({**base_payload, "lexicalAnalysis": empty_lexical}),
+        schema=GeneratedWritingFeedback,
+    )
+    assert parsed.lexicalAnalysis is None
+    assert validate_level_coverage(parsed, level=level, task_type="task2") == ["lexicalAnalysis"]
+
+    full_parsed = grader._parse_response(json.dumps(base_payload), schema=GeneratedWritingFeedback)
     assert full_parsed.lexicalAnalysis is not None
     assert validate_level_coverage(full_parsed, level=level, task_type="task2") == []
+
+
+@pytest.mark.parametrize("level", [3, 4, 5])
+@pytest.mark.parametrize(
+    "empty_sentence",
+    [
+        {},
+        [],
+        {"sentenceUpgrades": None},
+        {"sentenceUpgrades": {}},
+        {"sentenceUpgrades": [], "extra": "x"},
+        {"unknown": "x"},
+    ],
+)
+def test_empty_sentence_structure_survives_parser_and_reports_missing_coverage(level, empty_sentence):
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base_payload = _l4_full_payload()
+
+    parsed = grader._parse_response(
+        json.dumps({**base_payload, "sentenceStructureAnalysis": empty_sentence}),
+        schema=GeneratedWritingFeedback,
+    )
+    assert parsed.sentenceStructureAnalysis is None
+    assert validate_level_coverage(parsed, level=level, task_type="task2") == ["sentenceStructureAnalysis"]
+
+    phase15c_parsed = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {"summary": "Custom summary", "sentenceUpgrades": []},
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert phase15c_parsed.sentenceStructureAnalysis is not None
+    assert validate_level_coverage(phase15c_parsed, level=level, task_type="task2") == []
 
 
 def test_validate_writing_grounding_accepts_prompt_proposal_pattern():
     import copy
     from models.writing_feedback import WritingFeedback
-    from services.writing_feedback_grounding import validate_writing_grounding
+    from services.writing_feedback_grounding import (
+        UngroundedWritingFeedbackError,
+        validate_writing_grounding,
+    )
 
     essay = "Public libraries provide free access to big data and good knowledge for residents."
-    payload = copy.deepcopy(VALID_FEEDBACK)
-    payload["mistakeAnalysis"] = []
-    payload["criteriaFeedback"]["lexicalResource"]["feedback"] = (
-        "Nên dùng 'valuable knowledge' thay cho 'good knowledge'."
-    )
-    validate_writing_grounding(WritingFeedback(**payload), essay)
+    for accepted in (
+        "Nên dùng 'valuable knowledge' thay cho 'good knowledge'.",
+        "Có thể dùng 'valuable knowledge' thay cho 'good knowledge'.",
+    ):
+        payload = copy.deepcopy(VALID_FEEDBACK)
+        payload["mistakeAnalysis"] = []
+        payload["criteriaFeedback"]["lexicalResource"]["feedback"] = accepted
+        validate_writing_grounding(WritingFeedback(**payload), essay)
+
+    for rejected in (
+        "Em dùng 'valuable knowledge' phù hợp.",
+        "Khuyến nghị sử dụng 'valuable knowledge'.",
+        "Nâng cấp 'good knowledge' thành 'valuable knowledge'.",
+    ):
+        payload = copy.deepcopy(VALID_FEEDBACK)
+        payload["mistakeAnalysis"] = []
+        payload["criteriaFeedback"]["lexicalResource"]["feedback"] = rejected
+        with pytest.raises(UngroundedWritingFeedbackError):
+            validate_writing_grounding(WritingFeedback(**payload), essay)
