@@ -224,7 +224,7 @@ export function MicCheck({
         padding: 'var(--av-space-3, 12px)',
         borderRadius: 'var(--av-radius-lg, 12px)',
         border: '1px solid var(--av-border-subtle)',
-        background: 'var(--av-surface-subtle, var(--av-surface-base))',
+        background: 'var(--av-surface-sunken)',
       }}
     >
       {phase === 'idle' || phase === 'error' ? (
@@ -326,7 +326,7 @@ export function MicCheck({
           style={{
             margin: '8px 0 0',
             fontSize: 'var(--av-fs-xs, 12px)',
-            color: 'var(--av-danger, var(--av-text-primary))',
+            color: 'var(--av-error)',
           }}
         >
           {errorMessage}
