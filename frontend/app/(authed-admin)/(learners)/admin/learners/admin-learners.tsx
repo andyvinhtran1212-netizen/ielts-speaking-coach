@@ -95,6 +95,20 @@ export function AdminLearners() {
       const out = await getLearnerDirectory(directoryApiQuery(s));
       if (id !== sequence.current) return false;
       setData(out);
+      if (out?.items?.length) {
+        setSelected((prev) => {
+          if (!prev.size) return prev;
+          let changed = false;
+          const next = new Map(prev);
+          for (const row of out.items) {
+            if (next.has(row.ref)) {
+              next.set(row.ref, row);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
       return true;
     } catch (caught) {
       if (id !== sequence.current) return false;

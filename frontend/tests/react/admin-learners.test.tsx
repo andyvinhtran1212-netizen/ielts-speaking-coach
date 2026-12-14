@@ -354,4 +354,80 @@ describe('AdminLearners', () => {
     expect((within(bar).getByRole('button', { name: 'Xuất danh sách (CSV)' }) as HTMLButtonElement).disabled).toBe(false);
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  it('refreshes selected row snapshots when revisiting a page or reloading so CSV exports up-to-date data', async () => {
+    let page1Visit = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/cohorts')) return Promise.resolve({ cohorts: [{ id: C, name: 'Tue–Thu 19:30', is_active: true }] });
+      if (path.includes('page=2')) {
+        return Promise.resolve(page({
+          items: [row('u-26', { name: 'Trang2 C', last_active_at: '2026-11-20T10:00:00Z' })],
+          total: 30,
+          page: 2,
+        }));
+      }
+      page1Visit += 1;
+      const updated = page1Visit >= 2;
+      return Promise.resolve(page({
+        items: [row('u-1', {
+          name: 'Trang1 A',
+          cohorts: updated ? [{ id: C, name: 'Lớp Mới Nâng Cấp' }] : [{ id: C, name: 'Lớp Cũ' }],
+          credits_left: updated ? 9 : 2,
+          last_active_at: updated ? '2026-12-01T10:00:00Z' : '2026-11-10T10:00:00Z',
+        })],
+        total: 30,
+        page: 1,
+      }));
+    });
+
+    const capturedBlobs: Blob[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn((blob: Blob) => { capturedBlobs.push(blob); return 'blob:csv-sync'; }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      const view = render(<AdminLearners />);
+      await screen.findByText('Lớp Cũ');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Trang1 A' }));
+
+      // Go to page 2 and select another learner so off-page row stays preserved.
+      nav.search = 'page=2';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Trang2 C');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Trang2 C' }));
+
+      // Return to page 1 where API now returns updated cohort, credits, and last_active_at for u-1.
+      nav.search = 'page=1';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Lớp Mới Nâng Cấp');
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 2 người (1 người ở trang khác)');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Xuất danh sách (CSV)' }));
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(capturedBlobs).toHaveLength(1);
+      const csvBuf = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(capturedBlobs[0]);
+      });
+      const csvText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvBuf);
+      const csvLines = csvText.replace(/^\uFEFF/, '').trim().split('\r\n');
+      expect(csvLines).toHaveLength(3);
+      expect(csvLines[1]).toContain('Lớp Mới Nâng Cấp');
+      expect(csvLines[1]).toContain(',9,01/12/2026,');
+      expect(csvLines[1]).not.toContain('Lớp Cũ');
+      expect(csvLines[2]).toContain('Trang2 C');
+      expect(csvLines[2]).toContain('20/11/2026');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: origCreateObjectURL });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: origRevokeObjectURL });
+      clickSpy.mockRestore();
+    }
+  });
 });
