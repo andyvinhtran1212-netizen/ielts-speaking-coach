@@ -20,11 +20,10 @@ export default async function ReadingEntryPage({ searchParams }: { searchParams:
   const params = await searchParams;
   if (params.hub !== '1') redirect('/reading/vocab');
   return (
-    <>
+    <ReadingHubEntry>
       {/* Chrome chung: nó nạp hồ sơ /auth/me mà cờ learner_v2 đọc. */}
       {/* @ts-ignore */}
       <aver-chrome active="reading" />
-      <ReadingHubEntry />
-    </>
+    </ReadingHubEntry>
   );
 }

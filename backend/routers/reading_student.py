@@ -96,6 +96,16 @@ _SKILL_TAG_VALUES = {
     "vocabulary_in_context", "reference_cohesion", "writer_view_TFNG",
 }
 _EXCERPT_CHARS = 180
+_EXCERPT_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
+_EXCERPT_STANDALONE_LABEL_RE = re.compile(
+    r"^\s*(?:\*\*|__)?[A-Z][.:)]?(?:\*\*|__)?[.:)]?\s*$"
+)
+_EXCERPT_INLINE_BOLD_LABEL_RE = re.compile(
+    r"^\s*(?:\*\*|__)[A-Z][.:)]?(?:\*\*|__)[.:)]?\s+"
+)
+_EXCERPT_RULE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,})\s*$")
+_EXCERPT_MD_MARKERS_RE = re.compile(r"[#>*_`~\[\]()]")
+_EXCERPT_WHITESPACE_RE = re.compile(r"\s+")
 
 
 async def _require_auth(authorization: str | None) -> dict:
@@ -336,13 +346,35 @@ def _resolve_share(test_id_or_token: str, *, by_token: bool) -> dict:
     return test
 
 
+def _plain_excerpt_text(text: str) -> str:
+    """Strip inline markdown punctuation and collapse whitespace."""
+    s = _EXCERPT_MD_MARKERS_RE.sub("", text)
+    return _EXCERPT_WHITESPACE_RE.sub(" ", s).strip()
+
+
 def _excerpt(body_markdown: str | None) -> str:
     """First ~180 chars of the passage body as a plain-text card preview.
-    Strips heading/emphasis markers so the card reads cleanly."""
-    import re
-    s = (body_markdown or "").strip()
-    s = re.sub(r"[#>*_`~\[\]()]", "", s)          # drop common markdown markers
-    s = re.sub(r"\s+", " ", s).strip()
+    Strips heading, divider, and paragraph-label lines before flattening so
+    reading cards begin with the passage prose."""
+    raw = (body_markdown or "").strip()
+    if not raw:
+        return ""
+
+    kept: list[str] = []
+    for line in raw.splitlines():
+        if (
+            _EXCERPT_HEADING_RE.match(line)
+            or _EXCERPT_RULE_RE.match(line)
+            or _EXCERPT_STANDALONE_LABEL_RE.match(line)
+        ):
+            continue
+        cleaned_line = _EXCERPT_INLINE_BOLD_LABEL_RE.sub("", line, count=1)
+        if cleaned_line.strip():
+            kept.append(cleaned_line)
+
+    s = _plain_excerpt_text("\n".join(kept)) if kept else ""
+    if not s:
+        s = _plain_excerpt_text(raw)
     return s[:_EXCERPT_CHARS] + ("…" if len(s) > _EXCERPT_CHARS else "")
 
 
@@ -1879,7 +1911,7 @@ def _assemble_reading_review(
     else:
         test_res = (
             supabase_admin.table("reading_tests")
-            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only,metadata")
+            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only,time_limit_minutes,metadata")
             .eq("id", test_uuid).limit(1).execute()
         )
         test_row = (test_res.data or [{}])[0]
@@ -1988,6 +2020,7 @@ def _assemble_reading_review(
     for passage in passages:
         passage.pop("metadata", None)
 
+    is_admin_preview = bool(attempt.get("_admin_preview"))
     return {
         **({"test_type": "mini"} if test_row.get("test_type") == "mini" else {}),
         "attempt_id":       attempt_id,
@@ -1999,6 +2032,11 @@ def _assemble_reading_review(
             _can_self_practice_reading_sync(attempt, test_row, viewer_user_id=viewer_user_id)
             if check_self_practice else False
         ),
+        "sitting_id":       None if is_admin_preview else attempt.get("sitting_id"),
+        # Admin preview uses a synthetic blank attempt (admin_reading.py); keep
+        # timing fields explicitly None so no paper time_limit leaks as fake data.
+        "time_spent_seconds": None if is_admin_preview else attempt.get("time_spent_seconds"),
+        "time_limit_minutes": None if is_admin_preview else test_row.get("time_limit_minutes"),
         "score":            attempt.get("score"),
         "max_score":        len(grading),
         "band_estimate":    attempt.get("band_estimate"),

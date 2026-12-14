@@ -67,6 +67,7 @@ class StudentTodayResponse(BaseModel):
     assigned_total_open: int = 0
     assigned_due_soon: int = 0
     assigned_due_later: int = 0
+    assigned_overdue_old: int = 0
     resume: list[TodayResumeItem] = Field(default_factory=list)
     state: Literal["learning", "first_day", "order_pending", "no_course"]
     banner: Optional[Literal["expiring", "expired", "out_of_credits"]] = None

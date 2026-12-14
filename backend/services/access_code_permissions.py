@@ -469,32 +469,40 @@ def get_user_session_quota(user_id: UUID | str) -> dict:
     return {"used": used, "limit": limit, "remaining": max(0, limit - used), "unlimited": False}
 
 
+_COMPLETED_COUNTS_CHUNK_SIZE = 500
+
+
 def get_completed_session_counts(user_ids: list) -> dict:
-    """Batched completed-session counts for many users — ONE GROUP BY query via
-    the fn_completed_session_counts RPC (no N+1, no 1000-row cap). Used by the
+    """Batched completed-session counts for many users via the
+    fn_completed_session_counts GROUP BY RPC in chunks of 500 user IDs
+    (staying below PostgREST's ~1000-row response cap without N+1). Used by the
     admin codes list so its "used" matches enforcement exactly.
 
-    Falls back to per-user count='exact' if the RPC is absent (pre-migration 098;
-    Lesson 11 — deploy & apply). Returns {user_id: completed_count}; users with
-    zero completed sessions are simply absent (callers default to 0)."""
-    uids = [str(u) for u in (user_ids or []) if u]
+    Falls back to per-user count='exact' for any chunk where the RPC fails or
+    is absent (pre-migration 098; Lesson 11 — deploy & apply). Returns
+    {user_id: completed_count}; users with zero completed sessions are simply
+    absent (callers default to 0)."""
+    uids = list(dict.fromkeys(str(u) for u in (user_ids or []) if u))
     if not uids:
         return {}
-    try:
-        res = supabase_admin.rpc("fn_completed_session_counts", {"p_uids": uids}).execute()
-        return {row["user_id"]: int(row["n"]) for row in (res.data or [])}
-    except Exception as e:
-        logger.warning(
-            "fn_completed_session_counts RPC unavailable, falling back to per-user "
-            "count='exact': %s", e,
-        )
-        counts: dict[str, int] = {}
-        for uid in uids:
-            try:
-                counts[uid] = get_user_completed_session_count(uid)
-            except Exception as e2:
-                logger.warning("completed-count fallback failed for %s: %s", uid, e2)
-        return counts
+    counts: dict[str, int] = {}
+    for start in range(0, len(uids), _COMPLETED_COUNTS_CHUNK_SIZE):
+        chunk = uids[start : start + _COMPLETED_COUNTS_CHUNK_SIZE]
+        try:
+            res = supabase_admin.rpc("fn_completed_session_counts", {"p_uids": chunk}).execute()
+            for row in (res.data or []):
+                counts[row["user_id"]] = int(row["n"])
+        except Exception as e:
+            logger.warning(
+                "fn_completed_session_counts RPC unavailable, falling back to per-user "
+                "count='exact': %s", e,
+            )
+            for uid in chunk:
+                try:
+                    counts[uid] = get_user_completed_session_count(uid)
+                except Exception as e2:
+                    logger.warning("completed-count fallback failed for %s: %s", uid, e2)
+    return counts
 
 
 def get_users_code_summary(user_ids: list) -> dict:

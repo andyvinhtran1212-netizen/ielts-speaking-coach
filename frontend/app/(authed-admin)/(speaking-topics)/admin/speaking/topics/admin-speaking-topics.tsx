@@ -437,7 +437,7 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
 
   const Shell = embedded ? 'div' : 'main';
   return <Shell className="ast-shell">
-    {!embedded && <header className="ast-header"><div><p className="acd-eyebrow">Speaking · Content operations</p><h1>Topics & questions</h1><p>Quản lý thư viện câu hỏi theo Part, kiểm soát AI và giữ mọi trạng thái khớp dữ liệu máy chủ.</p></div><a className="adm-btn-secondary" href="/admin/speaking">← Speaking workspace</a></header>}
+    {!embedded && <header className="ast-header"><div><p className="acd-eyebrow">Speaking · Vận hành nội dung</p><h1>Topics & questions</h1><p>Quản lý thư viện câu hỏi theo Part, kiểm soát AI và giữ mọi trạng thái khớp dữ liệu máy chủ.</p></div><a className="adm-btn-secondary" href="/admin/speaking">← Khu vực Speaking</a></header>}
 
     <section className="ast-overview" aria-label="Tổng quan thư viện">
       <div><span>Tổng topic</span><strong>{rows.length}</strong><small>{rows.filter((row) => row.isActive).length} đang bật</small></div>
@@ -472,7 +472,7 @@ export function AdminSpeakingTopics({ embedded = false, hideBulkImport = false, 
         })}</tbody></table></div>}
       </section>
 
-      {selectedTopic && <aside className="ast-detail" aria-labelledby="ast-detail-title" onKeyDown={detailKeyDown}><header><div><p className="acd-eyebrow">Part {selectedTopic.part} · Question library</p><h2 id="ast-detail-title" ref={detailHeadingRef} tabIndex={-1}>{selectedTopic.title}</h2><p>{selectedTopic.category || 'Chưa phân loại'}</p></div><button className="acd-icon-button" type="button" aria-label="Đóng chi tiết topic" disabled={busy} onClick={() => navigate(part, search, null)}>×</button></header>
+      {selectedTopic && <aside className="ast-detail" aria-labelledby="ast-detail-title" onKeyDown={detailKeyDown}><header><div><p className="acd-eyebrow">Part {selectedTopic.part} · Kho câu hỏi</p><h2 id="ast-detail-title" ref={detailHeadingRef} tabIndex={-1}>{selectedTopic.title}</h2><p>{selectedTopic.category || 'Chưa phân loại'}</p></div><button className="acd-icon-button" type="button" aria-label="Đóng chi tiết topic" disabled={busy} onClick={() => navigate(part, search, null)}>×</button></header>
         <div className="ast-detail__actions"><button className="adm-btn-primary" type="button" onClick={() => openQuestionEditor(null)}>+ Thêm câu hỏi</button><button className="adm-btn-secondary" type="button" disabled={busy || selectedTopic.questionMetadataLookupFailed} onClick={() => setConfirming({ kind: 'generate', topic: selectedTopic, mode: 'missing_only' })}>AI sinh khi trống</button><button className="adm-btn-danger" type="button" disabled={busy} onClick={() => setConfirming({ kind: 'generate', topic: selectedTopic, mode: 'replace_all' })}>AI thay toàn bộ</button></div>
         {questionsError && <div className="ast-warning" role="alert"><strong>Không tải được câu hỏi.</strong><span>{questionsError}</span><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void loadQuestions(selectedTopic.id)}>Thử lại</button></div>}
         {questionsLoading && !questions && <div className="acd-state"><strong>Đang tải câu hỏi…</strong><span>Không giả dữ liệu lỗi thành danh sách trống.</span></div>}

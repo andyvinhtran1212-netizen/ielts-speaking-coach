@@ -66,10 +66,40 @@ it('guest, open course: one primary "Đăng ký khoá này" through login, the f
   const get = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement);
   const points = get.getAllByRole('listitem');
   expect(points).toHaveLength(3);
-  expect(points[1].textContent).toMatch(/40 lượt chấm AI/);
+  expect(points[1].textContent).toMatch(/40 lượt chấm AI, Writing và Speaking của khoá này dùng chung lượt/);
+  expect(points[1].textContent).toContain('(Dùng trong 180 ngày kể từ ngày mở khoá)');
   expect(points[2].textContent).toMatch(/toàn bộ lượt chưa dùng/);
   expect(points[2].textContent).toMatch(/60 ngày/);
+  expect(document.body.textContent).not.toContain('hạn dùng:');
   expect(calls).toEqual([]);
+});
+
+it('D-101: renders accurate credit-scope copy across single-skill, 0-credit, and empty-features courses while preserving 3 WhatYouGet points', () => {
+  // Single skill (Writing) -> chỉ dùng cho Writing, no duplicate "hạn dùng:"
+  render(<CoursePage course={{ ...OPEN, features: ['writing'], credits_expire_note: 'Dùng trong 180 ngày kể từ ngày mở khoá' }} />);
+  let points = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement).getAllByRole('listitem');
+  expect(points).toHaveLength(3);
+  expect(points[1].textContent).toBe('40 lượt chấm AI, chỉ dùng cho Writing (Dùng trong 180 ngày kể từ ngày mở khoá).');
+  const creditSection = screen.getByRole('heading', { name: 'Lượt chấm AI dùng vào đâu' }).parentElement as HTMLElement;
+  expect(creditSection.textContent).toContain('chỉ dùng cho Writing');
+  expect(creditSection.textContent).toContain('(Dùng trong 180 ngày kể từ ngày mở khoá)');
+  expect(document.body.textContent).not.toContain('hạn dùng:');
+
+  // 0 credits -> never claims shared Writing+Speaking pool, keeps 3 FR-024 points
+  cleanup();
+  render(<CoursePage course={{ ...OPEN, ai_credits: 0, features: ['reading', 'grammar'] }} />);
+  points = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement).getAllByRole('listitem');
+  expect(points).toHaveLength(3);
+  expect(points[1].textContent).toBe('Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.');
+  expect(screen.queryByRole('heading', { name: 'Lượt chấm AI dùng vào đâu' })).toBeNull();
+
+  // Missing/empty features with credits -> does not assert Writing or Speaking
+  cleanup();
+  render(<CoursePage course={{ ...OPEN, features: [] }} />);
+  points = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement).getAllByRole('listitem');
+  expect(points).toHaveLength(3);
+  expect(points[1].textContent).toBe('40 lượt chấm AI (Dùng trong 180 ngày kể từ ngày mở khoá).');
+  expect(points[1].textContent).not.toMatch(/Writing|Speaking/);
 });
 
 it('guest: chapters 1 and 2 open, buttons toggle with aria-expanded, only "Học thử" lessons are links', () => {

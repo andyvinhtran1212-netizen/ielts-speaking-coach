@@ -143,6 +143,7 @@ from routers.mock_corrections import (
     router as mock_corrections_router,
     admin_router as admin_mock_corrections_router,
 )
+from routers.speaking_insights import router as speaking_insights_router
 
 # Configure logging to emit INFO+ to stdout (Railway captures stdout).
 # Sprint 6.6: backend never called basicConfig before, so Python defaulted
@@ -403,6 +404,7 @@ app.include_router(admin_mock_corrections_router)
 app.include_router(health_router)
 app.include_router(dashboard_router, dependencies=_ACTIVE_LEARNER)
 app.include_router(student_home_router, dependencies=_ACTIVE_LEARNER)
+app.include_router(speaking_insights_router, dependencies=_ACTIVE_LEARNER)
 
 
 # ── Public stats — no auth, for the marketing landing page ────────────

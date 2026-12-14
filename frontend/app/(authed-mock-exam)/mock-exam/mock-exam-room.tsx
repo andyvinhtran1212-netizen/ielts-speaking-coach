@@ -3,8 +3,9 @@
 // EXAMMOCK-0071 T002 (G08-T16): the exam-room branch of the mock runner. It only
 // draws: every request, the clock, collection and submit stay in
 // mock-exam-runner.tsx and arrive here as state and callbacks (FR-002).
-import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
+import { MicCheck, type MicCheckCopy } from '@/components/learner/mic-check';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
 import type { ExamRoomSaveStatus, ExamRoomSubmitOutcome } from '@/components/exam-room/types';
 import { Button } from '@/components/ui/button';
@@ -128,6 +129,31 @@ export const MOCK_ROOM_COPY = {
     vi: `Bài của bạn đã tới máy chủ. Kết quả dự kiến có sau ${days} ngày và sẽ hiện ở trang Thi thử.`,
   }),
   speaking: { en: 'Complete the three-part Speaking section to finish the test.', vi: 'Hãy làm phần Speaking ba phần để hoàn thành bài thi.' },
+  micCheck: {
+    idleButton: { en: '🎙 Test microphone (5s)', vi: 'Thử micro 5 giây' },
+    stopButton: { en: 'Stop test', vi: 'Dừng thử' },
+    retryButton: { en: 'Test again', vi: 'Thử lại' },
+    doneButton: { en: 'Done', vi: 'Xong' },
+    recordingStatus: (secondsLeft: number) => ({
+      en: `Recording microphone check… ${secondsLeft}s left`,
+      vi: `Đang ghi thử micro… còn ${secondsLeft}s`,
+    }),
+    meterLabel: 'Microphone input level',
+    playbackLabel: 'Play back microphone check',
+    audibleResult: { en: 'Sound clear? Ready to start.', vi: 'Nghe rõ? Nếu rõ thì bắt đầu.' },
+    silentResult: {
+      en: 'No sound detected. Check your microphone or select another device in browser settings.',
+      vi: 'Không nghe thấy tiếng. Kiểm tra micro hoặc chọn micro khác trong cài đặt trình duyệt.',
+    },
+    unmeasuredResult: {
+      en: 'Could not measure input level — play back the clip to check your audio before starting.',
+      vi: 'Không đo được mức âm — hãy bấm phát lại để tự nghe kiểm tra trước khi vào bài.',
+    },
+    iosNote: {
+      en: 'On iPhone, Safari may ask for microphone permission again when the test opens.',
+      vi: 'Trên iPhone có thể được hỏi quyền micro thêm một lần khi vào bài.',
+    },
+  } satisfies MicCheckCopy,
   awaitingReview: { en: 'Your results are awaiting examiner review.', vi: 'Kết quả đang chờ giám khảo chấm.' },
   cancelled: { en: 'This test has been cancelled. Contact your examiner for a new attempt.', vi: 'Lượt thi này đã bị huỷ. Hãy liên hệ giám khảo để được cấp lượt mới.' },
   error: { en: 'Unable to open the test', vi: 'Không mở được bài thi.' },
@@ -251,6 +277,13 @@ function WritingConfirmed({ state, outcome }: { state: MockState; outcome: MockR
 export function MockExamRoom(props: MockExamRoomProps) {
   const { state, view, outcome } = props;
   const [writingSave, setWritingSave] = useState<ExamRoomSaveStatus>({ state: 'idle' });
+  const micCancelRef = useRef<(() => void) | null>(null);
+  const [micCancelSignal, setMicCancelSignal] = useState(0);
+  useEffect(() => {
+    if (!props.openingSpeaking) return;
+    micCancelRef.current?.();
+    setMicCancelSignal((n) => n + 1);
+  }, [props.openingSpeaking]);
   const onWritingSave = useCallback((status: ExamRoomSaveStatus) => setWritingSave(status), []);
   // FR-014: "Section submitted. Next: <section>" when a self-paced section
   // follows a submitted one; a status line for a few seconds, never a stop.
@@ -405,7 +438,17 @@ export function MockExamRoom(props: MockExamRoomProps) {
           {speakingPending ? (
             <div className="me-submitted-extra">
               <p className="me-muted">{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
-              <Button disabled={props.openingSpeaking} loading={props.openingSpeaking} loadingLabel="Opening…" onClick={props.onSpeaking}>
+              <MicCheck copy={MOCK_ROOM_COPY.micCheck} cancelRef={micCancelRef} cancelSignal={micCancelSignal} />
+              <Button
+                disabled={props.openingSpeaking}
+                loading={props.openingSpeaking}
+                loadingLabel="Opening…"
+                onClick={() => {
+                  micCancelRef.current?.();
+                  setMicCancelSignal((n) => n + 1);
+                  props.onSpeaking();
+                }}
+              >
                 Start Speaking →
               </Button>
             </div>

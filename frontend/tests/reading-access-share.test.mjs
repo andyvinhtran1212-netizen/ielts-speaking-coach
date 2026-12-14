@@ -23,7 +23,7 @@ const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 const apiJs = read('frontend/js/api.js');
 const examJs = read('frontend/js/reading-exam.js');
-const reviewJs = read('frontend/js/reading-review.js');
+// LEGACYJS-0075 W6: reading-review.js retired in favour of Next ReadingReviewWorkspace.
 const adminJs = read('frontend/js/admin-reading.js');
 const adminCss = read('frontend/css/admin-reading.css');
 const adminRouter = read('backend/routers/admin_reading.py');
@@ -137,20 +137,9 @@ describe('B2 — exam share mode: expired/invalid link + diagnostic + review CTA
 });
 
 
-describe('B2 — review page: anonymous ownership via anon_id', () => {
-  test('reads the ?anon= param', () => {
-    assert.match(reviewJs, /function anonIdFromUrl\(\)/);
-    assert.match(reviewJs, /URLSearchParams\(window\.location\.search\)\.get\('anon'\)/);
-  });
-  test('sends X-Reading-Anon + noRedirect when an anon_id is present', () => {
-    assert.match(reviewJs, /window\.api\.getWith\(reviewUrl, \{ 'X-Reading-Anon': anonId \}, \{ noRedirect: true \}\)/);
-    assert.match(reviewJs, /window\.api\.get\(reviewUrl\)/);   // authed path preserved
-  });
-  test('403/401 surface a clear ownership message (no raw error / no login)', () => {
-    assert.match(reviewJs, /e\.status === 403 \|\| e\.status === 401/);
-    assert.match(reviewJs, /không còn hiệu lực hoặc thuộc phiên khác/);
-  });
-});
+// LEGACYJS-0075 W6: reading-review.js anonymous ?anon= ownership (`X-Reading-Anon`,
+// `noRedirect`, and 401/403 ownership rejection) is owned by ReadingReviewWorkspace
+// and verified behaviorally in tests/react/reading-w6-behavior.test.tsx.
 
 
 describe('B2 — admin: generate / rotate / revoke link control', () => {

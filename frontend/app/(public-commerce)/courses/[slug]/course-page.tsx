@@ -22,7 +22,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchContentVisibleUntil, fetchCourseForViewer } from '@/lib/commerce-client';
 import {
-  carryOverSentence, courseRowLabel, courseRowState, enrollHref, formatViDate, formatVnd, internalHref, orderHref,
+  carryOverSentence, courseRowLabel, courseRowState, creditScopeText, enrollHref, formatViDate, formatVnd, internalHref, orderHref,
 } from '@/lib/commerce-model.mjs';
 import type { CourseChapter, CourseDetail } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
@@ -112,9 +112,11 @@ function FactList({ items }: { items: Fact[] }) {
 
 /** FR-024: exactly three points; a point whose data is missing loses only that clause. */
 function WhatYouGet({ course }: { course: CourseDetail }) {
+  const scope = creditScopeText(course.features, course.ai_credits);
+  const expireNote = course.credits_expire_note ? ` (${course.credits_expire_note})` : '';
   const credits = course.ai_credits > 0
-    ? `${course.ai_credits} lượt chấm AI, Writing và Speaking dùng chung một kho lượt${course.credits_expire_note ? ` (hạn dùng: ${course.credits_expire_note})` : ''}.`
-    : 'Lượt chấm AI của khoá là một kho chung cho Writing và Speaking.';
+    ? `${course.ai_credits} lượt chấm AI${scope ? `, ${scope}` : ''}${expireNote}.`
+    : scope;
   return (
     <section className={styles.get} aria-labelledby="ban-co-gi">
       <h3 id="ban-co-gi">Đăng ký khoá này bạn có gì</h3>
@@ -302,13 +304,14 @@ function Chapters({ course, state }: { course: CourseDetail; state: PanelState }
 
 function Credits({ course }: { course: CourseDetail }) {
   if (!(course.ai_credits > 0)) return null;
+  const scope = creditScopeText(course.features, course.ai_credits);
+  const expireNote = course.credits_expire_note ? ` (${course.credits_expire_note})` : '';
   return (
     <section className={styles.section} aria-labelledby="luot-cham">
       <h2 id="luot-cham">Lượt chấm AI dùng vào đâu</h2>
       <p>
         Khoá kèm {course.ai_credits} lượt chấm AI, gắn với tài khoản của bạn
-        {course.credits_expire_note ? ` (hạn dùng: ${course.credits_expire_note})` : ''}. Writing và Speaking dùng chung
-        một kho lượt. Bài tập tự chấm không dùng lượt.
+        {expireNote}{scope ? `, ${scope}` : ''}. Bài tập tự chấm không dùng lượt.
       </p>
       <p>{carryOverSentence(course)}</p>
     </section>

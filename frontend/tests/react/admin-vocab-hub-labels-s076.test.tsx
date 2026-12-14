@@ -19,13 +19,14 @@ afterEach(() => {
 
 describe('AdminVocabPage localization (K-D52-S076)', () => {
   it('localizes destination labels and workspace copy while keeping pinned contracts intact', () => {
-    expect(metadata.title).toBe('Vocabulary workspace · Quản trị');
+    // S076-VOCAB-ADMIN-DOD-1 localized the hub page title and heading to match subpage back links.
+    expect(metadata.title).toBe('Không gian Từ vựng · Quản trị');
     expect(metadata.description).toBe('Điều phối nội dung, bài luyện và tín hiệu vận hành Vocabulary.');
 
     const { container } = render(<AdminVocabPage />);
 
     // Pinned contracts in verify-admin-vocab-flow.mjs
-    expect(screen.getByRole('heading', { level: 1, name: 'Vocabulary workspace' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Không gian Từ vựng' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Xem phía học viên/ }).getAttribute('href')).toBe('/vocabulary/hub');
     expect(screen.getByRole('link', { name: /Kết quả Quick-Check/ }).getAttribute('href')).toBe('/admin/vocab/quiz-analytics');
     expect(screen.getByRole('link', { name: /D1 Curation/ }).getAttribute('href')).toBe('/admin/vocab/d1-curation');

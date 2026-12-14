@@ -54,7 +54,9 @@ describe('K-D52-S017: /home v1 reads ?first_topic= safely and renders Speaking s
     expect(banner.hidden).toBe(false);
     expect(within(banner).getByText('Chủ đề mở đầu bạn đã chọn')).toBeTruthy();
     expect(within(banner).getByText('Công nghệ & Xã hội số')).toBeTruthy();
-    expect(within(banner).getByText(/đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay\./)).toBeTruthy();
+    // D-103 (ONBOARDING-PROMISE-COPY-1): truthful banner copy includes topic label without "đã sẵn sàng".
+    expect(within(banner).getByText('Vào Speaking và chọn một đề thuộc chủ đề Công nghệ & Xã hội số để bắt đầu buổi đầu tiên.')).toBeTruthy();
+    expect(within(banner).queryByText(/đã sẵn sàng/)).toBeNull();
     const cta = within(banner).getByRole('link', { name: 'Vào luyện Speaking →' });
     expect(cta.getAttribute('href')).toBe('/speaking');
     await waitFor(() => expect(container.querySelector('#greeting-name')?.textContent).toBe('Lan'));

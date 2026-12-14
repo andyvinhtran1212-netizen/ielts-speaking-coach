@@ -31,6 +31,7 @@ from typing import Optional
 
 from services.content_import_service import (
     ParsedReadingTest,
+    default_reading_time_limit_minutes,
     slugify,
 )
 
@@ -585,7 +586,7 @@ def build_parsed_reading_test_from_prose(
         test_id            = test_id,
         title              = test["title"] or test_id,
         module             = "academic",
-        time_limit_minutes = 60,
+        time_limit_minutes = default_reading_time_limit_minutes(total),
         passage_count      = len(passages),
         total_questions    = total,
         band_target        = test["band_target"],
@@ -593,4 +594,5 @@ def build_parsed_reading_test_from_prose(
         passages           = passages,
         raw_frontmatter    = {},
         warnings           = warnings,
+        time_limit_minutes_explicit = False,
     )

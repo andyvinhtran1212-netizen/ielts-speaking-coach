@@ -24,6 +24,15 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({
   whenGlobalReady: async () => true,
 }));
 
+vi.mock('@/lib/site-info', async () => {
+  const { emptySiteInfo } = await import('@/lib/site-info-model.mjs');
+  return { getSiteInfo: async () => emptySiteInfo() };
+});
+
+vi.mock('next/server', () => ({
+  connection: async () => {},
+}));
+
 import LoginPage from '@/app/(public-auth)/login/page';
 import { GrammarLearningDashboard } from '@/app/(public-content)/grammar/grammar-home-mode';
 import { GrammarIndex } from '@/app/(public-content)/grammar/grammar-index';

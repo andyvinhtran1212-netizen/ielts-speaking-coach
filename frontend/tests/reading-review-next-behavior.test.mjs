@@ -17,6 +17,7 @@ import {
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
+  readingReviewTimeSummary,
   readingReviewTotals,
   readingSkillPracticeHref,
   splitReviewProse,
@@ -106,10 +107,13 @@ describe('native Reading review model', () => {
   });
   test('parses attempt/admin identities and allowlists the back origin', () => {
     assert.deepEqual(readingReviewParams('?attempt_id=a%2F1&anon=cap&from=mini'), {
-      attemptId: 'a/1', adminTestId: null, anonId: 'cap', from: 'mini', sittingId: null,
+      attemptId: 'a/1', adminTestId: null, anonId: 'cap', from: 'mini', sittingId: null, classItem: null,
     });
     assert.deepEqual(readingReviewParams('?admin_test_id=RD-1&anon=must-not-win&from=mock&sitting=s%2F1'), {
-      attemptId: null, adminTestId: 'RD-1', anonId: null, from: 'mock', sittingId: 's/1',
+      attemptId: null, adminTestId: 'RD-1', anonId: null, from: 'mock', sittingId: 's/1', classItem: null,
+    });
+    assert.deepEqual(readingReviewParams('?attempt_id=a1&from=my-class&class_item=ci-2'), {
+      attemptId: 'a1', adminTestId: null, anonId: null, from: 'my-class', sittingId: null, classItem: 'ci-2',
     });
     assert.deepEqual(readingReviewBackTarget(readingReviewParams('?from=https://evil.test')), {
       href: '/reading/test', label: '← Thư viện',
@@ -202,10 +206,61 @@ describe('native Reading review model', () => {
   });
 
   test('admin preview permits honest null score but keeps the real key', () => {
-    const out = normalizeReadingReview(payload({ preview: true, attempt_id: null, score: null, band_estimate: null }));
+    const out = normalizeReadingReview(payload({ preview: true, attempt_id: null, score: null, band_estimate: null, time_limit_minutes: 60 }));
     assert.equal(out.preview, true);
     assert.equal(out.score, null);
     assert.equal(out.review[0].expected, 'A');
+    assert.equal(out.timeLimitMinutes, null);
+    assert.equal(readingReviewTimeSummary(out), null);
+  });
+
+  test('formats wall-clock review time and weakest passage suggestion across all 7 RD-REVIEW-TIME-1 cases', () => {
+    const base = {
+      time_spent_seconds: 3120,
+      time_limit_minutes: 60,
+      by_part: { p1: { correct: 11, total: 13 }, p2: { correct: 9, total: 13 }, p3: { correct: 7, total: 14 } },
+    };
+    assert.deepEqual(
+      readingReviewTimeSummary(normalizeReadingReview(payload(base))),
+      {
+        label: 'Từ lúc bắt đầu đến lúc nộp',
+        durationText: '52 / 60 phút',
+        lineText: 'Từ lúc bắt đầu đến lúc nộp: 52 / 60 phút',
+        suggestionText: 'Gợi ý: Passage 3 có tỉ lệ đúng thấp nhất (7/14 câu, 50%).',
+      },
+    );
+    const mini = readingReviewTimeSummary(normalizeReadingReview(payload({
+      test_type: 'mini',
+      time_spent_seconds: 900,
+      time_limit_minutes: 20,
+      by_part: { p1: { correct: 8, total: 10 }, p2: { correct: 5, total: 10 } },
+    })));
+    assert.equal(mini?.lineText, 'Từ lúc bắt đầu đến lúc nộp: 15 / 20 phút');
+    assert.equal(mini?.suggestionText, 'Gợi ý: Passage 2 có tỉ lệ đúng thấp nhất (5/10 câu, 50%).');
+
+    // Mock sitting (by backend sitting_id or URL ?from=mock), zero/null/<30s, legacy missing field: all hidden.
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload({ ...base, sitting_id: 'sit-1' }))), null);
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload(base)), readingReviewParams('?attempt_id=a1&from=mock&sitting=s1')), null);
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload({ ...base, time_spent_seconds: 0 }))), null);
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload({ ...base, time_spent_seconds: 29 }))), null);
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload({ ...base, time_spent_seconds: null }))), null);
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload({ ...base, time_limit_minutes: 0 }))), null);
+    assert.equal(readingReviewTimeSummary(normalizeReadingReview(payload({ by_part: base.by_part }))), null);
+
+    // Elapsed rounded minutes > time_limit_minutes renders "≥ N phút" without exposing X.
+    assert.equal(
+      readingReviewTimeSummary(normalizeReadingReview(payload({ ...base, time_spent_seconds: 3780, time_limit_minutes: 60 })))?.lineText,
+      'Từ lúc bắt đầu đến lúc nộp: ≥ 60 phút',
+    );
+
+    // Exact tie picks the earlier passage (Passage 1 before Passage 2).
+    assert.equal(
+      readingReviewTimeSummary(normalizeReadingReview(payload({
+        ...base,
+        by_part: { p3: { correct: 8, total: 10 }, p2: { correct: 6, total: 10 }, p1: { correct: 6, total: 10 } },
+      })))?.suggestionText,
+      'Gợi ý: Passage 1 có tỉ lệ đúng thấp nhất (6/10 câu, 60%).',
+    );
   });
 
   test('shows template gaps as answer blanks in direct and restored review prompts', () => {

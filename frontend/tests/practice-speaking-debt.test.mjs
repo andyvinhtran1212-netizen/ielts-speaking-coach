@@ -20,7 +20,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const JS = readFileSync(join(__dirname, '..', 'public', 'js', 'practice.js'), 'utf8');
 const DEBT = readFileSync(join(__dirname, '..', 'public', 'js', 'speaking-debt.js'), 'utf8');
 const HOME_JS = readFileSync(join(__dirname, '..', 'public', 'js', 'home.js'), 'utf8');
-const RUNNER = readFileSync(join(__dirname, '..', 'public', 'js', 'mock-exam-runner.js'), 'utf8');
 const HOME = readFileSync(join(__dirname, '..', 'public', 'pages', 'home.html'), 'utf8');
 const MOCK = readFileSync(join(__dirname, '..', 'public', 'pages', 'mock-exam.html'), 'utf8');
 const HTML = readFileSync(join(__dirname, '..', 'public', 'pages', 'practice.html'), 'utf8');
@@ -118,10 +117,9 @@ describe('A5 round 4 — the debt is settled from pages students revisit', () =>
     assert.match(HOME, /speaking-debt\.js/);
     assert.match(MOCK, /speaking-debt\.js/);
     assert.match(HOME_JS, /if \(window\.SpeakingDebt\) window\.SpeakingDebt\.retryAll\(\);/);
-    assert.match(RUNNER, /if \(window\.SpeakingDebt\) window\.SpeakingDebt\.retryAll\(\);/);
-    // the runner's call must sit AFTER its session check
-    const boot = RUNNER.slice(RUNNER.indexOf('async function boot()'));
-    assert.ok(boot.indexOf('sb.auth.getSession()') < boot.indexOf('SpeakingDebt.retryAll()'));
+    // LEGACYJS-0075 W6: mock-exam-runner.js retired; Next MockExamLayout +
+    // MockExamRunner SpeakingDebt.retryAll() post-auth timing is verified in
+    // tests/react/reading-w6-behavior.test.tsx.
   });
 
   test('a debt is stamped with its owner', () => {

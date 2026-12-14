@@ -233,6 +233,25 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
             seconds = 0.0
         out.append((when, seconds))
 
+    def add_study_sources(
+        sources: tuple[tuple[str, str], ...],
+        owner_col: str,
+        owner_id: str,
+    ) -> None:
+        for table, col in sources:
+            key_col = study_day.table_key_column(table)
+            try:
+                for row in _paged(
+                    lambda t=table, c=col, k=key_col: window(
+                        supabase_admin.table(t).select(f"{k}, {c}").eq(owner_col, owner_id),
+                        c,
+                    ).order(k)
+                ):
+                    add(row.get(col))
+            except Exception as exc:
+                if not study_day.is_missing_relation_error(exc):
+                    raise
+
     if person.user:
         uid = str(person.user["id"])
         for table, owner, col, secs_col in _ACTIVITY:
@@ -240,15 +259,7 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
             for row in _paged(lambda t=table, o=owner, c=col, s=cols:
                               window(supabase_admin.table(t).select(s).eq(o, uid), c).order("id")):
                 add(row.get(col), row.get(secs_col) if secs_col else None)
-        for table, col in study_day.OPTIONAL_STUDY_USER_SOURCES:
-            key_col = study_day.table_key_column(table)
-            try:
-                for row in _paged(lambda t=table, c=col, k=key_col:
-                                  window(supabase_admin.table(t).select(f"{k}, {c}").eq("user_id", uid), c).order(k)):
-                    add(row.get(col))
-            except Exception as exc:
-                if not study_day.is_missing_relation_error(exc):
-                    raise
+        add_study_sources(study_day.OPTIONAL_STUDY_USER_SOURCES, "user_id", uid)
         # Speaking sessions mark their day; their time is the length of the
         # recorded answers. One read serves both.
         sessions = _paged(lambda: window(supabase_admin.table("sessions").select("id, started_at")
@@ -263,10 +274,7 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
                 if row.get("duration_seconds"):
                     add(row.get("recorded_at"), row["duration_seconds"])
     if person.student_id:
-        for row in _paged(lambda: window(supabase_admin.table("class_assignment_items")
-                                         .select("id, submitted_at").eq("student_id", person.student_id),
-                                         "submitted_at").order("id")):
-            add(row.get("submitted_at"))
+        add_study_sources(study_day.STUDENT_STUDY_SOURCES, "student_id", person.student_id)
     return out
 
 

@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { readingVocabArticleHref, readingVocabContext, readingVocabHref } from '@/lib/reading-vocab-context.mjs';
 
 import { safeImageUrl } from '@/lib/reading-detail-model.mjs';
+import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -247,7 +248,9 @@ function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
               Chủ đề
               <select id="filter-tag" value={tag} onChange={(event) => changeFilters({ tag: event.target.value })}>
                 <option value="">Tất cả</option>
-                {[...new Set([...availableTags, ...(tag ? [tag] : [])])].map((value) => <option value={value} key={value}>{value}</option>)}
+                {[...new Set([...availableTags, ...(tag ? [tag] : [])])].map((value) => (
+                  <option value={value} key={value}>{readingTopicLabel(value)}</option>
+                ))}
               </select>
             </label>
             <button
@@ -298,7 +301,7 @@ function ReadingVocabLibrary({ accountKey }: { accountKey: string | null }) {
                   <p className="rv-card__excerpt">{passage.excerpt}</p>
                   <div className="rv-meta">
                     {passage.tags.slice(0, 2).map((value) => (
-                      <span className="rv-pill" key={value}>{value}</span>
+                      <span className="rv-pill" key={value}>{readingTopicLabel(value)}</span>
                     ))}
                     {passage.wordCount ? <span className="rv-pill">{passage.wordCount} từ</span> : null}
                   </div>

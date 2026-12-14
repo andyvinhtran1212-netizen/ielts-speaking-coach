@@ -17,6 +17,7 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  mockOverallLine,
   readingRow,
   speakingRow,
   vocabRow,
@@ -46,6 +47,19 @@ describe('account model', () => {
     assert.deepEqual(c.online.map((x) => x.code), ['soon', 'unl', 'new', 'old']);
     assert.deepEqual(c.classes.map((x) => x.code), ['cls', 'rep', 'mem', 'leg']);
     assert.equal(c.total, 3);
+  });
+
+  test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
+    const c = normalizeMyCourses({
+      items: [
+        item({ course_code: null, short_title: null, title: '  ', kind: null, source: 'legacy_access_code' }),
+        item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order' }),
+        item({ course_code: 'I1', title: '  IELTS Foundation  ', kind: 'online' }),
+      ],
+    });
+    assert.equal(c.classes[0].title, 'Mã kích hoạt cũ');
+    assert.equal(c.online[0].title, 'Khoá học');
+    assert.equal(c.online[1].title, 'IELTS Foundation');
   });
 
   test('time line, carry line and cut-off line print only what G04 sent', () => {
@@ -96,12 +110,42 @@ describe('progress model (FR-077)', () => {
     assert.equal(writingRow(null), null);
   });
 
-  test('Listening and vocabulary: "Đúng a trên b câu" only when b > 0', () => {
-    assert.deepEqual(listeningRow({ programmes: [], recent: [{ checked_count: 0, correct_count: 0 }] }), { done: 'Chưa làm bài nào trong lộ trình nghe', result: null });
-    assert.deepEqual(listeningRow({ programmes: [{ completed_form_count: 2 }], recent: [{ checked_count: 8, correct_count: 5 }] }), { done: '2 bài trong lộ trình nghe', result: 'Đúng 5 trên 8 câu' });
-    assert.equal(listeningRow({ programmes: [], recent: [], partial_data: true }), null);
-    assert.deepEqual(listeningRow({ programmes: [{ completed_form_count: 1 }], recent: [], partial_data: true }), { done: '1 bài trong lộ trình nghe', result: null, warning: 'Một phần số liệu Listening chưa tải được, số trên có thể thiếu.' });
-    assert.equal(listeningRow({ programmes: [{ completed_form_count: 1 }], recent: [] }).warning, undefined);
+  test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {
+    // Updated from /api/listening/overview to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1)
+    // so full + mini Listening tests are counted consistently with the Reading row.
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [
+        { group: 'full', label: 'Đề đầy đủ', count: 10, done: 3, href: '/listening' },
+        { group: 'mini', label: 'Đề ngắn', count: 5, done: 2, href: '/listening/mini-test' },
+      ],
+      history: [{ title: 'L1', result: { band: 6.5, correct: 28, total: 40, pending: false }, href: '/listening/result?attempt_id=l1' }],
+      degraded: [],
+    }), { done: '5 bài đã làm', result: 'Band 6.5' });
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [{ group: 'mini', label: 'Đề ngắn', count: 5, done: 1, href: '/listening/mini-test' }],
+      history: [{ title: 'LM1', result: { band: null, correct: 5, total: 8, pending: false }, href: '/listening/result?attempt_id=l2' }],
+      degraded: ['history'],
+    }), { done: '1 bài đã làm', result: 'Đúng 5 trên 8 câu', warning: 'Một phần số liệu Listening chưa tải được, số trên có thể thiếu.' });
+    assert.equal(listeningRow({ skill: 'listening', catalog: [], history: [], degraded: ['catalog'] }), null);
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [{ group: 'full', label: 'Đề đầy đủ', count: 10, done: 0, href: '/listening' }],
+      history: [],
+      degraded: [],
+    }), { done: 'Chưa làm bài nào', result: null });
+    // D-110 (PROG-SKILL-ROW-COPY-1): done=0 with non-catalog history (e.g. class/private attempts without scores) must explain library-vs-other without counting history.length.
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [{ group: 'full', label: 'Đề đầy đủ', count: 10, done: 0, href: '/listening' }],
+      history: [
+        { title: 'Class L1', result: { band: null, correct: null, total: null, pending: false }, href: '/listening/review?attempt_id=lp1' },
+        { title: 'Class L2', result: { band: null, correct: null, total: null, pending: false }, href: '/listening/review?attempt_id=lp2' },
+      ],
+      degraded: [],
+    }), { done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác', result: null });
+    assert.equal(listeningRow(null), null);
     assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
     assert.equal(vocabRow({}), null);
     assert.deepEqual(grammarRow({ totals: { sessions: 3 }, recent_sessions: [{ total_questions: 10, total_correct: 8 }] }), {
@@ -132,13 +176,14 @@ describe('progress model (FR-077)', () => {
       result: 'Band 7.0',
       warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.',
     });
+    // D-110 (PROG-SKILL-ROW-COPY-1): replaced "Chưa làm bài công khai nào" with clearer copy distinguishing Kho bài luyện from other attempts.
     assert.deepEqual(readingRow({
       skill: 'reading',
       catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 0, href: '/reading/test' }],
       history: [{ title: 'Private class paper', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=1' }],
       degraded: [],
     }), {
-      done: 'Chưa làm bài công khai nào',
+      done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác',
       result: 'Band 7.0',
     });
     assert.deepEqual(readingRow({
@@ -173,4 +218,27 @@ test('classMeIncomplete: degraded, unnamed rows or no list are a warning; a real
   assert.equal(classMeIncomplete({ has_class: true, classes: [{ id: 'k', name: 'Lớp tối' }] }), false);
   assert.equal(classMeIncomplete({ has_class: false }), false);
   assert.equal(classMeIncomplete(null), false);
+});
+
+test('mockOverallLine: selects by released_at, hides incomplete/missing, and compares target_band only when both exist', () => {
+  assert.equal(mockOverallLine(null, { target_band: 7.0 }), null);
+  assert.equal(mockOverallLine({ sittings: [] }, { target_band: 7.0 }), null);
+  assert.equal(mockOverallLine({
+    sittings: [{ sitting_id: 's1', title: 'Thi thử 1', released: true, overall: 6.5, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' }],
+  }, { target_band: 7.0 }), null);
+
+  const sittings = {
+    sittings: [
+      { sitting_id: 'older-release', title: 'Thi thử tháng 11', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-01T03:00:00Z' },
+      { sitting_id: 'newer-release', title: 'Thi thử tháng 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+    ],
+  };
+  assert.deepEqual(mockOverallLine(sittings, { target_band: 7.5 }), {
+    sittingId: 'newer-release',
+    overall: 6.5,
+    summary: 'Band 6.5 · thi thử Thi thử tháng 12, 10/12/2026',
+    goalNote: 'còn thiếu 1.0 band so với mục tiêu 7.5',
+  });
+  assert.equal(mockOverallLine(sittings, { target_band: 6.5 })?.goalNote, 'đã đạt mục tiêu');
+  assert.equal(mockOverallLine(sittings, null)?.goalNote, null);
 });

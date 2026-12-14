@@ -339,6 +339,7 @@ POST /api/listening/tests/attempts/{attempt_id}/write-lease
 POST /api/listening/tests/attempts/{attempt_id}/write-lease/renew
 POST /api/listening/tests/dictation/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}
+POST /api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}/practice
 POST /api/listening/tests/{test_id}/attempts
 POST /api/listening/tests/{test_id}/dictation/attempts
 POST /api/mock-corrections/{skill}/attempts/{attempt_id}/items/{question_number}/events

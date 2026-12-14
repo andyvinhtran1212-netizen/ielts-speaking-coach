@@ -170,6 +170,51 @@ export function mockOverallReady(s) {
   return s.banded_skill_count >= need && s.overall != null && s.overall !== '';
 }
 
+function releaseTimestamp(s) {
+  if (!s || typeof s.released_at !== 'string' || !s.released_at) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(s.released_at);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+/**
+ * Pick the most recently released mock sitting whose backend readiness confirms
+ * an Overall (`banded_skill_count >= overall_min_skills`), ordered by
+ * `released_at` (not API `created_at` order). Shared by Home, `/progress`,
+ * and `/tests/mock/result` prior-sitting comparison.
+ *
+ * @param {unknown} sittings
+ * @param {{ excludeSittingId?: string | null, beforeReleasedAt?: string | number | null }} [options]
+ */
+export function latestReleasedOverall(sittings, options = {}) {
+  const excludeSittingId = typeof options?.excludeSittingId === 'string' && options.excludeSittingId.trim()
+    ? options.excludeSittingId.trim()
+    : null;
+  const beforeRaw = options?.beforeReleasedAt;
+  const beforeMs = beforeRaw == null || beforeRaw === ''
+    ? Number.NaN
+    : (typeof beforeRaw === 'number' ? beforeRaw : Date.parse(String(beforeRaw)));
+  const list = Array.isArray(sittings)
+    ? sittings
+    : Array.isArray(sittings?.sittings)
+      ? sittings.sittings
+      : [];
+  let best = null;
+  let bestTime = Number.NEGATIVE_INFINITY;
+  for (const s of list) {
+    if (!s || s.released !== true || !mockOverallReady(s)) continue;
+    if (excludeSittingId && String(s.sitting_id ?? '') === excludeSittingId) continue;
+    const overall = Number(s.overall);
+    if (!Number.isFinite(overall) || overall < 0 || overall > 9) continue;
+    const ts = releaseTimestamp(s);
+    if (Number.isFinite(beforeMs) && (!Number.isFinite(ts) || ts > beforeMs)) continue;
+    if (!best || ts > bestTime) {
+      best = { ...s, overall };
+      bestTime = ts;
+    }
+  }
+  return best;
+}
+
 export function isSkillComingSoon(skillData) {
   return Boolean(skillData && skillData.status === 'coming_soon');
 }
@@ -243,7 +288,7 @@ export function readOnboardingTopic(search) {
     key,
     label,
     title: 'Chủ đề mở đầu bạn đã chọn',
-    body: `Chủ đề ${label} đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.`,
+    body: `Vào Speaking và chọn một đề thuộc chủ đề ${label} để bắt đầu buổi đầu tiên.`,
     ctaLabel: 'Vào luyện Speaking →',
     href: '/speaking',
   };

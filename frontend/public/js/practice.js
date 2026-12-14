@@ -1719,13 +1719,19 @@
           || err.code === 'submission_forbidden'
           || err.code === 'session_unavailable'
           || err.code === 'runtime_unavailable'
+          || err.code === 'credits_exhausted'
+          || err.code === 'no_entitlement'
         );
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
                ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để kiểm tra và thử lại.'
                : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để thử lại.');
-        _handlePersistFailure({ message: retryMessage });
+        if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
+          _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
+        } else {
+          _handlePersistFailure({ message: retryMessage });
+        }
         _roomExpired(err);
         return;
       }
@@ -1770,7 +1776,7 @@
     if (_processingTimer) { _clearManagedEffect('processing-copy', _processingTimer, 'interval'); _processingTimer = null; }
     var msg = (detail && detail.message)
       || 'Lỗi lưu kết quả chấm — kết quả CHƯA được lưu.';
-    msg += ' Hãy bấm “Gửi” để thử lại.';
+    if (!(detail && detail.skipRetryHint)) msg += ' Hãy bấm “Gửi” để thử lại.';
     var part = _sessionData ? _sessionData.part : null;
     if (part === 2) {
       // Keep the only local copy. Part 2 has no generic "recorded" sub-state,
@@ -3661,6 +3667,7 @@
       question: question,
       bullets: bullets,
       reflection: reflection,
+      speakNotes: '',
     })) {
       var topicEl = $('p2a-topic');
       if (topicEl) topicEl.textContent = topic;
@@ -3758,6 +3765,12 @@
     _resetRecorder();
     _showP2Cue();
   }
+  function _captureP2PrepNotes() {
+    var notesEl = typeof $ === 'function' ? $('p2b-notes') : null;
+    if (notesEl && typeof notesEl.value === 'string') {
+      _updateNativeView('part2', { speakNotes: notesEl.value });
+    }
+  }
   function startP2Prep() {
     if (_roomReadOnly()) return;
     _clearP2SubmissionRetry();
@@ -3771,6 +3784,7 @@
       prepQuestion: question,
       notesRevision: _p2NotesRevision,
       tooShortMessage: '',
+      speakNotes: '',
     })) {
       var qEl = $('p2b-question');
       if (qEl) qEl.textContent = question;
@@ -3828,6 +3842,7 @@
   }
 
   function startP2SpeakingEarly() {
+    _captureP2PrepNotes();
     if (_p2PrepTimerId) {
       _clearManagedEffect('p2-prep-countdown', _p2PrepTimerId, 'interval');
       _p2PrepTimerId = null;
@@ -3983,6 +3998,7 @@
     _p2SpeakSecsLeft = P2_SPEAK_SEC;
     _renderP2SpeakTimer();
     if (typeof _renderP2SpeakMinHint === 'function') _renderP2SpeakMinHint();
+    if (typeof _captureP2PrepNotes === 'function') _captureP2PrepNotes();
     showState('p2c');
     _startP2Waveform();
 

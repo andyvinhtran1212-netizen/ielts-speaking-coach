@@ -331,6 +331,18 @@ async function gotoWithTlsRetry(page, url, options = {}) {
   }
 }
 
+/**
+ * Verify that a public `/grammar` / `/vocabulary` / `/library` page rendered its
+ * canonical React `<LibraryFrame>` / `<PublicShell active="library">` top bar
+ * (which replaced `<aver-chrome>` in K-D52-S062).
+ */
+async function expectPublicLibraryChrome(page, assertExpect) {
+  await assertExpect(page.locator('header:has(nav[aria-label="Khu công khai"])')).toBeVisible();
+  await assertExpect(
+    page.locator('header nav[aria-label="Khu công khai"] a[aria-current="page"]'),
+  ).toHaveText('Thư viện');
+}
+
 module.exports.STAGING_API = STAGING_API;
 module.exports.STAGING_SUPABASE = STAGING_SUPABASE;
 module.exports.STAGING_ANON = STAGING_ANON;
@@ -344,3 +356,4 @@ module.exports.identityEmail = identityEmail;
 module.exports.cleanupE2ESession = cleanupE2ESession;
 module.exports.isTransientWebKitTlsError = isTransientWebKitTlsError;
 module.exports.gotoWithTlsRetry = gotoWithTlsRetry;
+module.exports.expectPublicLibraryChrome = expectPublicLibraryChrome;
