@@ -1172,3 +1172,11 @@ Under `K-D52-S107`, all five `/admin/listening/{segments,gist,tf,mcq,audit-detai
 | Retired source regex | Replacement (executes the five Server Component pages & checks `PARENT_LABELS`) |
 |---|---|
 | `admin-listening-segments-next-behavior.test.mjs`, `admin-listening-gist-next-behavior.test.mjs`, `admin-listening-true-false-next-behavior.test.mjs`, `admin-listening-mcq-next-behavior.test.mjs`: `assert.match(PAGE, /if \(!contentId\) redirect\('\/admin\/listening'\)/)` | `frontend/tests/react/admin-listening-redirect-notice-s107.test.tsx` renders all five pages (`segments`, `gist`, `tf`, `mcq`, `audit-detail`) with missing, whitespace-only, repeated-array, and valid query parameters, asserting exact `redirectNoticeHref` redirects (`/admin/listening?notice=lien-ket-thieu` and `/admin/listening/audit?notice=lien-ket-thieu`) and trimmed child prop pass-through; `redirect-notice-model.test.mjs` and `admin-missing-param-redirect.test.mjs` verify `PARENT_LABELS` for `'/admin/listening'` and `'/admin/listening/audit'` |
+
+## Admin Vocab Quick-Check Quiz one-shot write warning behavioral replacement — 2026-12-15 (S076-VOCAB-ADMIN-DOD-1)
+
+Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import.tsx` localized the one-shot write failure notice (`"Không xác nhận được thao tác lưu: ... Không tự động thử lại thao tác ghi này."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/admin-vocab-topics-quiz-next-behavior.test.mjs:52` was retired and replaced by an executable React Testing Library test in `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx`:
+
+| Retired source regex | Replacement (renders `<AdminVocabQuizImport />` and rejects `dry_run=false` upload) |
+|---|---|
+| `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
