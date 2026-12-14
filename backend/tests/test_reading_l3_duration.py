@@ -441,7 +441,17 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         new_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-7")
         assert new_row["time_limit_minutes"] == 15
 
-        # 2) Re-importing existing 13-question test with omitted duration preserves 60m.
+        # 2) Dry-run re-import of existing 13-question test with omitted duration previews preserved 60m.
+        dry_reimport = client.post(
+            "/admin/reading/content/import?dry_run=true",
+            files={"file": ("exist13-dry.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert dry_reimport.status_code == 200, dry_reimport.text
+        assert dry_reimport.json()["dry_run"] is True
+        assert dry_reimport.json()["parsed_data"]["time_limit_minutes"] == 60
+
+        # 3) Re-importing existing 13-question test with omitted duration preserves 60m.
         reimport_resp = client.post(
             "/admin/reading/content/import?dry_run=false",
             files={"file": ("exist13.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
@@ -454,7 +464,7 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         exist_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-13")
         assert exist_row["time_limit_minutes"] == 60
 
-        # 3) In-progress attempt at 35m elapsed still submits under original 60m limit.
+        # 4) In-progress attempt at 35m elapsed still submits under original 60m limit.
         submit_resp = client.post(
             "/api/reading/test/attempts/11111111-1111-1111-1111-111111111111/submit",
             headers={"Authorization": "Bearer fake.learner.jwt"},
@@ -463,7 +473,7 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         assert submit_resp.status_code == 200, submit_resp.text
         assert submit_resp.json()["score"] == 13
 
-        # 4) Review of both historical and newly submitted attempts retains 60m.
+        # 5) Review of both historical and newly submitted attempts retains 60m.
         for att_id in (
             "22222222-2222-2222-2222-222222222222",
             "11111111-1111-1111-1111-111111111111",
@@ -475,7 +485,15 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
             assert rev.status_code == 200, rev.text
             assert rev.json()["time_limit_minutes"] == 60
 
-        # 5) Explicit time_limit_minutes on re-import DOES update DB row.
+        # 6) Explicit time_limit_minutes on re-import previews and updates DB row.
+        dry_explicit = client.post(
+            "/admin/reading/content/import?dry_run=true",
+            files={"file": ("exist13-explicit-dry.md", _make_l3_md(13, time_limit_minutes=25).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert dry_explicit.status_code == 200, dry_explicit.text
+        assert dry_explicit.json()["parsed_data"]["time_limit_minutes"] == 25
+
         explicit_resp = client.post(
             "/admin/reading/content/import?dry_run=false",
             files={"file": ("exist13-explicit.md", _make_l3_md(13, time_limit_minutes=25).encode("utf-8"), "text/markdown")},
@@ -505,6 +523,18 @@ def test_import_bundle_reimport_preserves_existing_time_limit_minutes():
     })
     with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
          patch("routers.admin_reading.supabase_admin", db):
+        dry = TestClient(app).post(
+            "/admin/reading/content/import-bundle?dry_run=true&mini=true",
+            files={
+                "test_file": ("test.md", test_md.encode("utf-8"), "text/markdown"),
+                "solution_file": ("sol.md", sol_md.encode("utf-8"), "text/markdown"),
+            },
+            headers=_ADMIN_AUTH,
+        )
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["dry_run"] is True
+        assert dry.json()["parsed_data"]["time_limit_minutes"] == 45
+
         resp = TestClient(app).post(
             "/admin/reading/content/import-bundle?dry_run=false&mini=true",
             files={
