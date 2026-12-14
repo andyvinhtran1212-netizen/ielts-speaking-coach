@@ -37,7 +37,7 @@ import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
-import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/components/learner/skill-hub/use-learner-v2';
+import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/lib/auth/learner-v2-hint.mjs';
 import {
   activationDecision,
   isInactiveOpenPath,

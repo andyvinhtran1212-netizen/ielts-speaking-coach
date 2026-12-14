@@ -8,125 +8,28 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { useAuth, type AuthStatus } from '@/lib/auth/auth-provider';
 import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import {
+  clearForeignLearnerV2Hints,
+  clearLearnerV2Hints,
+  LEARNER_V2_HINT_PREFIX,
+  readEffectiveLearnerV2Hint,
+  readLearnerV2Hint,
+  subscribeLearnerV2Hint,
+  writeLearnerV2Hint,
+  type LearnerV2Hint,
+} from '@/lib/auth/learner-v2-hint.mjs';
 import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 
 export type LearnerV2State = 'pending' | 'on' | 'off';
-export type LearnerV2Hint = 'on' | 'off' | null;
-
-export const LEARNER_V2_HINT_PREFIX = 'aver:learner_v2_hint:';
-const SUPABASE_AUTH_TOKEN_KEY = /^sb-.+-auth-token$/;
-const hintListeners = new Set<() => void>();
-
-function hintStorageKey(accountId: string): string {
-  return `${LEARNER_V2_HINT_PREFIX}${accountId}`;
-}
-
-function notifyHintListeners(): void {
-  hintListeners.forEach((listener) => listener());
-}
-
-export function readLearnerV2Hint(accountId: string | null): LearnerV2Hint {
-  if (!accountId || typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(hintStorageKey(accountId));
-    if (raw === '1') return 'on';
-    if (raw === '0') return 'off';
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeLearnerV2Hint(accountId: string | null, value: 'on' | 'off'): void {
-  if (!accountId || typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(hintStorageKey(accountId), value === 'on' ? '1' : '0');
-    notifyHintListeners();
-  } catch {
-    // Storage unavailable: treat as no hint without breaking auth/hub boot.
-  }
-}
-
-export function clearLearnerV2Hints(storage?: Storage | null): void {
-  if (typeof window === 'undefined' && !storage) return;
-  try {
-    const store = storage ?? window.localStorage;
-    const keys: string[] = [];
-    for (let i = 0; i < store.length; i += 1) {
-      const key = store.key(i);
-      if (key && key.startsWith(LEARNER_V2_HINT_PREFIX)) keys.push(key);
-    }
-    keys.forEach((key) => store.removeItem(key));
-    notifyHintListeners();
-  } catch {
-    // Storage unavailable: sign-out must proceed.
-  }
-}
-
-export function clearForeignLearnerV2Hints(keepAccountId: string, storage?: Storage | null): void {
-  if (!keepAccountId || (typeof window === 'undefined' && !storage)) return;
-  try {
-    const store = storage ?? window.localStorage;
-    const keepKey = hintStorageKey(keepAccountId);
-    const foreignKeys: string[] = [];
-    for (let i = 0; i < store.length; i += 1) {
-      const key = store.key(i);
-      if (key && key.startsWith(LEARNER_V2_HINT_PREFIX) && key !== keepKey) foreignKeys.push(key);
-    }
-    if (!foreignKeys.length) return;
-    foreignKeys.forEach((key) => store.removeItem(key));
-    notifyHintListeners();
-  } catch {
-    // Storage unavailable: auth must proceed.
-  }
-}
-
-function readPersistedSupabaseAccountId(store: Storage): { present: boolean; accountId: string | null } {
-  const found = new Set<string>();
-  let tokenKeyCount = 0;
-  for (let i = 0; i < store.length; i += 1) {
-    const key = store.key(i);
-    if (!key || !SUPABASE_AUTH_TOKEN_KEY.test(key)) continue;
-    tokenKeyCount += 1;
-    const raw = store.getItem(key);
-    if (!raw) continue;
-    try {
-      const parsed = JSON.parse(raw) as { user?: { id?: unknown }; currentSession?: { user?: { id?: unknown } } } | null;
-      const id = parsed?.user?.id ?? parsed?.currentSession?.user?.id;
-      if (typeof id === 'string' && id) found.add(id);
-    } catch {
-      // Ignore unreadable token payloads and fall through fail-closed below.
-    }
-  }
-  if (found.size === 1) return { present: true, accountId: [...found][0] };
-  return { present: tokenKeyCount > 0, accountId: null };
-}
-
-/**
- * Resolves a saved v2 hint before `AuthProvider` finishes `initial-loading`
- * without crossing accounts: uses the persisted Supabase session user ID when
- * present, or a sole remembered hint entry when no conflicting session exists.
- */
-export function readEffectiveLearnerV2Hint(accountId: string | null, status: AuthStatus): LearnerV2Hint {
-  if (accountId) return readLearnerV2Hint(accountId);
-  if (status !== 'initial-loading' || typeof window === 'undefined') return null;
-  try {
-    const store = window.localStorage;
-    const supa = readPersistedSupabaseAccountId(store);
-    if (supa.accountId) return readLearnerV2Hint(supa.accountId);
-    if (supa.present) return null;
-    const hintKeys: string[] = [];
-    for (let i = 0; i < store.length; i += 1) {
-      const key = store.key(i);
-      if (key && key.startsWith(LEARNER_V2_HINT_PREFIX)) hintKeys.push(key);
-    }
-    if (hintKeys.length !== 1) return null;
-    const ownerId = hintKeys[0].slice(LEARNER_V2_HINT_PREFIX.length);
-    return ownerId ? readLearnerV2Hint(ownerId) : null;
-  } catch {
-    return null;
-  }
-}
+export type { LearnerV2Hint };
+export {
+  clearForeignLearnerV2Hints,
+  clearLearnerV2Hints,
+  LEARNER_V2_HINT_PREFIX,
+  readEffectiveLearnerV2Hint,
+  readLearnerV2Hint,
+  writeLearnerV2Hint,
+};
 
 export function useEffectiveLearnerV2Hint(accountId: string | null, status: AuthStatus): LearnerV2Hint {
   return useSyncExternalStore<LearnerV2Hint>(
@@ -134,19 +37,6 @@ export function useEffectiveLearnerV2Hint(accountId: string | null, status: Auth
     () => readEffectiveLearnerV2Hint(accountId, status),
     () => null,
   );
-}
-
-function subscribeLearnerV2Hint(listener: () => void): () => void {
-  hintListeners.add(listener);
-  if (typeof window === 'undefined') return () => { hintListeners.delete(listener); };
-  const onStorage = (event: StorageEvent) => {
-    if (!event.key || event.key.startsWith(LEARNER_V2_HINT_PREFIX)) listener();
-  };
-  window.addEventListener('storage', onStorage);
-  return () => {
-    hintListeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
 }
 
 export function useLearnerV2Hint(accountId: string | null): LearnerV2Hint {
