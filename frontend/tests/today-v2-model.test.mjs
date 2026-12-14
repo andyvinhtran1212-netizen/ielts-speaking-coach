@@ -109,3 +109,9 @@ test('noCourseLead selects copy matching only live routes (TODAY-NOCOURSE-COPY-1
     null,
   );
 });
+
+test('assigned_overdue_old defaults to 0 and rejects negative integers (TODAY-OVERDUE-OLD-1)', () => {
+  assert.equal(normalizeToday({ ...base }).overdueOld, 0);
+  assert.equal(normalizeToday({ ...base, assigned_overdue_old: -2 }).overdueOld, 0);
+  assert.equal(normalizeToday({ ...base, assigned_overdue_old: 4 }).overdueOld, 4);
+});

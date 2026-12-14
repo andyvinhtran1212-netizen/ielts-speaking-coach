@@ -127,17 +127,30 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
     # extended after a failed or incomplete hand-in) keeps its receipt but
     # comes back with a work action; it is still open, as /api/class/me counts it.
     from routers.class_student import _COURSE_WORK_ACTIONS
+    from services.student_assigned import accepting_for
 
     horizon = _end_of_tomorrow_vn(now)
+    overdue_old_cutoff = now - timedelta(days=14)
     soon: List[Tuple[Tuple, Dict[str, Any]]] = []
     later = 0
+    overdue_old = 0
     for row in rows:
         if row.get("submitted_at") and row.get("course_action") not in _COURSE_WORK_ACTIONS:
             continue
         due = _parse_ts((row.get("assignment") or {}).get("due_at"))
         overdue = bool(row.get("is_missing")) or (due is not None and due < now)
-        if overdue or (due is not None and due < horizon):
-            key = (0 if overdue else 1, due or horizon, str(row.get("item_id") or ""))
+        if overdue:
+            # Closed overdue tasks still appear under "Quá hạn" on /course/assigned
+            # (FR-096), never in Today's actionable N/list or due-later count.
+            if not accepting_for(row, now):
+                continue
+            if due is not None and due < overdue_old_cutoff:
+                overdue_old += 1
+                continue
+            key = (0, due or horizon, str(row.get("item_id") or ""))
+            soon.append((key, row))
+        elif due is not None and due < horizon:
+            key = (1, due, str(row.get("item_id") or ""))
             soon.append((key, row))
         else:
             later += 1
@@ -146,6 +159,7 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
         "assigned": [row for _key, row in soon[:ASSIGNED_LIMIT]],
         "assigned_due_soon": len(soon),
         "assigned_due_later": later,
+        "assigned_overdue_old": overdue_old,
         "assigned_total_open": len(soon) + later,
     }
 

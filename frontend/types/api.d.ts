@@ -27768,6 +27768,11 @@ export interface components {
              * @default 0
              */
             assigned_due_later: number;
+            /**
+             * Assigned Overdue Old
+             * @default 0
+             */
+            assigned_overdue_old: number;
             /** Resume */
             resume?: components["schemas"]["TodayResumeItem"][];
             /**

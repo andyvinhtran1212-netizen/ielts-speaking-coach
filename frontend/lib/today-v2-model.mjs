@@ -163,6 +163,7 @@ export function normalizeToday(value) {
     assigned: listOf(row.assigned),
     dueSoon: countOf(row.assigned_due_soon) ?? 0,
     dueLater: countOf(row.assigned_due_later) ?? 0,
+    overdueOld: countOf(row.assigned_overdue_old) ?? 0,
     resume: listOf(row.resume).map(normalizeResume).filter(Boolean),
     credits: normalizeCredits(row.credits),
     orders: listOf(row.orders_open).map(normalizeOrder).filter(Boolean),
