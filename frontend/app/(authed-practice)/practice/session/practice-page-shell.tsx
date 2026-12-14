@@ -860,9 +860,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
 
-        <div
-          id="state-p2b"
-          className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}
+        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}
           ref={p2bRef}
           onFocus={() => {
             focusInP2bRef.current = true;
