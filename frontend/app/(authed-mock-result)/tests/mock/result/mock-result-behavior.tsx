@@ -440,7 +440,7 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
       </section>
 
       {!v2 && (comparison || weakest) ? (
-        <div className="trf-next-hints" data-testid="mock-v1-next-hints">
+        <div className="trf-next-hints trf-noprint" data-testid="mock-v1-next-hints">
           {comparison ? (
             <p className="trf-next-hints__compare" data-testid="mock-prior-comparison">
               {comparison.text}

@@ -78,6 +78,7 @@ describe('MOCK-RESULT-NEXT-1', () => {
     render(<MockResultBehavior />);
 
     const hints = await screen.findByTestId('mock-v1-next-hints');
+    expect(hints.closest('.trf-noprint')).not.toBeNull();
     const compare = await screen.findByTestId('mock-prior-comparison');
     expect(compare.textContent).toBe('Lần trước (Đề 1, 04/12): Band 6.0 · Lần này: Band 6.5');
     expect(compare.textContent).not.toMatch(/tiến bộ/i);
