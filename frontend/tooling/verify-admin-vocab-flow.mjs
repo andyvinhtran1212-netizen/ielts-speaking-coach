@@ -484,7 +484,7 @@ await page.route('**/*', async (route) => {
 await stubAdminMfaStatus(page);
 
 await page.goto(`${BASE}/admin/vocab`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Vocabulary workspace', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Không gian Từ vựng', exact: true }).waitFor();
 check('hub qua backend-owned admin gate', requests.some((item) => item.path === '/auth/me'));
 check('hub ưu tiên bộ từ theo lớp và giữ đủ workspace hiện có', await page.locator('a.avv-card').count() === 11
   && await page.locator('a.avv-card').first().getAttribute('href') === '/admin/vocab/sets'
@@ -658,7 +658,7 @@ await page.getByRole('button', { name: 'Lưu vào hệ thống' }).click();
 await waitPending(() => importWritePending, page.getByRole('button', { name: 'Đang xác minh…' }));
 check('Quiz commit khoá nút khi chờ ACK', importWritePending && await page.getByRole('button', { name: 'Đang xác minh…' }).isDisabled());
 release('importWrite');
-await page.getByText('Đã lưu bank L02 và đọc lại canonical list.', { exact: true }).waitFor();
+await page.getByText('Đã lưu ngân hàng L02 và đọc lại danh sách chính thức.', { exact: true }).waitFor();
 check('Quiz commit một lần và canonical bank readback', requests.filter((item) => item.method === 'POST' && item.path === '/admin/quiz/import' && item.search.includes('dry_run=false')).length === 1 && bankReads >= 2);
 const committedButton = page.getByRole('button', { name: 'Lưu vào hệ thống' });
 check('Quiz giữ commit disabled sau canonical success', await committedButton.isDisabled());
@@ -669,11 +669,11 @@ check('Quiz click lặp không gửi commit write thứ hai', requests.filter((i
 await page.getByRole('button', { name: 'Xóa', exact: true }).click();
 const bankDeleteDialog = page.getByRole('dialog', { name: 'Xóa Quick‑Check bank?' });
 hold('bankWrite');
-await bankDeleteDialog.getByRole('button', { name: 'Xóa bank' }).click();
+await bankDeleteDialog.getByRole('button', { name: 'Xóa ngân hàng' }).click();
 await waitPending(() => bankWritePending, bankDeleteDialog.getByRole('button', { name: 'Đang xác minh…' }));
 check('Quiz delete khoá dialog khi chờ ACK', bankWritePending && await bankDeleteDialog.getByRole('button', { name: 'Đang xác minh…' }).isDisabled());
 release('bankWrite');
-await page.getByText('Đã xóa bank và đọc lại canonical list.', { exact: true }).waitFor();
+await page.getByText('Đã xóa ngân hàng và đọc lại danh sách chính thức.', { exact: true }).waitFor();
 check('Quiz delete xác minh canonical absence', requests.some((item) => item.method === 'DELETE' && item.path === `/admin/quiz/banks/${quizBankId}`) && topicBanks.length === 0);
 check('Quiz mobile không tràn ngang', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
@@ -898,7 +898,7 @@ console.log(JSON.stringify({ exerciseRequests: requests.slice(exerciseRequestSta
 
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.goto(`${BASE}/admin/vocab`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Vocabulary workspace', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Không gian Từ vựng', exact: true }).waitFor();
 check('desktop hub dùng hai cột', await page.evaluate(() => getComputedStyle(document.querySelector('.avv-grid')).gridTemplateColumns.split(' ').length === 2));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
 check('không có lỗi JS', pageErrors.length === 0, pageErrors.join(' | '));

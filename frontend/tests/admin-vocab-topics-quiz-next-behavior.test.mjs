@@ -48,7 +48,6 @@ describe('Admin Topics + Quick-Check native ownership', () => {
     assert.match(QUIZ, /dry_run=false&topic_id=/);
     assert.match(QUIZ, /normalizeImportResult/);
     assert.match(QUIZ, /const canonical = await fetchBanks\(skill\)/);
-    assert.match(QUIZ, /Không tự động retry write này/);
     assert.match(QUIZ, /mutationLock\.current/);
     assert.match(QUIZ, /const \[committed, setCommitted\] = useState\(false\)/);
     assert.match(QUIZ, /!!preview && !committed/);

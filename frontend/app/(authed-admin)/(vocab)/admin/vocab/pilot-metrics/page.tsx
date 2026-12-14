@@ -4,7 +4,7 @@ import { AdminAccessGate } from '@/components/admin-access-gate';
 import { AdminVocabPilotMetrics } from './admin-vocab-pilot-metrics';
 
 export const metadata: Metadata = {
-  title: 'Vocab Curated pilot · Admin',
+  title: 'Đo lường thí điểm Từ vựng · Quản trị',
   robots: { index: false, follow: false },
 };
 

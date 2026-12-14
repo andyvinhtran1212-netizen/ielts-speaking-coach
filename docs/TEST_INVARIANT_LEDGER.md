@@ -1225,3 +1225,11 @@ Under `LIS-MINI-CARD-FACTS-1` (`D-123`), `frontend/lib/listening-card-facts.mjs`
 |---|---|---|
 | `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất:[\s\S]*điểm/)` | `frontend/tests/listening-card-facts.test.mjs` (7+ model cases) + `listening-w5b-behavior.test.tsx` rendered Mini cards (`Điểm tốt nhất 8`, `10 câu`, `7/10`, `Đã làm · Tự đối chiếu`, `mixed`) + `verify-listening-mini-test-flow.mjs` (`Điểm tốt nhất 8`) |
 | `frontend/tests/listening-tests-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất/)` | `frontend/tests/react/listening-score-display.test.tsx` rendered Full cards (`Đã làm · Tự đối chiếu`, `Điểm tốt nhất 36/36 · 4 câu tự đối chiếu`, `40 câu`, no chip when unknown) |
+
+## Admin Vocab Quick-Check Quiz one-shot write warning behavioral replacement — 2026-12-15 (S076-VOCAB-ADMIN-DOD-1)
+
+Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import.tsx` localized the one-shot write failure notice (`"Không xác nhận được thao tác lưu: ... Không tự động thử lại thao tác ghi này."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/admin-vocab-topics-quiz-next-behavior.test.mjs:52` was retired and replaced by an executable React Testing Library test in `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx`:
+
+| Retired source regex | Replacement (renders `<AdminVocabQuizImport />` and rejects `dry_run=false` upload) |
+|---|---|
+| `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |

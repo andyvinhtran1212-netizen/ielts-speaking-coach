@@ -5,7 +5,7 @@ import { CuratedAvailabilityBadge } from '@/components/curated-availability-badg
 import { AdminAccessGate } from '@/components/admin-access-gate';
 
 export const metadata: Metadata = {
-  title: 'Vocabulary workspace · Quản trị',
+  title: 'Không gian Từ vựng · Quản trị',
   description: 'Điều phối nội dung, bài luyện và tín hiệu vận hành Vocabulary.',
   robots: { index: false, follow: false },
 };
@@ -30,7 +30,7 @@ export default function AdminVocabPage() {
       <AdminAccessGate>
         <main className="avv-shell">
           <header className="avv-hero">
-            <div><p className="avv-eyebrow">Nội dung học tập</p><h1>Vocabulary workspace</h1><p>Điểm vào thống nhất cho kho từ, bài luyện và các tín hiệu vận hành cần quản trị viên xử lý.</p></div>
+            <div><p className="avv-eyebrow">Nội dung học tập</p><h1>Không gian Từ vựng</h1><p>Điểm vào thống nhất cho kho từ, bài luyện và các tín hiệu vận hành cần quản trị viên xử lý.</p></div>
             <a className="avv-learner-link" href="/vocabulary/hub"><span>Xem phía học viên</span><span aria-hidden="true">↗</span></a>
           </header>
           <section aria-labelledby="avv-workspaces-title">

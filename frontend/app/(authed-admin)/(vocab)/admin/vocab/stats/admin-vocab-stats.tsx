@@ -139,7 +139,7 @@ export function AdminVocabStats() {
   return (
     <main className="avv-shell avv-stats-shell">
       <header className="avv-stats-hero">
-        <div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Sức khoẻ hệ thống</p><h1>Vocab + Flashcards Stats</h1><p>Dữ liệu chuẩn từ backend cho ngân hàng từ, feature flag và hoạt động SRS.</p></div>
+        <div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Sức khoẻ hệ thống</p><h1>Vocab + Flashcards Stats</h1><p>Dữ liệu chuẩn từ backend cho ngân hàng từ, feature flag và hoạt động SRS.</p></div>
         <div className="avv-stats-actions"><label>Khoảng thời gian<select value={days} disabled={loading} onChange={(event) => changeDays(event.target.value)}>{PERIODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button className="btn-secondary" disabled={loading} type="button" onClick={() => void load(days)}>{loading ? 'Đang tải…' : 'Làm mới'}</button></div>
       </header>
 
