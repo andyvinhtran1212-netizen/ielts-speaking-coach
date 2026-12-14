@@ -15,6 +15,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
 import { countWords } from '@/lib/writing-draft-recovery.mjs';
 import { clockLabel, wordCounterModel } from '@/lib/writing-exam-room-model.mjs';
+import { writingSelfCheckPrompts } from '@/lib/writing-structure-hints.mjs';
 
 import type { CloseResult, RoomSnapshot, WritingRoomController } from './writing-exam-room-controller';
 import styles from './writing-exam-room.module.css';
@@ -188,6 +189,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
     );
   }
 
+  const selfChecks = s.allowSoftCheck ? writingSelfCheckPrompts(s.taskType) : [];
   const dialogs = (
     <>
       <Dialog
@@ -227,12 +229,22 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         <ul className={styles.spellList} data-exam-room-structure="">
           {step.kind === 'structure' ? step.hints.map((hint, index) => <li key={index}>{hint}</li>) : null}
         </ul>
+        {selfChecks.length > 0 ? (
+          <ul className={styles.spellList} data-exam-room-self-check="">
+            {selfChecks.map((promptText, index) => <li key={index}>{promptText}</li>)}
+          </ul>
+        ) : null}
       </Dialog>
       <Dialog
         open={step.kind === 'confirm'} onClose={closeStep} title="Nộp chấm bài này?"
         actions={<><Button data-exam-room-submit-confirm="" onClick={confirmSubmit}>Nộp chấm</Button><Button variant="secondary" onClick={closeStep}>Quay lại</Button></>}
       >
         <p>Sau khi nộp bạn không sửa được bài.</p>
+        {selfChecks.length > 0 ? (
+          <ul className={styles.spellList} data-exam-room-self-check="">
+            {selfChecks.map((promptText, index) => <li key={index}>{promptText}</li>)}
+          </ul>
+        ) : null}
       </Dialog>
       <Dialog
         open={Boolean(unsaved)} onClose={() => setUnsaved(null)} tone="warning" title="Bài còn phần chưa lưu"

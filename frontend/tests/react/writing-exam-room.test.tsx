@@ -428,18 +428,18 @@ it('FR-008 / FR-011: registered draft saver returns 0 and leaves storage untouch
   noStorageRoom.dispose();
 });
 
-const softBase = (text: string, allowSoftCheck: boolean) => ({
+const softBase = (text: string, allowSoftCheck: boolean, taskType: 'task1_academic' | 'task2' = 'task2') => ({
   assignment: {
     id: A,
     name: 'Bài thử',
     allow_soft_check: allowSoftCheck,
-    writing_prompts: { task_type: 'task2', title: 'Đề', prompt_text: 'Viết.' },
+    writing_prompts: { task_type: taskType, title: 'Đề', prompt_text: 'Viết.' },
   },
   draft: { draft_text: text, updated_at: '2026-11-30T08:00:00Z' },
   timer: { is_timed: false },
 });
 
-it('D-125: allowSoftCheck long single-paragraph essay opens structure box -> Vẫn nộp chấm -> confirm -> 1 submit and 1 spell check', async () => {
+it('D-125: allowSoftCheck long single-paragraph essay opens structure box with neutral self-check -> Vẫn nộp chấm -> confirm -> 1 submit and 1 spell check', async () => {
   const spellSpy = vi.fn(async () => []);
   const postSpy = vi.fn(async () => ({}));
   (window as any).api = { postWith: postSpy };
@@ -452,7 +452,8 @@ it('D-125: allowSoftCheck long single-paragraph essay opens structure box -> V�
 
     expect(await screen.findByRole('dialog', { name: 'Soát nhanh bố cục trước khi nộp' })).toBeTruthy();
     expect(screen.getByText(/Bài có 1 đoạn/)).toBeTruthy();
-    expect(screen.getByText('Chưa thấy đoạn kết rõ ràng.')).toBeTruthy();
+    expect(screen.getByText(/Tự kiểm kết bài:/)).toBeTruthy();
+    expect(screen.queryByText(/Chưa thấy/)).toBeNull();
     expect(spellSpy).toHaveBeenCalledTimes(1);
     expect(postSpy).toHaveBeenCalledWith(
       '/api/analytics/events',
@@ -474,7 +475,7 @@ it('D-125: allowSoftCheck long single-paragraph essay opens structure box -> V�
   }
 });
 
-it('D-125: Sửa tiếp returns to editor, short essay skips structure box, and allowSoftCheck=false skips structure box', async () => {
+it('D-125: Sửa tiếp returns to editor, short essay skips structure box, and allowSoftCheck=false skips structure box and self-check', async () => {
   setup({ data: softBase('', true) });
   await writable();
   const longOnePara = Array.from({ length: 250 }, (_, i) => `w${i}`).join(' ');
@@ -496,10 +497,69 @@ it('D-125: Sửa tiếp returns to editor, short essay skips structure box, and 
   cleanup();
   rooms.splice(0).forEach((room) => room.dispose());
 
-  // allowSoftCheck = false skips structure box even on 1-paragraph 250-word essay.
+  // allowSoftCheck = false skips structure box and neutral self-check even on 1-paragraph 250-word essay.
   setup({ data: softBase(longOnePara, false) });
   await writable();
   fireEvent.click(document.getElementById('modal-btn-submit')!);
   await screen.findByText('Sau khi nộp bạn không sửa được bài.');
   expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull();
+  expect(document.querySelector('[data-exam-room-self-check]')).toBeNull();
+});
+
+it('D-125 paired fixtures: Task 1 Academic & Task 2 treat essays with and without template keywords symmetrically with neutral self-check and allow bypass', async () => {
+  const padWords = (prefix: string, count: number) =>
+    `${prefix} ${Array.from({ length: count }, (_, i) => `item${i}`).join(' ')}.`;
+
+  const task1StrongNoKeyword = [
+    'The bar chart compares transport choices in four cities between 2010 and 2020.',
+    'Across the period, rail journeys expanded markedly while private vehicle usage fell in every city.',
+    padWords('In detail, commuter rail rose steadily from twenty percent to forty percent', 140),
+  ].join('\n');
+  const task1WeakWithKeyword = [
+    'Overall, the chart displays various figures across years.',
+    padWords('Number one was ten and number two was twenty', 150),
+  ].join('\n');
+
+  for (const essay of [task1StrongNoKeyword, task1WeakWithKeyword]) {
+    setup({ data: softBase(essay, true, 'task1_academic') });
+    await writable();
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+    expect(await screen.findByText('Sau khi nộp bạn không sửa được bài.')).toBeTruthy();
+    expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull();
+    expect(screen.getByText(/Tự kiểm tổng quan \(overview\):/)).toBeTruthy();
+    expect(screen.queryByText(/Chưa thấy/)).toBeNull();
+    fireEvent.click(document.querySelector('[data-exam-room-submit-confirm]')!);
+    await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+    api.postWith.mockClear();
+    cleanup();
+    rooms.splice(0).forEach((room) => room.dispose());
+  }
+
+  const task2StrongNoKeyword = [
+    padWords('Cities face rising pressure on commuter networks', 65),
+    padWords('Expanding rail capacity eases highway congestion', 65),
+    padWords('Cleaner transit also lowers urban emissions', 65),
+    padWords('While road widening helps briefly, sustained rail investment determines mobility', 65),
+  ].join('\n\n');
+  const task2WeakWithKeyword = [
+    padWords('Transport is discussed by many people today', 65),
+    padWords('Buses and trains carry passengers each day', 65),
+    padWords('Some citizens drive cars to work', 65),
+    padWords('In conclusion, transport has many aspects in modern society', 65),
+  ].join('\n\n');
+
+  for (const essay of [task2StrongNoKeyword, task2WeakWithKeyword]) {
+    setup({ data: softBase(essay, true, 'task2') });
+    await writable();
+    fireEvent.click(document.getElementById('modal-btn-submit')!);
+    expect(await screen.findByText('Sau khi nộp bạn không sửa được bài.')).toBeTruthy();
+    expect(screen.queryByText('Soát nhanh bố cục trước khi nộp')).toBeNull();
+    expect(screen.getByText(/Tự kiểm kết bài:/)).toBeTruthy();
+    expect(screen.queryByText(/Chưa thấy/)).toBeNull();
+    fireEvent.click(document.querySelector('[data-exam-room-submit-confirm]')!);
+    await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+    api.postWith.mockClear();
+    cleanup();
+    rooms.splice(0).forEach((room) => room.dispose());
+  }
 });

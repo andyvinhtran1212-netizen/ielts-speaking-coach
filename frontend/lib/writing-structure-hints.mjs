@@ -1,12 +1,6 @@
 // @ts-check
-// WR-STRUCTURE-HINT-1 (D-125): client-only quick structure & academic-tone hints
-// before submitting an assigned Writing essay when allow_soft_check is enabled.
-
-const TASK2_CONCLUSION_RE =
-  /\b(?:in conclusion|to conclude|to sum up|in summary|to summari[sz]e|in short|overall|all in all|on balance|taking everything into account|all things considered)\b/i;
-
-const TASK1_OVERVIEW_RE =
-  /\b(?:overall|in general|in summary|it is clear that|it is evident|it can be seen that|as can be seen|generally|the most striking feature|the most noticeable feature)\b/i;
+// WR-STRUCTURE-HINT-1 (D-125): client-only countable structure/tone hints and
+// neutral content self-check prompts when allow_soft_check is enabled.
 
 const ACADEMIC_CONTRACTIONS_RE =
   /\b(?:don['\u2019]t|can['\u2019]t|won['\u2019]t|isn['\u2019]t|aren['\u2019]t|doesn['\u2019]t|didn['\u2019]t|it['\u2019]s|i['\u2019]m|they['\u2019]re|we['\u2019]re|you['\u2019]re|wanna|gonna)\b/gi;
@@ -42,7 +36,8 @@ function findContractions(rawText, task) {
 }
 
 /**
- * Return up to 3 quick structure/tone hints for a Writing exam-room essay.
+ * Return up to 3 countable structure/tone hints for a Writing exam-room essay.
+ * Never infers missing overview/conclusion from template keywords.
  * @param {{ text?: string | null, taskType?: string | null }} [input]
  * @returns {string[]}
  */
@@ -53,20 +48,10 @@ export function writingStructureHints({ text, taskType } = {}) {
   /** @type {string[]} */
   const hints = [];
 
-  if (task === 'task2') {
-    if (paragraphs.length < 3) {
-      hints.push(
-        `Bài có ${paragraphs.length} đoạn. Bài Task 2 thường có 4–5 đoạn: mở bài, 2–3 đoạn thân, kết bài.`,
-      );
-    }
-    const lastParagraph = paragraphs.length > 0 ? paragraphs[paragraphs.length - 1] : '';
-    if (!TASK2_CONCLUSION_RE.test(lastParagraph)) {
-      hints.push('Chưa thấy đoạn kết rõ ràng.');
-    }
-  } else if (task === 'task1_academic') {
-    if (!TASK1_OVERVIEW_RE.test(raw)) {
-      hints.push('Chưa thấy câu tổng quan (overview), phần giám khảo xét kỹ ở Task 1.');
-    }
+  if (task === 'task2' && paragraphs.length < 3) {
+    hints.push(
+      `Bài có ${paragraphs.length} đoạn. Bài Task 2 thường có 4–5 đoạn: mở bài, 2–3 đoạn thân, kết bài.`,
+    );
   }
 
   const contractions = findContractions(raw, task);
@@ -81,4 +66,25 @@ export function writingStructureHints({ text, taskType } = {}) {
   }
 
   return hints.slice(0, 3);
+}
+
+/**
+ * Return neutral content self-check prompts for Task 1 overview / Task 2 conclusion
+ * regardless of whether formulaic transition markers appear in the essay.
+ * @param {string | null | undefined} taskType
+ * @returns {string[]}
+ */
+export function writingSelfCheckPrompts(taskType) {
+  const task = typeof taskType === 'string' ? taskType.trim().toLowerCase() : '';
+  if (task === 'task1_academic') {
+    return [
+      'Tự kiểm tổng quan (overview): bài đã nêu xu hướng chính hoặc điểm nổi bật chung (không sa vào số liệu chi tiết) chưa?',
+    ];
+  }
+  if (task === 'task2') {
+    return [
+      'Tự kiểm kết bài: đoạn kết đã tóm tắt lập trường và khép lại các ý chính đã phân tích chưa?',
+    ];
+  }
+  return [];
 }
