@@ -45,7 +45,7 @@ test('starts, autosaves and submits the complete in-memory answer set', async ({
         if (body && typeof body.q_num === 'number') {
           savedAnswers.set(body.q_num, body.user_answer);
         }
-        await route.fulfill({ json: { attempt_id: ATTEMPT, answered: savedAnswers.size }, headers: cors });
+        await route.fulfill({ json: { attempt_id: ATTEMPT, q_num: body?.q_num, answered: savedAnswers.size }, headers: cors });
         return true;
       }
       if (request.method() === 'POST' && url.pathname === `/api/reading/test/attempts/${ATTEMPT}/submit`) {
@@ -110,7 +110,8 @@ test('anonymous share boot and save carry the minted capability token', async ({
       }
       if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) {
         saveHeader = request.headers()['x-reading-anon'];
-        await route.fulfill({ json: { attempt_id: ATTEMPT, answered: 1 }, headers: cors });
+        const body = request.postDataJSON();
+        await route.fulfill({ json: { attempt_id: ATTEMPT, q_num: body?.q_num ?? 1, answered: 1 }, headers: cors });
         return true;
       }
       if (request.method() === 'POST' && url.pathname.endsWith('/submit')) {
@@ -150,7 +151,8 @@ test('shared attempt survives cross-tab sign-in and sign-out without rebooting',
         return true;
       }
       if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) {
-        await route.fulfill({ json: { attempt_id: ATTEMPT, answered: 1 }, headers: cors });
+        const body = request.postDataJSON();
+        await route.fulfill({ json: { attempt_id: ATTEMPT, q_num: body?.q_num ?? 1, answered: 1 }, headers: cors });
         return true;
       }
       return false;
@@ -243,7 +245,7 @@ test('pagehide flushes an answer that is still inside the debounce window', asyn
       }
       if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) {
         saved = request.postDataJSON();
-        await route.fulfill({ json: { attempt_id: ATTEMPT, answered: 1 }, headers: cors });
+        await route.fulfill({ json: { attempt_id: ATTEMPT, q_num: saved?.q_num ?? 1, answered: 1 }, headers: cors });
         return true;
       }
       return false;
