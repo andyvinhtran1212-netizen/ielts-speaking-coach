@@ -377,4 +377,68 @@ describe('DICT-RETRY-WRONG-1 retry wrong sentences on completion', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Xem kết quả luyện lại' }));
     await screen.findByText('Lần này đúng hoàn toàn 0/1');
   });
+
+  it('shows loading without optimistic .dict-next-stats while owned GET is pending on retainAttempt, then restores complete and retryAttemptsByIdx', async () => {
+    activeAttempt = {
+      ...activeAttempt,
+      units: [{ text: 'I like tea.', timing: { start: 4, end: 7 }, hints: ['London'] }],
+    };
+    writeGradeQueue = [
+      () => ({ attempt_id: activeAttempt.attempt_id, sentence_idx: 0, ...makeLegacyGrade('I like tea.', 'I wrong', false) }),
+    ];
+    practiceReplyQueue = [
+      () => makeLegacyGrade('I like tea.', 'try 1', false),
+      () => makeLegacyGrade('I like tea.', 'try 2', false),
+      () => makeLegacyGrade('I like tea.', 'try 3', false),
+      () => makeLegacyGrade('I like tea.', 'try 4', false),
+      () => makeLegacyGrade('I like tea.', 'try 5', false),
+    ];
+
+    const view = render(<ListeningDictationSession />);
+    fireEvent.change(await screen.findByLabelText('Câu trả lời câu 1'), { target: { value: 'I wrong' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem tổng kết' }));
+    await screen.findByText('✓ Đã lưu & xác nhận');
+
+    // Use 4 of 5 retry attempts before Next App Router syncs ?session_id=...
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    await screen.findByText('Luyện lại câu sai · 1/1 · Điểm đã nộp giữ nguyên');
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      fireEvent.change(screen.getByLabelText('Câu trả lời câu 1'), { target: { value: `try ${attempt}` } });
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Về tổng kết' }));
+    await screen.findByText('TỔNG KẾT PHIÊN');
+
+    // Hold GET /dictation/session/:id pending when searchParams updates with session_id
+    let resolveOwnedRead!: (value: unknown) => void;
+    const origGet = window.api.get;
+    window.api.get = vi.fn((path: string) => {
+      if (path.includes('/dictation/session/') && !path.includes('/by-request/')) {
+        return new Promise((resolve) => {
+          resolveOwnedRead = resolve;
+        });
+      }
+      return origGet(path);
+    });
+
+    route.params = new URLSearchParams(window.location.search);
+    view.rerender(<ListeningDictationSession />);
+
+    await screen.findByText('Đang tải bài chép chính tả…');
+    expect(document.querySelectorAll('.dict-next-stats')).toHaveLength(0);
+
+    resolveOwnedRead({ ...storedReport, id: storedReport.session_id });
+    await screen.findByText('✓ Đã lưu & xác nhận');
+    expect(document.querySelectorAll('.dict-next-stats')).toHaveLength(1);
+
+    // Retained attempt and cumulative retryAttemptsByIdx (4/5) survive the loading barrier.
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    await screen.findByText('Luyện lại câu sai · 1/1 · Điểm đã nộp giữ nguyên');
+    fireEvent.change(screen.getByLabelText('Câu trả lời câu 1'), { target: { value: 'try 5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    await screen.findByText('Đã thử 5 lần, chuyển câu tiếp');
+    expect((screen.getByRole('button', { name: 'Kiểm tra câu' }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

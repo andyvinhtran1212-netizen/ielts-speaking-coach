@@ -500,9 +500,9 @@ export function ListeningDictationSession() {
     setRetryWrong(null);
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());
     bootKeyRef.current = key;
-    if (!retainAttempt) {
-      setPhase('loading'); setError(''); setCambridgeBlocked(false);
-    }
+    // Always surface the loading barrier while verifying the owned GET report,
+    // keeping retained attempt/bundle/retryAttemptsByIdx intact across retainAttempt.
+    setPhase('loading'); setError(''); setCambridgeBlocked(false);
     const sequence = ++bootSequenceRef.current;
     void boot(sequence, user.id, retainAttempt).catch((caught: any) => {
       if (bootSequenceRef.current !== sequence || accountRef.current !== user.id) return;
