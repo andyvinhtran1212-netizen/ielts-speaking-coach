@@ -70,6 +70,12 @@ function weakVocabLookupHref(item: WeakVocabKpItem): string | null {
     : null;
 }
 
+function ReviewSavedLink({ dueCount }: { dueCount: number }) {
+  return dueCount > 0
+    ? <Link className="av-button" href="/vocabulary/flashcards/study?stack=auto:due">{`Ôn từ đã lưu · ${dueCount} thẻ đến hạn`}</Link>
+    : <Link className="av-button" href="/vocabulary/flashcards">Ôn từ đã lưu</Link>;
+}
+
 function Hub() {
   const params = useSearchParams();
   const router = useRouter();
@@ -81,6 +87,7 @@ function Hub() {
   const [statsError, setStatsError] = useState(false);
   const [weakVocab, setWeakVocab] = useState<WeakVocabState>({ status: 'loading' });
   const [flags, setFlags] = useState({ flashcards: false, d1: false, curated: false });
+  const [dueCount, setDueCount] = useState(0);
   useEffect(() => {
     const legacy = window.location.hash;
     const target = legacy === '#vocab-topics' ? 'lookup' : legacy === '#flashcards' || legacy === '#exercises' ? 'review' : null;
@@ -108,11 +115,24 @@ function Hub() {
         profileRead.then(
           (me) => {
             if (dead) return;
+            const flashcardsOn = me.flashcard_enabled === true;
             setFlags({
-              flashcards: me.flashcard_enabled === true,
+              flashcards: flashcardsOn,
               d1: me.d1_enabled === true,
               curated: me.vocab_curated_enabled === true,
             });
+            if (flashcardsOn) {
+              void getBrowserJson('/api/flashcards/due/count', undefined, controller.signal).then(
+                (payload) => {
+                  if (dead || !payload || typeof payload !== 'object') return;
+                  const count = (payload as { count?: unknown }).count;
+                  if (typeof count === 'number' && Number.isFinite(count) && count > 0) {
+                    setDueCount(Math.trunc(count));
+                  }
+                },
+                () => {},
+              );
+            }
           },
           () => {},
         ),
@@ -174,7 +194,7 @@ function Hub() {
         {noAssignedSets && !resumable ? (
           <div className="vs-actions">
             <Link className="av-button av-button-primary" href="/vocabulary/hub?view=lookup">Mở tra cứu và thư viện</Link>
-            {canReviewSaved && <Link className="av-button" href="/vocabulary/flashcards">Ôn từ đã lưu</Link>}
+            {canReviewSaved && <ReviewSavedLink dueCount={dueCount} />}
           </div>
         ) : (
           <Link className="av-button av-button-primary" href={resumable ? `/vocabulary/study/${resumable.id}` : '/vocabulary/hub?view=sets'}>{resumable ? 'Tiếp tục học' : 'Xem bộ từ của lớp'}</Link>
@@ -222,7 +242,7 @@ function Hub() {
     </section>}
     {view === 'review' && <>
       <section><h2>Đến hạn ôn</h2><p className="vs-meta">Lịch ôn từ bộ lớp lưu theo tài khoản sau mỗi lần học.</p>{catalog.error ? <VocabError message={catalog.error} retry={catalog.retry} /> : !data ? <p role="status">Đang tải lịch ôn…</p> : dueSets.length ? <div className="vs-grid">{dueSets.map(s => <SetTile key={s.id} set={s} courseNames={names(s.course_ids, s.cohort_ids)} />)}</div> : <p className="vs-empty">Chưa có từ trong bộ lớp đến hạn ôn.</p>}</section>
-      <section className="vs-panel vs-section"><h2>Từ cá nhân và bài luyện tập</h2><p>Từ đã lưu, Quick Check và bài điền từ giữ nguyên lịch sử của bạn.</p><div className="vs-actions">{flags.flashcards && <Link className="av-button" href="/vocabulary/flashcards">Ôn từ đã lưu</Link>}<Link className="av-button" href="/vocabulary/practice">Quick Check theo chủ đề</Link>{flags.d1 && <Link className="av-button" href="/vocabulary/fill-in">Điền từ cá nhân</Link>}<Link className="av-button" href="/quiz/progress?skill_area=vocab">Lịch sử Quick Check</Link></div></section>
+      <section className="vs-panel vs-section"><h2>Từ cá nhân và bài luyện tập</h2><p>Từ đã lưu, Quick Check và bài điền từ giữ nguyên lịch sử của bạn.</p><div className="vs-actions">{flags.flashcards && <ReviewSavedLink dueCount={dueCount} />}<Link className="av-button" href="/vocabulary/practice">Quick Check theo chủ đề</Link>{flags.d1 && <Link className="av-button" href="/vocabulary/fill-in">Điền từ cá nhân</Link>}<Link className="av-button" href="/quiz/progress?skill_area=vocab">Lịch sử Quick Check</Link></div></section>
       <section className="vs-section"><h2>Phiên bộ từ gần đây</h2>{data?.sessions?.length ? <ul className="vs-card-list">{data.sessions?.map(s => <li key={s.id}><div className="vs-word"><Link href={`/vocabulary/study/${s.id}`}>{s.title}</Link><p className="vs-meta">{s.completed ? 'Hoàn tất' : 'Đang học'} · {s.answered}/{s.total} · {s.mode === 'flashcards' ? 'Tự đánh giá thẻ' : s.correct == null ? 'Chưa tổng kết' : `${s.correct} câu đúng`}</p></div></li>)}</ul> : <p className="vs-empty">Chưa có phiên học bộ từ.</p>}</section>
     </>}
     {view === 'lookup' && <section><h2>Tra cứu và thư viện mở</h2><p>Đọc nghĩa, phát âm và ví dụ trước khi luyện tập.</p><div className="vs-grid">

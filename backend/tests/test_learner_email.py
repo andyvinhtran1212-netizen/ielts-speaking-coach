@@ -335,3 +335,95 @@ def test_enrollment_config_reports_what_is_missing(monkeypatch):
     monkeypatch.setattr(eo.settings, "ENROLL_BANK_ACCOUNT_NO", "")
     cfg = eo.enrollment_config()
     assert not cfg.ready and set(cfg.missing) == {"ENROLLMENT_PAY_HOURS", "ENROLL_BANK_ACCOUNT_NO"}
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected"),
+    [
+        ("", "missing"),
+        ("   /  ", "missing"),
+        ("www.averlearning.com", "invalid"),
+        ("http://www.averlearning.com", "invalid"),
+        ("https://www.averlearning.com/", None),
+    ],
+)
+def test_site_url_problem_classifies_missing_invalid_and_valid(monkeypatch, raw_url, expected):
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", raw_url)
+    assert le.site_url_problem() == expected
+    assert "PUBLIC_SITE_URL" not in le.transport().missing
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected_log"),
+    [
+        ("", "learner_email_site_url_missing"),
+        ("www.averlearning.com", "learner_email_site_url_invalid"),
+        ("http://www.averlearning.com", "learner_email_site_url_invalid"),
+    ],
+)
+def test_dispatch_due_warns_without_blocking_or_logging_pii(world, monkeypatch, caplog, raw_url, expected_log):
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", raw_url)
+    world["outbox"].extend([_row("r1"), _row("r2")])
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        summary = world["dispatch"]()
+
+    assert summary.ok and summary.sent == 2
+    assert len(world["sent"]) == 2
+    warnings = [rec.getMessage() for rec in caplog.records if "learner_email_site_url_" in rec.getMessage()]
+    assert warnings == [expected_log]
+    joined = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert USER["email"] not in joined
+    if raw_url.strip():
+        assert raw_url.strip() not in joined
+
+
+def test_dispatch_due_no_site_url_warning_when_valid_with_trailing_slash_or_no_due(world, monkeypatch, caplog):
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", "https://www.averlearning.com/")
+    world["outbox"].append(_row("r1"))
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        summary = world["dispatch"]()
+
+    assert summary.ok and summary.sent == 1
+    assert "https://www.averlearning.com/enroll/AVER-7K2QXM" in world["sent"][0]["body"]["text"]
+    assert "//enroll/" not in world["sent"][0]["body"]["text"]
+    assert not any("learner_email_site_url_" in rec.getMessage() for rec in caplog.records)
+
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", "")
+    world["outbox"].clear()
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        empty_summary = world["dispatch"]()
+
+    assert empty_summary.due == 0
+    assert not any("learner_email_site_url_" in rec.getMessage() for rec in caplog.records)
+
+
+def test_send_direct_warns_after_config_missing_without_pii(monkeypatch, caplog):
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", "")
+
+    def handler(request):
+        return httpx.Response(200, json={})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await le.send_direct("order_created", "khach@example.com", BASE, client=client,
+                                        idempotency_key="direct-warn")
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        res = asyncio.run(go())
+
+    assert res.ok
+    warnings = [rec.getMessage() for rec in caplog.records if "learner_email_site_url_" in rec.getMessage()]
+    assert warnings == ["learner_email_site_url_missing"]
+    assert "khach@example.com" not in "\n".join(rec.getMessage() for rec in caplog.records)
+
+    caplog.clear()
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        unconf = asyncio.run(go())
+
+    assert not unconf.ok and unconf.error == "unconfigured"
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("learner_email_transport_unconfigured" in msg for msg in messages)
+    assert not any("learner_email_site_url_" in msg for msg in messages)

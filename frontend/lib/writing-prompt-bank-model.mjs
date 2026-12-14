@@ -169,3 +169,56 @@ export function filterPromptBank(prompts, filters = {}) {
     return true;
   });
 }
+
+/**
+ * Count available prompts for each filter chip under the OTHER two active
+ * filters so empty combinations can be disabled before selection.
+ *
+ * @param {Array<{ task_type?: unknown; difficulty?: unknown; tags?: unknown }> | null | undefined} prompts
+ * @param {{ taskType?: string; topic?: string; difficulty?: string }} [filters]
+ * @returns {{
+ *   taskTypes: { all: number; task1_academic: number; task1_general: number; task2: number };
+ *   topics: Record<string, number> & { all: number };
+ *   difficulties: Record<string, number> & { all: number };
+ * }}
+ */
+export function promptBankFacetCounts(prompts, filters = {}) {
+  const list = Array.isArray(prompts) ? prompts : [];
+  const taskType = filters.taskType || 'all';
+  const topic = filters.topic || 'all';
+  const difficulty = filters.difficulty || 'all';
+
+  const byTopicAndDiff = filterPromptBank(list, { taskType: 'all', topic, difficulty });
+  const taskTypes = promptBankTaskCounts(byTopicAndDiff);
+
+  const byTaskAndDiff = filterPromptBank(list, { taskType, topic: 'all', difficulty });
+  /** @type {Record<string, number> & { all: number }} */
+  const topics = { all: byTaskAndDiff.length };
+  for (const item of promptBankTopics(list)) {
+    topics[item.key] = 0;
+  }
+  for (const prompt of byTaskAndDiff) {
+    const rawTags = Array.isArray(prompt?.tags) ? prompt.tags : [];
+    const seen = new Set();
+    for (const rawTag of rawTags) {
+      const key = normalizeWhitelistedTopic(rawTag);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      topics[key] = (topics[key] || 0) + 1;
+    }
+  }
+
+  const byTaskAndTopic = filterPromptBank(list, { taskType, topic, difficulty: 'all' });
+  /** @type {Record<string, number> & { all: number }} */
+  const difficulties = { all: byTaskAndTopic.length };
+  for (const item of promptBankDifficulties(list)) {
+    difficulties[item.key] = 0;
+  }
+  for (const prompt of byTaskAndTopic) {
+    const key = normalizeDifficultyKey(prompt?.difficulty);
+    if (!key) continue;
+    difficulties[key] = (difficulties[key] || 0) + 1;
+  }
+
+  return { taskTypes, topics, difficulties };
+}

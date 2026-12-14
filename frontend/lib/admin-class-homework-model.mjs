@@ -338,3 +338,28 @@ export function normalizeActionLog(value) {
     next_before: nullableText(payload.next_before),
   };
 }
+
+/**
+ * Build a whole-class copy-give payload for another cohort from the last
+ * submitted assignment body, forcing `student_ids: null` (never omitting or
+ * adding `recipient_scope`) and regenerating `give_request_id` only when the
+ * original payload carried one.
+ *
+ * @param {Record<string, any>} body
+ * @param {string} requestId
+ * @returns {Record<string, any>}
+ */
+export function buildOtherClassGive(body, requestId) {
+  const src = object(body);
+  /** @type {Record<string, any>} */
+  const next = {};
+  for (const [key, val] of Object.entries(src)) {
+    if (key === 'recipient_scope' || key === 'give_request_id') continue;
+    next[key] = Array.isArray(val) ? [...val] : val;
+  }
+  next.student_ids = null;
+  if (typeof src.give_request_id === 'string' && src.give_request_id.trim()) {
+    next.give_request_id = requestId;
+  }
+  return next;
+}

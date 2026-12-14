@@ -226,7 +226,7 @@ def _listening_rows(sb, attempts: List[Dict[str, Any]], scored_question_count) -
         if test_type not in ("full", "mini"):
             continue  # drills are practice, not a full or mini test
         scored = scored_question_count(a.get("grading_details") or [])
-        href = f"/listening/review?{urlencode({'attempt_id': str(a['id'])})}"
+        href = student_today.review_href("listening", a["id"], test_type)
         title = test.get("title") or _KIND_TITLES["listening"]
         if test_type == "full":
             band = _band(a.get("band_estimate")) if scored == 40 else None
@@ -258,7 +258,7 @@ def _reading_rows(sb, attempts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if test_type not in ("full", "mini"):
             continue
         total = _int(test.get("total_questions"))
-        href = f"/reading/review?{urlencode({'attempt_id': str(a['id'])})}"
+        href = student_today.review_href("reading", a["id"], test_type)
         title = test.get("title") or _KIND_TITLES["reading"]
         if test_type == "full":
             band = _band(a.get("band_estimate")) if total == 40 else None

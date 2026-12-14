@@ -9,10 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import type { speakingRoomStrings } from '@/lib/exam-room/strings-speaking.mjs';
 
-/** Below this level counts as silence (open question 4; tuned on staging with a fake mic). */
-export const SILENCE_RMS = 0.02;
-/** Silence must last this long before the room says so. */
-export const SILENCE_MS = 3000;
+import { SILENCE_MS, SILENCE_RMS } from '@/lib/recording-levels.mjs';
+
+export { SILENCE_MS, SILENCE_RMS };
 
 export type RecordingSubstate = 'idle' | 'recording' | 'recorded';
 export type RecordingPhase = 'ready' | 'recording' | 'silent' | 'paused' | 'recorded';
