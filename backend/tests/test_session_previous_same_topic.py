@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks
@@ -9,6 +10,23 @@ from fastapi import BackgroundTasks
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from routers import sessions as sessions_module  # noqa: E402
+from services.retention import ContentWindow, DEFAULT_WINDOW, OPEN_WINDOW  # noqa: E402
+
+
+def _ago(*, days: int = 0) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+
+
+def _parse_cmp_value(val):
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    if isinstance(val, str):
+        try:
+            dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return val
+    return val
 
 
 def _run(coro):
@@ -64,6 +82,10 @@ class _SessionQueryBuilder:
         self._filters.append(("not_is" if neg else "is", col, val))
         return self
 
+    def or_(self, expr: str):
+        self._filters.append(("or", "", expr))
+        return self
+
     def order(self, col: str, desc: bool = False):
         self._order_col = col
         self._order_desc = desc
@@ -103,6 +125,27 @@ class _SessionQueryBuilder:
                         break
                 elif kind == "not_is":
                     if val == "null" and rv is None:
+                        matched = False
+                        break
+                elif kind == "or":
+                    clauses = [c.strip() for c in str(val).split(",") if c.strip()]
+                    or_matched = False
+                    for clause in clauses:
+                        c_col, c_op, c_val = clause.split(".", 2)
+                        c_rv = row.get(c_col)
+                        if c_op == "gte" and c_rv is not None and _parse_cmp_value(c_rv) >= _parse_cmp_value(c_val):
+                            or_matched = True
+                            break
+                        if c_op == "lte" and c_rv is not None and _parse_cmp_value(c_rv) <= _parse_cmp_value(c_val):
+                            or_matched = True
+                            break
+                        if c_op == "eq" and c_rv == c_val:
+                            or_matched = True
+                            break
+                        if c_op == "is" and c_val == "null" and c_rv is None:
+                            or_matched = True
+                            break
+                    if not or_matched:
                         matched = False
                         break
             if matched:
@@ -245,3 +288,98 @@ def test_selects_latest_earlier_eligible_session_and_excludes_disallowed_rows(mo
     assert len(session_queries) == 2
     assert session_queries[1]["order"] == ("started_at", True)
     assert session_queries[1]["limit"] == 1
+
+
+def test_newer_hidden_session_falls_back_to_older_visible_session(monkeypatch):
+    current = _row(id="s-curr", started_at=_ago(days=0), overall_band=6.5)
+    # 1. Newer content_purged_at session (-2d) must be excluded BEFORE limit(1)
+    #    so the older visible (-10d) session is returned instead of None.
+    rows = [
+        current,
+        _row(
+            id="s-purged-newer",
+            started_at=_ago(days=2),
+            completed_at=_ago(days=2),
+            content_purged_at=_ago(days=1),
+            overall_band=7.0,
+        ),
+        _row(
+            id="s-visible-older",
+            started_at=_ago(days=10),
+            completed_at=_ago(days=10),
+            content_purged_at=None,
+            overall_band=5.5,
+        ),
+    ]
+    client = _patch(monkeypatch, rows)
+    monkeypatch.setattr(sessions_module.retention_policy, "content_window", lambda _uid: DEFAULT_WINDOW)
+    out = _run(sessions_module.get_session("s-curr", BackgroundTasks(), authorization="Bearer x"))
+    assert out["previous_same_topic"]["session_id"] == "s-visible-older"
+
+    # 2. Age-expired (>60d, no recent access) session (-65d) must also be skipped
+    #    before limit(1), falling back to an older (-75d) session kept visible by
+    #    recent last_accessed_at (-5d).
+    rows_age = [
+        current,
+        _row(
+            id="s-age-expired",
+            started_at=_ago(days=65),
+            completed_at=_ago(days=65),
+            last_accessed_at=None,
+            content_purged_at=None,
+            overall_band=7.0,
+        ),
+        _row(
+            id="s-touched-older",
+            started_at=_ago(days=75),
+            completed_at=_ago(days=75),
+            last_accessed_at=_ago(days=5),
+            content_purged_at=None,
+            overall_band=5.0,
+        ),
+    ]
+    _patch(monkeypatch, rows_age)
+    out_age = _run(sessions_module.get_session("s-curr", BackgroundTasks(), authorization="Bearer x"))
+    assert out_age["previous_same_topic"]["session_id"] == "s-touched-older"
+
+
+def test_closed_entitlement_window_hides_previous_same_topic(monkeypatch):
+    current = _row(id="s-curr", started_at=_ago(days=0), overall_band=6.5)
+    recent_prev = _row(id="s-recent", started_at=_ago(days=2), completed_at=_ago(days=2), overall_band=5.5)
+    old_unpurged = _row(id="s-old", started_at=_ago(days=75), completed_at=_ago(days=75), overall_band=5.0)
+
+    closed_window = ContentWindow("until", visible_until=datetime.now(timezone.utc) - timedelta(days=1))
+    client = _patch(monkeypatch, [current, recent_prev])
+    monkeypatch.setattr(sessions_module.retention_policy, "content_window", lambda _uid: closed_window)
+    out_closed = _run(sessions_module.get_session("s-curr", BackgroundTasks(), authorization="Bearer x"))
+    assert out_closed["previous_same_topic"] is None
+    session_queries = [q for q in client.queries if q["table"] == "sessions"]
+    assert len(session_queries) == 2
+    assert ("is", "id", "null") in session_queries[1]["filters"]
+
+    active_until = ContentWindow("until", visible_until=datetime.now(timezone.utc) + timedelta(days=10))
+    _patch(monkeypatch, [current, old_unpurged])
+    monkeypatch.setattr(sessions_module.retention_policy, "content_window", lambda _uid: active_until)
+    out_until = _run(sessions_module.get_session("s-curr", BackgroundTasks(), authorization="Bearer x"))
+    assert out_until["previous_same_topic"]["session_id"] == "s-old"
+
+    _patch(monkeypatch, [current, old_unpurged])
+    monkeypatch.setattr(sessions_module.retention_policy, "content_window", lambda _uid: OPEN_WINDOW)
+    out_open = _run(sessions_module.get_session("s-curr", BackgroundTasks(), authorization="Bearer x"))
+    assert out_open["previous_same_topic"]["session_id"] == "s-old"
+
+
+def test_audio_purged_session_with_visible_content_remains_eligible(monkeypatch):
+    current = _row(id="s-curr", started_at=_ago(days=0), overall_band=6.5)
+    audio_expired = _row(
+        id="s-audio-expired",
+        started_at=_ago(days=20),
+        completed_at=_ago(days=20),
+        audio_purged_at=_ago(days=5),
+        content_purged_at=None,
+        overall_band=5.5,
+    )
+    _patch(monkeypatch, [current, audio_expired])
+    monkeypatch.setattr(sessions_module.retention_policy, "content_window", lambda _uid: DEFAULT_WINDOW)
+    out = _run(sessions_module.get_session("s-curr", BackgroundTasks(), authorization="Bearer x"))
+    assert out["previous_same_topic"]["session_id"] == "s-audio-expired"
