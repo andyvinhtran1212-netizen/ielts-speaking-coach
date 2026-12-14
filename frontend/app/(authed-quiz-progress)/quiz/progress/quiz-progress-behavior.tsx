@@ -64,6 +64,7 @@ interface MistakeQuestion {
 interface MistakeItem {
   bank_id: string;
   item_key: string;
+  item_label?: string | null;
   code?: string | null;
   title?: string | null;
   skill_area?: string | null;
@@ -93,6 +94,23 @@ function formatDuration(value?: number | null) {
   if (hours) return `${hours}h${minutes ? ` ${minutes}m` : ''}`;
   if (minutes) return `${minutes}m`;
   return `${seconds}s`;
+}
+
+function mistakeHeading(item: MistakeItem): string {
+  const label = (item.item_label || '').trim();
+  if (label) return label;
+  // Per-item skill_area check so unfiltered mixed lists never expose internal Grammar keys.
+  if (item.skill_area === 'grammar') {
+    const prompt = String(item.questions?.[0]?.prompt ?? '')
+      .replace(/\*\*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (prompt) {
+      return prompt.length <= 40 ? prompt : `${prompt.slice(0, 39).trimEnd()}…`;
+    }
+    return 'Câu ngữ pháp';
+  }
+  return item.item_key;
 }
 
 // Chỉ hỗ trợ đúng hai quy ước mà player dùng: **đậm** và _____. React tự
@@ -346,7 +364,7 @@ function MistakesSection({ data, error, skill, banks, onRetry }: {
               }}
             >
               <span className="pg-mk__word">
-                {item.item_key}{' '}
+                {mistakeHeading(item)}{' '}
                 <span className="pg-mk__meta" style={{ fontWeight: 400 }}>{bankDisplay.label}</span>
               </span>
               <span className="pg-mk__meta">

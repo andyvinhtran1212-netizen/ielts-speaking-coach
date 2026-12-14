@@ -3,7 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  CONTACT_COPY, contactErrorMessage, contactPayload, validateContact,
+  CONTACT_COPY,
+  applyErrorReportPrefill,
+  buildErrorReportHref,
+  contactErrorMessage,
+  contactPayload,
+  errorReportPrefill,
+  validateContact,
 } from '../lib/contact-model.mjs';
 
 const VALID = { name: ' Minh Anh ', email: ' khach@example.test ', topic: 'account', body: ' Em quên mật khẩu ạ. ' };
@@ -50,4 +56,34 @@ test('server answers map to the right place; a thrown fetch and a 5xx keep the d
 
 test('a filled honeypot value is passed through to the payload', () => {
   assert.equal(contactPayload({ name: 'a', email: 'a@b.c', topic: 'other', body: 'x'.repeat(12), website: 'spam' }).website, 'spam');
+});
+
+test('errorReportPrefill & buildErrorReportHref validate ref and sanitize pathname', () => {
+  assert.equal(buildErrorReportHref('/contact', 'err-guest', '/'), '/contact?ref=err-guest&from=%2F');
+  assert.equal(buildErrorReportHref('/help', null, '/reading'), '/help');
+  assert.equal(buildErrorReportHref('/help', '<script>', '/reading'), '/help');
+  assert.equal(buildErrorReportHref('/help', 'req_1:2.a-b', '//evil.test'), '/help?ref=req_1%3A2.a-b');
+
+  assert.deepEqual(errorReportPrefill('?ref=abc-123&from=/reading'), {
+    body: 'Mã tham chiếu: abc-123\nTrang: /reading\nMô tả lỗi: ',
+    topic: 'other',
+  });
+  assert.deepEqual(errorReportPrefill('?ref=abc-123&from=/reading?token=secret'), {
+    body: 'Mã tham chiếu: abc-123\nTrang: /reading\nMô tả lỗi: ',
+    topic: 'other',
+  });
+  assert.deepEqual(errorReportPrefill('?ref=abc-123&from=//evil'), {
+    body: 'Mã tham chiếu: abc-123\nMô tả lỗi: ',
+    topic: 'other',
+  });
+  assert.equal(errorReportPrefill('?from=/reading'), null);
+  assert.equal(errorReportPrefill('?ref=<script>&from=/reading'), null);
+  assert.equal(errorReportPrefill(`?ref=${'a'.repeat(129)}&from=/reading`), null);
+
+  const emptyNext = applyErrorReportPrefill({ body: '', topic: '' }, errorReportPrefill('?ref=r1&from=/reading'));
+  assert.deepEqual(emptyNext, { body: 'Mã tham chiếu: r1\nTrang: /reading\nMô tả lỗi: ', topic: 'other' });
+  const draft = { body: 'Em chưa lưu được bài.', topic: 'account' };
+  const withDraft = applyErrorReportPrefill(draft, errorReportPrefill('?ref=r1&from=/reading'));
+  assert.deepEqual(withDraft, { body: 'Mã tham chiếu: r1\nTrang: /reading\nEm chưa lưu được bài.', topic: 'account' });
+  assert.equal(applyErrorReportPrefill(withDraft, errorReportPrefill('?ref=r1&from=/reading')), withDraft);
 });

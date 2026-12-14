@@ -118,6 +118,23 @@ export function creditsEmpty(credits) {
   return Boolean(credits) && credits.metering === 'metered' && credits.total === 0;
 }
 
+/**
+ * What the Speaking/Writing hub says about AI credits (HUB-CREDITS-METERING-1,
+ * FR-116). Only a metered skill shows a balance or the out-of-credits notice;
+ * `not_metered` says practice does not use credits and shows no number;
+ * `unknown`, a missing block or any other skill says nothing.
+ * Returns `null` or `{ kind: 'count' | 'empty' | 'not_metered', total }`
+ * (`total` is `null` for `not_metered`).
+ */
+export function creditsLine(credits, skill) {
+  if (skill !== 'speaking' && skill !== 'writing') return null;
+  if (!credits || !Number.isInteger(credits.total)) return null;
+  if (credits.metering === 'not_metered') return { kind: 'not_metered', total: null };
+  if (credits.metering !== 'metered') return null;
+  if (credits.total === 0) return { kind: 'empty', total: 0 };
+  return credits.total > 0 ? { kind: 'count', total: credits.total } : null;
+}
+
 const SOURCE_COPY = {
   ai_instant: 'AI chấm, trả ngay',
   teacher_review: 'AI chấm, giáo viên duyệt rồi trả',

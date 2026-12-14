@@ -193,6 +193,22 @@ test('mockOverallReady — Overall only once enough skills are banded', () => {
   assert.equal(f(null), false);
 });
 
+test('latestReleasedOverall — selects newest by released_at and requires backend readiness', () => {
+  const f = next.latestReleasedOverall;
+  assert.equal(f(null), null);
+  assert.equal(f([]), null);
+  assert.equal(f([{ sitting_id: 's0', released: true, overall: 6.5, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' }]), null);
+  assert.equal(f([{ sitting_id: 's1', released: false, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' }]), null);
+
+  const picked = f([
+    { sitting_id: 'created-later-released-earlier', title: 'Đề B', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-08T10:00:00Z' },
+    { sitting_id: 'created-earlier-released-later', title: 'Đề A', released: true, overall: 7.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' },
+    { sitting_id: 'newer-but-incomplete', title: 'Đề C', released: true, overall: 8.0, banded_skill_count: 2, overall_min_skills: 4, released_at: '2026-12-11T10:00:00Z' },
+  ]);
+  assert.equal(picked?.sitting_id, 'created-earlier-released-later');
+  assert.equal(picked?.overall, 7.0);
+});
+
 test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing + 3 Speaking modes) and coming_soon', () => {
   const fullPerms = {
     writing: true,
@@ -253,17 +269,25 @@ test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing
 });
 
 for (const [label, impl] of IMPLS) {
-  test(`${label} — readOnboardingTopic & withoutFirstTopicUrl (K-D52-S017)`, () => {
-    assert.deepEqual(plain(impl.readOnboardingTopic('?first_topic=work')), {
+  test(`${label} — readOnboardingTopic & withoutFirstTopicUrl (K-D52-S017 / D-103)`, () => {
+    // D-103 (ONBOARDING-PROMISE-COPY-1): banner copy points to /speaking without
+    // claiming the topic is pre-loaded or ready inside /speaking.
+    const workTopic = plain(impl.readOnboardingTopic('?first_topic=work'));
+    assert.deepEqual(workTopic, {
       key: 'work',
       label: 'Công việc & Nghề nghiệp',
       title: 'Chủ đề mở đầu bạn đã chọn',
-      body: 'Chủ đề Công việc & Nghề nghiệp đã sẵn sàng — bắt đầu buổi Speaking đầu tiên ngay.',
+      body: 'Vào Speaking và chọn một đề thuộc chủ đề Công việc & Nghề nghiệp để bắt đầu buổi đầu tiên.',
       ctaLabel: 'Vào luyện Speaking →',
       href: '/speaking',
     });
-    assert.equal(impl.readOnboardingTopic('?utm=1&first_topic=%20Technology%20').key, 'technology');
-    assert.equal(impl.readOnboardingTopic('?first_topic=education').label, 'Giáo dục & Học tập');
+    assert.equal(workTopic.body.includes(workTopic.label), true);
+    const techTopic = plain(impl.readOnboardingTopic('?utm=1&first_topic=%20Technology%20'));
+    assert.equal(techTopic.key, 'technology');
+    assert.equal(techTopic.body.includes(techTopic.label), true);
+    const eduTopic = plain(impl.readOnboardingTopic('?first_topic=education'));
+    assert.equal(eduTopic.label, 'Giáo dục & Học tập');
+    assert.equal(eduTopic.body.includes(eduTopic.label), true);
     for (const bad of ['', '?foo=bar', '?first_topic=', '?first_topic=other', '?first_topic=%E0%A4%A', '?first_topic=<script>']) {
       assert.equal(impl.readOnboardingTopic(bad), null, `reject ${bad}`);
     }

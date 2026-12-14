@@ -5,7 +5,7 @@
  * (không đổi một dòng logic nào). Bản Next chạy CHÍNH mã này, không chép lại.
  *
  * KHÔNG tự gọi `initSupabase`: bản legacy gọi ngay trước `mount()`, bản Next để
- * `AuthedShell` lo — cùng khuôn `/js/full-test.js`, `/js/vocab-practice.js`.
+ * `AuthedShell` lo — cùng khuôn `/js/vocab-practice.js`.
  */
   var $ = function (id) { return document.getElementById(id); };
   function showState(name) {

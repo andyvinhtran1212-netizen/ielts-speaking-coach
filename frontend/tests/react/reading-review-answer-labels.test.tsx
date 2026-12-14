@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ReadingReviewWorkspace } from '@/app/(reading-review)/reading/review/reading-review-workspace';
+import { REVIEW_V2_ON, ReviewV2Context } from '@/components/review-v2/review-v2-context';
 
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: 'signed-in', user: { id: 'review-owner' } }),
@@ -36,7 +37,11 @@ it('labels Cambridge choose-TWO review rows as multiple answers while retaining 
     ],
   };
   const original = JSON.stringify(fixture);
-  getWith.mockResolvedValue(fixture);
+  getWith.mockImplementation((endpoint: string) => (
+    endpoint === '/api/reading/diagnostic'
+      ? Promise.resolve({ attempts_considered: 0, skills: [] })
+      : Promise.resolve(fixture)
+  ));
   const view = render(<ReadingReviewWorkspace />);
   await screen.findByText(fixture.title);
   for (const q_num of [21, 22]) {
@@ -61,7 +66,11 @@ it('distinguishes blank, incorrect and correct responses without changing their 
     ],
   };
   const original = JSON.stringify(fixture);
-  getWith.mockResolvedValue(fixture);
+  getWith.mockImplementation((endpoint: string) => (
+    endpoint === '/api/reading/diagnostic'
+      ? Promise.resolve({ attempts_considered: 0, skills: [] })
+      : Promise.resolve(fixture)
+  ));
   const view = render(<ReadingReviewWorkspace />);
   const blank = await screen.findByText('Bỏ trống', { selector: '.rr-card__verdict' });
   expect(blank.closest('.rr-card')?.classList.contains('is-blank')).toBe(true);
@@ -90,7 +99,11 @@ it('filters blank apart from incorrect, splits the totals and keeps the persiste
     ],
   };
   const original = JSON.stringify(fixture);
-  getWith.mockResolvedValue(fixture);
+  getWith.mockImplementation((endpoint: string) => (
+    endpoint === '/api/reading/diagnostic'
+      ? Promise.resolve({ attempts_considered: 0, skills: [] })
+      : Promise.resolve(fixture)
+  ));
   const view = render(<ReadingReviewWorkspace />);
   expect(await screen.findByText(/^1 câu sai · 1 câu bỏ trống · 1 câu đúng\./)).toBeTruthy();
   const filters = within(screen.getByRole('group', { name: 'Lọc kết quả câu hỏi' }));
@@ -118,7 +131,7 @@ it('filters blank apart from incorrect, splits the totals and keeps the persiste
   expect(view.container.querySelector('.rr-topbar-summary__score')?.textContent).toBe('Kết quả1/3 câu');
   expect(JSON.stringify(fixture)).toBe(original);
   expect(post).not.toHaveBeenCalled();
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([url]) => String(url).includes('/review'))).toHaveLength(1);
 });
 
 it('keeps an admin preview without filters or outcome totals', async () => {
@@ -172,4 +185,50 @@ it('renders "Làm gì tiếp" retry and library links on submitted public review
   const classNext = await screen.findByRole('region', { name: 'Làm gì tiếp' });
   expect(within(classNext).queryByRole('link', { name: 'Làm lại bài này' })).toBeNull();
   expect(within(classNext).getByRole('link', { name: 'Về Lớp học của tôi' }).getAttribute('href')).toBe('/course/assigned');
+});
+
+function serveSummaryReview(review: Array<Record<string, unknown>>, score: number) {
+  const fixture = {
+    attempt_id: 'label-fixture', status: 'submitted', test_id: 'rd-summary-fixture', title: 'Summary copy fixture',
+    score, max_score: review.length, band_estimate: 5, skill_breakdown: {},
+    passages: [{ passage_order: 1, title: 'Source', body_markdown: 'Source text.' }],
+    review,
+  };
+  getWith.mockImplementation((endpoint: string) => {
+    if (endpoint.startsWith('/api/review-notes')) return Promise.resolve({ notes: [] });
+    if (endpoint === '/api/reading/diagnostic') return Promise.resolve({ attempts_considered: 0, skills: [] });
+    return Promise.resolve(fixture);
+  });
+}
+
+it('keeps "câu sai" summary guidance when review has only incorrect answers (RD-REVIEW-SUMMARY-COPY-1)', async () => {
+  serveSummaryReview([
+    { q_num: 1, passage_order: 1, correct: false, user_answer: 'B', expected: 'A', prompt: 'Wrong one' },
+    { q_num: 2, passage_order: 1, correct: true, user_answer: 'C', expected: 'C', prompt: 'Correct one' },
+  ], 1);
+  render(<ReadingReviewWorkspace />);
+  expect(await screen.findByText('1 câu sai · 0 câu bỏ trống · 1 câu đúng. Bắt đầu từ câu sai, tự định vị bằng chứng rồi mới mở lời giải.')).toBeTruthy();
+});
+
+it('uses "câu bỏ trống" summary guidance in v2 when review has only blank answers (RD-REVIEW-SUMMARY-COPY-1)', async () => {
+  serveSummaryReview([
+    { q_num: 1, passage_order: 1, correct: false, user_answer: '', expected: 'A', prompt: 'Blank one' },
+    { q_num: 2, passage_order: 1, correct: true, user_answer: 'C', expected: 'C', prompt: 'Correct one' },
+  ], 1);
+  render(
+    <ReviewV2Context.Provider value={REVIEW_V2_ON}>
+      <ReadingReviewWorkspace />
+    </ReviewV2Context.Provider>,
+  );
+  expect(await screen.findByText('0 câu sai · 1 câu bỏ trống · 1 câu đúng. Bắt đầu từ câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.')).toBeTruthy();
+});
+
+it('mentions both "câu sai và câu bỏ trống" in summary guidance when both exist (RD-REVIEW-SUMMARY-COPY-1)', async () => {
+  serveSummaryReview([
+    { q_num: 1, passage_order: 1, correct: false, user_answer: 'B', expected: 'A', prompt: 'Wrong one' },
+    { q_num: 2, passage_order: 1, correct: false, user_answer: '', expected: 'C', prompt: 'Blank one' },
+    { q_num: 3, passage_order: 1, correct: true, user_answer: 'D', expected: 'D', prompt: 'Correct one' },
+  ], 1);
+  render(<ReadingReviewWorkspace />);
+  expect(await screen.findByText('1 câu sai · 1 câu bỏ trống · 1 câu đúng. Bắt đầu từ câu sai và câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.')).toBeTruthy();
 });

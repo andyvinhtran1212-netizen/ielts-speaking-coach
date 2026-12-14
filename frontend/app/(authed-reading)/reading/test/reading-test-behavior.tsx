@@ -385,7 +385,7 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
               key={test.key}
             >
               <div className="rv-card__top">
-                <span className="rv-card__code">{test.testId || 'FULL TEST'}</span>
+                <span className="rv-card__code">FULL TEST</span>
                 {test.moduleLabel ? <span className="rv-pill is-brand">{test.moduleLabel}</span> : null}
               </div>
               <h3>{test.title}</h3>

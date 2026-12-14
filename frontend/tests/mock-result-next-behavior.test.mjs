@@ -80,15 +80,18 @@ describe('/tests/mock/result — native React behavior', () => {
 });
 
 describe('/tests/mock/result — canonical entry points', () => {
-  test('Home, runner and review callers target the canonical route', () => {
+  test('Home, runner and review callers target the canonical route', async () => {
+    const { readingReviewBackTarget } = await import('../lib/reading-review-model.mjs');
+    assert.equal(readingReviewBackTarget({ from: 'mock', sittingId: 'sit-1' }).href, '/tests/mock/result?sitting=sit-1');
+
     const callers = [
       read('app', '(authed-home)', 'home', 'home-behavior.tsx'),
       read('public', 'js', 'home-mock-tiles.js'),
-      read('public', 'js', 'mock-exam-runner.js'),
-      read('public', 'js', 'reading-review.js'),
       read('public', 'js', 'speaking-result.js'),
-      // LEGACYJS-0075 W5c: listening-review.js retired; Next back link covered
-      // in listening-review-next-behavior.test.mjs + tests/react/listening-w5c-behavior.test.tsx.
+      // LEGACYJS-0075 W5c+W6: listening-review.js, mock-exam-runner.js, and
+      // reading-review.js retired; Next links/redirects are verified in
+      // listening-review-next-behavior.test.mjs, tests/react/listening-w5c-behavior.test.tsx,
+      // and tests/react/reading-w6-behavior.test.tsx.
     ];
     for (const source of callers) {
       assert.match(source, /\/tests\/mock\/result/);

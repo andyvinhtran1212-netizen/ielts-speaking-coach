@@ -191,6 +191,16 @@
   font-size: var(--av-fs-sm);
   line-height: var(--av-lh-normal);
 }
+.lt-card-facts { display: flex; flex-wrap: wrap; gap: var(--av-space-2); }
+.lt-card-facts span {
+  padding: var(--av-space-1) var(--av-space-2);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-pill);
+  background: var(--av-surface-sunken);
+  color: var(--av-text-secondary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-medium);
+}
 .lt-card-stats {
   display: flex;
   flex-wrap: wrap;

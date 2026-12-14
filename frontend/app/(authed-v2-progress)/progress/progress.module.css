@@ -24,6 +24,14 @@
   padding: var(--av2-space-6) 0;
   border-bottom: var(--av2-rule-w) solid var(--av2-rule);
 }
+.mockOverall {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-6);
+  padding: var(--av2-space-6) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
 .rowMain { min-width: 0; }
 .skill.skill { margin: 0 0 var(--av2-space-2); font-family: inherit; font-size: var(--av2-fs-16); font-weight: var(--av2-fw-strong); color: var(--av2-ink); }
 .facts { display: flex; flex-wrap: wrap; gap: var(--av2-space-2) var(--av2-space-6); margin: 0; color: var(--av2-muted); }
@@ -55,5 +63,5 @@
 @media (max-width: 767px) {
   .page { padding: var(--av2-space-9) var(--av2-space-7) var(--av2-space-11); }
   .title.title { font-size: var(--av2-fs-24); }
-  .row { flex-direction: column; align-items: flex-start; }
+  .row, .mockOverall { flex-direction: column; align-items: flex-start; }
 }

@@ -14,7 +14,7 @@ export function AdminVocabularySetList() {
 }
 function SetList() {
   const r = useVocabularyResource('/admin/vocabulary-sets', '/admin/vocabulary-sets');
-  return <main className="vs-workspace"><Link href="/admin/vocab">← Vocabulary workspace</Link><header className="vs-section"><p className="vs-eyebrow">Nội dung và phân phối</p><h1>Bộ từ theo lớp</h1><p>Tạo bộ từ từ thư viện chung, sắp xếp và phân theo khóa/lớp.</p><Link className="av-button av-button-primary" href="/admin/vocab/sets/new">Tạo bộ từ</Link></header>
+  return <main className="vs-workspace"><Link href="/admin/vocab">← Không gian Từ vựng</Link><header className="vs-section"><p className="vs-eyebrow">Nội dung và phân phối</p><h1>Bộ từ theo lớp</h1><p>Tạo bộ từ từ thư viện chung, sắp xếp và phân theo khóa/lớp.</p><Link className="av-button av-button-primary" href="/admin/vocab/sets/new">Tạo bộ từ</Link></header>
     {r.error ? <VocabError message={r.error} retry={r.retry} /> : !r.data ? <p role="status">Đang tải bộ từ…</p> : r.data.sets.length ? <div className="vs-grid">{r.data.sets.map(s => <article className="vs-tile" key={s.id}><p className="vs-eyebrow">{s.status === 'draft' ? 'Bản nháp' : s.status === 'published' ? 'Đã xuất bản' : 'Đã lưu trữ'} · bản {s.published_revision}</p><h2>{s.title}</h2><p>{s.card_ids.length} từ · {s.library ? 'Thư viện chung' : [...r.data!.courses.filter(c => s.course_ids.includes(c.id)), ...r.data!.cohorts.filter(c => s.cohort_ids.includes(c.id))].map(c => c.name).join(' · ') || 'Chưa phân'}</p><Link className="av-button" href={`/admin/vocab/sets/${s.id}`}>Biên tập và kết quả</Link></article>)}</div> : <p className="vs-empty">Chưa có bộ từ. Tạo bộ đầu tiên để phân cho lớp.</p>}
   </main>;
 }

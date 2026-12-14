@@ -16,7 +16,7 @@ export function VoidSittingDialog({ studentName, busy, onCancel, onConfirm }: {
   const submit = async () => {
     const value = reason.trim();
     if (!value) {
-      setError('Cần nêu lý do để giữ audit trail cho lượt thi bị hủy.');
+      setError('Cần nêu lý do để lưu nhật ký kiểm tra cho lượt thi bị hủy.');
       return;
     }
     setError('');
@@ -26,7 +26,7 @@ export function VoidSittingDialog({ studentName, busy, onCancel, onConfirm }: {
   return <Dialog
     open
     title={`Hủy lượt thi của ${studentName}?`}
-    description="Lượt thi vẫn được giữ trong dữ liệu với trạng thái void và không thể công bố kết quả."
+    description="Lượt thi vẫn được giữ trong dữ liệu với trạng thái đã hủy và không thể công bố kết quả."
     busy={busy}
     onClose={onCancel}
     panelClassName="mlv-void-dialog"

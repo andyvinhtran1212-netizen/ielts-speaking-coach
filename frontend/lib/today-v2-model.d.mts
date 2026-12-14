@@ -29,6 +29,7 @@ export type Today = {
   assigned: unknown[];
   dueSoon: number;
   dueLater: number;
+  overdueOld: number;
   resume: TodayResume[];
   credits: TodayCredits | null;
   orders: TodayOrder[];
@@ -58,3 +59,9 @@ export function resumeKindCopy(kind: string): string;
 export function assignedRows<R extends { isMissing?: boolean; assignment?: { dueAt?: string | null } }>(
   rows: Array<R | null>, now?: number,
 ): Array<{ row: R; overdue: boolean }>;
+export function noCourseLead(routes: {
+  courses: boolean;
+  activate: boolean;
+  practice: boolean;
+  library: boolean;
+}): string | null;

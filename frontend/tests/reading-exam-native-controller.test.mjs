@@ -174,6 +174,12 @@ describe('native Reading exam controller', () => {
       readingReviewHref('attempt 1', { anonId: 'anon/token', from: 'mini' }),
       '/reading/review?attempt_id=attempt+1&anon=anon%2Ftoken&from=mini',
     );
+    assert.equal(readingReviewHref('a1', { from: 'my-class' }), '/reading/review?attempt_id=a1&from=my-class');
+    assert.equal(readingReviewHref('a1', { classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'mini', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=mini&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'full', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=full&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'https://evil.test', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class&class_item=ci-1');
     assert.equal(readingReviewHref('a1', { from: 'https://evil.test' }), '/reading/review?attempt_id=a1&from=full');
     assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1');
     assert.equal(readingLibraryHref('mini'), '/reading/mini-test');
@@ -355,6 +361,51 @@ describe('native Reading exam controller', () => {
     assert.equal(coordinator.snapshot().has(5), false);
     coordinator.dispose();
   });
+
+  test('drains a delayed older save and re-confirms latest value when a newer edit finishes first', async () => {
+    const timers = [];
+    const writes = [];
+    let releaseFirst;
+    const coordinator = createReadingSaveCoordinator({
+      save: (qNum, value) => {
+        writes.push([qNum, value]);
+        if (writes.length === 1) {
+          return new Promise((resolve) => { releaseFirst = resolve; });
+        }
+        return Promise.resolve({ ok: true });
+      },
+      debounceMs: 0,
+      setTimer: (callback) => { timers.push(callback); return callbacksId(callback); },
+      clearTimer: () => {},
+    });
+
+    coordinator.update(1, 'first');
+    void timers.shift()();
+    await Promise.resolve();
+    assert.deepEqual(writes, [[1, 'first']]);
+
+    coordinator.update(1, 'second');
+    await timers.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    // Older 'first' write is still in flight, so question 1 stays pending until drained & re-confirmed.
+    assert.equal(coordinator.snapshot().get(1), 'pending');
+
+    let flushed = false;
+    const flushing = coordinator.flush().then((ok) => {
+      flushed = ok;
+      return ok;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(flushed, false);
+
+    releaseFirst({ ok: true });
+    const ok = await flushing;
+    assert.equal(ok, true);
+    assert.equal(flushed, true);
+    assert.equal(coordinator.snapshot().size, 0);
+    assert.deepEqual(writes.at(-1), [1, 'second']);
+    coordinator.dispose();
+  });
 });
 
 describe('native Reading exam route contract', () => {
@@ -405,7 +456,6 @@ describe('native Reading exam route contract', () => {
     assert.match(page, /'X-Reading-Password'/);
     assert.match(page, /MockHook\.attach\('reading', nextAttempt\.attempt_id\)/);
     assert.match(page, /hook\?\.isSealedResponse/);
-    assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
   });
 
   test('renders shared completion templates by display run instead of placeholder cards', () => {
@@ -455,7 +505,6 @@ describe('native Reading exam route contract', () => {
     assert.match(page, /READING · HOÀN THÀNH/);
     assert.match(page, /exam-result-question-map/);
     assert.match(page, /So sánh bài đọc, đáp án và giải thích/);
-    assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
     assert.doesNotMatch(page, /<td>\{row\.expected/);
   });
 });

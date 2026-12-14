@@ -303,3 +303,85 @@ describe('the flag is decided in one place (FR-002)', () => {
     assert.match(boot, /examRoomMode,/);
   });
 });
+
+describe('SPK-P2-NOTES-KEEP-1 — practice.js copies and resets #p2b-notes across both p2c paths', () => {
+  const P2_PREP = slice('  function _captureP2PrepNotes() {', '  function _handleP2RecordedBlob(');
+
+  function part2Sandbox(notesEl, recorder) {
+    const views = [];
+    const states = [];
+    const countdowns = [];
+    const env = {
+      $: (id) => (id === 'p2b-notes' ? notesEl : null),
+      _roomReadOnly: () => false,
+      _clearP2SubmissionRetry: () => {},
+      _roomView: () => {},
+      _stopAITts: () => {},
+      _cancelSpeech: () => {},
+      _currentQ: { question_text: 'Describe a book.' },
+      _updateNativeView: (section, patch) => { views.push([section, patch]); return true; },
+      showState: (st) => states.push(st),
+      _clearManagedEffect: () => true,
+      _getNativePlayer: () => ({}),
+      _getNativeRecorder: () => recorder,
+      _startManagedCountdown: (key, opts) => { countdowns.push({ key, opts }); return key; },
+      _renderP2SpeakTimer: () => {},
+      _startP2Waveform: () => {},
+      _roomMicBeforeStart: () => null,
+      _roomStarting: async (fn) => fn(),
+      _roomMicSettled: () => {},
+      _roomStartLost: () => false,
+      _renderP2SpeakMinHint: () => {},
+      _handleP2RecordedBlob: () => {},
+      _tts: () => {},
+      _startManagedTimeout: () => {},
+    };
+    const api = new Function(...Object.keys(env), `
+      var _p2NotesRevision = 0;
+      var _p2PrepSecsLeft = 60, _p2SpeakSecsLeft = 120, _p2PrepTimerId = null, _p2SpeakTimerId = null;
+      var _p2SpeakingStartedAt = null, _p2EarlyStopDialogOpen = false, _p2DiscardRequested = false;
+      var _playerActive = true, _playerGeneration = 1;
+      var _audioChunks = [], _recordedBlob = null, _recordingDirty = false, _elapsedSecs = 0, _analyser = null;
+      var P2_PREP_SEC = 60, P2_SPEAK_SEC = 120;
+      ${P2_PREP}
+      ${P2_START}
+      return { startP2Prep, startP2SpeakingEarly, startP2Speaking: _startP2Speaking };
+    `)(...Object.values(env));
+    return { api, views, states, countdowns };
+  }
+
+  test('copies #p2b-notes into speakNotes on both early-skip and timer-expiry paths and clears on new startP2Prep', async () => {
+    const notesEl = { value: '' };
+    const recorder = { start: async () => true, isStarting: () => false, getAnalyser: () => null, reset: () => {} };
+    const { api, views, states, countdowns } = part2Sandbox(notesEl, recorder);
+
+    // 1. startP2Prep resets speakNotes to '' and bumps notesRevision.
+    api.startP2Prep();
+    const firstPrep = views.find(([, p]) => 'notesRevision' in p)[1];
+    assert.equal(firstPrep.notesRevision, 1);
+    assert.equal(firstPrep.speakNotes, '');
+
+    // 2. Path A: user types note and clicks "Bỏ qua → Bắt đầu nói ngay" (startP2SpeakingEarly).
+    notesEl.value = 'Note via early skip';
+    api.startP2SpeakingEarly();
+    assert.equal(views.some(([, p]) => p.speakNotes === 'Note via early skip'), true);
+    await flush();
+    assert.equal(states.at(-1), 'p2c');
+    assert.equal(views.filter(([, p]) => 'notesRevision' in p).length, 1);
+
+    // 3. New Part 2 question resets speakNotes = '' and increments notesRevision.
+    views.length = 0;
+    states.length = 0;
+    api.startP2Prep();
+    const secondPrep = views.find(([, p]) => 'notesRevision' in p)[1];
+    assert.equal(secondPrep.notesRevision, 2);
+    assert.equal(secondPrep.speakNotes, '');
+
+    // 4. Path B: countdown expires -> _startP2Speaking -> copies #p2b-notes before showState('p2c').
+    notesEl.value = 'Note via timer expiry';
+    countdowns.at(-1).opts.onDone();
+    await flush();
+    assert.equal(states.at(-1), 'p2c');
+    assert.equal(views.some(([, p]) => p.speakNotes === 'Note via timer expiry'), true);
+  });
+});

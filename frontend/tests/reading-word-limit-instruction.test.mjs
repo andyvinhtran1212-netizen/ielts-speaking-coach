@@ -75,36 +75,6 @@ describe('reading-exam — word limit comes from the paper, not a hardcode', () 
   });
 });
 
-describe('reading-review — a placeholder prompt never reaches the card', () => {
-  const js = read('frontend/js/reading-review.js');
-
-  test('the card renders _promptText(item, sol), not item.prompt', () => {
-    assert.match(js, /_promptText\(item, sol\)\s*\n\s*\? '<p class="rr-card__prompt">' \+ escapeHtml\(_promptText\(item, sol\)\)/);
-    assert.doesNotMatch(
-      js,
-      /\(item\.prompt \? '<p class="rr-card__prompt">' \+ escapeHtml\(item\.prompt\)/,
-      'the old raw-prompt render is still present',
-    );
-  });
-
-  test('the placeholder pattern covers every completion family authors emit', () => {
-    const re = js.match(/var _PLACEHOLDER_PROMPT_RE = (.*);/);
-    assert.ok(re, '_PLACEHOLDER_PROMPT_RE not found');
-    const rx = new RegExp(re[1].trim().replace(/^\/|\/i$/g, ''), 'i');
-    for (const p of ['(see summary above)', 'see notes above', '(See Table Above)',
-                     '(see form above)']) {
-      assert.ok(rx.test(p), `placeholder not matched: ${p}`);
-    }
-    // A real question must NOT be mistaken for a placeholder.
-    assert.ok(!rx.test('What point does the writer make about AI in the first paragraph?'));
-  });
-
-  test('falls back to solution.question_text with its authored quotes stripped', () => {
-    const fn = js.match(/function _promptText\(item, sol\) \{[\s\S]{0,700}?\n  \}/);
-    assert.ok(fn, '_promptText not found');
-    assert.match(fn[0], /sol\.question_text/);
-    assert.match(fn[0], /replace\(\/\^\["“”'\]\+\/, ''\)\.replace\(\/\["“”'\]\+\$\/, ''\)/);
-    // No solution text → keep whatever the prompt was rather than blanking the card.
-    assert.match(fn[0], /return qt \|\| p;/);
-  });
-});
+// LEGACYJS-0075 W6: reading-review.js retired in favour of Next `ReadingReviewWorkspace`;
+// `readingReviewPrompt` in `lib/reading-review-model.mjs` (`reading-review-next-behavior.test.mjs`,
+// `numbered-blank-and-result-outcomes.test.mjs`) holds placeholder prompt filtering.

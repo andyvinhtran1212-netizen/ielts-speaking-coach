@@ -6,8 +6,8 @@ import type { Metadata } from 'next';
 import { ListeningTestsBehavior } from './listening-tests-behavior';
 
 export const metadata: Metadata = {
-  // Byte-faithful với <title> của bản legacy
-  title: 'Cambridge IELTS Full Tests — Aver Learning',
+  // D-122 / LIS-TITLE-CODE-1: title tiếng Việt nhất quán, không giữ "Cambridge" trên danh sách luyện đề chung
+  title: 'Đề Listening đầy đủ — Aver Learning',
   robots: { index: false, follow: false },
 };
 

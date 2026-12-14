@@ -4,7 +4,7 @@ const RETRY_DELAYS = Object.freeze([400, 1200, 3000]);
 export const READING_RENDERER_AFFINITY_PROTOCOL = Object.freeze({
   renderer_affinity_protocol: 'claim-v1',
 });
-const READING_ORIGINS = new Set(['full', 'mini', 'mock']);
+const READING_ORIGINS = new Set(['full', 'mini', 'mock', 'my-class']);
 const READING_RENDERERS = new Set(['legacy', 'next']);
 const WORD_LIMITS = new Set([
   'ONE WORD',
@@ -293,14 +293,18 @@ export function readingQuestionInstruction(run, part = 1) {
 
 /**
  * @param {string} attemptId
- * @param {{anonId?: string | null, from?: string | null, sittingId?: string | null}} [options]
+ * @param {{anonId?: string | null, from?: string | null, sittingId?: string | null, classItem?: string | null}} [options]
  */
-export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null } = {}) {
+export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null, classItem = null } = {}) {
   const query = new URLSearchParams({ attempt_id: requiredText(attemptId, 'missing-reading-attempt') });
   if (anonId) query.set('anon', String(anonId));
-  const origin = READING_ORIGINS.has(String(from || '')) ? String(from) : 'full';
+  const cleanClassItem = String(classItem ?? '').trim() || null;
+  const origin = READING_ORIGINS.has(String(from || ''))
+    ? String(from)
+    : (cleanClassItem ? 'my-class' : 'full');
   query.set('from', origin);
   if (origin === 'mock' && sittingId) query.set('sitting', String(sittingId));
+  if (cleanClassItem) query.set('class_item', cleanClassItem);
   return `/reading/review?${query.toString()}`;
 }
 
@@ -335,6 +339,8 @@ export function createReadingSaveCoordinator({
   const retryResolvers = new Map();
   const inflight = new Map();
   const inflightGenerations = new Map();
+  const activeWrites = new Map();
+  const needsConfirmAfterOlder = new Set();
   const confirmedGenerations = new Map();
   const statuses = new Map();
   const listeners = new Set();
@@ -356,6 +362,22 @@ export function createReadingSaveCoordinator({
       retryResolvers.delete(qNum);
     }
   };
+  const hasOlderActiveWrite = (qNum, generation, excludeEntry = null) => {
+    const set = activeWrites.get(qNum);
+    if (!set) return false;
+    for (const entry of set) {
+      if (entry !== excludeEntry && entry.generation < generation) return true;
+    }
+    return false;
+  };
+  const findCurrentActiveWrite = (qNum, generation) => {
+    const set = activeWrites.get(qNum);
+    if (!set) return null;
+    for (const entry of set) {
+      if (entry.generation === generation && !entry.keepalive) return entry;
+    }
+    return null;
+  };
 
   async function persist(qNum, generation, attempt = 0, keepalive = false) {
     if (disposed || generations.get(qNum) !== generation) return null;
@@ -363,17 +385,44 @@ export function createReadingSaveCoordinator({
     const promise = Promise.resolve().then(() => boundedExamSave(
       (signal) => save(qNum, values.get(qNum) || '', { keepalive, signal }), requestTimeoutMs,
     ));
+    const entry = { promise, generation, keepalive };
+    let writesForQ = activeWrites.get(qNum);
+    if (!writesForQ) {
+      writesForQ = new Set();
+      activeWrites.set(qNum, writesForQ);
+    }
+    writesForQ.add(entry);
     inflight.set(qNum, promise);
     inflightGenerations.set(qNum, generation);
     try {
       const result = await promise;
-      if (generations.get(qNum) === generation) {
-        confirmedGenerations.set(qNum, generation);
-        status(qNum, null);
+      const currentGen = generations.get(qNum);
+      if (!disposed && currentGen === generation) {
+        if (hasOlderActiveWrite(qNum, generation, entry)) {
+          // Wait for overlapping older PATCHes to drain and re-confirm latest value so
+          // an out-of-order older write cannot leave stale state on the server before submit.
+          needsConfirmAfterOlder.add(qNum);
+          status(qNum, 'pending');
+        } else {
+          needsConfirmAfterOlder.delete(qNum);
+          confirmedGenerations.set(qNum, generation);
+          status(qNum, null);
+        }
+      } else if (
+        !disposed
+        && currentGen !== undefined
+        && generation < currentGen
+        && confirmedGenerations.get(qNum) === currentGen
+        && statuses.get(qNum) !== 'failed'
+      ) {
+        confirmedGenerations.delete(qNum);
+        needsConfirmAfterOlder.add(qNum);
+        status(qNum, 'pending');
       }
       return result;
     } catch (error) {
       if (disposed || generations.get(qNum) !== generation || confirmedGenerations.get(qNum) === generation) return null;
+      needsConfirmAfterOlder.delete(qNum);
       if (!keepalive && isRetriableReadingSave(error) && attempt < retryDelays.length) {
         status(qNum, 'retrying');
         return new Promise((resolve) => {
@@ -390,6 +439,26 @@ export function createReadingSaveCoordinator({
       return null;
     } finally {
       if (inflight.get(qNum) === promise) inflight.delete(qNum);
+      const set = activeWrites.get(qNum);
+      if (set) {
+        set.delete(entry);
+        if (set.size === 0) activeWrites.delete(qNum);
+      }
+      if (!disposed) {
+        const currentGen = generations.get(qNum);
+        if (
+          currentGen !== undefined
+          && needsConfirmAfterOlder.has(qNum)
+          && !hasOlderActiveWrite(qNum, currentGen)
+          && !findCurrentActiveWrite(qNum, currentGen)
+          && statuses.get(qNum) !== 'failed'
+          && !retryTimers.has(qNum)
+          && !debounceTimers.has(qNum)
+        ) {
+          needsConfirmAfterOlder.delete(qNum);
+          void persist(qNum, currentGen, 0, false);
+        }
+      }
     }
   }
 
@@ -399,6 +468,7 @@ export function createReadingSaveCoordinator({
     values.set(normalizedQ, String(value ?? ''));
     const generation = (generations.get(normalizedQ) || 0) + 1;
     generations.set(normalizedQ, generation);
+    needsConfirmAfterOlder.delete(normalizedQ);
     status(normalizedQ, 'pending');
     cancelTimer(debounceTimers, normalizedQ);
     cancelTimer(retryTimers, normalizedQ);
@@ -409,27 +479,42 @@ export function createReadingSaveCoordinator({
     debounceTimers.set(normalizedQ, handle);
   }
 
+  async function flushQuestion(qNum, keepalive) {
+    cancelTimer(debounceTimers, qNum);
+    cancelTimer(retryTimers, qNum);
+    const generation = generations.get(qNum) || 1;
+    generations.set(qNum, generation);
+    if (keepalive) {
+      return persist(qNum, generation, 0, true);
+    }
+    const existing = activeWrites.get(qNum);
+    const existingEntries = existing ? [...existing] : [];
+    if (existingEntries.some((entry) => entry.generation < generation)) {
+      await Promise.allSettled(existingEntries.map((entry) => entry.promise));
+      if (disposed || generations.get(qNum) !== generation) return null;
+      if (statuses.get(qNum) === 'failed') return null;
+      const latestActive = findCurrentActiveWrite(qNum, generation);
+      if (latestActive) return latestActive.promise;
+      if (confirmedGenerations.get(qNum) === generation && !needsConfirmAfterOlder.has(qNum)) return null;
+      needsConfirmAfterOlder.delete(qNum);
+      return persist(qNum, generation, 0, false);
+    }
+    const active = findCurrentActiveWrite(qNum, generation);
+    if (active) return active.promise;
+    needsConfirmAfterOlder.delete(qNum);
+    return persist(qNum, generation, 0, false);
+  }
+
   async function flush({ keepalive = false } = {}) {
     const due = new Set([
       ...debounceTimers.keys(),
       ...retryTimers.keys(),
       ...inflight.keys(),
+      ...activeWrites.keys(),
+      ...needsConfirmAfterOlder.values(),
       ...statuses.keys(),
     ]);
-    for (const qNum of due) {
-      cancelTimer(debounceTimers, qNum);
-      cancelTimer(retryTimers, qNum);
-    }
-    const writes = [...due].map((qNum) => {
-      const active = inflight.get(qNum);
-      // A normal fetch can be cancelled by navigation. During an unload flush,
-      // re-send the latest value with keepalive even when the same generation
-      // already has a request in flight. Non-unload flushes still reuse it.
-      if (active && inflightGenerations.get(qNum) === generations.get(qNum) && !keepalive) return active;
-      const generation = generations.get(qNum) || 1;
-      generations.set(qNum, generation);
-      return persist(qNum, generation, 0, keepalive);
-    });
+    const writes = [...due].map((qNum) => flushQuestion(qNum, keepalive));
     if (keepalive) return true;
     const settled = await boundedExamFlush(writes, flushTimeoutMs);
     return settled && statuses.size === 0;
@@ -451,6 +536,7 @@ export function createReadingSaveCoordinator({
     cancelTimer(debounceTimers, normalizedQ);
     cancelTimer(retryTimers, normalizedQ);
     generations.set(normalizedQ, (generations.get(normalizedQ) || 0) + 1);
+    needsConfirmAfterOlder.delete(normalizedQ);
     values.delete(normalizedQ);
     status(normalizedQ, null);
   }
@@ -471,6 +557,7 @@ export function createReadingSaveCoordinator({
     for (const qNum of retryTimers.keys()) cancelTimer(retryTimers, qNum);
     debounceTimers.clear();
     retryTimers.clear();
+    needsConfirmAfterOlder.clear();
     listeners.clear();
   }
 

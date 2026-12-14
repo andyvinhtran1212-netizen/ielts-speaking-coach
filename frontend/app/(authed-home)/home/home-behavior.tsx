@@ -28,7 +28,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
 import {
-  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, mockOverallReady, openSkillsLabel, readOnboardingTopic, withoutFirstTopicUrl,
+  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, latestReleasedOverall, mockOverallReady, openSkillsLabel, readOnboardingTopic, withoutFirstTopicUrl,
 } from '@/lib/home-metrics.mjs';
 
 function $(id: string) { return document.getElementById(id); }
@@ -523,9 +523,15 @@ async function renderMockTiles(api: any, cancelled: () => boolean) {
   if (cancelled()) return;
 
   const sittings = (res && res.sittings) || [];
+  const latestOverall = latestReleasedOverall(sittings);
+  const released = sittings.filter((s: any) => s && s.released);
+  if (latestOverall) {
+    const latestIdx = released.findIndex((s: any) => s.sitting_id === latestOverall.sitting_id);
+    if (latestIdx > 0) released.unshift(released.splice(latestIdx, 1)[0]);
+  }
   hub.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
-  // Mới công bố trước (endpoint đã xếp mới-nhất-trước).
-  sittings.filter((s: any) => s.released).forEach((s: any) => {
+  // Mới công bố trước (ưu tiên bài có Overall công bố gần nhất theo released_at).
+  released.forEach((s: any) => {
     hub.insertAdjacentHTML('beforeend',
       '<a class="mock-result-tile" href="/tests/mock/result?sitting='
         + encodeURIComponent(s.sitting_id) + '">'

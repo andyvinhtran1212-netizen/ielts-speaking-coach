@@ -104,7 +104,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
     try {
       const normalized = normalizeLiveSnapshot(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(wanted)}/live`)) as Snapshot | null;
       if (request !== requestRef.current || accountRef.current !== account || selectedRef.current !== wanted) return null;
-      if (!normalized || normalized.exam.id !== wanted) throw new Error('Bảng phòng thi sai contract hoặc không khớp kỳ thi đang chọn.');
+      if (!normalized || normalized.exam.id !== wanted) throw new Error('Bảng phòng thi không đúng định dạng hoặc không khớp kỳ thi đang chọn.');
       setRefreshError('');
       snapshotRef.current = normalized;
       setSnapshot(normalized);
@@ -130,7 +130,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       try {
         const normalized = normalizePublishedExams(await window.api.get<unknown>('/admin/mock-exams')) as ExamOption[] | null;
         if (dead || accountRef.current !== account) return;
-        if (!normalized) throw new Error('Danh sách đề published sai contract.');
+        if (!normalized) throw new Error('Danh sách đề đã phát hành không đúng định dạng.');
         setExams(normalized);
         const requested = initialExamId.trim();
         if (requested && !normalized.some((exam) => exam.id === requested)) {
@@ -140,7 +140,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
         }
         const chosen = requested || normalized[0]?.id || '';
         if (!chosen) {
-          setNotice({ kind: 'warning', message: 'Chưa có đề published để theo dõi.' });
+          setNotice({ kind: 'warning', message: 'Chưa có đề đã phát hành để theo dõi.' });
           setLoading(false);
           return;
         }
@@ -199,10 +199,10 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
         return false;
       }
       if (postcondition(canonical)) {
-        setNotice({ kind: 'success', message: operationError ? `${success} Backend đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success });
+        setNotice({ kind: 'success', message: operationError ? `${success} Máy chủ đã xác nhận dù phản hồi ban đầu bị gián đoạn.` : success });
         return true;
       }
-      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Backend không xác nhận thay đổi vừa yêu cầu.' });
+      setNotice({ kind: 'error', message: operationError ? messageOf(operationError) : 'Máy chủ không xác nhận thay đổi vừa yêu cầu.' });
       return false;
     } finally { setBusyKey(''); }
   };
@@ -248,12 +248,12 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
       try {
         const ack = await window.api.post<unknown>(`/admin/mock-exams/${encodeURIComponent(exam.id)}/collect?section=${encodeURIComponent(section)}&from_section=${encodeURIComponent(exam.activeSection)}`, {});
         acked = Boolean(ack && typeof ack === 'object' && (ack as Record<string, unknown>).queued === true && (ack as Record<string, unknown>).section === section);
-        if (!acked) operationError = new Error('ACK thu lại sai contract.');
+        if (!acked) operationError = new Error('Xác nhận thu lại không đúng định dạng.');
       } catch (caught) { operationError = caught; }
       const canonical = await loadSnapshot(exam.id);
-      if (!canonical) setNotice({ kind: 'error', message: 'Lệnh thu lại có thể đã được nhận nhưng chưa tải được trạng thái canonical. Không bấm lại; chờ poll kế tiếp.' });
-      else if (acked) setNotice({ kind: 'success', message: `Đã xếp hàng thu lại ${LABEL[section]}; số “chưa thu” sẽ giảm theo dữ liệu backend.` });
-      else setNotice({ kind: 'error', message: `${messageOf(operationError)} Không tự gửi lại để tránh chạy hai sweep đồng thời.` });
+      if (!canonical) setNotice({ kind: 'error', message: 'Lệnh thu lại có thể đã được nhận nhưng chưa tải được trạng thái chuẩn. Không bấm lại; chờ lần cập nhật kế tiếp.' });
+      else if (acked) setNotice({ kind: 'success', message: `Đã xếp hàng thu lại ${LABEL[section]}; số “chưa thu” sẽ giảm theo dữ liệu máy chủ.` });
+      else setNotice({ kind: 'error', message: `${messageOf(operationError)} Không tự gửi lại để tránh chạy hai lượt thu bài đồng thời.` });
     } finally { setBusyKey(''); }
   };
 
@@ -280,7 +280,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
 
   return (
     <main className="mlv-shell">
-      {!embedded && <><header className="mlv-hero"><div><p className="mlv-kicker">Mock Test · Phòng điều hành</p><h1>Phòng thi live</h1><p>Nhìn nhanh ai đang làm, ai cần hỗ trợ và chỉ chuyển phần sau khi backend xác nhận đã thu đủ.</p></div><div className="mlv-hero-actions"><a className="adm-btn-secondary" href="/admin/mock-exams">Quản lý & giao đề</a><a className="adm-btn-secondary" href="/admin/mock-tests?tab=review">Nhận & chấm bài</a></div></header><nav className="aop-workflow" aria-label="Quy trình vận hành đề thi"><div className="aop-workflow__step"><b>01</b><span><strong>Soạn đề</strong><small>Nội dung & thời lượng</small></span></div><div className="aop-workflow__step"><b>02</b><span><strong>Giao đề</strong><small>Publish & gán lớp</small></span></div><div className="aop-workflow__step is-current"><b>03</b><span><strong>Phòng live</strong><small>Mở phần & theo dõi</small></span></div><div className="aop-workflow__step is-current"><b>04</b><span><strong>Thu bài</strong><small>Sweep & đối chiếu</small></span></div><div className="aop-workflow__step"><b>05</b><span><strong>Chấm nháp</strong><small>Nhận hồ sơ & chốt band</small></span></div><div className="aop-workflow__step"><b>06</b><span><strong>Trả kết quả</strong><small>Công bố canonical</small></span></div></nav></>}
+      {!embedded && <><header className="mlv-hero"><div><p className="mlv-kicker">Mock Test · Phòng điều hành</p><h1>Phòng thi live</h1><p>Nhìn nhanh ai đang làm, ai cần hỗ trợ và chỉ chuyển phần sau khi máy chủ xác nhận đã thu đủ.</p></div><div className="mlv-hero-actions"><a className="adm-btn-secondary" href="/admin/mock-exams">Quản lý & giao đề</a><a className="adm-btn-secondary" href="/admin/mock-tests?tab=review">Nhận & chấm bài</a></div></header><nav className="aop-workflow" aria-label="Quy trình vận hành đề thi"><div className="aop-workflow__step"><b>01</b><span><strong>Soạn đề</strong><small>Nội dung & thời lượng</small></span></div><div className="aop-workflow__step"><b>02</b><span><strong>Giao đề</strong><small>Phát hành & gán lớp</small></span></div><div className="aop-workflow__step is-current"><b>03</b><span><strong>Phòng trực tiếp</strong><small>Mở phần & theo dõi</small></span></div><div className="aop-workflow__step is-current"><b>04</b><span><strong>Thu bài</strong><small>Thu bài & đối chiếu</small></span></div><div className="aop-workflow__step"><b>05</b><span><strong>Chấm nháp</strong><small>Nhận hồ sơ & chốt band</small></span></div><div className="aop-workflow__step"><b>06</b><span><strong>Trả kết quả</strong><small>Công bố kết quả chuẩn</small></span></div></nav></>}
 
       <section className="mlv-toolbar" aria-label="Điều khiển cập nhật">
         {!embedded && <label>Kỳ thi<select value={examId} onChange={(event) => changeExam(event.target.value)} disabled={Boolean(busyKey)}><option value="">Chọn kỳ thi</option>{exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.code || exam.id} — {exam.title}{exam.examMode === 'retake' ? ' [test lại]' : exam.isOpen ? ' · ĐANG MỞ' : ' · đóng'}</option>)}</select></label>}
@@ -290,7 +290,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
 
       {notice && <div className={`mlv-alert is-${notice.kind}`} role={notice.kind === 'success' ? 'status' : 'alert'}>{notice.message}</div>}
       {refreshError && <div className="mlv-alert is-error" role="alert">{refreshError}</div>}
-      {loading && !snapshot && <div className="mlv-state" role="status">Đang tải snapshot phòng thi…</div>}
+      {loading && !snapshot && <div className="mlv-state" role="status">Đang tải dữ liệu phòng thi…</div>}
       {!loading && !snapshot && !notice && <div className="mlv-state">Chưa có kỳ thi để hiển thị.</div>}
 
       {snapshot && <>
@@ -312,11 +312,11 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
           </div>
         </section>
 
-        {snapshot.exam.configuredSections.filter((section) => snapshot.sections[section]?.missed > 0).map((section) => <div className="mlv-missed" key={section} role="alert"><span>⚠ <b>{LABEL[section]}</b> còn <b>{snapshot.sections[section].missed}</b> bài chưa thu vì sweep bị gián đoạn.</span><button type="button" className="adm-btn-danger" onClick={() => void recollect(section)} disabled={Boolean(busyKey) || snapshotStale}>Thu lại {LABEL[section]}</button></div>)}
+        {snapshot.exam.configuredSections.filter((section) => snapshot.sections[section]?.missed > 0).map((section) => <div className="mlv-missed" key={section} role="alert"><span>⚠ <b>{LABEL[section]}</b> còn <b>{snapshot.sections[section].missed}</b> bài chưa thu vì lượt thu bài bị gián đoạn.</span><button type="button" className="adm-btn-danger" onClick={() => void recollect(section)} disabled={Boolean(busyKey) || snapshotStale}>Thu lại {LABEL[section]}</button></div>)}
 
         <section className="mlv-stats" aria-label="Tổng quan phòng thi">
           <article><span>Danh sách lớp</span><strong>{snapshot.roster.expected == null ? '—' : snapshot.roster.expected}</strong><small>{snapshot.roster.expected == null ? 'Đề không gắn lớp' : 'học viên được xếp thi'}</small></article>
-          <article className={snapshot.roster.expected != null && snapshot.roster.started < snapshot.roster.expected ? 'is-alert' : ''}><span>Đã vào thi</span><strong>{snapshot.roster.started}</strong><small>{snapshot.roster.expected == null ? 'roster chưa xác định' : `vắng ${Math.max(0, snapshot.roster.expected - snapshot.roster.started)}`}</small></article>
+          <article className={snapshot.roster.expected != null && snapshot.roster.started < snapshot.roster.expected ? 'is-alert' : ''}><span>Đã vào thi</span><strong>{snapshot.roster.started}</strong><small>{snapshot.roster.expected == null ? 'danh sách chưa xác định' : `vắng ${Math.max(0, snapshot.roster.expected - snapshot.roster.started)}`}</small></article>
           <article className={problems ? 'is-alert' : ''}><span>Cần chú ý</span><strong>{problems}</strong><small>trắng / im / chưa vào / chưa thu</small></article>
           {snapshot.exam.configuredSections.map((section) => <article className={snapshot.sections[section].missed ? 'is-alert' : ''} key={section}><span>{LABEL[section]}</span><strong>{snapshot.sections[section].submitted}/{snapshot.sections[section].expected}</strong><small>{snapshot.sections[section].missed ? `${snapshot.sections[section].missed} bài chưa thu` : 'đã nộp'}</small></article>)}
         </section>
@@ -325,7 +325,7 @@ export function AdminMockLive({ initialExamId, embedded }: { initialExamId: stri
 
         <section className="mlv-filterbar" aria-label="Lọc học viên">{FILTERS.map(([key, label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <span>{filterCounts[key]}</span></button>)}</section>
         <div className="mlv-table-wrap"><table className="mlv-table"><thead><tr><th>Học viên</th>{snapshot.exam.configuredSections.map((section) => <th key={section}>{LABEL[section]}</th>)}{speakingShown && <th>Speaking</th>}<th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{visibleStudents.length ? visibleStudents.map((student) => <tr key={student.sittingId || student.userId || student.studentName} className={`${!student.started ? 'is-absent' : ''} ${!student.inRoster ? 'is-offroster' : ''}`}><td><b>{student.studentName}</b>{!student.inRoster && <span className="mlv-pill is-warning">ngoài DS</span>}{student.needsRetest && <span className="mlv-pill">cần test lại</span>}</td>{snapshot.exam.configuredSections.map((section) => <td key={section}><SectionCell section={student.sections[section]} /></td>)}{speakingShown && <td>{!student.speaking.required ? '—' : student.speaking.completedAt ? <span className="mlv-cell"><i className="mlv-dot is-submitted" />{fmtTime(student.speaking.completedAt)}</span> : <span className="mlv-cell"><i className="mlv-dot is-waiting" />{student.speaking.count} phần</span>}</td>}<td><span>{mockSittingStatusLabel(student.status)}</span>{studentIntegrity(student) && <small>{studentIntegrity(student)}</small>}</td><td>{student.sittingId && <div className="mlv-row-actions"><a className="mlv-row-link" href={`/admin/mock-pacing?sitting=${encodeURIComponent(student.sittingId)}`} target={embedded ? '_top' : undefined}>Nhịp làm bài</a>{student.status !== 'released' && <button type="button" onClick={() => setVoidTarget({ sittingId: student.sittingId!, studentName: student.studentName })} disabled={Boolean(busyKey) || snapshotStale}>Hủy lượt</button>}</div>}</td></tr>) : <tr><td colSpan={snapshot.exam.configuredSections.length + (speakingShown ? 4 : 3)} className="mlv-empty">Không có học viên nào khớp bộ lọc.</td></tr>}</tbody></table></div>
-        <div className="mlv-legend"><span><i className="mlv-dot is-submitted" /> đã nộp</span><span><i className="mlv-dot is-working" /> đang làm</span><span><i className="mlv-dot is-waiting" /> chờ mở</span><span><i className="mlv-dot is-absent" /> chưa vào</span><span><b className="mlv-flag is-stalled">im</b> không có lần lưu mới &gt;5 phút</span><span><b className="mlv-flag is-blank">trắng</b> chưa lưu câu nào</span><span className="mlv-updated">Snapshot máy chủ: {fmtTime(snapshot.serverTime)}</span></div>
+        <div className="mlv-legend"><span><i className="mlv-dot is-submitted" /> đã nộp</span><span><i className="mlv-dot is-working" /> đang làm</span><span><i className="mlv-dot is-waiting" /> chờ mở</span><span><i className="mlv-dot is-absent" /> chưa vào</span><span><b className="mlv-flag is-stalled">im</b> không có lần lưu mới &gt;5 phút</span><span><b className="mlv-flag is-blank">trắng</b> chưa lưu câu nào</span><span className="mlv-updated">Cập nhật máy chủ: {fmtTime(snapshot.serverTime)}</span></div>
       </>}
       {voidTarget && <VoidSittingDialog studentName={voidTarget.studentName} busy={busyKey === `void:${voidTarget.sittingId}`} onCancel={() => setVoidTarget(null)} onConfirm={confirmVoid} />}
     </main>

@@ -17,6 +17,7 @@ import {
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
+import { micState, type MicState } from './mic-status';
 import { speakingRoomSlots } from './practice-exam-room';
 
 // EXAMSPEAK-0072: the focus bar, with the "Bản in" styles and fonts it brings,
@@ -149,6 +150,48 @@ function ScorePills({ bands }: { bands: any[] }) {
       <span style={{ fontSize: 20, fontWeight: 700 }}>{band.display}</span>
     </div>
   ))}</>;
+}
+
+function isPrepTimerZero(prepTimer: unknown): boolean {
+  if (typeof prepTimer !== 'string') return false;
+  const trimmed = prepTimer.trim();
+  if (!trimmed) return false;
+  if (/^0+$/.test(trimmed)) return true;
+  const match = /^(\d+):(\d{2})$/.exec(trimmed);
+  return match !== null && Number(match[1]) === 0 && Number(match[2]) === 0;
+}
+
+const ACTIONABLE_MIC_STATES: ReadonlySet<MicState> = new Set<MicState>([
+  'prompt',
+  'denied',
+  'not_found',
+  'busy',
+  'unsupported',
+]);
+
+function Part2CueCard({
+  question,
+  bullets,
+  reflection,
+}: {
+  question: ReactNode;
+  bullets: string[];
+  reflection?: string;
+}) {
+  const safeBullets = Array.isArray(bullets) ? bullets : [];
+  return (
+    <>
+      {question ? <p className="practice-p2a-question text-sm font-semibold mb-2">{question}</p> : null}
+      {safeBullets.length > 0 ? (
+        <ul className="space-y-1 mb-2" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+          {safeBullets.map((bullet: string, index: number) => (
+            <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>
+          ))}
+        </ul>
+      ) : null}
+      {reflection ? <p className="practice-p2a-reflection text-xs">{reflection}</p> : null}
+    </>
+  );
 }
 
 function ReliabilityNote({ note, id }: { note: any; id?: string }) {
@@ -445,6 +488,19 @@ function Part2EarlyStopDialog({
 export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const listenAudioRef = useRef<HTMLAudioElement>(null);
   const p2RetryAudioRef = useRef<HTMLAudioElement>(null);
+  const p2bRef = useRef<HTMLDivElement>(null);
+  const p2NotesRef = useRef<HTMLTextAreaElement>(null);
+  const prevP2bStateRef = useRef<{
+    active: boolean;
+    prepExpired: boolean;
+    micState: MicState;
+    notesRevision: unknown;
+  }>({
+    active: false,
+    prepExpired: false,
+    micState: 'unknown',
+    notesRevision: undefined,
+  });
   const subscribe = useCallback(
     (listener: () => void) => player.subscribeState(listener),
     [player],
@@ -500,9 +556,57 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   // EXAMSPEAK-0072 FR-001: the one branch point. practice-session-boot.tsx
   // decides the flag once and publishes it as `frame.examRoomMode`; off, the
   // page below renders exactly as before.
-  const examRoom = view.frame.examRoomMode === true ? speakingRoomSlots(view, activeState) : null;
+  const examRoomMode = view.frame.examRoomMode === true;
+  const examRoom = examRoomMode ? speakingRoomSlots(view, activeState) : null;
   const room = examRoom?.slots ?? null;
   const fullTestGate = useFullTestGate({ attemptActive: true });
+  const p2CueQuestion = String(view.part2.question || view.part2.prepQuestion || '');
+  const p2bQuestion = String(view.part2.prepQuestion || view.part2.question || '');
+  const p2HasCueCard = Boolean(p2CueQuestion || view.part2.bullets.length > 0 || view.part2.reflection);
+  const p2SpeakNotes = String(view.part2.speakNotes || '').trim() ? String(view.part2.speakNotes) : '';
+  const currentMicState = micState(view.mic?.state);
+  const prepExpired = isPrepTimerZero(view.part2.prepTimer);
+  const notesRevision = view.part2.notesRevision;
+  const speakNotesRef = useRef(view.part2.speakNotes);
+  speakNotesRef.current = view.part2.speakNotes;
+
+  useEffect(() => {
+    if (!examRoomMode || activeState !== 'p2b') {
+      prevP2bStateRef.current = {
+        active: false,
+        prepExpired: false,
+        micState: currentMicState,
+        notesRevision,
+      };
+      return;
+    }
+
+    const prev = prevP2bStateRef.current;
+    const enteredFresh = !prev.active || prev.notesRevision !== notesRevision;
+    const becamePrepExpired = prepExpired && (enteredFresh || !prev.prepExpired);
+    const becameActionableMic = !enteredFresh
+      && prev.micState !== currentMicState
+      && ACTIONABLE_MIC_STATES.has(currentMicState);
+
+    prevP2bStateRef.current = {
+      active: true,
+      prepExpired,
+      micState: currentMicState,
+      notesRevision,
+    };
+
+    if (!becamePrepExpired && !becameActionableMic) return;
+
+    const notesEl = p2NotesRef.current;
+    const notesValue = notesEl ? notesEl.value : undefined;
+    if (typeof notesValue === 'string' && notesValue !== speakNotesRef.current) {
+      player.updateView('part2', { speakNotes: notesValue });
+    }
+    notesEl?.blur();
+    const micBox = p2bRef.current?.querySelector<HTMLElement>('[data-mic-state]')
+      ?? p2bRef.current?.querySelector<HTMLElement>('[data-room-slot="part2-prep"]');
+    micBox?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeState, currentMicState, examRoomMode, notesRevision, player, prepExpired]);
   const showLegacyNarrowNotice = !examRoom
     && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
     && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
@@ -663,19 +767,49 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
 
-        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
+        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')} ref={p2bRef}>
           <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" style={{ color: view.part2.prepUrgent ? '#ef4444' : '#f97316' }}>{view.part2.prepTimer}</p>
-          <div className="card p-4 mb-4"><p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Câu hỏi</p><p id="p2b-question" className="practice-p2b-question text-sm">{view.part2.prepQuestion}</p></div>
-          <div className="card p-4 mb-5"><p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Ghi chú của bạn</p><textarea key={view.part2.notesRevision} id="p2b-notes" rows={4} className="practice-p2b-notes" placeholder="Ghi nhanh ý chính, từ vựng quan trọng..." /></div>
+          <div className="card p-4 mb-4">
+            <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Thẻ đề</p>
+            <Part2CueCard
+              question={<span id="p2b-question">{p2bQuestion}</span>}
+              bullets={view.part2.bullets}
+              reflection={view.part2.reflection}
+            />
+          </div>
+          <div className="card p-4 mb-5"><p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Ghi chú của bạn</p><textarea ref={p2NotesRef} key={view.part2.notesRevision} id="p2b-notes" rows={4} className="practice-p2b-notes" placeholder="Ghi nhanh ý chính, từ vựng quan trọng..." /></div>
           {room?.part2Prep}
           <button type="button" className="btn-ghost w-full py-3 text-sm font-semibold" onClick={() => callPractice('startP2SpeakingEarly')}>Bỏ qua → Bắt đầu nói ngay</button>
         </div>
 
         <div id="state-p2c" className={stateClass('p2c', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           {room?.part2Speaking}
-          <div className="text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          {(p2HasCueCard || p2SpeakNotes) ? (
+            <details data-p2c-reference="" className="card practice-p2c-reference p-4 mb-5" open>
+              <summary className="practice-p2c-reference__toggle text-xs font-bold uppercase tracking-wider">Thẻ đề &amp; ghi chú</summary>
+              <div className="practice-p2c-reference__body">
+                {p2HasCueCard ? (
+                  <div data-p2c-cue="" className="practice-p2c-cue">
+                    <p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-2">Cue Card</p>
+                    <Part2CueCard
+                      question={p2CueQuestion}
+                      bullets={view.part2.bullets}
+                      reflection={view.part2.reflection}
+                    />
+                  </div>
+                ) : null}
+                {p2SpeakNotes ? (
+                  <div data-p2c-notes="" className="practice-p2c-notes">
+                    <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-1">Ghi chú của bạn (chỉ đọc)</p>
+                    <p className="practice-p2c-notes__text text-sm">{p2SpeakNotes}</p>
+                  </div>
+                ) : null}
+              </div>
+            </details>
+          ) : null}
           <canvas id="p2c-canvas" width="600" height="56" className="practice-rec-canvas practice-rec-canvas--p2c" />
-          <button type="button" className="btn-danger practice-icon-btn w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
+          <button type="button" className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
         </div>
 
         <div id="state-processing" className={stateClass('processing', 'state flex-1 items-center justify-center flex-col gap-6 px-6 text-center')}><div className="spinner" /><div><p id="processing-text" className="practice-processing-text text-base font-semibold">{view.processing.text}</p><p className="practice-processing-sub text-xs mt-2">Vui lòng không đóng trang này</p></div></div>

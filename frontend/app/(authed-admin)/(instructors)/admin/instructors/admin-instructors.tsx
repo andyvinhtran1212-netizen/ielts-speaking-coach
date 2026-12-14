@@ -38,7 +38,7 @@ function InstructorCard({ row }: { row: InstructorMetric }) {
             <code title={row.instructorId}>{row.instructorId}</code>
           </div>
         </div>
-        {href && <a className="btn-secondary" href={href} aria-label={`Mở workspace đã audit của ${label}`}>Mở workspace <span aria-hidden="true">→</span></a>}
+        {href && <a className="btn-secondary" href={href} aria-label={`Mở workspace đã audit của ${label}`}>Mở trang giảng viên <span aria-hidden="true">→</span></a>}
       </header>
       <dl className="ain-metrics">
         <Metric label="Học viên thuộc GV" value={formatInstructorCount(row.students)} />
@@ -46,8 +46,8 @@ function InstructorCard({ row }: { row: InstructorMetric }) {
         <Metric label="Bài đã trả" value={formatInstructorCount(row.graded)} />
         <Metric label="Bài từng chấm lại" value={formatInstructorCount(row.regraded)} note="Bởi bất kỳ người chấm nào" />
         <Metric label="Tổng lượt chấm lại" value={formatInstructorCount(row.regradeEvents)} note="Cộng tất cả lượt trên các bài" />
-        <Metric label="Token chấm Writing" value={formatInstructorCount(row.tokens)} note="Tất cả phiên bản feedback" />
-        <Metric label="Chi phí ước tính" value={formatInstructorCost(row.costUsd)} note="Writing feedback · USD" />
+        <Metric label="Token chấm Writing" value={formatInstructorCount(row.tokens)} note="Tất cả phiên bản nhận xét" />
+        <Metric label="Chi phí ước tính" value={formatInstructorCost(row.costUsd)} note="Nhận xét Writing · USD" />
       </dl>
     </article>
   );
@@ -100,7 +100,7 @@ export function AdminInstructors() {
         <div>
           <p className="ain-eyebrow">Đội ngũ · Writing</p>
           <h1>Giảng viên</h1>
-          <p className="ain-subtitle">Đối chiếu roster, khối lượng chấm và chi phí Writing theo phạm vi sở hữu canonical của từng giảng viên.</p>
+          <p className="ain-subtitle">Đối chiếu danh sách, khối lượng chấm và chi phí Writing theo phạm vi phụ trách chuẩn của từng giảng viên.</p>
         </div>
         <button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button>
       </header>
@@ -114,7 +114,7 @@ export function AdminInstructors() {
 
       <aside className="ain-notice" aria-label="Lưu ý về dữ liệu và quyền truy cập">
         <strong>Giám sát chỉ đọc</strong>
-        <span>“Bài từng chấm lại” không quy công cho giảng viên: đó là số bài trong phạm vi của họ đã được bất kỳ ai chấm lại. Khi mở workspace, mỗi request impersonation được backend ghi audit; nếu không ghi được audit, quyền truy cập bị từ chối.</span>
+        <span>“Bài từng chấm lại” không quy công cho giảng viên: đó là số bài trong phạm vi của họ đã được bất kỳ ai chấm lại. Khi mở trang giảng viên, mỗi lượt truy cập thay mặt đều được hệ thống ghi nhật ký kiểm tra; nếu không ghi được nhật ký, quyền truy cập bị từ chối.</span>
       </aside>
 
       {error && <div className="ain-banner is-error" role="alert"><div><strong>{payload ? 'Không thể làm mới — đang giữ dữ liệu cũ.' : 'Không tải được danh sách giảng viên.'}</strong><span>{error}</span></div><button className="btn-secondary" type="button" disabled={loading} onClick={() => void load()}>Thử lại</button></div>}
@@ -128,7 +128,7 @@ export function AdminInstructors() {
         </div>
         <p className="ain-results" aria-live="polite">Hiển thị {formatInstructorCount(visibleRows.length)} / {formatInstructorCount(payload.rows.length)} giảng viên</p>
         {visibleRows.length ? <div className="ain-list">{visibleRows.map((row) => <InstructorCard key={row.instructorId} row={row} />)}</div>
-          : <div className="ain-state is-empty"><strong>{payload.rows.length ? 'Không tìm thấy giảng viên' : 'Chưa có tài khoản giảng viên'}</strong><span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : 'Backend chưa trả về tài khoản có role instructor.'}</span></div>}
+          : <div className="ain-state is-empty"><strong>{payload.rows.length ? 'Không tìm thấy giảng viên' : 'Chưa có tài khoản giảng viên'}</strong><span>{payload.rows.length ? 'Thử tên, email hoặc mã khác.' : 'Hệ thống chưa trả về tài khoản có vai trò giảng viên.'}</span></div>}
       </section>}
     </main>
   );

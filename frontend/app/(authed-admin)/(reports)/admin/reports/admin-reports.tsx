@@ -92,7 +92,7 @@ async function loadReport(tab: string, range: number, signal: AbortSignal): Prom
     if (!out) return null;
     const warnings = [
       out.truncated ? 'Nhật ký lượt gọi đã chạm giới hạn đọc: chi phí và lượt gọi là số tối thiểu (≥).' : null,
-      out.writingLookupFailed ? 'Không đọc được log Writing lịch sử; tổng chi phí hiện tại có thể thiếu các lượt chấm trước khi ledger mới được bật.' : null,
+      out.writingLookupFailed ? 'Không đọc được log Writing lịch sử; tổng chi phí hiện tại có thể thiếu các lượt chấm trước khi sổ ghi mới được bật.' : null,
     ].filter(Boolean);
     return {
       tiles: out.tiles,

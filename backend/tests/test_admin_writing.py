@@ -736,6 +736,35 @@ def test_patch_feedback_validates_and_persists():
     assert "admin_edits_json" not in payload              # GV-1c: overlay retired
 
 
+def test_patch_feedback_accepts_empty_mistake_analysis():
+    """WR-GRADE-MISTAKE-EDIT-1: removing all mistake items sends mistakeAnalysis=[] -> 200."""
+    edits = _valid_feedback_edits()
+    edits["mistakeAnalysis"] = []
+    fake = _fake_supabase_with_current({**_valid_feedback_edits(), "mistakeAnalysis": [
+        {
+            "original": "People goes there.",
+            "mistakeType": "Grammar",
+            "explanation": "Subject-verb agreement",
+            "suggestion": "People go there.",
+            "criterion": "grammaticalRange",
+        }
+    ]})
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake), \
+         patch("services.essay_service.upsert_composed_version", return_value=2) as mock_upsert:
+        r = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            json=edits,
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"essay_id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": True}
+    saved_feedback = mock_upsert.call_args.kwargs.get("feedback_json") or mock_upsert.call_args.args[1]
+    mistake_list = saved_feedback.mistakeAnalysis if hasattr(saved_feedback, "mistakeAnalysis") else saved_feedback["mistakeAnalysis"]
+    assert mistake_list == []
+
+
 def _fake_supabase_with_current(current_feedback_json, *, status: str = "graded",
                                 update_row: dict | None = None) -> MagicMock:
     """_fake_supabase plus the current version's feedback_json, read by PATCH

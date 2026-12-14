@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { HelpPage } from '@/app/(authed-v2-help)/help/help-page';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 describe('/help', () => {
   it('six group headings, every question a closed toggle', () => {
@@ -51,5 +54,19 @@ describe('/help', () => {
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'mất bài nói' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi này' }));
     expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('mất bài nói');
+  });
+
+  it('prefills ContactForm from ?ref=...&from=... on mount without breaking "Gửi câu hỏi này"', () => {
+    window.history.replaceState(null, '', '/help?ref=err-99&from=/reading');
+    render(<HelpPage />);
+    const body = screen.getByLabelText('Nội dung') as HTMLTextAreaElement;
+    const topic = screen.getByLabelText('Chủ đề') as HTMLSelectElement;
+    expect(body.value).toBe('Mã tham chiếu: err-99\nTrang: /reading\nMô tả lỗi: ');
+    expect(topic.value).toBe('other');
+    expect(document.activeElement).toBe(body);
+
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'câu hỏi khác' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi này' }));
+    expect(body.value).toBe('câu hỏi khác');
   });
 });

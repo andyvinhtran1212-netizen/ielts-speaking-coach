@@ -28,8 +28,8 @@ export type AccessDeniedProps = {
   expiredOn?: string | null;
   /** Where sign-in returns to (4a). Must be a path on this site. */
   next?: string | null;
-  /** Where "Nhập mã kích hoạt" goes (4b); defaults to /login, whose routing opens the code dialog. */
-  activationHref?: string;
+  /** Where "Nhập mã kích hoạt" goes (4b); defaults to /login, whose routing opens the code dialog, or null when activation is unavailable. */
+  activationHref?: string | null;
 };
 
 /** `/login?next=<path>` for a same-site path, else plain `/login`. */
@@ -62,15 +62,19 @@ export function AccessDenied({
   }
 
   if (reason === 'no_entitlement') {
+    const body = activationHref
+      ? 'Nội dung này thuộc một khoá mà tài khoản của bạn chưa có. Khoá online: xem danh mục để đăng ký. Khoá của lớp offline: nhập mã kích hoạt do admin hoặc giáo viên cấp.'
+      : 'Nội dung này thuộc một khoá mà tài khoản của bạn chưa có. Khoá online: xem danh mục để đăng ký. Khoá của lớp offline: nhắn giáo viên để được mở bài.';
     return (
       <PageState
         kind="locked"
         title="Khoá của bạn chưa có nội dung này"
-        body="Nội dung này thuộc một khoá mà tài khoản của bạn chưa có. Khoá online: xem danh mục để đăng ký. Khoá của lớp offline: nhập mã kích hoạt do admin hoặc giáo viên cấp."
+        body={body}
         action={(
           <div className={styles.actions}>
             {catalogue ? <Button href={courseHref ?? catalogue} variant="primary">Xem các khoá online</Button> : null}
-            <Button href={activationHref} variant={catalogue ? 'secondary' : 'primary'}>Nhập mã kích hoạt của lớp</Button>
+            {activationHref ? <Button href={activationHref} variant={catalogue ? 'secondary' : 'primary'}>Nhập mã kích hoạt của lớp</Button> : null}
+            {!catalogue && !activationHref ? <Button href="/home" variant="primary">Về Hôm nay</Button> : null}
           </div>
         )}
       />

@@ -65,10 +65,15 @@ class _Builder:
         self._parent = parent
         self._table = table_name
         self._filters: list[tuple[str, str, object]] = []
+        self._range: tuple[int, int] | None = None
 
     def select(self, *_a, **_k): return self
     def order(self, *_a, **_k): return self
     def limit(self, *_a, **_k): return self
+
+    def range(self, start: int, end: int):
+        self._range = (start, end)
+        return self
 
     def eq(self, col, val):
         self._filters.append(("eq", col, val))
@@ -94,7 +99,11 @@ class _Builder:
         return _Exec()
 
     def execute(self):
-        return _R(self._parent.canned.get(self._table, []))
+        rows = self._parent.canned.get(self._table, [])
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
+        return _R(rows)
 
 
 class _R:

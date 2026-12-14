@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import math
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -9,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Header, Query
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from models.session_contracts import (
     SessionAudioUrl,
@@ -26,9 +26,11 @@ from services.core_attempt_observation import (
 )
 from services.core_attempt_outcomes import observe_speaking_background
 from services import activation_gate
+from services import speaking_progress
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
 from services.errors import clip_user_values
+from services.speaking_band_math import canonical_average, round_speaking_band as _round_band
 from services.speaking_submission import submission_id, submission_revision
 from services.question_visibility import redact_questions, should_reveal
 from routers.auth import get_supabase_user
@@ -53,7 +55,7 @@ from services.access_code_permissions import (
     get_user_session_quota,
     has_permission,
 )
-from services.retention import RetentionPolicy, compute_expiry, content_purge_cutoff, should_touch
+from services.retention import DEFAULT_WINDOW, RetentionPolicy, compute_expiry, content_purge_cutoff, should_touch
 from services import retention_policy
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
@@ -79,12 +81,6 @@ def _touch_last_accessed(session_id: str, last_accessed) -> None:
         logger.warning("[retention] last_accessed_at touch failed for %s: %s", session_id, exc)
 
 _VALID_MODES   = {"practice", "test_part", "test_full"}
-
-
-def _round_band(value: float) -> float:
-    """Round to nearest 0.5 — IELTS display convention. Clamps to [1.0, 9.0]."""
-    rounded = math.floor(value * 2 + 0.5) / 2
-    return max(1.0, min(9.0, rounded))
 
 
 def _compute_session_bands(session_id: str) -> dict:
@@ -919,8 +915,6 @@ async def list_sessions(
     window = await asyncio.to_thread(retention_policy.content_window, user_id)
     policy = RetentionPolicy(window=window)
     now = datetime.now(timezone.utc)
-    window_closed = window.mode == "until" and window.visible_until is not None \
-        and now >= window.visible_until
 
     paginated = (
         page is not None
@@ -959,21 +953,8 @@ async def list_sessions(
         if date_to:
             q = q.lte("started_at", date_to)
 
-        # Sprint 16.2.1 (model v2) — exclude content-purged sessions (inactive
-        # >60d by the more recent of started_at / last_accessed_at) from the
-        # history list. Audio purge (15d) does NOT hide a session. No row is
-        # deleted; ?include_hidden=true returns everything. content_purged_at IS
-        # NULL until the Sprint 16.4 sweep starts writing it.
         if not include_hidden:
-            q = q.is_("content_purged_at", "null")
-            if window.mode == "default":
-                cutoff = content_purge_cutoff()
-                q = q.or_(f"started_at.gte.{cutoff},last_accessed_at.gte.{cutoff}")
-            elif window_closed:
-                # Past the window after the last course: nothing is listed
-                # (FR-048). Ruled out in the query so `total` agrees.
-                q = q.is_("id", "null")
-            # open, or until and still inside the window: no age cut-off.
+            q = _apply_history_visibility_filter(q, window, now=now)
 
         sort_col, sort_desc = _SORT_FIELD[sort]
         # nullsfirst=False keeps NULL bands (in-progress sessions) at the
@@ -1290,6 +1271,10 @@ async def get_session(
     for row in responses:
         row["submission_id"] = submission_id(row)
         row["submission_revision"] = submission_revision(row)
+        row["words_per_minute"] = speaking_progress.words_per_minute(
+            row.get("transcript"),
+            row.get("duration_seconds"),
+        )
 
     # Sealed 4-skill mock: withhold the graded responses (bands + feedback) until
     # the sitting is released. Questions still return so recording works. Return
@@ -1305,12 +1290,13 @@ async def get_session(
 
     await attach_playback_urls(supabase_admin, responses)
 
+    owner_id = session.get("user_id") or user_id
+    window = await asyncio.to_thread(retention_policy.content_window, owner_id)
+
     out = {
         **session,
         "session_id": session["id"],   # alias so frontend can use either field
-        "retention":  compute_expiry(
-            session, policy=RetentionPolicy(window=await asyncio.to_thread(
-                retention_policy.content_window, session.get("user_id") or user_id))),
+        "retention":  compute_expiry(session, policy=RetentionPolicy(window=window)),
         "questions":  questions,
         "responses":  responses,
         "response_receipts": response_receipts,
@@ -1318,11 +1304,91 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "previous_same_topic": (
+            await run_in_threadpool(_previous_same_topic, session, owner_id, window)
+            if _eligible_for_previous_same_topic(session)
+            else None
+        ),
     }
     task = _class_task_state(session)
     if task:
         out["class_task"] = task
     return out
+
+
+def _eligible_for_previous_same_topic(session: dict) -> bool:
+    """Only self-practice / non-full-test completed sessions compare against history."""
+    return bool(
+        session.get("status") == "completed"
+        and session.get("sitting_id") is None
+        and session.get("full_test_attempt_id") is None
+        and session.get("mode") != "test_full"
+        and session.get("part") is not None
+        and session.get("mode")
+        and session.get("topic")
+        and session.get("started_at")
+    )
+
+
+def _apply_history_visibility_filter(q, window, now: Optional[datetime] = None):
+    """Apply the Speaking history visibility predicate (content_purged_at,
+    default-window age cut-off, and closed-entitlement guard) before sort/limit.
+
+    Audio purge (15d) does NOT hide a session; only content visibility governs
+    eligibility. Used identically by `list_sessions` and `_previous_same_topic`.
+    """
+    effective_window = window or DEFAULT_WINDOW
+    now = now or datetime.now(timezone.utc)
+    q = q.is_("content_purged_at", "null")
+    if effective_window.mode == "default":
+        cutoff = content_purge_cutoff(now=now)
+        q = q.or_(f"started_at.gte.{cutoff},last_accessed_at.gte.{cutoff}")
+    elif retention_policy.window_closed(effective_window, now=now):
+        # Past the window after the last course: nothing is listed (FR-048).
+        q = q.is_("id", "null")
+    # open, or until and still inside the window: no age cut-off.
+    return q
+
+
+def _previous_same_topic(session: dict, user_id: str, window=None) -> dict | None:
+    """Fetch the most recent earlier completed non-mock/non-full-test visible
+    session on the exact topic, applying the history visibility predicate before order/limit."""
+    effective_window = window if window is not None else retention_policy.content_window(user_id)
+    try:
+        q = (
+            supabase_admin.table("sessions")
+            .select("id, started_at, completed_at, overall_band, band_fc, band_lr, band_gra, band_p")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .not_.is_("overall_band", "null")
+            .eq("part", session["part"])
+            .eq("mode", session["mode"])
+            .eq("topic", session["topic"])
+            .is_("sitting_id", "null")
+            .is_("full_test_attempt_id", "null")
+            .neq("mode", "test_full")
+            .lt("started_at", session["started_at"])
+            .neq("id", session["id"])
+        )
+        q = _apply_history_visibility_filter(q, effective_window)
+        res = q.order("started_at", desc=True).limit(1).execute()
+    except Exception as exc:
+        logger.warning("[get_session] previous_same_topic lookup failed for session=%s: %s", session.get("id"), exc)
+        return None
+    rows = res.data or []
+    if not rows or not rows[0].get("id"):
+        return None
+    prev = rows[0]
+    return {
+        "session_id": prev["id"],
+        "completed_at": prev.get("completed_at"),
+        "started_at": prev.get("started_at"),
+        "overall_band": prev.get("overall_band"),
+        "band_fc": prev.get("band_fc"),
+        "band_lr": prev.get("band_lr"),
+        "band_gra": prev.get("band_gra"),
+        "band_p": prev.get("band_p"),
+    }
 
 
 def _class_task_state(session: dict) -> dict | None:
@@ -1702,15 +1768,6 @@ async def get_full_test_summary(
                 "improvement": improvements[0] if improvements else None,
             }
 
-    def canonical_average(column: str) -> float | None:
-        values = [row.get(column) for row in ordered_sessions]
-        if any(value is None for value in values):
-            return None
-        try:
-            return _round_band(sum(float(value) for value in values) / len(values))
-        except (TypeError, ValueError):
-            return None
-
     parts = [
         {
             "part": part,
@@ -1732,11 +1789,11 @@ async def get_full_test_summary(
         "chain_verified": chain_verified,
         "is_mock_sitting": bool(sitting_id),
         "full_test_attempt_id": str(attempt_id) if attempt_id else None,
-        "overall_band": canonical_average("overall_band") if results_ready else None,
-        "band_fc": canonical_average("band_fc") if results_ready else None,
-        "band_lr": canonical_average("band_lr") if results_ready else None,
-        "band_gra": canonical_average("band_gra") if results_ready else None,
-        "band_p": canonical_average("band_p") if results_ready else None,
+        "overall_band": canonical_average(ordered_sessions, "overall_band") if results_ready else None,
+        "band_fc": canonical_average(ordered_sessions, "band_fc") if results_ready else None,
+        "band_lr": canonical_average(ordered_sessions, "band_lr") if results_ready else None,
+        "band_gra": canonical_average(ordered_sessions, "band_gra") if results_ready else None,
+        "band_p": canonical_average(ordered_sessions, "band_p") if results_ready else None,
         "parts": parts,
         "top_strengths": [item for item, _ in Counter(all_strengths).most_common(3)],
         "top_improvements": [item for item, _ in Counter(all_improvements).most_common(3)],

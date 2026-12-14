@@ -277,7 +277,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     setOpening(entry.row.itemId);
     try {
       if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { router, isCurrent });
-      else await openClassAssignment(entry.row, { router, isCurrent });
+      else await openClassAssignment(entry.row, { router, isCurrent, from: 'my-class' });
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)
@@ -334,8 +334,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
           <p className={styles.lead}>
-            Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên
-            giao cho lớp nằm ở thẻ bên cạnh.
+            Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
           </p>
         </header>
         <nav className={styles.cards} aria-label="Lộ trình">
