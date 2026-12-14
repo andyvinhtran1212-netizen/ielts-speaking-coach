@@ -817,7 +817,9 @@ export class AverAudioPlayer extends HTMLElement {
     const offset = Number(delta);
     if (!Number.isFinite(offset)) return;
     this._clearPlaybackTimers();
-    const cur = Number.isFinite(a.currentTime) ? a.currentTime : 0;
+    const cur = this._pendingRefresh && Number.isFinite(this._pendingRefresh.targetTime)
+      ? this._pendingRefresh.targetTime
+      : (Number.isFinite(a.currentTime) ? a.currentTime : 0);
     let target = cur + offset;
     if (this._isSegmentMode()) {
       const start = this._segmentStart();
@@ -828,6 +830,7 @@ export class AverAudioPlayer extends HTMLElement {
       const max = Number.isFinite(a.duration) && a.duration >= 0 ? a.duration : Infinity;
       target = Math.min(max, Math.max(0, target));
     }
+    if (this._pendingRefresh) this._pendingRefresh.targetTime = target;
     try { a.currentTime = target; } catch { /* metadata not ready yet */ }
     this._updateTimeReadout();
     if (!a.paused) this._scheduleSegmentEnd();

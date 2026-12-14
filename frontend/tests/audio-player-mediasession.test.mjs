@@ -299,4 +299,59 @@ describe('AverAudioPlayer MediaSession (D-120)', () => {
     assert.equal(ms.positionCalls.length, 0);
     p.disconnectedCallback();
   });
+
+  it('(h) MediaSession seek during deferred signed-URL refresh updates _pendingRefresh.targetTime without changing wantPlay', async () => {
+    const prevFetch = globalThis.fetch;
+    let resolveFetch;
+    globalThis.fetch = () => new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+
+    const p = mountPlayer({
+      src: 'https://audio.test/expired.mp3',
+      'refetch-url': '/api/listening/review/refresh',
+      'media-title': 'Refresh Seek Check',
+    });
+    // Simulate real browser behavior where load() resets currentTime to 0 before loadedmetadata fires.
+    p.mediaElement.load = () => {
+      p.mediaElement.currentTime = 0;
+    };
+
+    try {
+      await p.play();
+      p.mediaElement.currentTime = 40;
+      p.pause();
+
+      p.mediaElement.dispatchEvent(new Event('error'));
+      assert.ok(p._pendingRefresh);
+      assert.equal(p._pendingRefresh.targetTime, 40);
+      assert.equal(p._pendingRefresh.wantPlay, false);
+
+      ms.handlers.get('seekforward')({ seekOffset: 10 });
+      assert.equal(p._pendingRefresh.targetTime, 50);
+      assert.equal(p._pendingRefresh.wantPlay, false);
+
+      resolveFetch({
+        ok: true,
+        status: 200,
+        json: async () => ({ audio_signed_url: 'https://audio.test/fresh.mp3' }),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(p.mediaElement.src, 'https://audio.test/fresh.mp3');
+      // Even after _applySrc resets currentTime to 0 before loadedmetadata, seekbackward uses pending targetTime.
+      assert.equal(p.getCurrentTime(), 0);
+      ms.handlers.get('seekbackward')({ seekOffset: 5 });
+      assert.equal(p._pendingRefresh.targetTime, 45);
+      assert.equal(p._pendingRefresh.wantPlay, false);
+
+      p.mediaElement.dispatchEvent(new Event('loadedmetadata'));
+      assert.equal(p.getCurrentTime(), 45);
+      assert.equal(p.mediaElement.paused, true);
+      assert.equal(p._pendingRefresh, null);
+    } finally {
+      globalThis.fetch = prevFetch;
+      p.disconnectedCallback();
+    }
+  });
 });
