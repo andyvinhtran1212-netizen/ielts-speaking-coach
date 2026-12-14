@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import {
+  buildOtherClassGive,
   defaultVietnamDueDate,
   homeworkDraft,
   normalizeAssignmentsPayload,
@@ -114,5 +115,54 @@ describe('a failed homework load is not an empty class (Codex review round 4)', 
   test('a failed repair pass is surfaced, not hidden behind plausible counts', () => {
     assert.equal(normalizeAssignmentsPayload({ assignments: [], reconcile_failed: true }).reconcile_failed, true);
     assert.match(SRC, /\{reconcileFailed && <div className="acd-warning" role="alert">Chưa đối chiếu được một số bài đã nộp;/);
+  });
+});
+
+describe('D-137 — buildOtherClassGive', () => {
+  test('forces student_ids: null, strips recipient_scope, preserves fields, and sets new requestId only when original had one', () => {
+    const courseBody = {
+      skill: 'course',
+      kind: 'daily',
+      title: 'Bài tập buổi 3',
+      content_id: 'bank-3',
+      due_date: '2026-12-20',
+      due_time: '19:00',
+      instructions: 'Làm đủ trước giờ học',
+      student_ids: ['st-1', 'st-2'],
+      recipient_scope: 'subset',
+      completion_mode: 'mastery',
+      give_request_id: 'orig-req-1',
+    };
+    const next = buildOtherClassGive(courseBody, 'new-req-2');
+    assert.equal(next.student_ids, null);
+    assert.equal('recipient_scope' in next, false);
+    assert.equal(next.give_request_id, 'new-req-2');
+    assert.equal(next.title, 'Bài tập buổi 3');
+    assert.equal(next.content_id, 'bank-3');
+    assert.equal(next.due_date, '2026-12-20');
+    assert.equal(next.instructions, 'Làm đủ trước giờ học');
+    // Does not mutate original body
+    assert.deepEqual(courseBody.student_ids, ['st-1', 'st-2']);
+    assert.equal(courseBody.give_request_id, 'orig-req-1');
+  });
+
+  test('does not add give_request_id when original body (e.g. Grammar diagnostic / Speaking) had none', () => {
+    const grammarDiagBody = {
+      skill: 'grammar',
+      kind: 'daily',
+      title: 'Grammar Diagnostic',
+      content_id: null,
+      grammar_length: 'QUICK',
+      grammar_mode: 'REVIEW',
+      grammar_module: 'GENERAL',
+      student_ids: ['st-9'],
+      question_ids: ['q1', 'q2'],
+    };
+    const next = buildOtherClassGive(grammarDiagBody, 'should-not-appear');
+    assert.equal('give_request_id' in next, false);
+    assert.equal('recipient_scope' in next, false);
+    assert.equal(next.student_ids, null);
+    assert.deepEqual(next.question_ids, ['q1', 'q2']);
+    assert.notEqual(next.question_ids, grammarDiagBody.question_ids);
   });
 });

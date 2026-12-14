@@ -41,6 +41,7 @@ import {
   headingCopy,
   lessonActionCopy,
   minutesCopy,
+  noCourseLead,
   normalizeToday,
   orderStatusCopy,
   resumeKindCopy,
@@ -291,14 +292,18 @@ function Banner({ today }: { today: Today }) {
 }
 
 function NoCourse({ today }: { today: Today }) {
+  const lead = noCourseLead({
+    courses: Boolean(COURSES),
+    activate: Boolean(ACTIVATE),
+    practice: Boolean(PRACTICE),
+    library: Boolean(LIBRARY),
+  });
   return (
     <Section title="Bạn chưa có khoá học">
       {today.trialTodayLeft !== null ? (
         <p className={styles.meta}>Chấm thử hôm nay còn {today.trialTodayLeft} bài.</p>
       ) : null}
-      <p className={styles.meta}>
-        Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.
-      </p>
+      {lead ? <p className={styles.meta}>{lead}</p> : null}
       <div className={styles.actions}>
         {COURSES ? <Button href={COURSES} variant="primary">Xem các khoá</Button> : null}
         {ACTIVATE ? <Button href={ACTIVATE} variant="secondary">Nhập mã kích hoạt của lớp</Button> : null}

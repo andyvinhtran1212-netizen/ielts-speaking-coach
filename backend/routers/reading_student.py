@@ -1879,7 +1879,7 @@ def _assemble_reading_review(
     else:
         test_res = (
             supabase_admin.table("reading_tests")
-            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only,metadata")
+            .select("id,test_id,title,module,test_type,status,is_public,public_practice_enabled,exam_only,time_limit_minutes,metadata")
             .eq("id", test_uuid).limit(1).execute()
         )
         test_row = (test_res.data or [{}])[0]
@@ -1988,6 +1988,7 @@ def _assemble_reading_review(
     for passage in passages:
         passage.pop("metadata", None)
 
+    is_admin_preview = bool(attempt.get("_admin_preview"))
     return {
         **({"test_type": "mini"} if test_row.get("test_type") == "mini" else {}),
         "attempt_id":       attempt_id,
@@ -1999,6 +2000,11 @@ def _assemble_reading_review(
             _can_self_practice_reading_sync(attempt, test_row, viewer_user_id=viewer_user_id)
             if check_self_practice else False
         ),
+        "sitting_id":       None if is_admin_preview else attempt.get("sitting_id"),
+        # Admin preview uses a synthetic blank attempt (admin_reading.py); keep
+        # timing fields explicitly None so no paper time_limit leaks as fake data.
+        "time_spent_seconds": None if is_admin_preview else attempt.get("time_spent_seconds"),
+        "time_limit_minutes": None if is_admin_preview else test_row.get("time_limit_minutes"),
         "score":            attempt.get("score"),
         "max_score":        len(grading),
         "band_estimate":    attempt.get("band_estimate"),

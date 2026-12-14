@@ -43,19 +43,8 @@ describe('Sprint 20.6 — L3 test list page (reading-test.html)', () => {
 });
 
 
-describe('Sprint 20.6 — L3 list page JS (reading-test.js)', () => {
-  const js = read('frontend/js/reading-test.js');
-  test('fetches the L3 list endpoint with module filter', () => {
-    assert.match(js, /window\.api\.get\(`?\/api\/reading\/test/);
-    assert.match(js, /qs\.set\('module'/);
-  });
-  test('deep-links cards to the exam page by test_id', () => {
-    assert.match(js, /reading-exam\.html\?test_id=/);
-  });
-  test('escapes interpolated card content (XSS guard)', () => {
-    assert.match(js, /function escapeHtml/);
-  });
-});
+// LEGACYJS-0075 W6: reading-test.js retired in favour of Next `/reading/test`
+// (`verify-reading-test-flow.mjs`).
 
 
 describe('Sprint 20.6 — library switcher: L1/L2 pages add the Full Tests entry', () => {

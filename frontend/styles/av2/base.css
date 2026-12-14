@@ -41,7 +41,7 @@
   line-height: 1.3;
 }
 
-.av2-root a {
+.av2-root a:where(:not([class])) {
   color: var(--av2-link);
   text-decoration: underline;
   text-underline-offset: 2px;

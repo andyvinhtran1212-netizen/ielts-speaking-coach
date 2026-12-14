@@ -19,6 +19,12 @@ import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  readingReviewBackTarget,
+  readingReviewParams,
+} from '../lib/reading-review-model.mjs';
+import { admitCorePlayer } from '../lib/core-player-affinity.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
 const read = (...p) => readFileSync(join(root, ...p), 'utf8');
@@ -29,23 +35,11 @@ const lift = (src, re, what) => {
   return m[0];
 };
 
-const REVIEW_JS = read('public', 'js', 'reading-review.js');
 const EXAM_JS = read('public', 'js', 'reading-exam.js');
 
-// ── reading-review.wireBack() ────────────────────────────────────────
-const reviewSrc = lift(
-  REVIEW_JS,
-  /var BACK_TARGETS = \{[\s\S]*?el\.textContent = t\.label; \}\n  \}/,
-  'reading-review wireBack',
-);
-function reviewBack(search) {
-  const el = { href: null, textContent: null };
-  const $ = (id) => (id === 'rr-back' ? el : null);
-  const win = { location: { search } };
-  new Function('$', 'window', 'URLSearchParams', 'encodeURIComponent',
-    `${reviewSrc}\nwireBack();`)($, win, URLSearchParams, encodeURIComponent);
-  return el;
-}
+// LEGACYJS-0075 W6: `reading-review.js` retired; Next `ReadingReviewWorkspace`
+// uses `readingReviewBackTarget(readingReviewParams(search))` directly.
+const reviewBack = (search) => readingReviewBackTarget(readingReviewParams(search));
 
 // ── reading-exam.wireBack() ──────────────────────────────────────────
 const examSrc = lift(
@@ -120,8 +114,11 @@ describe('reading-exam — back follows the library you came from', () => {
 
 describe('the callers stamp the origin', () => {
   test('both reading libraries tag their link into the exam', () => {
-    assert.match(read('public', 'js', 'reading-test.js'), /reading-exam\.html\?test_id=\$\{[^}]+\}&from=full/);
-    assert.match(read('public', 'js', 'reading-mini-test.js'), /reading-exam\.html\?test_id=\$\{[^}]+\}&from=mini/);
+    // LEGACYJS-0075 W6: reading-test.js and reading-mini-test.js retired; Next
+    // ReadingTestBehavior/ReadingMiniTestBehavior hrefs (`?from=full`/`?from=mini`)
+    // are tested behaviorally in tests/react/reading-w6-behavior.test.tsx.
+    assert.match(admitCorePlayer('reading_exam', { test_id: 'T1', from: 'full' }), /from=full/);
+    assert.match(admitCorePlayer('reading_exam', { test_id: 'T1', from: 'mini' }), /from=mini/);
   });
   test('the exam carries the origin through to the review page', () => {
     assert.match(EXAM_JS, /\/reading\/review\?attempt_id=[\s\S]{0,120}&from=' \+ originFromUrl\(\)/);

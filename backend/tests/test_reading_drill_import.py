@@ -211,8 +211,8 @@ def test_drill_questions_carry_the_rich_solution():
 
 
 def test_solution_prose_is_emphasis_stripped():
-    """reading-review.js renders solution text with formatProse, which escapes
-    HTML and does NOT read markdown — `**x**` would show literal asterisks."""
+    """Next ReadingReviewWorkspace / splitReviewProse renders solution text as plain
+    text (`<code>` backticks only, no Markdown emphasis) — `**x**` would show literal asterisks."""
     drill = _drill("Table Completion",
                    "| Topic | Detail |\n| --- | --- |\n"
                    "| **Carbon** | The soils hold almost no **1** …………… . |",

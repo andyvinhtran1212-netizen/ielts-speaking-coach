@@ -66,7 +66,7 @@ export function GrammarDiagnosticReport() {
   const strengths = report.strengths || [];
   return (
     <main className="agdr-shell">
-      <a className="agdr-back" href="/admin/grammar">← Grammar workspace</a>
+      <a className="agdr-back" href="/admin/grammar">← Khu vực Grammar</a>
       <header className="agdr-hero">
         <div>
           <p>CHẨN ĐOÁN NGỮ PHÁP · BÁO CÁO GIÁO VIÊN</p>
@@ -81,7 +81,7 @@ export function GrammarDiagnosticReport() {
         </div>
         <div className="agdr-count">
           <strong>{report.objective_items}</strong>
-          <span>câu objective</span>
+          <span>câu trắc nghiệm</span>
         </div>
       </header>
       <div className="agdr-warning">{calibrationNote}</div>

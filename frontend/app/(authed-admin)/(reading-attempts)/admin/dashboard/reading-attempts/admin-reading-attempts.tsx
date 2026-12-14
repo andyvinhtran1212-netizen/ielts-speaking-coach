@@ -26,9 +26,17 @@ function parseDays(value: string | null): WindowDays {
   return value === '7' || value === '90' ? Number(value) as WindowDays : 30;
 }
 
-function Distribution({ rows, partial }: { rows: Payload['bands']; partial: boolean }) {
+function Distribution({ rows, partial, submittedWindow }: { rows: Payload['bands']; partial: boolean; submittedWindow: number | null }) {
   const max = Math.max(1, ...rows.map((row) => row.count));
-  if (!rows.length) return <div className="ara-empty"><strong>Chưa có phân bố band</strong><span>Không có lượt nộp hợp lệ trong cửa sổ này.</span></div>;
+  if (!rows.length) {
+    if (partial || submittedWindow == null) {
+      return <div className="ara-empty"><strong>Chưa có phân bố band</strong><span>Chưa có band trong phần dữ liệu đã đọc</span></div>;
+    }
+    if (submittedWindow > 0) {
+      return <div className="ara-empty"><strong>Chưa có lượt nào có band</strong><span>{formatReadingCount(submittedWindow, false)} lượt nộp trong cửa sổ này chưa có band</span></div>;
+    }
+    return <div className="ara-empty"><strong>Chưa có phân bố band</strong><span>Không có lượt nộp hợp lệ trong cửa sổ này.</span></div>;
+  }
   return <div className="ara-bars" role="region" aria-label={`Phân bố band${partial ? ', dữ liệu chưa đầy đủ' : ''}`} tabIndex={0}>
     {rows.map((row) => <div className="ara-bar" key={row.band}>
       <span>Band {row.band}</span><div aria-hidden="true"><i style={{ width: `${Math.max(3, Math.round(row.count / max * 100))}%` }} /></div><strong>{formatReadingCount(row.count, partial)}</strong>
@@ -101,12 +109,12 @@ export function AdminReadingAttempts() {
         <article><span>Lượt nộp trong {days} ngày</span><strong>{formatReadingCount(payload.totals.submittedWindow, windowTotalLowerBound)}</strong><small>{formatReadingCount(payload.totals.authAttempts, lowerBound)} đăng nhập · {formatReadingCount(payload.totals.anonAttempts, lowerBound)} ẩn danh</small></article>
         <article><span>Người học đăng nhập</span><strong>{formatReadingCount(payload.totals.authDistinctUsers, lowerBound)}</strong><small>{coveragePartial ? 'Cận dưới trong phần đã đọc' : 'Người dùng riêng biệt, chính xác'}</small></article>
         <article><span>Nguồn ẩn danh</span><strong>{formatReadingCount(payload.totals.anonDistinctSources, lowerBound, true)}</strong><small>Ước lượng từ IP đã băm; không phải danh tính</small></article>
-        <article><span>Thời gian làm bài</span><strong>{coveragePartial || payload.timeStats.avgMinutes == null ? '—' : `${payload.timeStats.avgMinutes} phút`}</strong><small>{coveragePartial || payload.timeStats.medianMinutes == null ? 'Không kết luận từ dữ liệu thiếu' : `Trung vị ${payload.timeStats.medianMinutes} phút · ${payload.timeStats.count} lượt có giờ`}</small></article>
+        <article><span>Thời gian làm bài (trung vị)</span><strong>{coveragePartial || payload.timeStats.medianMinutes == null ? '—' : `${payload.timeStats.medianMinutes} phút`}</strong><small>{coveragePartial ? 'Không kết luận từ dữ liệu thiếu' : payload.timeStats.avgMinutes == null ? `${payload.timeStats.count} lượt có giờ` : `Trung bình ${payload.timeStats.avgMinutes} phút · ${payload.timeStats.count} lượt có giờ`}</small></article>
       </section>
       <p className="ara-context">Khoảng UTC: {formatReadingDate(payload.windowStart)} → {formatReadingDate(payload.snapshotTo)} · Toàn thời gian: {formatReadingCount(payload.totals.submittedAllTime, payload.lookupFailures.includes('all_time_count'))}</p>
 
       <div className="ara-grid">
-        <section className="ara-panel"><div className="ara-panel-head"><div><p>Kết quả</p><h2>Phân bố band</h2></div><span>{coveragePartial ? 'Cận dưới' : `${payload.bands.reduce((sum, row) => sum + row.count, 0)} lượt có band`}</span></div><Distribution rows={payload.bands} partial={coveragePartial} /></section>
+        <section className="ara-panel"><div className="ara-panel-head"><div><p>Kết quả</p><h2>Phân bố band</h2></div><span>{coveragePartial ? 'Cận dưới' : `${payload.bands.reduce((sum, row) => sum + row.count, 0)} lượt có band`}</span></div><Distribution rows={payload.bands} partial={coveragePartial} submittedWindow={payload.totals.submittedWindow} /></section>
         <section className="ara-panel"><div className="ara-panel-head"><div><p>Chẩn đoán</p><h2>Kỹ năng cần hỗ trợ</h2></div><span>{coveragePartial ? 'Ẩn tỷ lệ do mẫu thiếu' : 'Yếu nhất trước'}</span></div>{coveragePartial ? <div className="ara-empty"><strong>Chưa thể xếp hạng kỹ năng</strong><span>Thu hẹp cửa sổ để nhận dữ liệu đầy đủ.</span></div> : !payload.skills.length ? <div className="ara-empty"><strong>Chưa có dữ liệu kỹ năng</strong><span>Cần ít nhất một lượt được chấm theo kỹ năng.</span></div> : <ol className="ara-skills">{payload.skills.map((row, index) => <li key={row.skillTag} className={index < 2 ? 'is-weak' : ''}><div><strong>{SKILL_LABEL[row.skillTag] || row.skillTag}</strong><span>{row.correct}/{row.total} câu đúng</span></div><b>{row.accuracy == null ? '—' : `${Math.round(row.accuracy * 100)}%`}</b></li>)}</ol>}</section>
       </div>
 

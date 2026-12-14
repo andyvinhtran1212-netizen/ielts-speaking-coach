@@ -13,6 +13,7 @@ vi.mock('@/lib/commerce-api', () => ({
 }));
 vi.mock('@/lib/grammar-api', () => ({ getHome: async () => ({ categories: [] }) }));
 vi.mock('@/lib/backend', () => ({ getPublicJson: async () => null }));
+vi.mock('@/lib/vocabulary-api', () => ({ getVocabularyCategories: async () => null }));
 
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';

@@ -15316,6 +15316,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/weak-phonemes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Weak Phonemes */
+        get: operations["get_weak_phonemes_api_speaking_weak_phonemes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -22536,6 +22553,8 @@ export interface components {
             attempt_id?: string | null;
             /** Test Id */
             test_id?: string | null;
+            /** Form Id */
+            form_id?: string | null;
             /** Title */
             title?: string | null;
             /** Status */
@@ -28451,6 +28470,34 @@ export interface components {
             /** Last Seen At */
             last_seen_at: string | null;
         };
+        /** WeakPhonemeItem */
+        WeakPhonemeItem: {
+            /** Symbol */
+            symbol: string;
+            /** Ipa */
+            ipa: string;
+            /** Examples */
+            examples: string[];
+            /** Tip Vn */
+            tip_vn: string;
+            /** Count */
+            count: number;
+        };
+        /** WeakPhonemesResponse */
+        WeakPhonemesResponse: {
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Items */
+            items?: components["schemas"]["WeakPhonemeItem"][];
+        };
         /** WritingAdmissionExecute */
         WritingAdmissionExecute: {
             /**
@@ -28880,6 +28927,8 @@ export interface components {
             persisted_at?: string | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
+            /** Words Per Minute */
+            words_per_minute?: number | null;
             /** Audio Url */
             audio_url?: string | null;
             /** Audio Playback Url */
@@ -56189,6 +56238,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StudentTestsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_weak_phonemes_api_speaking_weak_phonemes_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeakPhonemesResponse"];
                 };
             };
             /** @description Validation Error */

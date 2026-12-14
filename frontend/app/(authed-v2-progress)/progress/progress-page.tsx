@@ -5,7 +5,7 @@
 // - One row per skill: work done, latest result under FR-077, and a link to the
 //   history page that already exists. Only existing APIs are read (see
 //   `lib/progress-model.mjs`); each source is read on its own, so one failure
-//   marks only that row. Reading reads `GET /api/student/skill-hub?skill=reading`.
+//   marks only that row. Listening and Reading read `GET /api/student/skill-hub`.
 // - Goal band and exam date are edited here and saved through
 //   `PATCH /auth/profile`, the same place "Lần đầu vào" and Today use. When the
 //   `profile_update` kill switch answers 503 `feature_disabled`, the two fields
@@ -30,6 +30,7 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  mockOverallLine,
   readingRow,
   speakingRow,
   vocabRow,
@@ -51,7 +52,6 @@ type RowState =
 type SkillPath =
   | '/sessions'
   | '/api/writing/my-essays'
-  | '/api/listening/overview'
   | '/api/student/skill-hub'
   | '/api/quiz/progress';
 type Skill = {
@@ -62,7 +62,7 @@ type Skill = {
 const SKILLS: readonly Skill[] = [
   { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
   { id: 'writing', name: 'Writing', path: '/api/writing/my-essays', query: null, build: writingRow, href: liveHref({ href: '/writing/dashboard', today: null }), linkLabel: 'Xem bài Writing' },
-  { id: 'listening', name: 'Listening', path: '/api/listening/overview', query: null, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
+  { id: 'listening', name: 'Listening', path: '/api/student/skill-hub', query: { skill: 'listening' }, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
   { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },
   { id: 'vocab', name: 'Từ vựng', path: '/api/quiz/progress', query: { skill_area: 'vocab' }, build: vocabRow, href: liveHref({ href: '/vocabulary/hub', today: null }), linkLabel: 'Xem Từ vựng' },
   { id: 'grammar', name: 'Grammar', path: '/api/quiz/progress', query: { skill_area: 'grammar' }, build: grammarRow, href: liveHref({ href: '/quiz/progress?skill_area=grammar', today: '/grammar/exercises' }), linkLabel: 'Xem Grammar' },
@@ -100,7 +100,7 @@ function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
 
 type GoalMode = 'edit' | 'locked';
 
-function GoalBlock({ me }: { me: unknown }) {
+function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: unknown) => void }) {
   const dateId = useId();
   const lockedHintId = useId();
   const [saved, setSaved] = useState(() => goalFromMe(me));
@@ -129,18 +129,20 @@ function GoalBlock({ me }: { me: unknown }) {
       return;
     }
     try {
-      const canonical = goalFromMe(await getCurrentProfile());
+      const canonicalProfile = await getCurrentProfile();
+      const canonical = goalFromMe(canonicalProfile);
       const kept = (!band && !!canonical.band) || (!examDate && !!canonical.examDate);
       setSaved(canonical);
       setBand(canonical.band);
       setExamDate(canonical.examDate);
       setNote(kept ? 'kept' : 'saved');
+      onGoalSaved?.(canonicalProfile);
     } catch {
       setNote('reload');
     } finally {
       setBusy(false);
     }
-  }, [band, busy, examDate]);
+  }, [band, busy, examDate, onGoalSaved]);
 
   if (mode === 'locked') {
     return (
@@ -217,11 +219,15 @@ export function ProgressPage() {
 function ProgressContent({ accountId }: { accountId: string }) {
   const learner = useLearnerMe();
   const [rows, setRows] = useState<Record<SkillId, RowState>>(INITIAL_ROWS);
+  const [mockSittings, setMockSittings] = useState<unknown>(null);
+  const [canonicalMe, setCanonicalMe] = useState<unknown>(null);
   const [visibleLine, setVisibleLine] = useState<string | null>(null);
 
   useEffect(() => {
     const abort = new AbortController();
     setRows(INITIAL_ROWS);
+    setMockSittings(null);
+    setCanonicalMe(null);
     setVisibleLine(null);
     (async () => {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (progress)');
@@ -244,6 +250,14 @@ function ProgressContent({ accountId }: { accountId: string }) {
         }),
         (async () => {
           try {
+            const payload = await getBrowserJson('/api/mock-exams/my-sittings', undefined, abort.signal);
+            if (!abort.signal.aborted) setMockSittings(payload);
+          } catch {
+            // Optional mock overall line: stay hidden if unavailable.
+          }
+        })(),
+        (async () => {
+          try {
             const courses = normalizeMyCourses(await getBrowserJson('/api/me/courses', undefined, abort.signal));
             if (!abort.signal.aborted) setVisibleLine(contentVisibleLine(courses));
           } catch {
@@ -254,6 +268,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
     })();
     return () => abort.abort();
   }, [accountId]);
+
+  const activeMe = learner.status === 'ready' && learner.me.id === accountId ? learner.me : null;
+  const mockOverall = mockOverallLine(mockSittings, activeMe ? (canonicalMe ?? activeMe) : null);
 
   return (
     <div className={styles.page}>
@@ -269,6 +286,22 @@ function ProgressContent({ accountId }: { accountId: string }) {
         <ul className={styles.rows}>
           {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} />)}
         </ul>
+        {mockOverall ? (
+          <div className={styles.mockOverall}>
+            <div className={styles.rowMain}>
+              <h3 className={styles.skill}>Band tổng gần nhất (thi thử)</h3>
+              <p className={styles.facts}>
+                <span className={styles.result}>{mockOverall.summary}</span>
+                {mockOverall.goalNote ? <span>{mockOverall.goalNote}</span> : null}
+              </p>
+            </div>
+            {mockOverall.sittingId ? (
+              <a href={`/tests/mock/result?sitting=${encodeURIComponent(mockOverall.sittingId)}`} className={styles.link}>
+                Xem kết quả
+              </a>
+            ) : null}
+          </div>
+        ) : null}
         <p className={styles.hint}>
           Band chỉ hiện khi có bài Speaking, Writing hoặc đề Reading đầy đủ đã chấm có band. Các bài luyện Nghe, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
         </p>
@@ -280,7 +313,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
         {learner.status === 'error' ? (
           <Notice kind="error" live="alert">Chưa tải được mục tiêu đã lưu. Tải lại trang để thử lại.</Notice>
         ) : null}
-        {learner.status === 'ready' && learner.me.id === accountId ? <GoalBlock key={learner.me.id} me={learner.me} /> : null}
+        {learner.status === 'ready' && learner.me.id === accountId ? (
+          <GoalBlock key={learner.me.id} me={learner.me} onGoalSaved={setCanonicalMe} />
+        ) : null}
       </section>
     </div>
   );

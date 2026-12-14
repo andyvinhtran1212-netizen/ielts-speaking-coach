@@ -14,7 +14,6 @@ const BROWSER_CLIENT = read('lib', 'supabase-browser.ts');
 const CSS = read('public', 'css', 'login-next.css');
 const LEGACY = read('tests', 'fixtures', 'legacy-html-retired', 'login.html');
 const PRACTICE = read('public', 'js', 'practice.js');
-const EXAM_PLAYER = read('public', 'js', 'exam-player.js');
 const WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('/login native auth entry', () => {
@@ -90,6 +89,5 @@ describe('/login native auth entry', () => {
   test('all active player redirects enter the canonical login owner', () => {
     assert.match(PRACTICE, /window\.location\.href = '\/login'/);
     assert.doesNotMatch(PRACTICE, /window\.api\.url\('login\.html'\)/);
-    assert.match(EXAM_PLAYER, /window\.location\.href = '\/login'/);
   });
 });

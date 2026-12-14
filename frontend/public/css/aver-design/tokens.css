@@ -337,6 +337,20 @@
   --av-vocab-jade-line: rgba(25, 190, 146, 0.32);
   --av-vocab-jade-ink:  #04130E;
 
+  /* Per-skill identity palette — lifted for AA contrast on dark card surfaces */
+  --av-skill-reading:          #38BDF8;
+  --av-skill-reading-soft:     rgba(56, 189, 248, 0.12);
+  --av-skill-reading-border:   rgba(56, 189, 248, 0.40);
+  --av-skill-listening:        #A78BFA;
+  --av-skill-listening-soft:   rgba(167, 139, 250, 0.12);
+  --av-skill-listening-border: rgba(167, 139, 250, 0.40);
+  --av-skill-grammar:          #A5B4FC;
+  --av-skill-grammar-soft:     rgba(165, 180, 252, 0.12);
+  --av-skill-grammar-border:   rgba(165, 180, 252, 0.40);
+  --av-skill-speaking:         #F472B6;
+  --av-skill-speaking-soft:    rgba(244, 114, 182, 0.12);
+  --av-skill-speaking-border:  rgba(244, 114, 182, 0.40);
+
   /* Shadows — black-tinted, deeper for navy ground */
   --av-shadow-sm:    0 1px 2px rgba(0, 0, 0, 0.30);
   --av-shadow-md:    0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.40);
@@ -400,6 +414,20 @@
     --av-vocab-jade-tint: rgba(25, 190, 146, 0.12);
     --av-vocab-jade-line: rgba(25, 190, 146, 0.32);
     --av-vocab-jade-ink:  #04130E;
+
+    /* Per-skill identity palette — lifted for AA contrast on dark card surfaces */
+    --av-skill-reading:          #38BDF8;
+    --av-skill-reading-soft:     rgba(56, 189, 248, 0.12);
+    --av-skill-reading-border:   rgba(56, 189, 248, 0.40);
+    --av-skill-listening:        #A78BFA;
+    --av-skill-listening-soft:   rgba(167, 139, 250, 0.12);
+    --av-skill-listening-border: rgba(167, 139, 250, 0.40);
+    --av-skill-grammar:          #A5B4FC;
+    --av-skill-grammar-soft:     rgba(165, 180, 252, 0.12);
+    --av-skill-grammar-border:   rgba(165, 180, 252, 0.40);
+    --av-skill-speaking:         #F472B6;
+    --av-skill-speaking-soft:    rgba(244, 114, 182, 0.12);
+    --av-skill-speaking-border:  rgba(244, 114, 182, 0.40);
 
     --av-shadow-sm:    0 1px 2px rgba(0, 0, 0, 0.30);
     --av-shadow-md:    0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.40);

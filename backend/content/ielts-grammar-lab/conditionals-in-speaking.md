@@ -14,6 +14,7 @@ tags:
 - ielts
 - band7
 - grammar-for-meaning
+- type-2
 prerequisites:
 - conditionals
 - modal-verbs

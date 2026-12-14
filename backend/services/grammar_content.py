@@ -66,6 +66,48 @@ def _normalise_search(text: str) -> str:
     folded = "".join(char for char in decomposed if not unicodedata.combining(char))
     return " ".join(folded.split())
 
+
+_SEARCH_TOKEN_SPLIT_RE = re.compile(r"[^0-9a-z]+")
+
+
+def _search_tokens(normalised: str) -> list[str]:
+    return [tok for tok in _SEARCH_TOKEN_SPLIT_RE.split(normalised) if tok]
+
+
+def _token_hits(
+    search_index: list[dict],
+    tokens: list[str],
+    seen_slugs: set[str],
+) -> list[tuple[int, dict]]:
+    """Fallback per-token prefix match across title/tags/summary/slug (never body)."""
+    hits: list[tuple[int, dict]] = []
+    for item in search_index:
+        if item["slug"] in seen_slugs:
+            continue
+        title_words = _search_tokens(item["search_title"])
+        tag_words = [w for tag in item["search_tags"] for w in _search_tokens(tag)]
+        summary_words = _search_tokens(item["search_summary"])
+        slug_words = _search_tokens(item["search_slug"])
+        score = 0
+        for token in tokens:
+            token_score = 0
+            if any(w.startswith(token) for w in title_words):
+                token_score += 4
+            if any(w.startswith(token) for w in tag_words):
+                token_score += 2
+            if any(w.startswith(token) for w in summary_words):
+                token_score += 1
+            if any(w.startswith(token) for w in slug_words):
+                token_score += 1
+            if token_score == 0:
+                score = 0
+                break
+            score += token_score
+        if score:
+            hits.append((score, item))
+    hits.sort(key=lambda x: x[0], reverse=True)
+    return hits
+
 class _StrikethroughExtension(Extension):
     """`~~text~~` → `<del>text</del>`.
 
@@ -236,6 +278,7 @@ class GrammarContentService:
                 "search_title": _normalise_search(a["title"]),
                 "search_summary": _normalise_search(a.get("summary", "")),
                 "search_tags": [_normalise_search(str(tag)) for tag in a.get("tags", [])],
+                "search_slug": _normalise_search(a["slug"].replace("-", " ")),
                 "search_text": _normalise_search(plain),
             })
 
@@ -527,6 +570,11 @@ class GrammarContentService:
                 results.append((score, item))
 
         results.sort(key=lambda x: x[0], reverse=True)
+        if len(results) < 3:
+            tokens = [tok for tok in _search_tokens(q) if len(tok) >= 2 or tok.isdigit()]
+            if len(tokens) >= 2:
+                seen_slugs = {item["slug"] for _, item in results}
+                results.extend(_token_hits(self.search_index, tokens, seen_slugs))
         return [
             {
                 "slug":     r["slug"],

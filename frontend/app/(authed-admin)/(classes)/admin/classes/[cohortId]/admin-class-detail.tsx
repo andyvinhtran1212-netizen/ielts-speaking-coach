@@ -759,6 +759,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
       {tab === 'homework' && !markingAssignment && (
         <AdminClassHomework
           cohortId={cohortId}
+          courseId={roster?.cohort.course_id || null}
           members={members}
           refreshKey={homeworkRefreshKey}
           onMutation={invalidateProgress}

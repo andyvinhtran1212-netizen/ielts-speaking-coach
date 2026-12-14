@@ -23,45 +23,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
-let css, vocabJs, skillJs, panesJs;
+let css;
 before(() => {
   css     = read('frontend/css/reading-vocab.css');
-  vocabJs = read('frontend/js/reading-vocab-passage.js');
-  skillJs = read('frontend/js/reading-skill-exercise.js');
-  panesJs = read('frontend/js/components/reading-passage-panes.js');
 });
 
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
-describe('A — translation_vi surfaced via the shared pane toggle (both page types)', () => {
-  for (const [name, getJs] of [['vocab', () => vocabJs], ['skill', () => skillJs]]) {
-    test(`${name}: passes passage.translation_vi into ReadingPanes.mount`, () => {
-      const js = getJs();
-      assert.match(js, /window\.ReadingPanes\.mount\(\{/);
-      assert.match(js, /translationVi:\s*p\.translation_vi/);
-    });
-  }
-  test('the shared module builds a "Bài dịch" pane', () => {
-    assert.match(panesJs, /Bài dịch/);
-    assert.match(panesJs, /rv-pane--vi/);
-  });
-});
-
-describe('A — XSS-safe (translation prose via textContent, never innerHTML)', () => {
-  test('the VI pane builder uses textContent for prose', () => {
-    const fn = panesJs.slice(panesJs.indexOf('function _viPane'));
-    const body = fn.slice(0, fn.indexOf('\n  }\n'));
-    assert.match(body, /p\.textContent = t/);
-    assert.ok(!/\.innerHTML\s*=/.test(body), '_viPane must not use innerHTML');
-  });
-});
-
-describe('B — graceful absence', () => {
-  test('no translation AND no grammar → the toggle bar is not mounted', () => {
-    // mount() early-returns null when neither extra exists.
-    assert.match(panesJs, /if \(!hasVi && !hasGrammar\) return null/);
-  });
-});
+// LEGACYJS-0075 W6: reading-vocab-passage.js, reading-skill-exercise.js, and
+// components/reading-passage-panes.js retired; Next `ReadingDetail` owns
+// translation_vi tabs, XSS-safe paragraph rendering, and graceful absence
+// (`reading-detail-next-behavior.test.mjs`, `tests/react/reading-practice-support.test.tsx`).
 
 describe('C — token-driven, theme-aware styles', () => {
   test('VI pane styles exist and use design tokens', () => {
