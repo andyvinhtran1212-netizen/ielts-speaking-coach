@@ -623,7 +623,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
 
       <StatusBanner banner={banner} />
       {staleRoster && <div className="acd-warning" role="alert">Không đọc được sổ mới nhất: {rosterError}. Số liệu đầu trang và sổ bên dưới có thể đã cũ.</div>}
-      {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số backend báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
+      {rosterShapeWarning && <div className="acd-warning" role="alert">Sĩ số máy chủ báo {roster?.member_count.toLocaleString('vi-VN')} nhưng chỉ đọc được {roster?.members.length.toLocaleString('vi-VN')} hồ sơ hợp lệ. Bảng và KPI có thể thiếu học viên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không đọc được danh mục khoá: {coursesError}. Liên kết khoá hiện tại được giữ nguyên khi sửa.</div>}
 
       {repeatErrors && repeatErrors.items.length > 0 && (
@@ -647,7 +647,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
             </button>
           ))}
         </nav>
-        <button className="acx-legacy-workspace" type="button" onClick={() => { selectTab('homework'); window.requestAnimationFrame(() => document.getElementById('acx-panel-homework')?.scrollIntoView({ behavior: 'smooth' })); }}><span>Nhận bài & Chấm bài</span><small>Chọn một bài trong workspace native</small></button>
+        <button className="acx-legacy-workspace" type="button" onClick={() => { selectTab('homework'); window.requestAnimationFrame(() => document.getElementById('acx-panel-homework')?.scrollIntoView({ behavior: 'smooth' })); }}><span>Nhận bài & Chấm bài</span><small>Chọn một bài trong khu vực làm việc trực tiếp</small></button>
       </div>
 
       {tab === 'roster' && (
