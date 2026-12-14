@@ -340,6 +340,10 @@ it('the three Lộ trình cards, the class card current', async () => {
   const nav = await screen.findByRole('navigation', { name: 'Lộ trình' });
   await waitFor(() => expect(within(nav).getByRole('link', { name: 'Bài được giao (1)' })).toBeTruthy());
   expect(within(nav).getByRole('link', { name: 'Buổi học và tài liệu lớp' }).getAttribute('aria-current')).toBe('page');
+  expect(
+    screen.getByText('Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.'),
+  ).toBeTruthy();
+  expect(screen.queryByText(/thẻ bên cạnh/)).toBeNull();
 });
 
 // ── gate ──────────────────────────────────────────────────────────────────────
