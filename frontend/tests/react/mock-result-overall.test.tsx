@@ -108,7 +108,9 @@ it('renders In / Lưu PDF button when released, calls window.print(), and marks 
 
   expect(screen.getByRole('link', { name: /Trang chủ/ }).className).toContain('trf-noprint');
   expect((await screen.findByText('Giáo viên chấm')).closest('.trf-noprint')).not.toBeNull();
-  expect((await screen.findByText('Bài tiếp')).closest('.trf-noprint')).not.toBeNull();
+  // D-098 replaces the generic "Bài tiếp" CTA with the weakest-skill link when >=2 skills have bands.
+  expect((await screen.findByRole('heading', { name: 'Làm gì tiếp' })).closest('.trf-noprint')).not.toBeNull();
+  expect((await screen.findByRole('link', { name: 'Luyện Listening →' })).closest('.trf-noprint')).not.toBeNull();
   const reviewHeading = screen.getByRole('heading', { name: 'Xem chữa bài chi tiết' });
   expect(reviewHeading.closest('section')?.className).toContain('trf-noprint');
 });
