@@ -3661,6 +3661,7 @@
       question: question,
       bullets: bullets,
       reflection: reflection,
+      speakNotes: '',
     })) {
       var topicEl = $('p2a-topic');
       if (topicEl) topicEl.textContent = topic;
@@ -3758,6 +3759,12 @@
     _resetRecorder();
     _showP2Cue();
   }
+  function _captureP2PrepNotes() {
+    var notesEl = typeof $ === 'function' ? $('p2b-notes') : null;
+    if (notesEl && typeof notesEl.value === 'string') {
+      _updateNativeView('part2', { speakNotes: notesEl.value });
+    }
+  }
   function startP2Prep() {
     if (_roomReadOnly()) return;
     _clearP2SubmissionRetry();
@@ -3771,6 +3778,7 @@
       prepQuestion: question,
       notesRevision: _p2NotesRevision,
       tooShortMessage: '',
+      speakNotes: '',
     })) {
       var qEl = $('p2b-question');
       if (qEl) qEl.textContent = question;
@@ -3828,6 +3836,7 @@
   }
 
   function startP2SpeakingEarly() {
+    _captureP2PrepNotes();
     if (_p2PrepTimerId) {
       _clearManagedEffect('p2-prep-countdown', _p2PrepTimerId, 'interval');
       _p2PrepTimerId = null;
@@ -3983,6 +3992,7 @@
     _p2SpeakSecsLeft = P2_SPEAK_SEC;
     _renderP2SpeakTimer();
     if (typeof _renderP2SpeakMinHint === 'function') _renderP2SpeakMinHint();
+    if (typeof _captureP2PrepNotes === 'function') _captureP2PrepNotes();
     showState('p2c');
     _startP2Waveform();
 

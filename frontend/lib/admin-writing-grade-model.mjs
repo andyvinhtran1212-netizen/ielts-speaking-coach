@@ -136,7 +136,8 @@ export function isBlindGradingIncomplete(detail, feedback) {
     && computeIeltsOverallFromCriteria(feedback?.criteriaFeedback) == null;
 }
 
-export function applyHumanCriterionBands(feedback, criterionBands) {
+export function applyHumanCriterionBands(feedback, criterionBands, options = {}) {
+  const { preserveOverall = false } = options || {};
   const base = feedback && typeof feedback === 'object' ? { ...feedback } : {};
   const prevCriteria = base.criteriaFeedback && typeof base.criteriaFeedback === 'object'
     ? { ...base.criteriaFeedback }
@@ -149,8 +150,10 @@ export function applyHumanCriterionBands(feedback, criterionBands) {
     prevCriteria[slot] = { ...existing, bandScore: parsed };
   }
   base.criteriaFeedback = prevCriteria;
-  const overall = computeIeltsOverallFromCriteria(prevCriteria);
-  base.overallBandScore = overall != null ? overall : null;
+  if (!preserveOverall) {
+    const overall = computeIeltsOverallFromCriteria(prevCriteria);
+    base.overallBandScore = overall != null ? overall : null;
+  }
   return base;
 }
 

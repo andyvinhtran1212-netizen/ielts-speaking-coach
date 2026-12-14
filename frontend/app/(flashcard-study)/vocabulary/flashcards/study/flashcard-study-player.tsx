@@ -7,12 +7,13 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
+  flashcardReturnHref,
+  flashcardSourceCopy,
   nextIntervalLabel,
   normalizePersonalStack,
   normalizePublicStack,
   normalizeReviewReceipt,
   parseFlashcardStack,
-  flashcardReturnHref,
 } from '@/lib/flashcard-study-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
@@ -468,6 +469,29 @@ export function FlashcardStudyPlayer() {
     setPhase(cards.length ? 'active' : 'empty');
   };
 
+  const renderSourceModal = (targetCard: { context?: string; sourceType?: string }) => {
+    const sourceCopy = flashcardSourceCopy(targetCard.sourceType);
+    return (
+      <div className="av-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSourceOpen(false); }}>
+        <section ref={sourceDialogRef} className="av-modal" role="dialog" aria-modal="true" aria-labelledby="fcs-source-title" aria-describedby="fcs-source-note" tabIndex={-1}>
+          <header className="av-modal-header">
+            <div>
+              <p className="fcs-eyebrow">Ngữ cảnh cá nhân</p>
+              <h2 className="av-modal-title" id="fcs-source-title">{sourceCopy.title}</h2>
+            </div>
+          </header>
+          <div className="av-modal-body">
+            <blockquote className="fcs-source-quote">{targetCard.context}</blockquote>
+            <p className="fcs-source-note" id="fcs-source-note">{sourceCopy.note}</p>
+          </div>
+          <footer className="av-modal-footer">
+            <button ref={sourceCloseRef} type="button" className="av-button av-button-primary" onClick={() => setSourceOpen(false)}>Đóng</button>
+          </footer>
+        </section>
+      </div>
+    );
+  };
+
   if (drill === null && phase !== 'error') {
     return <main className="fcs-width fcs-main"><StateCard role="status"><span className="fcs-spinner" /><p>Đang chuẩn bị bộ thẻ…</p></StateCard></main>;
   }
@@ -506,15 +530,7 @@ export function FlashcardStudyPlayer() {
         flush={async () => ({ unsaved: pendingRating ? 1 : 0 })}
         // The old av-modal draws in the page's own styles: portalled out of
         // LegacyRoomRoot so base.css does not restyle it (serif title).
-        sourceDialog={sourceOpen && sourceCard ? createPortal(
-          <div className="av-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSourceOpen(false); }}>
-            <section ref={sourceDialogRef} className="av-modal" role="dialog" aria-modal="true" aria-labelledby="fcs-source-title" aria-describedby="fcs-source-note" tabIndex={-1}>
-              <header className="av-modal-header"><div><p className="fcs-eyebrow">Ngữ cảnh cá nhân</p><h2 className="av-modal-title" id="fcs-source-title">Câu gốc của bạn</h2></div></header>
-              <div className="av-modal-body"><blockquote className="fcs-source-quote">{sourceCard.context}</blockquote><p className="fcs-source-note" id="fcs-source-note">Đây là câu chép lại từ bài nói và có thể còn lỗi ngữ pháp.</p></div>
-              <footer className="av-modal-footer"><button ref={sourceCloseRef} type="button" className="av-button av-button-primary" onClick={() => setSourceOpen(false)}>Đóng</button></footer>
-            </section>
-          </div>
-        , document.body) : null}
+        sourceDialog={sourceOpen && sourceCard ? createPortal(renderSourceModal(sourceCard), document.body) : null}
       />
       </Suspense>
     );
@@ -653,25 +669,7 @@ export function FlashcardStudyPlayer() {
       )}
       <p className="fcs-shortcuts">Space để lật thẻ · Phím số để đánh giá</p>
 
-      {sourceOpen && (
-        <div className="av-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSourceOpen(false); }}>
-          <section ref={sourceDialogRef} className="av-modal" role="dialog" aria-modal="true" aria-labelledby="fcs-source-title" aria-describedby="fcs-source-note" tabIndex={-1}>
-            <header className="av-modal-header">
-              <div>
-                <p className="fcs-eyebrow">Ngữ cảnh cá nhân</p>
-                <h2 className="av-modal-title" id="fcs-source-title">Câu gốc của bạn</h2>
-              </div>
-            </header>
-            <div className="av-modal-body">
-              <blockquote className="fcs-source-quote">{card.context}</blockquote>
-              <p className="fcs-source-note" id="fcs-source-note">Đây là câu chép lại từ bài nói và có thể còn lỗi ngữ pháp.</p>
-            </div>
-            <footer className="av-modal-footer">
-              <button ref={sourceCloseRef} type="button" className="av-button av-button-primary" onClick={() => setSourceOpen(false)}>Đóng</button>
-            </footer>
-          </section>
-        </div>
-      )}
+      {sourceOpen && renderSourceModal(card)}
     </main>
   );
 }

@@ -32,7 +32,12 @@ import { RetryCreditLine } from '@/components/ui/result/retry-credit-line';
 import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson';
 import styles from '@/components/ui/result/result-sheet.module.css';
 import { getBrowserJson } from '@/lib/browser-api';
-import { normalizeMyCourses } from '@/lib/account-model.mjs';
+import {
+  creditsEmpty,
+  creditsLine,
+  normalizeSkillHub,
+  type SkillHubCredits,
+} from '@/lib/skill-hub-model.mjs';
 import { selfPracticeRetryHref } from '@/lib/writing-self-practice-model.mjs';
 import { formatWritingDate } from '@/lib/writing-result-model.mjs';
 import { resultExits } from '@/lib/result-next-step-model.mjs';
@@ -69,19 +74,26 @@ export function WritingSourceV2({ feedback, essay }: { feedback: any; essay: any
 }
 
 export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: boolean; essay?: any }) {
-  const [balance, setBalance] = useState<number | null>(null);
+  const [credits, setCredits] = useState<SkillHubCredits | null>(null);
   const nextLesson = useTodayNextLesson();
   const retryHref = selfPracticeRetryHref(essay) ?? WRITING_RETRY_HREF;
 
   useEffect(() => {
+    setCredits(null);
     if (!retryHref) return undefined;
     const abort = new AbortController();
     (async () => {
       try {
-        const courses = normalizeMyCourses(await getBrowserJson('/api/me/courses', undefined, abort.signal));
-        if (!abort.signal.aborted && courses) setBalance(courses.total);
+        const raw = await getBrowserJson(
+          '/api/student/skill-hub',
+          new URLSearchParams({ skill: 'writing' }),
+          abort.signal,
+        );
+        if (abort.signal.aborted) return;
+        const hub = normalizeSkillHub(raw, 'writing');
+        setCredits(hub && !hub.degraded.has('credits') ? hub.credits : null);
       } catch {
-        // Unknown balance: no credit line, no guess (FR-058).
+        if (!abort.signal.aborted) setCredits(null);
       }
     })();
     return () => abort.abort();
@@ -95,10 +107,12 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
     nextLesson,
   }), [hasAnnotations, retryHref, nextLesson]);
 
-  const retryExtra = retryHref ? (
+  const creditLine = creditsLine(credits, 'writing');
+  const showEmpty = creditsEmpty(credits);
+  const retryExtra = retryHref && (showEmpty || creditLine?.kind === 'count') ? (
     <>
-      <RetryCreditLine units={RETRY_CREDIT_UNITS.writing} balance={balance} />
-      {balance === 0 ? <CreditsEmptyNotice className={styles.credit} /> : null}
+      <RetryCreditLine units={RETRY_CREDIT_UNITS.writing} balance={credits!.total} />
+      {showEmpty ? <CreditsEmptyNotice className={styles.credit} /> : null}
     </>
   ) : null;
 

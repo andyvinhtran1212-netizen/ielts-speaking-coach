@@ -75,12 +75,12 @@ function ErrorDetail({ row, pending, onDismiss, onUndismiss }: {
   return (
     <div className="el-detail">
       <div><strong>Tóm tắt:</strong> <CategoryChip category={summary.category} tone={summary.tone} /> {summary.summary}</div>
-      <div><strong>Message gốc:</strong> <code>{row.message || '(none)'}</code></div>
-      <div><strong>Request ID:</strong> <code>{row.request_id || '(none)'}</code></div>
-      <div><strong>User:</strong> <code>{row.user_id || '(anonymous)'}</code></div>
-      <div><strong>User-Agent:</strong> <code>{row.user_agent || '(none)'}</code></div>
-      <div><strong>Stack:</strong><pre>{row.stack || '(no stack)'}</pre></div>
-      <div><strong>Extra:</strong><pre>{row.extra ? JSON.stringify(row.extra, null, 2) : '(none)'}</pre></div>
+      <div><strong>Thông báo gốc:</strong> <code>{row.message || '(không có)'}</code></div>
+      <div><strong>Request ID:</strong> <code>{row.request_id || '(không có)'}</code></div>
+      <div><strong>Người dùng:</strong> <code>{row.user_id || '(ẩn danh)'}</code></div>
+      <div><strong>User-Agent:</strong> <code>{row.user_agent || '(không có)'}</code></div>
+      <div><strong>Ngăn xếp:</strong><pre>{row.stack || '(không có)'}</pre></div>
+      <div><strong>Dữ liệu thêm:</strong><pre>{row.extra ? JSON.stringify(row.extra, null, 2) : '(không có)'}</pre></div>
       <div className="el-detail__actions">
         {row.dismissed_at
           ? <button className="btn-secondary" type="button" disabled={pending} onClick={() => onUndismiss(row.id)}>{pending ? 'Đang lưu…' : 'Reset (undo)'}</button>
@@ -302,7 +302,7 @@ export function AdminErrorLogs() {
         <div>
           <p className="el-eyebrow">Vận hành hệ thống</p>
           <h1>Báo lỗi</h1>
-          <p className="subtitle">Frontend + backend exception log. Đánh dấu xử lý sau khi triage.</p>
+          <p className="subtitle">Nhật ký lỗi giao diện và máy chủ. Đánh dấu xử lý sau khi rà soát.</p>
         </div>
         <div className="el-header__actions">
           <button className="btn-primary" type="button" disabled={anyLoading} onClick={() => void refreshAll()}>
@@ -332,16 +332,16 @@ export function AdminErrorLogs() {
         <div className="el-panel__head">
           <div>
             <p className="el-eyebrow">ADR-012</p>
-            <h2 id="migration-title">Lỗi 7 ngày theo implementation/release</h2>
+            <h2 id="migration-title">Lỗi 7 ngày theo phiên bản triển khai</h2>
           </div>
           {serving.release && <span className="el-serving">Đang phục vụ: {String(serving.release).slice(0, 8)}{serving.environment ? ` · ${serving.environment}` : ''}</span>}
         </div>
-        {migrationLoading ? <div className="el-state" role="status">Đang tải migration stats…</div>
-          : migrationError ? <div className="el-inline-error" role="alert">Không tải được migration-stats: {migrationError}</div>
+        {migrationLoading ? <div className="el-state" role="status">Đang tải thống kê triển khai…</div>
+          : migrationError ? <div className="el-inline-error" role="alert">Không tải được thống kê triển khai: {migrationError}</div>
             : migration?.rows?.length ? (
               <div className="el-table-scroll">
                 <table className="el-compact-table">
-                  <thead><tr><th>Implementation</th><th>Release</th><th>Tổng</th><th>Chưa xử lý</th><th>Theo level</th></tr></thead>
+                  <thead><tr><th>Phiên bản web</th><th>Bản phát hành</th><th>Tổng</th><th>Chưa xử lý</th><th>Theo mức độ</th></tr></thead>
                   <tbody>{migration.rows.map((row: any) => (
                     <tr key={`${row.implementation}-${row.release}`}>
                       <td><code>{row.implementation}</code></td><td><code>{row.release}</code></td>
@@ -357,7 +357,7 @@ export function AdminErrorLogs() {
 
       <section className="el-panel" aria-labelledby="rollback-title">
         <div className="el-panel__head">
-          <div><p className="el-eyebrow">Freeze §4</p><h2 id="rollback-title">Rollback trigger theo route</h2></div>
+          <div><p className="el-eyebrow">Ngưỡng an toàn §4</p><h2 id="rollback-title">Chỉ số quay lui theo đường dẫn</h2></div>
         </div>
         <div className="el-filter-grid el-filter-grid--rollback">
           <label className="el-field"><span>Route</span><input value={routeValue} onChange={(event) => setRouteValue(event.target.value)} /></label>
@@ -365,8 +365,8 @@ export function AdminErrorLogs() {
           <label className="el-field"><span>Cửa sổ (bảng)</span><select value={windowMinutes} onChange={(event) => setWindowMinutes(event.target.value)}><option value="30">30 phút</option><option value="1440">24 giờ</option><option value="10080">7 ngày</option><option value="43200">30 ngày</option></select></label>
           <button className="btn-secondary el-measure" type="button" disabled={rollbackLoading} onClick={() => void loadRollback()}>{rollbackLoading ? 'Đang đo…' : 'Đo'}</button>
         </div>
-        {rollbackError && <div className="el-inline-error" role="alert">Không tải được rollback-metrics: {rollbackError}</div>}
-        {!rollback && !rollbackLoading && !rollbackError && <div className="el-state">Chọn route rồi bấm “Đo”.</div>}
+        {rollbackError && <div className="el-inline-error" role="alert">Không tải được chỉ số quay lui: {rollbackError}</div>}
+        {!rollback && !rollbackLoading && !rollbackError && <div className="el-state">Chọn đường dẫn rồi bấm “Đo”.</div>}
         {rollback && (
           <div className="el-rollback-result">
             <div className={`el-note${rollback.matchCoercedFrom ? ' is-warning' : ''}`}>
@@ -375,7 +375,7 @@ export function AdminErrorLogs() {
             </div>
             <div className="el-table-scroll">
               <table className="el-compact-table">
-                <thead><tr><th>Impl</th><th>Views</th><th>Lỗi</th><th>Error rate</th><th>LCP p75</th><th>CLS p75</th><th>INP p75</th></tr></thead>
+                <thead><tr><th>Phiên bản</th><th>Lượt xem</th><th>Lỗi</th><th>Tỷ lệ lỗi</th><th>LCP p75</th><th>CLS p75</th><th>INP p75</th></tr></thead>
                 <tbody>{['next', 'legacy', 'untagged'].filter((key) => rollback.implementations[key]).map((key) => {
                   const item = rollback.implementations[key] || {};
                   const vitals = item.vitals || {};
@@ -392,7 +392,7 @@ export function AdminErrorLogs() {
       </section>
 
       <section className="el-panel el-log-panel" aria-labelledby="logs-title">
-        <div className="el-panel__head"><div><p className="el-eyebrow">Triage</p><h2 id="logs-title">Danh sách báo lỗi</h2></div></div>
+        <div className="el-panel__head"><div><p className="el-eyebrow">Rà soát lỗi</p><h2 id="logs-title">Danh sách báo lỗi</h2></div></div>
         <div className="el-filter-grid">
           <label className="el-field"><span>Trạng thái</span><select value={filters.dismissed} onChange={(event) => updateFilter('dismissed', event.target.value)}><option value="false">Chưa xử lý</option><option value="true">Đã xử lý</option><option value="">Tất cả</option></select></label>
           <label className="el-field"><span>Mức độ</span><select value={filters.level} onChange={(event) => updateFilter('level', event.target.value)}><option value="">Tất cả</option><option value="error">error</option><option value="warning">warning</option><option value="info">info</option></select></label>
@@ -406,7 +406,7 @@ export function AdminErrorLogs() {
             : (
               <div className="el-table-scroll el-log-table-wrap">
                 <table className="el-log-table">
-                  <thead><tr><th>Thời gian</th><th>Mức độ</th><th>Nguồn</th><th>Thông báo</th><th>URL</th><th>User</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
+                  <thead><tr><th>Thời gian</th><th>Mức độ</th><th>Nguồn</th><th>Thông báo</th><th>URL</th><th>Người dùng</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
                   <tbody>{visibleRows.map((row) => {
                     const summary = humanizeError(row);
                     const isExpanded = expanded.has(row.id);
@@ -418,7 +418,7 @@ export function AdminErrorLogs() {
                         <td><span className="el-chip">{row.source}</span></td>
                         <td className="el-message"><CategoryChip category={summary.category} tone={summary.tone} /> <span title={truncate(row.message, 200)}>{summary.summary}</span></td>
                         <td className="el-url" title={row.url || undefined}>{truncate(row.url, 40)}</td>
-                        <td>{row.user_id ? <code>{row.user_id.slice(0, 8)}…</code> : <span className="el-muted">anon</span>}</td>
+                        <td>{row.user_id ? <code>{row.user_id.slice(0, 8)}…</code> : <span className="el-muted">ẩn danh</span>}</td>
                         <td><StatusChip dismissed={Boolean(row.dismissed_at)} /></td>
                         <td><button className="btn-secondary el-view-button" type="button" aria-expanded={isExpanded} aria-controls={`detail-${row.id}`} onClick={() => setExpanded((current) => { const next = new Set(current); if (next.has(row.id)) next.delete(row.id); else next.add(row.id); return next; })}>{isExpanded ? 'Ẩn' : 'Xem'}</button></td>
                       </tr>

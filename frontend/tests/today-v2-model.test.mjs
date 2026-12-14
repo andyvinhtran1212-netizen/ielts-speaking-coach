@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  assignedRows, creditRows, goalCopy, headingCopy, lessonActionCopy, normalizeToday, safePath, todayCount,
+  assignedRows, creditRows, goalCopy, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -77,4 +77,35 @@ test('completed_course normalizes safely and hides when next_lesson is present',
     completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
   });
   assert.equal(active.completedCourse, null);
+});
+
+test('noCourseLead selects copy matching only live routes (TODAY-NOCOURSE-COPY-1)', () => {
+  assert.equal(
+    noCourseLead({ courses: true, activate: true, practice: true, library: true }),
+    'Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.',
+  );
+  assert.equal(
+    noCourseLead({ courses: true, activate: false, practice: true, library: true }),
+    'Bắt đầu một khoá để có lộ trình và lượt chấm AI.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: true, practice: true, library: true }),
+    'Nếu giáo viên đã gửi mã kích hoạt, nhập mã để mở khoá học của lớp.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: true, library: true }),
+    'Trong lúc này, bạn vẫn luyện tập được và đọc thư viện miễn phí.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: true, library: false }),
+    'Trong lúc này, bạn vẫn luyện tập được.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: false, library: true }),
+    'Trong lúc này, bạn vẫn đọc thư viện miễn phí được.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: false, library: false }),
+    null,
+  );
 });

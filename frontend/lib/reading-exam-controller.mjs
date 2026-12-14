@@ -4,7 +4,7 @@ const RETRY_DELAYS = Object.freeze([400, 1200, 3000]);
 export const READING_RENDERER_AFFINITY_PROTOCOL = Object.freeze({
   renderer_affinity_protocol: 'claim-v1',
 });
-const READING_ORIGINS = new Set(['full', 'mini', 'mock']);
+const READING_ORIGINS = new Set(['full', 'mini', 'mock', 'my-class']);
 const READING_RENDERERS = new Set(['legacy', 'next']);
 const WORD_LIMITS = new Set([
   'ONE WORD',
@@ -293,14 +293,18 @@ export function readingQuestionInstruction(run, part = 1) {
 
 /**
  * @param {string} attemptId
- * @param {{anonId?: string | null, from?: string | null, sittingId?: string | null}} [options]
+ * @param {{anonId?: string | null, from?: string | null, sittingId?: string | null, classItem?: string | null}} [options]
  */
-export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null } = {}) {
+export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null, classItem = null } = {}) {
   const query = new URLSearchParams({ attempt_id: requiredText(attemptId, 'missing-reading-attempt') });
   if (anonId) query.set('anon', String(anonId));
-  const origin = READING_ORIGINS.has(String(from || '')) ? String(from) : 'full';
+  const cleanClassItem = String(classItem ?? '').trim() || null;
+  const origin = READING_ORIGINS.has(String(from || ''))
+    ? String(from)
+    : (cleanClassItem ? 'my-class' : 'full');
   query.set('from', origin);
   if (origin === 'mock' && sittingId) query.set('sitting', String(sittingId));
+  if (cleanClassItem) query.set('class_item', cleanClassItem);
   return `/reading/review?${query.toString()}`;
 }
 

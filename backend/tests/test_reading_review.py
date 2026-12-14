@@ -407,6 +407,84 @@ def test_review_admin_skips_authorize_rpc_and_student_offloads_to_thread():
         r_student = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
     assert r_student.status_code == 200
     assert r_student.json()["self_practice_eligible"] is True
-    stu_auth.assert_called_once()
+    assert stu_auth.call_count == 1
     assert len(seen_threads) == 1
     assert caller_thread_id is not None and seen_threads[0] != caller_thread_id
+
+
+def test_review_returns_time_spent_and_limit_for_student_full_and_mini_without_extra_query():
+    """RD-REVIEW-TIME-1: _assemble_reading_review selects time_limit_minutes in the
+    existing reading_tests query and returns both timing fields for student reviews."""
+    selected_cols: list[str] = []
+    tables_queried: list[str] = []
+
+    class _TrackingChain(_Chain):
+        def select(self, *args, **kwargs):
+            if args:
+                selected_cols.append(args[0])
+            return self
+
+    def _tracking_table(name: str):
+        tables_queried.append(name)
+        data = {
+            "reading_test_attempts": [dict(_SUBMITTED_ATTEMPT, time_spent_seconds=3120)],
+            "reading_tests": [dict(_TEST_ROW, time_limit_minutes=60)],
+            "reading_passages": _PASSAGES,
+            "reading_questions": _QUESTIONS,
+        }.get(name, [])
+        return _TrackingChain(data)
+
+    db = MagicMock()
+    db.table.side_effect = _tracking_table
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db):
+        r = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["time_spent_seconds"] == 3120
+    assert body["time_limit_minutes"] == 60
+    assert body["sitting_id"] is None
+    assert tables_queried.count("reading_tests") == 1
+    assert any("time_limit_minutes" in cols for cols in selected_cols)
+
+    # Mini test uses its own time_limit_minutes.
+    db_mini = _db({
+        "reading_test_attempts": [dict(_SUBMITTED_ATTEMPT, time_spent_seconds=900)],
+        "reading_tests": [dict(_TEST_ROW, test_type="mini", time_limit_minutes=20)],
+        "reading_passages": _PASSAGES,
+        "reading_questions": _QUESTIONS,
+    })
+    with patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=_USER)), \
+         patch("routers.reading_student.supabase_admin", db_mini):
+        r_mini = _client().get(f"/api/reading/test/attempts/{_ATTEMPT_ID}/review", headers=_AUTH)
+
+    assert r_mini.status_code == 200
+    assert r_mini.json()["time_spent_seconds"] == 900
+    assert r_mini.json()["time_limit_minutes"] == 20
+
+
+def test_review_admin_preview_never_returns_fake_time_fields():
+    """RD-REVIEW-TIME-1: synthetic admin preview omits/nulls timing fields even
+    when the reading_tests row has time_limit_minutes populated."""
+    synthetic = {
+        "test_id": "t-uuid",
+        "_admin_preview": True,
+        "status": "submitted",
+        "score": None,
+        "band_estimate": None,
+        "skill_breakdown": {},
+        "grading_details": [],
+    }
+    db = _db({
+        "reading_tests": [dict(_TEST_ROW, time_limit_minutes=60)],
+        "reading_passages": _PASSAGES,
+        "reading_questions": _QUESTIONS,
+    })
+    with patch("routers.reading_student.supabase_admin", db):
+        from routers.reading_student import _assemble_reading_review
+        out = _assemble_reading_review(synthetic, None)
+
+    assert out["time_spent_seconds"] is None
+    assert out["time_limit_minutes"] is None
+    assert out["sitting_id"] is None

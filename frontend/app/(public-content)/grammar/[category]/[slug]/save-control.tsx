@@ -24,11 +24,13 @@ export function SaveControl({ slug }: { slug: string }) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
     let live = true;
     (async () => {
       if (!await whenGlobalReady(
         () => !!(window as any).getSupabase && !!(window as any).api?.post && !!(window as any).api?.delete,
         'window.api (nút Lưu bài)',
+        { signal: controller.signal },
       )) return;
       try {
         const session = await (window as any).getSupabase?.()?.auth.getSession();
@@ -37,7 +39,10 @@ export function SaveControl({ slug }: { slug: string }) {
         if (live) setWho('guest');
       }
     })();
-    return () => { live = false; };
+    return () => {
+      live = false;
+      controller.abort();
+    };
   }, []);
 
   if (who === 'unknown') return null;

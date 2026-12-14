@@ -205,7 +205,7 @@ function ReviewLinks({ data, sittingId }: {
   if (!cards.length) return null;
 
   return (
-    <section className="trf-section">
+    <section className="trf-section trf-noprint">
       <h2 className="trf-h2">Xem chữa bài chi tiết</h2>
       <div className="trf-review-grid">
         {cards.map((card) => (
@@ -385,8 +385,8 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
 
   return (
     <div className="trf-wrap">
-      <a className="trf-back" href="/home"><span aria-hidden="true">←</span> Trang chủ</a>
-      {v2 ? <SourceV2 /> : null}
+      <a className="trf-back trf-noprint" href="/home"><span aria-hidden="true">←</span> Trang chủ</a>
+      {v2 ? <div className="trf-noprint"><SourceV2 /></div> : null}
 
       <section className="trf-card" id="overall">
         <div className="trf-card__head">
@@ -394,7 +394,16 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
             <div className="trf-eyebrow">Phiếu kết quả thi thử · TRF</div>
             <h1 className="trf-h1">Kết quả bài thi thử của bạn</h1>
           </div>
-          <p className="trf-stamp">{releasedAt}</p>
+          <div className="trf-head-actions">
+            <p className="trf-stamp">{releasedAt}</p>
+            <button
+              className="av-button av-button-secondary trf-noprint"
+              type="button"
+              onClick={() => window.print()}
+            >
+              In / Lưu PDF
+            </button>
+          </div>
         </div>
         <div className="trf-card__body">
           {v2 && v2Overall?.kind !== 'band' ? null : (v2 ? v2Overall?.kind === 'band' : overallReady) ? (
@@ -464,11 +473,13 @@ function ResultContent({ data, sittingId, sittings = null, v2 = false }: {
 
       <p className="trf-foot">Kết quả đã được giáo viên/giám khảo xác nhận trước khi công bố.</p>
       {v2 ? (
-        <NextStepsV2
-          finalBands={finalBands}
-          assignedSkills={data.assigned_skills}
-          comparisonText={comparison?.text ?? null}
-        />
+        <div className="trf-noprint">
+          <NextStepsV2
+            finalBands={finalBands}
+            assignedSkills={data.assigned_skills}
+            comparisonText={comparison?.text ?? null}
+          />
+        </div>
       ) : null}
     </div>
   );

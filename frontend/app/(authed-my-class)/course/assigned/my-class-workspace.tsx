@@ -394,7 +394,8 @@ function ReadyView({
             <p className="mc-item-sub">{assignmentSubtitle(due.row)}</p>
           </div>
           <div className="mc-due-now__clock">
-            <div className={`mc-countdown${left < 3600000 ? ' is-urgent' : ''}`} role="timer" aria-live="polite">
+            {/* Keep role="timer" without continuous screen-reader announcements on tick (MYCLASS-TIMER-A11Y-1). */}
+            <div className={`mc-countdown${left < 3600000 ? ' is-urgent' : ''}`} role="timer" aria-live="off">
               {remainingLabel(left)}
             </div>
             <div className="mc-countdown-label">{dueLabel(due.row.assignment.dueAt)}</div>
@@ -555,14 +556,14 @@ export function MyClassWorkspace() {
   const startAssignment = useCallback(async (row: Assignment) => {
     if (!accountKey || startingItemRef.current) return;
     if (opensWithoutRequest(row)) {
-      void openClassAssignment(row, { router, isCurrent: () => true });
+      void openClassAssignment(row, { router, isCurrent: () => true, from: 'my-class' });
       return;
     }
     const owner = accountKey;
     startingItemRef.current = row.itemId;
     setStartingItem(row.itemId);
     try {
-      await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner });
+      await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner, from: 'my-class' });
     } catch (caught) {
       if (accountRef.current !== owner) return;
       const message = caught instanceof Error ? caught.message : String(caught);

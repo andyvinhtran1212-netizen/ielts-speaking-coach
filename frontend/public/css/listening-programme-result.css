@@ -11,6 +11,7 @@ body.exam-chrome:has(.programme-result){display:block;height:auto;min-height:100
 .programme-result__next{margin-top:28px;padding:20px;border:1px solid var(--av-border-subtle);border-radius:var(--av-radius-xl);background:var(--av-surface-card);box-shadow:var(--av-shadow-sm);display:grid;gap:14px}
 .programme-result__next-eyebrow{margin:0 0 4px;color:var(--av-primary);font:600 10px var(--av-font-mono);letter-spacing:.08em;text-transform:uppercase}
 .programme-result__next h2{margin:0;font-size:var(--av-fs-lg)}
+.programme-result__next-note{margin:6px 0 0;color:var(--av-text-secondary);font-size:var(--av-fs-sm);line-height:1.55}
 .programme-result__next-actions{display:flex;flex-wrap:wrap;gap:10px}
 .programme-result__next-actions a{min-height:44px;padding:0 16px;border-radius:var(--av-radius-md);display:inline-flex;align-items:center;justify-content:center;gap:6px;font:600 var(--av-fs-sm) var(--av-font-sans);text-decoration:none}
 .programme-result__next-primary{border:1px solid var(--av-primary);background:var(--av-primary);color:var(--av-text-on-primary)}

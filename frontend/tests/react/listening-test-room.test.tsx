@@ -78,6 +78,15 @@ describe('helpers', () => {
     expect(listeningAudioStatus({ ...audio, ended: true, playing: false })).toBe('Audio has ended');
     expect(listeningAudioStatus({ ...audio, policy: 'practice' })).toBe('Practice audio playing');
   });
+
+  it('LIS-AUDIO-BUFFERING-1: buffering status keeps timestamps and yields to ended/error/practice', () => {
+    const audio = { policy: 'test' as const, playing: true, started: true, ended: false, current: 750, duration: 1800, buffering: true };
+    expect(listeningAudioStatus(audio)).toBe('Audio loading (slow connection) · 12:30 / 30:00');
+    expect(listeningAudioStatus({ ...audio, error: 'Unable to load audio.' })).toBe('Audio interrupted · Reload audio');
+    expect(listeningAudioStatus({ ...audio, ended: true })).toBe('Audio has ended');
+    expect(listeningAudioStatus({ ...audio, policy: 'practice' })).toBe('Practice audio playing');
+    expect(listeningAudioStatus({ ...audio, policy: 'practice', playing: false })).toBe('Practice audio ready');
+  });
 });
 
 describe('ListeningTestRoom', () => {
@@ -172,5 +181,26 @@ describe('ListeningTestRoom', () => {
     render(<ListeningTestRoom {...props({ phase: 'error', error: 'Không tải được bài Listening.', onReload })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(onReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('LIS-AUDIO-BUFFERING-1: renders sr-only polite live region without aria-live on subtitle and keeps playerState out of loading', () => {
+    const { container, rerender } = render(<ListeningTestRoom {...props({ audio: { ...props().audio, buffering: false } })} />);
+    const live = container.querySelector('.listening-next-player .sr-only[aria-live="polite"]') as HTMLElement;
+    expect(live).not.toBeNull();
+    expect(live.textContent).toBe('');
+
+    rerender(<ListeningTestRoom {...props({ audio: { ...props().audio, buffering: true, playing: true } })} />);
+    expect(live.textContent).toBe('Audio loading, slow connection');
+    const subtitle = screen.getAllByText(/Part 2 of 4 · Audio loading \(slow connection\) · 12:30 \/ 30:00/)[0];
+    expect(subtitle.closest('[aria-live]')).toBeNull();
+    // playerState stays in playing rather than switching ExamRoomAudioPlayer into loading skeleton.
+    expect(container.querySelector('[data-audio-state]')?.getAttribute('data-audio-state')).not.toBe('loading');
+
+    rerender(<ListeningTestRoom {...props({ audio: { ...props().audio, buffering: true, error: 'Unable to load audio.' } })} />);
+    expect(live.textContent).toBe('');
+    expect(screen.getAllByText(/Part 2 of 4 · Audio interrupted · Reload audio/).length).toBeGreaterThan(0);
+
+    rerender(<ListeningTestRoom {...props({ audio: { ...props().audio, buffering: true, ended: true } })} />);
+    expect(live.textContent).toBe('');
   });
 });

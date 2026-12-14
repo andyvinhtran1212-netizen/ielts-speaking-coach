@@ -1138,3 +1138,53 @@ body.av-page .ds-callout {
   min-height: 44px;
   flex: 1 1 140px;
 }
+
+.practice-p2c-reference__toggle {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--av-text-muted);
+}
+
+.practice-p2c-reference__body {
+  display: grid;
+  gap: var(--av-space-3);
+  padding-top: var(--av-space-2);
+}
+
+.practice-p2c-notes {
+  padding: var(--av-space-3);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+}
+
+.practice-p2c-notes__text {
+  margin: 0;
+  color: var(--av-text-primary);
+  line-height: var(--av-lh-relaxed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  #state-p2c .practice-p2c-timer-box {
+    margin-bottom: var(--av-space-3);
+  }
+  #state-p2c #p2c-timer.practice-rec-timer {
+    font-size: var(--av-fs-2xl);
+    line-height: 1.1;
+  }
+  #state-p2c .practice-p2c-reference__body {
+    max-height: 40vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  #state-p2c .practice-p2c-stop {
+    position: sticky;
+    bottom: max(var(--av-space-3), env(safe-area-inset-bottom));
+    z-index: 10;
+    min-height: 44px;
+  }
+}

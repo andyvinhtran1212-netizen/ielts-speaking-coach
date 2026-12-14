@@ -231,6 +231,34 @@ it('falls back across Listening catalogs when ?from= is omitted in the review UR
   );
 });
 
+it('queries only the requested Listening catalog when ?from= is present in the review URL (REVIEW-BACK-ORIGIN-1)', async () => {
+  window.history.replaceState(null, '', '/listening/review?attempt_id=attempt-mini-from&from=mini');
+  const catalogPaths: string[] = [];
+  getWith.mockImplementation(async (path: string) => {
+    if (path.includes('/review')) {
+      return buildReviewPayload({ 1: 'K1' }, { attempt_id: 'attempt-mini-from', test_id: 'ILR-LST-M01' });
+    }
+    if (path.startsWith('/api/listening/tests')) {
+      catalogPaths.push(path);
+      return {
+        items: [
+          { id: '33333333-3333-4333-8333-333333333333', test_id: 'ILR-LST-M01', title: 'Mini 1' },
+          { id: '44444444-4444-4444-8444-444444444444', test_id: 'ILR-LST-M02', title: 'Mini 2' },
+        ],
+      };
+    }
+    return { items: [] };
+  });
+
+  render(<ListeningReviewWorkspace />);
+  const nextSection = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  expect((await within(nextSection).findByRole('link', { name: 'Làm lại đề' })).getAttribute('href')).toBe(
+    '/core-player/launch?surface=listening_test&id=33333333-3333-4333-8333-333333333333&from=mini',
+  );
+  expect(within(nextSection).getByRole('link', { name: 'Về danh sách đề' }).getAttribute('href')).toBe('/listening/mini-test');
+  expect(catalogPaths).toEqual(['/api/listening/tests?test_type=mini&limit=100&offset=0']);
+});
+
 it('links per-question "Bẫy" section to /listening/practice#trap only when a matching trap drill exists (P-3b)', async () => {
   window.history.replaceState(null, '', '/listening/review?attempt_id=attempt-k-p3b&from=full');
   getWith.mockImplementation(async (path: string) => {

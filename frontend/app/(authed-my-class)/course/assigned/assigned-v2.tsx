@@ -277,7 +277,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     setOpening(entry.row.itemId);
     try {
       if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { router, isCurrent });
-      else await openClassAssignment(entry.row, { router, isCurrent });
+      else await openClassAssignment(entry.row, { router, isCurrent, from: 'my-class' });
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)

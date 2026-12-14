@@ -58,7 +58,7 @@
   color: var(--av2-muted);
 }
 .num { font-variant-numeric: tabular-nums; }
-.out { display: inline-flex; align-items: center; gap: var(--av2-space-3); min-height: var(--av2-control-md); margin-left: auto; font-weight: var(--av2-fw-strong); }
+.out { display: inline-flex; align-items: center; gap: var(--av2-space-3); min-height: var(--av2-control-md); margin-left: auto; font-weight: var(--av2-fw-strong); color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; }
 
 /* Idle cover image (`poster`); the words and buttons stay above it on their own backing. */
 .poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
