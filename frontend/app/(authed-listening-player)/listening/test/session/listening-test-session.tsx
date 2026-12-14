@@ -670,6 +670,8 @@ export function ListeningTestSession() {
   const [leaseTaking, setLeaseTaking] = useState(false);
   const [leaseStopped, setLeaseStopped] = useState(false);
   const [volume, setVolume] = useState(1);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
   const [textSize, setTextSize] = useState<ListeningTextSize>('medium');
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
@@ -1195,19 +1197,32 @@ export function ListeningTestSession() {
     setPhase('inprogress');
   }, [attachMockAttempt, examRoom, params?.adminPreview, params?.sittingId, resolveAudioOffset, setDivergenceList, testData]);
 
-  const resume = useCallback(() => {
-    if (!attempt) return;
+  const stopSampleCheck = useCallback(() => {
     sampleAudioRef.current?.pause();
     setSamplePlaying(false);
+  }, []);
+
+  const attachSampleAudio = useCallback((node: HTMLAudioElement | null) => {
+    if (node) {
+      node.volume = Math.min(1, Math.max(0, volumeRef.current));
+      sampleAudioRef.current = node;
+      return;
+    }
+    sampleAudioRef.current?.pause();
+    sampleAudioRef.current = null;
+  }, []);
+
+  const resume = useCallback(() => {
+    if (!attempt) return;
+    stopSampleCheck();
     void enterAttempt(attempt, answersRef.current).catch((caught: any) => {
       setError('Không thể tiếp tục bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
     });
-  }, [attempt, enterAttempt]);
+  }, [attempt, enterAttempt, stopSampleCheck]);
 
   const startFresh = useCallback(async (opts?: { forceFresh?: boolean }) => {
     if (!params) return;
-    sampleAudioRef.current?.pause();
-    setSamplePlaying(false);
+    stopSampleCheck();
     setPhase('loading');
     try {
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
@@ -1229,7 +1244,7 @@ export function ListeningTestSession() {
       const ownedAttempt = { ...canonical, renderer_affinity: affinity };
       await enterAttempt(ownedAttempt, listeningAnswersFromRows(canonical.answers), true, confirmedTest);
     } catch (caught: any) { setError('Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
-  }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, user?.id]);
+  }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, stopSampleCheck, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { forceFresh?: boolean }) => {
     if (isFullListeningEntry && !allowNarrowSectionEntry) return Promise.resolve();
@@ -1863,13 +1878,6 @@ export function ListeningTestSession() {
   }, [textSize]);
 
   useEffect(() => {
-    const sample = sampleAudioRef.current;
-    return () => {
-      sample?.pause();
-    };
-  }, []);
-
-  useEffect(() => {
     if (!isActiveAudioPhase || audioError || audioEnded) stopBuffering();
   }, [audioEnded, audioError, isActiveAudioPhase, stopBuffering]);
 
@@ -1924,7 +1932,7 @@ export function ListeningTestSession() {
       onError={() => setAudioError(prepareAudioError())}
     /> : null;
 
-  const soundCheckSection = phase === 'prestart' && testData && !practice && !params?.mockEmbed ? (
+  const soundCheckSection = phase === 'prestart' && (testData ? !practice : admissionRequired) && !params?.mockEmbed ? (
     <section className="ft-rules" aria-labelledby="listening-sound-check-title">
       <h2 id="listening-sound-check-title">Sound check</h2>
       <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
@@ -1955,7 +1963,7 @@ export function ListeningTestSession() {
       </div>
       {sampleError ? <p className="ft-audio-error" role="alert">{sampleError}</p> : null}
       <audio
-        ref={sampleAudioRef}
+        ref={attachSampleAudio}
         src="/audio/sound-check.mp3"
         preload="none"
         onPlay={() => setSamplePlaying(true)}
@@ -2116,7 +2124,7 @@ export function ListeningTestSession() {
           practiceHref="/practice"
           loadingFallback={<div className="empty-state">Đang tải bài Listening…</div>}
         >
-          <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section>
+          <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>{soundCheckSection}<div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section>
         </ExamEntryGate>
       ) : null}
       {phase === 'prestart' && testData ? (

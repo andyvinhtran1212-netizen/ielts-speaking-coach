@@ -35,10 +35,17 @@ function makePaper(testType: 'full' | 'practice' = 'full') {
 function setupApi(opts: {
   testType?: 'full' | 'practice';
   inProgressAttempt?: Record<string, unknown> | null;
+  admissionRequired?: boolean;
 } = {}) {
   const paper = makePaper(opts.testType ?? 'full');
   let created = false;
   apiGet.mockImplementation(async (path: string) => {
+    if (opts.admissionRequired && !created) {
+      throw Object.assign(new Error('Admission required'), {
+        status: 409,
+        detail: { reason: 'admission_required' },
+      });
+    }
     if (path.includes('/attempts/in-progress')) {
       if (opts.inProgressAttempt) return { attempt: opts.inProgressAttempt };
       if (!created) return { attempt: null };
@@ -104,6 +111,7 @@ afterEach(() => {
   document.body.className = '';
   document.body.inert = false;
   window.history.replaceState(null, '', '/');
+  delete (window as unknown as Record<string, unknown>).__AVER_RUNTIME_CONFIG__;
 });
 
 describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', () => {
@@ -270,5 +278,61 @@ describe('LIS-SOUND-CHECK-1 — prestart Sound check & unified volume state', ()
 
     fireEvent.error(sampleAudio);
     expect(await within(box).findByRole('alert')).toBeTruthy();
+  });
+
+  it('(h) renders Sound check on 409 admission_required in both non-room and examRoom prestart, and starts attempt cleanly', async () => {
+    for (const useRoom of [false, true]) {
+      window.history.replaceState(null, '', '/listening/test/session?id=LIS-SC-1');
+      if (useRoom) {
+        Object.assign(window, { __AVER_RUNTIME_CONFIG__: { examRoomSurfaces: ['listening'] } });
+      } else {
+        delete (window as unknown as Record<string, unknown>).__AVER_RUNTIME_CONFIG__;
+      }
+      setupApi({ testType: 'full', admissionRequired: true });
+      const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause');
+      const { container } = render(<ListeningTestSession />);
+
+      const box = await screen.findByRole('region', { name: 'Sound check' });
+      const sampleAudio = box.querySelector('audio') as HTMLAudioElement;
+      expect(sampleAudio.getAttribute('src')).toBe('/audio/sound-check.mp3');
+      if (useRoom) {
+        expect(container.querySelector('[data-exam-room-prestart]')).toBeTruthy();
+      }
+
+      const sampleSlider = within(box).getByLabelText('Sound check volume') as HTMLInputElement;
+      fireEvent.change(sampleSlider, { target: { value: '45' } });
+      fireEvent.click(within(box).getByRole('button', { name: 'Play sample' }));
+      await waitFor(() => expect(within(box).getByRole('button', { name: 'Pause sample' })).toBeTruthy());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Start test' }));
+      await waitFor(() => {
+        expect(apiPostWith.mock.calls.some(([path]) => String(path).endsWith('/attempts'))).toBe(true);
+      });
+      expect(pauseSpy).toHaveBeenCalled();
+
+      const roomSlider = await screen.findByLabelText('Volume') as HTMLInputElement;
+      expect(roomSlider.value).toBe(useRoom ? '0.45' : '45');
+      cleanup();
+      vi.clearAllMocks();
+    }
+  });
+
+  it('(i) pauses playing sample audio when ListeningTestSession unmounts after loading -> prestart', async () => {
+    window.history.replaceState(null, '', '/listening/test/session?id=LIS-SC-1');
+    setupApi({ testType: 'full' });
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, 'pause');
+    const { unmount } = render(<ListeningTestSession />);
+
+    const box = await screen.findByRole('region', { name: 'Sound check' });
+    const sampleAudio = box.querySelector('audio') as HTMLAudioElement;
+    Object.defineProperty(sampleAudio, 'paused', { configurable: true, get: () => true });
+
+    fireEvent.click(within(box).getByRole('button', { name: 'Play sample' }));
+    await waitFor(() => expect(within(box).getByRole('button', { name: 'Pause sample' })).toBeTruthy());
+    expect(pauseSpy).not.toHaveBeenCalled();
+
+    unmount();
+    expect(pauseSpy).toHaveBeenCalledTimes(1);
+    expect(pauseSpy.mock.instances[0]).toBe(sampleAudio);
   });
 });
