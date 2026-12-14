@@ -73,8 +73,10 @@ const patch = vi.fn(async (path: string, body: unknown) => {
   urls.push(path);
   patches.push(body);
   if (state.patchError) throw state.patchError;
-  // Like update_profile(): null fields are ignored.
-  for (const [k, v] of Object.entries(body as Record<string, unknown>)) if (v !== null) state.profile[k] = v;
+  // Like update_profile(): exam_date: null clears it; other null fields are ignored.
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (k === 'exam_date' || v !== null) state.profile[k] = v;
+  }
   return {};
 });
 
@@ -230,15 +232,49 @@ describe('/progress', () => {
     expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
   });
 
-  it('emptying a saved date sends no null, shows the date the server kept, and says so', async () => {
+  it('emptying a saved date sends exam_date: null, clears it after reload, and shows saved', async () => {
     await mount();
     fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
     await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
-    expect(patches).toEqual([{ target_band: 6.5 }]);
-    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('2027-03-20');
-    expect(screen.getByText('Mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band hoặc ngày khác.')).toBeTruthy();
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/không bỏ trống được/)).toBeNull();
+  });
+
+  it('emptying target_band still keeps band with kept notice while clearing exam_date succeeds', async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ exam_date: null }]);
+    expect((screen.getByLabelText('Band muốn đạt') as HTMLSelectElement).value).toBe('6.5');
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Band mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band khác.')).toBeTruthy();
     expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+  });
+
+  it('partial/invalid date (validity.badInput) does not send exam_date: null, and clearing badInput recovers without value change', async () => {
+    await mount();
+    const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([]);
+    expect(state.profile.exam_date).toBe('2027-03-20');
+    expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
+    expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect(state.profile.exam_date).toBeNull();
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
   });
 
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
