@@ -152,7 +152,7 @@ export function AdminSpeakingSessions() {
   const router = useRouter();
   const params = useSearchParams();
   const filters = useMemo(() => normalizeSpeakingSessionFilters({ email: params?.get('email') || '', mode: params?.get('mode') || '', status: params?.get('status') || '', error: params?.get('error') || '', dateFrom: params?.get('from') || '', dateTo: params?.get('to') || '' }) as SpeakingSessionFilters, [params]);
-  const viewState = useMemo(() => normalizeSpeakingSessionView(params), [params]);
+  const viewState = useMemo(() => normalizeSpeakingSessionView(params ?? undefined), [params]);
   const selectedId = params?.get('session')?.trim() || null;
   const [draft, setDraft] = useState<SpeakingSessionFilters>(filters);
   const [snapshot, setSnapshot] = useState<{ key: string; rows: SpeakingSessionRow[]; malformed: number } | null>(null);
