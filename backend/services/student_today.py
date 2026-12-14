@@ -46,6 +46,19 @@ CORE_PLAYER_LAUNCH = "/core-player/launch"
 
 _TASK_LABELS = {"task1_academic": "Writing Task 1", "task1_general": "Writing Task 1",
                 "task2": "Writing Task 2"}
+_REVIEW_ORIGINS = {
+    "listening": frozenset({"full", "mini", "drill", "practice"}),
+    "reading": frozenset({"full", "mini"}),
+}
+
+
+def review_href(skill: str, attempt_id: Any, test_type: Optional[str]) -> str:
+    """Build a Listening/Reading review href carrying `from` for known library origins."""
+    params: Dict[str, str] = {"attempt_id": str(attempt_id)}
+    origin = (test_type or "full") if skill == "reading" else test_type
+    if origin in _REVIEW_ORIGINS.get(skill, ()):
+        params["from"] = str(origin)
+    return f"/{skill}/review?{urlencode(params)}"
 
 
 # ── time helpers ──────────────────────────────────────────────────────────────

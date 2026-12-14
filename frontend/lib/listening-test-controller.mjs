@@ -2,7 +2,7 @@ import { corePlayerUrl } from './core-player-affinity.mjs';
 import { boundedExamSave, boundedExamFlush } from './exam-save-deadline.mjs';
 
 const RETRY_DELAYS = Object.freeze([400, 1200, 3000]);
-const LISTENING_ORIGINS = new Set(['full', 'mini', 'drill', 'practice', 'mock']);
+const LISTENING_ORIGINS = new Set(['full', 'mini', 'drill', 'practice', 'mock', 'my-class']);
 const LISTENING_GAP_TOKEN_RE = /_{2,}|…+|\.{4,}/;
 const LISTENING_BOLD_RE = /\*\*([^*]+)\*\*/g;
 const LISTENING_ITALIC_RE = /\*([^*\n]+)\*/g;
@@ -255,12 +255,21 @@ export function listeningLibraryHref(from, sittingId = null) {
   return '/listening/tests';
 }
 
-/** @param {string} attemptId @param {string | null | undefined} [from] */
-export function listeningReviewHref(attemptId, from = null) {
+/**
+ * @param {string} attemptId
+ * @param {string | null | undefined} [from]
+ * @param {{ classItem?: string | null }} [options]
+ */
+export function listeningReviewHref(attemptId, from = null, { classItem = null } = {}) {
+  const cleanClassItem = String(classItem ?? '').trim() || null;
+  const origin = LISTENING_ORIGINS.has(String(from || ''))
+    ? String(from)
+    : (cleanClassItem ? 'my-class' : 'full');
   const query = new URLSearchParams({
     attempt_id: requiredText(attemptId, 'missing-listening-attempt'),
-    from: LISTENING_ORIGINS.has(String(from || '')) ? String(from) : 'full',
+    from: origin,
   });
+  if (cleanClassItem) query.set('class_item', cleanClassItem);
   return `/listening/review?${query.toString()}`;
 }
 

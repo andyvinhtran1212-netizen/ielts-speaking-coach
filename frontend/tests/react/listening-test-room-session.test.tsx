@@ -68,8 +68,8 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-async function submitInRoom() {
-  window.history.replaceState(null, '', '/listening/test/session?id=paper-a');
+async function submitInRoom(url = '/listening/test/session?id=paper-a') {
+  window.history.replaceState(null, '', url);
   render(<ListeningTestSession />);
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
   // The tab lock answers first; until then nothing submits.
@@ -136,4 +136,30 @@ it('a POST that keeps failing while online ends at "Try again", never waiting fo
   await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
   expect(submits).toBe(settled);
   expect(api.getWith.mock.calls.some(([path]) => path === '/api/listening/tests/attempts/attempt-a')).toBe(true);
+});
+
+it('redirects already_submitted room completion with from=my-class and class_item preserved', async () => {
+  const assign = vi.fn();
+  const origLocationDesc = Object.getOwnPropertyDescriptor(window, 'location');
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...window.location, pathname: '/listening/test/session', search: '?id=paper-a&from=my-class&class_item=ci-room', hash: '', assign },
+  });
+  try {
+    api.postWith.mockImplementation(async (path: string) => {
+      if (!path.endsWith('/submit')) return { renderer_affinity: 'next' };
+      throw Object.assign(new Error('Conflict'), { status: 409, detail: { reason: 'already_submitted' } });
+    });
+    api.getWith.mockImplementation(async (path: string) => {
+      if (path.endsWith('/review-flags')) return { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] };
+      if (path.includes('/in-progress')) return { attempt: attempt() };
+      return { attempt_id: 'attempt-a', status: 'submitted' };
+    });
+    await submitInRoom('/listening/test/session?id=paper-a&from=my-class&class_item=ci-room');
+    await waitFor(() => {
+      expect(assign).toHaveBeenCalledWith('/listening/review?attempt_id=attempt-a&from=my-class&class_item=ci-room');
+    });
+  } finally {
+    if (origLocationDesc) Object.defineProperty(window, 'location', origLocationDesc);
+  }
 });

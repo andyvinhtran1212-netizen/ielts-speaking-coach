@@ -41,10 +41,15 @@ it.each([
   expect(redirect).toHaveBeenCalledWith('/reading/vocab');
 });
 
-it('/reading?hub=1 renders the hub entry and does not redirect', async () => {
+it('/reading?hub=1 passes <aver-chrome active="reading"> inside ReadingHubEntry and does not redirect', async () => {
   const page = await open({ hub: '1', ref: 'tab' });
   expect(redirect).not.toHaveBeenCalled();
   expect(hasHubEntry(page)).toBe(true);
+  const el = page as ReactElement<{ children?: ReactElement }>;
+  expect(el.type).toBe(ReadingHubEntry);
+  expect(isValidElement(el.props.children)).toBe(true);
+  expect((el.props.children as ReactElement<{ active?: string }>).type).toBe('aver-chrome');
+  expect((el.props.children as ReactElement<{ active?: string }>).props.active).toBe('reading');
 });
 
 it('the Reading tab points at ?hub=1 and its path is the live /reading route', () => {

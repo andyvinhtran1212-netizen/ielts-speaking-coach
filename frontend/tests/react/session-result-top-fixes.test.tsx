@@ -316,6 +316,27 @@ it('renders retained Band on scored "{}" feedback card and neutral empty-feedbac
   expect(within(q3Card).getByText('Chưa có câu trả lời')).toBeTruthy();
 });
 
+it('renders per-question speaking rate when words_per_minute is present and omits it when null', async () => {
+  for (const mode of ['practice', 'test_part'] as const) {
+    cleanup();
+    api.session = session(
+      [
+        practiceResponse('q1', { strengths: ['Rõ ràng'] }, { words_per_minute: 118.4, duration_seconds: 42.2 }),
+        practiceResponse('q2', { strengths: ['Ngắn'] }, { words_per_minute: null, duration_seconds: 2.0 }),
+      ],
+      { mode },
+    );
+    render(<SessionResultBehavior />);
+
+    await screen.findByText('Overall Band Score');
+    const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+    expect(within(q1Card).getByText('Tốc độ nói: 118 từ/phút (cả câu trả lời, 42 giây)')).toBeTruthy();
+
+    const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
+    expect(within(q2Card).queryByText(/Tốc độ nói:/)).toBeNull();
+  }
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),

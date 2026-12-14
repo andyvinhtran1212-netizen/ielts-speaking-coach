@@ -22553,6 +22553,8 @@ export interface components {
             attempt_id?: string | null;
             /** Test Id */
             test_id?: string | null;
+            /** Form Id */
+            form_id?: string | null;
             /** Title */
             title?: string | null;
             /** Status */
@@ -28925,6 +28927,8 @@ export interface components {
             persisted_at?: string | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
+            /** Words Per Minute */
+            words_per_minute?: number | null;
             /** Audio Url */
             audio_url?: string | null;
             /** Audio Playback Url */
