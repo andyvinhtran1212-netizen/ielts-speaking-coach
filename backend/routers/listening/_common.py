@@ -1009,8 +1009,8 @@ def _assemble_listening_review(
             "q_num":         q,
             "state":         g.get("state"),
             "correct":       g.get("correct"),
-            **({"self_check": True, "alternatives": g.get("alternatives") or []}
-               if g.get("self_check") else {}),
+            **({"self_check": True} if g.get("self_check") else {}),
+            "alternatives":  g.get("alternatives") or [],
             "user_answer":   g.get("user_answer") or "",
             "expected":      g.get("expected") or "",
             "question_type": type_by_q.get(q),
@@ -1062,6 +1062,7 @@ def _assemble_listening_review(
     return {
         "attempt_id":      attempt_id,
         "test_id":         test_row.get("test_id"),
+        "form_id":         attempt.get("test_id"),
         "title":           test_row.get("title"),
         "status":          attempt.get("status"),
         **listening_score_fields(attempt.get("score"), attempt.get("grading_details") or []),

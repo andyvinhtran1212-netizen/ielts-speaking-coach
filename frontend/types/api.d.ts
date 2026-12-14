@@ -9515,6 +9515,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Practice Dictation Attempt Sentence
+         * @description Re-grade one wrong sentence on a completed attempt without writing DB state.
+         */
+        post: operations["practice_dictation_attempt_sentence_api_listening_tests_dictation_attempts__attempt_id__sentences__sentence_idx__practice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/dictation/session": {
         parameters: {
             query?: never;
@@ -15316,6 +15336,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/weak-phonemes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Weak Phonemes */
+        get: operations["get_weak_phonemes_api_speaking_weak_phonemes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -19502,6 +19539,14 @@ export interface components {
             /** Detail */
             detail: components["schemas"]["DictationPolicyDetail"] | components["schemas"]["DictationValidationIssue"][] | string;
         };
+        /** DictationPracticeRequest */
+        DictationPracticeRequest: {
+            /**
+             * User Transcript
+             * @default
+             */
+            user_transcript: string;
+        };
         /** DictationPunctuationTrend */
         DictationPunctuationTrend: {
             /** Token */
@@ -22536,6 +22581,8 @@ export interface components {
             attempt_id?: string | null;
             /** Test Id */
             test_id?: string | null;
+            /** Form Id */
+            form_id?: string | null;
             /** Title */
             title?: string | null;
             /** Status */
@@ -26110,6 +26157,7 @@ export interface components {
             /** Results Sealed */
             results_sealed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
+            previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -26154,6 +26202,25 @@ export interface components {
             page_size: number;
             /** Total Pages */
             total_pages: number;
+        };
+        /** SessionPreviousSameTopic */
+        SessionPreviousSameTopic: {
+            /** Session Id */
+            session_id: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Overall Band */
+            overall_band?: number | null;
+            /** Band Fc */
+            band_fc?: number | null;
+            /** Band Lr */
+            band_lr?: number | null;
+            /** Band Gra */
+            band_gra?: number | null;
+            /** Band P */
+            band_p?: number | null;
         };
         /** SessionQuestion */
         SessionQuestion: {
@@ -27701,6 +27768,11 @@ export interface components {
              * @default 0
              */
             assigned_due_later: number;
+            /**
+             * Assigned Overdue Old
+             * @default 0
+             */
+            assigned_overdue_old: number;
             /** Resume */
             resume?: components["schemas"]["TodayResumeItem"][];
             /**
@@ -28451,6 +28523,34 @@ export interface components {
             /** Last Seen At */
             last_seen_at: string | null;
         };
+        /** WeakPhonemeItem */
+        WeakPhonemeItem: {
+            /** Symbol */
+            symbol: string;
+            /** Ipa */
+            ipa: string;
+            /** Examples */
+            examples: string[];
+            /** Tip Vn */
+            tip_vn: string;
+            /** Count */
+            count: number;
+        };
+        /** WeakPhonemesResponse */
+        WeakPhonemesResponse: {
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /**
+             * Sample Count
+             * @default 0
+             */
+            sample_count: number;
+            /** Items */
+            items?: components["schemas"]["WeakPhonemeItem"][];
+        };
         /** WritingAdmissionExecute */
         WritingAdmissionExecute: {
             /**
@@ -28880,6 +28980,8 @@ export interface components {
             persisted_at?: string | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
+            /** Words Per Minute */
+            words_per_minute?: number | null;
             /** Audio Url */
             audio_url?: string | null;
             /** Audio Playback Url */
@@ -46156,6 +46258,62 @@ export interface operations {
             };
         };
     };
+    practice_dictation_attempt_sentence_api_listening_tests_dictation_attempts__attempt_id__sentences__sentence_idx__practice_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+                sentence_idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DictationPracticeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationGrade"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+        };
+    };
     submit_listening_dictation_session_api_listening_tests_dictation_session_post: {
         parameters: {
             query?: never;
@@ -56189,6 +56347,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StudentTestsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_weak_phonemes_api_speaking_weak_phonemes_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeakPhonemesResponse"];
                 };
             };
             /** @description Validation Error */

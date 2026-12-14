@@ -13,12 +13,19 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import { ResultGradingSource } from '@/components/ui/result/result-grading-source';
-import { ResultNextSteps } from '@/components/ui/result/result-next-steps';
+import { ResultNextSteps, type ResultExit } from '@/components/ui/result/result-next-steps';
 import styles from '@/components/ui/result/result-sheet.module.css';
+import { weakestSkill } from '@/lib/mock-result-model.mjs';
 
 export const MOCK_NEXT_EXITS = [
   { key: 'next', label: 'Bài tiếp', href: '/tests', detail: 'Danh sách thi thử' },
 ] as const;
+
+export interface MockNextStepsV2Props {
+  finalBands?: Record<string, number | string | null> | null;
+  assignedSkills?: string[] | null;
+  comparisonText?: string | null;
+}
 
 export function MockSourceV2() {
   return (
@@ -28,10 +35,40 @@ export function MockSourceV2() {
   );
 }
 
-export function MockNextStepsV2() {
+export function MockNextStepsV2({
+  finalBands = null,
+  assignedSkills = null,
+  comparisonText = null,
+}: MockNextStepsV2Props = {}) {
+  const weakest = weakestSkill(finalBands, assignedSkills);
+  const exits: ResultExit[] = weakest
+    ? [
+      {
+        key: 'next',
+        label: `Luyện ${weakest.label} →`,
+        href: weakest.href,
+        detail: `${weakest.label} ${weakest.bandText} là kỹ năng thấp nhất lần này`,
+      },
+      {
+        key: 'review',
+        label: 'Danh sách thi thử',
+        href: '/tests',
+      },
+    ]
+    : [...MOCK_NEXT_EXITS];
+
   return (
     <div className={`av2-root ${styles.embed} ${styles.embedNext}`}>
-      <ResultNextSteps exits={[...MOCK_NEXT_EXITS]} />
+      {comparisonText ? (
+        <p
+          className={styles.credit}
+          data-testid="mock-prior-comparison"
+          style={{ marginBottom: 'var(--av2-space-3)' }}
+        >
+          {comparisonText}
+        </p>
+      ) : null}
+      <ResultNextSteps exits={exits} />
     </div>
   );
 }

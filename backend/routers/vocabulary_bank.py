@@ -10,12 +10,14 @@ import asyncio
 import csv
 import io
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 from supabase import create_client
 
 from config import settings
@@ -142,26 +144,123 @@ def _cascade_d1_questions_is_active(sb, vocab_id: str, *, is_active: bool) -> No
 
 # ── Sprint 10.2 — Mastery-SRS derivation helpers ──────────────────────────────
 
+_VOCAB_PAGE_SIZE = 1000
+_VOCAB_MAX_PAGES = 20
+_SRS_IN_CHUNK_SIZE = 100
+_SRS_SELECT_COLS = (
+    "vocabulary_id, interval_days, lapse_count, review_count, "
+    "ease_factor, next_review_at, last_reviewed_at"
+)
 
-def _fetch_srs_lookup(sb, user_id: str) -> dict:
-    """Return a {vocabulary_id: srs_row} dict for all flashcard_reviews
-    rows owned by `user_id`. One round-trip; avoids N+1 against the
-    bank list.
+
+def _paged_fetch(build_query, *, label: str, user_id: str) -> list[dict]:
+    """Page through a PostgREST query in `_VOCAB_PAGE_SIZE` slices up to
+    `_VOCAB_MAX_PAGES`, logging a warning if the page cap is reached."""
+    rows: list[dict] = []
+    for page in range(_VOCAB_MAX_PAGES):
+        start = page * _VOCAB_PAGE_SIZE
+        end = start + _VOCAB_PAGE_SIZE - 1
+        result = build_query().range(start, end).execute()
+        batch = list(getattr(result, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < _VOCAB_PAGE_SIZE:
+            return rows
+    logger.warning(
+        "[vocabulary_bank] %s hit %s-page cap (%s rows) for user_id=%s",
+        label, _VOCAB_MAX_PAGES, _VOCAB_MAX_PAGES * _VOCAB_PAGE_SIZE, user_id,
+    )
+    return rows
+
+
+def _fetch_vocab_rows(sb, user_id: str, source_type: str | None) -> list[dict]:
+    """Fetch active bank rows for `user_id` across 1000-row PostgREST pages."""
+    def _build():
+        query = (
+            sb.table("user_vocabulary")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("is_archived", False)
+            .eq("is_skipped", False)  # PR-A: triage skips hide everywhere
+            .eq("is_pending", False)  # Sprint 10.4: pending items live behind /pending
+        )
+        # Sprint 10.2 — `status` filter is honoured AFTER deriving mastery
+        # from SRS (the column on disk may be stale during the deprecation
+        # window). Filtering at the DB level on a deprecated column would
+        # silently drop rows whose SRS state disagrees with the column.
+        if source_type:
+            query = query.eq("source_type", source_type)
+        else:
+            # Sprint 10.1.5 — default-exclude needs_review from the main bank.
+            # The dedicated GET /needs-review endpoint surfaces those items
+            # on a separate "Needs Review" tab. When the caller passes an
+            # explicit source_type the filter is honoured (admins / tests
+            # can still inspect needs_review rows via ?source_type=needs_review).
+            query = query.neq("source_type", "needs_review")
+        return query.order("created_at", desc=True).order("id", desc=True)
+
+    return _paged_fetch(_build, label="list_vocab", user_id=user_id)
+
+
+def _fetch_srs_lookup(
+    sb,
+    user_id: str,
+    vocabulary_ids: Sequence[str] | None = None,
+) -> dict:
+    """Return a {vocabulary_id: srs_row} dict for flashcard_reviews rows owned
+    by `user_id`, scoped to `vocabulary_ids` when provided or paged to avoid
+    PostgREST's 1000-row cap for full-bank reads.
 
     Caller passes the user-scoped Supabase client so RLS gates the
     query — a malicious caller can't trick us into leaking another
     user's review state.
     """
-    result = (
-        sb.table("flashcard_reviews")
-        .select(
-            "vocabulary_id, interval_days, lapse_count, review_count, "
-            "ease_factor, next_review_at, last_reviewed_at",
+    if vocabulary_ids is not None:
+        target_ids = list(dict.fromkeys(vid for vid in vocabulary_ids if vid))
+        if not target_ids:
+            return {}
+        if len(target_ids) == 1:
+            result = (
+                sb.table("flashcard_reviews")
+                .select(_SRS_SELECT_COLS)
+                .eq("user_id", user_id)
+                .eq("vocabulary_id", target_ids[0])
+                .limit(1)
+                .execute()
+            )
+            rows = list(getattr(result, "data", None) or [])
+            return {row["vocabulary_id"]: row for row in rows}
+        if len(target_ids) <= _VOCAB_PAGE_SIZE:
+            first_query = (
+                sb.table("flashcard_reviews")
+                .select(_SRS_SELECT_COLS)
+                .eq("user_id", user_id)
+            )
+            if hasattr(first_query, "in_"):
+                rows: list[dict] = []
+                for start in range(0, len(target_ids), _SRS_IN_CHUNK_SIZE):
+                    chunk = target_ids[start : start + _SRS_IN_CHUNK_SIZE]
+                    query = (
+                        first_query
+                        if start == 0
+                        else sb.table("flashcard_reviews")
+                        .select(_SRS_SELECT_COLS)
+                        .eq("user_id", user_id)
+                    )
+                    res = query.in_("vocabulary_id", chunk).execute()
+                    rows.extend(list(getattr(res, "data", None) or []))
+                return {row["vocabulary_id"]: row for row in rows}
+
+    def _build():
+        return (
+            sb.table("flashcard_reviews")
+            .select(_SRS_SELECT_COLS)
+            .eq("user_id", user_id)
+            .order("vocabulary_id")
+            .order("id")
         )
-        .eq("user_id", user_id)
-        .execute()
-    )
-    return {row["vocabulary_id"]: row for row in (result.data or [])}
+
+    rows = _paged_fetch(_build, label="_fetch_srs_lookup", user_id=user_id)
+    return {row["vocabulary_id"]: row for row in rows}
 
 
 def _apply_derived_mastery(rows: list[dict], srs_lookup: dict) -> list[dict]:
@@ -190,36 +289,11 @@ async def list_vocab(
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    query = (
-        sb.table("user_vocabulary")
-        .select("*")
-        .eq("user_id", user_id)
-        .eq("is_archived", False)
-        .eq("is_skipped", False)  # PR-A: triage skips hide everywhere
-        .eq("is_pending", False)  # Sprint 10.4: pending items live behind /pending
-        .order("created_at", desc=True)
-    )
 
-    # Sprint 10.2 — `status` filter is honoured AFTER deriving mastery
-    # from SRS (the column on disk may be stale during the deprecation
-    # window). Filtering at the DB level on a deprecated column would
-    # silently drop rows whose SRS state disagrees with the column.
-    if source_type:
-        query = query.eq("source_type", source_type)
-    else:
-        # Sprint 10.1.5 — default-exclude needs_review from the main bank.
-        # The dedicated GET /needs-review endpoint surfaces those items
-        # on a separate "Needs Review" tab. When the caller passes an
-        # explicit source_type the filter is honoured (admins / tests
-        # can still inspect needs_review rows via ?source_type=needs_review).
-        query = query.neq("source_type", "needs_review")
+    rows = await run_in_threadpool(_fetch_vocab_rows, sb, user_id, source_type)
 
-    result = query.execute()
-    rows = result.data or []
-
-    # Sprint 10.2 — derive mastery from flashcard_reviews. Single
-    # round-trip lookup keyed by vocabulary_id.
-    srs_lookup = _fetch_srs_lookup(sb, user_id)
+    # Sprint 10.2 — derive mastery from flashcard_reviews across all pages.
+    srs_lookup = await run_in_threadpool(_fetch_srs_lookup, sb, user_id)
     rows = _apply_derived_mastery(rows, srs_lookup)
 
     if status:
@@ -240,6 +314,25 @@ async def list_vocab(
 # Sprint 6.0 archived needs_review entirely; Sprint 10.1.5 reverses that
 # archival via re-enabling persistence in routers/grading.py and routing
 # the items here instead of letting them pollute the main bank.
+def _load_needs_review(sb, user_id: str) -> list[dict]:
+    def _build():
+        return (
+            sb.table("user_vocabulary")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("source_type", "needs_review")
+            .eq("is_archived", False)
+            .eq("is_skipped", False)
+            .eq("is_pending", False)  # Sprint 10.4
+            .order("created_at", desc=True)
+            .order("id", desc=True)
+        )
+
+    rows = _paged_fetch(_build, label="list_needs_review", user_id=user_id)
+    srs_lookup = _fetch_srs_lookup(sb, user_id, [r["id"] for r in rows if r.get("id")])
+    return _apply_derived_mastery(rows, srs_lookup)
+
+
 @router.get("/needs-review")
 async def list_needs_review(authorization: str | None = Header(default=None)):
     user = await _require_auth(authorization)
@@ -250,26 +343,7 @@ async def list_needs_review(authorization: str | None = Header(default=None)):
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    result = (
-        sb.table("user_vocabulary")
-        .select("*")
-        .eq("user_id", user_id)
-        .eq("source_type", "needs_review")
-        .eq("is_archived", False)
-        .eq("is_skipped", False)
-        .eq("is_pending", False)  # Sprint 10.4
-        .order("created_at", desc=True)
-        .execute()
-    )
-    rows = result.data or []
-
-    # Sprint 10.2 — derive mastery_status for parity with the main bank.
-    # Needs-review items rarely have flashcard_reviews rows in practice
-    # (they're triage candidates, not yet reviewed), but the API shape
-    # must stay consistent so the frontend can render without surface
-    # branching.
-    srs_lookup = _fetch_srs_lookup(sb, user_id)
-    rows = _apply_derived_mastery(rows, srs_lookup)
+    rows = await run_in_threadpool(_load_needs_review, sb, user_id)
 
     _fire_event("vocab_needs_review_viewed", {"source": "api"}, user_id)
     return rows
@@ -664,6 +738,36 @@ async def restore_vocab(
 
 # ── GET /stats ────────────────────────────────────────────────────────────────
 
+def _load_vocab_stats(sb, user_id: str) -> dict[str, int]:
+    def _build():
+        return (
+            sb.table("user_vocabulary")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("is_archived", False)
+            .eq("is_skipped", False)  # PR-A: skipped rows don't count anywhere
+            .eq("is_pending", False)  # Sprint 10.4: pending items count as "not yet in bank"
+            .order("id")
+        )
+
+    vocab_rows = _paged_fetch(_build, label="get_vocab_stats", user_id=user_id)
+    total = len(vocab_rows)
+    if total == 0:
+        return {"total": 0, "learning": 0, "mastered": 0}
+
+    vocab_ids = [r["id"] for r in vocab_rows if r.get("id")]
+    srs_lookup = _fetch_srs_lookup(
+        sb,
+        user_id,
+        vocab_ids if len(vocab_ids) <= _SRS_IN_CHUNK_SIZE else None,
+    )
+    mastered = sum(
+        1 for r in vocab_rows
+        if derive_mastery_status(srs_lookup.get(r["id"])) == "mastered"
+    )
+    return {"total": total, "learning": total - mastered, "mastered": mastered}
+
+
 @router.get("/stats")
 async def get_vocab_stats(authorization: str | None = Header(default=None)):
     user = await _require_auth(authorization)
@@ -678,27 +782,29 @@ async def get_vocab_stats(authorization: str | None = Header(default=None)):
     # stats card on home.html consistent with what the bank list shows.
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    rows = (
-        sb.table("user_vocabulary")
-        .select("id")
-        .eq("user_id", user_id)
-        .eq("is_archived", False)
-        .eq("is_skipped", False)  # PR-A: skipped rows don't count anywhere
-        .eq("is_pending", False)  # Sprint 10.4: pending items count as "not yet in bank"
-        .execute()
-    )
-    vocab_rows = rows.data or []
-    srs_lookup = _fetch_srs_lookup(sb, user_id)
-
-    total = len(vocab_rows)
-    mastered = sum(
-        1 for r in vocab_rows
-        if derive_mastery_status(srs_lookup.get(r["id"])) == "mastered"
-    )
-    return {"total": total, "learning": total - mastered, "mastered": mastered}
+    return await run_in_threadpool(_load_vocab_stats, sb, user_id)
 
 
 # ── GET /recent — Items from a specific session ───────────────────────────────
+
+def _load_recent_vocab(sb, user_id: str, session_id: str) -> list[dict]:
+    def _build():
+        return (
+            sb.table("user_vocabulary")
+            .select("id, headword, source_type")
+            .eq("user_id", user_id)
+            .eq("session_id", session_id)
+            .eq("is_archived", False)
+            .eq("is_skipped", False)  # PR-A: skipped vocab hidden from session lookups too
+            .eq("is_pending", False)  # Sprint 10.4: pending items hidden from session lookups
+            .order("created_at", desc=False)
+            .order("id", desc=False)
+        )
+
+    rows = _paged_fetch(_build, label="get_recent_vocab", user_id=user_id)
+    srs_lookup = _fetch_srs_lookup(sb, user_id, [r["id"] for r in rows if r.get("id")])
+    return _apply_derived_mastery(rows, srs_lookup)
+
 
 @router.get("/recent")
 async def get_recent_vocab(
@@ -717,25 +823,7 @@ async def get_recent_vocab(
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    result = (
-        sb.table("user_vocabulary")
-        .select("id, headword, source_type")
-        .eq("user_id", user_id)
-        .eq("session_id", session_id)
-        .eq("is_archived", False)
-        .eq("is_skipped", False)  # PR-A: skipped vocab hidden from session lookups too
-        .eq("is_pending", False)  # Sprint 10.4: pending items hidden from session lookups
-        .order("created_at", desc=False)
-        .execute()
-    )
-
-    # Sprint 10.2 — toast notification shows mastery, derive for parity.
-    # Recent-from-session items rarely have SRS rows yet (capture
-    # happens before any review), so most rows derive to 'learning';
-    # still cheaper + simpler than branching the response shape.
-    rows = result.data or []
-    srs_lookup = _fetch_srs_lookup(sb, user_id)
-    return _apply_derived_mastery(rows, srs_lookup)
+    return await run_in_threadpool(_load_recent_vocab, sb, user_id, session_id)
 
 
 # ── GET /recent-updates — Aggregate of recent vocab events ───────────────────
@@ -910,6 +998,23 @@ async def export_user_vocabulary(
 
 # ── GET /{id} — Detail ────────────────────────────────────────────────────────
 
+def _load_vocab_detail(sb, user_id: str, vocab_id: str) -> dict | None:
+    row = (
+        sb.table("user_vocabulary")
+        .select("*")
+        .eq("id", vocab_id)
+        .eq("user_id", user_id)
+        .eq("is_skipped", False)  # PR-A: skipped rows 404 just like archived
+        .eq("is_pending", False)  # Sprint 10.4: pending rows reachable only via /pending
+        .limit(1)
+        .execute()
+    )
+    if not row.data:
+        return None
+    srs_lookup = _fetch_srs_lookup(sb, user_id, [vocab_id])
+    return _apply_derived_mastery([row.data[0]], srs_lookup)[0]
+
+
 @router.get("/{vocab_id}")
 async def get_vocab_detail(
     vocab_id: str,
@@ -923,25 +1028,9 @@ async def get_vocab_detail(
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    row = (
-        sb.table("user_vocabulary")
-        .select("*")
-        .eq("id", vocab_id)
-        .eq("user_id", user_id)
-        .eq("is_skipped", False)  # PR-A: skipped rows 404 just like archived
-        .eq("is_pending", False)  # Sprint 10.4: pending rows reachable only via /pending
-        .limit(1)
-        .execute()
-    )
-
-    if not row.data:
+    detail = await run_in_threadpool(_load_vocab_detail, sb, user_id, vocab_id)
+    if detail is None:
         raise HTTPException(404, "Vocab entry not found")
-
-    # Sprint 10.2 — derive mastery from SRS for detail-page parity with
-    # the list endpoint. One extra round-trip on the detail path is
-    # acceptable (single-row latency budget is loose).
-    srs_lookup = _fetch_srs_lookup(sb, user_id)
-    detail = _apply_derived_mastery([row.data[0]], srs_lookup)[0]
 
     _fire_event("vocab_bank_entry_clicked", {"vocab_id": vocab_id, "status": detail.get("mastery_status")}, user_id)
     return detail
@@ -1184,21 +1273,12 @@ async def add_vocab_manual(
 #   ease_factor   = unchanged
 #   next_review_at = now
 #   last_reviewed_at = unchanged (we don't fake a review)
-@router.patch("/{vocab_id}")
-async def update_vocab_status(
+def _apply_vocab_status_update(
+    sb,
+    user_id: str,
     vocab_id: str,
-    body: VocabUpdateStatusRequest,
-    authorization: str | None = Header(default=None),
-):
-    user = await _require_auth(authorization)
-    user_id = user["id"]
-
-    if not _vocab_bank_enabled(user_id):
-        raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
-
-    token = _token_from_header(authorization)
-    sb = _user_sb(token)
-
+    mastered: bool,
+) -> tuple[str, str]:
     # Ownership gate: confirm the vocab row exists and belongs to the
     # caller (RLS would also block, but a 404 is clearer than an
     # empty-update silent-success). Sprint 10.4: pending items are
@@ -1216,14 +1296,14 @@ async def update_vocab_status(
     if not existing_vocab.data:
         raise HTTPException(404, "Vocab entry not found")
 
-    existing_srs_lookup = _fetch_srs_lookup(sb, user_id)
+    existing_srs_lookup = _fetch_srs_lookup(sb, user_id, [vocab_id])
     existing_srs = existing_srs_lookup.get(vocab_id)
     mastery_before = derive_mastery_status(existing_srs)
 
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
-    if body.mastered:
+    if mastered:
         # Bump to mastered threshold.
         days_ahead = MASTERED_MIN_INTERVAL_DAYS
         next_review = (now + timedelta(days=days_ahead)).isoformat()
@@ -1273,6 +1353,30 @@ async def update_vocab_status(
     # upserted SRS row and return it. Frontend (my-vocab.js) keys off
     # `mastery_status` in the response, so the contract stays intact.
     mastery_after = derive_mastery_status(upsert_row)
+    return mastery_before, mastery_after
+
+
+@router.patch("/{vocab_id}")
+async def update_vocab_status(
+    vocab_id: str,
+    body: VocabUpdateStatusRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_auth(authorization)
+    user_id = user["id"]
+
+    if not _vocab_bank_enabled(user_id):
+        raise HTTPException(403, "Vocab Bank feature is not enabled for this account")
+
+    token = _token_from_header(authorization)
+    sb = _user_sb(token)
+    mastery_before, mastery_after = await run_in_threadpool(
+        _apply_vocab_status_update,
+        sb,
+        user_id,
+        vocab_id,
+        body.mastered,
+    )
 
     _fire_event("vocab_bank_entry_reviewed", {
         "vocab_id":       vocab_id,

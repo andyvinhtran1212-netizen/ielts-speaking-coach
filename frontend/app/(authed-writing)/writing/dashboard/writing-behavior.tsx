@@ -39,6 +39,7 @@ import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
 import { createWritingRoomController, type RoomHost, type WritingRoomController } from './writing-exam-room-controller';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { coreOperationHeaders, coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { createWritingAdmissionController, clearWritingAdmissionIntents, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 import { admitCorePlayer, corePlayerUrl } from '@/lib/core-player-affinity.mjs';
@@ -48,17 +49,36 @@ import {
 } from '@/lib/writing-empty-profile.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { getBrowserJson } from '@/lib/browser-api';
-import { normalizeWritingContentList } from '@/lib/writing-content-navigation.mjs';
+import { normalizeWritingContentList, WRITING_LIBRARY_MARKER } from '@/lib/writing-content-navigation.mjs';
 import { createWritingContentDialog } from '@/lib/writing-content-dialog';
 import { getWithTimeout, withDeadline } from '@/lib/request-with-timeout.mjs';
 import { renderTipBody, upgradeTipWhenRendererArrives, waitForTipRenderer } from '@/lib/writing-tip-markdown.mjs';
 import { writingTipMatchesFilters } from '@/lib/writing-tip-filter.mjs';
+import {
+  filterPromptBank,
+  promptBankDifficulties,
+  promptBankDifficultyLabel,
+  promptBankFacetCounts,
+  promptBankTaskCounts,
+  promptBankTopics,
+} from '@/lib/writing-prompt-bank-model.mjs';
 import {
   clearWritingBootstrapError,
   runWritingBootstrap,
   showWritingBootstrapError,
 } from '@/lib/writing-dashboard-bootstrap.mjs';
 import type { WritingBootstrapView } from '@/lib/writing-dashboard-bootstrap.mjs';
+import {
+  clearForeignTask2Outlines,
+  clearTask2Outline,
+  extractCopiedOutlineText,
+  hasMatchingTask2OutlineTips,
+  isOutlineCopyPaste,
+  isSelfPracticeTask2,
+  readTask2Outline,
+  shouldCollapseOutlineByDefault,
+  writeTask2Outline,
+} from '@/lib/writing-task2-outline.mjs';
 import { writingGreetingParts, writingStudentCode } from '@/lib/writing-dashboard-student.mjs';
 import { buildAssignmentDeadlineHtml, formatWritingDeadline } from '@/lib/writing-assignment-deadline.mjs';
 import { registerDraftSaver } from '@/lib/auth/draft-savers.mjs';
@@ -117,6 +137,8 @@ type PageState = {
   allPrompts: any[];
   pbRendered: boolean;
   pbFilter: string;
+  pbTopicFilter: string;
+  pbDifficultyFilter: string;
   selfPractice: SelfPracticeEligibility | null;
   selfPracticeLoading: boolean;
   writingPermitted: boolean;
@@ -139,7 +161,7 @@ function createPageState(): PageState {
   return {
     allEssays: [], currentFilter: 'all', allTips: [], tipsLoaded: false,
     tipFilter: 'all', tipTypeFilter: 'all', allPrompts: [], pbRendered: false,
-    pbFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
+    pbFilter: 'all', pbTopicFilter: 'all', pbDifficultyFilter: 'all', selfPractice: null, selfPracticeLoading: false, writingPermitted: true, dead: false, generation: 0,
     tipsRequest: 0, promptRequest: 0, contentNavigation: null, dismissedDeliveredIds: new Set<string>(),
   };
 }
@@ -494,6 +516,129 @@ function hideDraftSaveError() {
 // acknowledged yet. See lib/writing-local-draft.mjs for the rules.
 function draftStorage(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
+}
+
+function outlineStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+function outlineElements() {
+  return {
+    panel: $('sp-outline-panel') as HTMLDetailsElement | null,
+    fields: $('sp-outline-fields'),
+    thesis: $('sp-outline-thesis') as HTMLTextAreaElement | null,
+    body1: $('sp-outline-body1') as HTMLTextAreaElement | null,
+    body2: $('sp-outline-body2') as HTMLTextAreaElement | null,
+    samplesLink: $('sp-outline-samples-link') as HTMLAnchorElement | null,
+  };
+}
+
+function readOutlineDomValues(ms?: ModalState) {
+  const { thesis, body1, body2 } = outlineElements();
+  return {
+    thesis: thesis?.value || '',
+    body1: body1?.value || '',
+    body2: body2?.value || '',
+    hasExternalPaste: Boolean(ms?.selfPractice?.outlineHasExternalPaste),
+  };
+}
+
+function resetOutlinePanel(ms?: ModalState) {
+  const { panel, thesis, body1, body2, samplesLink } = outlineElements();
+  if (ms?.selfPractice) {
+    ms.selfPractice.lastOutlineCopy = null;
+    ms.selfPractice.lastManagedOpen = false;
+    ms.selfPractice.outlineHasExternalPaste = false;
+  }
+  if (panel) {
+    panel.classList.add('hidden');
+    panel.open = false;
+  }
+  if (thesis) thesis.value = '';
+  if (body1) body1.value = '';
+  if (body2) body2.value = '';
+  if (samplesLink) samplesLink.classList.add('hidden');
+}
+
+function trackOutlineOpen(sp: SelfPracticeModalSession) {
+  if (!sp || sp.outlineOpenTracked) return;
+  sp.outlineOpenTracked = true;
+  try {
+    if ((window as any).api?.post) {
+      (window as any).api.post('/api/analytics/events', {
+        event_name: 'writing_sp_outline_open',
+        event_data: {
+          session_id: sp.sessionId,
+          prompt_id: sp.promptId,
+          task_type: 'task2',
+        },
+      }).catch(() => {});
+    }
+  } catch {}
+}
+
+function updateOutlineSamplesLink(ms: ModalState, sp: SelfPracticeModalSession, isCurrent: () => boolean) {
+  const { samplesLink } = outlineElements();
+  if (!samplesLink) return;
+  if (ms.page.tipsLoaded) {
+    samplesLink.classList.toggle('hidden', !hasMatchingTask2OutlineTips(ms.page.allTips));
+    return;
+  }
+  samplesLink.classList.add('hidden');
+  void getBrowserJson('/api/writing/tips')
+    .then((data) => {
+      if (!isCurrent() || ms.page.dead || ms.selfPractice !== sp) return;
+      const items = normalizeWritingContentList('tip', data);
+      ms.page.allTips = items;
+      ms.page.tipsLoaded = true;
+      renderTips(ms.page);
+      samplesLink.classList.toggle('hidden', !hasMatchingTask2OutlineTips(items));
+    })
+    .catch(() => {
+      if (!isCurrent() || ms.page.dead || ms.selfPractice !== sp) return;
+      samplesLink.classList.add('hidden');
+    });
+}
+
+function isActiveSelfPracticeTask2(ms: ModalState, sp: SelfPracticeModalSession | null = ms.selfPractice): boolean {
+  return isSelfPracticeTask2({
+    selfPractice: sp,
+    assignmentId: ms.assignmentId,
+    composeScratchpad: ms.composeScratchpad,
+    room: ms.room,
+    taskType: sp?.taskType,
+    examOnly: sp?.examOnly,
+  });
+}
+
+function syncOutlinePanel(ms: ModalState, sp: SelfPracticeModalSession, isCurrent: () => boolean) {
+  if (!isActiveSelfPracticeTask2(ms, sp)) {
+    resetOutlinePanel(ms);
+    return;
+  }
+  const { panel, thesis, body1, body2 } = outlineElements();
+  if (!panel) return;
+  const saved = readTask2Outline(outlineStorage(), ms.accountId, sp.sessionId);
+  sp.outlineHasExternalPaste = Boolean(saved?.hasExternalPaste);
+  if (thesis) thesis.value = saved?.thesis || '';
+  if (body1) body1.value = saved?.body1 || '';
+  if (body2) body2.value = saved?.body2 || '';
+  const openByDefault = !shouldCollapseOutlineByDefault(typeof window !== 'undefined' ? window : null);
+  sp.lastManagedOpen = openByDefault;
+  panel.open = openByDefault;
+  panel.classList.remove('hidden');
+  updateOutlineSamplesLink(ms, sp, isCurrent);
+}
+
+function syncTipFilterChips(ps: PageState) {
+  for (const [attribute, value] of [
+    ['data-tip-filter', ps.tipFilter],
+    ['data-tip-type-filter', ps.tipTypeFilter],
+  ]) {
+    document.querySelectorAll(`[${attribute}]`).forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute(attribute) === value);
+    });
+  }
 }
 
 const SCRATCHPAD_DRAFT_ID = '__library_compose__';
@@ -1167,6 +1312,16 @@ function spHooks(): SelfPracticeUiHooks {
         renderPromptBank(targetMs.page, targetMs);
       }
     },
+    resetOutlinePanel: (targetMs) => {
+      resetOutlinePanel(targetMs);
+    },
+    syncOutlinePanel: (targetMs, sp, isCurrent) => {
+      syncOutlinePanel(targetMs, sp, isCurrent);
+    },
+    clearOutlineOnSubmit: (targetMs, sp) => {
+      clearTask2Outline(outlineStorage(), targetMs?.accountId, sp?.sessionId);
+      resetOutlinePanel(targetMs);
+    },
     taskLabels: TASK_LABELS,
   };
 }
@@ -1174,13 +1329,120 @@ function spHooks(): SelfPracticeUiHooks {
 function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   ps.pbRendered = true;
   renderSelfPracticeBanner($, ps.selfPractice);
+  const taskCounts: Record<string, number> = promptBankTaskCounts(ps.allPrompts);
+  const topics = promptBankTopics(ps.allPrompts);
+  const difficulties = promptBankDifficulties(ps.allPrompts);
+  if (ps.pbFilter !== 'all' && !taskCounts[ps.pbFilter]) ps.pbFilter = 'all';
+  if (ps.pbTopicFilter !== 'all' && !topics.some((topic) => topic.key === ps.pbTopicFilter)) {
+    ps.pbTopicFilter = 'all';
+  }
+  if (ps.pbDifficultyFilter !== 'all' && !difficulties.some((diff) => diff.key === ps.pbDifficultyFilter)) {
+    ps.pbDifficultyFilter = 'all';
+  }
+  const facetCounts = promptBankFacetCounts(ps.allPrompts, {
+    taskType: ps.pbFilter,
+    topic: ps.pbTopicFilter,
+    difficulty: ps.pbDifficultyFilter,
+  });
+  document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
+    const key = btn.getAttribute('data-pb-filter') || 'all';
+    const hideTab = key !== 'all' && ps.allPrompts.length > 0 && !taskCounts[key];
+    const isActive = key === ps.pbFilter;
+    btn.hidden = hideTab;
+    btn.classList.toggle('hidden', hideTab);
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+
+  const activeEl = typeof document !== 'undefined' && typeof (document.activeElement as HTMLElement | null)?.closest === 'function'
+    ? (document.activeElement as HTMLElement)
+    : null;
+
+  const topicRow = $('pb-topic-filters');
+  const focusedTopic = topicRow && activeEl && typeof topicRow.contains === 'function' && topicRow.contains(activeEl)
+    ? activeEl.closest<HTMLElement>('[data-pb-topic]')?.getAttribute('data-pb-topic')
+    : null;
+  if (topicRow) {
+    if (topics.length === 0) {
+      topicRow.classList.add('hidden');
+      topicRow.replaceChildren();
+    } else {
+      topicRow.classList.remove('hidden');
+      topicRow.innerHTML = '<span class="pb-chip-row__label">Chủ đề</span>'
+        + [{ key: 'all', label: 'Tất cả' }, ...topics].map((item) => {
+          const isActive = ps.pbTopicFilter === item.key;
+          const count = item.key === 'all' ? facetCounts.topics.all : (facetCounts.topics[item.key] || 0);
+          const disabledAttr = item.key !== 'all' && !isActive && count === 0 ? ' disabled' : '';
+          return '<button type="button" class="essay-filter-btn' + (isActive ? ' is-active' : '') + '"'
+            + ' data-pb-topic="' + escapeHtml(item.key) + '"'
+            + ' aria-pressed="' + (isActive ? 'true' : 'false') + '"'
+            + disabledAttr + '>'
+            + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>';
+        }).join('');
+      if (focusedTopic != null) {
+        const nextBtn = Array.from(topicRow.querySelectorAll<HTMLElement>('[data-pb-topic]'))
+          .find((btn) => btn.getAttribute('data-pb-topic') === focusedTopic);
+        if (typeof nextBtn?.focus === 'function') nextBtn.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  const diffRow = $('pb-difficulty-filters');
+  const focusedDifficulty = diffRow && activeEl && typeof diffRow.contains === 'function' && diffRow.contains(activeEl)
+    ? activeEl.closest<HTMLElement>('[data-pb-difficulty]')?.getAttribute('data-pb-difficulty')
+    : null;
+  if (diffRow) {
+    if (difficulties.length === 0) {
+      diffRow.classList.add('hidden');
+      diffRow.replaceChildren();
+    } else {
+      diffRow.classList.remove('hidden');
+      diffRow.innerHTML = '<span class="pb-chip-row__label">Độ khó</span>'
+        + [{ key: 'all', label: 'Tất cả' }, ...difficulties].map((item) => {
+          const isActive = ps.pbDifficultyFilter === item.key;
+          const count = item.key === 'all' ? facetCounts.difficulties.all : (facetCounts.difficulties[item.key] || 0);
+          const disabledAttr = item.key !== 'all' && !isActive && count === 0 ? ' disabled' : '';
+          return '<button type="button" class="essay-filter-btn' + (isActive ? ' is-active' : '') + '"'
+            + ' data-pb-difficulty="' + escapeHtml(item.key) + '"'
+            + ' aria-pressed="' + (isActive ? 'true' : 'false') + '"'
+            + disabledAttr + '>'
+            + '<span class="filter-label">' + escapeHtml(item.label) + '</span></button>';
+        }).join('');
+      if (focusedDifficulty != null) {
+        const nextBtn = Array.from(diffRow.querySelectorAll<HTMLElement>('[data-pb-difficulty]'))
+          .find((btn) => btn.getAttribute('data-pb-difficulty') === focusedDifficulty);
+        if (typeof nextBtn?.focus === 'function') nextBtn.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  revealPromptBankChips();
+
   const list = $('pb-list');
   if (!list) return;
-  const filtered = ps.pbFilter === 'all'
-    ? ps.allPrompts
-    : ps.allPrompts.filter((p: any) => p.task_type === ps.pbFilter);
+  const filtered = filterPromptBank(ps.allPrompts, {
+    taskType: ps.pbFilter,
+    topic: ps.pbTopicFilter,
+    difficulty: ps.pbDifficultyFilter,
+  });
   if (!filtered.length) {
-    list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
+    const hasFacetFilter = ps.pbTopicFilter !== 'all' || ps.pbDifficultyFilter !== 'all';
+    if (hasFacetFilter) {
+      list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào khớp cả ba lựa chọn.</p>'
+        + '<button type="button" class="wd-retry-btn" data-pb-clear-facets="1">Bỏ lọc chủ đề và độ khó</button></div>';
+      const resetBtn = list.querySelector<HTMLButtonElement>('[data-pb-clear-facets]');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+          ps.pbTopicFilter = 'all';
+          ps.pbDifficultyFilter = 'all';
+          renderPromptBank(ps, activeMs);
+          const activeTaskBtn = document.querySelector<HTMLElement>('[data-pb-filter].is-active');
+          if (typeof activeTaskBtn?.focus === 'function') activeTaskBtn.focus({ preventScroll: true });
+        });
+      }
+    } else {
+      list.innerHTML = '<div class="wd-empty wd-empty--compact"><p class="wd-empty__hint">Không có đề nào trong nhóm này.</p></div>';
+    }
     return;
   }
   const sp = ps.selfPractice;
@@ -1188,7 +1450,8 @@ function renderPromptBank(ps: PageState, activeMs?: ModalState) {
   const activeMap = new Map((sp?.activeSessions || []).map((s: any) => [s.promptId, s]));
   list.innerHTML = filtered.map((p: any) => {
     const taskPill = '<span class="pill pill-wait">' + escapeHtml(PB_TASK_LABELS[p.task_type] || p.task_type) + '</span>';
-    const diff = p.difficulty ? '<span class="tip-card__cat">' + escapeHtml(p.difficulty) + '</span>' : '';
+    const diffLabel = promptBankDifficultyLabel(p.difficulty);
+    const diff = diffLabel ? '<span class="tip-card__cat">' + escapeHtml(diffLabel) + '</span>' : '';
     const imgFlag = p.prompt_image_url || p.has_prompt_image ? ' 🖼️' : '';
     const existing = activeMap.get(String(p.id));
     const writeBtn = canPractice
@@ -1234,9 +1497,25 @@ function wirePromptFilterTabs(ps: PageState, ms: ModalState, on: ListenerRegistr
   btns.forEach((btn) => {
     on(btn, 'click', () => {
       ps.pbFilter = btn.getAttribute('data-pb-filter') || 'all';
-      btns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      btns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
       renderPromptBank(ps, ms);
     });
+  });
+  on($('pb-topic-filters'), 'click', (event: Event) => {
+    const target = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-pb-topic]');
+    if (!target || target.disabled) return;
+    ps.pbTopicFilter = target.getAttribute('data-pb-topic') || 'all';
+    renderPromptBank(ps, ms);
+  });
+  on($('pb-difficulty-filters'), 'click', (event: Event) => {
+    const target = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-pb-difficulty]');
+    if (!target || target.disabled) return;
+    ps.pbDifficultyFilter = target.getAttribute('data-pb-difficulty') || 'all';
+    renderPromptBank(ps, ms);
   });
 }
 
@@ -1256,7 +1535,8 @@ function renderPromptModal(p: any) {
   const titleEl = $('tip-modal-title');
   if (titleEl) titleEl.textContent = p.title?.trim() || 'Đề bài';
   const meta = [PB_TASK_LABELS[p.task_type] || p.task_type];
-  if (p.difficulty) meta.push(p.difficulty);
+  const diffLabel = promptBankDifficultyLabel(p.difficulty);
+  if (diffLabel) meta.push(diffLabel);
   const metaEl = $('tip-modal-meta');
   if (metaEl) metaEl.textContent = meta.join(' · ');
   // Charts are private: the backend signs them only for a signed-in active
@@ -1730,6 +2010,12 @@ function setupAntiPaste(textarea: HTMLTextAreaElement, ms: ModalState, on: Liste
     }
 
     if (len >= PASTE_LOG_THRESHOLD && ms.selfPractice) {
+      if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
+        if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
+          ms.selfPractice.lastOutlineCopy = null;
+        }
+        return;
+      }
       recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
       return;
     }
@@ -1921,7 +2207,8 @@ async function submitFromModal(ms: ModalState, force: boolean, softCheck?: (text
       await Promise.all([loadAssignments((window as any).api, ms), loadEssays((window as any).api, ms)]);
     } else if (isDefinitiveSubmitRejection(err)) {
       helper.remove(accountId, assignmentId);
-      showSubmissionNotice('error', 'Không nộp được bài: ' + ((err && err.message) || 'yêu cầu bị từ chối'));
+      const rejection = learnerErrorMessage(err, 'yêu cầu bị từ chối');
+      if (rejection) showSubmissionNotice('error', 'Không nộp được bài: ' + rejection);
     } else {
       if (ms.draftRecovery === 'offered') {
         ms.draftRecovery = 'receipt_pending';
@@ -1978,6 +2265,7 @@ function closeModal(ms: ModalState) {
   if (modal) modal.classList.add('hidden');
   hideModalNotice();
   hideDraftSaveError();
+  resetOutlinePanel(ms);
   const wasScratchpad = ms.composeScratchpad;
   ms.assignmentId = null;
   ms.selfPractice = null;
@@ -2033,6 +2321,7 @@ function openScratchpadComposer(ms: ModalState) {
   hideSpellPanel();
   hideModalNotice();
   hideDraftSaveError();
+  resetOutlinePanel(ms);
   $('modal-timer')?.classList.add('hidden');
   $('modal-instructions')?.classList.add('hidden');
   $('modal-archived')?.classList.add('hidden');
@@ -2146,6 +2435,7 @@ function renderModal(data: any, ms: ModalState, freshTimer: any, readOnly: boole
   const timer = freshTimer || data.timer || {};
 
   ms.allowSoftCheck = !!assignment.allow_soft_check;
+  resetOutlinePanel(ms);
 
   const titleEl = $('modal-title');
   if (titleEl) titleEl.textContent = prompt.title || 'Làm bài';
@@ -2328,6 +2618,7 @@ async function openExamRoom(assignmentId: string, win: any, api: any, ms: ModalS
   ms.workspaceReady = false;
   ms.dead = false;
   hideSubmissionNotice();
+  resetOutlinePanel(ms);
   const openGeneration = ++ms.openGeneration;
   const isCurrent = () => ms.accountId === accountId && ms.assignmentId === assignmentId && !ms.dead && ms.openGeneration === openGeneration;
   const refreshLists = async () => { await Promise.all([loadAssignments(api, ms), loadEssays(api, ms)]); };
@@ -2450,6 +2741,7 @@ async function openSubmitModal(
   if (staleTextarea) staleTextarea.value = '';
   hideModalNotice();
   hideDraftSaveError();
+  resetOutlinePanel(ms);
   ms.allowSoftCheck = false;
   ms.dead = false;
   const accountId = ms.accountId;
@@ -2650,13 +2942,28 @@ async function loadEssays(api: any, ms: ModalState): Promise<boolean> {
 }
 
 // Horizontal-only reveal: scrollIntoView would also scroll the page vertically.
-function revealActiveTab(tabs: HTMLElement) {
-  const active = tabs.querySelector<HTMLElement>('.tab-btn.active:not([hidden])');
+function revealActiveTab(tabs: HTMLElement, selector = '.tab-btn.active:not([hidden])') {
+  const active = tabs.querySelector<HTMLElement>(selector);
   if (!active) return;
   const item = active.getBoundingClientRect();
   const strip = tabs.getBoundingClientRect();
   if (item.left < strip.left) tabs.scrollLeft -= strip.left - item.left;
   else if (item.right > strip.right) tabs.scrollLeft += item.right - strip.right;
+}
+
+function revealPromptBankChips() {
+  const taskStrip = $('pb-filter-tabs');
+  if (taskStrip && !taskStrip.classList.contains('hidden')) {
+    revealActiveTab(taskStrip, '.essay-filter-btn.is-active:not([hidden])');
+  }
+  const topicRow = $('pb-topic-filters');
+  if (topicRow && !topicRow.classList.contains('hidden')) {
+    revealActiveTab(topicRow, '.essay-filter-btn.is-active:not([hidden])');
+  }
+  const diffRow = $('pb-difficulty-filters');
+  if (diffRow && !diffRow.classList.contains('hidden')) {
+    revealActiveTab(diffRow, '.essay-filter-btn.is-active:not([hidden])');
+  }
 }
 
 function setTabActive(tab: string, ps: PageState, api: any) {
@@ -2683,6 +2990,7 @@ function setTabActive(tab: string, ps: PageState, api: any) {
   if (contEssays) contEssays.classList.toggle('hidden', tab !== 'essays');
   if (contTips) contTips.classList.toggle('hidden', tab !== 'tips');
   if (contPB) contPB.classList.toggle('hidden', tab !== 'prompt-bank');
+  if (tab === 'prompt-bank') revealPromptBankChips();
 
   // The bounded content controller owns canonical reads on tab/history changes.
 }
@@ -2847,9 +3155,23 @@ export function WritingBehavior() {
     ps.tipsLoaded = false;
     ps.allPrompts = [];
     ps.pbRendered = false;
-    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.currentFilter = 'all';
+    ps.tipFilter = 'all'; ps.tipTypeFilter = 'all'; ps.pbFilter = 'all'; ps.pbTopicFilter = 'all'; ps.pbDifficultyFilter = 'all'; ps.currentFilter = 'all';
     document.querySelectorAll('.essay-filter-btn[data-filter]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-filter') === 'all');
+    });
+    document.querySelectorAll<HTMLElement>('[data-pb-filter]').forEach((btn) => {
+      const active = btn.getAttribute('data-pb-filter') === 'all';
+      btn.hidden = false;
+      btn.classList.remove('hidden');
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    ['pb-topic-filters', 'pb-difficulty-filters'].forEach((id) => {
+      const row = $(id);
+      if (row) {
+        row.classList.add('hidden');
+        row.replaceChildren();
+      }
     });
     ps.contentNavigation?.dispose(); ps.contentNavigation = null;
     ['tips-list', 'pb-list', 'tip-modal-body'].forEach(id => $(id)?.replaceChildren());
@@ -2897,6 +3219,7 @@ export function WritingBehavior() {
     ms.dead = false;
     ms.accountId = user.id;
     clearForeignLocalDrafts(draftStorage(), user.id);
+    clearForeignTask2Outlines(outlineStorage(), user.id);
 
     const cleanups: Array<() => void> = [];
     const on = (el: Element | Document | null, ev: string, fn: any) => {
@@ -2904,7 +3227,10 @@ export function WritingBehavior() {
       el.addEventListener(ev, fn);
       cleanups.push(() => el.removeEventListener(ev, fn));
     };
-    on(document, 'av-chrome-signed-out', () => { clearForeignLocalDrafts(draftStorage(), null); });
+    on(document, 'av-chrome-signed-out', () => {
+      clearForeignLocalDrafts(draftStorage(), null);
+      clearForeignTask2Outlines(outlineStorage(), null);
+    });
     // R119 (ENROLL-0060 FR-052): when the server says another device took
     // the session, AuthProvider runs this before the local sign-out. It keeps
     // the open editor's text in this tab; `false` (nothing open or blank)
@@ -2938,6 +3264,7 @@ export function WritingBehavior() {
           // Late tab/count reads may resize the strip while the learner is
           // reading below it. Adjust this scroller without moving the page.
           revealActiveTab(tabs);
+          if (!$('content-prompt-bank')?.classList.contains('hidden')) revealPromptBankChips();
           updateOverflow();
         });
         resize.observe(tabs);
@@ -2972,12 +3299,29 @@ export function WritingBehavior() {
             });
           }
         },
-        filters: () => ({ tipFilter: ps.tipFilter, tipTypeFilter: ps.tipTypeFilter, pbFilter: ps.pbFilter }),
+        filters: () => ({
+          tipFilter: ps.tipFilter,
+          tipTypeFilter: ps.tipTypeFilter,
+          pbFilter: ps.pbFilter,
+          pbTopicFilter: ps.pbTopicFilter,
+          pbDifficultyFilter: ps.pbDifficultyFilter,
+        }),
         restoreFilters: filters => {
-          Object.assign(ps, { tipFilter: filters.tipFilter, tipTypeFilter: filters.tipTypeFilter, pbFilter: filters.pbFilter });
+          Object.assign(ps, {
+            tipFilter: filters.tipFilter,
+            tipTypeFilter: filters.tipTypeFilter,
+            pbFilter: filters.pbFilter,
+            pbTopicFilter: filters.pbTopicFilter || 'all',
+            pbDifficultyFilter: filters.pbDifficultyFilter || 'all',
+          });
           for (const [attribute, value] of [['data-tip-filter', ps.tipFilter], ['data-tip-type-filter', ps.tipTypeFilter], ['data-pb-filter', ps.pbFilter]]) {
-            document.querySelectorAll(`[${attribute}]`).forEach(btn => btn.classList.toggle('is-active', btn.getAttribute(attribute) === value));
+            document.querySelectorAll(`[${attribute}]`).forEach((btn) => {
+              const active = btn.getAttribute(attribute) === value;
+              btn.classList.toggle('is-active', active);
+              if (attribute === 'data-pb-filter') btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
           }
+          if (ps.pbRendered) renderPromptBank(ps, ms);
         },
       });
       contentNavigation = nav;
@@ -3029,6 +3373,95 @@ export function WritingBehavior() {
         setupAntiPaste(textarea, ms, on);
       }
 
+      const outlineEls = outlineElements();
+      if (outlineEls.panel) {
+        on(outlineEls.panel, 'toggle', () => {
+          if (!ms.workspaceReady || ms.dead || !ms.selfPractice) return;
+          const sp = ms.selfPractice;
+          const isOpen = outlineEls.panel!.open;
+          if (isOpen === sp.lastManagedOpen) return;
+          sp.lastManagedOpen = isOpen;
+          if (isOpen && isActiveSelfPracticeTask2(ms, sp)) {
+            trackOutlineOpen(sp);
+          }
+        });
+      }
+      for (const fieldEl of [outlineEls.thesis, outlineEls.body1, outlineEls.body2]) {
+        if (!fieldEl) continue;
+        on(fieldEl, 'input', () => {
+          if (!ms.workspaceReady || ms.dead || !ms.selfPractice || !ms.accountId) return;
+          if (!isActiveSelfPracticeTask2(ms)) return;
+          writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues(ms));
+        });
+        on(fieldEl, 'focus', () => {
+          if (!ms.workspaceReady || ms.dead || !ms.selfPractice) return;
+          if (!isActiveSelfPracticeTask2(ms)) return;
+          trackOutlineOpen(ms.selfPractice);
+        });
+        for (const evName of ['copy', 'cut'] as const) {
+          on(fieldEl, evName, () => {
+            if (!ms.selfPractice || ms.dead) return;
+            const copied = extractCopiedOutlineText(fieldEl, document);
+            if (!copied) return;
+            ms.selfPractice.lastOutlineCopy = {
+              text: copied,
+              kind: evName,
+              copiedAt: Date.now(),
+              hasExternalPaste: Boolean(ms.selfPractice.outlineHasExternalPaste),
+            };
+          });
+        }
+        on(fieldEl, 'paste', (ev: ClipboardEvent) => {
+          if (!ms.selfPractice || ms.dead) return;
+          const clip = ev.clipboardData || (window as any).clipboardData;
+          const pasted = clip ? clip.getData('text') : '';
+          const len = (pasted || '').length;
+          if (len > PASTE_BLOCK_THRESHOLD) {
+            ev.preventDefault();
+            showModalNotice('warning', 'Không dán được đoạn dài ' + len + ' ký tự vào dàn ý. Bạn hãy tự ghi ý chính.');
+            recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
+            return;
+          }
+          if (len >= PASTE_LOG_THRESHOLD) {
+            if (isOutlineCopyPaste(pasted, ms.selfPractice.lastOutlineCopy, readOutlineDomValues(ms))) {
+              if (ms.selfPractice.lastOutlineCopy?.kind === 'cut') {
+                ms.selfPractice.lastOutlineCopy = null;
+              }
+              return;
+            }
+            ms.selfPractice.outlineHasExternalPaste = true;
+            if (ms.accountId && isActiveSelfPracticeTask2(ms)) {
+              writeTask2Outline(outlineStorage(), ms.accountId, ms.selfPractice.sessionId, readOutlineDomValues(ms));
+            }
+            recordSelfPracticePaste(ms.selfPractice, { char_count: len, timestamp: new Date().toISOString() });
+          }
+        });
+      }
+      if (outlineEls.samplesLink) {
+        on(outlineEls.samplesLink, 'click', (ev: MouseEvent) => {
+          if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+          ev.preventDefault();
+          if (ms.selfPractice) {
+            void saveSelfPracticeDraft(ms, spHooks());
+          }
+          closeModal(ms);
+          try {
+            if (window.history.state && WRITING_LIBRARY_MARKER in window.history.state) {
+              const nextState = { ...window.history.state };
+              delete nextState[WRITING_LIBRARY_MARKER];
+              window.history.replaceState(nextState, '', window.location.href);
+            }
+          } catch { /* ignore */ }
+          ps.tipFilter = 'task_2';
+          ps.tipTypeFilter = 'outline';
+          ps.contentNavigation?.tab('tips');
+          ps.tipFilter = 'task_2';
+          ps.tipTypeFilter = 'outline';
+          syncTipFilterChips(ps);
+          renderTips(ps);
+        });
+      }
+
       on(saveBtn, 'click', () => {
         saveDraft(ms);
       });
@@ -3069,7 +3502,13 @@ export function WritingBehavior() {
           api = (window as any).api;
           wire();
           const initialParams = new URLSearchParams(window.location.search);
-          if (initialParams.get('tab') === 'essays') {
+          if (initialParams.get('tab') === 'tips') {
+            const reqTipTask = initialParams.get('tip_task');
+            const reqTipType = initialParams.get('tip_type');
+            if (reqTipTask && ['all', 'task_1', 'task_2', 'both'].includes(reqTipTask)) ps.tipFilter = reqTipTask;
+            if (reqTipType && ['all', 'tip', 'knowledge', 'sample', 'outline'].includes(reqTipType)) ps.tipTypeFilter = reqTipType;
+            syncTipFilterChips(ps);
+          } else if (initialParams.get('tab') === 'essays') {
             const requestedFilter = initialParams.get('filter');
             if (requestedFilter && ['all', 'delivered', 'pending', 'flagged'].includes(requestedFilter)) {
               ps.currentFilter = requestedFilter;

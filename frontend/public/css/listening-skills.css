@@ -297,7 +297,7 @@
   margin-top: auto;
   padding-top: var(--av-space-2);
 }
-.ls-drill-cta {
+.ls-drill-cta.ls-drill-cta {
   min-height: 42px;
   padding: var(--av-space-2) var(--av-space-3);
   border: 1px solid var(--av-primary);

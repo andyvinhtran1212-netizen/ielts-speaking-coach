@@ -87,7 +87,8 @@ check('summary tính theo submitted attempt',
     && (await page.locator('#lt-new-count').innerText()).trim() === '1'
     && (await page.locator('#lt-done-count').innerText()).trim() === '1');
 check('title trùng code dùng fallback và theme được React escape',
-  (await page.locator('[data-test-id="mini-draft"] .lt-card-title').innerText()) === 'Mini test · MINI-01'
+  (await page.locator('[data-test-id="mini-draft"] .lt-card-title').innerText()) === 'Mini test · Đề 1'
+    && (await page.locator('[data-test-id="mini-draft"] .lt-card-code').innerText()).trim() === 'MINI TEST'
     && (await page.locator('[data-test-id="mini-draft"] .lt-card-meta').innerText()).includes('Travel <script>')
     && await page.locator('.lt-card script').count() === 0);
 check('attempt dang dở vẫn thuộc nhóm Chưa làm',
@@ -95,7 +96,7 @@ check('attempt dang dở vẫn thuộc nhóm Chưa làm',
     && (await page.locator('[data-test-id="mini-draft"] .lt-card-status').innerText()) === 'Chưa làm'
     && (await page.locator('[data-test-id="mini-draft"] .lt-card-stats').innerText()).includes('Chưa làm'));
 const doneStats = await page.locator('[data-test-id="mini-done"] .lt-card-stats').innerText();
-check('điểm mini không bịa mẫu số /40', doneStats.includes('8 điểm') && !doneStats.includes('/40') && doneStats.includes('1 lần'));
+check('điểm mini không bịa mẫu số /40', doneStats.includes('Điểm tốt nhất 8') && !doneStats.includes('/40') && doneStats.includes('1 lần'));
 check('card giữ đúng player origin và dictation destination',
   (await page.locator('[data-test-id="mini-draft"] .lt-card-cta').first().getAttribute('href'))
       === '/core-player/launch?surface=listening_test&id=mini-draft&from=mini'

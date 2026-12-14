@@ -25,8 +25,17 @@ const DATA: Record<string, unknown> = {
     { id: 'e2', status: 'grading', overall_band_score: null },
     { id: 'e1', status: 'delivered', overall_band_score: 6.5 },
   ] },
-  '/api/listening/overview': { programmes: [{ completed_form_count: 3 }, { completed_form_count: 2 }], recent: [{ checked_count: 10, correct_count: 7 }] },
-  '/api/student/skill-hub': {
+  // PROG-LISTENING-ROW-1: Listening now reads /api/student/skill-hub?skill=listening like Reading.
+  '/api/student/skill-hub?skill=listening': {
+    skill: 'listening',
+    catalog: [
+      { group: 'full', label: 'Đề đầy đủ', count: 8, done: 3, href: '/listening' },
+      { group: 'mini', label: 'Đề ngắn', count: 4, done: 2, href: '/listening/mini-test' },
+    ],
+    history: [{ submitted_at: '2026-11-29T10:00:00Z', title: 'Cam 19 Listening 1', kind: 'mini', source: 'auto', result: { band: null, correct: 7, total: 10, pending: false }, href: '/listening/result?attempt_id=l1' }],
+    degraded: [],
+  },
+  '/api/student/skill-hub?skill=reading': {
     skill: 'reading',
     catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 3, href: '/reading/test' }, { group: 'mini', label: 'Đề ngắn', count: 5, done: 1, href: '/reading/mini-test' }],
     history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'Cam 19 Test 1', kind: 'full', source: 'auto', result: { band: 7.5, correct: 34, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
@@ -64,8 +73,10 @@ const patch = vi.fn(async (path: string, body: unknown) => {
   urls.push(path);
   patches.push(body);
   if (state.patchError) throw state.patchError;
-  // Like update_profile(): null fields are ignored.
-  for (const [k, v] of Object.entries(body as Record<string, unknown>)) if (v !== null) state.profile[k] = v;
+  // Like update_profile(): exam_date: null clears it; other null fields are ignored.
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (k === 'exam_date' || v !== null) state.profile[k] = v;
+  }
   return {};
 });
 
@@ -99,7 +110,8 @@ describe('/progress', () => {
     expect(screen.getByText('Gần nhất: Band 6.0')).toBeTruthy();
     expect(screen.getByText('2 bài đã nộp')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 6.5 · 1 bài đang chấm')).toBeTruthy();
-    expect(screen.getByText('5 bài trong lộ trình nghe')).toBeTruthy();
+    // Updated from "5 bài trong lộ trình nghe" after PROG-LISTENING-ROW-1 switched Listening to skill-hub (full + mini).
+    expect(screen.getByText('5 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Đúng 7 trên 10 câu')).toBeTruthy();
     expect(screen.getByText('4 bài đã làm')).toBeTruthy();
     expect(screen.getByText('Gần nhất: Band 7.5')).toBeTruthy();
@@ -112,6 +124,7 @@ describe('/progress', () => {
     expect(screen.getByRole('link', { name: 'Lịch sử buổi luyện' }).getAttribute('href')).toBe('/speaking#history');
     expect(screen.getByRole('link', { name: 'Xem Grammar' }).getAttribute('href')).toBe('/quiz/progress?skill_area=grammar');
     expect(urls).toContain('/sessions?status=completed&page=1&page_size=5');
+    expect(urls).toContain('/api/student/skill-hub?skill=listening');
     expect(urls).toContain('/api/student/skill-hub?skill=reading');
     expect(urls).toContain('/api/quiz/progress?skill_area=vocab');
     expect(urls).toContain('/api/quiz/progress?skill_area=grammar');
@@ -121,6 +134,10 @@ describe('/progress', () => {
     expect(document.getElementById(hintId!)?.textContent).toBe(
       'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
     );
+    // D-110 (PROG-SKILL-ROW-COPY-1): note aligns Listening + Reading full-test band vs mini-test/vocab/grammar correct count.
+    expect(screen.getByText(
+      'Band chỉ hiện khi có bài Speaking, Writing, hoặc đề Listening/Reading đầy đủ đã chấm có band. Đề rút gọn, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.',
+    )).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
   });
 
@@ -150,36 +167,41 @@ describe('/progress', () => {
     expect(screen.getByText('Chưa tải được số liệu Grammar. Tải lại trang để thử lại.')).toBeTruthy();
     expect(screen.getByText('9 lượt luyện')).toBeTruthy();
     expect(screen.getByText('12 buổi đã chấm')).toBeTruthy();
-    expect(screen.getByText('5 bài trong lộ trình nghe')).toBeTruthy();
+    expect(screen.getByText('5 bài đã làm')).toBeTruthy();
   });
 
-  it('Listening partial read with no programme marks the row as failed, not "nothing done"', async () => {
-    const saved = DATA['/api/listening/overview'];
-    DATA['/api/listening/overview'] = { programmes: [], recent: [], partial_data: true };
+  it('Listening prints Band only when history has a band, and degrades cleanly on partial/empty skill-hub reads', async () => {
+    // Updated from /api/listening/overview partial_data mocks to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1).
+    const saved = DATA['/api/student/skill-hub?skill=listening'];
+    DATA['/api/student/skill-hub?skill=listening'] = { skill: 'listening', catalog: [], history: [], degraded: ['catalog'] };
     try {
       await mount();
       expect(screen.getByText('Chưa tải được số liệu Listening. Tải lại trang để thử lại.')).toBeTruthy();
       expect(screen.queryByText(/Chưa làm bài nào/)).toBeNull();
     } finally {
-      DATA['/api/listening/overview'] = saved;
+      DATA['/api/student/skill-hub?skill=listening'] = saved;
     }
-  });
 
-  it('Listening partial read with programmes still shows the numbers plus a warning', async () => {
-    const saved = DATA['/api/listening/overview'];
-    DATA['/api/listening/overview'] = { programmes: [{ completed_form_count: 2 }], recent: [], partial_data: true };
+    cleanup();
+    DATA['/api/student/skill-hub?skill=listening'] = {
+      skill: 'listening',
+      catalog: [{ group: 'full', label: 'Đề đầy đủ', count: 5, done: 2, href: '/listening' }],
+      history: [{ submitted_at: '2026-11-30T10:00:00Z', title: 'Cam 19 Test 2', kind: 'full', source: 'auto', result: { band: 6.5, correct: 28, total: 40, pending: false }, href: '/listening/result?attempt_id=l2' }],
+      degraded: ['history'],
+    };
     try {
       await mount();
-      expect(screen.getByText('2 bài trong lộ trình nghe')).toBeTruthy();
+      expect(screen.getByText('2 bài đã làm')).toBeTruthy();
+      expect(screen.getByText('Gần nhất: Band 6.5')).toBeTruthy();
       expect(screen.getByText('Một phần số liệu Listening chưa tải được, số trên có thể thiếu.')).toBeTruthy();
     } finally {
-      DATA['/api/listening/overview'] = saved;
+      DATA['/api/student/skill-hub?skill=listening'] = saved;
     }
   });
 
   it('Reading degraded catalog with existing history never prints "Chưa làm bài nào"', async () => {
-    const saved = DATA['/api/student/skill-hub'];
-    DATA['/api/student/skill-hub'] = {
+    const saved = DATA['/api/student/skill-hub?skill=reading'];
+    DATA['/api/student/skill-hub?skill=reading'] = {
       skill: 'reading',
       catalog: [],
       history: [{ submitted_at: '2026-11-28T10:00:00Z', title: 'T1', kind: 'full', source: 'auto', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=r1' }],
@@ -192,7 +214,7 @@ describe('/progress', () => {
       expect(screen.getByText('Một phần số liệu Reading chưa tải được, số trên có thể thiếu.')).toBeTruthy();
       expect(screen.queryByText('Chưa làm bài nào')).toBeNull();
     } finally {
-      DATA['/api/student/skill-hub'] = saved;
+      DATA['/api/student/skill-hub?skill=reading'] = saved;
     }
   });
 
@@ -214,15 +236,49 @@ describe('/progress', () => {
     expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
   });
 
-  it('emptying a saved date sends no null, shows the date the server kept, and says so', async () => {
+  it('emptying a saved date sends exam_date: null, clears it after reload, and shows saved', async () => {
     await mount();
     fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
     await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
-    expect(patches).toEqual([{ target_band: 6.5 }]);
-    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('2027-03-20');
-    expect(screen.getByText('Mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band hoặc ngày khác.')).toBeTruthy();
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/không bỏ trống được/)).toBeNull();
+  });
+
+  it('emptying target_band still keeps band with kept notice while clearing exam_date succeeds', async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ exam_date: null }]);
+    expect((screen.getByLabelText('Band muốn đạt') as HTMLSelectElement).value).toBe('6.5');
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Band mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band khác.')).toBeTruthy();
     expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+  });
+
+  it('partial/invalid date (validity.badInput) does not send exam_date: null, and clearing badInput recovers without value change', async () => {
+    await mount();
+    const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([]);
+    expect(state.profile.exam_date).toBe('2027-03-20');
+    expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
+    expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect(state.profile.exam_date).toBeNull();
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
   });
 
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
@@ -289,5 +345,78 @@ describe('/progress', () => {
     state.courses = null;
     await mount();
     expect(screen.queryByText(/xem được đến hết/)).toBeNull();
+  });
+
+  it('shows latest released mock overall by released_at with target comparison, and hides when incomplete or absent', async () => {
+    const saved = DATA['/api/mock-exams/my-sittings'];
+    try {
+      // 1. Released earlier-created sitting has later released_at -> selected; compares with target_band 7.5.
+      state.me = { status: 'ready', me: { id: 'A', target_band: 7.5, exam_date: '2027-03-20' } };
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-old-rel', title: 'Thi thử 11', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-01T03:00:00Z' },
+          { sitting_id: 's-new-rel', title: 'Thi thử 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.getByText('Band tổng gần nhất (thi thử)')).toBeTruthy();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.getByText('còn thiếu 1.0 band so với mục tiêu 7.5')).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Xem kết quả' }).getAttribute('href')).toBe('/tests/mock/result?sitting=s-new-rel');
+
+      // 2. Target met -> "đã đạt mục tiêu".
+      cleanup();
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: null } };
+      await mount();
+      expect(screen.getByText('đã đạt mục tiêu')).toBeTruthy();
+
+      // 3. No target_band -> omits goal phrase.
+      cleanup();
+      state.me = { status: 'ready', me: { id: 'A', target_band: null, exam_date: null } };
+      await mount();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.queryByText(/so với mục tiêu|đã đạt mục tiêu/)).toBeNull();
+
+      // 4. Not enough banded skills -> hides mock overall line completely.
+      cleanup();
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-partial', title: 'Thi thử thiếu', released: true, overall: 7.0, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.queryByText('Band tổng gần nhất (thi thử)')).toBeNull();
+    } finally {
+      if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
+      else DATA['/api/mock-exams/my-sittings'] = saved;
+    }
+  });
+
+  it('updates mock overall goal comparison immediately when saving a new target band without reloading', async () => {
+    const saved = DATA['/api/mock-exams/my-sittings'];
+    try {
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: '2027-03-20' } };
+      state.profile = PROFILE({ target_band: 6.5 });
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-new-rel', title: 'Thi thử 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.getByText('đã đạt mục tiêu')).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+      await act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+
+      expect(patches).toEqual([{ target_band: 7.5, exam_date: '2027-03-20' }]);
+      expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+      expect(screen.getByText('còn thiếu 1.0 band so với mục tiêu 7.5')).toBeTruthy();
+      expect(screen.queryByText('đã đạt mục tiêu')).toBeNull();
+    } finally {
+      if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
+      else DATA['/api/mock-exams/my-sittings'] = saved;
+    }
   });
 });

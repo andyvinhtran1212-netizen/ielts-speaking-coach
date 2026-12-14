@@ -1,6 +1,11 @@
 {
+  "article": {"type": "grammar", "category": "error-clinic", "slug": "article-errors", "label": "Học bài Lỗi dùng mạo từ"},
   "article errors": {"type": "grammar", "category": "error-clinic", "slug": "article-errors", "label": "Học bài Lỗi dùng mạo từ"},
   "articles": {"type": "grammar", "category": "error-clinic", "slug": "article-errors", "label": "Học bài Lỗi dùng mạo từ"},
+  "comparative": {"type": "grammar", "category": "grammar-for-meaning", "slug": "comparison", "label": "Học bài So sánh hơn và so sánh nhất"},
+  "plural": {"type": "grammar", "category": "foundations", "slug": "singular-vs-plural", "label": "Học bài Số ít và số nhiều"},
+  "countable": {"type": "grammar", "category": "foundations", "slug": "countable-vs-uncountable", "label": "Học bài Danh từ đếm được và không đếm được"},
+  "pronoun reference": {"type": "grammar", "category": "error-clinic", "slug": "wrong-pronoun-reference", "label": "Học bài Đại từ tham chiếu"},
   "subject-verb agreement": {"type": "grammar", "category": "error-clinic", "slug": "subject-verb-agreement", "label": "Học bài Hoà hợp chủ ngữ – động từ"},
   "tense consistency": {"type": "grammar", "category": "error-clinic", "slug": "tense-consistency", "label": "Học bài Nhất quán thì"},
   "word form": {"type": "grammar", "category": "error-clinic", "slug": "word-form-errors", "label": "Học bài Lỗi dạng từ"},

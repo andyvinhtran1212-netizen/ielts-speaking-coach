@@ -177,6 +177,15 @@ it('403 required is said in words and shows no lesson text', async () => {
   expect(screen.queryByRole('heading', { level: 1, name: 'Thì quá khứ' })).toBeNull();
 });
 
+it('403 required hides activation button and points to teacher + /home when /activate is not live', async () => {
+  install(httpError(403, 'course_access_required'));
+  mount();
+  await screen.findByText('Khoá của bạn chưa có nội dung này');
+  expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+  expect(screen.getByText(/nhắn giáo viên để được mở bài/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Về Hôm nay' }).getAttribute('href')).toBe('/home');
+});
+
 it('403 expired says the course has ended', async () => {
   install(httpError(403, 'course_access_expired', { can_renew: true }));
   mount();

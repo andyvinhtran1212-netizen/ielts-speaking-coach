@@ -313,3 +313,47 @@ def test_migration_079_structure():
     for col in ("hidden_at", "purged_at"):
         assert f"drop column if exists {col}" in low
     assert "create index if not exists idx_sessions_retention_v2" in low
+
+
+def test_get_session_computes_words_per_minute_across_modes_and_retention(monkeypatch):
+    """SPK-RESULT-WPM-1: GET /sessions/{id} attaches speaking_progress.words_per_minute
+    for both practice and test_part, and returns None for <3s, empty, or 60-day purged transcripts."""
+    for mode in ("practice", "test_part"):
+        session = {
+            "id": f"sess-{mode}", "user_id": "user-uuid-test",
+            "mode": mode, "started_at": _ago(days=2), "last_accessed_at": None,
+        }
+        responses = [
+            {
+                "id": "r-ok", "question_id": "q-1",
+                "transcript": "one two three four five six", "duration_seconds": 30.0,
+            },
+            {
+                "id": "r-short", "question_id": "q-2",
+                "transcript": "hello world", "duration_seconds": 2.5,
+            },
+            {
+                "id": "r-empty", "question_id": "q-3",
+                "transcript": "   ", "duration_seconds": 25.0,
+            },
+            {
+                "id": "r-purged", "question_id": "q-4",
+                "transcript": None, "duration_seconds": 42.0,
+            },
+        ]
+        _patch(monkeypatch, {
+            "sessions": [session],
+            "questions": [
+                {"id": f"q-{i}", "question_text": f"Q{i}", "order_num": i}
+                for i in range(1, 5)
+            ],
+            "responses": responses,
+        })
+        out = _run(sessions_module.get_session(
+            f"sess-{mode}", BackgroundTasks(), authorization="Bearer x",
+        ))
+        by_id = {row["id"]: row for row in out["responses"]}
+        assert by_id["r-ok"]["words_per_minute"] == 12.0
+        assert by_id["r-short"]["words_per_minute"] is None
+        assert by_id["r-empty"]["words_per_minute"] is None
+        assert by_id["r-purged"]["words_per_minute"] is None

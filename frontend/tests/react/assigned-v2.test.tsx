@@ -98,6 +98,10 @@ it('reads /api/student/assigned exactly once and writes nothing on load (FR-095)
   expect(get).toHaveBeenCalledTimes(1);
   expect(get.mock.calls[0][0]).toBe('/api/student/assigned');
   expect(post).not.toHaveBeenCalled();
+  expect(
+    screen.getByText('Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.'),
+  ).toBeTruthy();
+  expect(screen.queryByText(/thẻ bên cạnh/)).toBeNull();
 });
 
 it('four groups in a fixed order, sorted inside, the overdue strip counts (FR-096)', async () => {

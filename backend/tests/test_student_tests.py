@@ -156,9 +156,10 @@ def test_listening_full_band_only_with_40_scored_and_mini_counts():
     rows = _results(db)["results"]
     assert [(r["id"], r["kind"]) for r in rows] == [
         ("a1", "listening_full"), ("a2", "listening_full"), ("a3", "listening_mini")]
-    assert rows[0]["band"] == 8.0 and rows[0]["href"] == "/listening/review?attempt_id=a1"
+    assert rows[0]["band"] == 8.0 and rows[0]["href"] == "/listening/review?attempt_id=a1&from=full"
     assert rows[1]["band"] is None  # 39 scored questions: not a 40-question band
     assert (rows[2]["correct"], rows[2]["total"], rows[2]["band"]) == (7, 10, None)
+    assert rows[2]["href"] == "/listening/review?attempt_id=a3&from=mini"
     assert all(r["overall"] is None and r["state"] is None for r in rows)
 
 
@@ -169,18 +170,22 @@ def test_reading_full_band_needs_a_40_question_paper_and_mini_needs_a_total():
             {"id": "rt-short", "title": "Reading Short", "test_type": "full", "total_questions": 26},
             {"id": "rt-mini", "title": "Reading Mini", "test_type": "mini", "total_questions": 13},
             {"id": "rt-empty", "title": "Reading Mini 0", "test_type": "mini", "total_questions": 0},
+            {"id": "rt-null", "title": "Reading Pre-158", "test_type": None, "total_questions": 40},
         ],
         "reading_test_attempts": [
             _attempt("r1", "rt-full", 1, score=33, band=7.5),
             _attempt("r2", "rt-short", 2, score=20, band=7.0),
             _attempt("r3", "rt-mini", 3, score=9),
             _attempt("r4", "rt-empty", 4, score=0),
+            _attempt("r5", "rt-null", 5, score=31, band=7.0),
         ],
     })
     rows = {r["id"]: r for r in _results(db)["results"]}
-    assert rows["r1"]["band"] == 7.5 and rows["r1"]["href"] == "/reading/review?attempt_id=r1"
+    assert rows["r1"]["band"] == 7.5 and rows["r1"]["href"] == "/reading/review?attempt_id=r1&from=full"
     assert rows["r2"]["band"] is None
     assert (rows["r3"]["kind"], rows["r3"]["correct"], rows["r3"]["total"]) == ("reading_mini", 9, 13)
+    assert rows["r3"]["href"] == "/reading/review?attempt_id=r3&from=mini"
+    assert rows["r5"]["href"] == "/reading/review?attempt_id=r5&from=full"
     assert (rows["r4"]["correct"], rows["r4"]["total"]) == (None, None)  # never "0 trên 0"
 
 

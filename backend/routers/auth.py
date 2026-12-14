@@ -1217,8 +1217,9 @@ async def update_profile(
     updates: dict = {}
     if payload.target_band is not None:
         updates["target_band"] = payload.target_band
-    if payload.exam_date is not None:
-        updates["exam_date"] = payload.exam_date
+    if "exam_date" in payload.model_fields_set:
+        exam_date = payload.exam_date.strip() if isinstance(payload.exam_date, str) else None
+        updates["exam_date"] = exam_date or None
     if payload.self_level is not None:
         valid_levels = {"beginner", "intermediate", "upper_intermediate", "advanced"}
         if payload.self_level not in valid_levels:

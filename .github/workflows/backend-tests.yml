@@ -513,7 +513,7 @@ jobs:
     # Non-matrix job: a job-level skip still reports this exact required name.
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.run_tests != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     # Most frontend tests are pure node:test contracts. Browser contracts also resolve
     # the checked-in Playwright config and validates playwright-core's pinned

@@ -193,6 +193,21 @@ def _site_base() -> str:
     return (settings.PUBLIC_SITE_URL or "").strip().rstrip("/")
 
 
+def site_url_problem() -> Optional[str]:
+    base = _site_base()
+    if not base:
+        return "missing"
+    if not base.startswith("https://"):
+        return "invalid"
+    return None
+
+
+def _warn_if_site_url_problem() -> None:
+    problem = site_url_problem()
+    if problem is not None:
+        logger.warning("learner_email_site_url_%s", problem)
+
+
 def _open_alert_fields(payload: dict) -> dict:
     """Course link and unsubscribe link (GOI-05 5.7: the token rides in the
     hash, so it never reaches a server log). No base URL → no link lines."""
@@ -275,6 +290,7 @@ async def send_direct(template: str, to: str, payload: dict, *, client: Any = No
     if config.missing:
         logger.warning("learner_email_transport_unconfigured missing=%s", ",".join(config.missing))
         return SendResult(False, "unconfigured")
+    _warn_if_site_url_problem()
     try:
         email = render(template, payload, {"email": to, "display_name": payload.get("display_name")})
     except TemplateMissing:
@@ -493,6 +509,7 @@ async def dispatch_due(limit: int = 50, *, client: Any = None, now: Optional[dat
         logger.warning("learner_email_transport_unconfigured missing=%s", ",".join(config.missing))
         summary.unconfigured = config.missing
         return summary
+    _warn_if_site_url_problem()
     for row in rows:
         try:
             outcome = await _send_row(row, config, now, client)

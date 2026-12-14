@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { readingSkillContext, readingSkillHref, readingSkillArticleHref } from '@/lib/reading-skill-context.mjs';
 import { safeImageUrl } from '@/lib/reading-detail-model.mjs';
+import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -323,7 +324,7 @@ function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | nu
                     {exercise.skillLabel ? <span className="rv-pill is-brand">{exercise.skillLabel}</span> : null}
                     {difficulty ? <span className="rv-pill">{difficulty}</span> : null}
                     {exercise.wordCount ? <span className="rv-pill">{exercise.wordCount} từ</span> : null}
-                    {exercise.topic ? <span className="rv-pill">{exercise.topic}</span> : null}
+                    {exercise.topic ? <span className="rv-pill">{readingTopicLabel(exercise.topic)}</span> : null}
                   </div>
                   <div className="rv-card__footer">
                     <span className="rv-card__code">ĐỌC + CÂU HỎI</span>
