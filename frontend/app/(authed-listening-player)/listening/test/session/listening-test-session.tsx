@@ -4,6 +4,7 @@ import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
@@ -666,6 +667,7 @@ export function ListeningTestSession() {
   const [leaseTaking, setLeaseTaking] = useState(false);
   const [leaseStopped, setLeaseStopped] = useState(false);
   const [volume, setVolume] = useState(1);
+  const [textSize, setTextSize] = useState<ListeningTextSize>('medium');
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
     testData?.skill_drill_homework ? attempt?.attempt_id : undefined,
@@ -1805,6 +1807,33 @@ export function ListeningTestSession() {
     if (leaseStateRef.current === 'pending') void applyLease(true);
   }, [applyLease]);
 
+  const changeTextSize = useCallback((nextValue: string) => {
+    const normalized = normalizeTextSize(nextValue);
+    setTextSize(normalized);
+    try {
+      localStorage.setItem(TEXT_SIZE_STORAGE_KEY, normalized);
+    } catch {
+      // Ignore storage quota or restricted-context errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    const previousTextSize = document.body.dataset.textSize;
+    try {
+      setTextSize(normalizeTextSize(localStorage.getItem(TEXT_SIZE_STORAGE_KEY)));
+    } catch {
+      // Keep default 'medium' when storage cannot be read.
+    }
+    return () => {
+      if (previousTextSize === undefined) delete document.body.dataset.textSize;
+      else document.body.dataset.textSize = previousTextSize;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.body.dataset.textSize = textSize;
+  }, [textSize]);
+
   useEffect(() => {
     if (!isActiveAudioPhase || audioError || audioEnded) stopBuffering();
   }, [audioEnded, audioError, isActiveAudioPhase, stopBuffering]);
@@ -1910,6 +1939,8 @@ export function ListeningTestSession() {
         volume,
         onVolume: setVolume,
       }}
+      textSize={textSize}
+      onTextSize={changeTextSize}
       lease={{ lost: leaseLost, taking: leaseTaking, stopped: leaseStopped, divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
       submit={{ outcome: roomSubmit.outcome, message: roomSubmit.message, onSubmit: submitRoom, onRetry: retryRoomSubmit }}
       renderSection={(sectionNum: number) => <div onFocusCapture={(event) => {
@@ -2046,6 +2077,9 @@ export function ListeningTestSession() {
             {practice ? <><button className="ft-control-btn" type="button" onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} value={currentTime} onChange={(event) => { const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
               : !audioPromptOpen && !playing && !audioEnded ? <button className="ft-control-btn" type="button" onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
             <label>Volume <input aria-label="Volume" type="range" min="0" max="100" defaultValue="100" onChange={(event) => { if (audioRef.current) audioRef.current.volume = Number(event.target.value) / 100; }} /></label>
+            <label className="listening-next-text-size"><span>Text size</span> <select value={textSize} onChange={(event) => changeTextSize(event.target.value)}>
+              <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+            </select></label>
           </div>
           {audioElement}
         </section>

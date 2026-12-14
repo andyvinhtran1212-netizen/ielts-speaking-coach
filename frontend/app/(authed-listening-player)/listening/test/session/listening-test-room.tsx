@@ -14,6 +14,7 @@ import type {
 } from '@/components/exam-room/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { AudioPlayerState } from '@/components/ui/audio-player';
+import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 
 type SaveState = 'pending' | 'retrying' | 'failed';
 
@@ -86,6 +87,8 @@ export type ListeningTestRoomProps = {
   submitBlocked: string;
   session: ExamRoomSession;
   audio: ListeningRoomAudio;
+  textSize?: ListeningTextSize;
+  onTextSize?(size: ListeningTextSize): void;
   submit: ListeningRoomSubmit;
   renderSection(sectionNum: number): ReactNode;
   onStartFresh(): void;
@@ -150,7 +153,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
-    nothingSavedAlarm,
+    nothingSavedAlarm, textSize = 'medium', onTextSize,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -228,16 +231,26 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       />
       {audio.needsGesture ? <p className="listening-next-audio-hint">When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
       {audio.error ? <div className="ft-audio-error" role="alert"><span>{audio.error}</span><button className="ft-control-btn ghost" type="button" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
-      <label className="listening-next-volume">
-        <span>Volume</span>
-        <input
-          type="range" min={0} max={1} step={0.05}
-          value={audio.volume}
-          aria-label="Volume"
-          aria-valuetext={`${Math.round(audio.volume * 100)}%`}
-          onChange={(event) => audio.onVolume(Number(event.target.value))}
-        />
-      </label>
+      <div className="ft-audio-controls">
+        <label className="listening-next-volume">
+          <span>Volume</span>
+          <input
+            type="range" min={0} max={1} step={0.05}
+            value={audio.volume}
+            aria-label="Volume"
+            aria-valuetext={`${Math.round(audio.volume * 100)}%`}
+            onChange={(event) => audio.onVolume(Number(event.target.value))}
+          />
+        </label>
+        {onTextSize ? (
+          <label className="listening-next-text-size">
+            <span>Text size</span>
+            <select value={textSize} onChange={(event) => onTextSize(event.target.value as ListeningTextSize)}>
+              <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+            </select>
+          </label>
+        ) : null}
+      </div>
       {audio.element}
       <span className="sr-only" aria-live="polite">
         {audio.policy !== 'practice' && !audio.error && !audio.ended && audio.buffering ? 'Audio loading, slow connection' : ''}
