@@ -3,6 +3,7 @@ export interface PendingMockSitting {
   title: string;
   status: string;
   needsSpeaking: boolean;
+  canStartSpeaking: boolean;
   statusLabel: string;
   actionLabel: string;
   href: string;

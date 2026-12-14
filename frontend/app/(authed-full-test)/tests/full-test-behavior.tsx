@@ -45,8 +45,18 @@ interface KeyedState<T> {
   value: T;
 }
 
-function PendingSittingsSection({ items }: { items: PendingMockSitting[] | null }) {
-  if (!items?.length) return null;
+function PendingSittingsSection({
+  items,
+  error,
+  loading,
+  onRetry,
+}: {
+  items: PendingMockSitting[] | null;
+  error: string | null;
+  loading: boolean;
+  onRetry: () => void;
+}) {
+  if (!error && !loading && !items?.length) return null;
   return (
     <section className="ft-published" aria-labelledby="ft-pending-title">
       <div className="ft-library__head">
@@ -54,28 +64,45 @@ function PendingSittingsSection({ items }: { items: PendingMockSitting[] | null 
           <p className="ft-eyebrow">Chưa công bố</p>
           <h2 id="ft-pending-title">Lượt thi thử chưa có kết quả</h2>
         </div>
-        <span>{items.length} lượt</span>
+        {!error && !loading && items?.length ? <span>{items.length} lượt</span> : null}
       </div>
-      <div className="ft-published__list">
-        {items.map((item) => (
-          <article className="ft-card ft-published__card" key={item.sittingId}>
-            <div className="ft-published__info">
-              <div className="ft-card__head">
-                <span className={`ft-kind${item.needsSpeaking ? ' is-retake' : ''}`}>{item.statusLabel}</span>
+      {error ? (
+        <div className="ft-state is-error" role="status">
+          <div>
+            <strong>Chưa tải được lượt thi chưa công bố</strong>
+            <p>{error}</p>
+          </div>
+          <button type="button" onClick={onRetry}>Thử lại</button>
+        </div>
+      ) : loading || !items ? (
+        <div className="ft-state" role="status">
+          <div>
+            <strong>Đang tải lại lượt thi chưa công bố</strong>
+            <p>Đang kiểm tra các lượt thi thử đang chờ kết quả…</p>
+          </div>
+        </div>
+      ) : (
+        <div className="ft-published__list">
+          {items.map((item) => (
+            <article className="ft-card ft-published__card" key={item.sittingId}>
+              <div className="ft-published__info">
+                <div className="ft-card__head">
+                  <span className={`ft-kind${item.needsSpeaking ? ' is-retake' : ''}`}>{item.statusLabel}</span>
+                </div>
+                <h3 className="ft-published__title">{item.title}</h3>
               </div>
-              <h3 className="ft-published__title">{item.title}</h3>
-            </div>
-            <div className="ft-published__action">
-              <a
-                className={`av-button ${item.needsSpeaking ? 'av-button-primary' : 'av-button-secondary'}`}
-                href={item.href}
-              >
-                {item.actionLabel}
-              </a>
-            </div>
-          </article>
-        ))}
-      </div>
+              <div className="ft-published__action">
+                <a
+                  className={`av-button ${item.canStartSpeaking ? 'av-button-primary' : 'av-button-secondary'}`}
+                  href={item.href}
+                >
+                  {item.actionLabel}
+                </a>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -364,6 +391,8 @@ export function FullTestBehavior() {
   const [errorState, setErrorState] = useState<KeyedState<string> | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [pendingState, setPendingState] = useState<KeyedState<PendingMockSitting[]> | null>(null);
+  const [pendingErrorState, setPendingErrorState] = useState<KeyedState<string> | null>(null);
+  const [pendingReloadVersion, setPendingReloadVersion] = useState(0);
   const [publishedState, setPublishedState] = useState<PublishedMockState | null>(null);
   const [publishedErrorState, setPublishedErrorState] = useState<KeyedState<string> | null>(null);
   const [loadMoreErrorState, setLoadMoreErrorState] = useState<KeyedState<string> | null>(null);
@@ -377,6 +406,7 @@ export function FullTestBehavior() {
   const exams = examState?.key === requestKey ? examState.value : null;
   const error = errorState?.key === requestKey ? errorState.value : null;
   const pendingSittings = pendingState?.key === requestKey ? pendingState.value : null;
+  const pendingError = pendingErrorState?.key === requestKey ? pendingErrorState.value : null;
   const published = publishedState?.key === requestKey ? publishedState.items : null;
   const publishedNextCursor = publishedState?.key === requestKey ? publishedState.nextCursor : null;
   const publishedError = publishedErrorState?.key === requestKey ? publishedErrorState.value : null;
@@ -391,6 +421,7 @@ export function FullTestBehavior() {
       setExamState(null);
       setErrorState(null);
       setPendingState(null);
+      setPendingErrorState(null);
       setPublishedState(null);
       setPublishedErrorState(null);
       setLoadMoreErrorState(null);
@@ -525,13 +556,22 @@ export function FullTestBehavior() {
     const controller = new AbortController();
     let disposed = false;
     setPendingState(null);
+    setPendingErrorState(null);
 
     (async () => {
       const ready = await whenGlobalReady(
         () => !!window.api?.getWith,
         'window.api (pending mock sittings)',
       );
-      if (!ready || disposed || controller.signal.aborted) return;
+      if (!ready || disposed || controller.signal.aborted) {
+        if (!disposed && !controller.signal.aborted) {
+          setPendingErrorState({
+            key: requestKey,
+            value: 'Không tải được thành phần kết nối. Hãy thử lại.',
+          });
+        }
+        return;
+      }
 
       try {
         const payload = await window.api.getWith<{ sittings?: unknown[] }>(
@@ -545,8 +585,17 @@ export function FullTestBehavior() {
             value: pendingMockSittings(payload?.sittings),
           });
         }
-      } catch {
-        // Optional section: swallow failures (including 401) and stay hidden without redirecting.
+      } catch (caught: unknown) {
+        if (
+          !disposed
+          && !controller.signal.aborted
+          && !(caught instanceof DOMException && caught.name === 'AbortError')
+        ) {
+          setPendingErrorState({
+            key: requestKey,
+            value: 'Không tải được danh sách lượt thi chưa công bố. Vui lòng thử lại.',
+          });
+        }
       }
     })();
 
@@ -554,7 +603,7 @@ export function FullTestBehavior() {
       disposed = true;
       controller.abort();
     };
-  }, [requestKey]);
+  }, [requestKey, pendingReloadVersion]);
 
   const handleLoadMorePublished = async () => {
     if (!requestKey || !publishedNextCursor || loadingMorePublished || !window.api?.getWith) return;
@@ -657,7 +706,12 @@ export function FullTestBehavior() {
           </div>
         </section>
       )}
-      <PendingSittingsSection items={pendingSittings} />
+      <PendingSittingsSection
+        items={pendingSittings}
+        error={pendingError}
+        loading={pendingReloadVersion > 0 && Boolean(requestKey) && pendingSittings === null && pendingError === null}
+        onRetry={() => setPendingReloadVersion((value) => value + 1)}
+      />
       {publishedSection}
     </>
   );

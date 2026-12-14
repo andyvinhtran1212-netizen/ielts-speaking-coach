@@ -16,6 +16,7 @@ const PENDING_STATUSES = new Set([
  *   title: string;
  *   status: string;
  *   needsSpeaking: boolean;
+ *   canStartSpeaking: boolean;
  *   statusLabel: string;
  *   actionLabel: string;
  *   href: string;
@@ -50,14 +51,25 @@ export function pendingMockSittings(sittings) {
     const rawCode = typeof raw.code === 'string' ? raw.code.trim() : '';
     const title = rawTitle || rawCode || 'Bài thi thử';
     const needsSpeaking = status === 'speaking_pending';
+    const canStartSpeaking = needsSpeaking
+      && (raw.can_start_speaking === true || raw.speaking_can_start === true);
+    const statusLabel = needsSpeaking
+      ? 'Còn phần Speaking'
+      : status === 'reviewed'
+        ? 'Chờ công bố kết quả'
+        : 'Đang chờ chấm';
+    const actionLabel = needsSpeaking
+      ? (canStartSpeaking ? 'Làm phần Speaking →' : 'Xem trạng thái Speaking')
+      : 'Xem trạng thái';
 
     const item = {
       sittingId,
       title,
       status,
       needsSpeaking,
-      statusLabel: needsSpeaking ? 'Còn phần Speaking' : 'Đang chờ chấm',
-      actionLabel: needsSpeaking ? 'Làm phần Speaking →' : 'Xem trạng thái',
+      canStartSpeaking,
+      statusLabel,
+      actionLabel,
       href: `/mock-exam?sitting=${encodeURIComponent(sittingId)}`,
     };
 

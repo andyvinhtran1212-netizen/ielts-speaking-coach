@@ -23,22 +23,34 @@ describe('pendingMockSittings (MOCK-PENDING-SITTINGS-1 / D-129)', () => {
     );
   });
 
-  test('places speaking_pending first while preserving API order within each group', () => {
+  test('places speaking_pending first and gates start CTA on explicit learner-start eligibility', () => {
     const rows = [
       { sitting_id: 'wait-newest', code: 'W1', title: 'Wait 1', status: 'all_submitted' },
-      { sitting_id: 'spk-newest', code: 'S1', title: 'Spk 1', status: 'speaking_pending' },
-      { sitting_id: 'wait-older', code: 'W2', title: 'Wait 2', status: 'under_review' },
-      { sitting_id: 'spk-older', code: 'S2', title: 'Spk 2', status: 'speaking_pending' },
+      { sitting_id: 'spk-viva', code: 'S1', title: 'Scheduled Viva', status: 'speaking_pending', speaking_mode: 'viva', can_start_speaking: false },
+      { sitting_id: 'wait-reviewed', code: 'W2', title: 'Reviewed 1', status: 'reviewed' },
+      { sitting_id: 'spk-default', code: 'S2', title: 'Default Spk', status: 'speaking_pending' },
+      { sitting_id: 'spk-start', code: 'S3', title: 'Startable Spk', status: 'speaking_pending', can_start_speaking: true },
     ];
     const result = pendingMockSittings(rows);
     assert.deepEqual(
       result.map((item) => item.sittingId),
-      ['spk-newest', 'spk-older', 'wait-newest', 'wait-older'],
+      ['spk-viva', 'spk-default', 'spk-start', 'wait-newest', 'wait-reviewed'],
     );
     assert.equal(result[0].statusLabel, 'Còn phần Speaking');
-    assert.equal(result[0].actionLabel, 'Làm phần Speaking →');
-    assert.equal(result[2].statusLabel, 'Đang chờ chấm');
-    assert.equal(result[2].actionLabel, 'Xem trạng thái');
+    assert.equal(result[0].canStartSpeaking, false);
+    assert.equal(result[0].actionLabel, 'Xem trạng thái Speaking');
+
+    assert.equal(result[1].canStartSpeaking, false);
+    assert.equal(result[1].actionLabel, 'Xem trạng thái Speaking');
+
+    assert.equal(result[2].canStartSpeaking, true);
+    assert.equal(result[2].actionLabel, 'Làm phần Speaking →');
+
+    assert.equal(result[3].statusLabel, 'Đang chờ chấm');
+    assert.equal(result[3].actionLabel, 'Xem trạng thái');
+
+    assert.equal(result[4].statusLabel, 'Chờ công bố kết quả');
+    assert.equal(result[4].actionLabel, 'Xem trạng thái');
   });
 
   test('falls back to code when title is null or blank and builds sitting_id href', () => {
