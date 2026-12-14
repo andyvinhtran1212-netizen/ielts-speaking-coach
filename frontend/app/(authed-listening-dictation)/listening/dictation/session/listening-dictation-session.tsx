@@ -154,6 +154,8 @@ export function ListeningDictationSession() {
   const [retryWrong, setRetryWrong] = useState<RetryWrongState | null>(null);
   const [retryAttemptsByIdx, setRetryAttemptsByIdx] = useState<Record<number, number>>({});
   const retainedSessionRef = useRef<{ sessionId: string; accountId: string } | null>(null);
+  const retryRunRef = useRef(0);
+  const retryGradeSeqRef = useRef(0);
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const [audioReady, setAudioReady] = useState(false);
   const attachAudio = useCallback((element: AudioPlayerElement | null) => {
@@ -332,6 +334,8 @@ export function ListeningDictationSession() {
     const run = sectionRunRef.current;
     audioRef.current?.pause?.();
     retainedSessionRef.current = null;
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
     setRetryWrong(null);
     setRetryAttemptsByIdx({});
     setSection(selected); setSentenceIndex(0); setAnswer(''); setGrading(false);
@@ -498,6 +502,8 @@ export function ListeningDictationSession() {
       setRetryAttemptsByIdx({});
     }
     setRetryWrong(null);
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());
     bootKeyRef.current = key;
     // Always surface the loading barrier while verifying the owned GET report,
@@ -515,6 +521,8 @@ export function ListeningDictationSession() {
     });
     return () => {
       sectionRunRef.current += 1;
+      retryRunRef.current += 1;
+      retryGradeSeqRef.current += 1;
       bootSequenceRef.current += 1;
       bootKeyRef.current = '';
     };
@@ -550,6 +558,8 @@ export function ListeningDictationSession() {
   const startRetryWrong = useCallback((indices: number[]) => {
     if (!attempt || !indices.length) return;
     audioRef.current?.pause?.();
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
     setRetryWrong({
       queue: indices,
       cursor: 0,
@@ -564,6 +574,8 @@ export function ListeningDictationSession() {
 
   const exitRetryWrong = useCallback(() => {
     audioRef.current?.pause?.();
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
     setRetryWrong(null);
   }, []);
 
@@ -577,6 +589,9 @@ export function ListeningDictationSession() {
       return;
     }
     const run = sectionRunRef.current;
+    const retryRun = retryRunRef.current;
+    const gradeSeq = ++retryGradeSeqRef.current;
+    const accountId = user?.id;
     const submittedAnswer = retryWrong.answer;
     const unit = attempt.units?.[idx];
     const reference = typeof unit?.text === 'string' ? unit.text : section.sentences?.[idx];
@@ -589,7 +604,12 @@ export function ListeningDictationSession() {
         reference,
         user_text: submittedAnswer,
       });
-      if (sectionRunRef.current !== run || accountRef.current !== user?.id) return;
+      if (
+        sectionRunRef.current !== run
+        || retryRunRef.current !== retryRun
+        || retryGradeSeqRef.current !== gradeSeq
+        || accountRef.current !== accountId
+      ) return;
       const retryResult: Result = {
         ...canonical,
         diff: [...canonical.diff],
@@ -599,7 +619,13 @@ export function ListeningDictationSession() {
       };
       setRetryAttemptsByIdx((prev) => ({ ...prev, [idx]: (prev[idx] || 0) + 1 }));
       setRetryWrong((prev) => {
-        if (!prev || prev.stage !== 'active' || prev.queue[prev.cursor] !== idx) return prev;
+        if (
+          !prev
+          || prev.stage !== 'active'
+          || prev.queue[prev.cursor] !== idx
+          || retryRunRef.current !== retryRun
+          || retryGradeSeqRef.current !== gradeSeq
+        ) return prev;
         return {
           ...prev,
           grading: false,
@@ -609,12 +635,26 @@ export function ListeningDictationSession() {
         };
       });
     } catch (caught: any) {
-      if (sectionRunRef.current !== run) return;
-      setRetryWrong((prev) => (prev ? {
-        ...prev,
-        grading: false,
-        error: `Không chấm được câu trả lời. ${dictationErrorMessage(caught)}`,
-      } : prev));
+      if (
+        sectionRunRef.current !== run
+        || retryRunRef.current !== retryRun
+        || retryGradeSeqRef.current !== gradeSeq
+        || accountRef.current !== accountId
+      ) return;
+      setRetryWrong((prev) => {
+        if (
+          !prev
+          || prev.stage !== 'active'
+          || prev.queue[prev.cursor] !== idx
+          || retryRunRef.current !== retryRun
+          || retryGradeSeqRef.current !== gradeSeq
+        ) return prev;
+        return {
+          ...prev,
+          grading: false,
+          error: `Không chấm được câu trả lời. ${dictationErrorMessage(caught)}`,
+        };
+      });
     }
   }, [attempt, retryAttemptsByIdx, retryWrong, section, user?.id]);
 

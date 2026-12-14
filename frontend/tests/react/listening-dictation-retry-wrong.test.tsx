@@ -441,4 +441,82 @@ describe('DICT-RETRY-WRONG-1 retry wrong sentences on completion', () => {
     await screen.findByText('Đã thử 5 lần, chuyển câu tiếp');
     expect((screen.getByRole('button', { name: 'Kiểm tra câu' }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('ignores stale /practice success and error responses from a closed retry session when a new retry session grades the same sentence', async () => {
+    activeAttempt = {
+      ...activeAttempt,
+      units: [{ text: 'I like tea.', timing: { start: 4, end: 7 }, hints: ['London'] }],
+    };
+    writeGradeQueue = [
+      () => ({ attempt_id: activeAttempt.attempt_id, sentence_idx: 0, ...makeLegacyGrade('I like tea.', 'I wrong', false) }),
+    ];
+
+    const pendingPractice: Array<{ resolve: (val: unknown) => void; reject: (err: unknown) => void }> = [];
+    practiceReplyQueue = [
+      () => new Promise((resolve, reject) => pendingPractice.push({ resolve, reject })),
+      () => new Promise((resolve, reject) => pendingPractice.push({ resolve, reject })),
+      () => new Promise((resolve, reject) => pendingPractice.push({ resolve, reject })),
+    ];
+
+    render(<ListeningDictationSession />);
+    fireEvent.change(await screen.findByLabelText('Câu trả lời câu 1'), { target: { value: 'I wrong' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem tổng kết' }));
+    await screen.findByText('✓ Đã lưu & xác nhận');
+
+    // Retry round A: submit slow practice check, then exit back to summary while pending.
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    fireEvent.change(await screen.findByLabelText('Câu trả lời câu 1'), { target: { value: 'stale wrong A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    expect(pendingPractice).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Về tổng kết' }));
+    await screen.findByText('TỔNG KẾT PHIÊN');
+
+    // Retry round B: open again on same sentence and submit a different answer.
+    fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    fireEvent.change(await screen.findByLabelText('Câu trả lời câu 1'), { target: { value: 'I like tea.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    expect(pendingPractice).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Đang chấm…' })).toBeTruthy();
+
+    // Resolve closed round A before round B: must NOT render stale comparison or unlock/consume round B's quota.
+    pendingPractice[0].resolve(makeLegacyGrade('I like tea.', 'stale wrong A', false));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByRole('button', { name: 'Đang chấm…' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Thử lại' })).toBeNull();
+    expect(screen.queryByText(/stale wrong A/)).toBeNull();
+
+    // Resolve round B: must show round B's 100% result cleanly.
+    pendingPractice[1].resolve(makeLegacyGrade('I like tea.', 'I like tea.', true));
+    await screen.findByText('100% · 3/3 từ đúng (cách chấm cũ)');
+
+    // Also verify a stale error from a closed retry session cannot leak into a new active session.
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    fireEvent.change(screen.getByLabelText('Câu trả lời câu 1'), { target: { value: 'err round' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    expect(pendingPractice).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Về tổng kết' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+    pendingPractice[2].reject(new Error('500 stale error'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Kiểm tra câu' })).toBeTruthy();
+    // Stale round A + errored round did not consume retryAttemptsByIdx; 4 more checks still allowed (total 5).
+    practiceReplyQueue = [
+      () => makeLegacyGrade('I like tea.', 'b2', false),
+      () => makeLegacyGrade('I like tea.', 'b3', false),
+      () => makeLegacyGrade('I like tea.', 'b4', false),
+      () => makeLegacyGrade('I like tea.', 'b5', false),
+    ];
+    for (const val of ['b2', 'b3', 'b4']) {
+      fireEvent.change(screen.getByLabelText('Câu trả lời câu 1'), { target: { value: val } });
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Thử lại' }));
+    }
+    fireEvent.change(screen.getByLabelText('Câu trả lời câu 1'), { target: { value: 'b5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+    await screen.findByText('Đã thử 5 lần, chuyển câu tiếp');
+  });
 });
