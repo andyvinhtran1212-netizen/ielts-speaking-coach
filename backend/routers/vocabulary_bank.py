@@ -146,7 +146,7 @@ def _cascade_d1_questions_is_active(sb, vocab_id: str, *, is_active: bool) -> No
 
 _VOCAB_PAGE_SIZE = 1000
 _VOCAB_MAX_PAGES = 20
-_SRS_IN_CHUNK_SIZE = 200
+_SRS_IN_CHUNK_SIZE = 100
 _SRS_SELECT_COLS = (
     "vocabulary_id, interval_days, lapse_count, review_count, "
     "ease_factor, next_review_at, last_reviewed_at"

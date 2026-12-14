@@ -532,3 +532,52 @@ def test_list_needs_review_and_get_recent_vocab_scope_srs_and_offload(monkeypatc
     rec_srs = [c for c in client_rec.calls if c["table"] == "flashcard_reviews"]
     assert len(rec_srs) == 1
     assert ("in", "vocabulary_id", ("v-00000", "v-00001")) in rec_srs[0]["filters"]
+
+
+def test_list_needs_review_chunks_srs_in_queries_at_100_ids(monkeypatch):
+    vocab_rows = [
+        {
+            "id": f"v-{i:05d}",
+            "user_id": "user-paging",
+            "headword": f"nr-{i:05d}",
+            "source_type": "needs_review",
+            "is_archived": False,
+            "is_skipped": False,
+            "is_pending": False,
+            "created_at": f"2026-12-01T{i // 60:02d}:{i % 60:02d}:00+00:00",
+        }
+        for i in range(250)
+    ]
+    srs_rows = _make_srs_rows(400, mastered_ids={"v-00245"})
+    client = _PagedClient({"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows})
+    _patch_env(monkeypatch, client)
+
+    rows = _run(vb.list_needs_review(authorization="Bearer fake-user-jwt"))
+    by_id = {r["id"]: r for r in rows}
+    assert len(rows) == 250
+    assert by_id["v-00245"]["mastery_status"] == "mastered"
+    assert by_id["v-00010"]["mastery_status"] == "learning"
+
+    srs_calls = [c for c in client.calls if c["table"] == "flashcard_reviews"]
+    assert len(srs_calls) == 3
+    chunk_sizes = [
+        len(next(val for op, col, val in call["filters"] if op == "in" and col == "vocabulary_id"))
+        for call in srs_calls
+    ]
+    assert chunk_sizes == [100, 100, 50]
+
+
+def test_get_vocab_stats_scopes_srs_with_in_when_100_or_fewer_words(monkeypatch):
+    vocab_rows = _make_vocab_rows(50)
+    srs_rows = _make_srs_rows(1500, mastered_ids={"v-00005", "v-00042"})
+    client = _PagedClient({"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows})
+    _patch_env(monkeypatch, client)
+
+    stats = _run(vb.get_vocab_stats(authorization="Bearer fake-user-jwt"))
+    assert stats == {"total": 50, "learning": 48, "mastered": 2}
+
+    srs_calls = [c for c in client.calls if c["table"] == "flashcard_reviews"]
+    assert len(srs_calls) == 1
+    in_ids = next(val for op, col, val in srs_calls[0]["filters"] if op == "in" and col == "vocabulary_id")
+    assert len(in_ids) == 50
+    assert srs_calls[0]["range"] is None
