@@ -142,10 +142,17 @@ it('(b) view=class opens repair <details> by default when the session has an err
 it('(c) without view=class keeps default QA heading, workspace link, visible repair controls, and per-question buttons', async () => {
   mockState.search = 'session=sess-1';
 
-  render(<AdminSpeakingSessions />);
+  const { container } = render(<AdminSpeakingSessions />);
 
   expect(await screen.findByRole('heading', { level: 1, name: 'Sessions & grading' })).toBeTruthy();
   expect(screen.getByRole('link', { name: '← Speaking workspace' }).getAttribute('href')).toBe('/admin/speaking');
+
+  const filterActions = container.querySelector('.ass-filter-actions');
+  expect(filterActions?.closest('.ass-filters')).toBeTruthy();
+  expect(Array.from(filterActions?.querySelectorAll('button') ?? []).map((b) => b.textContent?.trim())).toEqual([
+    'Áp dụng',
+    'Đặt lại',
+  ]);
 
   const dialog = await screen.findByRole('dialog');
   expect(dialog.querySelector('details.ass-repair-details')).toBeNull();
