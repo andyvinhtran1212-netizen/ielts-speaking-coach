@@ -490,6 +490,8 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const p2RetryAudioRef = useRef<HTMLAudioElement>(null);
   const p2bRef = useRef<HTMLDivElement>(null);
   const p2NotesRef = useRef<HTMLTextAreaElement>(null);
+  const p2cStopBtnRef = useRef<HTMLButtonElement>(null);
+  const focusInP2bRef = useRef(false);
   const prevP2bStateRef = useRef<{
     active: boolean;
     prepExpired: boolean;
@@ -507,6 +509,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   );
   const getSnapshot = useCallback(() => player.getStateSnapshot(), [player]);
   const activeState = useSyncExternalStore(subscribe, getSnapshot, getSnapshot) || 'loading';
+  const prevActiveStateRef = useRef(activeState);
   const subscribeView = useCallback(
     (listener: () => void) => player.subscribeView(listener),
     [player],
@@ -607,6 +610,21 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       ?? p2bRef.current?.querySelector<HTMLElement>('[data-room-slot="part2-prep"]');
     micBox?.scrollIntoView?.({ block: 'nearest' });
   }, [activeState, currentMicState, examRoomMode, notesRevision, player, prepExpired]);
+
+  useEffect(() => {
+    const prevState = prevActiveStateRef.current;
+    prevActiveStateRef.current = activeState;
+    if (prevState === 'p2b' && activeState === 'p2c') {
+      if (focusInP2bRef.current) {
+        focusInP2bRef.current = false;
+        p2cStopBtnRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (activeState !== 'p2b') {
+      focusInP2bRef.current = false;
+    }
+  }, [activeState]);
   const showLegacyNarrowNotice = !examRoom
     && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
     && !['loading', 'error', 'completion', 'test-results'].includes(activeState)
@@ -767,8 +785,21 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           <button id="p2a-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-sm font-bold" style={{ display: view.part2.startVisible ? '' : 'none' }} onClick={() => callPractice('startP2Prep')}><Icon name="play" />Bắt đầu 1 phút chuẩn bị</button>
         </div>
 
-        <div id="state-p2b" className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')} ref={p2bRef}>
-          <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" style={{ color: view.part2.prepUrgent ? '#ef4444' : '#f97316' }}>{view.part2.prepTimer}</p>
+        <div
+          id="state-p2b"
+          className={stateClass('p2b', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}
+          ref={p2bRef}
+          onFocus={() => {
+            focusInP2bRef.current = true;
+          }}
+          onBlur={(event) => {
+            const related = event.relatedTarget as Node | null;
+            if (related !== null && !p2bRef.current?.contains(related)) {
+              focusInP2bRef.current = false;
+            }
+          }}
+        >
+          <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" role={activeState === 'p2b' ? 'timer' : undefined} className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" style={{ color: view.part2.prepUrgent ? '#ef4444' : '#f97316' }}>{view.part2.prepTimer}</p>
           <div className="card p-4 mb-4">
             <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Thẻ đề</p>
             <Part2CueCard
@@ -784,7 +815,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
 
         <div id="state-p2c" className={stateClass('p2c', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           {room?.part2Speaking}
-          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" role={activeState === 'p2c' ? 'timer' : undefined} className="practice-rec-timer text-5xl font-extrabold tabular-nums" style={{ color: view.part2.speakUrgent ? '#ef4444' : '#fff' }}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
           {(p2HasCueCard || p2SpeakNotes) ? (
             <details data-p2c-reference="" className="card practice-p2c-reference p-4 mb-5" open>
               <summary className="practice-p2c-reference__toggle text-xs font-bold uppercase tracking-wider">Thẻ đề &amp; ghi chú</summary>
@@ -809,7 +840,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             </details>
           ) : null}
           <canvas id="p2c-canvas" width="600" height="56" className="practice-rec-canvas practice-rec-canvas--p2c" />
-          <button type="button" className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
+          <button ref={p2cStopBtnRef} type="button" className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
         </div>
 
         <div id="state-processing" className={stateClass('processing', 'state flex-1 items-center justify-center flex-col gap-6 px-6 text-center')}><div className="spinner" /><div><p id="processing-text" className="practice-processing-text text-base font-semibold">{view.processing.text}</p><p className="practice-processing-sub text-xs mt-2">Vui lòng không đóng trang này</p></div></div>
