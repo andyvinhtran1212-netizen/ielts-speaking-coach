@@ -9,7 +9,7 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { PageState } from '@/components/ui/page-state';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
@@ -21,26 +21,31 @@ import { SKILL_LABELS, wantsClassicView, type Skill } from '@/lib/skill-hub-mode
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { av2FontClass } from '@/styles/av2/fonts';
 
-import { useLearnerV2, useLearnerV2Hint, useLocationSearch, writeLearnerV2Hint } from './use-learner-v2';
+import { useEffectiveLearnerV2Hint, useLearnerV2, useLocationSearch, writeLearnerV2Hint } from './use-learner-v2';
 
 const SkillHub = dynamic(() => import('./skill-hub').then((m) => m.SkillHub), { ssr: false });
 
 export const HUB_HINT_WAIT_MS = 4000;
 
 export function SkillHubSwitch({ skill, children }: { skill: Skill; children: ReactNode }) {
-  const { user } = useAuth();
+  const { status, user } = useAuth();
   const { state, accountId } = useLearnerV2();
-  const hint = useLearnerV2Hint(accountId);
+  const hint = useEffectiveLearnerV2Hint(accountId, status);
   const search = useLocationSearch();
   const forceClassic = wantsClassicView(search);
   const [timedOut, setTimedOut] = useState(false);
   const [authBlocked, setAuthBlocked] = useState(false);
+  const prevAccountIdRef = useRef<string | null>(null);
 
-  const shouldWaitInV2 = state === 'pending' && hint === 'on' && !forceClassic && Boolean(accountId);
+  const shouldWaitInV2 = state === 'pending' && hint === 'on' && !forceClassic && (Boolean(accountId) || status === 'initial-loading');
 
   useEffect(() => {
-    setTimedOut(false);
-    setAuthBlocked(false);
+    const prev = prevAccountIdRef.current;
+    prevAccountIdRef.current = accountId;
+    if (prev && accountId !== prev) {
+      setTimedOut(false);
+      setAuthBlocked(false);
+    }
   }, [accountId]);
 
   useEffect(() => {

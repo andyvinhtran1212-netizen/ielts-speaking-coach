@@ -37,7 +37,7 @@ import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
-import { clearLearnerV2Hints } from '@/components/learner/skill-hub/use-learner-v2';
+import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/components/learner/skill-hub/use-learner-v2';
 import {
   activationDecision,
   isInactiveOpenPath,
@@ -178,6 +178,7 @@ export function AuthProvider({
     // nothing: the copy is what FR-015 restores after signing in again.
     if (nextAccount) {
       lastSignedInAccountRef.current = nextAccount;
+      clearForeignLearnerV2Hints(nextAccount);
       try { clearForeignLocalCopies(window.localStorage, nextAccount); } catch { /* auth must proceed */ }
     }
     if (session && session.user) {

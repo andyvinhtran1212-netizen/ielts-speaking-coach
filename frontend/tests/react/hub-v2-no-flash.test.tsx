@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -16,7 +17,7 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({
   whenGlobalReady: async () => true,
 }));
 
-import { SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
+import { HUB_HINT_WAIT_MS, SkillHubSwitch } from '@/components/learner/skill-hub/skill-hub-switch';
 import { LEARNER_V2_HINT_PREFIX, useLearnerV2Hint } from '@/components/learner/skill-hub/use-learner-v2';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
@@ -66,14 +67,19 @@ function installSupabase(signedIn = true) {
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.sessionStorage.clear();
+  window.history.replaceState(null, '', '/speaking');
   setAuthMeAccount(null);
   delete (globalThis as { __averAuthMeSingleFlight?: unknown }).__averAuthMeSingleFlight;
   delete (window as { getSupabase?: unknown }).getSupabase;
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   window.localStorage.clear();
+  window.sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
   setAuthMeAccount(null);
   delete (globalThis as { __averAuthMeSingleFlight?: unknown }).__averAuthMeSingleFlight;
   delete (window as { getSupabase?: unknown }).getSupabase;
@@ -212,4 +218,172 @@ it('HUB-V2-NO-FLASH-1: hydrates SSR output with zero hydration warnings when hin
     });
     container.remove();
   }
+});
+
+it('HUB-V2-NO-FLASH-1: hard refresh with saved v2-on hint holds loading shell across deferred Supabase, activation read, and /auth/me without mounting classic dashboard', async () => {
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+
+  let sessionPayload: { data: { session: unknown } } | null = null;
+  let resolveSession!: (res: { data: { session: unknown } }) => void;
+  let resolveActive!: (res: unknown) => void;
+  let resolveAuthMe!: (res: unknown) => void;
+
+  (window as { getSupabase?: unknown }).getSupabase = () => ({
+    auth: {
+      getSession: () => (
+        sessionPayload
+          ? Promise.resolve(sessionPayload)
+          : new Promise((resolve) => {
+            resolveSession = (res) => {
+              sessionPayload = res;
+              resolve(res);
+            };
+          })
+      ),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      signOut: async () => ({ error: null }),
+    },
+  });
+
+  const authMeSpy = vi.fn(() => new Promise((resolve) => { resolveAuthMe = resolve; }));
+  const checkActiveSpy = vi.fn(() => new Promise((resolve) => { resolveActive = resolve; }));
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      getWith: vi.fn(async (path: string) => {
+        if (path === '/auth/check-active') return checkActiveSpy();
+        if (path === '/auth/me') return authMeSpy();
+        return {};
+      }),
+      get: vi.fn(async (path: string) => ({
+        skill: 'speaking',
+        credits: null,
+        resume: [],
+        starter: null,
+        suggestions: [],
+        catalog: [],
+        catalog_href: '/speaking?view=all',
+        history: [],
+        history_href: '/speaking?view=all',
+        access: { blocked: false },
+        degraded: [],
+        path,
+      })),
+    },
+  });
+
+  let classicMountCount = 0;
+  let classicRenderCount = 0;
+  function ClassicDashboard() {
+    classicRenderCount += 1;
+    useEffect(() => {
+      classicMountCount += 1;
+    }, []);
+    return <p>classic speaking</p>;
+  }
+
+  render(
+    <AuthProvider activationGate>
+      <SkillHubSwitch skill="speaking">
+        <ClassicDashboard />
+      </SkillHubSwitch>
+    </AuthProvider>,
+  );
+
+  // Phase 1: AuthProvider is initial-loading while getSession() is pending.
+  expect(await screen.findByText('Đang mở Speaking')).toBeTruthy();
+  expect(classicRenderCount).toBe(0);
+  expect(classicMountCount).toBe(0);
+  expect(authMeSpy).not.toHaveBeenCalled();
+
+  // Phase 2: getSession() resolves -> activationGate starts deferred /auth/check-active.
+  await act(async () => {
+    resolveSession({
+      data: { session: { access_token: 'tok-1', user: { id: 'learner-1', email: 'a@example.test' } } },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(checkActiveSpy).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(classicRenderCount).toBe(0);
+  expect(classicMountCount).toBe(0);
+  expect(authMeSpy).not.toHaveBeenCalled();
+
+  // Phase 3: /auth/check-active resolves active -> signed-in, deferred /auth/me starts.
+  await act(async () => {
+    resolveActive({ is_active: true, suspended: false, learner_v2_enabled: true });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(authMeSpy).toHaveBeenCalledTimes(1));
+  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(classicRenderCount).toBe(0);
+  expect(classicMountCount).toBe(0);
+
+  // Phase 4: /auth/me confirms v2 -> SkillHub renders, classic never mounted or painted.
+  await act(async () => {
+    resolveAuthMe(makeProfile(true));
+  });
+  await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
+  expect(classicRenderCount).toBe(0);
+  expect(classicMountCount).toBe(0);
+  expect(screen.queryByText('classic speaking')).toBeNull();
+});
+
+it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves ?view=all, and falls back after bounded wait', async () => {
+  // 1. Persisted Supabase token for learner-b must ignore learner-a hint during initial-loading
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
+  window.localStorage.setItem('sb-test-auth-token', JSON.stringify({ user: { id: 'learner-b' } }));
+  (window as { getSupabase?: unknown }).getSupabase = () => ({
+    auth: {
+      getSession: () => new Promise(() => {}),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      signOut: async () => ({ error: null }),
+    },
+  });
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { getWith: vi.fn(() => new Promise(() => {})), get: vi.fn(async () => ({})) },
+  });
+
+  const foreignView = render(
+    <AuthProvider>
+      <SkillHubSwitch skill="speaking">
+        <p>classic speaking</p>
+      </SkillHubSwitch>
+    </AuthProvider>,
+  );
+  expect(screen.getByText('classic speaking')).toBeTruthy();
+  foreignView.unmount();
+  window.localStorage.clear();
+
+  // 2. ?view=all ignores saved v2-on hint during initial-loading too
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+  window.history.replaceState(null, '', '/speaking?view=all');
+  const classicNavView = render(
+    <AuthProvider>
+      <SkillHubSwitch skill="speaking">
+        <p>classic speaking</p>
+      </SkillHubSwitch>
+    </AuthProvider>,
+  );
+  expect(screen.getByText('classic speaking')).toBeTruthy();
+  classicNavView.unmount();
+  window.history.replaceState(null, '', '/speaking');
+
+  // 3. Stalled initial-loading falls back to classic after HUB_HINT_WAIT_MS
+  vi.useFakeTimers();
+  render(
+    <AuthProvider>
+      <SkillHubSwitch skill="speaking">
+        <p>classic speaking</p>
+      </SkillHubSwitch>
+    </AuthProvider>,
+  );
+  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(screen.queryByText('classic speaking')).toBeNull();
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
+  expect(screen.getByText('classic speaking')).toBeTruthy();
 });
