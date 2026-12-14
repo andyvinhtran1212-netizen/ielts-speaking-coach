@@ -123,39 +123,13 @@ export function addCommentItem(existing, rawCandidate) {
     return {
       items: current,
       added: false,
-      error: 'Hãy chọn hoặc nhập nội dung nhận xét trước khi lưu làm mẫu.',
+      error: 'Hãy nhập nội dung câu mẫu chung trước khi lưu.',
     };
   }
   if (current.includes(candidate)) {
     return { items: current, added: false, error: '' };
   }
   return { items: [...current, candidate], added: true, error: '' };
-}
-
-/**
- * Extract highlighted selection from a textarea, or full trimmed value if none.
- *
- * @param {string} value
- * @param {number | null | undefined} selectionStart
- * @param {number | null | undefined} selectionEnd
- * @returns {string}
- */
-export function extractSelectionOrValue(value, selectionStart, selectionEnd) {
-  const text = typeof value === 'string' ? value : '';
-  if (
-    Number.isInteger(selectionStart)
-    && Number.isInteger(selectionEnd)
-    && /** @type {number} */ (selectionStart) >= 0
-    && /** @type {number} */ (selectionEnd) > /** @type {number} */ (selectionStart)
-    && /** @type {number} */ (selectionEnd) <= text.length
-  ) {
-    const selected = text.slice(
-      /** @type {number} */ (selectionStart),
-      /** @type {number} */ (selectionEnd),
-    ).trim();
-    if (selected) return selected;
-  }
-  return text.trim();
 }
 
 /**

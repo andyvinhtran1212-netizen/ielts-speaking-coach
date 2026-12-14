@@ -7,7 +7,6 @@ import {
   addCommentItem,
   commentBankStorageKey,
   exportCommentBankJson,
-  extractSelectionOrValue,
   filterComments,
   importCommentBankJson,
   insertCommentAtCursor,
@@ -91,10 +90,8 @@ test('importCommentBankJson — merges and deduplicates while malformed JSON fai
   assert.deepEqual(wrongShape.items, existing);
 });
 
-test('filterComments, addCommentItem, extractSelectionOrValue, normalizeCommentList', () => {
+test('filterComments, addCommentItem, normalizeCommentList', () => {
   assert.deepEqual(normalizeCommentList([' a ', '', 'a', 123, 'b']), ['a', 'b']);
-  assert.equal(extractSelectionOrValue('Hello world!', 6, 11), 'world');
-  assert.equal(extractSelectionOrValue('  Full text  ', 3, 3), 'Full text');
 
   const added = addCommentItem(['One'], 'Two');
   assert.equal(added.added, true);

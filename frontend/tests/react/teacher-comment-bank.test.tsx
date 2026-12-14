@@ -67,6 +67,38 @@ function makeEssayPayload(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeDeferredJsonFile(payload: unknown, name: string) {
+  const deferred = createDeferred<string>();
+  const file = new File([JSON.stringify(payload)], name, { type: 'application/json' });
+  Object.defineProperty(file, 'text', {
+    configurable: true,
+    value: () => deferred.promise,
+  });
+  return { file, deferred };
+}
+
+function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') {
+    return blob.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read blob'));
+    reader.readAsText(blob);
+  });
+}
+
 describe('TEACHER-COMMENT-BANK-1 (D-102 #64)', () => {
   it('Writing :985 inserts at exact cursor position and Cancel ("Hủy") reverts without mutating workspace', async () => {
     const key = commentBankStorageKey('admin-teacher-1', 'writing-note');
@@ -155,20 +187,22 @@ describe('TEACHER-COMMENT-BANK-1 (D-102 #64)', () => {
     expect(within(ratingSection).queryByRole('button', { name: /Câu mẫu/ })).toBeNull();
   });
 
-  it('CommentBank isolates localStorage by accountId + scope and handles valid/malformed JSON import', async () => {
+  it('CommentBank isolates localStorage by accountId + scope, saves via separate template editor, and handles valid/malformed JSON import', async () => {
     let inserted = '';
     const viewA = render(
       <CommentBank
         accountId="teacher-alpha"
         scope="writing-note"
-        value="Câu Alpha"
+        value=""
         onInsert={(v) => { inserted = v; }}
       />,
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Câu mẫu \(0\)/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu câu đang chọn làm mẫu' }));
+    fireEvent.change(screen.getByLabelText('Nhập câu mẫu chung'), { target: { value: 'Câu Alpha' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm câu mẫu' }));
     expect(screen.getByRole('button', { name: 'Câu Alpha' })).toBeTruthy();
+    expect((screen.getByLabelText('Nhập câu mẫu chung') as HTMLInputElement).value).toBe('');
 
     // Import valid JSON merges and deduplicates
     const fileInput = screen.getByLabelText('Chọn tệp JSON câu mẫu') as HTMLInputElement;
@@ -203,6 +237,217 @@ describe('TEACHER-COMMENT-BANK-1 (D-102 #64)', () => {
     );
     expect(screen.getByRole('button', { name: /Câu mẫu \(0\)/ })).toBeTruthy();
     expect(inserted).toBe('');
+  });
+
+  it('prevents synthetic learner-specific grading feedback from entering CommentBank storage or JSON export while preserving explicit insert', async () => {
+    const learnerFeedback = 'Em Nguyễn Minh Tuấn (HS-99) viết mở bài chưa rõ luận điểm.';
+    const genericTemplate = 'Cấu trúc mạch lạc, cần nêu rõ luận điểm hơn.';
+    const key = commentBankStorageKey('teacher-alpha', 'writing-note');
+    const capturedBlobs: Blob[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn((blob: Blob) => {
+        capturedBlobs.push(blob);
+        return 'blob:comment-bank-export';
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      const textareaRef = { current: null as HTMLTextAreaElement | null };
+      let currentDraft = learnerFeedback;
+      const onInsert = vi.fn((next: string) => { currentDraft = next; });
+      const { rerender } = render(
+        <div>
+          <textarea
+            ref={(el) => { textareaRef.current = el; }}
+            aria-label="Grading draft"
+            value={currentDraft}
+            onChange={(e) => { currentDraft = e.target.value; }}
+          />
+          <CommentBank
+            accountId="teacher-alpha"
+            scope="writing-note"
+            value={currentDraft}
+            textareaRef={textareaRef}
+            onInsert={onInsert}
+          />
+        </div>,
+      );
+
+      // Highlight learner-specific text inside the active grading field.
+      const draftBox = screen.getByLabelText('Grading draft') as HTMLTextAreaElement;
+      draftBox.setSelectionRange(0, 32);
+
+      // Opening bank & clicking "Thêm câu mẫu" with empty generic editor must NOT capture learner text.
+      fireEvent.click(screen.getByRole('button', { name: /Câu mẫu \(0\)/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Thêm câu mẫu' }));
+      expect(screen.getByRole('alert').textContent).toMatch(/câu mẫu chung/);
+      expect(localStorage.getItem(key)).toBeNull();
+
+      // Add a generic template via the dedicated template editor and export JSON.
+      fireEvent.change(screen.getByLabelText('Nhập câu mẫu chung'), { target: { value: genericTemplate } });
+      fireEvent.click(screen.getByRole('button', { name: 'Thêm câu mẫu' }));
+      expect(screen.getByRole('button', { name: genericTemplate })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Xuất JSON' }));
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(capturedBlobs).toHaveLength(1);
+      const exportedJson = await readBlobText(capturedBlobs[0]);
+      expect(JSON.parse(exportedJson)).toEqual([genericTemplate]);
+      expect(exportedJson).not.toContain('Nguyễn Minh Tuấn');
+      expect(exportedJson).not.toContain('HS-99');
+      expect(localStorage.getItem(key)).not.toContain('Nguyễn Minh Tuấn');
+
+      // Explicit insertion from the bank into the active draft still works.
+      draftBox.setSelectionRange(draftBox.value.length, draftBox.value.length);
+      fireEvent.click(screen.getByRole('button', { name: genericTemplate }));
+      expect(onInsert).toHaveBeenCalledWith(`${learnerFeedback}${genericTemplate}`);
+      rerender(
+        <div>
+          <textarea
+            ref={(el) => { textareaRef.current = el; }}
+            aria-label="Grading draft"
+            value={currentDraft}
+            onChange={(e) => { currentDraft = e.target.value; }}
+          />
+          <CommentBank
+            accountId="teacher-alpha"
+            scope="writing-note"
+            value={currentDraft}
+            textareaRef={textareaRef}
+            onInsert={onInsert}
+          />
+        </div>,
+      );
+      expect(draftBox.value).toBe(`${learnerFeedback}${genericTemplate}`);
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: origCreateObjectURL });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: origRevokeObjectURL });
+    }
+  });
+
+  it('deferred JSON import re-reads latest storage to merge with concurrent save/delete and out-of-order parallel imports', async () => {
+    const key = commentBankStorageKey('teacher-alpha', 'writing-note');
+    localStorage.setItem(key, JSON.stringify(['Câu ban đầu', 'Câu sắp xoá']));
+
+    render(
+      <CommentBank
+        accountId="teacher-alpha"
+        scope="writing-note"
+        value=""
+        onInsert={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Câu mẫu \(2\)/ }));
+
+    // Case (a): concurrent save + delete in the same scope while fileA is still reading.
+    const fileInput = screen.getByLabelText('Chọn tệp JSON câu mẫu') as HTMLInputElement;
+    const importA = makeDeferredJsonFile(['Câu nhập A'], 'a.json');
+    fireEvent.change(fileInput, { target: { files: [importA.file] } });
+
+    fireEvent.change(screen.getByLabelText('Nhập câu mẫu chung'), { target: { value: 'Câu thêm song song' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm câu mẫu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá câu mẫu: Câu sắp xoá' }));
+    expect(JSON.parse(localStorage.getItem(key) || '[]')).toEqual(['Câu ban đầu', 'Câu thêm song song']);
+
+    importA.deferred.resolve(JSON.stringify(['Câu nhập A']));
+    await screen.findByRole('button', { name: 'Câu nhập A' });
+    expect(JSON.parse(localStorage.getItem(key) || '[]')).toEqual([
+      'Câu ban đầu',
+      'Câu thêm song song',
+      'Câu nhập A',
+    ]);
+    expect(screen.queryByRole('button', { name: 'Câu sắp xoá' })).toBeNull();
+
+    // Case (b): two parallel file reads resolving out of order (second finishes first, first finishes second).
+    const slowFirst = makeDeferredJsonFile(['Từ tệp chậm'], 'slow.json');
+    const fastSecond = makeDeferredJsonFile(['Từ tệp nhanh'], 'fast.json');
+    fireEvent.change(fileInput, { target: { files: [slowFirst.file] } });
+    fireEvent.change(fileInput, { target: { files: [fastSecond.file] } });
+
+    fastSecond.deferred.resolve(JSON.stringify(['Từ tệp nhanh']));
+    await screen.findByRole('button', { name: 'Từ tệp nhanh' });
+
+    slowFirst.deferred.resolve(JSON.stringify(['Từ tệp chậm']));
+    await screen.findByRole('button', { name: 'Từ tệp chậm' });
+
+    expect(JSON.parse(localStorage.getItem(key) || '[]')).toEqual([
+      'Câu ban đầu',
+      'Câu thêm song song',
+      'Câu nhập A',
+      'Từ tệp nhanh',
+      'Từ tệp chậm',
+    ]);
+    expect(screen.getByRole('button', { name: 'Từ tệp nhanh' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Từ tệp chậm' })).toBeTruthy();
+  });
+
+  it('rejects deferred JSON import if accountId or scope changes before file read finishes', async () => {
+    const keyAlpha = commentBankStorageKey('teacher-alpha', 'writing-note');
+    const keyBeta = commentBankStorageKey('teacher-beta', 'writing-note');
+    localStorage.setItem(keyAlpha, JSON.stringify(['Alpha gốc']));
+    localStorage.setItem(keyBeta, JSON.stringify(['Beta gốc']));
+
+    const { rerender } = render(
+      <CommentBank
+        accountId="teacher-alpha"
+        scope="writing-note"
+        value=""
+        onInsert={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Câu mẫu \(1\)/ }));
+
+    const fileInput = screen.getByLabelText('Chọn tệp JSON câu mẫu') as HTMLInputElement;
+    const staleImport = makeDeferredJsonFile(['Câu rò chéo tài khoản'], 'stale.json');
+    fireEvent.change(fileInput, { target: { files: [staleImport.file] } });
+
+    rerender(
+      <CommentBank
+        accountId="teacher-beta"
+        scope="writing-note"
+        value=""
+        onInsert={() => {}}
+      />,
+    );
+
+    staleImport.deferred.resolve(JSON.stringify(['Câu rò chéo tài khoản']));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/thay đổi/);
+    expect(JSON.parse(localStorage.getItem(keyAlpha) || '[]')).toEqual(['Alpha gốc']);
+    expect(JSON.parse(localStorage.getItem(keyBeta) || '[]')).toEqual(['Beta gốc']);
+  });
+
+  it('reports error and preserves item when Storage.setItem throws on delete', () => {
+    const key = commentBankStorageKey('teacher-alpha', 'writing-note');
+    localStorage.setItem(key, JSON.stringify(['Câu không thể xoá']));
+
+    render(
+      <CommentBank
+        accountId="teacher-alpha"
+        scope="writing-note"
+        value=""
+        onInsert={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Câu mẫu \(1\)/ }));
+
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá câu mẫu: Câu không thể xoá' }));
+    expect(setItemSpy).toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/Không xoá được/);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Câu không thể xoá' })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(key) || '[]')).toEqual(['Câu không thể xoá']);
   });
 
   it('AdminMockReviews wires CommentBank on overall comment (:362) and all 9 Speaking boxes (:375)', async () => {

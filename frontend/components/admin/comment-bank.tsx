@@ -8,7 +8,6 @@ import {
   addCommentItem,
   commentBankStorageKey,
   exportCommentBankJson,
-  extractSelectionOrValue,
   filterComments,
   importCommentBankJson,
   insertCommentAtCursor,
@@ -68,10 +67,21 @@ export function CommentBank({
     items: readCommentBank(getLocalStorage(), storageKey),
   }));
   const [query, setQuery] = useState('');
+  const [draftTemplate, setDraftTemplate] = useState('');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const latestStorageKeyRef = useRef(storageKey);
+  latestStorageKeyRef.current = storageKey;
+  const isMountedRef = useRef(true);
   const panelId = useId();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const items = useMemo(
     () => (bankState.key === storageKey ? bankState.items : readCommentBank(getLocalStorage(), storageKey)),
@@ -87,6 +97,7 @@ export function CommentBank({
 
   useEffect(() => {
     reloadFromStorage();
+    setDraftTemplate('');
     setError('');
     setStatus('');
   }, [reloadFromStorage]);
@@ -108,23 +119,31 @@ export function CommentBank({
     };
   }, [reloadFromStorage, storageKey]);
 
-  const persistItems = useCallback((nextItems: string[]) => {
-    const storage = getLocalStorage();
-    const ok = writeCommentBank(storage, storageKey, nextItems);
-    setBankState({ key: storageKey, items: nextItems });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(COMMENT_BANK_CHANGE_EVENT, { detail: { key: storageKey } }));
+  const persistItems = useCallback((nextItems: string[], targetKey: string = storageKey) => {
+    if (!isMountedRef.current || latestStorageKeyRef.current !== targetKey) {
+      return false;
     }
-    return ok;
+    const storage = getLocalStorage();
+    const ok = writeCommentBank(storage, targetKey, nextItems);
+    if (!ok) {
+      return false;
+    }
+    setBankState({ key: targetKey, items: readCommentBank(storage, targetKey) });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(COMMENT_BANK_CHANGE_EVENT, { detail: { key: targetKey } }));
+    }
+    return true;
   }, [storageKey]);
 
   const visibleItems = useMemo(() => filterComments(items, query), [items, query]);
 
   const handleSaveSample = () => {
     if (disabled) return;
-    const el = textareaRef?.current ?? null;
-    const candidate = extractSelectionOrValue(value, el?.selectionStart, el?.selectionEnd);
-    const res = addCommentItem(items, candidate);
+    // Generic templates come exclusively from the bank's own template input,
+    // never from the active student grading draft (`value` / `textareaRef`).
+    const storage = getLocalStorage();
+    const baseItems = storage ? readCommentBank(storage, storageKey) : items;
+    const res = addCommentItem(baseItems, draftTemplate);
     if (res.error) {
       setError(res.error);
       setStatus('');
@@ -135,11 +154,12 @@ export function CommentBank({
       setStatus('Câu mẫu này đã có trong kho.');
       return;
     }
-    if (!persistItems(res.items)) {
+    if (!persistItems(res.items, storageKey)) {
       setError('Không lưu được vào bộ nhớ trình duyệt.');
       setStatus('');
       return;
     }
+    setDraftTemplate('');
     setStatus('Đã lưu câu mẫu.');
   };
 
@@ -176,15 +196,23 @@ export function CommentBank({
 
   const handleDeleteItem = (target: string) => {
     if (disabled) return;
-    const nextItems = items.filter((item) => item !== target);
+    const storage = getLocalStorage();
+    const baseItems = storage ? readCommentBank(storage, storageKey) : items;
+    const nextItems = baseItems.filter((item) => item !== target);
+    if (!persistItems(nextItems, storageKey)) {
+      setError('Không xoá được khỏi bộ nhớ trình duyệt.');
+      setStatus('');
+      return;
+    }
     setError('');
-    persistItems(nextItems);
     setStatus('Đã xoá câu mẫu.');
   };
 
   const handleExport = () => {
     if (disabled) return;
-    const json = exportCommentBankJson(items);
+    const storage = getLocalStorage();
+    const listToExport = storage ? readCommentBank(storage, storageKey) : items;
+    const json = exportCommentBankJson(listToExport);
     try {
       if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
         const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
@@ -198,7 +226,7 @@ export function CommentBank({
         URL.revokeObjectURL(url);
       }
       setError('');
-      setStatus(`Đã xuất ${items.length} câu mẫu.`);
+      setStatus(`Đã xuất ${listToExport.length} câu mẫu.`);
     } catch {
       setError('Không thể xuất tệp JSON.');
       setStatus('');
@@ -209,22 +237,32 @@ export function CommentBank({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || disabled) return;
+    const targetStorageKey = storageKey;
     let rawText = '';
     try {
       rawText = await readUploadedFileText(file);
     } catch {
+      if (!isMountedRef.current || latestStorageKeyRef.current !== targetStorageKey) return;
       setError('Không đọc được tệp JSON.');
       setStatus('');
       return;
     }
-    const res = importCommentBankJson(items, rawText);
+    if (!isMountedRef.current || latestStorageKeyRef.current !== targetStorageKey) {
+      if (isMountedRef.current) {
+        setError('Tài khoản hoặc phạm vi đã thay đổi trong lúc đọc tệp. Đã huỷ nhập JSON.');
+        setStatus('');
+      }
+      return;
+    }
+    const latestItems = readCommentBank(getLocalStorage(), targetStorageKey);
+    const res = importCommentBankJson(latestItems, rawText);
     if (!res.ok) {
       setError(res.error);
       setStatus('');
       return;
     }
     setError('');
-    if (!persistItems(res.items)) {
+    if (!persistItems(res.items, targetStorageKey)) {
       setError('Không lưu được câu mẫu đã nhập vào trình duyệt.');
       setStatus('');
       return;
@@ -256,6 +294,26 @@ export function CommentBank({
         <div id={panelId} className={styles.panel}>
           <p className={styles.notice}>{COMMENT_BANK_LOCAL_NOTICE}</p>
 
+          <div className={styles.templateRow}>
+            <input
+              type="text"
+              className={styles.templateInput}
+              aria-label="Nhập câu mẫu chung"
+              placeholder="Nhập câu mẫu chung mới…"
+              value={draftTemplate}
+              disabled={disabled}
+              onChange={(event) => setDraftTemplate(event.target.value)}
+            />
+            <button
+              type="button"
+              className={styles.actionBtn}
+              disabled={disabled}
+              onClick={handleSaveSample}
+            >
+              Thêm câu mẫu
+            </button>
+          </div>
+
           <div className={styles.toolbar}>
             <input
               type="search"
@@ -266,14 +324,6 @@ export function CommentBank({
               disabled={disabled}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <button
-              type="button"
-              className={styles.actionBtn}
-              disabled={disabled}
-              onClick={handleSaveSample}
-            >
-              Lưu câu đang chọn làm mẫu
-            </button>
             <button
               type="button"
               className={styles.actionBtn}
@@ -331,7 +381,7 @@ export function CommentBank({
           ) : (
             <p className={styles.empty}>
               {items.length === 0
-                ? 'Chưa có câu mẫu nào. Hãy bôi đen hoặc nhập nhận xét rồi bấm "Lưu câu đang chọn làm mẫu".'
+                ? 'Chưa có câu mẫu nào. Hãy nhập câu mẫu chung ở ô trên rồi bấm "Thêm câu mẫu".'
                 : 'Không tìm thấy câu mẫu phù hợp.'}
             </p>
           )}
