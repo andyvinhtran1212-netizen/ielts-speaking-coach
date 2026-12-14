@@ -332,11 +332,12 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
 
     # Per-user quota "used" — the CANONICAL count: COMPLETED sessions only (an
     # abandoned in_progress does not consume a lượt) via the
-    # fn_completed_session_counts GROUP BY RPC (one query, no N+1, no 1000-row
-    # cap). This is the SAME semantic create_session enforces (get_user_session_
-    # quota), so the admin display can no longer disagree with enforcement — the
-    # old batched `.in_()` count was truncated at db-max-rows (1000) and counted
-    # all statuses, showing inflated "remaining" while students were blocked.
+    # fn_completed_session_counts GROUP BY RPC, chunked in batches of 500 UIDs
+    # to stay below PostgREST's ~1000-row response cap without N+1. This is the
+    # SAME semantic create_session enforces (get_user_session_quota), so the
+    # admin display can no longer disagree with enforcement — the old batched
+    # `.in_()` count was truncated at db-max-rows (1000) and counted all
+    # statuses, showing inflated "remaining" while students were blocked.
     # Graceful: a failed count omits quota rather than failing the whole list.
     session_counts: dict[str, int] = {}
     if all_uids:
