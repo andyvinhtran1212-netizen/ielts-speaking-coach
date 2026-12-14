@@ -9,7 +9,7 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { PageState } from '@/components/ui/page-state';
 import { LearnerShell } from '@/components/ui/shell/learner-shell';
@@ -27,9 +27,20 @@ const SkillHub = dynamic(() => import('./skill-hub').then((m) => m.SkillHub), { 
 
 export const HUB_HINT_WAIT_MS = 4000;
 
+const emptySubscribe = () => () => {};
+
+function useIsHydrated(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
+
 export function SkillHubSwitch({ skill, children }: { skill: Skill; children: ReactNode }) {
   const { status, user } = useAuth();
   const { state, accountId } = useLearnerV2();
+  const hydrated = useIsHydrated();
   const hint = useEffectiveLearnerV2Hint(accountId, status);
   const search = useLocationSearch();
   const forceClassic = wantsClassicView(search);
@@ -48,6 +59,7 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
     }
   }, [accountId]);
 
+  // Intentionally omits `accountId` so initial-loading and /auth/me share one bounded 4s ceiling.
   useEffect(() => {
     if (!shouldWaitInV2 || authBlocked) return undefined;
     const timer = window.setTimeout(() => setTimedOut(true), HUB_HINT_WAIT_MS);
@@ -129,6 +141,17 @@ export function SkillHubSwitch({ skill, children }: { skill: Skill; children: Re
 
   if (state === 'on' && accountId && !forceClassic) {
     return <SkillHub skill={skill} accountId={accountId} />;
+  }
+  // Withhold classic children during SSR and the initial hydration pass while auth is
+  // `initial-loading`, so browser-only hint / `?view=all` checks never paint or mount classic first.
+  if (!hydrated && status === 'initial-loading') {
+    return (
+      <div className={`av2-root ${av2FontClass}`}>
+        <main id="main-content" tabIndex={-1} style={{ maxWidth: 960, margin: '0 auto', padding: '2rem 1.25rem' }}>
+          <PageState kind="loading" title={`Đang mở ${SKILL_LABELS[skill]}`} />
+        </main>
+      </div>
+    );
   }
   if (shouldWaitInV2 && (!timedOut || authBlocked)) {
     const email = user?.email ?? '';

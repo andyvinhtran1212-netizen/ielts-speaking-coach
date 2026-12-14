@@ -190,17 +190,28 @@ it('HUB-V2-NO-FLASH-1: hydrates SSR output with zero hydration warnings when hin
   function HintProbe({ id }: { id: string }) {
     return <span data-testid="hint-probe">{String(useLearnerV2Hint(id))}</span>;
   }
+  let classicMountCount = 0;
+  let classicRenderCount = 0;
+  function ClassicDashboard() {
+    classicRenderCount += 1;
+    useEffect(() => {
+      classicMountCount += 1;
+    }, []);
+    return <p>classic speaking</p>;
+  }
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   const tree = (
     <AuthProvider>
       <HintProbe id="learner-1" />
       <SkillHubSwitch skill="speaking">
-        <p>classic speaking</p>
+        <ClassicDashboard />
       </SkillHubSwitch>
     </AuthProvider>
   );
   const html = renderToString(tree);
   expect(html).toContain('null');
+  expect(html).not.toContain('classic speaking');
+  expect(classicRenderCount).toBe(0);
   const container = document.createElement('div');
   container.innerHTML = html;
   document.body.appendChild(container);
@@ -211,6 +222,8 @@ it('HUB-V2-NO-FLASH-1: hydrates SSR output with zero hydration warnings when hin
       root = hydrateRoot(container, tree);
     });
     expect(container.querySelector('[data-testid="hint-probe"]')?.textContent).toBe('on');
+    expect(classicRenderCount).toBe(0);
+    expect(classicMountCount).toBe(0);
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
     await act(async () => {
@@ -220,7 +233,7 @@ it('HUB-V2-NO-FLASH-1: hydrates SSR output with zero hydration warnings when hin
   }
 });
 
-it('HUB-V2-NO-FLASH-1: hard refresh with saved v2-on hint holds loading shell across deferred Supabase, activation read, and /auth/me without mounting classic dashboard', async () => {
+it('HUB-V2-NO-FLASH-1: hard refresh via SSR + hydrateRoot holds loading shell across deferred Supabase, activation read, and /auth/me without mounting classic dashboard', async () => {
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
 
   let sessionPayload: { data: { session: unknown } } | null = null;
@@ -282,53 +295,77 @@ it('HUB-V2-NO-FLASH-1: hard refresh with saved v2-on hint holds loading shell ac
     return <p>classic speaking</p>;
   }
 
-  render(
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const tree = (
     <AuthProvider activationGate>
       <SkillHubSwitch skill="speaking">
         <ClassicDashboard />
       </SkillHubSwitch>
-    </AuthProvider>,
+    </AuthProvider>
   );
 
-  // Phase 1: AuthProvider is initial-loading while getSession() is pending.
-  expect(await screen.findByText('Đang mở Speaking')).toBeTruthy();
+  // SSR pass must withhold ClassicDashboard while auth is initial-loading.
+  const html = renderToString(tree);
+  expect(html).toContain('Đang mở Speaking');
+  expect(html).not.toContain('classic speaking');
   expect(classicRenderCount).toBe(0);
-  expect(classicMountCount).toBe(0);
-  expect(authMeSpy).not.toHaveBeenCalled();
 
-  // Phase 2: getSession() resolves -> activationGate starts deferred /auth/check-active.
-  await act(async () => {
-    resolveSession({
-      data: { session: { access_token: 'tok-1', user: { id: 'learner-1', email: 'a@example.test' } } },
+  const container = document.createElement('div');
+  container.innerHTML = html;
+  document.body.appendChild(container);
+
+  let root: ReturnType<typeof hydrateRoot> | null = null;
+  try {
+    // Phase 1: hydrateRoot completes -> still initial-loading while getSession() is pending.
+    await act(async () => {
+      root = hydrateRoot(container, tree);
     });
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  expect(checkActiveSpy).toHaveBeenCalledTimes(1);
-  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
-  expect(classicRenderCount).toBe(0);
-  expect(classicMountCount).toBe(0);
-  expect(authMeSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    expect(classicRenderCount).toBe(0);
+    expect(classicMountCount).toBe(0);
+    expect(authMeSpy).not.toHaveBeenCalled();
 
-  // Phase 3: /auth/check-active resolves active -> signed-in, deferred /auth/me starts.
-  await act(async () => {
-    resolveActive({ is_active: true, suspended: false, learner_v2_enabled: true });
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-  await waitFor(() => expect(authMeSpy).toHaveBeenCalledTimes(1));
-  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
-  expect(classicRenderCount).toBe(0);
-  expect(classicMountCount).toBe(0);
+    // Phase 2: getSession() resolves -> activationGate starts deferred /auth/check-active.
+    await act(async () => {
+      resolveSession({
+        data: { session: { access_token: 'tok-1', user: { id: 'learner-1', email: 'a@example.test' } } },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(checkActiveSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    expect(classicRenderCount).toBe(0);
+    expect(classicMountCount).toBe(0);
+    expect(authMeSpy).not.toHaveBeenCalled();
 
-  // Phase 4: /auth/me confirms v2 -> SkillHub renders, classic never mounted or painted.
-  await act(async () => {
-    resolveAuthMe(makeProfile(true));
-  });
-  await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
-  expect(classicRenderCount).toBe(0);
-  expect(classicMountCount).toBe(0);
-  expect(screen.queryByText('classic speaking')).toBeNull();
+    // Phase 3: /auth/check-active resolves active -> signed-in, deferred /auth/me starts.
+    await act(async () => {
+      resolveActive({ is_active: true, suspended: false, learner_v2_enabled: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(authMeSpy).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    expect(classicRenderCount).toBe(0);
+    expect(classicMountCount).toBe(0);
+
+    // Phase 4: /auth/me confirms v2 -> SkillHub renders, classic never mounted or painted.
+    await act(async () => {
+      resolveAuthMe(makeProfile(true));
+    });
+    await screen.findByRole('region', { name: 'Lịch sử và kết quả gần đây' });
+    expect(classicRenderCount).toBe(0);
+    expect(classicMountCount).toBe(0);
+    expect(screen.queryByText('classic speaking')).toBeNull();
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    container.remove();
+  }
 });
 
 it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves ?view=all, and falls back after bounded wait', async () => {
@@ -358,18 +395,36 @@ it('HUB-V2-NO-FLASH-1: initial-loading isolates foreign-account hints, preserves
   foreignView.unmount();
   window.localStorage.clear();
 
-  // 2. ?view=all ignores saved v2-on hint during initial-loading too
+  // 2. ?view=all ignores saved v2-on hint during initial-loading too (and hydrates SSR cleanly)
   window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
   window.history.replaceState(null, '', '/speaking?view=all');
-  const classicNavView = render(
+  const viewAllErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const viewAllTree = (
     <AuthProvider>
       <SkillHubSwitch skill="speaking">
         <p>classic speaking</p>
       </SkillHubSwitch>
-    </AuthProvider>,
+    </AuthProvider>
   );
-  expect(screen.getByText('classic speaking')).toBeTruthy();
-  classicNavView.unmount();
+  const viewAllHtml = renderToString(viewAllTree);
+  expect(viewAllHtml).not.toContain('classic speaking');
+  const viewAllContainer = document.createElement('div');
+  viewAllContainer.innerHTML = viewAllHtml;
+  document.body.appendChild(viewAllContainer);
+  let viewAllRoot: ReturnType<typeof hydrateRoot> | null = null;
+  try {
+    await act(async () => {
+      viewAllRoot = hydrateRoot(viewAllContainer, viewAllTree);
+    });
+    expect(screen.getByText('classic speaking')).toBeTruthy();
+    expect(viewAllErrorSpy).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => {
+      viewAllRoot?.unmount();
+    });
+    viewAllContainer.remove();
+    viewAllErrorSpy.mockRestore();
+  }
   window.history.replaceState(null, '', '/speaking');
 
   // 3. Stalled initial-loading falls back to classic after HUB_HINT_WAIT_MS
