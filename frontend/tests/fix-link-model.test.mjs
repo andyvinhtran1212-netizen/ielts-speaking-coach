@@ -47,3 +47,68 @@ test('every entry has a label and a known type', () => {
     assert.ok(t.label?.trim(), key);
   }
 });
+
+test('strips Grammar / Ngu phap prefix as fallback while keeping exact matches first', () => {
+  assert.equal(
+    fixLink({ title: 'Grammar - Subject-verb agreement' })?.href,
+    '/grammar/error-clinic/subject-verb-agreement',
+  );
+  assert.equal(
+    fixLink({ title: 'Grammar - Article' })?.href,
+    '/grammar/error-clinic/article-errors',
+  );
+  assert.equal(
+    fixLink({ title: 'Grammar - Preposition' })?.href,
+    '/grammar/error-clinic/preposition-errors',
+  );
+  assert.equal(
+    fixLink({ title: 'Grammar - Comparative' })?.href,
+    '/grammar/grammar-for-meaning/comparison',
+  );
+  assert.equal(
+    fixLink({ title: 'Grammar - Plural' })?.href,
+    '/grammar/foundations/singular-vs-plural',
+  );
+  assert.equal(
+    fixLink({ title: 'Grammar - Countable' })?.href,
+    '/grammar/foundations/countable-vs-uncountable',
+  );
+  assert.equal(
+    fixLink({ title: 'Grammar - Pronoun reference' })?.href,
+    '/grammar/error-clinic/wrong-pronoun-reference',
+  );
+  assert.equal(
+    fixLink({ title: 'Ngữ pháp: Article' })?.href,
+    '/grammar/error-clinic/article-errors',
+  );
+  assert.equal(
+    fixLink({ title: 'Ngu\u031b\u0303 pha\u0301p – Article' })?.href,
+    '/grammar/error-clinic/article-errors',
+  );
+
+  for (const unmatched of [
+    'Grammar - Verb form',
+    'Grammar - Subject-verb + preposition',
+    'Grammar',
+    'Grammar:',
+    'Word Choice - Article',
+    'Grammar - __proto__',
+  ]) {
+    assert.equal(fixLink({ title: unmatched }), null, unmatched);
+  }
+
+  const customMap = {
+    article: { type: 'grammar', category: 'error-clinic', slug: 'article-errors', label: 'Học bài mạo từ' },
+    plural: { type: 'grammar', category: 'foundations', slug: 'singular-vs-plural', label: 'Học bài số nhiều' },
+    'grammar - article': { type: 'vocab', path: '/vocabulary/hub', label: 'Khớp nguyên văn' },
+    'word choice': { type: 'vocab', path: '/vocabulary/hub', label: 'Luyện từ vựng' },
+  };
+  assert.deepEqual(
+    fixLink({ title: 'Grammar - Article' }, {}, customMap),
+    { href: '/vocabulary/hub', label: 'Khớp nguyên văn' },
+  );
+  assert.deepEqual(
+    fixLink({ code: 'Grammar - Plural', title: 'Word Choice' }, {}, customMap),
+    { href: '/vocabulary/hub', label: 'Luyện từ vựng' },
+  );
+});
