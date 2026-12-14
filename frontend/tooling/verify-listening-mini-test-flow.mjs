@@ -96,7 +96,7 @@ check('attempt dang dở vẫn thuộc nhóm Chưa làm',
     && (await page.locator('[data-test-id="mini-draft"] .lt-card-status').innerText()) === 'Chưa làm'
     && (await page.locator('[data-test-id="mini-draft"] .lt-card-stats').innerText()).includes('Chưa làm'));
 const doneStats = await page.locator('[data-test-id="mini-done"] .lt-card-stats').innerText();
-check('điểm mini không bịa mẫu số /40', doneStats.includes('8 điểm') && !doneStats.includes('/40') && doneStats.includes('1 lần'));
+check('điểm mini không bịa mẫu số /40', doneStats.includes('Điểm tốt nhất 8') && !doneStats.includes('/40') && doneStats.includes('1 lần'));
 check('card giữ đúng player origin và dictation destination',
   (await page.locator('[data-test-id="mini-draft"] .lt-card-cta').first().getAttribute('href'))
       === '/core-player/launch?surface=listening_test&id=mini-draft&from=mini'

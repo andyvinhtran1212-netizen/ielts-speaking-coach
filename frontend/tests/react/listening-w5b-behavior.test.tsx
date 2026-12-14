@@ -167,6 +167,9 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
         items: [
           { id: 'mini-1', test_id: 'MN-1', title: 'MN-1', user_attempt_count: 1, user_submitted_attempt_count: 0 },
           { id: 'mini-2', test_id: 'MN-2', title: 'Mini Section 2', user_attempt_count: 2, user_submitted_attempt_count: 1, user_best_score: 8 },
+          { id: 'mini-scored', test_id: 'MN-3', title: 'Mini Scored', source_item_count: 10, max_score: 10, score_mode: 'scored', user_attempt_count: 1, user_submitted_attempt_count: 1, user_best_score: 7 },
+          { id: 'mini-self', test_id: 'MN-4', title: 'Mini Self Check', source_item_count: null, max_score: 0, score_mode: 'self_check_only', user_attempt_count: 1, user_submitted_attempt_count: 1, user_best_score: null },
+          { id: 'mini-mixed', test_id: 'MN-5', title: 'Mini Mixed', source_item_count: 12, max_score: 10, score_mode: 'mixed', self_check_count: 2, user_attempt_count: 1, user_submitted_attempt_count: 1, user_best_score: 9 },
           { id: 'mini-blank', test_id: '', title: '', user_attempt_count: 0, user_submitted_attempt_count: 0 },
         ],
       };
@@ -178,14 +181,25 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
 
     const card1 = container.querySelector('[data-test-id="mini-1"]') as HTMLElement;
     const card2 = container.querySelector('[data-test-id="mini-2"]') as HTMLElement;
+    const cardScored = container.querySelector('[data-test-id="mini-scored"]') as HTMLElement;
+    const cardSelf = container.querySelector('[data-test-id="mini-self"]') as HTMLElement;
+    const cardMixed = container.querySelector('[data-test-id="mini-mixed"]') as HTMLElement;
     expect(card1.getAttribute('data-status')).toBe('new');
     expect(card1.querySelector('.lt-card-code')?.textContent).toBe('MINI TEST');
+    expect(card1.querySelector('.lt-card-facts')).toBeNull();
     expect(card1.textContent).not.toContain('MN-1');
     expect(card2.getAttribute('data-status')).toBe('done');
     expect(card2.querySelector('.lt-card-code')?.textContent).toBe('MINI TEST');
     expect(card2.textContent).not.toContain('MN-2');
-    expect(card2.textContent).toContain('8 điểm');
+    expect(card2.textContent).toContain('Điểm tốt nhất 8');
+    expect(card2.textContent).not.toContain('8 điểm');
     expect(card2.textContent).not.toContain('8/40');
+    expect(cardScored.querySelector('.lt-card-facts')?.textContent).toBe('10 câu');
+    expect(cardScored.querySelector('.lt-card-stats')?.textContent).toContain('Điểm tốt nhất 7/10');
+    expect(cardSelf.querySelector('.lt-card-facts')).toBeNull();
+    expect(cardSelf.querySelector('.lt-card-stats')?.textContent).toContain('Đã làm · Tự đối chiếu');
+    expect(cardMixed.querySelector('.lt-card-facts')?.textContent).toBe('12 câu');
+    expect(cardMixed.querySelector('.lt-card-stats')?.textContent).toContain('Điểm tốt nhất 9/10 · 2 câu tự đối chiếu');
     expect(within(card1).getByRole('link', { name: /Bắt đầu/ }).getAttribute('href')).toBe(
       admitCorePlayer('listening_test', { id: 'mini-1', from: 'mini' }),
     );
@@ -194,7 +208,7 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Đã luyện' }));
-    expect(container.querySelectorAll('#lt-grid article')).toHaveLength(1);
+    expect(container.querySelectorAll('#lt-grid article')).toHaveLength(4);
     expect(container.querySelector('[data-test-id="mini-2"]')).toBeTruthy();
   });
 
