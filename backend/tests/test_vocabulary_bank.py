@@ -28,6 +28,8 @@ class _PagedBuilder:
         self._filters: list[tuple[str, str, object]] = []
         self._orders: list[tuple[str, bool]] = []
         self._range: tuple[int, int] | None = None
+        self._limit: int | None = None
+        self._upsert: tuple[dict, str | None] | None = None
 
     def select(self, *_a, **_k):
         return self
@@ -40,12 +42,24 @@ class _PagedBuilder:
         self._filters.append(("neq", col, val))
         return self
 
+    def in_(self, col: str, vals):
+        self._filters.append(("in", col, tuple(vals)))
+        return self
+
     def order(self, col: str, *, desc: bool = False):
         self._orders.append((col, desc))
         return self
 
     def range(self, start: int, end: int):
         self._range = (start, end)
+        return self
+
+    def limit(self, count: int):
+        self._limit = count
+        return self
+
+    def upsert(self, row: dict, on_conflict: str | None = None):
+        self._upsert = (row, on_conflict)
         return self
 
     def execute(self):
@@ -55,10 +69,16 @@ class _PagedBuilder:
                 "filters": list(self._filters),
                 "orders": list(self._orders),
                 "range": self._range,
+                "limit": self._limit,
+                "upsert": self._upsert,
             }
         )
         if self._parent.on_execute is not None:
             self._parent.on_execute(self._table)
+
+        if self._upsert is not None:
+            row, _ = self._upsert
+            return SimpleNamespace(data=[dict(row)], count=None)
 
         rows = [dict(r) for r in self._parent.tables.get(self._table, [])]
         for op, col, val in self._filters:
@@ -66,6 +86,8 @@ class _PagedBuilder:
                 rows = [r for r in rows if r.get(col) == val]
             elif op == "neq":
                 rows = [r for r in rows if r.get(col) != val]
+            elif op == "in":
+                rows = [r for r in rows if r.get(col) in val]
 
         # Apply multi-column deterministic sort in reverse key order.
         for col, desc in reversed(self._orders):
@@ -74,6 +96,8 @@ class _PagedBuilder:
         if self._range is not None:
             start, end = self._range
             rows = rows[start : end + 1]
+        if self._limit is not None:
+            rows = rows[: self._limit]
         rows = rows[:_POSTGREST_MAX_ROWS]
         return SimpleNamespace(data=rows, count=None)
 
@@ -314,3 +338,197 @@ def test_list_vocab_offloads_paged_reads_to_threadpool(monkeypatch):
     assert not gate.timed_out
     assert responsive_while_parked
     assert len(rows) == 2
+
+
+def _make_srs_rows(count: int, *, mastered_ids: set[str] | None = None) -> list[dict]:
+    mastered = mastered_ids or set()
+    return [
+        {
+            "id": f"srs-{i:05d}",
+            "user_id": "user-paging",
+            "vocabulary_id": f"v-{i:05d}",
+            "interval_days": 30 if f"v-{i:05d}" in mastered else 1,
+            "lapse_count": 0 if f"v-{i:05d}" in mastered else 1,
+            "review_count": 5 if f"v-{i:05d}" in mastered else 1,
+            "ease_factor": 2.5,
+            "next_review_at": None,
+            "last_reviewed_at": None,
+        }
+        for i in range(count)
+    ]
+
+
+def _run_with_loop_gate(coro_factory, gate: LoopGate):
+    async def scenario():
+        req = asyncio.create_task(coro_factory())
+        try:
+            entered = await until(lambda: gate.inside >= 1, stop=req)
+            responsive_while_parked = entered and not req.done() and not gate.released
+        finally:
+            gate.release()
+        result = await asyncio.wait_for(req, WAIT)
+        return result, responsive_while_parked
+
+    result, responsive_while_parked = _run(scenario())
+    assert not gate.timed_out
+    assert responsive_while_parked
+    return result
+
+
+def test_get_vocab_detail_scopes_srs_to_single_vocab_and_offloads_to_threadpool(monkeypatch):
+    gate = LoopGate()
+    vocab_rows = _make_vocab_rows(5)
+    srs_rows = _make_srs_rows(1500, mastered_ids={"v-00003"})
+
+    def on_execute(table: str):
+        if table == "flashcard_reviews":
+            gate.park()
+
+    client = _PagedClient(
+        {"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows},
+        on_execute=on_execute,
+    )
+    _patch_env(monkeypatch, client)
+
+    detail = _run_with_loop_gate(
+        lambda: vb.get_vocab_detail(vocab_id="v-00003", authorization="Bearer fake-user-jwt"),
+        gate,
+    )
+    assert detail["id"] == "v-00003"
+    assert detail["mastery_status"] == "mastered"
+
+    srs_calls = [c for c in client.calls if c["table"] == "flashcard_reviews"]
+    assert len(srs_calls) == 1
+    assert ("eq", "vocabulary_id", "v-00003") in srs_calls[0]["filters"]
+    assert srs_calls[0]["limit"] == 1
+    assert srs_calls[0]["range"] is None
+
+
+def test_update_vocab_status_scopes_srs_to_single_vocab_and_offloads_to_threadpool(monkeypatch):
+    gate = LoopGate()
+    vocab_rows = _make_vocab_rows(3)
+    srs_rows = _make_srs_rows(1500)
+    srs_rows[2]["review_count"] = 7
+    srs_rows[2]["ease_factor"] = 2.8
+
+    def on_execute(table: str):
+        if table == "flashcard_reviews":
+            gate.park()
+
+    client = _PagedClient(
+        {"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows},
+        on_execute=on_execute,
+    )
+    _patch_env(monkeypatch, client)
+
+    resp = _run_with_loop_gate(
+        lambda: vb.update_vocab_status(
+            vocab_id="v-00002",
+            body=vb.VocabUpdateStatusRequest(mastered=True),
+            authorization="Bearer fake-user-jwt",
+        ),
+        gate,
+    )
+    assert resp == {"ok": True, "mastery_status": "mastered"}
+
+    srs_reads = [c for c in client.calls if c["table"] == "flashcard_reviews" and c["upsert"] is None]
+    assert len(srs_reads) == 1
+    assert ("eq", "vocabulary_id", "v-00002") in srs_reads[0]["filters"]
+    assert srs_reads[0]["limit"] == 1
+
+    srs_writes = [c for c in client.calls if c["table"] == "flashcard_reviews" and c["upsert"] is not None]
+    assert len(srs_writes) == 1
+    upsert_row, _ = srs_writes[0]["upsert"]
+    assert upsert_row["review_count"] == 7
+    assert upsert_row["ease_factor"] == 2.8
+
+
+def test_get_vocab_stats_pages_and_offloads_to_threadpool(monkeypatch):
+    gate = LoopGate()
+    vocab_rows = _make_vocab_rows(1250)
+    srs_rows = _make_srs_rows(1250, mastered_ids={"v-01150"})
+
+    def on_execute(table: str):
+        if table == "flashcard_reviews":
+            gate.park()
+
+    client = _PagedClient(
+        {"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows},
+        on_execute=on_execute,
+    )
+    _patch_env(monkeypatch, client)
+
+    stats = _run_with_loop_gate(
+        lambda: vb.get_vocab_stats(authorization="Bearer fake-user-jwt"),
+        gate,
+    )
+    assert stats == {"total": 1250, "learning": 1249, "mastered": 1}
+
+    vocab_calls = [c for c in client.calls if c["table"] == "user_vocabulary"]
+    srs_calls = [c for c in client.calls if c["table"] == "flashcard_reviews"]
+    assert [c["range"] for c in vocab_calls] == [(0, 999), (1000, 1999)]
+    assert [c["range"] for c in srs_calls] == [(0, 999), (1000, 1999)]
+
+
+def test_list_needs_review_and_get_recent_vocab_scope_srs_and_offload(monkeypatch):
+    srs_rows = _make_srs_rows(1500, mastered_ids={"v-00001"})
+    vocab_rows = [
+        {
+            "id": "v-00000",
+            "user_id": "user-paging",
+            "headword": "alpha",
+            "source_type": "needs_review",
+            "session_id": "sess-1",
+            "is_archived": False,
+            "is_skipped": False,
+            "is_pending": False,
+            "created_at": "2026-12-01T00:00:00+00:00",
+        },
+        {
+            "id": "v-00001",
+            "user_id": "user-paging",
+            "headword": "beta",
+            "source_type": "needs_review",
+            "session_id": "sess-1",
+            "is_archived": False,
+            "is_skipped": False,
+            "is_pending": False,
+            "created_at": "2026-12-01T00:01:00+00:00",
+        },
+    ]
+
+    gate_nr = LoopGate()
+    client_nr = _PagedClient(
+        {"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows},
+        on_execute=lambda t: gate_nr.park() if t == "flashcard_reviews" else None,
+    )
+    _patch_env(monkeypatch, client_nr)
+    nr_rows = _run_with_loop_gate(
+        lambda: vb.list_needs_review(authorization="Bearer fake-user-jwt"),
+        gate_nr,
+    )
+    assert {r["id"]: r["mastery_status"] for r in nr_rows} == {
+        "v-00000": "learning",
+        "v-00001": "mastered",
+    }
+    nr_srs = [c for c in client_nr.calls if c["table"] == "flashcard_reviews"]
+    assert len(nr_srs) == 1
+    assert ("in", "vocabulary_id", ("v-00001", "v-00000")) in nr_srs[0]["filters"]
+
+    gate_rec = LoopGate()
+    client_rec = _PagedClient(
+        {"user_vocabulary": vocab_rows, "flashcard_reviews": srs_rows},
+        on_execute=lambda t: gate_rec.park() if t == "flashcard_reviews" else None,
+    )
+    _patch_env(monkeypatch, client_rec)
+    rec_rows = _run_with_loop_gate(
+        lambda: vb.get_recent_vocab(session_id="sess-1", authorization="Bearer fake-user-jwt"),
+        gate_rec,
+    )
+    assert {r["id"]: r["mastery_status"] for r in rec_rows} == {
+        "v-00000": "learning",
+        "v-00001": "mastered",
+    }
+    rec_srs = [c for c in client_rec.calls if c["table"] == "flashcard_reviews"]
+    assert len(rec_srs) == 1
+    assert ("in", "vocabulary_id", ("v-00000", "v-00001")) in rec_srs[0]["filters"]

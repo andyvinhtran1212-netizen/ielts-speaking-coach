@@ -837,20 +837,12 @@ routers/vocabulary_bank.py::drop_pending::routers.vocabulary_bank._vocab_bank_en
 routers/vocabulary_bank.py::export_user_vocabulary::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
 routers/vocabulary_bank.py::export_user_vocabulary::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::export_user_vocabulary::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/vocabulary_bank.py::get_recent_vocab::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/vocabulary_bank.py::get_recent_vocab::routers.vocabulary_bank._fetch_srs_lookup	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::get_recent_vocab::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::get_recent_vocab_updates::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
 routers/vocabulary_bank.py::get_recent_vocab_updates::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/vocabulary_bank.py::get_vocab_detail::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/vocabulary_bank.py::get_vocab_detail::routers.vocabulary_bank._fetch_srs_lookup	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::get_vocab_detail::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::get_vocab_detail::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/vocabulary_bank.py::get_vocab_stats::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/vocabulary_bank.py::get_vocab_stats::routers.vocabulary_bank._fetch_srs_lookup	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::get_vocab_stats::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/vocabulary_bank.py::list_needs_review::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/vocabulary_bank.py::list_needs_review::routers.vocabulary_bank._fetch_srs_lookup	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_needs_review::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_needs_review::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_pending::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
@@ -875,8 +867,6 @@ routers/vocabulary_bank.py::restore_vocab::routers.vocabulary_bank._vocab_bank_e
 routers/vocabulary_bank.py::skip_vocab::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
 routers/vocabulary_bank.py::skip_vocab::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::skip_vocab::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/vocabulary_bank.py::update_vocab_status::db.execute	2	G3	Existing inline sync DB execution; offload in G3.
-routers/vocabulary_bank.py::update_vocab_status::routers.vocabulary_bank._fetch_srs_lookup	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::update_vocab_status::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::update_vocab_status::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/writing_student.py::_prompt_bank_image_viewer::services.activation_gate.account_is_active	1	G2	Existing sync helper reaches blocking I/O; offload caller in G2.
