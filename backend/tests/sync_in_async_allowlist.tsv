@@ -243,7 +243,6 @@ routers/admin_overview.py::get_admin_overview::routers.admin_overview._safe_sele
 routers/admin_overview.py::get_admin_overview::services.class_membership_service.active_memberships_for_students	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::bank_analytics::services.quiz_service.analytics.bank_analytics	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::bank_attempt_report::services.quiz_service.analytics.course_attempt_report	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
-routers/admin_quiz.py::delete_bank::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_quiz.py::get_bank::db.execute	2	G6	Existing inline sync DB execution; offload in G6.
 routers/admin_quiz.py::import_bank::services.quiz_import.import_quiz_file	1	G6	Existing sync helper reaches blocking I/O; offload caller in G6.
 routers/admin_quiz.py::list_banks::db.execute	1	G6	Existing inline sync DB execution; offload in G6.
