@@ -96,6 +96,16 @@ _SKILL_TAG_VALUES = {
     "vocabulary_in_context", "reference_cohesion", "writer_view_TFNG",
 }
 _EXCERPT_CHARS = 180
+_EXCERPT_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
+_EXCERPT_STANDALONE_LABEL_RE = re.compile(
+    r"^\s*(?:\*\*|__)?[A-Z][.:)]?(?:\*\*|__)?[.:)]?\s*$"
+)
+_EXCERPT_INLINE_BOLD_LABEL_RE = re.compile(
+    r"^\s*(?:\*\*|__)[A-Z][.:)]?(?:\*\*|__)[.:)]?\s+"
+)
+_EXCERPT_RULE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,})\s*$")
+_EXCERPT_MD_MARKERS_RE = re.compile(r"[#>*_`~\[\]()]")
+_EXCERPT_WHITESPACE_RE = re.compile(r"\s+")
 
 
 async def _require_auth(authorization: str | None) -> dict:
@@ -336,13 +346,35 @@ def _resolve_share(test_id_or_token: str, *, by_token: bool) -> dict:
     return test
 
 
+def _plain_excerpt_text(text: str) -> str:
+    """Strip inline markdown punctuation and collapse whitespace."""
+    s = _EXCERPT_MD_MARKERS_RE.sub("", text)
+    return _EXCERPT_WHITESPACE_RE.sub(" ", s).strip()
+
+
 def _excerpt(body_markdown: str | None) -> str:
     """First ~180 chars of the passage body as a plain-text card preview.
-    Strips heading/emphasis markers so the card reads cleanly."""
-    import re
-    s = (body_markdown or "").strip()
-    s = re.sub(r"[#>*_`~\[\]()]", "", s)          # drop common markdown markers
-    s = re.sub(r"\s+", " ", s).strip()
+    Strips heading, divider, and paragraph-label lines before flattening so
+    reading cards begin with the passage prose."""
+    raw = (body_markdown or "").strip()
+    if not raw:
+        return ""
+
+    kept: list[str] = []
+    for line in raw.splitlines():
+        if (
+            _EXCERPT_HEADING_RE.match(line)
+            or _EXCERPT_RULE_RE.match(line)
+            or _EXCERPT_STANDALONE_LABEL_RE.match(line)
+        ):
+            continue
+        cleaned_line = _EXCERPT_INLINE_BOLD_LABEL_RE.sub("", line, count=1)
+        if cleaned_line.strip():
+            kept.append(cleaned_line)
+
+    s = _plain_excerpt_text("\n".join(kept)) if kept else ""
+    if not s:
+        s = _plain_excerpt_text(raw)
     return s[:_EXCERPT_CHARS] + ("…" if len(s) > _EXCERPT_CHARS else "")
 
 
