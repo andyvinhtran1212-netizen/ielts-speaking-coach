@@ -730,8 +730,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
                 <span>{visibleProgress.length.toLocaleString('vi-VN')} / {progress.students.length.toLocaleString('vi-VN')} học viên</span>
               </div>
               {canCopyReminder && (
-                <div className="acx-lesson-summary" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--av-space-3)' }}>
+                <div className="acx-lesson-summary acx-reminder-bar">
+                  <div className="acx-reminder-actions">
                     <button
                       className="adm-btn-secondary"
                       type="button"
@@ -746,26 +746,18 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
                 </div>
               )}
               {canCopyReminder && reminderFallbackText !== null && (
-                <div className="acd-state" style={{ alignItems: 'stretch', textAlign: 'left', gap: 'var(--av-space-2)' }}>
+                <div className="acd-state acx-reminder-fallback">
                   <strong>Không thể tự sao chép vào bảng nhớ tạm</strong>
                   <span>Hãy chọn và sao chép nội dung tin nhắc bên dưới:</span>
                   <textarea
+                    className="acx-reminder-textarea"
                     aria-label="Nội dung tin nhắc chưa nộp bài"
                     readOnly
                     rows={Math.min(10, Math.max(3, reminderFallbackText.split('\n').length))}
                     value={reminderFallbackText}
                     onFocus={(event) => event.currentTarget.select()}
-                    style={{
-                      width: '100%',
-                      padding: 'var(--av-space-3)',
-                      border: '1px solid var(--av-border-default)',
-                      borderRadius: 'var(--av-radius-md)',
-                      background: 'var(--av-surface-card)',
-                      color: 'var(--av-text-primary)',
-                      font: 'inherit',
-                    }}
                   />
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div className="acx-reminder-fallback-actions">
                     <button className="adm-btn-secondary" type="button" onClick={() => setReminderFallbackText(null)}>
                       Đóng khung sao chép
                     </button>
