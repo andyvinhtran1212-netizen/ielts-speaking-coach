@@ -21,6 +21,13 @@ describe('AccessDenied', () => {
     expect(screen.queryByRole('link', { name: 'Xem các khoá online' })).toBeNull();
   });
 
+  it('4b no entitlement with activationHref={null}: hides activation button, asks teacher, and keeps Về Hôm nay fallback', () => {
+    render(<AccessDenied reason="no_entitlement" activationHref={null} />);
+    expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+    expect(screen.getByText(/nhắn giáo viên để được mở bài/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Về Hôm nay' }).getAttribute('href')).toBe('/home');
+  });
+
   it('4c expired online course: "Đăng ký lại" is not drawn without a catalogue, "Về Hôm nay" is', () => {
     render(<AccessDenied reason="expired" courseKind="online" courseTitle="Khoá Writing" expiredOn="15/01/2027" />);
     expect(screen.getByText('Khoá Writing đã hết hạn')).toBeTruthy();
