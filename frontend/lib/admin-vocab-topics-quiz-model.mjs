@@ -177,3 +177,15 @@ export function normalizeImportResult(value, expectedDryRun) {
 export function contentSkillQuery(skill) {
   return CONTENT_SKILLS.includes(skill) ? `skill_area=${encodeURIComponent(skill)}` : null;
 }
+
+export const BANK_DELETE_CONFIRM_COPY =
+  'Bank chưa có học viên làm sẽ bị xoá cùng câu hỏi. Bank đã có người làm hoặc đang dùng trong khoá/lớp sẽ bị từ chối; khi đó hãy dùng nút Ẩn.';
+
+export function deleteBankErrorMessage(caught, fallbackPrefix) {
+  const status = caught && typeof caught === 'object' ? caught.status : undefined;
+  const detail = caught && typeof caught === 'object' && typeof caught.detail === 'string'
+    ? caught.detail.trim()
+    : '';
+  const text = detail || (caught instanceof Error ? caught.message : String(caught || 'lỗi không xác định'));
+  return status === 409 ? text : `${fallbackPrefix}${text}`;
+}

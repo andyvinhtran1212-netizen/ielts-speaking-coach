@@ -5,10 +5,12 @@ import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import {
+  BANK_DELETE_CONFIRM_COPY,
   CONTENT_SKILLS,
   bankCanManage,
   bankStateLabel,
   contentSkillQuery,
+  deleteBankErrorMessage,
   isUuid,
   normalizeBankAck,
   normalizeBankAnalytics,
@@ -195,7 +197,16 @@ export function AdminVocabTopics() {
       }
       setConfirmState(null);
     } catch (caught) {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', message: `Không xác nhận được thao tác xóa: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) {
+        const isConflict = target.kind === 'bank' && (caught as { status?: number } | null)?.status === 409;
+        if (isConflict) setConfirmState(null);
+        setNotice({
+          kind: 'error',
+          message: target.kind === 'bank'
+            ? deleteBankErrorMessage(caught, 'Không xác nhận được thao tác xóa: ')
+            : `Không xác nhận được thao tác xóa: ${messageOf(caught)}`,
+        });
+      }
     } finally { mutationLock.current = false; if (account === accountRef.current) setBusy(false); }
   };
 
@@ -272,6 +283,6 @@ export function AdminVocabTopics() {
       </section>
     </div>
 
-    {confirmState ? <div className="avv-modal-layer" role="dialog" aria-modal="true" aria-labelledby="topic-confirm-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setConfirmState(null); }}><section className="avv-modal-card"><p className="avv-eyebrow">Thao tác không hoàn tác</p><h2 id="topic-confirm-title">{confirmState.kind === 'topic' ? 'Xóa topic?' : 'Xóa Quick‑Check bank?'}</h2><p>{confirmState.kind === 'topic' ? 'Backend sẽ từ chối nếu topic vẫn còn từ vựng hoặc bank. Không có nội dung nào bị xóa ngầm.' : 'Bank và toàn bộ câu hỏi của bank sẽ bị xóa. Lịch sử liên quan có thể không khôi phục được.'}</p><strong>{confirmState.item.title || ('code' in confirmState.item ? confirmState.item.code : confirmState.item.slug)}</strong><div className="avv-modal-actions"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setConfirmState(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void deleteConfirmed()}>{busy ? 'Đang xác minh…' : confirmState.kind === 'topic' ? 'Xóa topic' : 'Xóa bank'}</button></div></section></div> : null}
+    {confirmState ? <div className="avv-modal-layer" role="dialog" aria-modal="true" aria-labelledby="topic-confirm-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setConfirmState(null); }}><section className="avv-modal-card"><p className="avv-eyebrow">Thao tác không hoàn tác</p><h2 id="topic-confirm-title">{confirmState.kind === 'topic' ? 'Xóa topic?' : 'Xóa Quick‑Check bank?'}</h2><p>{confirmState.kind === 'topic' ? 'Backend sẽ từ chối nếu topic vẫn còn từ vựng hoặc bank. Không có nội dung nào bị xóa ngầm.' : BANK_DELETE_CONFIRM_COPY}</p><strong>{confirmState.item.title || ('code' in confirmState.item ? confirmState.item.code : confirmState.item.slug)}</strong><div className="avv-modal-actions"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setConfirmState(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void deleteConfirmed()}>{busy ? 'Đang xác minh…' : confirmState.kind === 'topic' ? 'Xóa topic' : 'Xóa bank'}</button></div></section></div> : null}
   </main>;
 }

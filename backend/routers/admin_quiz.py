@@ -299,12 +299,46 @@ async def update_bank(
     return res.data[0]
 
 
-@router.delete("/banks/{bank_id}")
-async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
-    await require_admin(authorization)
+_BANK_DELETE_CONFLICT_DETAIL = (
+    "Bank đã có học viên làm hoặc đang được dùng trong khoá/lớp; không thể xoá. "
+    "Dùng nút Ẩn để ngừng hiển thị."
+)
+_BANK_DELETE_CHECK_ERROR_DETAIL = "Không kiểm được dữ liệu liên quan; chưa xoá bank."
+_BANK_DELETE_USAGE_CHECKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("quiz_sessions", (("bank_id", "{bank_id}"),)),
+    ("course_section_submissions", (("bank_id", "{bank_id}"),)),
+    ("course_writing_submissions", (("bank_id", "{bank_id}"),)),
+    ("course_pronunciation_submissions", (("bank_id", "{bank_id}"),)),
+    ("course_writing_drafts", (("bank_id", "{bank_id}"),)),
+    ("course_lessons", (("practice_bank_id", "{bank_id}"),)),
+    ("class_assignments", (("skill", "course"), ("content_id", "{bank_id}"))),
+)
+
+
+def _check_bank_unused(bank_id_str: str) -> None:
+    """Fail closed with 409 if any learner/course/class table still references the bank,
+    or 503 if any check query fails. Runs sequentially before delete (non-atomic by design)."""
+    for table, filters in _BANK_DELETE_USAGE_CHECKS:
+        try:
+            query = supabase_admin.table(table).select("id")
+            for col, val in filters:
+                query = query.eq(col, bank_id_str if val == "{bank_id}" else val)
+            used = (query.limit(1).execute().data) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "[admin-quiz] delete bank usage check failed on %s for %s: %s",
+                table, bank_id_str, exc, exc_info=True,
+            )
+            raise HTTPException(503, _BANK_DELETE_CHECK_ERROR_DETAIL) from None
+        if used:
+            raise HTTPException(409, _BANK_DELETE_CONFLICT_DETAIL)
+
+
+def _delete_bank_sync(bank_id: UUID) -> dict[str, object]:
+    bank_id_str = str(bank_id)
     try:
         rows = (supabase_admin.table("quiz_banks").select("id,meta,grammar_canonical_code")
-                .eq("id", str(bank_id)).limit(1).execute().data) or []
+                .eq("id", bank_id_str).limit(1).execute().data) or []
         if not rows:
             raise HTTPException(404, "Không tìm thấy bank")
         if rows[0].get('grammar_canonical_code') is not None:
@@ -316,7 +350,8 @@ async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
                 "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
                 "để ngăn giao bài mới.",
             )
-        supabase_admin.table("quiz_banks").delete().eq("id", str(bank_id)).execute()
+        _check_bank_unused(bank_id_str)
+        supabase_admin.table("quiz_banks").delete().eq("id", bank_id_str).execute()
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -330,4 +365,10 @@ async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
             ) from exc
         logger.error("[admin-quiz] delete bank failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi xoá bank. Vui lòng thử lại.") from None
-    return {"id": str(bank_id), "deleted": True}
+    return {"id": bank_id_str, "deleted": True}
+
+
+@router.delete("/banks/{bank_id}")
+async def delete_bank(bank_id: UUID, authorization: str | None = Header(None)):
+    await require_admin(authorization)
+    return await asyncio.to_thread(_delete_bank_sync, bank_id)

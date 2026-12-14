@@ -7,10 +7,12 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { AdminGrammarRevision } from './admin-grammar-revision';
 import { isGrammarRevisionCode, type RevisionCode } from '@/lib/admin-grammar-revision-model';
 import {
+  BANK_DELETE_CONFIRM_COPY,
   CONTENT_SKILLS,
   bankCanManage,
   bankStateLabel,
   contentSkillQuery,
+  deleteBankErrorMessage,
   isUuid,
   normalizeBankList,
   normalizeDeleteAck,
@@ -174,7 +176,10 @@ export function AdminVocabQuizImport() {
       if (requestId !== sequence.current || account !== accountRef.current) return;
       setBanks(canonical); setDeleteBank(null); setNotice({ kind: 'success', message: 'Đã xóa bank và đọc lại canonical list.' });
     } catch (caught) {
-      if (requestId === sequence.current && account === accountRef.current) setNotice({ kind: 'error', message: `Không xác nhận được delete: ${messageOf(caught)}` });
+      if (requestId === sequence.current && account === accountRef.current) {
+        if ((caught as { status?: number } | null)?.status === 409) setDeleteBank(null);
+        setNotice({ kind: 'error', message: deleteBankErrorMessage(caught, 'Không xác nhận được delete: ') });
+      }
     } finally { mutationLock.current = false; if (account === accountRef.current) setBusy(false); }
   };
 
@@ -214,6 +219,6 @@ export function AdminVocabQuizImport() {
       {loading ? <div className="avv-state">Đang tải danh sách ngân hàng…</div> : banks.length === 0 ? <div className="avv-state">Chưa có ngân hàng nào trong khu vực này.</div> : <div className="avv-table-wrap"><table className="avv-table"><thead><tr><th>Ngân hàng</th><th>Chủ đề</th><th>Số từ</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{banks.map((bank) => { const topic = topics.find((row) => row.id === bank.topicId); return <tr key={bank.id}><td data-label="Ngân hàng"><strong>{bank.code}</strong><small>{bank.title || 'Chưa đặt tiêu đề'}</small>{bank.canonicalCode && <small>Nguồn: {bank.canonicalCode}</small>}</td><td data-label="Chủ đề">{topic ? <a href={`/admin/vocab/topics?skill_area=${skill}&topic=${topic.id}`}>{topic.title}</a> : <span className="avv-chip is-warning">Không thấy chủ đề</span>}</td><td data-label="Số từ">{bank.wordsCount}</td><td data-label="Trạng thái"><span className={`avv-chip is-${bank.revisionState === 'unknown' ? 'warning' : bank.published ? 'teal' : 'muted'}`}>{bankStateLabel(bank)}</span></td><td className="avv-row-actions"><button className="btn-danger" type="button" disabled={busy || !bankCanManage(bank)} onClick={() => setDeleteBank(bank)}>Xóa</button></td></tr>; })}</tbody></table></div>}
     </section>
 
-    {deleteBank ? <div className="av-modal-backdrop avv-dialog" role="dialog" aria-modal="true" aria-labelledby="quiz-delete-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setDeleteBank(null); }}><section className="av-modal avv-dialog-card"><p className="avv-eyebrow">Thao tác không hoàn tác</p><h2 id="quiz-delete-title">Xóa Quick‑Check bank?</h2><p>Bank và toàn bộ câu hỏi của bank sẽ bị xóa. UI chỉ cập nhật sau khi backend ACK và canonical list không còn bank này.</p><strong>{deleteBank.code} · {deleteBank.title || 'Chưa đặt tiêu đề'}</strong><div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setDeleteBank(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void confirmDelete()}>{busy ? 'Đang xác minh…' : 'Xóa bank'}</button></div></section></div> : null}
+    {deleteBank ? <div className="av-modal-backdrop avv-dialog" role="dialog" aria-modal="true" aria-labelledby="quiz-delete-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setDeleteBank(null); }}><section className="av-modal avv-dialog-card"><p className="avv-eyebrow">Thao tác không hoàn tác</p><h2 id="quiz-delete-title">Xóa Quick‑Check bank?</h2><p>{BANK_DELETE_CONFIRM_COPY}</p><strong>{deleteBank.code} · {deleteBank.title || 'Chưa đặt tiêu đề'}</strong><div className="av-modal-footer"><button className="btn-secondary" type="button" disabled={busy} onClick={() => setDeleteBank(null)}>Hủy</button><button className="btn-danger" type="button" disabled={busy} onClick={() => void confirmDelete()}>{busy ? 'Đang xác minh…' : 'Xóa bank'}</button></div></section></div> : null}
   </main>;
 }
