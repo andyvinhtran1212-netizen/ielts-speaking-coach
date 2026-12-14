@@ -6,6 +6,7 @@ export const DEFAULT_ERROR_COPY = 'Đã có lỗi xảy ra. Bạn thử lại sa
 const NETWORK_TYPE_ERROR_RE = /failed to fetch|networkerror|load failed|network request failed/i;
 const HTTP_STATUS_LINE_RE = /^HTTP \d{3}$/i;
 const GENERIC_ENGLISH_SERVER_RE = /^(?:internal server error|bad gateway|service unavailable|gateway timeout|too many requests|bad request|unauthorized|forbidden|not found|method not allowed|unprocessable entity|unknown error|error)$/i;
+const VIETNAMESE_TEXT_RE = /[\u00C0-\u024F\u1E00-\u1EFF]/;
 
 function appendErrorRef(message, err) {
   if (!err || typeof err !== 'object') return message;
@@ -16,8 +17,13 @@ function appendErrorRef(message, err) {
 /**
  * Normalize network and HTTP failures into learner-friendly Vietnamese copy
  * while preserving server-authored messages, caller error codes, and ADR-012 refs.
+ *
+ * @param {unknown} err
+ * @param {string} [fallback]
+ * @param {{ fallbackUntranslatedWithoutStatus?: boolean }} [options]
+ * @returns {string | null}
  */
-export function learnerErrorMessage(err, fallback = DEFAULT_ERROR_COPY) {
+export function learnerErrorMessage(err, fallback = DEFAULT_ERROR_COPY, options = undefined) {
   if (err && typeof err === 'object' && err.name === 'AbortError') {
     return null;
   }
@@ -55,6 +61,10 @@ export function learnerErrorMessage(err, fallback = DEFAULT_ERROR_COPY) {
     if (Number.isFinite(status) && status >= 400 && status < 500) {
       return appendErrorRef(CLIENT_ERROR_COPY, err);
     }
+    return appendErrorRef(fallback, err);
+  }
+
+  if (options?.fallbackUntranslatedWithoutStatus && !Number.isFinite(status) && !VIETNAMESE_TEXT_RE.test(rawMessage)) {
     return appendErrorRef(fallback, err);
   }
 

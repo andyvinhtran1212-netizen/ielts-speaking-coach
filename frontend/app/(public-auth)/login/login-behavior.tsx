@@ -25,6 +25,7 @@ import { formatVnDateTime } from '@/lib/profile-v2-model.mjs';
 import { LOGIN_NEXT_STORAGE_KEY, resolveLoginNext, sanitizeLearnerNext } from '@/lib/safe-next.mjs';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { coursesHref } from '@/lib/public-commerce.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Session = { access_token?: string };
@@ -63,6 +64,10 @@ let bootPromise: Promise<BootResult> | null = null;
 
 function messageOf(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function loginErrorMessage(error: unknown, fallback: string) {
+  return learnerErrorMessage(error, fallback, { fallbackUntranslatedWithoutStatus: true }) ?? fallback;
 }
 
 async function sharedClient() {
@@ -244,7 +249,7 @@ export function LoginBehavior({
     }).catch((caught) => {
       if (disposed) return;
       setBusyMessage('');
-      setError(messageOf(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.'));
+      setError(loginErrorMessage(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.'));
     }).finally(() => {
       // Share an in-flight boot across Strict Mode mounts, never a stale profile.
       if (bootPromise === pendingBoot) bootPromise = null;
@@ -291,7 +296,7 @@ export function LoginBehavior({
       if (oauthError) throw new Error(oauthError.message || 'Không thể mở Google Login.');
     } catch (caught) {
       setBusyMessage('');
-      setError(messageOf(caught, 'Không thể mở Google Login. Vui lòng thử lại.'));
+      setError(loginErrorMessage(caught, 'Không thể mở Google Login. Vui lòng thử lại.'));
     }
   }
 
