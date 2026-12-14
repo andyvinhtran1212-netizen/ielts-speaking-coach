@@ -76,6 +76,8 @@ const RETIRED_TO_REACT_TESTS = new Set([
   // K-D52-S066 (TESTPOLICY-0057): retired TSX source checks moved to speaking-start-buttons-s066.test.tsx.
   'Luyện tập ngay →',
   'Bắt đầu ngay →',
+  // D-190 SPK-MIC-CHECK-1: checklist item replaced with <MicCheck /> (verified in mic-check.test.tsx).
+  'Kiểm tra microphone trước khi bắt đầu',
 ]);
 
 describe('vỏ Speaking — trung thực với bản legacy', () => {

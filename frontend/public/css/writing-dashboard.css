@@ -464,6 +464,14 @@ main { position: relative; z-index: 1; }
   color: var(--av-primary);
   border-color: var(--av-primary-border);
 }
+.essay-filter-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.essay-filter-btn:disabled:hover {
+  background: transparent;
+  color: var(--av-text-muted);
+}
 
 .filter-count {
   font-size: 0.7rem;

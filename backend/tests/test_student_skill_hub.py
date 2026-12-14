@@ -584,7 +584,67 @@ def test_history_five_newest_with_source_and_valid_result(wire):
     assert first["source"] == "auto" and first["kind"] == "Mini test"
     assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False}
     assert second["result"]["band"] == 7.0
-    assert first["href"] == "/listening/review?attempt_id=la0"
+    assert first["href"] == "/listening/review?attempt_id=la0&from=mini"
+    assert second["href"] == "/listening/review?attempt_id=la1&from=full"
+
+
+@pytest.mark.parametrize("skill,test_type,expected", [
+    ("listening", "full", "/listening/review?attempt_id=a1&from=full"),
+    ("listening", "mini", "/listening/review?attempt_id=a1&from=mini"),
+    ("listening", "drill", "/listening/review?attempt_id=a1&from=drill"),
+    ("listening", "practice", "/listening/review?attempt_id=a1&from=practice"),
+    ("listening", None, "/listening/review?attempt_id=a1"),
+    ("listening", "mystery", "/listening/review?attempt_id=a1"),
+    ("reading", "full", "/reading/review?attempt_id=a1&from=full"),
+    ("reading", "mini", "/reading/review?attempt_id=a1&from=mini"),
+    ("reading", None, "/reading/review?attempt_id=a1&from=full"),
+    ("reading", "drill", "/reading/review?attempt_id=a1"),
+])
+def test_review_href_origin_mapping(skill, test_type, expected):
+    assert st.review_href(skill, "a1", test_type) == expected
+
+
+def test_history_review_href_carries_valid_origin_and_omits_unknown(wire):
+    t = _base_tables()
+    t["listening_tests"].extend([
+        {"id": "L-drill", "title": "Drill 1", "test_type": "drill"},
+        {"id": "L-prac", "title": "Practice 1", "test_type": "practice"},
+        {"id": "L-weird", "title": "Unknown 1", "test_type": "unknown"},
+    ])
+    t["listening_test_attempts"] = [
+        {"id": "ld1", "user_id": UID, "status": "submitted", "test_id": "L-drill", "score": 4,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 5, "submitted_at": _ts(hours=1)},
+        {"id": "lp1", "user_id": UID, "status": "submitted", "test_id": "L-prac", "score": 3,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 5, "submitted_at": _ts(hours=2)},
+        {"id": "lw1", "user_id": UID, "status": "submitted", "test_id": "L-weird", "score": 2,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 5, "submitted_at": _ts(hours=3)},
+    ]
+    lis_out = _run(_DB(t), "listening")
+    assert [h["href"] for h in lis_out["history"]] == [
+        "/listening/review?attempt_id=ld1&from=drill",
+        "/listening/review?attempt_id=lp1&from=practice",
+        "/listening/review?attempt_id=lw1",
+    ]
+
+    t["reading_tests"] = [
+        {"id": "R-mini", "test_id": "m1", "title": "Reading Mini", "test_type": "mini"},
+        {"id": "R-null", "test_id": "n1", "title": "Reading Legacy", "test_type": None},
+        {"id": "R-weird", "test_id": "w1", "title": "Reading Weird", "test_type": "unknown"},
+    ]
+    t["reading_test_attempts"] = [
+        {"id": "rm1", "user_id": UID, "status": "submitted", "test_id": "R-mini", "score": 8,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 13, "submitted_at": _ts(hours=1)},
+        {"id": "rn1", "user_id": UID, "status": "submitted", "test_id": "R-null", "score": 30,
+         "band_estimate": 7.0, "grading_details": [{"q_num": 1}] * 40, "submitted_at": _ts(hours=2)},
+        {"id": "rw1", "user_id": UID, "status": "submitted", "test_id": "R-weird", "score": 5,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 10, "submitted_at": _ts(hours=3)},
+    ]
+    rd_out = _run(_DB(t), "reading")
+    assert [h["href"] for h in rd_out["history"]] == [
+        "/reading/review?attempt_id=rm1&from=mini",
+        "/reading/review?attempt_id=rn1&from=full",
+        "/reading/review?attempt_id=rw1",
+    ]
 
 
 def test_writing_history_class_essay_is_teacher_review(wire):

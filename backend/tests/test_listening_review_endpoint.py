@@ -523,3 +523,43 @@ def test_admin_preview_sets_form_id_and_validates_review_contract(monkeypatch):
     assert out["test_id"] == "ILR-LIS-001"
     assert out["form_id"] == "t-uuid"
     assert ListeningAttemptReviewResponse.model_validate(out).form_id == "t-uuid"
+
+
+def test_graded_review_includes_accepted_alternatives_for_near_miss(monkeypatch):
+    attempt = deepcopy(_ATTEMPT_SUBMITTED)
+    attempt["id"] = "11111111-1111-1111-1111-111111111111"
+    attempt["score"] = 0
+    attempt["grading_details"] = [
+        {
+            "q_num": 1,
+            "correct": False,
+            "user_answer": "ocurred",
+            "expected": "happened",
+            "alternatives": ["occurred"],
+        },
+        {
+            "q_num": 2,
+            "correct": False,
+            "user_answer": "x",
+            "expected": "BN1 6QR",
+        },
+    ]
+    _patch(monkeypatch, attempt)
+    app = FastAPI()
+    app.include_router(L.user_router)
+
+    with TestClient(app) as client:
+        response = client.get(
+            f"/api/listening/tests/attempts/{attempt['id']}/review",
+            headers={"Authorization": "Bearer fixture"},
+        )
+    assert response.status_code == 200
+    out = response.json()
+    ListeningAttemptReviewResponse.model_validate(out)
+    by_q = {item["q_num"]: item for item in out["review"]}
+    assert by_q[1]["self_check"] is False
+    assert by_q[1]["correct"] is False
+    assert by_q[1]["expected"] == "happened"
+    assert by_q[1]["alternatives"] == ["occurred"]
+    assert by_q[1]["user_answer"] == "ocurred"
+    assert by_q[2]["alternatives"] == []

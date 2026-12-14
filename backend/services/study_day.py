@@ -47,12 +47,20 @@ CORE_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
 # omit them without invalidating the learner's streak.
 LEARNER_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("course_lesson_progress", "opened_at"),
+    ("dictation_sessions", "completed_at"),
 )
 
-# Optional tables without direct `authenticated` SELECT RLS (mig 235, mig 515).
+# Optional tables without direct `authenticated` SELECT RLS (mig 146, mig 235, mig 515).
 RESTRICTED_OPTIONAL_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
     ("vocab_unit_attempts", "created_at"),
     ("writing_self_practice_sessions", "submitted_at"),
+    ("mock_exam_sittings", "writing_submitted_at"),
+)
+
+# Cross-skill study sources keyed by student_id -> (table, timestamp column).
+STUDENT_STUDY_SOURCES: tuple[tuple[str, str], ...] = (
+    ("class_assignment_items", "submitted_at"),
+    ("writing_assignments", "submitted_at"),
 )
 
 RESTRICTED_STUDY_USER_SOURCES: tuple[tuple[str, str], ...] = (
@@ -181,6 +189,51 @@ def _fetch_table_days(
     return days
 
 
+def collect_student_study_days(
+    sb: Any,
+    user_id: str,
+    *,
+    cutoff_iso: str,
+    limit: Optional[int] = None,
+    log_prefix: str = "study_day",
+) -> set[date]:
+    """Collect distinct Vietnam study dates from `STUDENT_STUDY_SOURCES` after one `students` lookup."""
+    days: set[date] = set()
+    try:
+        s_res = (
+            sb.table("students")
+            .select("id")
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        logger.debug("%s students lookup failed: %s", log_prefix, type(exc).__name__)
+        return days
+
+    student_rows = s_res.data or []
+    student_id = student_rows[0].get("id") if student_rows else None
+    if not student_id:
+        return days
+
+    for table, ts_col in STUDENT_STUDY_SOURCES:
+        try:
+            days.update(
+                _fetch_table_days(
+                    sb,
+                    table,
+                    "student_id",
+                    str(student_id),
+                    ts_col,
+                    cutoff_iso=cutoff_iso,
+                    limit=limit,
+                )
+            )
+        except Exception as exc:
+            logger.debug("%s %s failed: %s", log_prefix, table, type(exc).__name__)
+    return days
+
+
 def collect_user_study_days(
     sb: Any,
     user_id: str,
@@ -209,25 +262,11 @@ def collect_user_study_days(
             logger.debug("study_day source %s failed: %s", table, type(exc).__name__)
 
     if include_student_assignments:
-        try:
-            s_res = (
-                sb.table("students")
-                .select("id")
-                .eq("user_id", user_id)
-                .limit(1)
-                .execute()
+        days.update(
+            collect_student_study_days(
+                sb, user_id, cutoff_iso=cutoff_iso, limit=limit,
             )
-            student_rows = s_res.data or []
-            student_id = student_rows[0].get("id") if student_rows else None
-            if student_id:
-                days.update(
-                    _fetch_table_days(
-                        sb, "class_assignment_items", "student_id", str(student_id),
-                        "submitted_at", cutoff_iso=cutoff_iso, limit=limit,
-                    )
-                )
-        except Exception as exc:
-            logger.debug("study_day class_assignment_items failed: %s", type(exc).__name__)
+        )
     return days
 
 
