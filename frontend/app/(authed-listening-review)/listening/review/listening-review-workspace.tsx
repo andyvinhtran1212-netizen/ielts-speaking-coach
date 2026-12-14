@@ -750,7 +750,7 @@ export function ListeningReviewWorkspace() {
         </section>
       </MainTag>
       <footer className="lr-bottombar" role="navigation" aria-label="Phát lại + chọn câu">
-        <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} /></div>
+        <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} media-title={data.title || undefined} /></div>
         <span className="lr-player-label">Bấm mốc thời gian ở mỗi câu để nghe lại đúng đoạn đáp án</span>
         <div className="lr-palette-strip" role="group" aria-label={`${data.review.length} câu — chọn để chữa`}>{data.review.map((item: any, index: number) => {
           const section = listeningReviewSection(item);
