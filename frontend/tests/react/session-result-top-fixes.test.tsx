@@ -635,6 +635,8 @@ it('hides sample speech controls when speechSynthesis is absent or sample_answer
   await screen.findByText('Overall Band Score');
   const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
   fireEvent.click(within(q1Card).getByRole('button', { name: /Q1/ }));
+  expect(within(q1Card).getByText('Bài nói mẫu')).toBeTruthy();
+  expect(within(q1Card).queryByText('Sample Answer')).toBeNull();
   expect(within(q1Card).getByText('I enjoy quiet cafes.')).toBeTruthy();
   expect(within(q1Card).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
   expect(within(q1Card).queryByRole('button', { name: 'Nhại từng câu' })).toBeNull();
@@ -694,6 +696,7 @@ it('enforces localService === true voice privacy: picks local en-US over remote 
   await screen.findByText('Overall Band Score');
   const c1 = screen.getByText('Q1').closest('.card') as HTMLElement;
   fireEvent.click(within(c1).getByRole('button', { name: /Q1/ }));
+  expect(within(c1).getByText('Bài nói mẫu')).toBeTruthy();
   fireEvent.click(within(c1).getByRole('button', { name: '▶ Nghe bài mẫu' }));
   expect(speakLocal).toHaveBeenCalledTimes(2);
   expect(speakLocal.mock.calls.map(([u]) => ({ text: u.text, voice: u.voice, lang: u.lang }))).toEqual([
@@ -715,6 +718,7 @@ it('enforces localService === true voice privacy: picks local en-US over remote 
   await screen.findByText('Overall Band Score');
   const c2 = screen.getByText('Q1').closest('.card') as HTMLElement;
   fireEvent.click(within(c2).getByRole('button', { name: /Q1/ }));
+  expect(within(c2).getByText('Bài nói mẫu')).toBeTruthy();
   expect(within(c2).getByText('My teacher said, "Keep practising." That advice helped me improve.')).toBeTruthy();
   expect(within(c2).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
   expect(within(c2).queryByRole('button', { name: 'Nhại từng câu' })).toBeNull();
