@@ -857,8 +857,6 @@ routers/vocabulary_bank.py::list_pending::db.execute	1	G3	Existing inline sync D
 routers/vocabulary_bank.py::list_pending::routers.vocabulary_bank._auto_commit_stale_pending	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_pending::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_pending::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
-routers/vocabulary_bank.py::list_vocab::db.execute	1	G3	Existing inline sync DB execution; offload in G3.
-routers/vocabulary_bank.py::list_vocab::routers.vocabulary_bank._fetch_srs_lookup	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_vocab::routers.vocabulary_bank._fire_event	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::list_vocab::routers.vocabulary_bank._vocab_bank_enabled	1	G3	Existing sync helper reaches blocking I/O; offload caller in G3.
 routers/vocabulary_bank.py::mark_vocab_fixed::db.execute	2	G3	Existing inline sync DB execution; offload in G3.

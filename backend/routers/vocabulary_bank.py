@@ -16,6 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 from supabase import create_client
 
 from config import settings
@@ -142,26 +143,80 @@ def _cascade_d1_questions_is_active(sb, vocab_id: str, *, is_active: bool) -> No
 
 # ── Sprint 10.2 — Mastery-SRS derivation helpers ──────────────────────────────
 
+_VOCAB_PAGE_SIZE = 1000
+_VOCAB_MAX_PAGES = 20
+
+
+def _paged_fetch(build_query, *, label: str, user_id: str) -> list[dict]:
+    """Page through a PostgREST query in `_VOCAB_PAGE_SIZE` slices up to
+    `_VOCAB_MAX_PAGES`, logging a warning if the page cap is reached."""
+    rows: list[dict] = []
+    for page in range(_VOCAB_MAX_PAGES):
+        start = page * _VOCAB_PAGE_SIZE
+        end = start + _VOCAB_PAGE_SIZE - 1
+        result = build_query().range(start, end).execute()
+        batch = list(getattr(result, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < _VOCAB_PAGE_SIZE:
+            return rows
+    logger.warning(
+        "[vocabulary_bank] %s hit %s-page cap (%s rows) for user_id=%s",
+        label, _VOCAB_MAX_PAGES, _VOCAB_MAX_PAGES * _VOCAB_PAGE_SIZE, user_id,
+    )
+    return rows
+
+
+def _fetch_vocab_rows(sb, user_id: str, source_type: str | None) -> list[dict]:
+    """Fetch active bank rows for `user_id` across 1000-row PostgREST pages."""
+    def _build():
+        query = (
+            sb.table("user_vocabulary")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("is_archived", False)
+            .eq("is_skipped", False)  # PR-A: triage skips hide everywhere
+            .eq("is_pending", False)  # Sprint 10.4: pending items live behind /pending
+        )
+        # Sprint 10.2 — `status` filter is honoured AFTER deriving mastery
+        # from SRS (the column on disk may be stale during the deprecation
+        # window). Filtering at the DB level on a deprecated column would
+        # silently drop rows whose SRS state disagrees with the column.
+        if source_type:
+            query = query.eq("source_type", source_type)
+        else:
+            # Sprint 10.1.5 — default-exclude needs_review from the main bank.
+            # The dedicated GET /needs-review endpoint surfaces those items
+            # on a separate "Needs Review" tab. When the caller passes an
+            # explicit source_type the filter is honoured (admins / tests
+            # can still inspect needs_review rows via ?source_type=needs_review).
+            query = query.neq("source_type", "needs_review")
+        return query.order("created_at", desc=True).order("id", desc=True)
+
+    return _paged_fetch(_build, label="list_vocab", user_id=user_id)
+
 
 def _fetch_srs_lookup(sb, user_id: str) -> dict:
     """Return a {vocabulary_id: srs_row} dict for all flashcard_reviews
-    rows owned by `user_id`. One round-trip; avoids N+1 against the
-    bank list.
+    rows owned by `user_id`, paged to avoid PostgREST's 1000-row cap.
 
     Caller passes the user-scoped Supabase client so RLS gates the
     query — a malicious caller can't trick us into leaking another
     user's review state.
     """
-    result = (
-        sb.table("flashcard_reviews")
-        .select(
-            "vocabulary_id, interval_days, lapse_count, review_count, "
-            "ease_factor, next_review_at, last_reviewed_at",
+    def _build():
+        return (
+            sb.table("flashcard_reviews")
+            .select(
+                "vocabulary_id, interval_days, lapse_count, review_count, "
+                "ease_factor, next_review_at, last_reviewed_at",
+            )
+            .eq("user_id", user_id)
+            .order("vocabulary_id")
+            .order("id")
         )
-        .eq("user_id", user_id)
-        .execute()
-    )
-    return {row["vocabulary_id"]: row for row in (result.data or [])}
+
+    rows = _paged_fetch(_build, label="_fetch_srs_lookup", user_id=user_id)
+    return {row["vocabulary_id"]: row for row in rows}
 
 
 def _apply_derived_mastery(rows: list[dict], srs_lookup: dict) -> list[dict]:
@@ -190,36 +245,11 @@ async def list_vocab(
 
     token = _token_from_header(authorization)
     sb = _user_sb(token)
-    query = (
-        sb.table("user_vocabulary")
-        .select("*")
-        .eq("user_id", user_id)
-        .eq("is_archived", False)
-        .eq("is_skipped", False)  # PR-A: triage skips hide everywhere
-        .eq("is_pending", False)  # Sprint 10.4: pending items live behind /pending
-        .order("created_at", desc=True)
-    )
 
-    # Sprint 10.2 — `status` filter is honoured AFTER deriving mastery
-    # from SRS (the column on disk may be stale during the deprecation
-    # window). Filtering at the DB level on a deprecated column would
-    # silently drop rows whose SRS state disagrees with the column.
-    if source_type:
-        query = query.eq("source_type", source_type)
-    else:
-        # Sprint 10.1.5 — default-exclude needs_review from the main bank.
-        # The dedicated GET /needs-review endpoint surfaces those items
-        # on a separate "Needs Review" tab. When the caller passes an
-        # explicit source_type the filter is honoured (admins / tests
-        # can still inspect needs_review rows via ?source_type=needs_review).
-        query = query.neq("source_type", "needs_review")
+    rows = await run_in_threadpool(_fetch_vocab_rows, sb, user_id, source_type)
 
-    result = query.execute()
-    rows = result.data or []
-
-    # Sprint 10.2 — derive mastery from flashcard_reviews. Single
-    # round-trip lookup keyed by vocabulary_id.
-    srs_lookup = _fetch_srs_lookup(sb, user_id)
+    # Sprint 10.2 — derive mastery from flashcard_reviews across all pages.
+    srs_lookup = await run_in_threadpool(_fetch_srs_lookup, sb, user_id)
     rows = _apply_derived_mastery(rows, srs_lookup)
 
     if status:
