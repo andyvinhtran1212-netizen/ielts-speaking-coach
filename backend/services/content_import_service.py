@@ -779,6 +779,7 @@ class ParsedReadingTest:
     # → row dropped). Surfaced to the admin preview as a red banner so nothing
     # is ever dropped/graded silently.
     warnings:           list = field(default_factory=list)
+    time_limit_minutes_explicit: bool = False
 
     @property
     def library(self) -> Optional[str]:
@@ -870,6 +871,7 @@ def parse_reading_test(text: str) -> ParsedReadingTest:
         published          = bool(fm.get("published", False)),
         passages           = passages,
         raw_frontmatter    = fm,
+        time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
 

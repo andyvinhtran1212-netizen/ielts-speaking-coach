@@ -727,16 +727,27 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
             supabase_admin.table("reading_tests")
-            .select("id")
+            .select("id,time_limit_minutes")
             .eq("test_id", parsed.test_id)
             .limit(1)
             .execute()
         )
         if test_existing.data:
-            supabase_admin.table("reading_tests").update(plan["test_row"]).eq(
+            existing_row = test_existing.data[0]
+            update_payload = dict(plan["test_row"])
+            # Preserve existing DB time_limit_minutes when re-importing with
+            # omitted duration so active attempts and historical reviews keep
+            # their original time limit.
+            if not getattr(parsed, "time_limit_minutes_explicit", False):
+                existing_limit = existing_row.get("time_limit_minutes")
+                if existing_limit is not None or "time_limit_minutes" not in existing_row:
+                    update_payload.pop("time_limit_minutes", None)
+                if isinstance(existing_limit, int) and existing_limit > 0:
+                    result["parsed_data"]["time_limit_minutes"] = existing_limit
+            supabase_admin.table("reading_tests").update(update_payload).eq(
                 "test_id", parsed.test_id
             ).execute()
-            test_uuid = test_existing.data[0]["id"]
+            test_uuid = existing_row["id"]
             result["action"] = "updated"
         else:
             test_payload = dict(plan["test_row"])

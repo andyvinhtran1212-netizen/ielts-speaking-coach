@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -239,3 +241,280 @@ def test_import_bundle_dry_run_and_commit_write_computed_duration_for_13_questio
     assert len(test_inserts) == 1
     assert test_inserts[0]["time_limit_minutes"] == 20
     assert test_inserts[0]["total_questions"] == 13
+
+
+class _InMemoryQuery:
+    def __init__(self, db: "_InMemoryReadingDB", table: str):
+        self.db = db
+        self.table = table
+        self.op = "select"
+        self.filters: list[tuple[str, str, object]] = []
+        self.payload = None
+
+    def select(self, *_a, **_k):
+        self.op = "select"
+        return self
+
+    def eq(self, col: str, val):
+        self.filters.append(("eq", col, val))
+        return self
+
+    def neq(self, col: str, val):
+        self.filters.append(("neq", col, val))
+        return self
+
+    def in_(self, col: str, vals):
+        self.filters.append(("in", col, list(vals)))
+        return self
+
+    def gt(self, col: str, val):
+        self.filters.append(("gt", col, val))
+        return self
+
+    def is_(self, col: str, val):
+        self.filters.append(("eq", col, None if val == "null" else val))
+        return self
+
+    def limit(self, *_a):
+        return self
+
+    def order(self, *_a, **_k):
+        return self
+
+    def insert(self, payload):
+        self.op = "insert"
+        self.payload = payload
+        return self
+
+    def update(self, payload):
+        self.op = "update"
+        self.payload = payload
+        return self
+
+    def delete(self):
+        self.op = "delete"
+        return self
+
+    def _matches(self, row: dict) -> bool:
+        for op, col, val in self.filters:
+            cur = row.get(col)
+            if op == "eq" and cur != val:
+                return False
+            if op == "neq" and cur == val:
+                return False
+            if op == "in" and cur not in val:
+                return False
+            if op == "gt" and (cur is None or str(cur) <= str(val)):
+                return False
+        return True
+
+    def execute(self):
+        rows = self.db.rows.setdefault(self.table, [])
+        if self.op == "select":
+            return SimpleNamespace(data=[dict(r) for r in rows if self._matches(r)], count=None)
+        if self.op == "insert":
+            items = self.payload if isinstance(self.payload, list) else [self.payload]
+            inserted = []
+            for item in items:
+                row = dict(item)
+                row.setdefault("id", self.db.next_id(self.table))
+                rows.append(row)
+                inserted.append(dict(row))
+            return SimpleNamespace(data=inserted, count=None)
+        if self.op == "update":
+            updated = []
+            for r in rows:
+                if self._matches(r):
+                    r.update(self.payload)
+                    updated.append(dict(r))
+            return SimpleNamespace(data=updated, count=None)
+        if self.op == "delete":
+            self.db.rows[self.table] = [r for r in rows if not self._matches(r)]
+            return SimpleNamespace(data=[], count=None)
+        return SimpleNamespace(data=[], count=None)
+
+
+class _InMemoryReadingDB:
+    def __init__(self, rows: dict[str, list[dict]] | None = None):
+        self.rows = rows or {}
+        self._seq = 0
+
+    def next_id(self, table: str) -> str:
+        self._seq += 1
+        return f"{table}-{self._seq}"
+
+    def table(self, name: str):
+        return _InMemoryQuery(self, name)
+
+    def rpc(self, name: str, params: dict | None = None):
+        if name == "fn_guard_owned_mock_attempt":
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"allowed": True}))
+        if name == "fn_resolve_mock_paper_access":
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "allowed": True,
+                "attempt_purpose": "practice",
+            }))
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=[]))
+
+
+def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_review():
+    from main import app
+
+    now = datetime.now(timezone.utc)
+    learner = {"id": "00000000-0000-0000-0000-000000001234", "email": "learner@x"}
+    db = _InMemoryReadingDB(rows={
+        "reading_tests": [{
+            "id": "rt-exist-uuid",
+            "test_id": "AVR-DUR-13",
+            "title": "Existing 13Q Mini",
+            "module": "academic",
+            "time_limit_minutes": 60,
+            "passage_count": 1,
+            "total_questions": 13,
+            "status": "published",
+        }],
+        "reading_passages": [{
+            "id": "rp-exist-uuid",
+            "test_id": "rt-exist-uuid",
+            "library": "l3_test",
+            "slug": "dur-p1-13",
+            "title": "Passage One",
+            "body_markdown": "Original body",
+            "passage_order": 1,
+        }],
+        "reading_questions": [
+            {
+                "id": f"rq-old-{n}",
+                "passage_id": "rp-exist-uuid",
+                "q_num": n,
+                "question_type": "true_false_not_given",
+                "prompt": f"Question {n}",
+                "answer": "TRUE",
+                "payload": {},
+                "skill_tag": "detail",
+            }
+            for n in range(1, 14)
+        ],
+        "reading_test_attempts": [
+            {
+                "id": "11111111-1111-1111-1111-111111111111",
+                "user_id": learner["id"],
+                "test_id": "rt-exist-uuid",
+                "status": "in_progress",
+                "started_at": (now - timedelta(minutes=35)).isoformat(),
+                "resume_expires_at": (now + timedelta(hours=2)).isoformat(),
+                "answers": [],
+            },
+            {
+                "id": "22222222-2222-2222-2222-222222222222",
+                "user_id": learner["id"],
+                "test_id": "rt-exist-uuid",
+                "status": "submitted",
+                "started_at": (now - timedelta(days=2)).isoformat(),
+                "submitted_at": (now - timedelta(days=2) + timedelta(minutes=12)).isoformat(),
+                "time_spent_seconds": 720,
+                "score": 13,
+                "grading_details": [
+                    {"q_num": n, "correct": True, "user_answer": "TRUE", "passage_order": 1}
+                    for n in range(1, 14)
+                ],
+                "skill_breakdown": {"detail": {"correct": 13, "total": 13}},
+            },
+        ],
+    })
+
+    client = TestClient(app)
+    with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_reading.supabase_admin", db), \
+         patch("routers.reading_student.get_supabase_user", new=AsyncMock(return_value=learner)), \
+         patch("routers.reading_student.supabase_admin", db):
+        # 1) New 7-question test without explicit duration receives calculated default (15m).
+        new_resp = client.post(
+            "/admin/reading/content/import?dry_run=false",
+            files={"file": ("new7.md", _make_l3_md(7).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert new_resp.status_code == 200, new_resp.text
+        new_body = new_resp.json()
+        assert new_body["action"] == "created"
+        assert new_body["parsed_data"]["time_limit_minutes"] == 15
+        new_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-7")
+        assert new_row["time_limit_minutes"] == 15
+
+        # 2) Re-importing existing 13-question test with omitted duration preserves 60m.
+        reimport_resp = client.post(
+            "/admin/reading/content/import?dry_run=false",
+            files={"file": ("exist13.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert reimport_resp.status_code == 200, reimport_resp.text
+        reimport_body = reimport_resp.json()
+        assert reimport_body["action"] == "updated"
+        assert reimport_body["parsed_data"]["time_limit_minutes"] == 60
+        exist_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-13")
+        assert exist_row["time_limit_minutes"] == 60
+
+        # 3) In-progress attempt at 35m elapsed still submits under original 60m limit.
+        submit_resp = client.post(
+            "/api/reading/test/attempts/11111111-1111-1111-1111-111111111111/submit",
+            headers={"Authorization": "Bearer fake.learner.jwt"},
+            json={"answers": [{"q_num": n, "user_answer": "TRUE"} for n in range(1, 14)]},
+        )
+        assert submit_resp.status_code == 200, submit_resp.text
+        assert submit_resp.json()["score"] == 13
+
+        # 4) Review of both historical and newly submitted attempts retains 60m.
+        for att_id in (
+            "22222222-2222-2222-2222-222222222222",
+            "11111111-1111-1111-1111-111111111111",
+        ):
+            rev = client.get(
+                f"/api/reading/test/attempts/{att_id}/review",
+                headers={"Authorization": "Bearer fake.learner.jwt"},
+            )
+            assert rev.status_code == 200, rev.text
+            assert rev.json()["time_limit_minutes"] == 60
+
+        # 5) Explicit time_limit_minutes on re-import DOES update DB row.
+        explicit_resp = client.post(
+            "/admin/reading/content/import?dry_run=false",
+            files={"file": ("exist13-explicit.md", _make_l3_md(13, time_limit_minutes=25).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert explicit_resp.status_code == 200, explicit_resp.text
+        assert explicit_resp.json()["action"] == "updated"
+        assert explicit_resp.json()["parsed_data"]["time_limit_minutes"] == 25
+        assert exist_row["time_limit_minutes"] == 25
+
+
+def test_import_bundle_reimport_preserves_existing_time_limit_minutes():
+    from main import app
+
+    test_md, sol_md = _make_prose_bundle(13)
+    db = _InMemoryReadingDB(rows={
+        "reading_tests": [{
+            "id": "rt-prose-uuid",
+            "test_id": "MINI-PROSE-13",
+            "title": "Existing Prose Mini",
+            "module": "academic",
+            "time_limit_minutes": 45,
+            "passage_count": 1,
+            "total_questions": 13,
+            "status": "published",
+        }],
+    })
+    with patch("routers.admin_reading.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_reading.supabase_admin", db):
+        resp = TestClient(app).post(
+            "/admin/reading/content/import-bundle?dry_run=false&mini=true",
+            files={
+                "test_file": ("test.md", test_md.encode("utf-8"), "text/markdown"),
+                "solution_file": ("sol.md", sol_md.encode("utf-8"), "text/markdown"),
+            },
+            headers=_ADMIN_AUTH,
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["action"] == "updated"
+    assert body["parsed_data"]["time_limit_minutes"] == 45
+    assert db.rows["reading_tests"][0]["time_limit_minutes"] == 45

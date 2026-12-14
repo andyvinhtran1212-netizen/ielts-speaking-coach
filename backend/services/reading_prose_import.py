@@ -594,4 +594,5 @@ def build_parsed_reading_test_from_prose(
         passages           = passages,
         raw_frontmatter    = {},
         warnings           = warnings,
+        time_limit_minutes_explicit = False,
     )
