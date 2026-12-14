@@ -1163,11 +1163,7 @@ function ResultContent({
     let disposed = false;
     (async () => {
       try {
-        const payload = await window.api.getWith<unknown>(
-          '/api/grammar/exercises',
-          undefined,
-          { signal: abort.signal },
-        );
+        const payload = await getBrowserJson('/api/grammar/exercises', undefined, abort.signal);
         if (disposed || abort.signal.aborted) return;
         setGrammarPracticeState({ key: requestKey, value: grammarPracticeIndex(payload) });
       } catch {
