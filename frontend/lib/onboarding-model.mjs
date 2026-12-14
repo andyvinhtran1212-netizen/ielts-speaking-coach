@@ -68,13 +68,13 @@ export function buildOnboardingPayload(draft) {
     const result = validateOnboardingStep(step, draft);
     if (!result.ok) return result;
   }
+  const examDate = typeof draft?.examDate === 'string' ? draft.examDate.trim() : '';
   const payload = {
     target_band: Number(draft.targetBand),
+    ...(examDate ? { exam_date: examDate } : {}),
     self_level: draft.selfLevel,
     preferred_topics: [draft.topic],
     onboarding_completed: true,
   };
-  const examDate = typeof draft?.examDate === 'string' ? draft.examDate.trim() : '';
-  if (examDate) payload.exam_date = examDate;
   return { ok: true, payload };
 }
