@@ -104,6 +104,7 @@ export type ListeningTestRoomProps = {
   onWriteRightChange(canWrite: boolean): void;
   lease?: ListeningRoomLease;
   nothingSavedAlarm?: { visible: boolean; onResendAll(): void };
+  soundCheck?: ReactNode;
 };
 
 const RULES_FULL = 'The recording plays once. You cannot rewind or restart it.';
@@ -153,7 +154,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
-    nothingSavedAlarm, textSize = 'medium', onTextSize,
+    nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -178,11 +179,13 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
     return <main className="listening-next-shell" data-exam-room-prestart>
       {admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
+        {soundCheck}
         <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onStartFresh}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div>
       </section> : <section className="ft-prestart">
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
+        {soundCheck}
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}

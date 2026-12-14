@@ -205,7 +205,7 @@ for (const file of ['reading', 'listening']) {
   test(`actual ${file} start preserves path/body/access headers and retries the unacknowledged intent`, async () => {
     const h = harness(), calls = [];
     const scope = { params: { testId: 'test-1', classItem: 'class-1' }, test: { test_id: 'test-1' }, user: h.user,
-      resumeAvailable: false, setPhase() {}, setError() {}, coreOperationRequest: h.request,
+      resumeAvailable: false, setPhase() {}, setError() {}, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
       READING_RENDERER_AFFINITY_PROTOCOL: { renderer_affinity_protocol: 'claim-v1' },
