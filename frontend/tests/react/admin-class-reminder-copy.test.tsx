@@ -277,3 +277,104 @@ it('hides Sao chep tin nhac when 0 active unsubmitted rows, degraded homework, n
     expect(within(view.panel).queryByRole('button', { name: 'Sao chép tin nhắc' })).toBeNull();
   });
 });
+
+it('updates reminder snapshot and date on Lam moi tien do and hides old unsubmitted students', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-10T04:00:00Z'));
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    let progressCalls = 0;
+    setApiMock(async (path: string) => {
+      if (path.endsWith('/members')) return makeRoster('IELTS 6.0');
+      if (path.endsWith('/progress')) {
+        progressCalls += 1;
+        if (progressCalls === 1) {
+          return makeProgress({
+            students: [
+              { student_id: 'st-an', student_code: 'HV01', name: 'An', activated: true, target_band: 7, skills: BASE_SKILLS, homework: { assigned: 2, submitted: 0, late: 0, missing: 1, on_time_pct: 0 } },
+              { student_id: 'st-binh', student_code: 'HV02', name: 'Bình', activated: true, target_band: 7, skills: BASE_SKILLS, homework: { assigned: 2, submitted: 0, late: 0, missing: 0, on_time_pct: 0 } },
+            ],
+          });
+        }
+        return makeProgress({
+          students: [
+            { student_id: 'st-an', student_code: 'HV01', name: 'An', activated: true, target_band: 7, skills: BASE_SKILLS, homework: { assigned: 2, submitted: 2, late: 0, missing: 0, on_time_pct: 100 } },
+            { student_id: 'st-binh', student_code: 'HV02', name: 'Bình', activated: true, target_band: 7, skills: BASE_SKILLS, homework: { assigned: 2, submitted: 0, late: 0, missing: 0, on_time_pct: 0 } },
+          ],
+        });
+      }
+      if (path.endsWith('/repeat-errors')) return { cohort_id: 'cohort-r1', window_days: 30, items: [] };
+      return {};
+    });
+
+    const { panel } = await renderProgressPanel();
+    fireEvent.change(within(panel).getByLabelText('Bài tập'), { target: { value: 'unsubmitted' } });
+    expect(within(panel).getByRole('button', { name: 'Sao chép tin nhắc' })).toBeTruthy();
+
+    vi.setSystemTime(new Date('2026-12-11T04:00:00Z'));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Làm mới tiến độ' }));
+
+    await waitFor(() => {
+      expect(progressCalls).toBe(2);
+      expect(within(panel).queryByText('An')).toBeNull();
+    });
+
+    vi.setSystemTime(new Date('2026-12-12T04:00:00Z'));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Sao chép tin nhắc' }));
+
+    await waitFor(() => {
+      expect(within(panel).getByRole('status').textContent).toBe('Đã chép 1 học viên');
+    });
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied).toContain('Lớp IELTS 6.0 — nhắc nộp bài (11/12)');
+    expect(copied).not.toContain('• An:');
+    expect(copied).toContain('• Bình: 2 bài chưa nộp');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps Sao chep tin nhac unavailable while retrying after a failed progress refresh', async () => {
+  let resolveRetry!: (value: unknown) => void;
+  let progressCalls = 0;
+  setApiMock(async (path: string) => {
+    if (path.endsWith('/members')) return makeRoster();
+    if (path.endsWith('/progress')) {
+      progressCalls += 1;
+      if (progressCalls === 1) return makeProgress();
+      if (progressCalls === 2) throw new Error('503 progress unavailable');
+      return new Promise((resolve) => {
+        resolveRetry = resolve;
+      });
+    }
+    if (path.endsWith('/repeat-errors')) return { cohort_id: 'cohort-r1', window_days: 30, items: [] };
+    return {};
+  });
+
+  const { panel } = await renderProgressPanel();
+  fireEvent.change(within(panel).getByLabelText('Bài tập'), { target: { value: 'unsubmitted' } });
+  expect(within(panel).getByRole('button', { name: 'Sao chép tin nhắc' })).toBeTruthy();
+
+  fireEvent.click(within(panel).getByRole('button', { name: 'Làm mới tiến độ' }));
+  await waitFor(() => {
+    expect(within(panel).queryByRole('button', { name: 'Sao chép tin nhắc' })).toBeNull();
+    expect(within(panel).getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+
+  fireEvent.click(within(panel).getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => {
+    expect(progressCalls).toBe(3);
+  });
+  expect(within(panel).queryByRole('button', { name: 'Sao chép tin nhắc' })).toBeNull();
+  expect((within(panel).getByRole('button', { name: 'Làm mới tiến độ' }) as HTMLButtonElement).disabled).toBe(true);
+
+  resolveRetry(makeProgress());
+  await waitFor(() => {
+    expect(within(panel).getByRole('button', { name: 'Sao chép tin nhắc' })).toBeTruthy();
+  });
+});
