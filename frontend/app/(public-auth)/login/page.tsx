@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
-import { getSiteInfo } from '@/lib/site-info';
+import { ContactChannels } from '@/components/ui/contact-channels';
 import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 import { LoginBehavior } from './login-behavior';
+import { SiteContactChannels } from './site-contact-channels';
 
 export const instant = false;
 
@@ -33,13 +35,7 @@ function GoogleIcon() {
   );
 }
 
-export default async function LoginPage() {
-  let contact = emptySiteInfo().contact;
-  try {
-    contact = (await getSiteInfo()).contact;
-  } catch {
-    contact = emptySiteInfo().contact;
-  }
+export default function LoginPage() {
   return (
     <div className="lx-shell">
       <aside className="lx-pitch" aria-label="Giới thiệu Aver Learning">
@@ -74,7 +70,14 @@ export default async function LoginPage() {
           <div className="lx-form-card">
             <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
             <p className="lx-form-subheading">Đăng nhập bằng Google để vào học hoặc nhập <strong>mã kích hoạt</strong> từ lớp học của bạn.</p>
-            <LoginBehavior googleIcon={<GoogleIcon />} contact={contact} />
+            <LoginBehavior
+              googleIcon={<GoogleIcon />}
+              contactSlot={(
+                <Suspense fallback={<ContactChannels contact={emptySiteInfo().contact} />}>
+                  <SiteContactChannels />
+                </Suspense>
+              )}
+            />
           </div>
         </main>
       </section>

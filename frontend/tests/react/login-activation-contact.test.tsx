@@ -3,8 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const siteInfoMock = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
+vi.mock('next/server', () => ({ connection: async () => {} }));
 
 import LoginPage from '@/app/(public-auth)/login/page';
+import { SiteContactChannels } from '@/app/(public-auth)/login/site-contact-channels';
 import { LoginBehavior } from '@/app/(public-auth)/login/login-behavior';
 import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
@@ -103,11 +105,29 @@ it('ACTIVATE-CONTACT-1: renders /contact fallback link when site-info contact is
   expect(link.getAttribute('href')).toBe('/contact');
 });
 
-it('ACTIVATE-CONTACT-1: LoginPage passes site-info contact and degrades to emptySiteInfo when getSiteInfo throws', async () => {
-  siteInfoMock.fn.mockRejectedValueOnce(new Error('backend down'));
-  const tree = await LoginPage();
-  render(tree);
+it('ACTIVATE-CONTACT-1: LoginPage renders immediately via Suspense fallback while getSiteInfo is pending', async () => {
+  siteInfoMock.fn.mockImplementationOnce(() => new Promise(() => {}));
+  render(<LoginPage />);
 
   const dialog = await screen.findByRole('dialog', { name: 'Kích hoạt tài khoản' });
   expect(within(dialog).getByRole('link', { name: 'Gửi lời nhắn qua trang Liên hệ' }).getAttribute('href')).toBe('/contact');
+});
+
+it('ACTIVATE-CONTACT-1: SiteContactChannels resolves real site-info contact and degrades to emptySiteInfo when getSiteInfo throws', async () => {
+  siteInfoMock.fn.mockResolvedValueOnce({
+    contact: {
+      email: 'support@averlearning.com',
+      phone: null,
+      zalo: 'https://zalo.me/averlearning',
+      reply_hours: null,
+    },
+  });
+  render(await SiteContactChannels());
+  expect(screen.getByRole('link', { name: 'https://zalo.me/averlearning' }).getAttribute('href')).toBe('https://zalo.me/averlearning');
+  expect(screen.getByRole('link', { name: 'support@averlearning.com' }).getAttribute('href')).toBe('mailto:support@averlearning.com');
+
+  cleanup();
+  siteInfoMock.fn.mockRejectedValueOnce(new Error('backend down'));
+  render(await SiteContactChannels());
+  expect(screen.getByRole('link', { name: 'Gửi lời nhắn qua trang Liên hệ' }).getAttribute('href')).toBe('/contact');
 });

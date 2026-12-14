@@ -178,9 +178,11 @@ function formatStat(value: unknown) {
 export function LoginBehavior({
   googleIcon,
   contact,
+  contactSlot,
 }: {
   googleIcon: ReactNode;
   contact?: ContactChannelsProps['contact'];
+  contactSlot?: ReactNode;
 }) {
   const [busyMessage, setBusyMessage] = useState('Đang xác thực…');
   const [error, setError] = useState('');
@@ -522,7 +524,7 @@ export function LoginBehavior({
             {activateSuccess && <p className="lx-activate-success" role="status">{activateSuccess}</p>}
             <div className="lx-dialog-hint">
               <p style={{ margin: '0 0 0.5rem' }}>Chưa có mã? Liên hệ để nhận mã kích hoạt:</p>
-              <ContactChannels contact={contact} />
+              {contactSlot ?? <ContactChannels contact={contact} />}
             </div>
             <button
               className="lx-dialog-signout"
