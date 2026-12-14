@@ -4,6 +4,7 @@ import { afterEach, expect, it } from 'vitest';
 
 import { HomeBandPicker } from '@/app/(marketing)/home-band-picker';
 import { HomeFaq } from '@/app/(marketing)/home-faq';
+import { homeFaqs } from '@/lib/home-content.mjs';
 
 afterEach(cleanup);
 
@@ -62,4 +63,12 @@ it('band picker: aria-pressed buttons switch the visible essay and the notes', (
 it('band picker: no link when the sample page is not live', () => {
   render(<HomeBandPicker prompt={null} bands={BANDS} detailHref={null} />);
   expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('FAQ: omits Writing 7.5 sample claim when writingSamples total is 0 (HOME-FAQ-SAMPLE-TRUTH-1)', () => {
+  render(<HomeFaq items={homeFaqs({ commerce: false, writingSamples: 0, speakingTotal: null })} />);
+  expect(document.body.textContent).not.toContain('7.5');
+  expect(document.body.textContent).not.toContain('bài mẫu Writing');
+  expect(document.body.textContent).toContain('kiến thức Writing');
+  expect(document.body.textContent).toContain('ngữ pháp và từ vựng');
 });

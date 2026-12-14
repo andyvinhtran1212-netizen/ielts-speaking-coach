@@ -64,10 +64,10 @@ export function homeCourseView(item) {
  * policy the data does not hold are not here; the questions about registering
  * or about a course page are left out while public commerce is off, because
  * they would point to pages that answer 404.
- * @param {{ commerce: boolean }} opts
+ * @param {{ commerce: boolean, writingSamples?: number | null, speakingTotal?: number | null }} opts
  * @returns {{ q: string, a: string }[]}
  */
-export function homeFaqs({ commerce }) {
+export function homeFaqs({ commerce, writingSamples = null, speakingTotal = null }) {
   const registration = [
     {
       q: 'Đăng ký khoá học thế nào?',
@@ -82,6 +82,12 @@ export function homeFaqs({ commerce }) {
       a: 'Mỗi khoá có thời hạn riêng, ghi trên trang khoá. Thời hạn tính từ ngày khoá được mở cho bạn.',
     },
   ];
+  const trialItems = [
+    ...(positive(writingSamples) ? ['bài mẫu Writing (mỗi đề ba bài 7.5, 7.0 và 6.0)'] : []),
+    'kiến thức Writing',
+    ...(speakingTotal === 0 ? [] : ['đề Speaking có câu trả lời mẫu']),
+    'ngữ pháp và từ vựng',
+  ];
   return [
     ...(commerce ? registration : []),
     {
@@ -92,7 +98,7 @@ export function homeFaqs({ commerce }) {
     },
     {
       q: 'Có học thử trước khi đăng ký không?',
-      a: 'Có. Thư viện miễn phí mở cho mọi người, không cần tài khoản: bài mẫu Writing (mỗi đề ba bài 7.5, 7.0 và 6.0), kiến thức Writing, đề Speaking có câu trả lời mẫu, ngữ pháp và từ vựng.',
+      a: `Có. Thư viện miễn phí mở cho mọi người, không cần tài khoản: ${trialItems.join(', ')}.`,
     },
     {
       q: 'Tôi học ở lớp offline, có cần đăng ký khoá không?',

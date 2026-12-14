@@ -389,10 +389,30 @@ function LibrarySection({ commerce, sections }: { commerce: boolean; sections: R
   );
 }
 
+function summaryTotal(entry: Record<string, unknown> | null | undefined): number | null {
+  return typeof entry?.total === 'number' ? entry.total : null;
+}
+
+async function FaqBody({ commerce }: { commerce: boolean }) {
+  await connection();
+  const summary = await getLibrarySummary();
+  return (
+    <HomeFaq
+      items={homeFaqs({
+        commerce,
+        writingSamples: summaryTotal(summary?.writing_samples),
+        speakingTotal: summaryTotal(summary?.speaking),
+      })}
+    />
+  );
+}
+
 function FaqSection({ commerce, sections }: { commerce: boolean; sections: ReturnType<typeof sectionsFor> }) {
   return (
     <Section id="hoi" sections={sections}>
-      <HomeFaq items={homeFaqs({ commerce })} />
+      <Suspense fallback={<HomeFaq items={homeFaqs({ commerce })} />}>
+        <FaqBody commerce={commerce} />
+      </Suspense>
     </Section>
   );
 }
