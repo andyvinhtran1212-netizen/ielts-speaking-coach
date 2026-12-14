@@ -153,26 +153,89 @@ it('(c) without view=class keeps default QA heading, workspace link, visible rep
   expect(within(dialog).getAllByRole('button', { name: 'Chấm lại câu này' })).toHaveLength(2);
 });
 
-it('(d) preserves view=class and cohort alongside from date filter when applying filters', async () => {
+it('(d) class view hides global filters/list, skips global list fetch, and sends Close back to class', async () => {
   mockState.search = 'session=sess-1&view=class&cohort=cohort-42';
+  mockState.getSessions.mockResolvedValue([
+    {
+      id: 'sess-global',
+      user_id: 'u-global',
+      user_email: 'global@test.local',
+      user_lookup_failed: false,
+      mode: 'practice',
+      part: 1,
+      topic: 'Unrelated global topic',
+      status: 'completed',
+      started_at: '2026-12-01T08:00:00Z',
+      overall_band: 7.0,
+      error_code: null,
+    },
+  ]);
 
-  const { rerender } = render(<AdminSpeakingSessions />);
-  await screen.findByRole('dialog');
+  render(<AdminSpeakingSessions />);
+  const dialog = await screen.findByRole('dialog');
 
-  fireEvent.change(screen.getByLabelText('Từ ngày'), { target: { value: '2026-08-01' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
+  expect(mockState.getSessions).not.toHaveBeenCalled();
+  expect(screen.queryByRole('region', { name: 'Bộ lọc session' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Bảng Sessions Speaking' })).toBeNull();
+  expect(screen.queryByText('Unrelated global topic')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Mở không gian chung' }).getAttribute('href')).toBe('/admin/speaking/sessions');
 
-  expect(mockState.replace).toHaveBeenCalledWith(
-    '/admin/speaking/sessions?from=2026-08-01&view=class&cohort=cohort-42&session=sess-1',
-    { scroll: false },
+  fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' }).at(-1)!);
+  expect(mockState.replace).toHaveBeenCalledWith('/admin/classes/cohort-42');
+});
+
+it('(e) two-class isolation: closing a session from class A never exposes class B sessions under class A', async () => {
+  const classBSessionRow = {
+    id: 'sess-b',
+    user_id: 'u-b',
+    user_email: 'student-b@test.local',
+    user_lookup_failed: false,
+    mode: 'practice',
+    part: 2,
+    topic: 'Class B Topic',
+    status: 'completed',
+    started_at: '2026-12-01T09:00:00Z',
+    overall_band: 7.5,
+    error_code: null,
+  };
+  mockState.getSessions.mockResolvedValue([classBSessionRow]);
+  mockState.getDetail.mockResolvedValue(
+    makeDetail({
+      id: 'sess-a',
+      user_id: 'u-a',
+      user_email: 'student-a@test.local',
+      topic: 'Class A Topic',
+    }),
   );
 
-  mockState.search = 'from=2026-08-01&view=class&cohort=cohort-42&session=sess-1';
+  mockState.search = 'session=sess-a&view=class&cohort=cohort-a';
+  const { rerender } = render(<AdminSpeakingSessions />);
+
+  expect(await screen.findByRole('heading', { level: 1, name: 'Bài Speaking của lớp' })).toBeTruthy();
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('Class A Topic')).toBeTruthy();
+  expect(screen.getByRole('link', { name: '← Về lớp' }).getAttribute('href')).toBe('/admin/classes/cohort-a');
+  expect(screen.queryByText('Class B Topic')).toBeNull();
+  expect(screen.queryByText('student-b@test.local')).toBeNull();
+  expect(mockState.getSessions).not.toHaveBeenCalled();
+
+  fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' }).at(-1)!);
+  expect(mockState.replace).toHaveBeenCalledWith('/admin/classes/cohort-a');
+
+  mockState.search = 'view=class&cohort=cohort-a';
   rerender(<AdminSpeakingSessions />);
-  await screen.findByRole('heading', { level: 1, name: 'Bài Speaking của lớp' });
-  const latestQuery = mockState.getSessions.mock.calls.at(-1)?.[0] as URLSearchParams;
-  expect(latestQuery.get('date_from')).toBe('2026-08-01');
-  expect(screen.getByRole('link', { name: '← Về lớp' }).getAttribute('href')).toBe('/admin/classes/cohort-42');
+
+  expect(screen.getByRole('heading', { level: 1, name: 'Bài Speaking của lớp' })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Bảng Sessions Speaking' })).toBeNull();
+  expect(screen.queryByText('Class B Topic')).toBeNull();
+  expect(screen.queryByText('student-b@test.local')).toBeNull();
+  expect(mockState.getSessions).not.toHaveBeenCalled();
+
+  mockState.search = '';
+  rerender(<AdminSpeakingSessions />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Sessions & grading' })).toBeTruthy();
+  expect(await screen.findByText('Class B Topic')).toBeTruthy();
 });
 
 it('class submissions and student work both emit view=class&cohort=<id> links for speaking sessions', async () => {
