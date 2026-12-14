@@ -103,6 +103,8 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
   let listeningSourceCss = '';
   let practiceHubCss = '';
   let courseHubCss = '';
+  let assignedV2Css = '';
+  let classSessionsV2Css = '';
   let dataTableCss = '';
   let lessonPageCss = '';
   let grammarHomeCss = '';
@@ -126,6 +128,8 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       listeningSourceCss,
       practiceHubCss,
       courseHubCss,
+      assignedV2Css,
+      classSessionsV2Css,
       dataTableCss,
       lessonPageCss,
       grammarHomeCss,
@@ -147,6 +151,8 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
       loadCss('public/css/listening-source-collection.css'),
       loadCss('app/(authed-v2-practice-hub)/practice/practice-hub.module.css'),
       loadCss('app/(authed-v2-course)/course/course-hub.module.css'),
+      loadCss('app/(authed-my-class)/course/assigned/assigned-v2.module.css'),
+      loadCss('app/(authed-my-class)/course/class/class-sessions-v2.module.css'),
       loadCss('components/ui/data-table.module.css'),
       loadCss('app/(authed-v2-course)/course/learn/[courseCode]/[lessonCode]/lesson-page.module.css'),
       loadCss('app/(public-content)/grammar/grammar-home.module.css'),
@@ -462,5 +468,33 @@ describe('AV2-LINK-ROOT-1 — .av2-root bare-link cascade via CSSOM & getCompute
     const scopedSkipB = screen.getByRole('link', { name: 'Bỏ qua scope shell order B' });
     expect(getComputedStyle(scopedSkipB).color).toBe('var(--av2-link)');
     expect(getComputedStyle(scopedSkipB).textDecoration).toContain('underline');
+  });
+
+  it('COURSE-NAV-CARDS-WRAP-1: .cards wraps without horizontal overflow-x and .card keeps max-width 100%', () => {
+    for (const [label, sheet] of [
+      ['course-hub', courseHubCss],
+      ['assigned-v2', assignedV2Css],
+      ['class-sessions-v2', classSessionsV2Css],
+    ] as const) {
+      render(
+        <>
+          {mountStyles([tokensCss, baseCss, sheet])}
+          <div className="av2-root">
+            <nav aria-label={`Lộ trình ${label}`} className="cards">
+              <a className="card" href="/course">Các khoá và bài học</a>
+              <a className="card" href="/course/assigned">Bài được giao (1)</a>
+              <a className="card" href="/course/class">Buổi học và tài liệu lớp</a>
+            </nav>
+          </div>
+        </>,
+      );
+      const nav = screen.getByRole('navigation', { name: `Lộ trình ${label}` });
+      const card = screen.getByRole('link', { name: 'Buổi học và tài liệu lớp' });
+      expect(getComputedStyle(nav).flexWrap).toBe('wrap');
+      expect(getComputedStyle(nav).overflowX).not.toBe('auto');
+      expect(getComputedStyle(card).maxWidth).toBe('100%');
+      expect(getComputedStyle(card).flexShrink).toBe('0');
+      cleanup();
+    }
   });
 });
