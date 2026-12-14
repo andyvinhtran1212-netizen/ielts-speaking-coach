@@ -123,9 +123,10 @@ class _DB:
         return _Q(self, name)
 
 
-def _row(item_id, *, due=None, submitted=None, missing=False):
+def _row(item_id, *, due=None, submitted=None, missing=False, skill="reading", state="assigned"):
     return {"item_id": item_id, "submitted_at": submitted, "is_missing": missing,
-            "assignment": {"id": f"a-{item_id}", "due_at": due}}
+            "state": state,
+            "assignment": {"id": f"a-{item_id}", "skill": skill, "due_at": due}}
 
 
 def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=None):
@@ -144,7 +145,8 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
 def test_no_class_gives_empty_assigned_and_no_course(monkeypatch):
     out = _run_today(_DB({"users": [{"id": "u-1"}]}), monkeypatch)
     assert out["assigned"] == [] and out["assigned_due_soon"] == 0
-    assert out["assigned_due_later"] == 0 and out["assigned_total_open"] == 0
+    assert out["assigned_due_later"] == 0 and out["assigned_overdue_old"] == 0
+    assert out["assigned_total_open"] == 0
     assert out["state"] == "no_course"
     assert out["degraded"] == []
 
@@ -152,13 +154,37 @@ def test_no_class_gives_empty_assigned_and_no_course(monkeypatch):
 def test_overdue_first_submitted_dropped_and_counts():
     rows = [
         _row("tomorrow", due=_iso(NOW + timedelta(hours=20))),
-        _row("over-2", due=_iso(NOW - timedelta(days=1)), missing=True),
-        _row("over-1", due=_iso(NOW - timedelta(days=2)), missing=True),
+        _row("over-2", due=_iso(NOW - timedelta(days=1)), missing=True, skill="writing", state="pending"),
+        _row("over-1", due=_iso(NOW - timedelta(days=2)), missing=True, skill="writing", state="pending"),
         _row("done", due=_iso(NOW - timedelta(days=1)), submitted=_iso(NOW - timedelta(days=2))),
     ]
     out = st.build_assigned(rows, NOW)
     assert [r["item_id"] for r in out["assigned"]] == ["over-1", "over-2", "tomorrow"]
     assert out["assigned_due_soon"] == 3 and out["assigned_due_later"] == 0
+    assert out["assigned_overdue_old"] == 0 and out["assigned_total_open"] == 3
+
+
+def test_overdue_closed_and_old_over_14d_excluded_from_soon_later_and_total():
+    rows = [
+        # Non-accepting overdue Reading -> excluded from soon/later/overdue_old/total_open
+        _row("reading-closed", due=_iso(NOW - timedelta(days=2)), missing=True, skill="reading", state="assigned"),
+        # Non-accepting overdue Writing (not in pending/in_progress) -> excluded
+        _row("writing-closed", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="assigned"),
+        # Accepting Writing overdue > 14 days (15d, 20d) -> counted only in assigned_overdue_old
+        _row("writing-old-20", due=_iso(NOW - timedelta(days=20)), missing=True, skill="writing", state="pending"),
+        _row("writing-old-15", due=_iso(NOW - timedelta(days=15)), missing=True, skill="writing", state="in_progress"),
+        # Accepting Writing overdue <= 14 days (14d boundary & 3d) -> stays in soon & total_open
+        _row("writing-14d", due=_iso(NOW - timedelta(days=14)), missing=True, skill="writing", state="pending"),
+        _row("writing-3d", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="pending"),
+        # Future work > tomorrow -> stays in later & total_open
+        _row("future", due=_iso(NOW + timedelta(days=5)), skill="reading"),
+    ]
+    out = st.build_assigned(rows, NOW)
+    assert [r["item_id"] for r in out["assigned"]] == ["writing-14d", "writing-3d"]
+    assert out["assigned_due_soon"] == 2
+    assert out["assigned_due_later"] == 1
+    assert out["assigned_overdue_old"] == 2
+    assert out["assigned_total_open"] == 3
 
 
 def test_reopened_course_exercise_stays_open_and_counted():

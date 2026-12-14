@@ -29,6 +29,7 @@ export type Today = {
   assigned: unknown[];
   dueSoon: number;
   dueLater: number;
+  overdueOld: number;
   resume: TodayResume[];
   credits: TodayCredits | null;
   orders: TodayOrder[];

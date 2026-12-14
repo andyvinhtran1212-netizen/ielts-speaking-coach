@@ -120,7 +120,7 @@ function Assigned({ today, opening, onOpen }: {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
   const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
-  if (!rows.length && !today.dueLater && !today.mockExams.length) return null;
+  if (!rows.length && !today.dueLater && !today.overdueOld && !today.mockExams.length) return null;
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
       {rows.length ? (
@@ -170,6 +170,13 @@ function Assigned({ today, opening, onOpen }: {
         <p className={styles.meta}>
           Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
+        </p>
+      ) : null}
+      {today.overdueOld > 0 ? (
+        <p className={styles.meta}>
+          {ASSIGNED
+            ? <a className={styles.link} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
+            : `Bài quá hạn cũ: ${today.overdueOld}`}
         </p>
       ) : null}
     </Section>

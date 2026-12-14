@@ -164,6 +164,19 @@ it('assigned: overdue first with a text label, later count, exact item opened (F
   await waitFor(() => expect(post).toHaveBeenCalledWith('/api/class/assignments/soon/start'));
 });
 
+it('assigned renders Bài quá hạn cũ: N link to /course/assigned when overdue > 14d exist and hides when 0 (TODAY-OVERDUE-OLD-1)', async () => {
+  const view = mount(payload({ assigned_overdue_old: 3 }));
+  const block = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  const link = within(block).getByRole('link', { name: 'Bài quá hạn cũ: 3' });
+  expect(link.getAttribute('href')).toBe('/course/assigned');
+  expect(document.body.textContent).not.toMatch(/0 việc/);
+  view.unmount();
+
+  mount(payload({ assigned_overdue_old: 0 }));
+  await screen.findByRole('heading', { level: 1 });
+  expect(screen.queryByRole('link', { name: /Bài quá hạn cũ/ })).toBeNull();
+});
+
 it('a broken part fails only its own block (FR-026)', async () => {
   mount(payload({
     degraded: ['assigned'],
