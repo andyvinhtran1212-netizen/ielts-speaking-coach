@@ -412,8 +412,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
           <p className={styles.lead}>
-            Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên
-            giao cho lớp nằm ở thẻ bên cạnh.
+            Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
           </p>
         </header>
         <nav className={styles.cards} aria-label="Lộ trình">
