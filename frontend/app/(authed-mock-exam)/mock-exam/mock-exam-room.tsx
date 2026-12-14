@@ -3,7 +3,7 @@
 // EXAMMOCK-0071 T002 (G08-T16): the exam-room branch of the mock runner. It only
 // draws: every request, the clock, collection and submit stay in
 // mock-exam-runner.tsx and arrive here as state and callbacks (FR-002).
-import { useCallback, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { MicCheck, type MicCheckCopy } from '@/components/learner/mic-check';
 import { ExamRoomShell } from '@/components/exam-room/exam-room-shell';
@@ -277,6 +277,13 @@ function WritingConfirmed({ state, outcome }: { state: MockState; outcome: MockR
 export function MockExamRoom(props: MockExamRoomProps) {
   const { state, view, outcome } = props;
   const [writingSave, setWritingSave] = useState<ExamRoomSaveStatus>({ state: 'idle' });
+  const micCancelRef = useRef<(() => void) | null>(null);
+  const [micCancelSignal, setMicCancelSignal] = useState(0);
+  useEffect(() => {
+    if (!props.openingSpeaking) return;
+    micCancelRef.current?.();
+    setMicCancelSignal((n) => n + 1);
+  }, [props.openingSpeaking]);
   const onWritingSave = useCallback((status: ExamRoomSaveStatus) => setWritingSave(status), []);
   // FR-014: "Section submitted. Next: <section>" when a self-paced section
   // follows a submitted one; a status line for a few seconds, never a stop.
@@ -431,8 +438,17 @@ export function MockExamRoom(props: MockExamRoomProps) {
           {speakingPending ? (
             <div className="me-submitted-extra">
               <p className="me-muted">{MOCK_ROOM_COPY.speaking.en}<Vi>{MOCK_ROOM_COPY.speaking.vi}</Vi></p>
-              <MicCheck copy={MOCK_ROOM_COPY.micCheck} />
-              <Button disabled={props.openingSpeaking} loading={props.openingSpeaking} loadingLabel="Opening…" onClick={props.onSpeaking}>
+              <MicCheck copy={MOCK_ROOM_COPY.micCheck} cancelRef={micCancelRef} cancelSignal={micCancelSignal} />
+              <Button
+                disabled={props.openingSpeaking}
+                loading={props.openingSpeaking}
+                loadingLabel="Opening…"
+                onClick={() => {
+                  micCancelRef.current?.();
+                  setMicCancelSignal((n) => n + 1);
+                  props.onSpeaking();
+                }}
+              >
                 Start Speaking →
               </Button>
             </div>

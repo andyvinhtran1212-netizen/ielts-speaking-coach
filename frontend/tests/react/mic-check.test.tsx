@@ -261,4 +261,243 @@ describe('D-190 integration in /speaking and MockExamRoom', () => {
     fireEvent.click(startBtn);
     expect(onSpeaking).toHaveBeenCalledTimes(1);
   });
+
+  function installFakeMedia() {
+    const trackStop = vi.fn();
+    let resolveMedia!: (stream: unknown) => void;
+    const stream = {
+      active: true,
+      getTracks: () => [{ stop: trackStop }],
+    };
+    const getUserMedia = vi.fn(
+      () => new Promise((resolve) => {
+        resolveMedia = resolve;
+      }),
+    );
+    const recorderInstances: Array<{
+      state: string;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+      onstop: (() => void) | null;
+      ondataavailable: ((event: unknown) => void) | null;
+    }> = [];
+    const MediaRecorderMock = vi.fn(function FakeRecorder(this: any) {
+      const rec = {
+        state: 'inactive',
+        mimeType: 'audio/webm',
+        onstop: null as (() => void) | null,
+        ondataavailable: null as ((event: unknown) => void) | null,
+        start: vi.fn(() => {
+          rec.state = 'recording';
+        }),
+        stop: vi.fn(() => {
+          rec.state = 'inactive';
+          rec.onstop?.();
+        }),
+      };
+      recorderInstances.push(rec);
+      return rec;
+    }) as unknown as typeof MediaRecorder & { isTypeSupported: (m: string) => boolean };
+    MediaRecorderMock.isTypeSupported = () => true;
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    Object.defineProperty(window, 'MediaRecorder', {
+      configurable: true,
+      value: MediaRecorderMock,
+    });
+    Object.defineProperty(globalThis, 'MediaRecorder', {
+      configurable: true,
+      value: MediaRecorderMock,
+    });
+    return {
+      trackStop,
+      getUserMedia,
+      MediaRecorderMock,
+      recorderInstances,
+      resolveStream: () => resolveMedia(stream),
+    };
+  }
+
+  it('stops recording, stops media tracks, and returns to idle when leaving #tab-fulltest or hiding the tab', async () => {
+    const media = installFakeMedia();
+    render(<SpeakingShell />);
+    const fulltestTab = document.getElementById('tab-fulltest')!;
+    fulltestTab.classList.add('active');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    await act(async () => {
+      media.resolveStream();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(media.recorderInstances).toHaveLength(1));
+    expect(media.recorderInstances[0].start).toHaveBeenCalledTimes(1);
+    expect(media.trackStop).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fulltestTab.classList.remove('active');
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(media.trackStop).toHaveBeenCalledTimes(1));
+    expect(media.recorderInstances[0].stop).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /Thử micro 5 giây/ })).toBeTruthy();
+  });
+
+  it('cancels a pending getUserMedia request on tab switch so late permission resolution leaves 0 live tracks and 0 recorders', async () => {
+    const media = installFakeMedia();
+    render(<SpeakingShell />);
+    const fulltestTab = document.getElementById('tab-fulltest')!;
+    fulltestTab.classList.add('active');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    expect(media.getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Switch tab away while browser permission prompt is still open.
+    await act(async () => {
+      fulltestTab.classList.remove('active');
+      await Promise.resolve();
+    });
+
+    // User clicks Allow after tab was already hidden.
+    await act(async () => {
+      media.resolveStream();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(media.trackStop).toHaveBeenCalledTimes(1);
+    expect(media.MediaRecorderMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /Thử micro 5 giây/ })).toBeTruthy();
+  });
+
+  it('cancels active mic check and keeps start usable when clicking #ft-start in SpeakingShell or Start Speaking in MockExamRoom', async () => {
+    const media1 = installFakeMedia();
+    render(<SpeakingShell />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    await act(async () => {
+      media1.resolveStream();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(media1.recorderInstances).toHaveLength(1));
+
+    const ftStart = document.getElementById('ft-start') as HTMLButtonElement;
+    expect(ftStart.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(ftStart);
+    });
+    expect(media1.recorderInstances[0].stop).toHaveBeenCalledTimes(1);
+    expect(media1.trackStop).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /Thử micro 5 giây/ })).toBeTruthy();
+
+    cleanup();
+    const media2 = installFakeMedia();
+    const onSpeaking = vi.fn();
+    const T = '2026-12-13T10:00:00Z';
+    const state = {
+      sitting: {
+        id: 'sit-d190-cancel',
+        status: 'speaking_pending',
+        activeSection: null,
+        submittedSections: ['listening', 'reading', 'writing'],
+        listeningSubmittedAt: T,
+        readingSubmittedAt: T,
+        writingSubmittedAt: T,
+        speakingSubmittedAt: null,
+        sectionStarts: {},
+        currentSectionStartedAt: null,
+      },
+      exam: {
+        id: 'exam-d190',
+        title: 'Mock D-190',
+        examMode: 'sequential',
+        assignedSkills: ['listening', 'reading', 'writing', 'speaking'],
+        reviewSlaDays: 3,
+      },
+      selfPaced: null,
+      writing: { task1: { text: '' }, task2: { text: '' } },
+    } as unknown as MockState;
+
+    render(
+      <MockExamRoom
+        state={state}
+        view="submitted"
+        section={null}
+        remaining={0}
+        timerLive={false}
+        connection={null}
+        collecting={false}
+        openingSpeaking={false}
+        writingSave={{ state: 'idle' }}
+        outcome={null}
+        nextBanner={null}
+        fatal={null}
+        capture={null}
+        frameQuestions={null}
+        ownerKey="owner-d190"
+        session="active"
+        onStart={vi.fn()}
+        onSpeaking={onSpeaking}
+        onReload={vi.fn()}
+        onSubmitSection={vi.fn()}
+        onRetrySubmit={vi.fn()}
+        saveLocalCopy={vi.fn()}
+        reloadFromServer={vi.fn()}
+        onWriteRightChange={vi.fn()}
+        onGuardStateChange={vi.fn()}
+        flushForExit={vi.fn(async () => {})}
+        losesWork={() => false}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Test microphone \(5s\)/ }));
+    });
+    await act(async () => {
+      media2.resolveStream();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(media2.recorderInstances).toHaveLength(1));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start Speaking →' }));
+    });
+    expect(media2.recorderInstances[0].stop).toHaveBeenCalledTimes(1);
+    expect(media2.trackStop).toHaveBeenCalledTimes(1);
+    expect(onSpeaking).toHaveBeenCalledTimes(1);
+  });
+
+  it('revokes playback objectURL when tab becomes hidden after a recorded preview', async () => {
+    const fake = makeController();
+    render(<MicCheck createController={() => fake.controller} frameIntervalMs={50} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    await act(async () => {
+      fake.emitRecorded(new Blob(['audio'], { type: 'audio/webm' }), 5);
+    });
+    expect(screen.getByLabelText('Nghe lại bản thử micro')).toBeTruthy();
+
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mic-check-preview-1');
+    expect(screen.getByRole('button', { name: /Thử micro 5 giây/ })).toBeTruthy();
+
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  });
 });
