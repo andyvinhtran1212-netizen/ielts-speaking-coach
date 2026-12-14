@@ -232,3 +232,48 @@ def test_admin_learner_profile_includes_new_sources_without_duplication(monkeypa
     # 8-week activity window + streak extension read optional sources once per window pass.
     assert queried_tables.count("dictation_sessions") == 1
     assert queried_tables.count("mock_exam_sittings") == 1
+
+
+def test_admin_learner_profile_includes_student_study_sources_and_handles_missing_relation(monkeypatch):
+    now = _make_now()
+    uid = str(uuid4())
+    sid = str(uuid4())
+    db = _DB()
+    db.rows["users"] = [
+        {
+            "id": uid,
+            "email": "learner@example.test",
+            "display_name": "Learner",
+            "role": "user",
+            "is_active": True,
+            "last_seen_at": now.isoformat(),
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "target_band": None,
+            "exam_date": None,
+        },
+    ]
+    db.rows["students"] = [{"id": sid, "user_id": uid}]
+    db.rows["writing_assignments"] = [
+        {"id": "wa1", "student_id": sid, "submitted_at": "2026-06-27T01:00:00+00:00"},
+    ]
+
+    orig_table = db.table
+
+    def _missing_class_items(name: str):
+        q = orig_table(name)
+        if name == "class_assignment_items":
+            def _missing():
+                raise RuntimeError("relation class_assignment_items does not exist")
+            q.execute = _missing
+        return q
+
+    db.table = _missing_class_items
+    for mod in (directory, profile):
+        monkeypatch.setattr(mod, "supabase_admin", db)
+    monkeypatch.setattr(ops_thresholds, "get", AsyncMock(return_value=dict(DEFAULTS)))
+    monkeypatch.setattr(test_data_visibility, "hide_for", lambda **_k: False)
+
+    person = directory.Person(user=db.rows["users"][0], student=db.rows["students"][0])
+    cont = profile.continuity(person, now=now)
+    assert cont["streak_days"] == 1
+    assert sum(1 for cell in cont["weeks"][-1] if cell is True) == 1
