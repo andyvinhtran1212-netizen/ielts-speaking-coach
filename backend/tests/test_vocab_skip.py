@@ -151,10 +151,15 @@ class _FilterRecordingBuilder:
     def __init__(self, parent, data):
         self._parent = parent
         self._data = data
+        self._range: tuple[int, int] | None = None
 
     def select(self, *_a, **_k): return self
     def order(self, *_a, **_k): return self
     def limit(self, *_a, **_k): return self
+
+    def range(self, start: int, end: int):
+        self._range = (start, end)
+        return self
 
     def eq(self, col, val):
         self._parent.eq_calls.append((col, val))
@@ -172,9 +177,13 @@ class _FilterRecordingBuilder:
         return self
 
     def execute(self):
+        rows = list(self._data) if self._data else []
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
         class _R: pass
         r = _R()
-        r.data = list(self._data) if self._data else []
+        r.data = rows
         r.count = None
         return r
 

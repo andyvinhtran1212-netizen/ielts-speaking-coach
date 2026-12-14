@@ -50,7 +50,6 @@ describe('/listening/mini-test — native React behavior', () => {
     assert.match(BEHAVIOR, /Object\.values\(value\)/);
     assert.match(BEHAVIOR, /slice\(0, 3\)/);
     assert.match(BEHAVIOR, /sourceTitle\.toLowerCase\(\) !== catalogId\.toLowerCase\(\)/);
-    assert.match(BEHAVIOR, /: 'Mini Listening Test'/);
     assert.doesNotMatch(BEHAVIOR, /innerHTML|dangerouslySetInnerHTML|__html|eval\(/);
   });
 

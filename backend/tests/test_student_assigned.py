@@ -448,6 +448,45 @@ def test_read_only_assignment_view_projects_both_ledgers_without_writing():
     assert all(row["submitted_at"] is None for row in db.tables["class_assignment_items"])
 
 
+def test_assigned_page_keeps_closed_and_old_overdue_rows_when_today_drops_them():
+    import database
+    from routers import class_student
+    from services import quiz_service
+
+    db, _ = _two_student_ledger_db()
+    db.tables["reading_test_attempts"] = []
+    db.tables["course_writing_submissions"] = []
+    db.tables["class_assignments"] = [
+        {"id": "reading", "cohort_id": "c1", "skill": "reading", "status": "published",
+         "publish_at": None, "due_at": _iso(NOW - timedelta(days=2)),
+         "title": "Reading closed", "content_id": "paper", "content_config": {}},
+        {"id": "course", "cohort_id": "c1", "skill": "writing", "status": "published",
+         "publish_at": None, "due_at": _iso(NOW - timedelta(days=20)),
+         "title": "Writing old", "content_id": "bank", "content_config": {}},
+    ]
+    db.tables["class_assignment_items"] = [
+        {"id": "reading-s1", "assignment_id": "reading", "student_id": "s1",
+         "submitted_at": None, "state": "assigned", "score": None},
+        {"id": "writing-s1", "assignment_id": "course", "student_id": "s1",
+         "submitted_at": None, "state": "pending", "score": None},
+    ]
+    with patch.object(class_student, "supabase_admin", db), \
+         patch.object(quiz_service, "supabase_admin", db), \
+         patch.object(database, "supabase_admin", db):
+        out = sa.get_assigned("u-1", "A", NOW)
+        _, raw_rows, _ = st._visible_assignments_for("u-1", "A", NOW, read_only=True)
+
+    items = _by_id(out)
+    assert items["reading-s1"]["group"] == "overdue"
+    assert items["writing-s1"]["group"] == "overdue"
+    today_counts = st.build_assigned(raw_rows, NOW)
+    assert today_counts["assigned"] == []
+    assert today_counts["assigned_due_soon"] == 0
+    assert today_counts["assigned_due_later"] == 0
+    assert today_counts["assigned_overdue_old"] == 1
+    assert today_counts["assigned_total_open"] == 0
+
+
 # ── route ─────────────────────────────────────────────────────────────────────
 
 

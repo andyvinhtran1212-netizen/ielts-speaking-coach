@@ -61,6 +61,33 @@ test('homeFaqs: no placeholder, no number the data does not hold; registration q
   assert.ok(off.some((f) => f.q.includes('lớp offline')), 'the offline-class answer stays');
 });
 
+test('homeFaqs: trial answer promises Writing samples only when > 0 and drops Speaking samples when 0 (HOME-FAQ-SAMPLE-TRUTH-1)', () => {
+  const trialOf = (opts) => homeFaqs({ commerce: false, ...opts }).find((f) => f.q === 'Có học thử trước khi đăng ký không?')?.a ?? '';
+
+  const withWriting = trialOf({ writingSamples: 12 });
+  assert.match(withWriting, /bài mẫu Writing \(mỗi đề ba bài 7\.5, 7\.0 và 6\.0\)/);
+  assert.match(withWriting, /đề Speaking có câu trả lời mẫu/);
+
+  for (const empty of [0, null, undefined]) {
+    const answer = trialOf({ writingSamples: empty });
+    assert.doesNotMatch(answer, /bài mẫu Writing/);
+    assert.doesNotMatch(answer, /7\.5/);
+    assert.doesNotMatch(answer, /đang bổ sung/);
+    assert.match(answer, /kiến thức Writing/);
+  }
+
+  const noSpeaking = trialOf({ writingSamples: 12, speakingTotal: 0 });
+  assert.match(noSpeaking, /bài mẫu Writing/);
+  assert.doesNotMatch(noSpeaking, /đề Speaking/);
+  assert.doesNotMatch(noSpeaking, /đang bổ sung/);
+
+  const unknownSpeaking = trialOf({ writingSamples: 0, speakingTotal: null });
+  assert.match(unknownSpeaking, /đề Speaking có câu trả lời mẫu/);
+
+  const bothZero = trialOf({ writingSamples: 0, speakingTotal: 0 });
+  assert.equal(bothZero, 'Có. Thư viện miễn phí mở cho mọi người, không cần tài khoản: kiến thức Writing, ngữ pháp và từ vựng.');
+});
+
 test('sampleBands: first paragraph of each band, notes from the deltas, null without a 7.5 text', () => {
   const sample = {
     essays: { '7.5': { text: 'A1\n\nA2' }, '7.0': { text: 'B1' }, '6.0': { text: '' } },

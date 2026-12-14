@@ -1,6 +1,13 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
+
+import { ContactChannels } from '@/components/ui/contact-channels';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 import { LoginBehavior } from './login-behavior';
+import { SiteContactChannels } from './site-contact-channels';
+
+export const instant = false;
 
 export const metadata: Metadata = {
   title: 'Đăng nhập — Aver Learning',
@@ -63,7 +70,14 @@ export default function LoginPage() {
           <div className="lx-form-card">
             <h1 className="lx-form-heading">Bắt đầu luyện tập</h1>
             <p className="lx-form-subheading">Đăng nhập bằng Google để vào học hoặc nhập <strong>mã kích hoạt</strong> từ lớp học của bạn.</p>
-            <LoginBehavior googleIcon={<GoogleIcon />} />
+            <LoginBehavior
+              googleIcon={<GoogleIcon />}
+              contactSlot={(
+                <Suspense fallback={<ContactChannels contact={emptySiteInfo().contact} />}>
+                  <SiteContactChannels />
+                </Suspense>
+              )}
+            />
           </div>
         </main>
       </section>

@@ -1,7 +1,10 @@
 'use client';
 
+import '@/styles/av2/tokens.css';
+
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { ContactChannels, type ContactChannelsProps } from '@/components/ui/contact-channels';
 import type { AuthMeWire } from '@/lib/auth-api';
 import {
   clearPersistedAuthSession,
@@ -172,7 +175,15 @@ function formatStat(value: unknown) {
   return `${value}+`;
 }
 
-export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
+export function LoginBehavior({
+  googleIcon,
+  contact,
+  contactSlot,
+}: {
+  googleIcon: ReactNode;
+  contact?: ContactChannelsProps['contact'];
+  contactSlot?: ReactNode;
+}) {
   const [busyMessage, setBusyMessage] = useState('Đang xác thực…');
   const [error, setError] = useState('');
   const [activationOpen, setActivationOpen] = useState(false);
@@ -511,7 +522,10 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
             </button>
             {activateError && <p className="lx-activate-error" role="alert">{activateError}</p>}
             {activateSuccess && <p className="lx-activate-success" role="status">{activateSuccess}</p>}
-            <p className="lx-dialog-hint">Chưa có mã? <span>Liên hệ giáo viên để nhận mã kích hoạt</span></p>
+            <div className="lx-dialog-hint">
+              <p style={{ margin: '0 0 0.5rem' }}>Chưa có mã? Liên hệ để nhận mã kích hoạt:</p>
+              {contactSlot ?? <ContactChannels contact={contact} />}
+            </div>
             <button
               className="lx-dialog-signout"
               type="button"

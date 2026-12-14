@@ -760,6 +760,41 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
   );
 }
 
+/**
+ * D-203 / READING-STALE-TAB-SUBMIT-1: non-room `submit()` sends only answers
+ * still pending/failed in `coordinator` or differing from `serverAnswers`
+ * (including blanked-out answers deleted from `answers`), so a stale tab
+ * never overwrites newer edits saved by another tab.
+ */
+export function readingSubmitAnswers({
+  coordinator,
+  answers,
+  serverAnswers,
+}: {
+  coordinator: { snapshot?: () => Map<number, unknown> } | null | undefined;
+  answers: AnswerMap;
+  serverAnswers: AnswerMap;
+}): { q_num: number; user_answer: string }[] {
+  if (!coordinator) {
+    return [...answers].map(([q_num, user_answer]) => ({ q_num, user_answer }));
+  }
+  const pending = coordinator.snapshot?.();
+  const keys = new Set<number>([
+    ...(pending ? pending.keys() : []),
+    ...answers.keys(),
+    ...serverAnswers.keys(),
+  ]);
+  const out: { q_num: number; user_answer: string }[] = [];
+  for (const qNum of [...keys].sort((a, b) => a - b)) {
+    const localVal = answers.get(qNum) ?? '';
+    const serverVal = serverAnswers.get(qNum) ?? '';
+    if (pending?.has(qNum) || localVal !== serverVal) {
+      out.push({ q_num: qNum, user_answer: localVal });
+    }
+  }
+  return out;
+}
+
 export function ReadingExamSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof readingExamParams> | null>(null);
@@ -803,6 +838,9 @@ export function ReadingExamSession() {
   const submittingRef = useRef(false);
   const replayedRef = useRef<string | null>(null);
   const serverAnswersRef = useRef<AnswerMap>(new Map());
+  const serverAnswersGenerationRef = useRef(0);
+  const activeAttemptIdRef = useRef<string | null>(null);
+  const questionSaveSeqRef = useRef<Map<number, number>>(new Map());
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
   const ownerRef = useRef<string | null>(null);
@@ -944,6 +982,10 @@ export function ReadingExamSession() {
       setCurrentPart(Number(normalized.test.passages[0]?.passage_order || 1));
       setCurrentQuestion(Number(normalized.test.questions[0]?.q_num || 1));
       answersRef.current = new Map(); setAnswers(new Map()); setAttempt(null); setResumeAvailable(false);
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setPhase('inprogress');
       return;
     }
@@ -974,6 +1016,9 @@ export function ReadingExamSession() {
     }
     setAdmissionRequired(false);
     setPasswordNeeded(false);
+    activeAttemptIdRef.current = normalized.inProgress ? normalized.inProgress.attempt_id : null;
+    serverAnswersGenerationRef.current += 1;
+    questionSaveSeqRef.current.clear();
     serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
     setPhase('prestart');
     return normalized;
@@ -992,10 +1037,18 @@ export function ReadingExamSession() {
       caught = error;
     }
     if (!params.share && caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setTest(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart');
       return null;
     }
     if (!params.share && isCambridgeCohortDeniedError(caught)) {
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setTest(null); setAttempt(null); setResumeAvailable(false);
       setPasswordNeeded(false); setPasswordWrong(false);
       setCambridgeBlocked(true);
@@ -1004,6 +1057,10 @@ export function ReadingExamSession() {
     }
     if (!params.share && caught?.status === 403 && roomOn) {
       // FR-022: the field is in the page; no window.prompt in the room.
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setTest(null); setAttempt(null); setResumeAvailable(false);
       setPasswordWrong(passwordTriedRef.current);
       setPasswordNeeded(true);
@@ -1077,6 +1134,26 @@ export function ReadingExamSession() {
     ));
   }, [anonHeaders, attempt, params?.share, user?.id]);
 
+  const saveAnswerTracked = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    const attemptId = attempt?.attempt_id ?? null;
+    const baselineGen = serverAnswersGenerationRef.current;
+    const nextSeq = (questionSaveSeqRef.current.get(qNum) ?? 0) + 1;
+    questionSaveSeqRef.current.set(qNum, nextSeq);
+    const reply = await saveAnswer(qNum, value, options);
+    if (
+      attemptId
+      && activeAttemptIdRef.current === attemptId
+      && serverAnswersGenerationRef.current === baselineGen
+      && questionSaveSeqRef.current.get(qNum) === nextSeq
+      && reply?.attempt_id === attemptId
+    ) {
+      const nextServer = new Map(serverAnswersRef.current);
+      if (value) nextServer.set(qNum, value); else nextServer.delete(qNum);
+      serverAnswersRef.current = nextServer;
+    }
+    return reply;
+  }, [attempt, saveAnswer]);
+
   /** Exam-room branch only: the same request, plus what the frame needs to know about the result (FR-014). */
   const saveAnswerRoom = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
@@ -1088,7 +1165,7 @@ export function ReadingExamSession() {
     }
     let reply: any;
     try {
-      reply = await saveAnswer(qNum, value, options);
+      reply = await saveAnswerTracked(qNum, value, options);
     } catch (caught: any) {
       // The frame cannot see a 401 itself (0066 amendment), so say so (FR-014).
       if (caught?.status === 401) setSessionState('expired');
@@ -1096,15 +1173,14 @@ export function ReadingExamSession() {
     }
     setSessionState((current) => (current === 'expired' ? 'active' : current));
     setLastSavedAt(new Date());
-    serverAnswersRef.current = new Map(serverAnswersRef.current).set(qNum, value);
     if (copyScope) removeAckedFromCopy(deviceStorage(), { ...copyScope, entries: [{ q: qNum, value }] });
     return reply;
-  }, [attempt, copyScope, deviceStorage, saveAnswer]);
+  }, [attempt, copyScope, deviceStorage, saveAnswerTracked]);
 
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
-    const coordinator = createReadingSaveCoordinator({ save: roomOn ? saveAnswerRoom : saveAnswer });
+    const coordinator = createReadingSaveCoordinator({ save: roomOn ? saveAnswerRoom : saveAnswerTracked });
     coordinator.seed(answersRef.current);
     const unsubscribe = coordinator.subscribe((snapshot: SaveState) => setSaveStates(new Map(snapshot)));
     coordinatorRef.current = coordinator;
@@ -1122,7 +1198,7 @@ export function ReadingExamSession() {
       window.removeEventListener('online', retryOnline);
       document.removeEventListener('visibilitychange', flushHidden);
     };
-  }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', roomOn, saveAnswer, saveAnswerRoom]);
+  }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', roomOn, saveAnswerRoom, saveAnswerTracked]);
 
   const enterAttempt = useCallback(async (nextAttempt: Attempt, restored: AnswerMap) => {
     if (nextAttempt.attempt_purpose === 'mock_delivery') {
@@ -1148,6 +1224,11 @@ export function ReadingExamSession() {
     setSubmitOutcome('idle');
     submittingRef.current = false;
     autoSubmittedRef.current = false;
+    if (activeAttemptIdRef.current !== nextAttempt.attempt_id) {
+      activeAttemptIdRef.current = nextAttempt.attempt_id;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+    }
     setAttempt(nextAttempt);
     setResumeAvailable(false);
     setRemaining(readingRemainingSeconds(nextAttempt.started_at, nextAttempt.time_limit_minutes));
@@ -1323,7 +1404,13 @@ export function ReadingExamSession() {
     setPhase('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-      const body = { answers: [...answersRef.current].map(([q_num, user_answer]) => ({ q_num, user_answer })) };
+      const body = {
+        answers: readingSubmitAnswers({
+          coordinator: coordinatorRef.current,
+          answers: answersRef.current,
+          serverAnswers: serverAnswersRef.current,
+        }),
+      };
       const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
       const accessHeaders = params?.share ? anonHeaders() : undefined;
       const response = await coreOperationRequest({
@@ -1549,7 +1636,7 @@ export function ReadingExamSession() {
       throw caught;
     }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
-    if (!fresh || fresh.attempt_id !== attempt.attempt_id) return;
+    if (!fresh || fresh.attempt_id !== attempt.attempt_id || activeAttemptIdRef.current !== attempt.attempt_id) return;
     const server = answersFromRows(fresh.answers);
     const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, unknown> | undefined;
     // Queued answers stay queued (the coordinator is not re-seeded); one that another tab changed meanwhile loses to the server.
@@ -1557,6 +1644,8 @@ export function ReadingExamSession() {
       server, base: serverAnswersRef.current, pending: unsaved?.keys() ?? [], local: answersRef.current,
     });
     for (const qNum of discard) coordinatorRef.current?.discard?.(qNum);
+    serverAnswersGenerationRef.current += 1;
+    questionSaveSeqRef.current.clear();
     serverAnswersRef.current = server;
     answersRef.current = next;
     setAnswers(next);

@@ -140,6 +140,17 @@ class SessionClassTask(BaseModel):
     accepting: bool
 
 
+class SessionPreviousSameTopic(BaseModel):
+    session_id: str
+    completed_at: str | None = None
+    started_at: str | None = None
+    overall_band: float | None = None
+    band_fc: float | None = None
+    band_lr: float | None = None
+    band_gra: float | None = None
+    band_p: float | None = None
+
+
 class SessionDetailResponse(SessionRow):
     session_id: str
     questions: list[SessionQuestion]
@@ -150,6 +161,7 @@ class SessionDetailResponse(SessionRow):
     response_lookup_failed: bool
     results_sealed: bool
     class_task: SessionClassTask | None = None
+    previous_same_topic: SessionPreviousSameTopic | None = None
 
 
 class SessionAudioUrl(BaseModel):

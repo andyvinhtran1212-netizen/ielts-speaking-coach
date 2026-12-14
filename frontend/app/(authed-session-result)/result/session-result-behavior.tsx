@@ -1303,6 +1303,47 @@ function ResultContent({
             </p>
           ) : null}
         </div>
+        {view.previousSameTopic ? (
+          <section
+            aria-label="So với lần trước cùng chủ đề"
+            className="card p-4 mb-4 space-y-2"
+          >
+            <h2 className="text-sm font-semibold" style={{ color: 'var(--av-text-primary)' }}>
+              So với lần trước cùng chủ đề
+              {view.previousSameTopic.dateLabel ? ` (${view.previousSameTopic.dateLabel})` : ''}
+            </h2>
+            <p className="text-sm" style={{ color: 'var(--av-text-primary)' }}>
+              Band tổng {view.previousSameTopic.overall.prevText} →{' '}
+              <strong>
+                {view.previousSameTopic.overall.currText} {view.previousSameTopic.overall.arrow}
+              </strong>
+            </p>
+            {view.previousSameTopic.criteria.length > 0 ? (
+              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--av-text-secondary)' }}>
+                {view.previousSameTopic.criteria.map((item: {
+                  key: string;
+                  label: string;
+                  prevText: string;
+                  currText: string;
+                  arrow: string;
+                }) => (
+                  <li key={item.key}>
+                    {item.label} {item.prevText} → {item.currText} {item.arrow}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div>
+              <Link
+                className="text-xs font-medium underline"
+                href={view.previousSameTopic.href}
+                style={{ color: 'var(--av-primary)' }}
+              >
+                Xem phiếu lần trước ›
+              </Link>
+            </div>
+          </section>
+        ) : null}
         {view.partialGrading ? (
           <div className="ds-warning-banner mb-4" role="status">
             <span className="ds-warning-icon" aria-hidden="true">ℹ️</span>

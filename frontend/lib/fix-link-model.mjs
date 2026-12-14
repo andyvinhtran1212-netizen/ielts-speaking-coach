@@ -4,6 +4,7 @@ import { internalHref } from './internal-href.mjs';
 import FIX_LINK_MAP from './fix-link-map.json' with { type: 'json' };
 
 const SEGMENT = /^[a-z0-9][a-z0-9-]*$/;
+const GRAMMAR_PREFIX = /^(?:grammar|ngữ pháp)\s*[-–:]\s*/;
 
 export function normalizeFixKey(value) {
   return typeof value === 'string'
@@ -28,6 +29,13 @@ function targetHref(target, ctx) {
   return null;
 }
 
+function lookupFixTarget(key, ctx, map) {
+  if (!key || !Object.hasOwn(map, key)) return null;
+  const href = targetHref(map[key], ctx);
+  const label = typeof map[key].label === 'string' ? map[key].label.trim() : '';
+  return href && label ? { href, label } : null;
+}
+
 /**
  * `fix` is what the result sheet already holds: `{code}` or `{title}` (the
  * grader's `mistakeType` / criterion label). `ctx.lessonLinks` maps a lesson
@@ -36,10 +44,14 @@ function targetHref(target, ctx) {
 export function fixLink(fix, ctx = {}, map = FIX_LINK_MAP) {
   const keys = [fix?.code, fix?.title].map(normalizeFixKey).filter(Boolean);
   for (const key of keys) {
-    if (!Object.hasOwn(map, key)) continue;
-    const href = targetHref(map[key], ctx);
-    const label = typeof map[key].label === 'string' ? map[key].label.trim() : '';
-    if (href && label) return { href, label };
+    const match = lookupFixTarget(key, ctx, map);
+    if (match) return match;
+  }
+  for (const key of keys) {
+    const stripped = key.replace(GRAMMAR_PREFIX, '').trim();
+    if (!stripped || stripped === key) continue;
+    const match = lookupFixTarget(stripped, ctx, map);
+    if (match) return match;
   }
   return null;
 }

@@ -113,4 +113,5 @@ it('RPL-01 contract: the explanation replay button plays exactly the labelled wi
   const player = view.container.querySelector('audio-player')!;
   expect(player.getAttribute('segment-start')).toBe('819.06');
   expect(player.getAttribute('segment-end')).toBe('828.86');
+  expect(player.getAttribute('media-title')).toBe(b21Review(false).title);
 });
