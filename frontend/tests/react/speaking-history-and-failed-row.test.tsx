@@ -1,6 +1,12 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('client-only', () => ({}));
+vi.mock('next/font/google', () => ({
+  Source_Sans_3: () => ({ variable: '--font-sans', className: 'font-sans' }),
+  Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
+}));
+
 import { SpeakingShell } from '@/app/(authed-speaking)/speaking/page-shell';
 import { SpeakingStats } from '@/app/(authed-speaking)/speaking/speaking-stats';
 import { SkillHub } from '@/components/learner/skill-hub/skill-hub';
@@ -15,6 +21,7 @@ const runtime = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => '/speaking',
 }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
@@ -111,6 +118,28 @@ describe('K-P1 Speaking history #history anchor & analysis_failed row recovery',
     const okRow = rows[2];
     const okLink = within(okRow as HTMLElement).getByRole('link', { name: 'Xem lại' });
     expect(okLink.getAttribute('href')).toBe('/result?id=s-ok');
+
+    const wrap = document.getElementById('history-table-wrap')!;
+    expect(wrap.classList.contains('hidden')).toBe(false);
+    const fadeShell = wrap.querySelector('.speaking-history-scroll-shell');
+    const scrollBox = wrap.querySelector('.speaking-history-scroll.overflow-x-auto');
+    const hint = within(wrap).getByText('Vuốt ngang để xem Band');
+    expect(fadeShell).not.toBeNull();
+    expect(scrollBox).not.toBeNull();
+    expect(fadeShell!.contains(scrollBox)).toBe(true);
+    expect(scrollBox!.contains(hint)).toBe(false);
+  });
+
+  it('keeps swipe hint and fade wrapper hidden inside #history-table-wrap when history is empty (SPK-HISTORY-390-1)', async () => {
+    runtime.sessions = [];
+    render(<><SpeakingShell /><SpeakingStats /></>);
+
+    await waitFor(() => {
+      expect(document.getElementById('history-empty')?.classList.contains('hidden')).toBe(false);
+    });
+    const wrap = document.getElementById('history-table-wrap')!;
+    expect(wrap.classList.contains('hidden')).toBe(true);
+    expect(within(document.getElementById('history-empty')!).queryByText('Vuốt ngang để xem Band')).toBeNull();
   });
 
   it('links completed test_full Part 1/2/3 rows to /speaking/full-test/result?session_id=<p1Id>, keeps legacy/partial Part 1 on /result?id=, and hides sealed mock bands (K-D52-S016)', async () => {

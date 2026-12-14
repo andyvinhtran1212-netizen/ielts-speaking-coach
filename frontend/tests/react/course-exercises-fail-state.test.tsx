@@ -255,6 +255,19 @@ describe('course-exercises error states', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it('translates network TypeError into Vietnamese copy without showing raw Failed to fetch', async () => {
+    (window.api as unknown as { get: ReturnType<typeof vi.fn> }).get
+      .mockRejectedValue(new TypeError('Failed to fetch'));
+    renderPage('?bank=b-net');
+    const box = await errorShown();
+    expect(box.textContent).toBe(
+      'Không mở được bài tập: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.',
+    );
+    expect(box.textContent).not.toContain('Failed to fetch');
+    retryAfter(box);
+  });
+
+  // Updated for ERR-VI-COPY-1: raw "HTTP xxx" is translated to learner Vietnamese copy.
   it.each([408, 429])('a transient %i keeps the connection badge and the retry button', async (status) => {
     (window.api as unknown as { get: ReturnType<typeof vi.fn> }).get
       .mockRejectedValue(Object.assign(new Error('HTTP ' + status), { status }));
@@ -263,7 +276,7 @@ describe('course-exercises error states', () => {
     expect(el('cx-save-note').hidden).toBe(false);
     expect(el('cx-save-note').dataset.state).toBe('error');
     expect(el('cx-save-note-text').textContent).toBe(CONNECTION_BADGE);
-    expect(box.textContent).toBe('Không mở được bài tập: HTTP ' + status);
+    expect(box.textContent).toBe('Không mở được bài tập: Chưa thực hiện được yêu cầu. Hãy tải lại trang rồi thử lại.');
     retryAfter(box);
   });
 
@@ -274,12 +287,12 @@ describe('course-exercises error states', () => {
     const box = await errorShown();
     retryAfter(box);
     // Account switch between tabs: the effect runs again on the same shell
-    // and fails again with a different sentence.
+    // and fails again with a different sentence (non-generic server message).
     (window.api as unknown as { get: ReturnType<typeof vi.fn> }).get
-      .mockRejectedValue(Object.assign(new Error('HTTP 502'), { status: 502 }));
+      .mockRejectedValue(Object.assign(new Error('Máy chủ đang bận, thử lại sau.'), { status: 502 }));
     wire.userId = 'student-2';
     view.rerender(<><CourseShell /><CourseBehavior /></>);
-    await waitFor(() => expect(box.textContent).toBe('Không mở được bài tập: HTTP 502'));
+    await waitFor(() => expect(box.textContent).toBe('Không mở được bài tập: Máy chủ đang bận, thử lại sau.'));
     retryAfter(box);
   });
 
@@ -387,7 +400,7 @@ describe('course-exercises account switch on the same shell (PC-J330)', () => {
 
     refuse(503)();
     switchAccount(view, 'student-2');
-    await waitFor(() => expect(el('cx-error').textContent).toBe('Không mở được bài tập: HTTP 503'));
+    await waitFor(() => expect(el('cx-error').textContent).toBe('Không mở được bài tập: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'));
     expect(el('cx-save-note').hidden).toBe(false);
     expect(el('cx-save-note').dataset.state).toBe('error');
     expect(el('cx-save-note-text').textContent).toBe(CONNECTION_BADGE);
@@ -416,7 +429,7 @@ describe('course-exercises account switch on the same shell (PC-J330)', () => {
 
     refuse(403)();
     switchAccount(view, 'student-2');
-    await waitFor(() => expect(el('cx-error').textContent).toBe('Không mở được bài tập: HTTP 403'));
+    await waitFor(() => expect(el('cx-error').textContent).toBe('Không mở được bài tập: Chưa thực hiện được yêu cầu. Hãy tải lại trang rồi thử lại.'));
     expect(el('cx-error').hidden).toBe(false);
     expect(el('cx-save-note').hidden).toBe(true);
     expect(document.body.textContent).not.toContain(CONNECTION_BADGE);
@@ -481,9 +494,10 @@ describe('course-exercises account switch clears the previous exercise (PC-J339)
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); // jsdom: not implemented
   });
 
+  // Updated for ERR-VI-COPY-1: raw "HTTP 403/404" are translated to Vietnamese copy.
   it.each([
-    ['403', refuse(403), 'Không mở được bài tập: HTTP 403'],
-    ['404', refuse(404), 'Không mở được bài tập: HTTP 404'],
+    ['403', refuse(403), 'Không mở được bài tập: Chưa thực hiện được yêu cầu. Hãy tải lại trang rồi thử lại.'],
+    ['404', refuse(404), 'Không mở được bài tập: Chưa thực hiện được yêu cầu. Hãy tải lại trang rồi thử lại.'],
     ['an empty bank', () => { bankApi([]); }, 'Bài tập này chưa có câu hỏi.'],
   ])('account A loads, account B gets %s: only B\'s error is shown', async (_case, failB, message) => {
     const view = await accountALoaded();
@@ -574,7 +588,7 @@ describe('course-exercises account switch drops the previous run\'s late answers
   }
 
   async function bRefused() {
-    await waitFor(() => expect(el('cx-error').textContent).toBe('Không mở được bài tập: HTTP 403'));
+    await waitFor(() => expect(el('cx-error').textContent).toBe('Không mở được bài tập: Chưa thực hiện được yêu cầu. Hãy tải lại trang rồi thử lại.'));
   }
 
   /** Let every queued callback of the released request run. */

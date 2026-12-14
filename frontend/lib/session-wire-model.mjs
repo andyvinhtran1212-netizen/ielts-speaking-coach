@@ -98,6 +98,19 @@ function normalizeClassTask(value) {
   return { ...source };
 }
 
+function normalizePreviousSameTopic(value) {
+  if (value == null) return null;
+  const source = record(value);
+  if (!source || !text(source.session_id)) return null;
+  for (const key of ['completed_at', 'started_at']) {
+    if (source[key] != null && nullableText(source[key]) == null) return null;
+  }
+  for (const key of ['overall_band', 'band_fc', 'band_lr', 'band_gra', 'band_p']) {
+    if (source[key] != null && finite(source[key]) == null) return null;
+  }
+  return { ...source };
+}
+
 export function normalizeSessionDetail(value) {
   const row = normalizeSessionRow(value);
   const source = record(value);
@@ -113,6 +126,7 @@ export function normalizeSessionDetail(value) {
   const classTask = normalizeClassTask(source.class_task);
   if (!questions.every(Boolean) || !responses.every(Boolean) || !receipts.every(Boolean)
       || classTask === undefined) return null;
+  const previousSameTopic = normalizePreviousSameTopic(source.previous_same_topic);
   return {
     ...row,
     session_id: source.session_id,
@@ -123,6 +137,7 @@ export function normalizeSessionDetail(value) {
     response_lookup_failed: source.response_lookup_failed,
     results_sealed: source.results_sealed,
     ...(classTask ? { class_task: classTask } : {}),
+    previous_same_topic: previousSameTopic,
   };
 }
 

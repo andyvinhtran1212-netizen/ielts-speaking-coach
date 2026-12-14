@@ -832,4 +832,109 @@ describe('partial grading notice (tính trên x/y câu)', () => {
     });
     assert.equal(sealedView.partialGrading, null);
   });
+
+  test('formats rounded speaking rate and duration when backend provides words_per_minute and hides when null or purged', () => {
+    const view = buildSessionResult({
+      id: 's-wpm',
+      status: 'completed',
+      mode: 'test_part',
+      overall_band: 6.5,
+      questions: [question('q1'), question('q2'), question('q3')],
+      responses: [
+        response('q1', { fc_feedback: 'Ổn' }, { words_per_minute: 118.4, duration_seconds: 42.2 }),
+        response('q2', { fc_feedback: 'Ngắn' }, { words_per_minute: null, duration_seconds: 2.4 }),
+        response('q3', { fc_feedback: 'Đã dọn' }, { words_per_minute: null, duration_seconds: 40.0 }),
+      ],
+    });
+    assert.equal(view.cards[0].speechRateText, 'Tốc độ nói: 118 từ/phút (cả câu trả lời, 42 giây)');
+    assert.equal(view.cards[1].speechRateText, null);
+    assert.equal(view.cards[2].speechRateText, null);
+
+    const purgedView = buildSessionResult({
+      id: 's-wpm-purged',
+      status: 'completed',
+      overall_band: 6.5,
+      content_purged_at: '2026-10-01T00:00:00Z',
+      questions: [question('q1')],
+      responses: [
+        response('q1', null, { overall_band: 6.5, words_per_minute: 118.4, duration_seconds: 42.0 }),
+      ],
+    });
+    assert.equal(purgedView.cards[0].speechRateText, null);
+  });
+
+  test('buildPreviousSameTopicComparison builds arrows, omits missing criteria, and rejects ineligible sessions', () => {
+    const prev = {
+      session_id: 's-prev',
+      completed_at: '2026-12-04T03:00:00Z',
+      started_at: '2026-12-04T02:50:00Z',
+      overall_band: 5.5,
+      band_fc: 5.5,
+      band_lr: 5.5,
+      band_gra: 6.5,
+      band_p: null,
+    };
+    const view = buildSessionResult({
+      id: 's-curr',
+      status: 'completed',
+      mode: 'practice',
+      overall_band: 6.0,
+      band_fc: 6.0,
+      band_lr: 5.5,
+      band_gra: 6.0,
+      band_p: 6.5,
+      previous_same_topic: prev,
+      questions: [question('q1')],
+      responses: [response('q1', { strengths: ['Rõ'] })],
+    });
+    assert.deepEqual(view.previousSameTopic, {
+      sessionId: 's-prev',
+      href: '/result?session_id=s-prev',
+      dateLabel: '04/12',
+      overall: {
+        prev: 5.5,
+        curr: 6.0,
+        prevText: '5.5',
+        currText: '6.0',
+        direction: 'up',
+        arrow: '▲',
+      },
+      criteria: [
+        { key: 'fc', label: 'FC', prev: 5.5, curr: 6.0, prevText: '5.5', currText: '6.0', direction: 'up', arrow: '▲' },
+        { key: 'lr', label: 'LR', prev: 5.5, curr: 5.5, prevText: '5.5', currText: '5.5', direction: 'same', arrow: '=' },
+        { key: 'gra', label: 'GRA', prev: 6.5, curr: 6.0, prevText: '6.5', currText: '6.0', direction: 'down', arrow: '▼' },
+      ],
+    });
+
+    assert.equal(buildSessionResult({
+      id: 's-no-curr-band',
+      status: 'completed',
+      mode: 'practice',
+      overall_band: null,
+      previous_same_topic: prev,
+      questions: [],
+      responses: [],
+    }).previousSameTopic, null);
+
+    assert.equal(buildSessionResult({
+      id: 's-ft',
+      status: 'completed',
+      mode: 'test_full',
+      overall_band: 6.0,
+      previous_same_topic: prev,
+      questions: [],
+      responses: [],
+    }).previousSameTopic, null);
+
+    assert.equal(buildSessionResult({
+      id: 's-mock',
+      status: 'completed',
+      mode: 'practice',
+      sitting_id: 'sit-1',
+      overall_band: 6.0,
+      previous_same_topic: prev,
+      questions: [],
+      responses: [],
+    }).previousSameTopic, null);
+  });
 });

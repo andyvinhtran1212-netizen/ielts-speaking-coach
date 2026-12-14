@@ -16,6 +16,7 @@ import { useEffect, useRef } from 'react';
 
 import type { AuthMeWire } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 
 // api.js is deferred; effects can run before it. Same readiness pattern the
 // AuthProvider uses for the supabase client.
@@ -108,17 +109,21 @@ export function ProfileBehavior() {
           showToast('Hồ sơ chưa tải xong — vui lòng đợi giây lát.', true);
           return;
         }
+        const dateInput = document.getElementById('inp-exam-date') as HTMLInputElement | null;
+        if (dateInput?.validity?.badInput) {
+          showToast('Ngày thi dự kiến chưa hợp lệ — vui lòng nhập đủ ngày hoặc xoá hẳn.', true);
+          return;
+        }
         savingRef.current = true;
         saveBtn.disabled = true;
         saveBtn.textContent = 'Đang lưu…';
 
-        // Payload gathering — verbatim legacy: strip nulls so PATCH only
-        // updates provided fields.
+        // Payload gathering — strip nulls so PATCH only updates provided fields,
+        // except exam_date which supports explicit clearing via null (only when not badInput).
         const selectedLevel = document.querySelector(
           '#level-options input[type=radio]:checked',
         ) as HTMLInputElement | null;
         const nameInput = document.getElementById('inp-display-name') as HTMLInputElement | null;
-        const dateInput = document.getElementById('inp-exam-date') as HTMLInputElement | null;
         const goalInput = document.getElementById('inp-weekly-goal') as HTMLInputElement | null;
         const payload: Record<string, unknown> = {
           display_name: nameInput?.value.trim() || null,
@@ -128,7 +133,7 @@ export function ProfileBehavior() {
           weekly_goal: parseInt(goalInput?.value || '5', 10),
         };
         Object.keys(payload).forEach((k) => {
-          if (payload[k] === null) delete payload[k];
+          if (k !== 'exam_date' && payload[k] === null) delete payload[k];
         });
 
         // Canonical reconcile (repo rule + checklist "canonical reload"):
@@ -186,7 +191,8 @@ export function ProfileBehavior() {
             // 400 validation / 403 / 503 kill switch: api.js already coerces
             // detail.message (vd. "Tính năng này đang tạm khóa…") into
             // err.message — legacy toast format shows it verbatim.
-            showToast('Lỗi: ' + (err?.message || err), true);
+            const saveMsg = learnerErrorMessage(err, 'Không lưu được thay đổi.');
+            if (saveMsg) showToast('Lỗi: ' + saveMsg, true);
           }
         } finally {
           inflightRef.current.delete(controller);

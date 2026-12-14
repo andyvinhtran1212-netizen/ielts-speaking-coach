@@ -125,3 +125,28 @@ it.each([0, 1])('uses playable content (%s) for the landing CTA and library card
   if (count) expect(library?.textContent).toContain('1 bài');
   else expect(library).toBeNull();
 });
+
+it('replaces ambiguous independent label with clear unassisted label and caption while keeping counts unchanged', async () => {
+  window.api.getWith = vi.fn(async () => ({
+    items: [{
+      id: 'gl-lesson-1',
+      title: 'Airport Announcements',
+      sequence_num: 1,
+      form_count: 4,
+      completed_form_count: 3,
+      independent_completed_form_count: 2,
+      in_progress_form_count: 1,
+    }],
+    partial_data: false,
+  }));
+  render(
+    <ListeningProgrammeLibrary
+      programmeId="general-listening-practice"
+      title="General Listening"
+      description="Các bài học theo tình huống."
+    />,
+  );
+  expect(await screen.findByText('3/4 bài nghe · 2 tự làm không đối chiếu')).toBeTruthy();
+  expect(screen.getByText('Tự làm không đối chiếu: số bài đã nộp xong mà không mở đối chiếu từng câu trong lúc làm.')).toBeTruthy();
+  expect(screen.queryByText(/2 độc lập/)).toBeNull();
+});

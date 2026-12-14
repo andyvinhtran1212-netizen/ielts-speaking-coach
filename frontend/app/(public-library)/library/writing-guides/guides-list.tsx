@@ -21,8 +21,8 @@ export function GuideGroups({ data }: { data: GuideList }) {
   if (groups.length === 0) {
     return (
       <p className={styles.notice} data-testid="guides-empty">
-        Chưa có bài kiến thức nào. Trong lúc chờ, bạn có thể đọc bài mẫu Writing hoặc ngữ pháp trong Thư viện.{' '}
-        <a href="/library">Về Thư viện</a>
+        Chưa có bài kiến thức nào. Trong lúc chờ, bạn có thể đọc ngữ pháp trong Thư viện.{' '}
+        <a href="/grammar">Đọc ngữ pháp</a> · <a href="/library">Về Thư viện</a>
       </p>
     );
   }

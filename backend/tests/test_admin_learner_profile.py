@@ -155,6 +155,27 @@ def test_a_streak_longer_than_the_grid_is_counted_in_full(db):
     assert all(v is not False for week in c["weeks"] for v in week)    # every past day lit
 
 
+def test_continuity_reads_student_study_sources_including_writing_assignments(db):
+    db.rows["sessions"] = []
+    db.rows["class_assignment_items"] = [
+        {"id": "ca-1", "student_id": S_LAN, "submitted_at": _vn_day(1)},
+    ]
+    db.rows["writing_assignments"] = [
+        {"id": "wa-1", "student_id": S_LAN, "submitted_at": _vn_day(0)},
+        {"id": "wa-unsubmitted", "student_id": S_LAN, "submitted_at": None},
+        {"id": "wa-other", "student_id": S_OFFLINE, "submitted_at": _vn_day(2)},
+    ]
+    c = _overview(f"u-{U_LAN}")["continuity"]
+    assert c["streak_days"] == 2
+    today = NOW.astimezone(profile.VN).date()
+    today_cell = c["weeks"][-1][today.weekday()]
+    yesterday_week = c["weeks"][-1] if today.weekday() > 0 else c["weeks"][-2]
+    yesterday_idx = today.weekday() - 1 if today.weekday() > 0 else 6
+    assert today_cell is True
+    assert yesterday_week[yesterday_idx] is True
+    assert sum(1 for week in c["weeks"] for cell in week if cell is True) == 2
+
+
 def test_scores_over_time(db):
     db.rows["quiz_banks"] = [{"id": "b-g", "skill_area": "grammar", "lesson_no": 4},
                              {"id": "b-v", "skill_area": "vocab", "lesson_no": None}]

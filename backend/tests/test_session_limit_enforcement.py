@@ -327,3 +327,78 @@ def test_batch_counts_fallback_when_rpc_absent(monkeypatch):
          _sess("u1", "in_progress"), _sess("u2", "completed")],
         rpc_raises=True))
     assert get_completed_session_counts(["u1", "u2"]) == {"u1": 3, "u2": 1}
+
+
+class _RpcQuery:
+    def __init__(self, call_idx: int, chunk: list[str], fail_call: int | None, n_fn):
+        self._call_idx = call_idx
+        self._chunk = chunk
+        self._fail_call = fail_call
+        self._n_fn = n_fn
+
+    def execute(self):
+        if self._fail_call is not None and self._call_idx == self._fail_call:
+            raise RuntimeError(f"chunk {self._call_idx} rpc failure")
+        return type("_R", (), {
+            "data": [{"user_id": uid, "n": self._n_fn(uid)} for uid in self._chunk],
+        })()
+
+
+class _RpcSpyDB:
+    def __init__(self, fail_call: int | None = None, n_fn=lambda _uid: 3):
+        self.calls: list[list[str]] = []
+        self._fail_call = fail_call
+        self._n_fn = n_fn
+
+    def rpc(self, name, params):
+        assert name == "fn_completed_session_counts"
+        chunk = list(params["p_uids"])
+        self.calls.append(chunk)
+        return _RpcQuery(len(self.calls), chunk, self._fail_call, self._n_fn)
+
+
+def test_batch_counts_chunks_1200_uids_and_merges_results(monkeypatch):
+    db = _RpcSpyDB(n_fn=lambda uid: int(uid.split("-")[1]) + 1)
+    monkeypatch.setattr(perms_mod, "supabase_admin", db)
+    uids = [f"u-{i}" for i in range(1200)]
+
+    out = get_completed_session_counts(uids)
+
+    assert [len(c) for c in db.calls] == [500, 500, 200]
+    assert len(out) == 1200
+    assert out["u-0"] == 1
+    assert out["u-500"] == 501
+    assert out["u-1199"] == 1200
+
+
+def test_batch_counts_falls_back_only_for_failed_chunk(monkeypatch):
+    fallback_uids: list[str] = []
+    db = _RpcSpyDB(fail_call=2, n_fn=lambda _uid: 10)
+    monkeypatch.setattr(perms_mod, "supabase_admin", db)
+    monkeypatch.setattr(
+        perms_mod,
+        "get_user_completed_session_count",
+        lambda uid: (fallback_uids.append(uid), 77)[1],
+    )
+
+    uids = [f"u-{i}" for i in range(1200)]
+    out = get_completed_session_counts(uids)
+
+    assert [len(c) for c in db.calls] == [500, 500, 200]
+    assert fallback_uids == uids[500:1000]
+    assert all(out[uid] == 10 for uid in uids[:500] + uids[1000:])
+    assert all(out[uid] == 77 for uid in uids[500:1000])
+
+
+def test_batch_counts_deduplicates_uids_preserving_order(monkeypatch):
+    db = _RpcSpyDB(n_fn=lambda _uid: 3)
+    monkeypatch.setattr(perms_mod, "supabase_admin", db)
+    uids = [f"u-{i}" for i in range(600)] + [f"u-{i}" for i in range(200)] + ["u-10", "u-599"]
+
+    out = get_completed_session_counts(uids)
+
+    seen = [uid for chunk in db.calls for uid in chunk]
+    assert [len(c) for c in db.calls] == [500, 100]
+    assert seen == [f"u-{i}" for i in range(600)]
+    assert len(seen) == len(set(seen)) == 600
+    assert out["u-10"] == 3 and out["u-599"] == 3

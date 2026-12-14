@@ -1481,3 +1481,492 @@ async def test_claude_empty_answer_is_served_when_the_gemini_fallback_fails(writ
     assert len(state.gemini_calls) == gwg.MAX_RETRIES
     assert result.model_used == "claude-sonnet-5-5" and result.feedback.mistakeAnalysis == []
     assert result.cost_usd and result.cost_usd > 0
+
+
+def test_parse_response_recovers_trailing_commas_and_empty_lexical_dict():
+    from models.writing_feedback import GeneratedWritingFeedback
+    from services.gemini_writing_grader import GeminiWritingGrader, InvalidJSONError
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base = json.loads(GOOD_CLAUDE)
+    base["overallBandScoreSummary"] = 'Mạch lạc, "nháy" có ví dụ, } rất tốt.'
+    raw = (
+        'Preamble with stray "quote before json:\n```json\n'
+        + json.dumps(base, ensure_ascii=False).rstrip("}")
+        + ', "lexicalAnalysis": {}, }\n```'
+    )
+    parsed = grader._parse_response(raw, schema=GeneratedWritingFeedback)
+    assert parsed.overallBandScoreSummary == 'Mạch lạc, "nháy" có ví dụ, } rất tốt.'
+    assert parsed.lexicalAnalysis is None
+
+    for bad in ('{"overallBandScore": "high",}', '{,}', '[,]', '{"a": [1,,]}'):
+        with pytest.raises(InvalidJSONError):
+            grader._parse_response(bad, schema=GeneratedWritingFeedback)
+
+
+def _l4_full_payload():
+    payload = json.loads(GOOD_CLAUDE)
+    payload.update({
+        "coherenceAnalysis": [{
+            "location": "Body 1",
+            "issue": "Abrupt jump",
+            "explanation": "Missing transition",
+            "suggestion": {"instruction": "Add transition", "example": "Furthermore, public transit cuts traffic."},
+        }],
+        "ideaDevelopmentAnalysis": [{
+            "paragraph": 1,
+            "originalIdea": "Public transport helps",
+            "issue": "Underdeveloped",
+            "explanation": "Needs mechanism",
+            "suggestion": {"instruction": "Explain how", "example": "Specifically, dedicated lanes reduce congestion."},
+        }],
+        "counterargumentAnalysis": {
+            "isPresent": True,
+            "feedback": "Clear",
+            "suggestion": "Add nuance",
+            "context": {"insertionPoint": "Body 2", "reasoning": "Strengthens balance"},
+        },
+        "lexicalAnalysis": [{
+            "original": "good",
+            "context": "good idea",
+            "suggestions": ["sound"],
+            "category": "Adjective",
+        }],
+        "sentenceStructureAnalysis": {
+            "sentenceUpgrades": [{"original": "A. B.", "rewritten": "A, so B.", "explanation": "Link"}],
+        },
+    })
+    return payload
+
+
+@pytest.mark.parametrize("level", [4, 5])
+@pytest.mark.parametrize(
+    "empty_lexical",
+    [
+        {},
+        [],
+        [None],
+        [{}],
+        "",
+        "null",
+        17,
+        False,
+        {"wordsToUpgrade": []},
+        {"wordsToUpgrade": [None]},
+        {"wordsToUpgrade": [{}]},
+        {"wordsToUpgrade": [], "extra": "x"},
+        {"wordsToUpgrade": None},
+        {"wordsToUpgrade": {}},
+        {"wordsToUpgrade": [{"original": 17}]},
+        {"wordsToUpgrade": [{"original": "   ", "context": "good idea", "suggestions": ["sound"], "category": "Adj"}]},
+        {"wordsToUpgrade": [{"original": "good", "context": "   ", "suggestions": ["sound"], "category": "Adj"}]},
+        {"wordsToUpgrade": [{"original": "good", "context": "good idea", "suggestions": [], "category": "Adj"}]},
+        {"wordsToUpgrade": [{"original": "good", "context": "good idea", "suggestions": ["   "], "category": "Adj"}]},
+        {"extra": "x"},
+    ],
+)
+def test_empty_lexical_analysis_survives_parser_and_reports_missing_coverage(level, empty_lexical):
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base_payload = _l4_full_payload()
+
+    parsed = grader._parse_response(
+        json.dumps({**base_payload, "lexicalAnalysis": empty_lexical}),
+        schema=GeneratedWritingFeedback,
+    )
+    assert parsed.lexicalAnalysis is None
+    assert validate_level_coverage(parsed, level=level, task_type="task2") == ["lexicalAnalysis"]
+
+    valid_word = base_payload["lexicalAnalysis"][0]
+    blank_orig = {"original": "   ", "context": "good idea", "suggestions": ["sound"], "category": "Adj"}
+    blank_ctx = {"original": "good", "context": "   ", "suggestions": ["sound", "   "], "category": "Adj"}
+    for mixed_lexical in (
+        [{"original": 17}, valid_word],
+        {"wordsToUpgrade": [{"original": 17}, valid_word]},
+        [blank_orig, blank_ctx, {**valid_word, "suggestions": ["   ", "sound"]}],
+    ):
+        mixed_parsed = grader._parse_response(
+            json.dumps({**base_payload, "lexicalAnalysis": mixed_lexical}),
+            schema=GeneratedWritingFeedback,
+        )
+        assert mixed_parsed.lexicalAnalysis is not None
+        assert len(mixed_parsed.lexicalAnalysis.wordsToUpgrade) == 1
+        assert mixed_parsed.lexicalAnalysis.wordsToUpgrade[0].original == "good"
+        assert mixed_parsed.lexicalAnalysis.wordsToUpgrade[0].suggestions == ["sound"]
+        assert validate_level_coverage(mixed_parsed, level=level, task_type="task2") == []
+
+
+@pytest.mark.parametrize("level", [3, 4, 5])
+@pytest.mark.parametrize(
+    "empty_sentence",
+    [
+        {},
+        [],
+        [None],
+        [{}],
+        "",
+        "null",
+        17,
+        False,
+        {"summary": 17},
+        {"summary": "   "},
+        {"sentenceUpgrades": None},
+        {"sentenceUpgrades": {}},
+        {"sentenceUpgrades": [], "extra": "x"},
+        {"sentenceUpgrades": [{"rewritten": 17}]},
+        {"common_issues": [{"pattern": 17}]},
+        {"unknown": "x"},
+    ],
+)
+def test_empty_sentence_structure_survives_parser_and_reports_missing_coverage(level, empty_sentence):
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    base_payload = _l4_full_payload()
+
+    parsed = grader._parse_response(
+        json.dumps({**base_payload, "sentenceStructureAnalysis": empty_sentence}),
+        schema=GeneratedWritingFeedback,
+    )
+    assert parsed.sentenceStructureAnalysis is None
+    assert validate_level_coverage(parsed, level=level, task_type="task2") == ["sentenceStructureAnalysis"]
+
+    phase15c_parsed = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {"summary": "Custom summary", "sentenceUpgrades": []},
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert phase15c_parsed.sentenceStructureAnalysis == {"summary": "Custom summary"}
+    assert validate_level_coverage(phase15c_parsed, level=level, task_type="task2") == []
+
+    issues_only_parsed = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "summary": "   ",
+                "common_issues": [{"pattern": "Fragment", "count": 2, "examples": ["Because I studied."]}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert issues_only_parsed.sentenceStructureAnalysis == {
+        "common_issues": [{"pattern": "Fragment", "count": 2, "examples": ["Because I studied."]}],
+    }
+    assert validate_level_coverage(issues_only_parsed, level=level, task_type="task2") == []
+
+
+def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+    from services.writing_feedback_grounding import validate_writing_grounding
+    from services.writing_render import render_feedback_html
+    from services.writing_word_exporter import render_essay_to_docx
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    essay = f"{GROUNDED_ESSAY} That is a good idea. I has been study."
+    base_payload = _l4_full_payload()
+
+    summary_bad_upgrades = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {"summary": "Summary", "sentenceUpgrades": 17},
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert summary_bad_upgrades.sentenceStructureAnalysis == {"summary": "Summary"}
+    assert validate_level_coverage(summary_bad_upgrades, level=4, task_type="task2") == []
+    validate_writing_grounding(summary_bad_upgrades, essay)
+
+    mixed_upgrades = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "summary": "Summary",
+                "sentenceUpgrades": [None, {"original": "I has been study", "improved": "I have been studying"}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert mixed_upgrades.sentenceStructureAnalysis == {
+        "summary": "Summary",
+        "sentenceUpgrades": [{"original": "I has been study", "improved": "I have been studying"}],
+    }
+    assert validate_level_coverage(mixed_upgrades, level=4, task_type="task2") == []
+    validate_writing_grounding(mixed_upgrades, essay)
+    html_out = render_feedback_html(
+        feedback=mixed_upgrades,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "I has been study" in html_out
+    docx_bytes, _ = render_essay_to_docx(
+        feedback=mixed_upgrades,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_bytes) > 0
+
+    bad_common_with_summary = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "summary": "Summary",
+                "common_issues": [{"pattern": 17}, {"pattern": "Run-on", "count": 2, "examples": [17, "A, B."]}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert bad_common_with_summary.sentenceStructureAnalysis == {
+        "summary": "Summary",
+        "common_issues": [{"pattern": "Run-on", "count": 2, "examples": ["A, B."]}],
+    }
+    assert validate_level_coverage(bad_common_with_summary, level=4, task_type="task2") == []
+    docx_common, _ = render_essay_to_docx(
+        feedback=bad_common_with_summary,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_common) > 0
+
+    all_bad_common_with_summary = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {"summary": "S", "common_issues": [{"pattern": 17}]},
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert all_bad_common_with_summary.sentenceStructureAnalysis == {"summary": "S"}
+    assert validate_level_coverage(all_bad_common_with_summary, level=4, task_type="task2") == []
+    docx_summary_only, _ = render_essay_to_docx(
+        feedback=all_bad_common_with_summary,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_summary_only) > 0
+
+    for ss_examples in (
+        {"examples": [{"original": "I has been study", "improved": "I have been studying", "technique": "Tense"}]},
+        {"summary": "Summary", "examples": [{"original": "I has been study", "improved": "I have been studying"}]},
+        {"examples": [{"original": "I has been study"}]},
+        {"examples": [{"improved": "I have been studying"}]},
+    ):
+        ex_parsed = grader._parse_response(
+            json.dumps({**base_payload, "sentenceStructureAnalysis": ss_examples}),
+            schema=GeneratedWritingFeedback,
+        )
+        assert ex_parsed.sentenceStructureAnalysis == ss_examples
+        assert validate_level_coverage(ex_parsed, level=4, task_type="task2") == []
+        ex_html = render_feedback_html(
+            feedback=ex_parsed,
+            essay_text=essay,
+            prompt_text="Discuss study habits.",
+            task_type="task2",
+            student_name="Test Learner",
+        )
+        expected_snippet = ss_examples["examples"][0].get("improved") or ss_examples["examples"][0]["original"]
+        assert expected_snippet in ex_html
+        ex_docx, _ = render_essay_to_docx(
+            feedback=ex_parsed,
+            essay_text=essay,
+            prompt_text="Discuss study habits.",
+            task_type="task2",
+            student_name="Test Learner",
+            student_code="ST001",
+        )
+        assert len(ex_docx) > 0
+
+    # Legacy `upgraded` alias (writing-renderers.js:283) stays preserved alongside `improved` and aliases to `rewritten` when alone.
+    upgraded_parsed = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "sentenceUpgrades": [{"original": "I has been study", "upgraded": "I have been studying"}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert upgraded_parsed.sentenceStructureAnalysis == {
+        "sentenceUpgrades": [{"original": "I has been study", "upgraded": "I have been studying", "rewritten": "I have been studying"}],
+    }
+    assert validate_level_coverage(upgraded_parsed, level=4, task_type="task2") == []
+    validate_writing_grounding(upgraded_parsed, essay)
+    upgraded_html = render_feedback_html(
+        feedback=upgraded_parsed,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "I have been studying" in upgraded_html
+    upgraded_docx, _ = render_essay_to_docx(
+        feedback=upgraded_parsed,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(upgraded_docx) > 0
+
+    both_improved_and_upgraded = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "sentenceUpgrades": [{"original": "I has been study", "improved": "I have been studying", "upgraded": "I study diligently"}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert both_improved_and_upgraded.sentenceStructureAnalysis == {
+        "sentenceUpgrades": [{"original": "I has been study", "improved": "I have been studying", "upgraded": "I study diligently"}],
+    }
+    assert validate_level_coverage(both_improved_and_upgraded, level=4, task_type="task2") == []
+    validate_writing_grounding(both_improved_and_upgraded, essay)
+    both_html = render_feedback_html(
+        feedback=both_improved_and_upgraded,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "I have been studying" in both_html
+    both_docx, _ = render_essay_to_docx(
+        feedback=both_improved_and_upgraded,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(both_docx) > 0
+
+
+def test_validated_text_grounds_sentence_examples_and_drops_blank_lexical_rows():
+    from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
+    from services.gemini_writing_grader import GeminiWritingGrader
+    from services.writing_feedback_grounding import UngroundedWritingFeedbackError
+    from services.writing_render import render_feedback_html
+    from services.writing_word_exporter import render_essay_to_docx
+
+    grader = GeminiWritingGrader.__new__(GeminiWritingGrader)
+    essay = f"{GROUNDED_ESSAY} That is a good idea for residents."
+    base_payload = _l4_full_payload()
+
+    # Ungrounded-only examples (after empty sentenceUpgrades: [] collapses) must be rejected.
+    only_invented = {
+        **base_payload,
+        "sentenceStructureAnalysis": {
+            "sentenceUpgrades": [],
+            "examples": [{"original": "INVENTED SENTENCE NEVER WRITTEN", "improved": "Better phrasing"}],
+        },
+    }
+    with pytest.raises(UngroundedWritingFeedbackError):
+        grader._validated_text(
+            json.dumps(only_invented),
+            GeneratedWritingFeedback,
+            essay,
+            "task2",
+            "Discuss public transport.",
+        )
+
+    # Mixed examples + blank lexical rows: drops invented example + blank lexical rows while keeping grounded items.
+    valid_word = base_payload["lexicalAnalysis"][0]
+    mixed = {
+        **base_payload,
+        "lexicalAnalysis": [
+            {"original": "   ", "context": "good idea", "suggestions": ["sound"], "category": "Adj"},
+            {"original": "good", "context": "   ", "suggestions": ["sound"], "category": "Adj"},
+            valid_word,
+        ],
+        "sentenceStructureAnalysis": {
+            "sentenceUpgrades": [],
+            "examples": [
+                {"original": "INVENTED SENTENCE NEVER WRITTEN", "improved": "Dropped rewrite"},
+                {"original": "Governments should invest in dedicated bus lanes", "improved": "Authorities should fund dedicated lanes"},
+                {"original": "employment centres", "improved": "job hubs"},
+            ],
+        },
+    }
+    clean_text, meta = grader._validated_text(
+        json.dumps(mixed),
+        GeneratedWritingFeedback,
+        essay,
+        "task2",
+        "Discuss public transport.",
+    )
+    assert meta.get("grounding_dropped")
+    clean_parsed = grader._parse_response(clean_text, schema=GeneratedWritingFeedback)
+    assert clean_parsed.lexicalAnalysis is not None
+    assert [w.original for w in clean_parsed.lexicalAnalysis.wordsToUpgrade] == ["good"]
+    assert clean_parsed.sentenceStructureAnalysis == {
+        "examples": [
+            {"original": "Governments should invest in dedicated bus lanes", "improved": "Authorities should fund dedicated lanes"},
+            {"original": "employment centres", "improved": "job hubs"},
+        ],
+    }
+    assert validate_level_coverage(clean_parsed, level=4, task_type="task2") == []
+    html_out = render_feedback_html(
+        feedback=clean_parsed,
+        essay_text=essay,
+        prompt_text="Discuss public transport.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "INVENTED SENTENCE NEVER WRITTEN" not in html_out
+    assert "Dropped rewrite" not in html_out
+    assert "Authorities should fund dedicated lanes" in html_out
+    docx_bytes, _ = render_essay_to_docx(
+        feedback=clean_parsed,
+        essay_text=essay,
+        prompt_text="Discuss public transport.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(docx_bytes) > 0
+
+
+def test_validate_writing_grounding_accepts_prompt_proposal_pattern():
+    import copy
+    from models.writing_feedback import WritingFeedback
+    from services.writing_feedback_grounding import (
+        UngroundedWritingFeedbackError,
+        validate_writing_grounding,
+    )
+
+    essay = "Public libraries provide free access to big data and good knowledge for residents."
+    for accepted in (
+        "Nên dùng 'valuable knowledge' thay cho 'good knowledge'.",
+        "Có thể dùng 'valuable knowledge' thay cho 'good knowledge'.",
+    ):
+        payload = copy.deepcopy(VALID_FEEDBACK)
+        payload["mistakeAnalysis"] = []
+        payload["criteriaFeedback"]["lexicalResource"]["feedback"] = accepted
+        validate_writing_grounding(WritingFeedback(**payload), essay)
+
+    for rejected in (
+        "Em dùng 'valuable knowledge' phù hợp.",
+        "Khuyến nghị sử dụng 'valuable knowledge'.",
+        "Nâng cấp 'good knowledge' thành 'valuable knowledge'.",
+    ):
+        payload = copy.deepcopy(VALID_FEEDBACK)
+        payload["mistakeAnalysis"] = []
+        payload["criteriaFeedback"]["lexicalResource"]["feedback"] = rejected
+        with pytest.raises(UngroundedWritingFeedbackError):
+            validate_writing_grounding(WritingFeedback(**payload), essay)

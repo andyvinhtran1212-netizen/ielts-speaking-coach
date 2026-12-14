@@ -149,6 +149,37 @@ function RenderedFeedback({ sectionKey, value }: { sectionKey: string; value: un
   return <div className="section-content" id={`content-${sectionKey}`} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+function CriterionBandPickers({
+  criterionBands,
+  disabled = false,
+  onChange,
+}: {
+  criterionBands: Record<string, string>;
+  disabled?: boolean;
+  onChange: (slot: string, value: string) => void;
+}) {
+  return (
+    <div className="blind-grading-panel__grid">
+      {CRITERION_BAND_SLOTS.map(([slot, label]) => (
+        <label key={slot} className="blind-criterion-field">
+          <span>{label}</span>
+          <select
+            aria-label={`Band ${label}`}
+            disabled={disabled}
+            value={criterionBands[slot] || ''}
+            onChange={(event) => onChange(slot, event.target.value)}
+          >
+            <option value="">-- Chọn band --</option>
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((score) => (
+              <option key={score} value={String(score)}>Band {score}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function FeedbackSection({
   section,
   value,
@@ -158,6 +189,10 @@ function FeedbackSection({
   mistakesMode,
   mistakeEntries,
   mistakeCardEdit,
+  criterionBands,
+  humanOverall,
+  criteriaJsonDirty,
+  onChangeCriterionBand,
   onOpen,
   onRaw,
   onSave,
@@ -179,6 +214,10 @@ function FeedbackSection({
   mistakesMode: 'cards' | 'json';
   mistakeEntries: MistakeDraftEntry[];
   mistakeCardEdit: MistakeCardInlineEdit | null;
+  criterionBands: Record<string, string>;
+  humanOverall: number | null;
+  criteriaJsonDirty: boolean;
+  onChangeCriterionBand: (slot: string, value: string) => void;
   onOpen: () => void;
   onRaw: (value: string) => void;
   onSave: () => void;
@@ -193,10 +232,33 @@ function FeedbackSection({
   onSaveMistakeCards: () => void;
 }) {
   const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
+  const isCriteriaSection = section.key === 'criteria';
   const activeMistakeCount = mistakeEntries.filter((entry) => !entry.removed).length;
   return (
     <section id={`section-${section.key}`} className="grade-section" data-section={section.key}>
-      <header className="section-header"><h2>{section.title}</h2><button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes ? 'Sửa' : 'Sửa JSON'}</button></header>
+      <header className="section-header">
+        <h2>{section.title}</h2>
+        {isCriteriaSection ? (
+          <span className="review-timer-pill">Overall dự kiến: {humanOverall != null ? `Band ${humanOverall}` : 'Chưa đủ 4 tiêu chí'}</span>
+        ) : (
+          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes ? 'Sửa' : 'Sửa JSON'}</button>
+        )}
+      </header>
+      {isCriteriaSection ? (
+        <div id="criteria-band-pickers" style={{ marginBottom: '0.875rem' }}>
+          <CriterionBandPickers
+            criterionBands={criterionBands}
+            disabled={criteriaJsonDirty}
+            onChange={onChangeCriterionBand}
+          />
+          {criteriaJsonDirty ? (
+            <p className="aw-subtitle text-xs" style={{ marginTop: '0.5rem' }} role="status">Lưu hoặc huỷ phần JSON đang sửa trước</p>
+          ) : null}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.625rem' }}>
+            <button className="btn-edit" type="button" onClick={onOpen}>✏ Sửa JSON</button>
+          </div>
+        </div>
+      ) : null}
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
         <div className={section.key === 'mistakes' && mistakesMode === 'cards' ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
@@ -413,6 +475,7 @@ export function AdminWritingGradeBehavior() {
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [editing, setEditing] = useState<string | null>(null);
   const [editRaw, setEditRaw] = useState('');
+  const [editInitialRaw, setEditInitialRaw] = useState('');
   const [editError, setEditError] = useState('');
   const [mistakesMode, setMistakesMode] = useState<'cards' | 'json'>('cards');
   const [mistakeEntries, setMistakeEntries] = useState<MistakeDraftEntry[]>([]);
@@ -445,7 +508,7 @@ export function AdminWritingGradeBehavior() {
     }
     let dead = false;
     setGradeState({ key: requestKey, value: { phase: 'loading' } });
-    setEditing(null); setNotice(null); setLastSaved(''); setConfirmAction(null); setConfirmBusy(false); setRegradeOpen(false);
+    setEditing(null); setEditInitialRaw(''); setNotice(null); setLastSaved(''); setConfirmAction(null); setConfirmBusy(false); setRegradeOpen(false);
     (async () => {
       const globalsReady = await whenGlobalReady(
         () => typeof window.api?.get === 'function' && Boolean(window.WritingRenderers),
@@ -632,10 +695,13 @@ export function AdminWritingGradeBehavior() {
     }
     setMistakesMode('json');
     setMistakeEntries([]);
-    setEditRaw(section.string ? String(value ?? '') : value == null ? '' : JSON.stringify(value, null, 2));
+    const initialRaw = section.string ? String(value ?? '') : value == null ? '' : JSON.stringify(value, null, 2);
+    setEditInitialRaw(initialRaw);
+    setEditRaw(initialRaw);
   };
   const closeMistakeEditor = () => {
     setEditing(null);
+    setEditInitialRaw('');
     setEditError('');
     setMistakeEntries([]);
     setMistakeCardEdit(null);
@@ -884,15 +950,21 @@ export function AdminWritingGradeBehavior() {
   const tier = String(detail.grading_tier || 'standard').toLowerCase();
   const level = Number(detail.analysis_level) >= 1 && Number(detail.analysis_level) <= 5 ? Number(detail.analysis_level) : 3;
 
+  const criteriaJsonDirty = editing === 'criteria' && editRaw !== editInitialRaw;
   const setCriterionBand = (slot: string, value: string) => {
+    if (!blindActive && criteriaJsonDirty) return;
     setEditing((current) => (current === 'criteria' ? null : current));
     updateWorkspace((current) => ({
       ...current,
       dirty: true,
-      feedback: applyHumanCriterionBands(current.feedback, {
-        ...extractCriterionBands((current.feedback as any).criteriaFeedback),
-        [slot]: value,
-      }),
+      feedback: applyHumanCriterionBands(
+        current.feedback,
+        {
+          ...extractCriterionBands((current.feedback as any).criteriaFeedback),
+          [slot]: value,
+        },
+        { preserveOverall: !blindActive },
+      ),
     }));
   };
 
@@ -938,23 +1010,10 @@ export function AdminWritingGradeBehavior() {
             <p><strong>Chế độ chấm mù (thi thử):</strong> Điểm máy đang ẩn cho tới khi bạn nhập đủ 4 tiêu chí và bấm Lưu &amp; duyệt.</p>
             <span className="review-timer-pill">Overall dự kiến: {humanOverall != null ? `Band ${humanOverall}` : 'Chưa đủ 4 tiêu chí'}</span>
           </div>
-          <div className="blind-grading-panel__grid">
-            {CRITERION_BAND_SLOTS.map(([slot, label]) => (
-              <label key={slot} className="blind-criterion-field">
-                <span>{label}</span>
-                <select
-                  aria-label={`Band ${label}`}
-                  value={criterionBands[slot] || ''}
-                  onChange={(event) => setCriterionBand(slot, event.target.value)}
-                >
-                  <option value="">-- Chọn band --</option>
-                  {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((score) => (
-                    <option key={score} value={String(score)}>Band {score}</option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
+          <CriterionBandPickers
+            criterionBands={criterionBands}
+            onChange={setCriterionBand}
+          />
         </section>
       ) : detail.sitting_id && detail.ai_original_bands ? (
         <details id="ai-original-compare" className="ai-compare-details">
@@ -994,6 +1053,10 @@ export function AdminWritingGradeBehavior() {
                 mistakesMode={mistakesMode}
                 mistakeEntries={mistakeEntries}
                 mistakeCardEdit={mistakeCardEdit}
+                criterionBands={criterionBands}
+                humanOverall={humanOverall}
+                criteriaJsonDirty={criteriaJsonDirty}
+                onChangeCriterionBand={setCriterionBand}
                 onOpen={() => openEditor(section)}
                 onRaw={setEditRaw}
                 onSave={() => saveDraft(section)}

@@ -16,6 +16,7 @@ import {
   retestSkillRefusal,
   retestSkillTickable,
   reviewBandSkills,
+  speakingMachineBandsText,
 } from '../lib/admin-mock-reviews-model.mjs';
 
 const rosterRow = {
@@ -141,5 +142,36 @@ describe('MOCKLRONLY-0104 roster fields', () => {
     const [loose] = normalizeReviewRoster({ roster: [{ ...rosterRow, writing_not_applicable: 'true', writing_na_eligible: 1 }] }).rows;
     assert.equal(loose.writingNotApplicable, false);
     assert.equal(loose.writingNaEligible, false);
+  });
+});
+
+describe('MOCK-SPK-MACHINE-BANDS-1 speaking machine bands', () => {
+  test('formats complete 3/3 machine bands and hides null or partial-criterion payloads', () => {
+    const full = normalizeReviewDetail({
+      ...rawDetail,
+      speaking_machine_bands: { fc: 7, lr: 6.5, gra: 6.5, p: 7, overall: 7, session_count: 3 },
+    });
+    assert.equal(
+      speakingMachineBandsText(full.speakingMachineBands),
+      'Điểm máy (tham khảo, AI chấm): FC 7.0 · LR 6.5 · GRA 6.5 · P 7.0 · từ 3 session',
+    );
+
+    const partial = normalizeReviewDetail({
+      ...rawDetail,
+      speaking_machine_bands: { fc: 7, lr: 6.5, gra: 6.5, p: null, overall: null, session_count: 3 },
+    });
+    assert.equal(speakingMachineBandsText(partial.speakingMachineBands), null);
+
+    const none = normalizeReviewDetail({ ...rawDetail, speaking_machine_bands: null });
+    assert.equal(none.speakingMachineBands, null);
+    assert.equal(speakingMachineBandsText(none.speakingMachineBands), null);
+
+    assert.equal(
+      normalizeReviewDetail({
+        ...rawDetail,
+        speaking_machine_bands: { fc: 10, lr: 6.5, gra: 6.5, p: 7, overall: 7, session_count: 3 },
+      }),
+      null,
+    );
   });
 });

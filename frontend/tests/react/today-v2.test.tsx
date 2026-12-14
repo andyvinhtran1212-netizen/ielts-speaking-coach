@@ -259,6 +259,10 @@ it('no_course: course and activation paths only when live, trial line when known
   const view = mount(payload({ state: 'no_course', trial_today_left: 2 }));
   const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
   expect(within(block).getByText('Chấm thử hôm nay còn 2 bài.')).toBeTruthy();
+  expect(
+    within(block).getByText('Trong lúc này, bạn vẫn luyện tập được và đọc thư viện miễn phí.'),
+  ).toBeTruthy();
+  expect(within(block).queryByText(/nhập mã/i)).toBeNull();
   // /courses and /activate are planned/flagged off: no link to a 404, Luyện tập leads as primary.
   expect(within(block).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
   expect(within(block).queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
@@ -283,6 +287,8 @@ it('no_course: when commerce flag is on, Xem các khoá is primary and Luyện t
     Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
     render(<TodayWithCommerce accountId="learner-1" />);
     const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
+    expect(within(block).getByText('Bắt đầu một khoá để có lộ trình và lượt chấm AI.')).toBeTruthy();
+    expect(within(block).queryByText(/nhập mã/i)).toBeNull();
     const coursesLink = within(block).getByRole('link', { name: 'Xem các khoá' });
     const practiceLink = within(block).getByRole('link', { name: 'Luyện tập' });
     expect(coursesLink.getAttribute('href')).toBe('/courses');
@@ -292,6 +298,48 @@ it('no_course: when commerce flag is on, Xem các khoá is primary and Luyện t
     expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
   } finally {
     vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
+it('no_course: when /activate is live, lead copy mentions activation code with or without /courses (TODAY-NOCOURSE-COPY-1)', async () => {
+  vi.resetModules();
+  try {
+    vi.doMock('@/components/ui/shell/learner-sections', async () => {
+      const actual = await vi.importActual<typeof import('@/components/ui/shell/learner-sections')>(
+        '@/components/ui/shell/learner-sections',
+      );
+      return {
+        ...actual,
+        liveHref: (link: { href: string; today: string | null }) =>
+          link.href === '/activate' ? '/activate' : actual.liveHref(link),
+      };
+    });
+    const { TodayV2: TodayWithActivate } = await import('@/app/(authed-home)/home/today-v2');
+    get = vi.fn(async () => payload({ state: 'no_course', trial_today_left: null }));
+    post = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+    const view = render(<TodayWithActivate accountId="learner-1" />);
+    const block = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
+    expect(
+      within(block).getByText('Nếu giáo viên đã gửi mã kích hoạt, nhập mã để mở khoá học của lớp.'),
+    ).toBeTruthy();
+    expect(within(block).getByRole('link', { name: 'Nhập mã kích hoạt của lớp' }).getAttribute('href')).toBe('/activate');
+    view.unmount();
+
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    vi.resetModules();
+    const { TodayV2: TodayWithBoth } = await import('@/app/(authed-home)/home/today-v2');
+    render(<TodayWithBoth accountId="learner-1" />);
+    const bothBlock = await screen.findByRole('region', { name: 'Bạn chưa có khoá học' });
+    expect(
+      within(bothBlock).getByText(
+        'Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.',
+      ),
+    ).toBeTruthy();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.doUnmock('@/components/ui/shell/learner-sections');
     vi.resetModules();
   }
 });

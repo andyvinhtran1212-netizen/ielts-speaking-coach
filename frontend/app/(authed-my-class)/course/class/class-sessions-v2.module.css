@@ -64,12 +64,13 @@
 
 .cards {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--av2-space-3);
-  overflow-x: auto;
 }
 
 .card {
   flex: none;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   min-height: var(--av2-row);

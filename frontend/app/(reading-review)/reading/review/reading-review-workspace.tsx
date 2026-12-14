@@ -29,6 +29,7 @@ import {
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
+  readingReviewTimeSummary,
   readingReviewTotals,
   readingSkillPracticeHref,
   splitReviewProse,
@@ -54,6 +55,7 @@ import {
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
 import { getBrowserJson } from '@/lib/browser-api';
+import { useClassReviewNextStep } from '@/lib/class-review-next';
 import {
   READING_MULTI_WEAK_ERROR_MODEL,
   READING_MULTI_WEAK_TIMEOUT_MS,
@@ -73,6 +75,19 @@ type DiagnosticState =
 const QUESTION_TYPE_LABELS: Readonly<Record<string, string>> = READING_QUESTION_LABELS;
 const ANSWER_VERDICTS = { correct: '✓ Đúng', incorrect: '✗ Sai', blank: 'Bỏ trống' };
 const ANSWER_ARIA_LABELS = { correct: 'đúng', incorrect: 'sai', blank: 'bỏ trống' };
+
+function readingReviewSummaryGuidance(totals: { incorrect: number; blank: number }): string {
+  if (totals.incorrect > 0 && totals.blank > 0) {
+    return 'Bắt đầu từ câu sai và câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.';
+  }
+  if (totals.incorrect > 0) {
+    return 'Bắt đầu từ câu sai, tự định vị bằng chứng rồi mới mở lời giải.';
+  }
+  if (totals.blank > 0) {
+    return 'Bắt đầu từ câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.';
+  }
+  return 'Bạn đã trả lời đúng toàn bộ bài này.';
+}
 
 const SKILL_LABELS: Record<string, string> = {
   skimming: 'Đọc lướt ý chính',
@@ -700,6 +715,7 @@ export function ReadingReviewWorkspace() {
   const currentItems = useMemo(() => allCurrentItems.filter((item: any) => readingReviewMatchesFilter(item, filter)), [allCurrentItems, filter]);
   const passage = useMemo(() => (data?.passages || []).find((item: any) => item.passage_order === currentPart) || null, [currentPart, data]);
   const back = useMemo(() => readingReviewBackTarget(params), [params]);
+  const timeSummary = useMemo(() => readingReviewTimeSummary(data, params), [data, params]);
   const skills = useMemo(() => readingReviewSkillRows(data?.skillBreakdown, SKILL_LABELS, data?.review), [data]);
   const totals = useMemo(() => readingReviewTotals(data?.review), [data]);
   const wrongCount = totals.incorrect + totals.blank;
@@ -861,6 +877,23 @@ export function ReadingReviewWorkspace() {
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
   const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
+  const showClassNextActions = Boolean(
+    phase === 'ready'
+    && nextActions
+    && params?.from === 'my-class'
+    && !params?.anonId
+    && !params?.adminTestId
+    && !params?.sittingId
+    && status !== 'signed-out',
+  );
+  const classNext = useClassReviewNextStep({
+    enabled: showClassNextActions,
+    skill: 'reading',
+    attemptId: data?.attemptId ?? params?.attemptId ?? null,
+    classItemId: data?.classAssignmentItemId ?? params?.classItem ?? null,
+    backHref: nextActions?.back.href || '/course/assigned',
+    ownerKey: ownerKey || '',
+  });
 
   return <>
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -877,6 +910,10 @@ export function ReadingReviewWorkspace() {
             <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
           )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
+        </div> : null}
+        {timeSummary ? <div className="rr-time-summary" data-testid="rr-time-summary">
+          <p className="rr-time-summary__line">{timeSummary.label}: <strong>{timeSummary.durationText}</strong></p>
+          {timeSummary.suggestionText ? <p className="rr-time-summary__hint">{timeSummary.suggestionText}</p> : null}
         </div> : null}
         {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <a
           href={readingSkillPracticeHref(skill.key)}
@@ -970,7 +1007,7 @@ export function ReadingReviewWorkspace() {
           <header className="rr-review-header" ref={reviewHeaderRef}>
             <div><p className="rr-review-header__eyebrow">BÀN CHỮA BÀI</p><h1>Hiểu lỗi, sửa đúng cách</h1><p className="rr-review-header__copy">{data.preview
               ? `${data.review.length} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
-              : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${wrongCount ? 'Bắt đầu từ câu sai, tự định vị bằng chứng rồi mới mở lời giải.' : 'Bạn đã trả lời đúng toàn bộ bài này.'}`}</p></div>
+              : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
             {!data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
               ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
             ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null}
@@ -1032,7 +1069,20 @@ export function ReadingReviewWorkspace() {
           {nextActions ? (
             <section className="rr-next" aria-labelledby="rr-next-title">
               <h2 id="rr-next-title" className="rr-next__title">Làm gì tiếp</h2>
+              {showClassNextActions && classNext.openError ? <p className="rr-next__error" role="status">{classNext.openError}</p> : null}
               <div className="rr-next__actions">
+                {showClassNextActions && classNext.nextExit && classNext.row ? (
+                  <div>
+                    <button
+                      type="button"
+                      className="rr-next__btn"
+                      disabled={classNext.opening}
+                      onClick={() => void classNext.openNext()}
+                    >
+                      {classNext.opening ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit.detail}`}
+                    </button>
+                  </div>
+                ) : null}
                 {nextActions.retry ? (
                   <div>
                     <a className="rr-next__btn" href={nextActions.retry.href}>{nextActions.retry.label}</a>

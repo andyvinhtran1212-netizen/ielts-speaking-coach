@@ -40,7 +40,7 @@ export const metadata: Metadata = {
   // preview thay vì domain thật.
   metadataBase: new URL('https://www.averlearning.com'),
   applicationName: 'Aver Learning',
-  icons: { icon: '/favicon.svg' },
+  icons: { icon: '/favicon.svg', apple: '/icons/apple-touch-icon-180-v1.png' },
   manifest: '/manifest.webmanifest',
   title: 'Aver Learning',
   description:

@@ -21,6 +21,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from routers.admin import require_admin
 from services import mock_exam_service as svc
@@ -98,6 +99,14 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
     names = wf.resolve_display_names([sitting.get("user_id")])
     sitting["student_name"] = names.get(sitting.get("user_id"), "—")
     required_skills = wf.required_skills_for_sitting(review["sitting_id"])
+    speaking_session_ids = [
+        str(sid) for sid in (sitting.get("speaking_session_ids") or []) if sid
+    ]
+    speaking_machine_bands = (
+        await run_in_threadpool(wf.speaking_machine_bands_for_sessions, speaking_session_ids)
+        if speaking_session_ids
+        else None
+    )
     return {
         "review": review,
         "sitting": sitting,
@@ -110,6 +119,7 @@ async def get_review(review_id: UUID, authorization: str | None = Header(default
         "blankable_skills": sorted(
             wf.blankable_skills_for_sitting(review["sitting_id"]) & set(required_skills)
         ),
+        "speaking_machine_bands": speaking_machine_bands,
     }
 
 

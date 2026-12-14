@@ -40,7 +40,13 @@ function delivered(essay: Record<string, unknown> = {}, feedback: Record<string,
 
 let calls: string[] = [];
 
-function mount(body: unknown, node: JSX.Element, assignments: unknown = { has_class: false, assignments: [] }, today: unknown = {}) {
+function mount(
+  body: unknown,
+  node: JSX.Element,
+  assignments: unknown = { has_class: false, assignments: [] },
+  today: unknown = {},
+  skillHub: unknown = null,
+) {
   calls = [];
   const record = (path: string) => { calls.push(path); };
   const get = vi.fn((path: string) => {
@@ -51,6 +57,9 @@ function mount(body: unknown, node: JSX.Element, assignments: unknown = { has_cl
     record(path);
     if (path === '/api/class/my-assignments') return assignments instanceof Error ? Promise.reject(assignments) : Promise.resolve(assignments);
     if (path === '/api/student/today') return today instanceof Error ? Promise.reject(today) : Promise.resolve(today);
+    if (path === '/api/student/skill-hub?skill=writing') {
+      return skillHub instanceof Error ? Promise.reject(skillHub) : Promise.resolve(skillHub ?? {});
+    }
     return Promise.resolve({});
   });
   Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post: vi.fn() } });
@@ -214,4 +223,67 @@ it.each([
   expect((await screen.findByRole('heading', { name: 'Bài đang được duyệt' })).id).toBe('not-delivered-title');
   expect(screen.getByRole('link', { name: /Quay lại/ }).getAttribute('href')).toBe('/writing/dashboard');
   expect(screen.queryByRole('list', { name: 'Tiến trình bài viết' })).toBeNull();
+});
+
+it('HUB-CREDITS-METERING-1: skips /api/student/skill-hub when essay has no retryHref', async () => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', retry_eligible: false, retry_prompt_id: null }), <WritingResultBehavior />);
+  const next = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+  expect(within(next).queryByRole('link', { name: /Viết lại bài này/ })).toBeNull();
+  expect(calls.some((path) => path.includes('/api/student/skill-hub'))).toBe(false);
+});
+
+it('HUB-CREDITS-METERING-1: retry credit line and empty notice obey skill-hub metering/degraded/errors', async () => {
+  learnerV2.state = 'on';
+  const retryEssay = delivered({ review_mode: 'ai_instant', retry_eligible: true, retry_prompt_id: 'prompt-99' });
+
+  // 1) metered & total = 0 -> empty warning + 0 count
+  const v1 = mount(retryEssay, <WritingResultBehavior />, undefined, {}, {
+    skill: 'writing',
+    credits: { total: 0, metering: 'metered' },
+    degraded: [],
+  });
+  expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  expect(screen.getByText(/Làm lại sẽ dùng 1 lượt chấm AI\. Bạn còn 0 lượt/)).toBeTruthy();
+  expect(calls.includes('/api/student/skill-hub?skill=writing')).toBe(true);
+  v1.unmount();
+
+  // 2) metered & total > 0 -> credit count line, no empty warning
+  const v2 = mount(retryEssay, <WritingResultBehavior />, undefined, {}, {
+    skill: 'writing',
+    credits: { total: 4, metering: 'metered' },
+    degraded: [],
+  });
+  expect(await screen.findByText(/Làm lại sẽ dùng 1 lượt chấm AI\. Bạn còn 4 lượt/)).toBeTruthy();
+  expect(screen.queryByText('Bạn đã hết lượt chấm AI.')).toBeNull();
+  v2.unmount();
+
+  // 3) not_metered -> hides both count line and empty notice while keeping retry link
+  for (const total of [0, 5]) {
+    const v3 = mount(retryEssay, <WritingResultBehavior />, undefined, {}, {
+      skill: 'writing',
+      credits: { total, metering: 'not_metered' },
+      degraded: [],
+    });
+    const next = await screen.findByRole('region', { name: 'Làm gì tiếp' });
+    await waitFor(() => expect(calls.includes('/api/student/skill-hub?skill=writing')).toBe(true));
+    expect(within(next).getByRole('link', { name: 'Viết lại bài này' }).getAttribute('href'))
+      .toBe('/writing/dashboard?self_practice_prompt_id=prompt-99');
+    expect(screen.queryByText(/lượt chấm AI|còn 0 lượt|Bạn đã hết lượt chấm AI/)).toBeNull();
+    v3.unmount();
+  }
+
+  // 4) unknown / credits null / degraded:['credits'] / network error -> hides both
+  for (const hubResp of [
+    { skill: 'writing', credits: { total: 0, metering: 'unknown' }, degraded: [] },
+    { skill: 'writing', credits: null, degraded: [] },
+    { skill: 'writing', credits: { total: 0, metering: 'metered' }, degraded: ['credits'] },
+    new Error('skill-hub failed'),
+  ]) {
+    const v4 = mount(retryEssay, <WritingResultBehavior />, undefined, {}, hubResp);
+    await screen.findByRole('region', { name: 'Làm gì tiếp' });
+    await waitFor(() => expect(calls.includes('/api/student/skill-hub?skill=writing')).toBe(true));
+    expect(screen.queryByText(/lượt chấm AI|còn 0 lượt|Bạn đã hết lượt chấm AI/)).toBeNull();
+    v4.unmount();
+  }
 });
