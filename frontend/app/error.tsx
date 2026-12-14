@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
+import { buildErrorReportHref } from '@/lib/contact-model.mjs';
 import { captureException } from '@/lib/sentry-client.mjs';
 
 import { useSessionHomeHref } from './error-home-href';
@@ -11,6 +12,10 @@ import styles from './error-screen.module.css';
 
 export default function RouteError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const homeHref = useSessionHomeHref();
+  const [errorPath, setErrorPath] = useState<string | null>(null);
+  useEffect(() => {
+    setErrorPath(window.location.pathname);
+  }, []);
   useEffect(() => {
     void captureException(error, { tags: { boundary: 'route' }, extra: { digest: error.digest, request_id: (error as { request_id?: unknown }).request_id } });
     const reporter = (window as any).aver?.reportError;
@@ -19,7 +24,7 @@ export default function RouteError({ error, reset }: { error: Error & { digest?:
   }, [error]);
 
   const code = referenceCode(error);
-  const reportHref = homeHref === '/home' ? '/help' : '/contact';
+  const reportHref = buildErrorReportHref(homeHref === '/home' ? '/help' : '/contact', code, errorPath);
   return <main className={styles.page}>
     <section className={styles.card} aria-labelledby="route-error-title">
       <p className={styles.eyebrow}>Aver Learning · Khôi phục an toàn</p>

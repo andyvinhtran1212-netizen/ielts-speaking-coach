@@ -26,10 +26,16 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function miniLessonTitle(catalogId) {
-  const lesson = /(?:LESSON-|LSN-)L0*(\d+)$/i.exec(catalogId);
-  if (!lesson) return catalogId ? `Mini test · ${catalogId}` : 'Mini Listening Test';
-  return `${catalogId.includes('-FND-') ? 'Nền tảng · ' : ''}Mini test · Bài ${Number(lesson[1])}`;
+/** Format fallback Vietnamese title for mini Listening items when no distinct title is authored. */
+export function miniLessonTitle(catalogId) {
+  const code = text(catalogId);
+  if (!code) return 'Mini Listening Test';
+  const prefix = /(?:^|-)FND-/i.test(code) ? 'Nền tảng · ' : '';
+  const lesson = /(?:LESSON-|LSN-)L0*(\d+)$/i.exec(code);
+  if (lesson) return `${prefix}Mini test · Bài ${Number(lesson[1])}`;
+  const trailing = /(\d+)$/.exec(code);
+  if (trailing) return `${prefix}Mini test · Đề ${Number(trailing[1])}`;
+  return 'Mini Listening Test';
 }
 
 function displayDrillTitle(title) {

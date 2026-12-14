@@ -134,3 +134,34 @@ def test_session_response_openapi_schema_exposes_optional_words_per_minute():
         "results_sealed": False,
     })
     assert omitted.model_dump()["responses"][0]["words_per_minute"] is None
+
+
+def test_session_detail_exposes_optional_previous_same_topic():
+    schemas = app.openapi()["components"]["schemas"]
+    detail_schema = schemas["SessionDetailResponse"]
+    assert "previous_same_topic" in detail_schema["properties"]
+    assert "previous_same_topic" not in detail_schema.get("required", [])
+
+    populated = SessionDetailResponse.model_validate({
+        **ROW,
+        "session_id": "session-3",
+        "questions": [],
+        "responses": [],
+        "response_receipts": [],
+        "question_lookup_failed": False,
+        "response_lookup_failed": False,
+        "results_sealed": False,
+        "previous_same_topic": {
+            "session_id": "session-0",
+            "completed_at": "2026-09-10T00:05:00+00:00",
+            "started_at": "2026-09-10T00:00:00+00:00",
+            "overall_band": 5.5,
+            "band_fc": 5.5,
+            "band_lr": 5.5,
+            "band_gra": 6.0,
+            "band_p": 5.0,
+        },
+    })
+    assert populated.previous_same_topic is not None
+    assert populated.previous_same_topic.session_id == "session-0"
+    assert populated.previous_same_topic.overall_band == 5.5

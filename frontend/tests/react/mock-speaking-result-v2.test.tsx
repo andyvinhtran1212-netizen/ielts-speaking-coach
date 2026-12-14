@@ -53,14 +53,16 @@ it('flag off: the mock result has no source line, no next steps and the old Over
   expect(screen.queryByText('Làm gì tiếp')).toBeNull();
 });
 
-it('flag on: assigned four-skill sitting shows the Overall, the examiner source and one next exit', async () => {
+it('flag on: assigned four-skill sitting shows the Overall, the examiner source and weakest-skill next exits', async () => {
   flag.state = 'on';
   payload = { ...FULL, is_assigned: true, assigned_skills: ALL };
   render(<MockResultBehavior />);
   expect(await screen.findByRole('img', { name: 'Overall 6.5' })).toBeTruthy();
   expect(await screen.findByText('Giáo viên chấm')).toBeTruthy();
-  const next = await screen.findByRole('link', { name: 'Bài tiếp' });
-  expect(next.getAttribute('href')).toBe('/tests');
+  const next = await screen.findByRole('link', { name: 'Luyện Listening →' });
+  expect(next.getAttribute('href')).toBe('/listening');
+  const listLink = await screen.findByRole('link', { name: 'Danh sách thi thử' });
+  expect(listLink.getAttribute('href')).toBe('/tests');
   expect(screen.queryByRole('link', { name: 'Làm lại' })).toBeNull();
 });
 

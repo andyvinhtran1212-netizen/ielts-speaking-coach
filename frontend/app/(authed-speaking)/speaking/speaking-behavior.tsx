@@ -258,6 +258,7 @@ function loadMainTabData(tab: string, st: State, api: any) {
 }
 
 function switchMainTab(tab: string, st: State, api: any | null, cleanups: Array<() => void>) {
+  if (tab !== 'fulltest') window.dispatchEvent(new CustomEvent('aver:mic-check-cancel'));
   if (st.mainTab !== tab) st.restoreMode?.(tab);
   st.mainTab = tab;
   ['dashboard', 'practice', 'partbpart', 'fulltest'].forEach((t) => {

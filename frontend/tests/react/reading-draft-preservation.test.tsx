@@ -10,7 +10,10 @@ vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 // Exercise the actual consumer/helper after synthetic admission. This does
 // not qualify native cloned-history or new-document Back persistence.
-vi.mock('@/lib/learner-tab-draft-support.mjs', () => ({ isLearnerTabPersistenceSupported: () => true }));
+const draftSupport = vi.hoisted(() => ({ supported: true }));
+vi.mock('@/lib/learner-tab-draft-support.mjs', () => ({
+  isLearnerTabPersistenceSupported: () => draftSupport.supported,
+}));
 
 let getWith: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
@@ -155,6 +158,7 @@ it('creates a fresh BFCache workspace after same-account logout invalidates the 
   await screen.findByRole('textbox', { name: 'Câu 1' });
   expect(input(1).value).toBe('');
   expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY)).toBe(oldNamespace);
+  // BFCache pageshow return with denied storage invalidation must keep surfacing the unsaved warning (R1).
   expect(screen.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.')).toBeTruthy();
   expect(getWith).toHaveBeenCalledTimes(2); expect(post).not.toHaveBeenCalled();
   writes.mockRestore(); removes.mockRestore();
@@ -163,8 +167,10 @@ it('creates a fresh BFCache workspace after same-account logout invalidates the 
 it('keeps inputs usable and announces an unsaved draft when storage is denied, quota-limited or malformed', async () => {
   const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError'); });
   let view = mount(); await screen.findByRole('textbox', { name: 'Câu 1' }); fireEvent.change(input(1), { target: { value: 'still editable' } });
+  // Active learner edit hitting QuotaExceededError must show the unsaved warning (R1/R3).
   expect(input(1).value).toBe('still editable'); expect(screen.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.')).toBeTruthy();
   view.unmount(); set.mockRestore(); window.sessionStorage.setItem(LEARNER_DRAFT_KEY, '{bad');
+  // Corrupt stored draft payload on mount must keep surfacing the unsaved warning (R1).
   view = mount(); await screen.findByRole('textbox', { name: 'Câu 1' }); expect(input(1).value).toBe('');
   expect(screen.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.')).toBeTruthy();
   view.unmount(); window.sessionStorage.clear(); vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied', 'SecurityError'); });
@@ -178,4 +184,105 @@ it('does not persist Skill Practice controls or adopt browser-restored DOM text 
   view.unmount(); view = mount(); await screen.findByRole('textbox', { name: 'Câu 1' });
   input(1).value = 'browser copied text'; // A restored DOM value is not an edit event.
   view.unmount(); mount(); await screen.findByRole('textbox', { name: 'Câu 1' }); expect(input(1).value).toBe(''); expect(post).not.toHaveBeenCalled();
+});
+
+it('hides draft notice and discard button on unsupported initial visit until learner answers, reload, back_forward, pageshow, or account switch', async () => {
+  draftSupport.supported = false;
+  let navType: NavigationTimingType = 'navigate';
+  const perfSpy = vi.spyOn(window.performance, 'getEntriesByType').mockImplementation((type) => (
+    type === 'navigation' ? [{ type: navType } as PerformanceNavigationTiming] : []
+  ));
+  const previousUser = auth.user;
+  try {
+    // 1. Fresh navigate on unsupported browser: no draft bar, no false unsaved copy, no discard button.
+    let view = mount('article-a', 'vocab');
+    await screen.findByRole('textbox', { name: 'Câu 1' });
+    expect(view.container.querySelector('.rq-draft')).toBeNull();
+    expect(screen.queryByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+
+    // Answering 1 question reveals the unsaved bar and discard button.
+    fireEvent.change(input(1), { target: { value: 'first answer' } });
+    expect(screen.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bỏ nháp bài này' })).toBeTruthy();
+    view.unmount();
+
+    // 2. reload and back_forward navigation surface the unsaved notice on mount.
+    for (const type of ['reload', 'back_forward'] as const) {
+      navType = type;
+      view = mount('article-a', 'vocab');
+      await screen.findByRole('textbox', { name: 'Câu 1' });
+      expect(screen.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Bỏ nháp bài này' })).toBeTruthy();
+      view.unmount();
+    }
+
+    // 3. BFCache pageshow return surfaces the unsaved notice even when navType is navigate.
+    navType = 'navigate';
+    Object.defineProperty(window, 'getSupabase', {
+      configurable: true,
+      value: () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'reading-draft-owner' } } } }) } }),
+    });
+    view = mount('article-a', 'vocab');
+    await screen.findByRole('textbox', { name: 'Câu 1' });
+    expect(view.container.querySelector('.rq-draft')).toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await screen.findByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.');
+
+    // 4. Account switch surfaces unsaved warning on the active article, then a normal slug navigation starts clean.
+    view.unmount();
+    view = mount('article-a', 'vocab');
+    await screen.findByRole('textbox', { name: 'Câu 1' });
+    expect(view.container.querySelector('.rq-draft')).toBeNull();
+    auth.user = { id: 'account-B' };
+    view.rerender(<ReadingDetail library="vocab" slug="article-a" />);
+    await screen.findByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.');
+    view.rerender(<ReadingDetail library="vocab" slug="article-b" />);
+    await screen.findByText('Article article-b');
+    expect(view.container.querySelector('.rq-draft')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+  } finally {
+    draftSupport.supported = true;
+    auth.user = previousUser;
+    perfSpy.mockRestore();
+  }
+});
+
+it('shows discard button on supported browser only while a restored or active draft exists', async () => {
+  const view = mount('article-a', 'vocab');
+  await screen.findByRole('textbox', { name: 'Câu 1' });
+  expect(view.container.querySelector('.rq-draft')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+
+  fireEvent.change(input(1), { target: { value: 'draft text' } });
+  expect(screen.getByText('Câu trả lời chưa kiểm tra được giữ trong tab này.')).toBeTruthy();
+  const discardButton = screen.getByRole('button', { name: 'Bỏ nháp bài này' });
+  discardButton.focus();
+  expect(document.activeElement).toBe(discardButton);
+  fireEvent.click(discardButton);
+  expect(screen.getByText('Đã bỏ nháp của bài đọc này.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+  expect(document.activeElement).toBe(input(1));
+
+  fireEvent.change(input(1), { target: { value: 'new draft' } });
+  expect(screen.getByText('Câu trả lời chưa kiểm tra được giữ trong tab này.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Bỏ nháp bài này' })).toBeTruthy();
+});
+
+it('moves focus to remaining controls (or the discarded status notice if none exist) when discarding via keyboard Enter', async () => {
+  mount('article-a', 'vocab');
+  await screen.findByRole('textbox', { name: 'Câu 1' });
+  fireEvent.change(input(1), { target: { value: 'answer to discard' } });
+
+  const discardButton = screen.getByRole('button', { name: 'Bỏ nháp bài này' });
+  discardButton.focus();
+  fireEvent.keyDown(discardButton, { key: 'Enter', code: 'Enter' });
+  fireEvent.click(discardButton);
+
+  expect(screen.queryByRole('button', { name: 'Bỏ nháp bài này' })).toBeNull();
+  expect(document.activeElement).toBe(input(1));
+  expect(document.activeElement).not.toBe(document.body);
 });

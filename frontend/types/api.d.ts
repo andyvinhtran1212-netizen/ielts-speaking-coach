@@ -9515,6 +9515,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Practice Dictation Attempt Sentence
+         * @description Re-grade one wrong sentence on a completed attempt without writing DB state.
+         */
+        post: operations["practice_dictation_attempt_sentence_api_listening_tests_dictation_attempts__attempt_id__sentences__sentence_idx__practice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/tests/dictation/session": {
         parameters: {
             query?: never;
@@ -19519,6 +19539,14 @@ export interface components {
             /** Detail */
             detail: components["schemas"]["DictationPolicyDetail"] | components["schemas"]["DictationValidationIssue"][] | string;
         };
+        /** DictationPracticeRequest */
+        DictationPracticeRequest: {
+            /**
+             * User Transcript
+             * @default
+             */
+            user_transcript: string;
+        };
         /** DictationPunctuationTrend */
         DictationPunctuationTrend: {
             /** Token */
@@ -22553,6 +22581,8 @@ export interface components {
             attempt_id?: string | null;
             /** Test Id */
             test_id?: string | null;
+            /** Form Id */
+            form_id?: string | null;
             /** Title */
             title?: string | null;
             /** Status */
@@ -26127,6 +26157,7 @@ export interface components {
             /** Results Sealed */
             results_sealed: boolean;
             class_task?: components["schemas"]["SessionClassTask"] | null;
+            previous_same_topic?: components["schemas"]["SessionPreviousSameTopic"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -26171,6 +26202,25 @@ export interface components {
             page_size: number;
             /** Total Pages */
             total_pages: number;
+        };
+        /** SessionPreviousSameTopic */
+        SessionPreviousSameTopic: {
+            /** Session Id */
+            session_id: string;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Overall Band */
+            overall_band?: number | null;
+            /** Band Fc */
+            band_fc?: number | null;
+            /** Band Lr */
+            band_lr?: number | null;
+            /** Band Gra */
+            band_gra?: number | null;
+            /** Band P */
+            band_p?: number | null;
         };
         /** SessionQuestion */
         SessionQuestion: {
@@ -27718,6 +27768,11 @@ export interface components {
              * @default 0
              */
             assigned_due_later: number;
+            /**
+             * Assigned Overdue Old
+             * @default 0
+             */
+            assigned_overdue_old: number;
             /** Resume */
             resume?: components["schemas"]["TodayResumeItem"][];
             /**
@@ -46172,6 +46227,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DictationSentenceGrade"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationPolicyErrorResponse"];
+                };
+            };
+        };
+    };
+    practice_dictation_attempt_sentence_api_listening_tests_dictation_attempts__attempt_id__sentences__sentence_idx__practice_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+                sentence_idx: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DictationPracticeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationGrade"];
                 };
             };
             /** @description Conflict */

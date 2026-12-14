@@ -14,12 +14,14 @@ import type {
 } from '@/components/exam-room/types';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { AudioPlayerState } from '@/components/ui/audio-player';
+import type { ListeningTextSize } from '@/lib/listening-text-size.mjs';
 
 type SaveState = 'pending' | 'retrying' | 'failed';
 
 export type ListeningRoomAudio = {
   policy: 'practice' | 'test';
   playing: boolean;
+  buffering?: boolean;
   started: boolean;
   ended: boolean;
   current: number;
@@ -85,6 +87,8 @@ export type ListeningTestRoomProps = {
   submitBlocked: string;
   session: ExamRoomSession;
   audio: ListeningRoomAudio;
+  textSize?: ListeningTextSize;
+  onTextSize?(size: ListeningTextSize): void;
   submit: ListeningRoomSubmit;
   renderSection(sectionNum: number): ReactNode;
   onStartFresh(): void;
@@ -100,6 +104,7 @@ export type ListeningTestRoomProps = {
   onWriteRightChange(canWrite: boolean): void;
   lease?: ListeningRoomLease;
   nothingSavedAlarm?: { visible: boolean; onResendAll(): void };
+  soundCheck?: ReactNode;
 };
 
 const RULES_FULL = 'The recording plays once. You cannot rewind or restart it.';
@@ -124,9 +129,13 @@ export function listeningRoomSaveStatus(saveStates: Map<number, SaveState>, last
 }
 
 /** FR-004: audio progress in words; Listening has no server clock, so no "Time remaining". */
-export function listeningAudioStatus(audio: Pick<ListeningRoomAudio, 'policy' | 'playing' | 'started' | 'ended' | 'current' | 'duration'>) {
+export function listeningAudioStatus(
+  audio: Pick<ListeningRoomAudio, 'policy' | 'playing' | 'started' | 'ended' | 'current' | 'duration' | 'buffering'> & { error?: string },
+) {
   if (audio.policy === 'practice') return audio.playing ? 'Practice audio playing' : 'Practice audio ready';
   if (audio.ended) return 'Audio has ended';
+  if (audio.error) return 'Audio interrupted · Reload audio';
+  if (audio.buffering) return `Audio loading (slow connection) · ${formatTime(audio.current)} / ${formatTime(audio.duration)}`;
   if (audio.playing) return `Audio ${formatTime(audio.current)} / ${formatTime(audio.duration)}`;
   return audio.started ? 'Audio paused by the browser' : 'Audio ready';
 }
@@ -145,7 +154,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
-    nothingSavedAlarm,
+    nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -170,11 +179,13 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     // FR-005: English pre-start screen; "Start a new attempt" asks in the page.
     return <main className="listening-next-shell" data-exam-room-prestart>
       {admissionRequired ? <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>
+        {soundCheck}
         <div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={onStartFresh}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div>
       </section> : <section className="ft-prestart">
         <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
         <h1>{title}</h1><p>{sectionNums.length} parts · {total} questions</p>
         <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? RULES_PRACTICE : RULES_FULL}</li></ul></div>
+        {soundCheck}
         {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {savedAnswerCount} saved answers. Resume to keep your answers and audio position.</p> : null}
         <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
           {resumeAvailable ? <button className="ft-control-btn" type="button" onClick={onResume}>Resume test</button> : null}
@@ -223,17 +234,30 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       />
       {audio.needsGesture ? <p className="listening-next-audio-hint">When you press Play, the recording starts immediately. You cannot pause, rewind or play it again.</p> : null}
       {audio.error ? <div className="ft-audio-error" role="alert"><span>{audio.error}</span><button className="ft-control-btn ghost" type="button" onClick={audio.onRetry} disabled={audio.retrying}>{audio.retrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
-      <label className="listening-next-volume">
-        <span>Volume</span>
-        <input
-          type="range" min={0} max={1} step={0.05}
-          value={audio.volume}
-          aria-label="Volume"
-          aria-valuetext={`${Math.round(audio.volume * 100)}%`}
-          onChange={(event) => audio.onVolume(Number(event.target.value))}
-        />
-      </label>
+      <div className="ft-audio-controls">
+        <label className="listening-next-volume">
+          <span>Volume</span>
+          <input
+            type="range" min={0} max={1} step={0.05}
+            value={audio.volume}
+            aria-label="Volume"
+            aria-valuetext={`${Math.round(audio.volume * 100)}%`}
+            onChange={(event) => audio.onVolume(Number(event.target.value))}
+          />
+        </label>
+        {onTextSize ? (
+          <label className="listening-next-text-size">
+            <span>Text size</span>
+            <select value={textSize} onChange={(event) => onTextSize(event.target.value as ListeningTextSize)}>
+              <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+            </select>
+          </label>
+        ) : null}
+      </div>
       {audio.element}
+      <span className="sr-only" aria-live="polite">
+        {audio.policy !== 'practice' && !audio.error && !audio.ended && audio.buffering ? 'Audio loading, slow connection' : ''}
+      </span>
     </section>
     {lease?.lost ? <section className="error-banner" role="alert" data-lease-lost>
       <p>This test is open for editing in another tab or window, so this tab is read-only. Your answers here are kept on this device.</p>

@@ -28,14 +28,16 @@ def _import_flashcards():
 
 
 def test_auto_stack_returns_virtual_id():
-    """The 3 auto-stacks must always advertise ids prefixed with 'auto:'."""
+    """The 4 auto-stacks must advertise ids prefixed with 'auto:' with auto:due first."""
     fc = _import_flashcards()
     ids = fc.AUTO_STACK_IDS  # filled by step 3
-    assert set(ids) == {"auto:all_vocab", "auto:recent", "auto:needs_review"}
+    assert ids[0] == "auto:due"
+    assert set(ids) == {"auto:due", "auto:all_vocab", "auto:recent", "auto:needs_review"}
 
 
 def test_is_auto_stack_helper():
     fc = _import_flashcards()
+    assert fc._is_auto_stack_id("auto:due") is True
     assert fc._is_auto_stack_id("auto:all_vocab") is True
     assert fc._is_auto_stack_id("auto:recent") is True
     assert fc._is_auto_stack_id("auto:needs_review") is True

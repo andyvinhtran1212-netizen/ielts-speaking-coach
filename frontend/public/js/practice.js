@@ -1719,13 +1719,19 @@
           || err.code === 'submission_forbidden'
           || err.code === 'session_unavailable'
           || err.code === 'runtime_unavailable'
+          || err.code === 'credits_exhausted'
+          || err.code === 'no_entitlement'
         );
         var retryMessage = explicitStop
           ? err.message
           : (err && err.code === 'ambiguous_commit'
                ? 'Chưa thể xác nhận bản ghi đã được lưu. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để kiểm tra và thử lại.'
                : 'Máy chủ chưa nhận bản ghi này. Bản ghi vẫn còn trên máy này; hãy bấm “Gửi” để thử lại.');
-        _handlePersistFailure({ message: retryMessage });
+        if (err && (err.code === 'credits_exhausted' || err.code === 'no_entitlement')) {
+          _handlePersistFailure({ message: retryMessage, skipRetryHint: true });
+        } else {
+          _handlePersistFailure({ message: retryMessage });
+        }
         _roomExpired(err);
         return;
       }
@@ -1770,7 +1776,7 @@
     if (_processingTimer) { _clearManagedEffect('processing-copy', _processingTimer, 'interval'); _processingTimer = null; }
     var msg = (detail && detail.message)
       || 'Lỗi lưu kết quả chấm — kết quả CHƯA được lưu.';
-    msg += ' Hãy bấm “Gửi” để thử lại.';
+    if (!(detail && detail.skipRetryHint)) msg += ' Hãy bấm “Gửi” để thử lại.';
     var part = _sessionData ? _sessionData.part : null;
     if (part === 2) {
       // Keep the only local copy. Part 2 has no generic "recorded" sub-state,

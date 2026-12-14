@@ -4,24 +4,46 @@
 // no "Cần Khoá" while blocked is false; a broken block fails alone; flag off
 // renders the old page; /reading with the flag off goes to /reading/vocab with
 // its query.
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+vi.mock('client-only', () => ({}));
+vi.mock('next/font/google', () => ({
+  Source_Sans_3: () => ({ variable: '--font-sans', className: 'font-sans' }),
+  Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
+}));
+
 import { SkillHub } from '@/components/learner/skill-hub/skill-hub';
 
+const FRONTEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const replace = vi.fn();
 const push = vi.hoisted(() => vi.fn());
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace, push }) }));
+const pathname = vi.hoisted(() => ({ current: '/speaking' }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace, push }),
+  usePathname: () => pathname.current,
+}));
 const admission = vi.hoisted(() => vi.fn(async (_s: string, q: Record<string, string>) =>
   `/practice/session?session_id=${q.session_id}`));
 vi.mock('@/lib/core-player-affinity.mjs', () => ({ resolveCorePlayerAdmissionForNavigation: admission }));
 
-const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null } }));
+const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null as string | null } }));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth }));
-const profile = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+const profile = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+  listeners: new Set<() => void>(),
+  sharedAuthMe: vi.fn(async () => ({ ok: false, status: 500, payload: null as Record<string, unknown> | null, requestId: 'req-1' })),
+}));
 vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   getAuthMeProfile: (id: string | null) => (id && profile.current?.id === id ? profile.current : null),
-  subscribeAuthMeProfile: () => () => {},
+  subscribeAuthMeProfile: (listener: () => void) => {
+    profile.listeners.add(listener);
+    return () => { profile.listeners.delete(listener); };
+  },
+  sharedAuthMe: (...args: unknown[]) => profile.sharedAuthMe(...(args as [])),
 }));
 vi.mock('next/dynamic', () => ({
   default: () => function LazyHub({ skill, accountId }: { skill: string; accountId: string }) {
@@ -53,18 +75,53 @@ const FULL = {
 };
 
 let get: ReturnType<typeof vi.fn>;
-
+let getWith: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
 
+function fullProfile(id = 'learner-1', learnerV2 = true): Record<string, unknown> {
+  return {
+    id,
+    email: 'a@example.test',
+    display_name: 'Minh Anh',
+    avatar_url: null,
+    role: 'student',
+    is_active: true,
+    onboarding_completed: true,
+    target_band: null,
+    exam_date: null,
+    self_level: null,
+    preferred_topics: [],
+    permissions: [],
+    vocab_bank_enabled: true,
+    d1_enabled: true,
+    d3_enabled: true,
+    flashcard_enabled: true,
+    vocab_curated_enabled: true,
+    learner_v2_enabled: learnerV2,
+    flags: { learner_v2: learnerV2 },
+  };
+}
+
 function mount(skill: 'speaking' | 'writing' | 'listening' | 'reading', body: unknown) {
+  pathname.current = skill === 'writing' ? '/writing/dashboard' : skill === 'reading' ? '/reading' : `/${skill}`;
+  profile.current = fullProfile('learner-1', true);
   get = vi.fn(async () => body);
+  getWith = vi.fn(async () => fullProfile('learner-1', true));
   post = vi.fn(async () => ({ id: 'sess-1' }));
-  Object.defineProperty(window, 'api', { configurable: true, value: { get, post } });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post } });
   return render(<SkillHub skill={skill} accountId="learner-1" />);
 }
 
 beforeEach(() => {
   profile.current = null;
+  profile.listeners.clear();
+  profile.sharedAuthMe.mockReset();
+  profile.sharedAuthMe.mockResolvedValue({ ok: false, status: 500, payload: null, requestId: 'req-1' });
+  auth.status = 'signed-in';
+  auth.user = { id: 'learner-1', email: null };
+  pathname.current = '/speaking';
+  try { window.localStorage.clear(); } catch { /* ignore */ }
+  delete (window as { getSupabase?: unknown }).getSupabase;
 });
 
 afterEach(() => {
@@ -219,25 +276,56 @@ it('mini test result reads "Đúng a trên b câu", never 0/0', async () => {
 
 it('flag off or profile not loaded: the page as it is today', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
-  const view = render(<SkillHubSwitch skill="speaking"><p>old speaking</p></SkillHubSwitch>);
+  const view = render(
+    <SkillHubSwitch skill="speaking">
+      {/* @ts-ignore */}
+      <aver-chrome active="speaking" />
+      <p>old speaking</p>
+    </SkillHubSwitch>,
+  );
   expect(screen.getByText('old speaking')).toBeTruthy();
+  expect(view.container.querySelector('aver-chrome')).toBeTruthy();
+  expect(view.container.querySelector('.av2-root')).toBeNull();
   view.unmount();
   profile.current = { id: 'learner-1', learner_v2_enabled: false };
-  render(<SkillHubSwitch skill="speaking"><p>old speaking</p></SkillHubSwitch>);
+  const offView = render(
+    <SkillHubSwitch skill="speaking">
+      {/* @ts-ignore */}
+      <aver-chrome active="speaking" />
+      <p>old speaking</p>
+    </SkillHubSwitch>,
+  );
   expect(screen.getByText('old speaking')).toBeTruthy();
+  expect(offView.container.querySelector('aver-chrome')).toBeTruthy();
+  expect(offView.container.querySelector('.av2-root')).toBeNull();
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('flag on: the hub replaces the page, and ?view=all keeps the old page', async () => {
+it('flag on: the hub replaces the page without aver-chrome, and ?view=all keeps the old page with aver-chrome', async () => {
   const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
-  const view = render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  const view = render(
+    <SkillHubSwitch skill="writing">
+      {/* @ts-ignore */}
+      <aver-chrome active="writing" />
+      <p>old writing</p>
+    </SkillHubSwitch>,
+  );
   expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
   expect(screen.queryByText('old writing')).toBeNull();
+  expect(view.container.querySelector('aver-chrome')).toBeNull();
   view.unmount();
   window.history.replaceState(null, '', '/writing/dashboard?view=all&tab=prompt-bank');
-  render(<SkillHubSwitch skill="writing"><p>old writing</p></SkillHubSwitch>);
+  const classicView = render(
+    <SkillHubSwitch skill="writing">
+      {/* @ts-ignore */}
+      <aver-chrome active="writing" />
+      <p>old writing</p>
+    </SkillHubSwitch>,
+  );
   expect(screen.getByText('old writing')).toBeTruthy();
+  expect(classicView.container.querySelector('aver-chrome')).toBeTruthy();
+  expect(classicView.container.querySelector('.av2-root')).toBeNull();
 });
 
 it('a Writing assignment deep link keeps the editor with the flag on', async () => {
@@ -258,27 +346,45 @@ it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard w
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('/reading?hub=1 flag off: replaces to /reading/vocab keeping the query, without hub', async () => {
+it('/reading?hub=1 flag off: keeps aver-chrome during fallback and replaces to /reading/vocab keeping the query, without hub', async () => {
   const { ReadingHubEntry } = await import('@/components/learner/skill-hub/reading-hub-entry');
   profile.current = { id: 'learner-1', learner_v2_enabled: false };
   window.history.replaceState(null, '', '/reading?hub=1&ref=nav&x=1');
-  render(<ReadingHubEntry />);
+  const view = render(
+    <ReadingHubEntry>
+      {/* @ts-ignore */}
+      <aver-chrome active="reading" />
+    </ReadingHubEntry>,
+  );
+  expect(view.container.querySelector('aver-chrome[active="reading"]')).toBeTruthy();
   await waitFor(() => expect(replace).toHaveBeenCalledWith('/reading/vocab?ref=nav&x=1'));
 });
 
-it('/reading flag on: the Reading hub, no redirect', async () => {
+it('/reading flag on: the Reading hub without aver-chrome, no redirect', async () => {
   const { ReadingHubEntry } = await import('@/components/learner/skill-hub/reading-hub-entry');
   profile.current = { id: 'learner-1', learner_v2_enabled: true };
-  render(<ReadingHubEntry />);
+  const view = render(
+    <ReadingHubEntry>
+      {/* @ts-ignore */}
+      <aver-chrome active="reading" />
+    </ReadingHubEntry>,
+  );
   expect(screen.getByText('hub reading for learner-1')).toBeTruthy();
+  expect(view.container.querySelector('aver-chrome')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
 });
 
-it('/reading with no profile falls back to the old redirect after the wait', async () => {
+it('/reading with no profile renders aver-chrome while pending and falls back to the old redirect after the wait', async () => {
   vi.useFakeTimers();
   try {
     const { ReadingHubEntry, READING_FLAG_WAIT_MS } = await import('@/components/learner/skill-hub/reading-hub-entry');
-    render(<ReadingHubEntry />);
+    const view = render(
+      <ReadingHubEntry>
+        {/* @ts-ignore */}
+        <aver-chrome active="reading" />
+      </ReadingHubEntry>,
+    );
+    expect(view.container.querySelector('aver-chrome[active="reading"]')).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(READING_FLAG_WAIT_MS + 10); });
     expect(replace).toHaveBeenCalledWith('/reading/vocab');
@@ -332,5 +438,205 @@ it('HUB-CREDITS-METERING-1: unknown metering or null credits prints nothing on S
     expect(screen.queryByText(/không trừ lượt chấm AI/)).toBeNull();
     expect(screen.queryByText('Bạn đã hết lượt chấm AI.')).toBeNull();
     view.unmount();
+  }
+});
+
+it('HUB-V2-FRAME-1: wraps SkillHub in .av2-root + LearnerShell with active Practice nav, zero aver-chrome, and no underline on catalog cards when base.css is loaded', async () => {
+  const baseCss = await readFile(resolve(FRONTEND_ROOT, 'styles/av2/base.css'), 'utf8');
+  const hubCss = (await readFile(resolve(FRONTEND_ROOT, 'components/learner/skill-hub/skill-hub.module.css'), 'utf8'))
+    .replace(/\.card\b/g, '.hub-card-test')
+    .replace(/\.link\b/g, '.hub-link-test');
+  const view = mount('speaking', payload('speaking', {
+    ...FULL,
+    catalog: [
+      { group: 'part1', label: 'Part 1', count: 3, done: null, href: '/speaking?view=all' },
+    ],
+    catalog_href: '/speaking?view=all',
+  }));
+  await screen.findByRole('region', { name: 'Kho bài luyện' });
+
+  expect(view.container.querySelector('.av2-root')).toBeTruthy();
+  expect(view.container.querySelectorAll('main')).toHaveLength(1);
+  expect(view.container.querySelector('aver-chrome')).toBeNull();
+  const navs = screen.getAllByRole('navigation');
+  expect(navs.some((nav) => within(nav).queryByRole('link', { name: /Luyện tập/ })?.getAttribute('aria-current') === 'page')).toBe(true);
+  // LearnerFrame reuses the shared /auth/me profile populated by the switch rather than calling /auth/me again.
+  expect(getWith).not.toHaveBeenCalled();
+  view.unmount();
+
+  render(
+    <>
+      <style>{baseCss}</style>
+      <style>{hubCss}</style>
+      <div className="av2-root">
+        <a href="/speaking?view=all" className="hub-card-test">Part 1</a>
+        <a href="/speaking?view=all" className="hub-link-test">Tất cả đề Speaking ›</a>
+        <a href="/speaking?view=all">Plain link</a>
+      </div>
+    </>,
+  );
+  const card = screen.getByRole('link', { name: 'Part 1' });
+  const allLink = screen.getByRole('link', { name: 'Tất cả đề Speaking ›' });
+  const plainLink = screen.getByRole('link', { name: 'Plain link' });
+  expect(card.matches('.av2-root a:where(:not([class]))')).toBe(false);
+  expect(plainLink.matches('.av2-root a:where(:not([class]))')).toBe(true);
+  expect(getComputedStyle(card).textDecoration).toBe('none');
+  expect(getComputedStyle(allLink).textDecoration).toBe('underline');
+  expect(getComputedStyle(plainLink).textDecoration).toBe('underline');
+});
+
+it('HUB-V2-NO-FLASH-1: with hint=on and pending profile, renders v2 PageState without mounting classic children', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+  const classicApiSpy = vi.fn();
+  function OldSpeaking() {
+    classicApiSpy();
+    return <p>old speaking</p>;
+  }
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+  (window as { getSupabase?: unknown }).getSupabase = () => ({
+    auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+  });
+  profile.sharedAuthMe.mockImplementation(() => new Promise(() => {}));
+
+  const view = render(
+    <SkillHubSwitch skill="speaking">
+      {/* @ts-ignore */}
+      <aver-chrome active="speaking" />
+      <OldSpeaking />
+    </SkillHubSwitch>,
+  );
+  expect(view.container.querySelector('.av2-root')).toBeTruthy();
+  expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+  expect(screen.queryByText('old speaking')).toBeNull();
+  expect(view.container.querySelector('aver-chrome')).toBeNull();
+  expect(classicApiSpy).not.toHaveBeenCalled();
+});
+
+it('HUB-V2-NO-FLASH-1: hint=on resolving profile=off falls back to classic and updates hint to 0', async () => {
+  const { SkillHubSwitch } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+  const offProfile = fullProfile('learner-1', false);
+  Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+  (window as { getSupabase?: unknown }).getSupabase = () => ({
+    auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+  });
+  profile.sharedAuthMe.mockImplementation(async () => {
+    profile.current = offProfile;
+    profile.listeners.forEach((l) => l());
+    return { ok: true, status: 200, payload: offProfile, requestId: 'req-off' };
+  });
+
+  render(
+    <SkillHubSwitch skill="speaking">
+      <p>old speaking</p>
+    </SkillHubSwitch>,
+  );
+  await screen.findByText('old speaking');
+  expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-1`)).toBe('0');
+  expect(profile.sharedAuthMe).toHaveBeenCalledTimes(1);
+});
+
+it('HUB-V2-NO-FLASH-1: hint=on past 4s timeout falls back to classic, and switches to hub if profile=on arrives later', async () => {
+  vi.useFakeTimers();
+  try {
+    const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
+    const { LEARNER_V2_HINT_PREFIX } = await import('@/components/learner/skill-hub/use-learner-v2');
+    window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-1`, '1');
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+    (window as { getSupabase?: unknown }).getSupabase = () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+    });
+    profile.sharedAuthMe.mockImplementation(() => new Promise(() => {}));
+
+    render(
+      <SkillHubSwitch skill="writing">
+        <p>old writing</p>
+      </SkillHubSwitch>,
+    );
+    expect(screen.getByText('Đang mở Writing')).toBeTruthy();
+    expect(screen.queryByText('old writing')).toBeNull();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 10); });
+    expect(screen.getByText('old writing')).toBeTruthy();
+
+    await act(async () => {
+      profile.current = fullProfile('learner-1', true);
+      profile.listeners.forEach((l) => l());
+    });
+    expect(screen.getByText('hub writing for learner-1')).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('HUB-V2-NO-FLASH-1: respects account isolation, ?view=all, no-hint pending, localStorage errors, 401/403 hold, and clearLearnerV2Hints', async () => {
+  const { SkillHubSwitch, HUB_HINT_WAIT_MS } = await import('@/components/learner/skill-hub/skill-hub-switch');
+  const { LEARNER_V2_HINT_PREFIX, clearLearnerV2Hints } = await import('@/components/learner/skill-hub/use-learner-v2');
+
+  // 1. Account A hint does not apply to account B
+  window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
+  window.localStorage.setItem('unrelated:key', 'keep');
+  auth.user = { id: 'learner-b', email: null };
+  const viewB = render(
+    <SkillHubSwitch skill="listening">
+      <p>old listening</p>
+    </SkillHubSwitch>,
+  );
+  expect(screen.getByText('old listening')).toBeTruthy();
+  viewB.unmount();
+
+  // 2. ?view=all ignores hint=on on pending
+  auth.user = { id: 'learner-a', email: null };
+  window.history.replaceState(null, '', '/listening?view=all');
+  const viewAll = render(
+    <SkillHubSwitch skill="listening">
+      <p>old listening</p>
+    </SkillHubSwitch>,
+  );
+  expect(screen.getByText('old listening')).toBeTruthy();
+  viewAll.unmount();
+  window.history.replaceState(null, '', '/listening');
+
+  // 3. localStorage throwing acts like no hint
+  const getSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('SecurityError');
+  });
+  const viewErr = render(
+    <SkillHubSwitch skill="listening">
+      <p>old listening</p>
+    </SkillHubSwitch>,
+  );
+  expect(screen.getByText('old listening')).toBeTruthy();
+  viewErr.unmount();
+  getSpy.mockRestore();
+
+  // 4. clearLearnerV2Hints deletes only hint keys
+  clearLearnerV2Hints();
+  expect(window.localStorage.getItem(`${LEARNER_V2_HINT_PREFIX}learner-a`)).toBeNull();
+  expect(window.localStorage.getItem('unrelated:key')).toBe('keep');
+
+  // 5. 401/403 keeps loading screen past 4s without flashing classic
+  vi.useFakeTimers();
+  try {
+    window.localStorage.setItem(`${LEARNER_V2_HINT_PREFIX}learner-a`, '1');
+    Object.defineProperty(window, 'api', { configurable: true, value: { getWith: vi.fn(), get: vi.fn() } });
+    (window as { getSupabase?: unknown }).getSupabase = () => ({
+      auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) },
+    });
+    profile.sharedAuthMe.mockResolvedValue({ ok: false, status: 401, payload: null, requestId: 'req-401' });
+
+    render(
+      <SkillHubSwitch skill="speaking">
+        <p>old speaking</p>
+      </SkillHubSwitch>,
+    );
+    await act(async () => { await vi.advanceTimersByTimeAsync(HUB_HINT_WAIT_MS + 100); });
+    expect(screen.getByText('Đang mở Speaking')).toBeTruthy();
+    expect(screen.queryByText('old speaking')).toBeNull();
+  } finally {
+    vi.useRealTimers();
   }
 });

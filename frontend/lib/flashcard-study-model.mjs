@@ -172,3 +172,19 @@ export function nextIntervalLabel(card, rating) {
   if (days === 0) return 'Hôm nay';
   return days < 30 ? `${days} ngày` : `${Math.round(days / 30)} tháng`;
 }
+
+const SPEAKING_SOURCE_TYPES = new Set(['used_well', 'needs_review', 'upgrade_suggested']);
+
+/** Return source-modal title and explanatory note for a personal flashcard. */
+export function flashcardSourceCopy(sourceType) {
+  if (SPEAKING_SOURCE_TYPES.has(text(sourceType))) {
+    return {
+      title: 'Câu gốc của bạn',
+      note: 'Đây là câu chép lại từ bài nói và có thể còn lỗi ngữ pháp.',
+    };
+  }
+  return {
+    title: 'Câu bạn đã lưu',
+    note: 'Câu được lưu cùng từ này. Nếu câu đến từ bài nói của bạn, câu có thể còn lỗi ngữ pháp.',
+  };
+}

@@ -4,6 +4,7 @@ import { useListeningDrillPlayback } from '@/lib/listening-drill-playback';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
+import { normalizeTextSize, TEXT_SIZE_STORAGE_KEY, type ListeningTextSize } from '@/lib/listening-text-size.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { coreOperationRequest } from '@/lib/core-operation-intent.mjs';
 import { noteTemplateTree } from '@/lib/note-template-tree.mjs';
@@ -576,6 +577,8 @@ export function ListeningTestSession() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const bufferingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [playbackStarted, setPlaybackStarted] = useState(false);
   const [audioEnded, setAudioEnded] = useState(false);
   const [audioError, setAudioError] = useState('');
@@ -583,6 +586,56 @@ export function ListeningTestSession() {
   const [audioReloadKey, setAudioReloadKey] = useState(0);
   const [resumeOffset, setResumeOffset] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [samplePlaying, setSamplePlaying] = useState(false);
+  const [sampleError, setSampleError] = useState('');
+  const isActiveAudioPhase = phase === 'inprogress' || phase === 'submitting';
+  const isActiveAudioPhaseRef = useRef(isActiveAudioPhase);
+  isActiveAudioPhaseRef.current = isActiveAudioPhase;
+  const audioErrorRef = useRef(audioError);
+  audioErrorRef.current = audioError;
+  const audioEndedRef = useRef(audioEnded);
+  audioEndedRef.current = audioEnded;
+  const audioSessionTokenRef = useRef(0);
+
+  const clearBufferingTimer = useCallback(() => {
+    if (bufferingTimerRef.current !== null) {
+      clearTimeout(bufferingTimerRef.current);
+      bufferingTimerRef.current = null;
+    }
+  }, []);
+
+  const stopBuffering = useCallback(() => {
+    clearBufferingTimer();
+    setBuffering(false);
+  }, [clearBufferingTimer]);
+
+  const startBufferingDelay = useCallback(() => {
+    if (!isActiveAudioPhaseRef.current || audioErrorRef.current || audioEndedRef.current) return;
+    if (bufferingTimerRef.current !== null) return;
+    const sessionToken = audioSessionTokenRef.current;
+    bufferingTimerRef.current = setTimeout(() => {
+      bufferingTimerRef.current = null;
+      if (!isActiveAudioPhaseRef.current || audioErrorRef.current || audioEndedRef.current) return;
+      if (sessionToken !== audioSessionTokenRef.current) return;
+      setBuffering(true);
+    }, 1000);
+  }, []);
+
+  const applyAudioError = useCallback((nextError: string) => {
+    audioErrorRef.current = nextError;
+    if (nextError) stopBuffering();
+    setAudioError(nextError);
+  }, [stopBuffering]);
+
+  const prepareAudioError = useCallback(() => {
+    const msg = navigator.onLine
+      ? 'Unable to load audio. Reload the audio; the test timer continues.'
+      : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.';
+    audioErrorRef.current = msg;
+    stopBuffering();
+    return msg;
+  }, [stopBuffering]);
   // EXAMLISTENT-0070 FR-001: read once with the link; flag off keeps every
   // request and the DOM of the existing player.
   const [examRoom, setExamRoom] = useState(false);
@@ -617,6 +670,9 @@ export function ListeningTestSession() {
   const [leaseTaking, setLeaseTaking] = useState(false);
   const [leaseStopped, setLeaseStopped] = useState(false);
   const [volume, setVolume] = useState(1);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const [textSize, setTextSize] = useState<ListeningTextSize>('medium');
   const roomRetryRef = useRef<{ timer?: ReturnType<typeof setTimeout>; online?: () => void }>({});
   const drillPlayback = useListeningDrillPlayback(
     testData?.skill_drill_homework ? attempt?.attempt_id : undefined,
@@ -1126,7 +1182,7 @@ export function ListeningTestSession() {
     setNothingSavedVisible(false);
     setAnswers(new Map(restored)); setResult(null); setSubmitOpen(false); setSubmitBlocked('');
     setRoomSubmit({ outcome: 'idle', message: null });
-    setPlaying(false); setPlaybackStarted(false); setAudioEnded(false); setAudioError('');
+    setPlaying(false); setPlaybackStarted(false); audioEndedRef.current = false; setAudioEnded(false); applyAudioError('');
     setCurrentTime(0); setAudioReloadKey((value) => value + 1);
     setAttempt(nextAttempt); setResumeAvailable(false);
     setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
@@ -1141,15 +1197,32 @@ export function ListeningTestSession() {
     setPhase('inprogress');
   }, [attachMockAttempt, examRoom, params?.adminPreview, params?.sittingId, resolveAudioOffset, setDivergenceList, testData]);
 
+  const stopSampleCheck = useCallback(() => {
+    sampleAudioRef.current?.pause();
+    setSamplePlaying(false);
+  }, []);
+
+  const attachSampleAudio = useCallback((node: HTMLAudioElement | null) => {
+    if (node) {
+      node.volume = Math.min(1, Math.max(0, volumeRef.current));
+      sampleAudioRef.current = node;
+      return;
+    }
+    sampleAudioRef.current?.pause();
+    sampleAudioRef.current = null;
+  }, []);
+
   const resume = useCallback(() => {
     if (!attempt) return;
+    stopSampleCheck();
     void enterAttempt(attempt, answersRef.current).catch((caught: any) => {
       setError('Không thể tiếp tục bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error');
     });
-  }, [attempt, enterAttempt]);
+  }, [attempt, enterAttempt, stopSampleCheck]);
 
   const startFresh = useCallback(async (opts?: { forceFresh?: boolean }) => {
     if (!params) return;
+    stopSampleCheck();
     setPhase('loading');
     try {
       const path = withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}/attempts`, [['class_item', params.classItem]]);
@@ -1171,7 +1244,7 @@ export function ListeningTestSession() {
       const ownedAttempt = { ...canonical, renderer_affinity: affinity };
       await enterAttempt(ownedAttempt, listeningAnswersFromRows(canonical.answers), true, confirmedTest);
     } catch (caught: any) { setError('Không thể bắt đầu bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
-  }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, user?.id]);
+  }, [admissionRequired, claimNextRenderer, enterAttempt, params, resumePath, resumeAvailable, stopSampleCheck, user?.id]);
 
   const startFreshIfAllowed = useCallback((opts?: { forceFresh?: boolean }) => {
     if (isFullListeningEntry && !allowNarrowSectionEntry) return Promise.resolve();
@@ -1311,13 +1384,13 @@ export function ListeningTestSession() {
     const alreadyStarted = playbackStarted;
     try {
       await audio.play();
-      setPlaying(true); setPlaybackStarted(true); setAudioEnded(false);
-      setAudioPromptOpen(false); setAudioError('');
+      setPlaying(true); setPlaybackStarted(true); audioEndedRef.current = false; setAudioEnded(false);
+      setAudioPromptOpen(false); applyAudioError('');
     }
     catch {
       setPlaying(false);
       setAudioPromptOpen(false);
-      setAudioError(navigator.onLine
+      applyAudioError(navigator.onLine
         ? 'Audio could not start. Reload the audio and select Play. The test timer continues.'
         : 'You are offline and audio could not start. Keep this tab open; audio will reload when the connection returns.');
       // A rejected first play may be retried. A rejected RESUME must retain the
@@ -1330,6 +1403,27 @@ export function ListeningTestSession() {
     if (!audio) return;
     if (audio.paused) void startAudio(); else { audio.pause(); setPlaying(false); }
   }, [startAudio]);
+
+  const toggleSampleAudio = useCallback(async () => {
+    const sample = sampleAudioRef.current;
+    if (!sample) return;
+    if (!sample.paused || samplePlaying) {
+      sample.pause();
+      setSamplePlaying(false);
+      return;
+    }
+    sample.volume = Math.min(1, Math.max(0, volume));
+    setSampleError('');
+    try {
+      await sample.play();
+      setSamplePlaying(true);
+    } catch (caught: any) {
+      setSamplePlaying(false);
+      if (caught?.name !== 'AbortError') {
+        setSampleError('Could not play the sound-check sample. Check your device audio and try again.');
+      }
+    }
+  }, [samplePlaying, volume]);
 
   const retryAudio = useCallback(async () => {
     if (!params || (!attempt && !params.adminPreview) || audioRetrying) return;
@@ -1347,14 +1441,16 @@ export function ListeningTestSession() {
       audioRef.current?.pause();
       setPlaying(false);
       setPlaybackStarted(false);
+      audioEndedRef.current = false;
       setAudioEnded(false);
       setResumeOffset(Number.isFinite(offset) ? Math.max(0, Number(offset)) : null);
       setTestData(refreshed);
+      audioSessionTokenRef.current += 1;
       setAudioReloadKey((value) => value + 1);
-      setAudioError('');
+      applyAudioError('');
       setAudioPromptOpen(!isPracticeListeningTest(refreshed));
     } catch (caught: any) {
-      setAudioError('Unable to reload audio. Check your connection and try again.');
+      applyAudioError('Unable to reload audio. Check your connection and try again.');
     } finally {
       setAudioRetrying(false);
     }
@@ -1754,9 +1850,51 @@ export function ListeningTestSession() {
     if (leaseStateRef.current === 'pending') void applyLease(true);
   }, [applyLease]);
 
+  const changeTextSize = useCallback((nextValue: string) => {
+    const normalized = normalizeTextSize(nextValue);
+    setTextSize(normalized);
+    try {
+      localStorage.setItem(TEXT_SIZE_STORAGE_KEY, normalized);
+    } catch {
+      // Ignore storage quota or restricted-context errors.
+    }
+  }, []);
+
   useEffect(() => {
+    const previousTextSize = document.body.dataset.textSize;
+    try {
+      setTextSize(normalizeTextSize(localStorage.getItem(TEXT_SIZE_STORAGE_KEY)));
+    } catch {
+      // Keep default 'medium' when storage cannot be read.
+    }
+    return () => {
+      if (previousTextSize === undefined) delete document.body.dataset.textSize;
+      else document.body.dataset.textSize = previousTextSize;
+    };
+  }, []);
+
+  useEffect(() => {
+    document.body.dataset.textSize = textSize;
+  }, [textSize]);
+
+  useEffect(() => {
+    if (!isActiveAudioPhase || audioError || audioEnded) stopBuffering();
+  }, [audioEnded, audioError, isActiveAudioPhase, stopBuffering]);
+
+  useEffect(() => {
+    audioSessionTokenRef.current += 1;
+    stopBuffering();
+    return () => {
+      clearBufferingTimer();
+    };
+  }, [audioReloadKey, testData?.audio_url, clearBufferingTimer, stopBuffering]);
+
+  useEffect(() => {
+    const clampedVolume = Math.min(1, Math.max(0, volume));
     const audio = audioRef.current;
-    if (audio) audio.volume = Math.min(1, Math.max(0, volume));
+    if (audio) audio.volume = clampedVolume;
+    const sample = sampleAudioRef.current;
+    if (sample) sample.volume = clampedVolume;
   }, [volume, audioReloadKey, testData?.audio_url, phase, examRoom]);
 
   if (phase === 'results' && testData) return <ResultView result={result} attempt={attempt} test={testData} from={params?.from || (params?.classItem ? 'my-class' : null)} sittingId={params?.sittingId || null} classItem={params?.classItem} adminPreview={!!params?.adminPreview} onRetry={!params?.sittingId && !params?.mockEmbed && !params?.adminPreview && params?.from !== 'mock' ? () => { void retryFromResult(); } : undefined} />;
@@ -1775,17 +1913,69 @@ export function ListeningTestSession() {
       src={testData.audio_url}
       preload="auto"
       onLoadedMetadata={(event) => {
-        const audio = event.currentTarget; setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
+        const audio = event.currentTarget;
+        audio.volume = Math.min(1, Math.max(0, volume));
+        setDuration(Number.isFinite(audio.duration) ? audio.duration : testData.audio_duration_seconds || 0);
         if (resumeOffset != null && !practice) { const target = Math.min(resumeOffset, Math.max(0, audio.duration - 0.25)); try { audio.currentTime = target; setCurrentTime(target); } catch {} }
-        setAudioError(''); setAudioRetrying(false);
+        applyAudioError(''); setAudioRetrying(false);
       }}
       onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
-      onPlay={() => { setPlaying(true); setAudioEnded(false); }} onPause={() => setPlaying(false)}
-      onEnded={() => { setPlaying(false); setAudioEnded(!practice); if (practice) setPlaybackStarted(false); }}
-      onError={() => setAudioError(navigator.onLine
-        ? 'Unable to load audio. Reload the audio; the test timer continues.'
-        : 'You are offline and audio was interrupted. Keep this tab open; audio will reload when the connection returns.')}
+      onWaiting={(event) => {
+        if (event.currentTarget === audioRef.current) startBufferingDelay();
+      }}
+      onPlaying={(event) => {
+        if (event.currentTarget === audioRef.current) stopBuffering();
+      }}
+      onPlay={() => { setPlaying(true); audioEndedRef.current = false; setAudioEnded(false); }}
+      onPause={() => { stopBuffering(); setPlaying(false); }}
+      onEnded={() => { audioEndedRef.current = !practice; stopBuffering(); setPlaying(false); setAudioEnded(!practice); if (practice) setPlaybackStarted(false); }}
+      onError={() => setAudioError(prepareAudioError())}
     /> : null;
+
+  const soundCheckSection = phase === 'prestart' && (testData ? !practice : admissionRequired) && !params?.mockEmbed ? (
+    <section className="ft-rules" aria-labelledby="listening-sound-check-title">
+      <h2 id="listening-sound-check-title">Sound check</h2>
+      <p>Put on your headphones and play the sample. Adjust the volume until you can hear it clearly.</p>
+      <p>The sample is not part of the test.{!resumeAvailable ? ' The timer has not started.' : ''}</p>
+      <div className="ft-audio-controls">
+        <button
+          className="ft-control-btn ghost"
+          type="button"
+          onClick={() => void toggleSampleAudio()}
+        >
+          {samplePlaying ? 'Pause sample' : 'Play sample'}
+        </button>
+        <label>
+          Volume{' '}
+          <input
+            aria-label="Sound check volume"
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(volume * 100)}
+            onChange={(event) => {
+              const next = Math.min(1, Math.max(0, Number(event.target.value) / 100));
+              if (sampleAudioRef.current) sampleAudioRef.current.volume = next;
+              setVolume(next);
+            }}
+          />
+        </label>
+      </div>
+      {sampleError ? <p className="ft-audio-error" role="alert">{sampleError}</p> : null}
+      <audio
+        ref={attachSampleAudio}
+        src="/audio/sound-check.mp3"
+        preload="none"
+        onPlay={() => setSamplePlaying(true)}
+        onPause={() => setSamplePlaying(false)}
+        onEnded={() => setSamplePlaying(false)}
+        onError={() => {
+          setSamplePlaying(false);
+          setSampleError('Could not load the sound-check sample. Check your connection and try again.');
+        }}
+      />
+    </section>
+  ) : null;
 
   if (examRoom) {
     // FR-001: the single branch point, after every hook.
@@ -1826,6 +2016,7 @@ export function ListeningTestSession() {
       audio={{
         policy,
         playing,
+        buffering: buffering && !audioError && !audioEnded,
         started: playbackStarted,
         ended: audioEnded,
         current: currentTime,
@@ -1841,6 +2032,8 @@ export function ListeningTestSession() {
         volume,
         onVolume: setVolume,
       }}
+      textSize={textSize}
+      onTextSize={changeTextSize}
       lease={{ lost: leaseLost, taking: leaseTaking, stopped: leaseStopped, divergences, onTakeOver: () => { void takeOverLease(); }, onResolve: resolveLeaseChoice }}
       submit={{ outcome: roomSubmit.outcome, message: roomSubmit.message, onSubmit: submitRoom, onRetry: retryRoomSubmit }}
       renderSection={(sectionNum: number) => <div onFocusCapture={(event) => {
@@ -1874,6 +2067,7 @@ export function ListeningTestSession() {
       reloadFromServer={reloadRoomFromServer}
       onWriteRightChange={onRoomWriteRight}
       nothingSavedAlarm={{ visible: nothingSavedVisible, onResendAll: resendEverything }}
+      soundCheck={soundCheckSection}
     />;
     if (phase === 'prestart' && isFullListeningEntry && !resumeAvailable && !mockSectionPermitted && (admissionRequired || testData)) {
       return (
@@ -1906,8 +2100,8 @@ export function ListeningTestSession() {
         <div className="exam-topbar__section">{practice ? 'IELTS Listening Practice' : 'IELTS Listening'} · {testData?.title || 'Listening Test'}</div>
       </div>
       <div className="listening-next-audio-state" aria-live="polite" hidden={!['inprogress', 'submitting'].includes(phase)}>
-        <strong>{practice ? (playing ? 'Practice audio playing' : 'Practice audio ready') : audioEnded ? 'Audio has ended' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused' : 'Audio ready'}</strong>
-        {practice ? <span>{formatTime(currentTime)} / {formatTime(duration)}</span> : <span>{playing ? 'Do not close this page' : 'Listening test'}</span>}
+        <strong>{practice ? (playing ? 'Practice audio playing' : 'Practice audio ready') : audioEnded ? 'Audio has ended' : audioError ? 'Audio interrupted — reload audio' : buffering ? 'Audio is loading (slow connection)…' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused' : 'Audio ready'}</strong>
+        {practice ? <span>{formatTime(currentTime)} / {formatTime(duration)}</span> : <span>{audioEnded ? 'Listening test' : audioError ? 'Reload audio to continue' : buffering ? 'Please wait. Do not reload this page.' : playing ? 'Do not close this page' : 'Listening test'}</span>}
       </div>
       <div className="exam-topbar__right"><span className="listening-next-topbar-progress">{answers.size}/{total || '—'} answered</span></div>
     </header>
@@ -1930,7 +2124,7 @@ export function ListeningTestSession() {
           practiceHref="/practice"
           loadingFallback={<div className="empty-state">Đang tải bài Listening…</div>}
         >
-          <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p><div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section>
+          <section className="ft-prestart"><h1>Listening test</h1><p>Start the test to continue to Listening.</p>{soundCheckSection}<div className="listening-next-actions"><button className="ft-control-btn" type="button" onClick={() => void startFreshIfAllowed()}>Start test</button><a className="ft-control-btn ghost" href={backHref}>← Back</a></div></section>
         </ExamEntryGate>
       ) : null}
       {phase === 'prestart' && testData ? (
@@ -1948,6 +2142,7 @@ export function ListeningTestSession() {
             <p className="eyebrow">{practice ? 'LISTENING PRACTICE' : 'FULL LISTENING TEST'}</p>
             <h1>{testData.title}</h1><p>{sections.length} parts · {total} questions</p>
             <div className="ft-rules"><ul><li>Your answers are saved automatically.</li><li>Reloading the page resumes your current attempt.</li><li>{practice ? 'You can pause, seek and replay the practice audio.' : 'The recording plays once. You cannot rewind or restart it.'}</li></ul></div>
+            {soundCheckSection}
             {resumeAvailable ? <p className="ft-resume-note">You have an unfinished attempt with {answers.size} saved answers. Resume to keep your answers and audio position.</p> : null}
             <div className="listening-next-actions"><a className="ft-control-btn ghost" href={backHref}>← Back</a>
               {resumeAvailable ? <button className="ft-control-btn" id="ft-resume-btn" type="button" onClick={resume}>Resume test</button> : null}
@@ -1976,7 +2171,10 @@ export function ListeningTestSession() {
           <div className="ft-audio-controls">
             {practice ? <><button className="ft-control-btn" type="button" onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} value={currentTime} onChange={(event) => { const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
               : !audioPromptOpen && !playing && !audioEnded ? <button className="ft-control-btn" type="button" onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
-            <label>Volume <input aria-label="Volume" type="range" min="0" max="100" defaultValue="100" onChange={(event) => { if (audioRef.current) audioRef.current.volume = Number(event.target.value) / 100; }} /></label>
+            <label>Volume <input aria-label="Volume" type="range" min="0" max="100" value={Math.round(volume * 100)} onChange={(event) => { const next = Math.min(1, Math.max(0, Number(event.target.value) / 100)); if (audioRef.current) audioRef.current.volume = next; setVolume(next); }} /></label>
+            <label className="listening-next-text-size"><span>Text size</span> <select value={textSize} onChange={(event) => changeTextSize(event.target.value)}>
+              <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
+            </select></label>
           </div>
           {audioElement}
         </section>

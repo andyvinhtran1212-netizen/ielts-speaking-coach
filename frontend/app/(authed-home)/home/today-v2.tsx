@@ -41,6 +41,7 @@ import {
   headingCopy,
   lessonActionCopy,
   minutesCopy,
+  noCourseLead,
   normalizeToday,
   orderStatusCopy,
   resumeKindCopy,
@@ -119,7 +120,7 @@ function Assigned({ today, opening, onOpen }: {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
   const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
-  if (!rows.length && !today.dueLater && !today.mockExams.length) return null;
+  if (!rows.length && !today.dueLater && !today.overdueOld && !today.mockExams.length) return null;
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
       {rows.length ? (
@@ -169,6 +170,13 @@ function Assigned({ today, opening, onOpen }: {
         <p className={styles.meta}>
           Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
+        </p>
+      ) : null}
+      {today.overdueOld > 0 ? (
+        <p className={styles.meta}>
+          {ASSIGNED
+            ? <a className={styles.link} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
+            : `Bài quá hạn cũ: ${today.overdueOld}`}
         </p>
       ) : null}
     </Section>
@@ -291,14 +299,18 @@ function Banner({ today }: { today: Today }) {
 }
 
 function NoCourse({ today }: { today: Today }) {
+  const lead = noCourseLead({
+    courses: Boolean(COURSES),
+    activate: Boolean(ACTIVATE),
+    practice: Boolean(PRACTICE),
+    library: Boolean(LIBRARY),
+  });
   return (
     <Section title="Bạn chưa có khoá học">
       {today.trialTodayLeft !== null ? (
         <p className={styles.meta}>Chấm thử hôm nay còn {today.trialTodayLeft} bài.</p>
       ) : null}
-      <p className={styles.meta}>
-        Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.
-      </p>
+      {lead ? <p className={styles.meta}>{lead}</p> : null}
       <div className={styles.actions}>
         {COURSES ? <Button href={COURSES} variant="primary">Xem các khoá</Button> : null}
         {ACTIVATE ? <Button href={ACTIVATE} variant="secondary">Nhập mã kích hoạt của lớp</Button> : null}

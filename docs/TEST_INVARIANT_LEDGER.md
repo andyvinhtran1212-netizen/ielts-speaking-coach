@@ -1189,3 +1189,39 @@ Under `CLASS-REVIEW-NEXT-1`, `listeningReviewHref` and `readingReviewHref` propa
 |---|---|
 | `listening-test-native-controller.test.mjs`: `assert.match(page, /listeningReviewHref\(attempt\.attempt_id, from\)/)` | `listening-test-native-controller.test.mjs` verifies `listeningReviewHref` `class_item` propagation and origin precedence (`mock`/`mini`/`full` preserved, invalid/absent `from` + `classItem` -> `my-class`); `listening-review-next-behavior.test.mjs` verifies `listeningReviewParams` `class_item` parsing; `frontend/tests/react/class-review-next-steps.test.tsx` renders `<ListeningResultView />` and `<ListeningReviewWorkspace />` verifying live `from=my-class&class_item=...` links, invalid-`from` fallback, and exclusion of the reviewed item without fake `class_assignment_item_id` |
 | `reading-exam-native-controller.test.mjs`: both `assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/)` assertions | `reading-exam-native-controller.test.mjs` verifies `readingReviewHref` `class_item` propagation and origin precedence; `reading-review-next-behavior.test.mjs` verifies `readingReviewParams` `class_item` parsing; `frontend/tests/react/class-review-next-steps.test.tsx` renders `<ReadingResultView />` and `<ReadingReviewWorkspace />` verifying `anon` + `from=mini` + `sitting` + `class_item`, invalid-`from` fallback to `my-class`, and exclusion of the reviewed item without fake `class_assignment_item_id` |
+
+## PWA homescreen root `metadata.icons` behavioral replacement — 2026-12-11 (PWA-HOMESCREEN-1 / D-096 / PR #3173)
+
+Under `PWA-HOMESCREEN-1` (`D-096`), `frontend/app/layout.tsx` expands `metadata.icons` from `{ icon: '/favicon.svg' }` to `{ icon: '/favicon.svg', apple: '/icons/apple-touch-icon-180-v1.png' }` alongside `manifest: '/manifest.webmanifest'`. Per `TESTPOLICY-0057`, the stale `app/layout.tsx` source-reading regex in `frontend/tests/brand-favicon.test.mjs` was retired (while preserving the `public/favicon.svg` byte-identity, SVG mark/brand-teal, and static `.html` icon assertions) and replaced by executable `metadata` and PNG asset assertions in `frontend/tests/react/pwa-manifest.test.tsx`:
+
+| Retired source regex (`brand-favicon.test.mjs`) | Replacement (executes `metadata` from `app/layout.tsx` & `manifest()` from `app/manifest.ts`) |
+|---|---|
+| `assert.match(nextLayout, /icons\s*:\s*\{\s*icon\s*:\s*['"]\/favicon\.svg['"]\s*\}/)` | `frontend/tests/react/pwa-manifest.test.tsx` imports `metadata` from `@/app/layout` and asserts `metadata.icons` equals `{ icon: '/favicon.svg', apple: '/icons/apple-touch-icon-180-v1.png' }`, `metadata.manifest === '/manifest.webmanifest'`, and all referenced SVG/PNG files exist on disk with exact pixel dimensions (`180x180`, `192x192`, `512x512`). |
+
+## Speaking Full Test microphone check replacement — 2026-12-13 (SPK-MIC-CHECK-1 / D-190)
+
+Under `SPK-MIC-CHECK-1` (`D-190`), `frontend/app/(authed-speaking)/speaking/page-shell.tsx` replaces the static checklist bullet `'Kiểm tra microphone trước khi bắt đầu'` inside `ul.fulltest-checklist` (`SpeakingFullTestGate`) with the interactive `<MicCheck />` component (`frontend/components/learner/mic-check.tsx`). Per `TESTPOLICY-0057`, that retired static visible-text item is listed in `RETIRED_TO_REACT_TESTS` in `frontend/tests/speaking-shell-fidelity.test.mjs` and verified via rendered DOM assertions in `frontend/tests/react/mic-check.test.tsx`:
+
+| Retired source check (`speaking-shell-fidelity.test.mjs:79`) | Replacement (renders `<SpeakingShell />` and `<MicCheck />` via React Testing Library) |
+|---|---|
+| `visibleText` parity for `'Kiểm tra microphone trước khi bắt đầu'` | `frontend/tests/react/mic-check.test.tsx` renders `<SpeakingShell />` (verifying `'🎙 Thử micro 5 giây'`, iPhone note, enabled `#ft-start`, and removal of the static checklist string) alongside interactive `MicCheck` controller, level-meter, playback, `release()`, `revokeObjectURL`, silent/unmeasured, and `permission_denied` tests |
+
+## Listening library title & code-chip cleanup — 2026-12-11 (LIS-TITLE-CODE-1 / D-122)
+
+Under `LIS-TITLE-CODE-1` (`D-122`), `/listening/tests` replaces the legacy `"Cambridge IELTS Full Tests — Aver Learning"` `<title>` with `"Đề Listening đầy đủ — Aver Learning"`, Full and Mini library cards render fixed `"FULL TEST"` / `"MINI TEST"` chips instead of internal `catalogId` codes in `.lt-card-code`, and `miniLessonTitle` is consolidated in `frontend/lib/next-library-item.mjs` so code-like mini test IDs (`MN-1`, `MINI-01`) map to `"Mini test · Đề <N>"` rather than exposing raw codes. Per `TESTPOLICY-0057`, archived HTML fixtures remain immutable and intentional test expectations were updated:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/listening-tests.html': 'Đề Listening đầy đủ — Aver Learning'` to `TITLE_EQUALITY_EXCEPTIONS` | Pins `frontend/app/(authed-listening)/listening/tests/page.tsx` `metadata.title` while keeping archived legacy HTML unchanged |
+| `frontend/tests/react/listening-library-loading-navigation.test.tsx` | Replaced `.lt-card-code` `ILR-LIS-*` order check with `data-test-id` natural-order check (`foundation, test1, test2, test30`) + `'MINI TEST'` chip checks and absence of raw `ILR-LIS-*` codes | Verifies natural lesson ordering and verifies raw catalog codes do not leak onto Mini cards |
+| `frontend/tests/react/listening-w5b-behavior.test.tsx` & `frontend/tooling/verify-listening-mini-test-flow.mjs` | Updated `'Mini test · MN-1'` / `'Mini test · MINI-01'` fallback assertions to `'Mini test · Đề 1'` and added `'FULL TEST'` / `'MINI TEST'` `.lt-card-code` checks without raw `FT-1` / `MN-1` / `MN-2` codes | Verifies single-source `miniLessonTitle` naming and fixed card chips across React and browser flow gates |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired stale source-reading regex `assert.match(BEHAVIOR, /: 'Mini Listening Test'/)` after moving `miniLessonTitle` to `frontend/lib/next-library-item.mjs` (`TESTPOLICY-0057`) | Replaced by `next-library-item.test.mjs` `miniLessonTitle` unit assertions + `listening-w5b-behavior.test.tsx` DOM rendering of `'Mini Listening Test'` for empty/missing `test_id` |
+
+## Listening Mini & Full card facts/score consolidation — 2026-12-11 (LIS-MINI-CARD-FACTS-1 / D-123)
+
+Under `LIS-MINI-CARD-FACTS-1` (`D-123`), `frontend/lib/listening-card-facts.mjs` centralizes `listeningCardItemText`, `listeningCardScoreText`, and `splitListeningCardScore` so both `ListeningMiniTestBehavior` and `ListeningTestsBehavior` render canonical question-count chips (`"N câu"` / `"M câu chấm điểm"` when non-self-check) and score/self-check lines (`"Điểm tốt nhất N/M"`, `"Đã làm · Tự đối chiếu"`, `"· K câu tự đối chiếu"` for `mixed` mode). Per `TESTPOLICY-0057`, two stale source-reading regexes were retired cleanly and replaced by executable unit + RTL rendering tests:
+
+| Test file | Retired regex / updated assertion | Replacement behavioral coverage |
+|---|---|---|
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất:[\s\S]*điểm/)` | `frontend/tests/listening-card-facts.test.mjs` (7+ model cases) + `listening-w5b-behavior.test.tsx` rendered Mini cards (`Điểm tốt nhất 8`, `10 câu`, `7/10`, `Đã làm · Tự đối chiếu`, `mixed`) + `verify-listening-mini-test-flow.mjs` (`Điểm tốt nhất 8`) |
+| `frontend/tests/listening-tests-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất/)` | `frontend/tests/react/listening-score-display.test.tsx` rendered Full cards (`Đã làm · Tự đối chiếu`, `Điểm tốt nhất 36/36 · 4 câu tự đối chiếu`, `40 câu`, no chip when unknown) |

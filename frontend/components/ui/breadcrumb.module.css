@@ -10,6 +10,9 @@
   gap: var(--av2-space-2);
   min-height: var(--av2-control-md);
   font-size: var(--av2-fs-15);
+  color: var(--av2-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .phoneOnly { display: none; }

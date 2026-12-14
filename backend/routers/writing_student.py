@@ -276,7 +276,7 @@ async def get_prompt_bank(
 
     q = (
         supabase_admin.table("writing_prompts")
-        .select("id, title, prompt_text, task_type, difficulty, prompt_image_url, updated_at")
+        .select("id, title, prompt_text, task_type, difficulty, prompt_image_url, updated_at, tags")
         .eq("is_active", True)
         # Reserved for a mock exam — never in the student prompt bank. A prompt
         # the student can rehearse before the exam makes the exam measure
@@ -309,6 +309,10 @@ async def get_prompt_bank(
             "prompt_text":      r.get("prompt_text"),
             "task_type":        r.get("task_type"),
             "difficulty":       r.get("difficulty"),
+            "tags": [
+                t for t in (r.get("tags") if isinstance(r.get("tags"), list) else [])
+                if isinstance(t, str) and not t.lstrip().lower().startswith("course:")
+            ],
             "has_prompt_image": bool(r.get("prompt_image_url")),
             "prompt_image_url": r.get("prompt_image_url") if viewer_id else None,
         }

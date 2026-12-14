@@ -9,14 +9,14 @@ import { ListeningSourceExplanation } from '@/components/listening-source-explan
 import { displaySourceAnswer, displaySourceReferenceAnswer } from '@/lib/listening-source-responses.mjs';
 import { programmeLibraryPath } from '@/lib/listening-programme-navigation.mjs';
 import type { ListeningSourceExplanationWire, ListeningSourceResponseFieldWire } from '@/lib/listening-source-collection-api';
-import { listeningProgrammeReturnHref } from '@/lib/listening-library-context.mjs';
+import { listeningProgrammeFormHref, listeningProgrammeReturnHref } from '@/lib/listening-library-context.mjs';
 import { createProgrammeReplayController } from '@/lib/listening-programme-replay.mjs';
-import { programmeResultNotice } from '@/lib/listening-programme-result-model.mjs';
+import { canRetryProgrammeForm, programmeResultNotice } from '@/lib/listening-programme-result-model.mjs';
 import type { ListeningProgrammeReviewWire } from '@/lib/listening-programmes-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 interface ReviewItem { qNum: number; state: string; correct: boolean | null; userAnswer: string; firstAnswer: string | null; expected: string | string[]; prompt: string; responseType: string; fields: ListeningSourceResponseFieldWire[]; audioWindow?: { start?: number; end?: number }; solution: Record<string, unknown>; selfReview: Record<string, unknown>; sourceLabel?: string; explanation?: ListeningSourceExplanationWire; reviewStatus?: string; provenance?: string; audioGranularity?: string }
-interface Result { title: string; programmeId: string; lessonId: string; audioUrl: string; audioGranularity: string; replayPolicy: string; assisted: boolean; summary: Record<string, number>; review: ReviewItem[]; transcripts: Record<string, Array<Record<string, unknown>>> }
+interface Result { title: string; programmeId: string; formId: string; lessonId: string; audioUrl: string; audioGranularity: string; replayPolicy: string; assisted: boolean; summary: Record<string, number>; review: ReviewItem[]; transcripts: Record<string, Array<Record<string, unknown>>> }
 type State = { status: 'loading' } | { status: 'error' } | { status: 'ready'; result: Result };
 function row(value: unknown): Record<string, unknown> { return value && typeof value === 'object' ? value as Record<string, unknown> : {}; }
 function list(value: unknown): string[] { return Array.isArray(value) ? value.map(String).filter(Boolean) : []; }
@@ -58,7 +58,7 @@ function ProgrammeResultView({ attemptId, status, userId }: { attemptId: string;
       if (payload.scoring_policy !== 'report_only') throw new Error();
       const review = (Array.isArray(payload.review) ? payload.review : []).map((value) => { const item = row(value); return { qNum: Number(item.q_num), state: String(item.state || (item.correct == null ? 'unscored' : 'checked')), correct: typeof item.correct === 'boolean' ? item.correct : null, userAnswer: String(item.user_answer || ''), firstAnswer: item.first_answer == null ? null : String(item.first_answer), expected: item.expected as string | string[], prompt: String(item.prompt || ''), responseType: String(item.question_type || ''), fields: Array.isArray(item.fields) ? item.fields as ListeningSourceResponseFieldWire[] : [], audioWindow: row(item.audio_window) as ReviewItem['audioWindow'], solution: row(item.solution), selfReview: row(item.self_review), sourceLabel: item.source_display_number ? String(item.source_display_number) : undefined, explanation: item.explanation ? item.explanation as ListeningSourceExplanationWire : undefined, reviewStatus: item.review_status ? String(item.review_status) : undefined, provenance: item.answer_provenance ? String(item.answer_provenance) : undefined, audioGranularity: item.audio_granularity ? String(item.audio_granularity) : undefined }; });
       const summaryRaw = row(payload.result_summary); const summary: Record<string, number> = {}; for (const [key, value] of Object.entries(summaryRaw)) summary[key] = Number(value || 0);
-      if (active) setState({ status: 'ready', result: { title: String(payload.title || 'Kết quả luyện nghe'), programmeId: String(payload.programme_id || ''), lessonId: String(payload.listening_lesson_id || ''), audioUrl: String(payload.audio_url || ''), audioGranularity: String(payload.audio_granularity || ''), replayPolicy: String(payload.replay_policy || ''), assisted: payload.assisted === true, summary, review, transcripts: row(payload.controlled_transcripts) as Result['transcripts'] } });
+      if (active) setState({ status: 'ready', result: { title: String(payload.title || 'Kết quả luyện nghe'), programmeId: String(payload.programme_id || ''), formId: String(payload.form_id || ''), lessonId: String(payload.listening_lesson_id || ''), audioUrl: String(payload.audio_url || ''), audioGranularity: String(payload.audio_granularity || ''), replayPolicy: String(payload.replay_policy || ''), assisted: payload.assisted === true, summary, review, transcripts: row(payload.controlled_transcripts) as Result['transcripts'] } });
     })().catch(() => { if (active) setState({ status: 'error' }); });
     return () => { active = false; controller.abort(); };
   }, [attemptId, status, userId]);
@@ -82,6 +82,9 @@ function ProgrammeResultView({ attemptId, status, userId }: { attemptId: string;
   const libraryPath = result.programmeId === 'ielts-80-days-listening'
     ? programmeLibraryPath(result.programmeId)
     : listeningProgrammeReturnHref(result.programmeId, params || undefined);
+  const retryHref = canRetryProgrammeForm({ assisted: result.assisted, programmeId: result.programmeId, formId: result.formId })
+    ? listeningProgrammeFormHref(result.programmeId, result.formId, params || undefined)
+    : null;
   return <main className="programme-result">
     {result.programmeId === 'ielts-80-days-listening' ? <link rel="stylesheet" href="/css/listening-source-collection.css" /> : null}
     <audio ref={bindAudio} src={result.audioUrl} controls={wholeDayReplay} aria-label={wholeDayReplay ? 'Bản ghi gốc của buổi' : 'Audio bài luyện'} className={wholeDayReplay ? 'programme-result__whole-day-audio' : undefined} preload="metadata" onError={() => setAudioError('Không tải được audio. Hãy thử lại sau.')} />
@@ -96,9 +99,11 @@ function ProgrammeResultView({ attemptId, status, userId }: { attemptId: string;
       <div>
         <p className="programme-result__next-eyebrow">Bước tiếp theo</p>
         <h2 id="programme-next-title">Làm gì tiếp</h2>
+        {retryHref ? <p className="programme-result__next-note">Muốn có kết quả tự làm: nộp xong rồi mới bấm đối chiếu.</p> : null}
       </div>
       <div className="programme-result__next-actions">
-        <a className="programme-result__next-primary" href={libraryPath}>Chọn bài khác <span aria-hidden="true">→</span></a>
+        {retryHref ? <a className="programme-result__next-primary" href={retryHref}>Làm lại bài này <span aria-hidden="true">→</span></a> : null}
+        <a className={retryHref ? 'programme-result__next-secondary' : 'programme-result__next-primary'} href={libraryPath}>Chọn bài khác <span aria-hidden="true">→</span></a>
         <a className="programme-result__next-secondary" href="/listening/skills">Luyện theo dạng câu hỏi</a>
         <a className="programme-result__next-secondary" href="/listening">Về trang Luyện nghe</a>
       </div>

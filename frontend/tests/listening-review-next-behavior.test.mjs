@@ -12,6 +12,7 @@ import {
   listeningReviewParams,
   listeningReviewSection,
   listeningReviewTotals,
+  listeningReviewWrongScopeCopy,
   listeningSkillsToPractise,
   listeningTranscriptParagraphs,
   normalizeListeningReview,
@@ -360,4 +361,31 @@ test('mobile review keeps both summary labels visible in a wrapping second row',
   assert.match(mobile, /\.lr-topbar__right\s*\{[^}]*width:\s*100%/);
   assert.match(mobile, /\.lr-summary\s*\{[^}]*white-space:\s*normal/);
   assert.match(mobile, /\.lr-summary span\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
+});
+
+describe('D-133 — listeningReviewWrongScopeCopy', () => {
+  test('only incorrect returns incorrect summary and skills eyebrow', () => {
+    assert.deepEqual(listeningReviewWrongScopeCopy({ incorrect: 2, unanswered: 0 }), {
+      summary: 'Bắt đầu từ các câu sai, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI',
+    });
+  });
+
+  test('only unanswered returns unanswered summary and skills eyebrow', () => {
+    assert.deepEqual(listeningReviewWrongScopeCopy({ incorrect: 0, unanswered: 1 }), {
+      summary: 'Bắt đầu từ các câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU BỎ TRỐNG',
+    });
+  });
+
+  test('both incorrect and unanswered returns combined summary and skills eyebrow', () => {
+    assert.deepEqual(listeningReviewWrongScopeCopy({ incorrect: 1, unanswered: 2 }), {
+      summary: 'Bắt đầu từ các câu sai và câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI VÀ BỎ TRỐNG',
+    });
+  });
+
+  test('zero missed returns null', () => {
+    assert.equal(listeningReviewWrongScopeCopy({ incorrect: 0, unanswered: 0 }), null);
+  });
 });

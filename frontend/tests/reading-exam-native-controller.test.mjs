@@ -361,6 +361,51 @@ describe('native Reading exam controller', () => {
     assert.equal(coordinator.snapshot().has(5), false);
     coordinator.dispose();
   });
+
+  test('drains a delayed older save and re-confirms latest value when a newer edit finishes first', async () => {
+    const timers = [];
+    const writes = [];
+    let releaseFirst;
+    const coordinator = createReadingSaveCoordinator({
+      save: (qNum, value) => {
+        writes.push([qNum, value]);
+        if (writes.length === 1) {
+          return new Promise((resolve) => { releaseFirst = resolve; });
+        }
+        return Promise.resolve({ ok: true });
+      },
+      debounceMs: 0,
+      setTimer: (callback) => { timers.push(callback); return callbacksId(callback); },
+      clearTimer: () => {},
+    });
+
+    coordinator.update(1, 'first');
+    void timers.shift()();
+    await Promise.resolve();
+    assert.deepEqual(writes, [[1, 'first']]);
+
+    coordinator.update(1, 'second');
+    await timers.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    // Older 'first' write is still in flight, so question 1 stays pending until drained & re-confirmed.
+    assert.equal(coordinator.snapshot().get(1), 'pending');
+
+    let flushed = false;
+    const flushing = coordinator.flush().then((ok) => {
+      flushed = ok;
+      return ok;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(flushed, false);
+
+    releaseFirst({ ok: true });
+    const ok = await flushing;
+    assert.equal(ok, true);
+    assert.equal(flushed, true);
+    assert.equal(coordinator.snapshot().size, 0);
+    assert.deepEqual(writes.at(-1), [1, 'second']);
+    coordinator.dispose();
+  });
 });
 
 describe('native Reading exam route contract', () => {

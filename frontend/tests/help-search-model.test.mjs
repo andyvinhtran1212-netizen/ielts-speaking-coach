@@ -42,4 +42,14 @@ describe('help search model', () => {
       assert.equal(Boolean(item.href), Boolean(item.link), `${item.id}: link label and href go together`);
     }
   });
+
+  test('nhap-ma-kich-hoat explains first-login activation without stale Account link', () => {
+    const item = HELP_GROUPS.flatMap((g) => g.items).find((it) => it.id === 'nhap-ma-kich-hoat');
+    assert.ok(item);
+    assert.equal(item.a.includes('Menu tài khoản'), false);
+    assert.equal(item.a.includes('lần đăng nhập đầu tiên'), true);
+    assert.equal(item.a.includes('nhắn giáo viên'), true);
+    assert.equal(item.href, undefined);
+    assert.equal(item.link, undefined);
+  });
 });
