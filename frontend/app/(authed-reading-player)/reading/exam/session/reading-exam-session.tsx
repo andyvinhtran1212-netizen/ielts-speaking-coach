@@ -760,6 +760,41 @@ export function ResultView({ result, title, attemptId, anonId, from: rawFrom, si
   );
 }
 
+/**
+ * D-203 / READING-STALE-TAB-SUBMIT-1: non-room `submit()` sends only answers
+ * still pending/failed in `coordinator` or differing from `serverAnswers`
+ * (including blanked-out answers deleted from `answers`), so a stale tab
+ * never overwrites newer edits saved by another tab.
+ */
+export function readingSubmitAnswers({
+  coordinator,
+  answers,
+  serverAnswers,
+}: {
+  coordinator: { snapshot?: () => Map<number, unknown> } | null | undefined;
+  answers: AnswerMap;
+  serverAnswers: AnswerMap;
+}): { q_num: number; user_answer: string }[] {
+  if (!coordinator) {
+    return [...answers].map(([q_num, user_answer]) => ({ q_num, user_answer }));
+  }
+  const pending = coordinator.snapshot?.();
+  const keys = new Set<number>([
+    ...(pending ? pending.keys() : []),
+    ...answers.keys(),
+    ...serverAnswers.keys(),
+  ]);
+  const out: { q_num: number; user_answer: string }[] = [];
+  for (const qNum of [...keys].sort((a, b) => a - b)) {
+    const localVal = answers.get(qNum) ?? '';
+    const serverVal = serverAnswers.get(qNum) ?? '';
+    if (pending?.has(qNum) || localVal !== serverVal) {
+      out.push({ q_num: qNum, user_answer: localVal });
+    }
+  }
+  return out;
+}
+
 export function ReadingExamSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof readingExamParams> | null>(null);
@@ -1077,6 +1112,12 @@ export function ReadingExamSession() {
     ));
   }, [anonHeaders, attempt, params?.share, user?.id]);
 
+  const saveAnswerTracked = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    const reply = await saveAnswer(qNum, value, options);
+    if (attempt) serverAnswersRef.current = new Map(serverAnswersRef.current).set(qNum, value);
+    return reply;
+  }, [attempt, saveAnswer]);
+
   /** Exam-room branch only: the same request, plus what the frame needs to know about the result (FR-014). */
   const saveAnswerRoom = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
@@ -1088,7 +1129,7 @@ export function ReadingExamSession() {
     }
     let reply: any;
     try {
-      reply = await saveAnswer(qNum, value, options);
+      reply = await saveAnswerTracked(qNum, value, options);
     } catch (caught: any) {
       // The frame cannot see a 401 itself (0066 amendment), so say so (FR-014).
       if (caught?.status === 401) setSessionState('expired');
@@ -1096,15 +1137,14 @@ export function ReadingExamSession() {
     }
     setSessionState((current) => (current === 'expired' ? 'active' : current));
     setLastSavedAt(new Date());
-    serverAnswersRef.current = new Map(serverAnswersRef.current).set(qNum, value);
     if (copyScope) removeAckedFromCopy(deviceStorage(), { ...copyScope, entries: [{ q: qNum, value }] });
     return reply;
-  }, [attempt, copyScope, deviceStorage, saveAnswer]);
+  }, [attempt, copyScope, deviceStorage, saveAnswerTracked]);
 
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
     if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
-    const coordinator = createReadingSaveCoordinator({ save: roomOn ? saveAnswerRoom : saveAnswer });
+    const coordinator = createReadingSaveCoordinator({ save: roomOn ? saveAnswerRoom : saveAnswerTracked });
     coordinator.seed(answersRef.current);
     const unsubscribe = coordinator.subscribe((snapshot: SaveState) => setSaveStates(new Map(snapshot)));
     coordinatorRef.current = coordinator;
@@ -1122,7 +1162,7 @@ export function ReadingExamSession() {
       window.removeEventListener('online', retryOnline);
       document.removeEventListener('visibilitychange', flushHidden);
     };
-  }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', roomOn, saveAnswer, saveAnswerRoom]);
+  }, [attempt?.attempt_id, phase === 'results' || phase === 'sealed', roomOn, saveAnswerRoom, saveAnswerTracked]);
 
   const enterAttempt = useCallback(async (nextAttempt: Attempt, restored: AnswerMap) => {
     if (nextAttempt.attempt_purpose === 'mock_delivery') {
@@ -1323,7 +1363,13 @@ export function ReadingExamSession() {
     setPhase('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-      const body = { answers: [...answersRef.current].map(([q_num, user_answer]) => ({ q_num, user_answer })) };
+      const body = {
+        answers: readingSubmitAnswers({
+          coordinator: coordinatorRef.current,
+          answers: answersRef.current,
+          serverAnswers: serverAnswersRef.current,
+        }),
+      };
       const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
       const accessHeaders = params?.share ? anonHeaders() : undefined;
       const response = await coreOperationRequest({
