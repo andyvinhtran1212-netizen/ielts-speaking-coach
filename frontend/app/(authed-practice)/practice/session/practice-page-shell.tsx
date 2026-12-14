@@ -76,6 +76,17 @@ function normalizeActivationKey(key: string): 'Enter' | ' ' | null {
   return null;
 }
 
+function preHandoffKeyFromEvent(event: {
+  key: string;
+  repeat: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+}): 'Enter' | ' ' | null {
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return null;
+  return normalizeActivationKey(event.key);
+}
+
 function Icon({ name, className = '' }: { name: string; className?: string }) {
   let paths: ReactNode;
   switch (name) {
@@ -642,8 +653,8 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
       if (activeStateRef.current !== 'p2b') return;
-      const key = normalizeActivationKey(event.key);
-      if (key && !event.repeat) {
+      const key = preHandoffKeyFromEvent(event);
+      if (key) {
         preHandoffActivationKeysRef.current.add(key);
       }
     };
@@ -855,12 +866,6 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           ref={p2bRef}
           onFocus={() => {
             focusInP2bRef.current = true;
-          }}
-          onKeyDownCapture={(event) => {
-            const key = normalizeActivationKey(event.key);
-            if (key && !event.repeat) {
-              preHandoffActivationKeysRef.current.add(key);
-            }
           }}
           onBlur={(event) => {
             const related = event.relatedTarget as Node | null;

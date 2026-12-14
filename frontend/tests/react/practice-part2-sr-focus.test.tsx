@@ -206,4 +206,30 @@ describe('SPK-P2-SR-FOCUS-1 — Part 2 prep->speaking focus handoff & timer role
       (window as any).PracticeApp = prevApp;
     }
   });
+
+  it('(vii) ignores Cmd/Ctrl/Alt+Enter in p2b so macOS shortcuts never leave Enter stuck on handoff', () => {
+    const { controller, container } = renderShell('p2b', { examRoomMode: true });
+    const notes = container.querySelector('#p2b-notes') as HTMLTextAreaElement;
+    const stopBtn = screen.getByRole('button', { name: 'Dừng sớm' }) as HTMLButtonElement;
+    const stopEarly = vi.fn();
+    const prevApp = (window as any).PracticeApp;
+    (window as any).PracticeApp = {
+      stopP2SpeakingEarly: stopEarly,
+    };
+
+    try {
+      notes.focus();
+      fireEvent.keyDown(notes, { key: 'Enter', metaKey: true, repeat: false });
+      act(() => {
+        controller.showState('p2c');
+      });
+
+      expect(document.activeElement).toBe(stopBtn);
+      fireEvent.keyDown(stopBtn, { key: 'Enter', repeat: false });
+      fireEvent.click(stopBtn, { detail: 0 });
+      expect(stopEarly).toHaveBeenCalledTimes(1);
+    } finally {
+      (window as any).PracticeApp = prevApp;
+    }
+  });
 });
