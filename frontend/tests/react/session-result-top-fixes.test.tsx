@@ -482,7 +482,7 @@ it('speaks sample answers sentence-by-sentence, supports shadow mode, cancels on
       this.text = text;
     }
   }
-  const enGbVoice = { name: 'Daniel', lang: 'en-GB', default: false } as SpeechSynthesisVoice;
+  const enGbVoice = { name: 'Daniel', lang: 'en-GB', default: false, localService: true } as SpeechSynthesisVoice;
   vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
   vi.stubGlobal('speechSynthesis', {
     speak,
@@ -589,8 +589,8 @@ it('coordinates multiple SampleAnswerSpeech cards, resolves voiceschanged, and h
   // Initially empty voices -> no buttons.
   expect(within(q1Card).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
 
-  // voiceschanged brings an English voice -> both cards expose controls.
-  voices = [{ name: 'Samantha', lang: 'en-US', default: true } as SpeechSynthesisVoice];
+  // voiceschanged brings a local English voice -> both cards expose controls.
+  voices = [{ name: 'Samantha', lang: 'en-US', default: true, localService: true } as SpeechSynthesisVoice];
   await act(async () => {
     for (const fn of listeners) fn();
   });
@@ -643,7 +643,7 @@ it('hides sample speech controls when speechSynthesis is absent or sample_answer
   vi.stubGlobal('speechSynthesis', {
     speak: vi.fn(),
     cancel: vi.fn(),
-    getVoices: () => [{ name: 'Daniel', lang: 'en-GB', default: true }],
+    getVoices: () => [{ name: 'Daniel', lang: 'en-GB', default: true, localService: true }],
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   });
@@ -657,4 +657,84 @@ it('hides sample speech controls when speechSynthesis is absent or sample_answer
   fireEvent.click(within(card2).getByRole('button', { name: /Q1/ }));
   expect(within(card2).getByText('Đây là bài mẫu tiếng Việt.')).toBeTruthy();
   expect(within(card2).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
+});
+
+it('enforces localService === true voice privacy: picks local en-US over remote en-GB and suppresses remote/unknown voices while keeping text visible', async () => {
+  class FakeUtterance {
+    text: string;
+    voice: any = null;
+    lang = '';
+    rate = 1;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+  vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance);
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { base: '', getWith: vi.fn(async () => []), get: vi.fn(async () => []), post: vi.fn(async () => ({})) },
+  });
+
+  // 1. Remote en-GB + local en-US -> selects local en-US only.
+  const speakLocal = vi.fn();
+  const remoteGb = { name: 'Google UK English', lang: 'en-GB', default: true, localService: false } as SpeechSynthesisVoice;
+  const localUs = { name: 'Samantha', lang: 'en-US', default: false, localService: true } as SpeechSynthesisVoice;
+  vi.stubGlobal('speechSynthesis', {
+    speak: speakLocal,
+    cancel: vi.fn(),
+    getVoices: () => [remoteGb, localUs],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  api.session = session([
+    practiceResponse('q1', { sample_answer: 'My teacher said, "Keep practising." That advice helped me improve.' }),
+  ]);
+
+  const v1 = render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const c1 = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(c1).getByRole('button', { name: /Q1/ }));
+  fireEvent.click(within(c1).getByRole('button', { name: '▶ Nghe bài mẫu' }));
+  expect(speakLocal).toHaveBeenCalledTimes(2);
+  expect(speakLocal.mock.calls.map(([u]) => ({ text: u.text, voice: u.voice, lang: u.lang }))).toEqual([
+    { text: 'My teacher said, "Keep practising."', voice: localUs, lang: 'en-US' },
+    { text: 'That advice helped me improve.', voice: localUs, lang: 'en-US' },
+  ]);
+  v1.unmount();
+
+  // 2. Remote-only en-GB -> keeps text visible, suppresses controls and playback.
+  const speakRemote = vi.fn();
+  vi.stubGlobal('speechSynthesis', {
+    speak: speakRemote,
+    cancel: vi.fn(),
+    getVoices: () => [remoteGb],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  const v2 = render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const c2 = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(c2).getByRole('button', { name: /Q1/ }));
+  expect(within(c2).getByText('My teacher said, "Keep practising." That advice helped me improve.')).toBeTruthy();
+  expect(within(c2).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
+  expect(within(c2).queryByRole('button', { name: 'Nhại từng câu' })).toBeNull();
+  expect(speakRemote).not.toHaveBeenCalled();
+  v2.unmount();
+
+  // 3. Unknown localService (missing) -> keeps text visible, suppresses controls and playback.
+  const speakUnknown = vi.fn();
+  vi.stubGlobal('speechSynthesis', {
+    speak: speakUnknown,
+    cancel: vi.fn(),
+    getVoices: () => [{ name: 'Unknown Voice', lang: 'en-GB', default: true } as SpeechSynthesisVoice],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+  render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const c3 = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(c3).getByRole('button', { name: /Q1/ }));
+  expect(within(c3).getByText('My teacher said, "Keep practising." That advice helped me improve.')).toBeTruthy();
+  expect(within(c3).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
+  expect(speakUnknown).not.toHaveBeenCalled();
 });

@@ -15,7 +15,9 @@ export function splitSampleSentences(rawText) {
       SENTENCE_ABBREVIATIONS_RE,
       (_, prefix) => `${prefix}${SENTENCE_END_DOT_SENTINEL}`,
     );
-    const parts = masked.split(/(?<=[.!?])\s+/);
+    const parts = masked
+      .replace(/([.!?](?:["'\u201D\u2019]+(?=\s+(?![a-z])))?)\s+/g, '$1\n')
+      .split('\n');
     for (const part of parts) {
       const restored = part.replaceAll(SENTENCE_END_DOT_SENTINEL, '.').trim();
       if (restored) out.push(restored);
@@ -24,11 +26,18 @@ export function splitSampleSentences(rawText) {
   return out;
 }
 
-/** Pick the best available English SpeechSynthesisVoice, preferring en-GB over other en-* voices. */
+/**
+ * Pick the best available on-device English SpeechSynthesisVoice (`localService === true`),
+ * preferring en-GB over other en-* voices and rejecting remote or unknown voices.
+ */
 export function pickEnglishVoice(voices) {
   if (!Array.isArray(voices) || !voices.length) return null;
   const english = voices.filter(
-    (voice) => voice && typeof voice.lang === 'string' && /^en(?:[-_]|$)/i.test(voice.lang.trim()),
+    (voice) =>
+      voice
+      && voice.localService === true
+      && typeof voice.lang === 'string'
+      && /^en(?:[-_]|$)/i.test(voice.lang.trim()),
   );
   if (!english.length) return null;
   const gbVoices = english.filter((voice) => /^en[-_]gb(?:$|[-_])/i.test(voice.lang.trim()));

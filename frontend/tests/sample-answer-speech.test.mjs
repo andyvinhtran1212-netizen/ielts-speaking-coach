@@ -22,12 +22,35 @@ describe('sample-answer-speech model', () => {
     assert.deepEqual(splitSampleSentences(null), []);
   });
 
-  test('pickEnglishVoice prefers en-GB, falls back to en-*, and returns null when absent', () => {
-    const us = { name: 'US', lang: 'en-US', default: true };
-    const gb = { name: 'GB', lang: 'en-GB', default: false };
-    const vi = { name: 'VI', lang: 'vi-VN', default: false };
-    assert.equal(pickEnglishVoice([vi, us, gb]), gb);
-    assert.equal(pickEnglishVoice([vi, us]), us);
+  test('splitSampleSentences splits after closing quotation marks following terminal punctuation', () => {
+    assert.deepEqual(
+      splitSampleSentences('My teacher said, "Keep practising." That advice helped me improve.'),
+      [
+        'My teacher said, "Keep practising."',
+        'That advice helped me improve.',
+      ],
+    );
+    assert.deepEqual(
+      splitSampleSentences('She asked, \u201cReady?\u201d \u201cYes!\u201d he replied.'),
+      [
+        'She asked, \u201cReady?\u201d',
+        '\u201cYes!\u201d he replied.',
+      ],
+    );
+  });
+
+  test('pickEnglishVoice restricts to localService === true, prefers local en-GB, falls back to local en-*, and rejects remote/unknown voices', () => {
+    const remoteGb = { name: 'Remote GB', lang: 'en-GB', default: true, localService: false };
+    const localUs = { name: 'Local US', lang: 'en-US', default: false, localService: true };
+    const localGb = { name: 'Local GB', lang: 'en-GB', default: false, localService: true };
+    const unknownUs = { name: 'Unknown US', lang: 'en-US', default: true };
+    const vi = { name: 'VI', lang: 'vi-VN', default: false, localService: true };
+
+    assert.equal(pickEnglishVoice([vi, localUs, localGb]), localGb);
+    assert.equal(pickEnglishVoice([remoteGb, localUs]), localUs);
+    assert.equal(pickEnglishVoice([remoteGb]), null);
+    assert.equal(pickEnglishVoice([unknownUs]), null);
+    assert.equal(pickEnglishVoice([{ name: 'NonBool', lang: 'en-GB', localService: 'true' }]), null);
     assert.equal(pickEnglishVoice([vi]), null);
     assert.equal(pickEnglishVoice([]), null);
   });

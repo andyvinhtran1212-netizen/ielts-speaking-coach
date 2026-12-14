@@ -1018,7 +1018,7 @@ function SampleAnswerSpeech({
 
   const speakSentence = useCallback((sentence: string, onDone?: () => void) => {
     const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
-    if (!synth || typeof synth.speak !== 'function' || !voice) return;
+    if (!synth || typeof synth.speak !== 'function' || !voice || voice.localService !== true) return;
     const UtteranceCtor = typeof window.SpeechSynthesisUtterance === 'function'
       ? window.SpeechSynthesisUtterance
       : null;
@@ -1037,7 +1037,7 @@ function SampleAnswerSpeech({
 
   const startListen = () => {
     const synth = window.speechSynthesis;
-    if (!synth || !voice || !sentences.length) return;
+    if (!synth || !voice || voice.localService !== true || !sentences.length) return;
     if (mode === 'listen') {
       stopSpeech();
       return;
@@ -1062,7 +1062,7 @@ function SampleAnswerSpeech({
 
   const startShadow = () => {
     const synth = window.speechSynthesis;
-    if (!synth || !voice || !sentences.length) return;
+    if (!synth || !voice || voice.localService !== true || !sentences.length) return;
     onBeforePlay?.();
     runIdRef.current += 1;
     claimSampleSpeechOwner(ownerRef.current);
@@ -1075,7 +1075,7 @@ function SampleAnswerSpeech({
 
   const replayShadowSentence = () => {
     const synth = window.speechSynthesis;
-    if (!synth || !voice || !sentences[shadowIndex]) return;
+    if (!synth || !voice || voice.localService !== true || !sentences[shadowIndex]) return;
     onBeforePlay?.();
     claimSampleSpeechOwner(ownerRef.current);
     synth.cancel?.();
@@ -1095,7 +1095,7 @@ function SampleAnswerSpeech({
     speakSentence(sentences[nextIdx]);
   };
 
-  const canSpeak = Boolean(voice && sentences.length && !blockedByLanguage);
+  const canSpeak = Boolean(voice?.localService === true && sentences.length && !blockedByLanguage);
   return (
     <div>
       <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
