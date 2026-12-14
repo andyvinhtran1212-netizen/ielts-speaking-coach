@@ -1791,7 +1791,7 @@ def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
         )
         assert len(ex_docx) > 0
 
-    # Legacy `upgraded` alias (writing-renderers.js:283) normalizes to `rewritten` and survives L4 coverage/grounding/HTML/DOCX.
+    # Legacy `upgraded` alias (writing-renderers.js:283) stays preserved alongside `improved` and aliases to `rewritten` when alone.
     upgraded_parsed = grader._parse_response(
         json.dumps({
             **base_payload,
@@ -1802,7 +1802,7 @@ def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
         schema=GeneratedWritingFeedback,
     )
     assert upgraded_parsed.sentenceStructureAnalysis == {
-        "sentenceUpgrades": [{"original": "I has been study", "rewritten": "I have been studying"}],
+        "sentenceUpgrades": [{"original": "I has been study", "upgraded": "I have been studying", "rewritten": "I have been studying"}],
     }
     assert validate_level_coverage(upgraded_parsed, level=4, task_type="task2") == []
     validate_writing_grounding(upgraded_parsed, essay)
@@ -1823,6 +1823,38 @@ def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
         student_code="ST001",
     )
     assert len(upgraded_docx) > 0
+
+    both_improved_and_upgraded = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "sentenceUpgrades": [{"original": "I has been study", "improved": "I have been studying", "upgraded": "I study diligently"}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert both_improved_and_upgraded.sentenceStructureAnalysis == {
+        "sentenceUpgrades": [{"original": "I has been study", "improved": "I have been studying", "upgraded": "I study diligently"}],
+    }
+    assert validate_level_coverage(both_improved_and_upgraded, level=4, task_type="task2") == []
+    validate_writing_grounding(both_improved_and_upgraded, essay)
+    both_html = render_feedback_html(
+        feedback=both_improved_and_upgraded,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "I have been studying" in both_html
+    both_docx, _ = render_essay_to_docx(
+        feedback=both_improved_and_upgraded,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(both_docx) > 0
 
 
 def test_validated_text_grounds_sentence_examples_and_drops_blank_lexical_rows():
