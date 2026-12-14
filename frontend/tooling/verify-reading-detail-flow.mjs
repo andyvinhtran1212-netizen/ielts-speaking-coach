@@ -126,7 +126,8 @@ check('Vocab detail hiển thị metadata canonical',
   (await page.locator('.rv-passage__title').innerText()) === 'A Short History of Tea'
     && (await page.locator('.rv-detail__facts').innerText()).includes('8')
     && (await page.locator('.rv-detail__facts').innerText()).includes('Phút đọc')
-    && (await page.locator('.rv-detail__topics').innerText()).includes('history')
+    && (await page.locator('.rv-detail__topics').innerText()).includes('History')
+    && (await page.locator('.rv-detail__topics').innerText()).includes('Culture')
     && (await page.locator('.rv-back').innerText()).includes('Thư viện Vocab Reading'));
 check('đủ bốn loại control và chưa có answer key trước check',
   await page.locator('.rq-card').count() === 4

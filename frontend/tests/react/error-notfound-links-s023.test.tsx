@@ -111,7 +111,7 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
     const guestView = render(<RouteError error={guestError} reset={() => {}} />);
     await act(async () => {});
     expect(guestView.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
-    expect(guestView.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact');
+    expect(guestView.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact?ref=err-guest&from=%2F');
     guestView.unmount();
 
     const reset = vi.fn();
@@ -132,7 +132,7 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/home');
     });
-    expect(screen.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/help');
+    expect(screen.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/help?ref=err-42&from=%2F');
     expect(screen.getByText(/Báo lỗi này\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
@@ -142,7 +142,24 @@ describe('K-D52-S023: /404 and /error session-aware home links + /help link', ()
       authChangeListener?.('SIGNED_OUT', null);
     });
     expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/');
-    expect(screen.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact');
+    expect(screen.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact?ref=err-42&from=%2F');
+  });
+
+  it('RouteError keeps plain /contact and /help href when the error has no reference code', async () => {
+    const plainGuest = render(<RouteError error={new Error('plain-guest')} reset={() => {}} />);
+    await act(async () => {});
+    expect(plainGuest.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/contact');
+    plainGuest.unmount();
+
+    localStorage.setItem(STORE_KEY, JSON.stringify({
+      access_token: jwt({ session_id: 'sid-plain' }),
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+    }));
+    render(<RouteError error={new Error('plain-authed')} reset={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Về trang chủ' }).getAttribute('href')).toBe('/home');
+    });
+    expect(screen.getByRole('link', { name: 'Báo lỗi này' }).getAttribute('href')).toBe('/help');
   });
 
   it('GlobalError routes signed-in learners to /home while keeping / for guests', async () => {

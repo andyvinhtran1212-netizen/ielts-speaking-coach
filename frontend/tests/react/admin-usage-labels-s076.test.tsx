@@ -44,3 +44,32 @@ it('shows Vietnamese empty-code-roster copy without roster jargon while preservi
   expect(screen.getByText('Đây là danh sách hiện tại, không phải lịch sử kích hoạt.')).toBeTruthy();
   expect(screen.queryByText(/\broster\b/i)).toBeNull();
 });
+
+it('maps role="user" to "Học viên" alongside student, instructor, admin, and null fallback', async () => {
+  setApiGet(async () => [
+    { user_id: 'u-user', name: 'Nguyễn Minh', email: 'minh@example.test', role: 'user', sessions: 3, last_active: '2026-12-10T08:00:00Z', ai_cost_usd: 0.12 },
+    { user_id: 'u-student', name: 'Lê Hoa', email: 'hoa@example.test', role: 'student', sessions: 2, last_active: '2026-12-10T09:00:00Z', ai_cost_usd: 0.05 },
+    { user_id: 'u-inst', name: 'Thầy Nam', email: 'nam@example.test', role: 'instructor', sessions: 1, last_active: null, ai_cost_usd: 0 },
+    { user_id: 'u-admin', name: 'Quản trị', email: 'adm@example.test', role: 'admin', sessions: 0, last_active: null, ai_cost_usd: 0 },
+    { user_id: 'u-null', name: 'Chưa gán', email: 'none@example.test', role: null, sessions: 0, last_active: null, ai_cost_usd: 0 },
+  ]);
+
+  render(<AdminUsage />);
+
+  const userName = await screen.findByText('Nguyễn Minh');
+  const userRow = userName.closest('tr')!;
+  expect(userRow.querySelector('.adm-chip')?.textContent).toBe('Học viên');
+  expect(screen.queryByText('user')).toBeNull();
+
+  const studentRow = screen.getByText('Lê Hoa').closest('tr')!;
+  expect(studentRow.querySelector('.adm-chip')?.textContent).toBe('Học viên');
+
+  const instRow = screen.getByText('Thầy Nam').closest('tr')!;
+  expect(instRow.querySelector('.adm-chip')?.textContent).toBe('Giảng viên');
+
+  const adminRow = screen.getByText('adm@example.test').closest('tr')!;
+  expect(adminRow.querySelector('.adm-chip')?.textContent).toBe('Quản trị');
+
+  const nullRow = screen.getByText('Chưa gán').closest('tr')!;
+  expect(nullRow.querySelector('.adm-chip')?.textContent).toBe('Chưa rõ vai trò');
+});

@@ -1198,6 +1198,14 @@ Under `PWA-HOMESCREEN-1` (`D-096`), `frontend/app/layout.tsx` expands `metadata.
 |---|---|
 | `assert.match(nextLayout, /icons\s*:\s*\{\s*icon\s*:\s*['"]\/favicon\.svg['"]\s*\}/)` | `frontend/tests/react/pwa-manifest.test.tsx` imports `metadata` from `@/app/layout` and asserts `metadata.icons` equals `{ icon: '/favicon.svg', apple: '/icons/apple-touch-icon-180-v1.png' }`, `metadata.manifest === '/manifest.webmanifest'`, and all referenced SVG/PNG files exist on disk with exact pixel dimensions (`180x180`, `192x192`, `512x512`). |
 
+## Speaking Full Test microphone check replacement — 2026-12-13 (SPK-MIC-CHECK-1 / D-190)
+
+Under `SPK-MIC-CHECK-1` (`D-190`), `frontend/app/(authed-speaking)/speaking/page-shell.tsx` replaces the static checklist bullet `'Kiểm tra microphone trước khi bắt đầu'` inside `ul.fulltest-checklist` (`SpeakingFullTestGate`) with the interactive `<MicCheck />` component (`frontend/components/learner/mic-check.tsx`). Per `TESTPOLICY-0057`, that retired static visible-text item is listed in `RETIRED_TO_REACT_TESTS` in `frontend/tests/speaking-shell-fidelity.test.mjs` and verified via rendered DOM assertions in `frontend/tests/react/mic-check.test.tsx`:
+
+| Retired source check (`speaking-shell-fidelity.test.mjs:79`) | Replacement (renders `<SpeakingShell />` and `<MicCheck />` via React Testing Library) |
+|---|---|
+| `visibleText` parity for `'Kiểm tra microphone trước khi bắt đầu'` | `frontend/tests/react/mic-check.test.tsx` renders `<SpeakingShell />` (verifying `'🎙 Thử micro 5 giây'`, iPhone note, enabled `#ft-start`, and removal of the static checklist string) alongside interactive `MicCheck` controller, level-meter, playback, `release()`, `revokeObjectURL`, silent/unmeasured, and `permission_denied` tests |
+
 ## Admin Speaking class view-mode href update & behavioral replacement — 2026-12-11 (SPK-CLASS-VIEW-MODE-1 / D-121)
 
 Under `SPK-CLASS-VIEW-MODE-1`, class submissions (`openArtifact(row, cohortId)`) and student work (`studentWorkAction(item, cohortId)`) link to `/admin/speaking/sessions?session=<id>&view=class&cohort=<cohortId>`, and `/admin/speaking/sessions` switches to class-review layout (`"Bài Speaking của lớp"`, `"← Về lớp"`, collapsed repair `<details>`, per-response `"Chấm lại câu này"` gated on `speakingResponseNeedsRepair`). Accordingly:

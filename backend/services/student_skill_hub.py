@@ -607,7 +607,7 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             "title": test.get("title") or f"Bài {skill.capitalize()}",
             "kind": _TEST_TYPE_LABEL.get(test_type, "Bài luyện"), "source": "auto",
             "result": result,
-            "href": f"/{skill}/review?{urlencode({'attempt_id': str(r['id'])})}",
+            "href": today.review_href(skill, r["id"], test_type),
         })
     return out
 

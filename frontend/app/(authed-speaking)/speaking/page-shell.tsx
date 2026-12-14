@@ -17,6 +17,7 @@
 
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 
+import { MicCheck } from '@/components/learner/mic-check';
 import { SpeakingFullTestGate } from './speaking-full-test-gate';
 
 export function SpeakingShell() {
@@ -644,10 +645,10 @@ export function SpeakingShell() {
               </div>
             </div>
             <ul className="fulltest-checklist">
-              <li>Kiểm tra microphone trước khi bắt đầu</li>
               <li>Có thể để trống toàn bộ chủ đề để hệ thống chọn ngẫu nhiên</li>
               <li>Không hiển thị nhận xét giữa các Part</li>
             </ul>
+            <MicCheck />
             <p id="ft-error" className="tab-error mb-3"></p>
             <button id="ft-start" className="btn-fulltest w-full rounded-2xl py-4 font-bold text-base tracking-wide">
               🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)
