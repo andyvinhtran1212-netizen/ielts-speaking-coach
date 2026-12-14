@@ -10,6 +10,7 @@ import {
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
 } from 'react';
@@ -67,6 +68,12 @@ function callPractice(method: PracticeMethod, ...args: unknown[]) {
   const app = (window as any).PracticeApp;
   if (!app || typeof app[method] !== 'function') return;
   app[method](...args);
+}
+
+function normalizeActivationKey(key: string): 'Enter' | ' ' | null {
+  if (key === 'Enter') return 'Enter';
+  if (key === ' ' || key === 'Spacebar') return ' ';
+  return null;
 }
 
 function Icon({ name, className = '' }: { name: string; className?: string }) {
@@ -492,6 +499,9 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const p2NotesRef = useRef<HTMLTextAreaElement>(null);
   const p2cStopBtnRef = useRef<HTMLButtonElement>(null);
   const focusInP2bRef = useRef(false);
+  const preHandoffActivationKeysRef = useRef<Set<'Enter' | ' '>>(new Set());
+  const blockCarriedStopClickRef = useRef(false);
+  const stopClickClearTimerRef = useRef<number | null>(null);
   const prevP2bStateRef = useRef<{
     active: boolean;
     prepExpired: boolean;
@@ -510,6 +520,8 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const getSnapshot = useCallback(() => player.getStateSnapshot(), [player]);
   const activeState = useSyncExternalStore(subscribe, getSnapshot, getSnapshot) || 'loading';
   const prevActiveStateRef = useRef(activeState);
+  const activeStateRef = useRef(activeState);
+  activeStateRef.current = activeState;
   const subscribeView = useCallback(
     (listener: () => void) => player.subscribeView(listener),
     [player],
@@ -611,6 +623,54 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     micBox?.scrollIntoView?.({ block: 'nearest' });
   }, [activeState, currentMicState, examRoomMode, notesRevision, player, prepExpired]);
 
+  const clearBlockTimer = useCallback(() => {
+    if (stopClickClearTimerRef.current !== null) {
+      window.clearTimeout(stopClickClearTimerRef.current);
+      stopClickClearTimerRef.current = null;
+    }
+  }, []);
+
+  const suppressCarriedStopClick = useCallback(() => {
+    blockCarriedStopClickRef.current = true;
+    clearBlockTimer();
+    stopClickClearTimerRef.current = window.setTimeout(() => {
+      blockCarriedStopClickRef.current = false;
+      stopClickClearTimerRef.current = null;
+    }, 0);
+  }, [clearBlockTimer]);
+
+  useEffect(() => {
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (activeStateRef.current !== 'p2b') return;
+      const key = normalizeActivationKey(event.key);
+      if (key && !event.repeat) {
+        preHandoffActivationKeysRef.current.add(key);
+      }
+    };
+    const onWindowKeyUp = (event: globalThis.KeyboardEvent) => {
+      const key = normalizeActivationKey(event.key);
+      if (!key) return;
+      preHandoffActivationKeysRef.current.delete(key);
+      if (event.target !== p2cStopBtnRef.current) {
+        blockCarriedStopClickRef.current = false;
+      }
+    };
+    const onWindowBlur = () => {
+      preHandoffActivationKeysRef.current.clear();
+      blockCarriedStopClickRef.current = false;
+      clearBlockTimer();
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    window.addEventListener('keyup', onWindowKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown, true);
+      window.removeEventListener('keyup', onWindowKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+      clearBlockTimer();
+    };
+  }, [clearBlockTimer]);
+
   useEffect(() => {
     const prevState = prevActiveStateRef.current;
     prevActiveStateRef.current = activeState;
@@ -623,6 +683,10 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     }
     if (activeState !== 'p2b') {
       focusInP2bRef.current = false;
+    }
+    if (activeState !== 'p2b' && activeState !== 'p2c') {
+      preHandoffActivationKeysRef.current.clear();
+      blockCarriedStopClickRef.current = false;
     }
   }, [activeState]);
   const showLegacyNarrowNotice = !examRoom
@@ -792,6 +856,12 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           onFocus={() => {
             focusInP2bRef.current = true;
           }}
+          onKeyDownCapture={(event) => {
+            const key = normalizeActivationKey(event.key);
+            if (key && !event.repeat) {
+              preHandoffActivationKeysRef.current.add(key);
+            }
+          }}
           onBlur={(event) => {
             const related = event.relatedTarget as Node | null;
             if (related !== null && !p2bRef.current?.contains(related)) {
@@ -840,7 +910,52 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             </details>
           ) : null}
           <canvas id="p2c-canvas" width="600" height="56" className="practice-rec-canvas practice-rec-canvas--p2c" />
-          <button ref={p2cStopBtnRef} type="button" className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold" onClick={() => callPractice('stopP2SpeakingEarly')}><Icon name="square" />Dừng sớm</button>
+          <button
+            ref={p2cStopBtnRef}
+            type="button"
+            className="btn-danger practice-icon-btn practice-p2c-stop w-full py-4 text-sm font-bold"
+            onPointerDown={() => {
+              blockCarriedStopClickRef.current = false;
+            }}
+            onMouseDown={() => {
+              blockCarriedStopClickRef.current = false;
+            }}
+            onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+              const key = normalizeActivationKey(event.key);
+              if (!key) return;
+              if (event.repeat || preHandoffActivationKeysRef.current.has(key)) {
+                event.preventDefault();
+                suppressCarriedStopClick();
+                return;
+              }
+              blockCarriedStopClickRef.current = false;
+            }}
+            onKeyUp={(event: KeyboardEvent<HTMLButtonElement>) => {
+              const key = normalizeActivationKey(event.key);
+              if (!key) return;
+              if (preHandoffActivationKeysRef.current.has(key)) {
+                preHandoffActivationKeysRef.current.delete(key);
+                if (key === ' ') {
+                  event.preventDefault();
+                  suppressCarriedStopClick();
+                } else {
+                  blockCarriedStopClickRef.current = false;
+                }
+              }
+            }}
+            onClick={(event) => {
+              if (
+                blockCarriedStopClickRef.current
+                || (event.detail === 0 && preHandoffActivationKeysRef.current.size > 0)
+              ) {
+                blockCarriedStopClickRef.current = false;
+                return;
+              }
+              callPractice('stopP2SpeakingEarly');
+            }}
+          >
+            <Icon name="square" />Dừng sớm
+          </button>
         </div>
 
         <div id="state-processing" className={stateClass('processing', 'state flex-1 items-center justify-center flex-col gap-6 px-6 text-center')}><div className="spinner" /><div><p id="processing-text" className="practice-processing-text text-base font-semibold">{view.processing.text}</p><p className="practice-processing-sub text-xs mt-2">Vui lòng không đóng trang này</p></div></div>

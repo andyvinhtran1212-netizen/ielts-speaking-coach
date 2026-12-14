@@ -122,4 +122,88 @@ describe('SPK-P2-SR-FOCUS-1 — Part 2 prep->speaking focus handoff & timer role
     expect(p2cTimer.getAttribute('role')).toBe('timer');
     expect(['', 'off'].includes(p2cTimer.getAttribute('aria-live') ?? '')).toBe(true);
   });
+
+  it('(v) ignores carried-over Enter repeat and Space release across "Bo qua" -> p2c handoff, then allows fresh Enter, Space, and mouse click', () => {
+    const { controller } = renderShell('p2b', { examRoomMode: true });
+    const skipBtn = screen.getByRole('button', { name: 'Bỏ qua → Bắt đầu nói ngay' }) as HTMLButtonElement;
+    const stopBtn = screen.getByRole('button', { name: 'Dừng sớm' }) as HTMLButtonElement;
+    const stopEarly = vi.fn();
+    const prevApp = (window as any).PracticeApp;
+    (window as any).PracticeApp = {
+      startP2SpeakingEarly: () => controller.showState('p2c'),
+      stopP2SpeakingEarly: stopEarly,
+    };
+
+    try {
+      skipBtn.focus();
+      fireEvent.keyDown(skipBtn, { key: 'Enter', repeat: false });
+      act(() => {
+        fireEvent.click(skipBtn, { detail: 0 });
+      });
+      expect(document.activeElement).toBe(stopBtn);
+
+      // Held Enter repeats on "Dừng sớm" right after handoff must be suppressed.
+      const repeatEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+      stopBtn.dispatchEvent(repeatEnter);
+      expect(repeatEnter.defaultPrevented).toBe(true);
+      fireEvent.click(stopBtn, { detail: 0 });
+      expect(stopEarly).not.toHaveBeenCalled();
+
+      // Releasing Enter and pressing a fresh Enter activates "Dừng sớm".
+      fireEvent.keyUp(stopBtn, { key: 'Enter' });
+      const freshEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: false, bubbles: true, cancelable: true });
+      stopBtn.dispatchEvent(freshEnter);
+      expect(freshEnter.defaultPrevented).toBe(false);
+      fireEvent.click(stopBtn, { detail: 0 });
+      expect(stopEarly).toHaveBeenCalledTimes(1);
+
+      // Fresh Space and mouse click also activate "Dừng sớm".
+      fireEvent.keyDown(stopBtn, { key: ' ', repeat: false });
+      fireEvent.keyUp(stopBtn, { key: ' ' });
+      fireEvent.click(stopBtn, { detail: 0 });
+      expect(stopEarly).toHaveBeenCalledTimes(2);
+
+      fireEvent.mouseDown(stopBtn);
+      fireEvent.click(stopBtn, { detail: 1 });
+      expect(stopEarly).toHaveBeenCalledTimes(3);
+    } finally {
+      (window as any).PracticeApp = prevApp;
+    }
+  });
+
+  it('(vi) timer expiry from p2b -> p2c keeps focus on "Dừng sớm", blocks Space held across expiry, and does not auto-stop', () => {
+    const { controller, container } = renderShell('p2b', { examRoomMode: true });
+    const notes = container.querySelector('#p2b-notes') as HTMLTextAreaElement;
+    const stopBtn = screen.getByRole('button', { name: 'Dừng sớm' }) as HTMLButtonElement;
+    const stopEarly = vi.fn();
+    const prevApp = (window as any).PracticeApp;
+    (window as any).PracticeApp = {
+      stopP2SpeakingEarly: stopEarly,
+    };
+
+    try {
+      notes.focus();
+      fireEvent.keyDown(notes, { key: ' ', repeat: false });
+      act(() => {
+        controller.showState('p2c');
+      });
+
+      expect(document.activeElement).toBe(stopBtn);
+      expect(stopEarly).not.toHaveBeenCalled();
+
+      const carriedSpaceUp = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+      stopBtn.dispatchEvent(carriedSpaceUp);
+      expect(carriedSpaceUp.defaultPrevented).toBe(true);
+      fireEvent.click(stopBtn, { detail: 0 });
+      expect(stopEarly).not.toHaveBeenCalled();
+
+      // Fresh Space after releasing activates normally.
+      fireEvent.keyDown(stopBtn, { key: ' ', repeat: false });
+      fireEvent.keyUp(stopBtn, { key: ' ' });
+      fireEvent.click(stopBtn, { detail: 0 });
+      expect(stopEarly).toHaveBeenCalledTimes(1);
+    } finally {
+      (window as any).PracticeApp = prevApp;
+    }
+  });
 });
