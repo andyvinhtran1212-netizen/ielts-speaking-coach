@@ -838,6 +838,9 @@ export function ReadingExamSession() {
   const submittingRef = useRef(false);
   const replayedRef = useRef<string | null>(null);
   const serverAnswersRef = useRef<AnswerMap>(new Map());
+  const serverAnswersGenerationRef = useRef(0);
+  const activeAttemptIdRef = useRef<string | null>(null);
+  const questionSaveSeqRef = useRef<Map<number, number>>(new Map());
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
   const ownerRef = useRef<string | null>(null);
@@ -979,6 +982,10 @@ export function ReadingExamSession() {
       setCurrentPart(Number(normalized.test.passages[0]?.passage_order || 1));
       setCurrentQuestion(Number(normalized.test.questions[0]?.q_num || 1));
       answersRef.current = new Map(); setAnswers(new Map()); setAttempt(null); setResumeAvailable(false);
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setPhase('inprogress');
       return;
     }
@@ -1009,6 +1016,9 @@ export function ReadingExamSession() {
     }
     setAdmissionRequired(false);
     setPasswordNeeded(false);
+    activeAttemptIdRef.current = normalized.inProgress ? normalized.inProgress.attempt_id : null;
+    serverAnswersGenerationRef.current += 1;
+    questionSaveSeqRef.current.clear();
     serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
     setPhase('prestart');
     return normalized;
@@ -1027,10 +1037,18 @@ export function ReadingExamSession() {
       caught = error;
     }
     if (!params.share && caught?.status === 409 && caught?.detail?.reason === 'admission_required') {
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setTest(null); setAttempt(null); setResumeAvailable(false); setAdmissionRequired(true); setPhase('prestart');
       return null;
     }
     if (!params.share && isCambridgeCohortDeniedError(caught)) {
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setTest(null); setAttempt(null); setResumeAvailable(false);
       setPasswordNeeded(false); setPasswordWrong(false);
       setCambridgeBlocked(true);
@@ -1039,6 +1057,10 @@ export function ReadingExamSession() {
     }
     if (!params.share && caught?.status === 403 && roomOn) {
       // FR-022: the field is in the page; no window.prompt in the room.
+      activeAttemptIdRef.current = null;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+      serverAnswersRef.current = new Map();
       setTest(null); setAttempt(null); setResumeAvailable(false);
       setPasswordWrong(passwordTriedRef.current);
       setPasswordNeeded(true);
@@ -1113,8 +1135,22 @@ export function ReadingExamSession() {
   }, [anonHeaders, attempt, params?.share, user?.id]);
 
   const saveAnswerTracked = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    const attemptId = attempt?.attempt_id ?? null;
+    const baselineGen = serverAnswersGenerationRef.current;
+    const nextSeq = (questionSaveSeqRef.current.get(qNum) ?? 0) + 1;
+    questionSaveSeqRef.current.set(qNum, nextSeq);
     const reply = await saveAnswer(qNum, value, options);
-    if (attempt) serverAnswersRef.current = new Map(serverAnswersRef.current).set(qNum, value);
+    if (
+      attemptId
+      && activeAttemptIdRef.current === attemptId
+      && serverAnswersGenerationRef.current === baselineGen
+      && questionSaveSeqRef.current.get(qNum) === nextSeq
+      && reply?.attempt_id === attemptId
+    ) {
+      const nextServer = new Map(serverAnswersRef.current);
+      if (value) nextServer.set(qNum, value); else nextServer.delete(qNum);
+      serverAnswersRef.current = nextServer;
+    }
     return reply;
   }, [attempt, saveAnswer]);
 
@@ -1188,6 +1224,11 @@ export function ReadingExamSession() {
     setSubmitOutcome('idle');
     submittingRef.current = false;
     autoSubmittedRef.current = false;
+    if (activeAttemptIdRef.current !== nextAttempt.attempt_id) {
+      activeAttemptIdRef.current = nextAttempt.attempt_id;
+      serverAnswersGenerationRef.current += 1;
+      questionSaveSeqRef.current.clear();
+    }
     setAttempt(nextAttempt);
     setResumeAvailable(false);
     setRemaining(readingRemainingSeconds(nextAttempt.started_at, nextAttempt.time_limit_minutes));
@@ -1595,7 +1636,7 @@ export function ReadingExamSession() {
       throw caught;
     }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
-    if (!fresh || fresh.attempt_id !== attempt.attempt_id) return;
+    if (!fresh || fresh.attempt_id !== attempt.attempt_id || activeAttemptIdRef.current !== attempt.attempt_id) return;
     const server = answersFromRows(fresh.answers);
     const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, unknown> | undefined;
     // Queued answers stay queued (the coordinator is not re-seeded); one that another tab changed meanwhile loses to the server.
@@ -1603,6 +1644,8 @@ export function ReadingExamSession() {
       server, base: serverAnswersRef.current, pending: unsaved?.keys() ?? [], local: answersRef.current,
     });
     for (const qNum of discard) coordinatorRef.current?.discard?.(qNum);
+    serverAnswersGenerationRef.current += 1;
+    questionSaveSeqRef.current.clear();
     serverAnswersRef.current = server;
     answersRef.current = next;
     setAnswers(next);
