@@ -126,6 +126,8 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
 
     const firstCard = container.querySelector('[data-test-id="full-1"]') as HTMLElement;
     expect(firstCard.getAttribute('data-status')).toBe('new');
+    expect(firstCard.querySelector('.lt-card-code')?.textContent).toBe('FULL TEST');
+    expect(firstCard.textContent).not.toContain('FT-1');
     expect(within(firstCard).getByRole('link', { name: /Bắt đầu test/ }).getAttribute('href')).toBe(
       admitCorePlayer('listening_test', { id: 'full-1', from: 'full' }),
     );
@@ -165,17 +167,23 @@ describe('LEGACYJS-0075 W5b behavioral parity', () => {
         items: [
           { id: 'mini-1', test_id: 'MN-1', title: 'MN-1', user_attempt_count: 1, user_submitted_attempt_count: 0 },
           { id: 'mini-2', test_id: 'MN-2', title: 'Mini Section 2', user_attempt_count: 2, user_submitted_attempt_count: 1, user_best_score: 8 },
+          { id: 'mini-blank', test_id: '', title: '', user_attempt_count: 0, user_submitted_attempt_count: 0 },
         ],
       };
     });
 
     const { container } = render(<ListeningMiniTestBehavior />);
-    await screen.findByText('Mini test · MN-1');
+    await screen.findByText('Mini test · Đề 1');
+    expect(screen.getByText('Mini Listening Test')).toBeTruthy();
 
     const card1 = container.querySelector('[data-test-id="mini-1"]') as HTMLElement;
     const card2 = container.querySelector('[data-test-id="mini-2"]') as HTMLElement;
     expect(card1.getAttribute('data-status')).toBe('new');
+    expect(card1.querySelector('.lt-card-code')?.textContent).toBe('MINI TEST');
+    expect(card1.textContent).not.toContain('MN-1');
     expect(card2.getAttribute('data-status')).toBe('done');
+    expect(card2.querySelector('.lt-card-code')?.textContent).toBe('MINI TEST');
+    expect(card2.textContent).not.toContain('MN-2');
     expect(card2.textContent).toContain('8 điểm');
     expect(card2.textContent).not.toContain('8/40');
     expect(within(card1).getByRole('link', { name: /Bắt đầu/ }).getAttribute('href')).toBe(

@@ -1205,3 +1205,14 @@ Under `SPK-MIC-CHECK-1` (`D-190`), `frontend/app/(authed-speaking)/speaking/page
 | Retired source check (`speaking-shell-fidelity.test.mjs:79`) | Replacement (renders `<SpeakingShell />` and `<MicCheck />` via React Testing Library) |
 |---|---|
 | `visibleText` parity for `'Kiểm tra microphone trước khi bắt đầu'` | `frontend/tests/react/mic-check.test.tsx` renders `<SpeakingShell />` (verifying `'🎙 Thử micro 5 giây'`, iPhone note, enabled `#ft-start`, and removal of the static checklist string) alongside interactive `MicCheck` controller, level-meter, playback, `release()`, `revokeObjectURL`, silent/unmeasured, and `permission_denied` tests |
+
+## Listening library title & code-chip cleanup — 2026-12-11 (LIS-TITLE-CODE-1 / D-122)
+
+Under `LIS-TITLE-CODE-1` (`D-122`), `/listening/tests` replaces the legacy `"Cambridge IELTS Full Tests — Aver Learning"` `<title>` with `"Đề Listening đầy đủ — Aver Learning"`, Full and Mini library cards render fixed `"FULL TEST"` / `"MINI TEST"` chips instead of internal `catalogId` codes in `.lt-card-code`, and `miniLessonTitle` is consolidated in `frontend/lib/next-library-item.mjs` so code-like mini test IDs (`MN-1`, `MINI-01`) map to `"Mini test · Đề <N>"` rather than exposing raw codes. Per `TESTPOLICY-0057`, archived HTML fixtures remain immutable and intentional test expectations were updated:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/listening-tests.html': 'Đề Listening đầy đủ — Aver Learning'` to `TITLE_EQUALITY_EXCEPTIONS` | Pins `frontend/app/(authed-listening)/listening/tests/page.tsx` `metadata.title` while keeping archived legacy HTML unchanged |
+| `frontend/tests/react/listening-library-loading-navigation.test.tsx` | Replaced `.lt-card-code` `ILR-LIS-*` order check with `data-test-id` natural-order check (`foundation, test1, test2, test30`) + `'MINI TEST'` chip checks and absence of raw `ILR-LIS-*` codes | Verifies natural lesson ordering and verifies raw catalog codes do not leak onto Mini cards |
+| `frontend/tests/react/listening-w5b-behavior.test.tsx` & `frontend/tooling/verify-listening-mini-test-flow.mjs` | Updated `'Mini test · MN-1'` / `'Mini test · MINI-01'` fallback assertions to `'Mini test · Đề 1'` and added `'FULL TEST'` / `'MINI TEST'` `.lt-card-code` checks without raw `FT-1` / `MN-1` / `MN-2` codes | Verifies single-source `miniLessonTitle` naming and fixed card chips across React and browser flow gates |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired stale source-reading regex `assert.match(BEHAVIOR, /: 'Mini Listening Test'/)` after moving `miniLessonTitle` to `frontend/lib/next-library-item.mjs` (`TESTPOLICY-0057`) | Replaced by `next-library-item.test.mjs` `miniLessonTitle` unit assertions + `listening-w5b-behavior.test.tsx` DOM rendering of `'Mini Listening Test'` for empty/missing `test_id` |
