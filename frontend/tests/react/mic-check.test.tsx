@@ -263,15 +263,21 @@ describe('D-190 integration in /speaking and MockExamRoom', () => {
   });
 
   function installFakeMedia() {
-    const trackStop = vi.fn();
-    let resolveMedia!: (stream: unknown) => void;
-    const stream = {
-      active: true,
-      getTracks: () => [{ stop: trackStop }],
-    };
+    const requests: Array<{
+      trackStop: ReturnType<typeof vi.fn>;
+      resolve: () => void;
+    }> = [];
     const getUserMedia = vi.fn(
       () => new Promise((resolve) => {
-        resolveMedia = resolve;
+        const trackStop = vi.fn();
+        const stream = {
+          active: true,
+          getTracks: () => [{ stop: trackStop }],
+        };
+        requests.push({
+          trackStop,
+          resolve: () => resolve(stream),
+        });
       }),
     );
     const recorderInstances: Array<{
@@ -292,6 +298,7 @@ describe('D-190 integration in /speaking and MockExamRoom', () => {
         }),
         stop: vi.fn(() => {
           rec.state = 'inactive';
+          rec.ondataavailable?.({ data: new Blob(['audio-chunk'], { type: 'audio/webm' }) });
           rec.onstop?.();
         }),
       };
@@ -313,11 +320,17 @@ describe('D-190 integration in /speaking and MockExamRoom', () => {
       value: MediaRecorderMock,
     });
     return {
-      trackStop,
+      requests,
+      get trackStop() {
+        return requests[requests.length - 1]?.trackStop;
+      },
       getUserMedia,
       MediaRecorderMock,
       recorderInstances,
-      resolveStream: () => resolveMedia(stream),
+      resolveStream: (index?: number) => {
+        const target = requests[index ?? requests.length - 1];
+        target?.resolve();
+      },
     };
   }
 
@@ -499,5 +512,82 @@ describe('D-190 integration in /speaking and MockExamRoom', () => {
 
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  });
+
+  it('keeps a new permission attempt B recording and playable when cancelled attempt A resolves late', async () => {
+    const media = installFakeMedia();
+    render(<SpeakingShell />);
+    const fulltestTab = document.getElementById('tab-fulltest')!;
+    fulltestTab.classList.add('active');
+
+    // Attempt A starts and leaves permission prompt pending.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    expect(media.getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Cancel attempt A by leaving tab, then return and start attempt B.
+    await act(async () => {
+      fulltestTab.classList.remove('active');
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fulltestTab.classList.add('active');
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    expect(media.getUserMedia).toHaveBeenCalledTimes(2);
+
+    // Attempt B permission resolves and starts recording.
+    await act(async () => {
+      media.resolveStream(1);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(media.recorderInstances).toHaveLength(1));
+
+    // Late permission resolution for cancelled attempt A must stop A's track without disrupting B.
+    await act(async () => {
+      media.resolveStream(0);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(media.requests[0].trackStop).toHaveBeenCalledTimes(1);
+    expect(media.requests[1].trackStop).not.toHaveBeenCalled();
+    expect(media.recorderInstances).toHaveLength(1);
+    expect(screen.getByRole('progressbar', { name: 'Mức âm micro' })).toBeTruthy();
+
+    // Attempt B finishes recording and can play back its recorded preview.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Dừng thử' }));
+    });
+    await waitFor(() => expect(screen.getByLabelText('Nghe lại bản thử micro')).toBeTruthy());
+    expect(media.recorderInstances[0].stop).toHaveBeenCalledTimes(1);
+    expect(media.requests[1].trackStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets immediately to idle when clicking Dừng thử while getUserMedia permission is pending', async () => {
+    const media = installFakeMedia();
+    render(<MicCheck />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Thử micro 5 giây/ }));
+    });
+    expect(media.getUserMedia).toHaveBeenCalledTimes(1);
+    const stopBtn = screen.getByRole('button', { name: 'Dừng thử' });
+
+    await act(async () => {
+      fireEvent.click(stopBtn);
+    });
+    expect(screen.getByRole('button', { name: /Thử micro 5 giây/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Dừng thử' })).toBeNull();
+
+    // Late permission resolution after stop must clean up its tracks and stay idle.
+    await act(async () => {
+      media.resolveStream(0);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(media.requests[0].trackStop).toHaveBeenCalledTimes(1);
+    expect(media.MediaRecorderMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /Thử micro 5 giây/ })).toBeTruthy();
   });
 });

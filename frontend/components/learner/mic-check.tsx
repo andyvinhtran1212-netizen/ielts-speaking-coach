@@ -94,6 +94,7 @@ export function MicCheck({
   const framesRef = useRef<FrameSample[]>([]);
   const mountedRef = useRef(true);
   const checkTokenRef = useRef(0);
+  const pendingTokenRef = useRef<number | null>(null);
 
   const [phase, setPhase] = useState<CheckPhase>('idle');
   const [secondsLeft, setSecondsLeft] = useState(maxSeconds);
@@ -123,8 +124,10 @@ export function MicCheck({
   }, []);
 
   const cancelCheck = useCallback(() => {
+    pendingTokenRef.current = null;
     checkTokenRef.current += 1;
     releaseAll();
+    controllerRef.current = null;
     framesRef.current = [];
     if (!mountedRef.current) return;
     setSecondsLeft(maxSeconds);
@@ -193,6 +196,7 @@ export function MicCheck({
 
   const startCheck = async () => {
     const token = ++checkTokenRef.current;
+    pendingTokenRef.current = token;
     clearSampler();
     revokeAudioUrl();
     setAudioUrl(null);
@@ -202,10 +206,12 @@ export function MicCheck({
     setSecondsLeft(maxSeconds);
     framesRef.current = [];
 
-    if (!controllerRef.current) {
-      controllerRef.current = createController();
+    const prevController = controllerRef.current;
+    const controller = createController();
+    controllerRef.current = controller;
+    if (prevController && prevController !== controller) {
+      prevController.release();
     }
-    const controller = controllerRef.current;
 
     const sampleFrame = (buf: Uint8Array | null) => {
       if (!mountedRef.current || token !== checkTokenRef.current) return;
@@ -223,11 +229,13 @@ export function MicCheck({
           setSecondsLeft(Math.max(0, maxSeconds - elapsed));
         },
         onRecorded: (blob) => {
-          clearSampler();
           if (!mountedRef.current || token !== checkTokenRef.current) {
-            controller.release();
+            if (controller !== controllerRef.current) {
+              controller.release();
+            }
             return;
           }
+          clearSampler();
           const recordedBlob = controller.getBlob() || blob;
           const nextUrl = recordedBlob && typeof URL.createObjectURL === 'function'
             ? URL.createObjectURL(recordedBlob)
@@ -244,7 +252,17 @@ export function MicCheck({
           setPhase('recorded');
         },
       });
-      if (!mountedRef.current || token !== checkTokenRef.current || document.hidden || document.visibilityState === 'hidden') {
+      if (pendingTokenRef.current === token) {
+        pendingTokenRef.current = null;
+      }
+      if (!mountedRef.current || token !== checkTokenRef.current) {
+        // Stale attempt must never call cancelCheck(), which would tear down a newer attempt.
+        if (controller !== controllerRef.current) {
+          controller.release();
+        }
+        return;
+      }
+      if (document.hidden || document.visibilityState === 'hidden') {
         cancelCheck();
         return;
       }
@@ -257,9 +275,17 @@ export function MicCheck({
       sampleFrame(buf);
       sampleTimerRef.current = window.setInterval(() => sampleFrame(buf), frameIntervalMs);
     } catch (caught: unknown) {
+      if (pendingTokenRef.current === token) {
+        pendingTokenRef.current = null;
+      }
+      if (!mountedRef.current || token !== checkTokenRef.current) {
+        if (controller !== controllerRef.current) {
+          controller.release();
+        }
+        return;
+      }
       clearSampler();
       controller.release();
-      if (!mountedRef.current || token !== checkTokenRef.current) return;
       const message = caught instanceof Error ? caught.message : String(caught || 'Không thể mở microphone.');
       setErrorMessage(message);
       setPhase('error');
@@ -267,6 +293,10 @@ export function MicCheck({
   };
 
   const stopCheck = () => {
+    if (pendingTokenRef.current === checkTokenRef.current) {
+      cancelCheck();
+      return;
+    }
     clearSampler();
     controllerRef.current?.stop();
   };
