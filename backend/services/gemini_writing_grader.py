@@ -1711,6 +1711,10 @@ class GeminiWritingGrader:
                 for key in ("original", "rewritten", "improved", "explanation", "technique")
                 if isinstance((val := item.get(key)), str) and val.strip()
             }
+            if "rewritten" not in cleaned and "improved" not in cleaned:
+                upgraded = item.get("upgraded")
+                if isinstance(upgraded, str) and upgraded.strip():
+                    cleaned["rewritten"] = upgraded
             has_rewrite = "rewritten" in cleaned or "improved" in cleaned
             if ("original" in cleaned and has_rewrite) if require_both else ("original" in cleaned or has_rewrite):
                 valid.append(cleaned)

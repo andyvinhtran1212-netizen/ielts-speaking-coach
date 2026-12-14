@@ -1791,6 +1791,39 @@ def test_mixed_sentence_structure_survives_grounding_coverage_and_exports():
         )
         assert len(ex_docx) > 0
 
+    # Legacy `upgraded` alias (writing-renderers.js:283) normalizes to `rewritten` and survives L4 coverage/grounding/HTML/DOCX.
+    upgraded_parsed = grader._parse_response(
+        json.dumps({
+            **base_payload,
+            "sentenceStructureAnalysis": {
+                "sentenceUpgrades": [{"original": "I has been study", "upgraded": "I have been studying"}],
+            },
+        }),
+        schema=GeneratedWritingFeedback,
+    )
+    assert upgraded_parsed.sentenceStructureAnalysis == {
+        "sentenceUpgrades": [{"original": "I has been study", "rewritten": "I have been studying"}],
+    }
+    assert validate_level_coverage(upgraded_parsed, level=4, task_type="task2") == []
+    validate_writing_grounding(upgraded_parsed, essay)
+    upgraded_html = render_feedback_html(
+        feedback=upgraded_parsed,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+    )
+    assert "I have been studying" in upgraded_html
+    upgraded_docx, _ = render_essay_to_docx(
+        feedback=upgraded_parsed,
+        essay_text=essay,
+        prompt_text="Discuss study habits.",
+        task_type="task2",
+        student_name="Test Learner",
+        student_code="ST001",
+    )
+    assert len(upgraded_docx) > 0
+
 
 def test_validated_text_grounds_sentence_examples_and_drops_blank_lexical_rows():
     from models.writing_feedback import GeneratedWritingFeedback, validate_level_coverage
