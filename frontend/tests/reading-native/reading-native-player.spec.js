@@ -33,6 +33,7 @@ test('rehydrates the canonical server attempt and continues its timer', async ({
 
 test('starts, autosaves and submits the complete in-memory answer set', async ({ page }) => {
   let submittedBody = null;
+  const savedAnswers = new Map();
   const { calls } = await installReadingHarness(page, {
     handleApi: async ({ route, request, url }) => {
       if (request.method() === 'POST' && url.pathname === '/api/reading/test/RD-NATIVE-1/attempts') {
@@ -40,7 +41,11 @@ test('starts, autosaves and submits the complete in-memory answer set', async ({
         return true;
       }
       if (request.method() === 'PATCH' && url.pathname === `/api/reading/test/attempts/${ATTEMPT}/answers`) {
-        await route.fulfill({ json: { attempt_id: ATTEMPT, answered: 1 }, headers: cors });
+        const body = request.postDataJSON();
+        if (body && typeof body.q_num === 'number') {
+          savedAnswers.set(body.q_num, body.user_answer);
+        }
+        await route.fulfill({ json: { attempt_id: ATTEMPT, answered: savedAnswers.size }, headers: cors });
         return true;
       }
       if (request.method() === 'POST' && url.pathname === `/api/reading/test/attempts/${ATTEMPT}/submit`) {
@@ -66,14 +71,26 @@ test('starts, autosaves and submits the complete in-memory answer set', async ({
   await page.getByLabel('Answer 1').fill('first idea');
   await page.getByRole('radiogroup', { name: 'Answer 2', exact: true }).getByRole('radio', { name: 'TRUE', exact: true }).check();
   await page.getByRole('radio', { name: /First/ }).check();
-  await expect.poll(() => calls.filter((call) => call.method === 'PATCH').length).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => savedAnswers.size).toBe(3);
+  expect([...savedAnswers.entries()].sort((a, b) => a[0] - b[0])).toEqual([
+    [1, 'first idea'],
+    [2, 'TRUE'],
+    [3, 'A'],
+  ]);
   await submitAnswers(page);
   await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
-  expect(submittedBody.answers).toEqual([
-    { q_num: 1, user_answer: 'first idea' },
-    { q_num: 2, user_answer: 'TRUE' },
-    { q_num: 3, user_answer: 'A' },
-  ]);
+  // D-203 (#3217): non-room submit() sends only un-ACKed or server-diverged answers,
+  // omitting answers already acknowledged by PATCH for the active attempt.
+  expect(submittedBody.answers).toEqual(
+    ROOM_ON
+      ? [
+          { q_num: 1, user_answer: 'first idea' },
+          { q_num: 2, user_answer: 'TRUE' },
+          { q_num: 3, user_answer: 'A' },
+        ]
+      : [],
+  );
+  expect(calls.filter((call) => call.method === 'PATCH').length).toBeGreaterThanOrEqual(3);
 });
 
 test('anonymous share boot and save carry the minted capability token', async ({ page }) => {
