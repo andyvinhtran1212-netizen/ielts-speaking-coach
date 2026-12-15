@@ -127,4 +127,60 @@ describe('SpeakingPaceTrendCard (SPK-PACE-TREND-1)', () => {
     await waitFor(() => expect(getWith).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
   });
+
+  it('clears stale A snapshot immediately on A -> B -> A account switch while A re-fetch is pending', async () => {
+    let resolveSecondA!: (value: Payload) => void;
+    let callCount = 0;
+    const getWith = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve({
+          current_days: 30,
+          previous_days: 30,
+          min_samples: 5,
+          parts: [{ part: 2, current: { median_wpm: 132, sample_count: 6 }, previous: null }],
+        } satisfies Payload);
+      }
+      if (callCount === 2) {
+        return Promise.resolve({
+          current_days: 30,
+          previous_days: 30,
+          min_samples: 5,
+          parts: [],
+        } satisfies Payload);
+      }
+      return new Promise<Payload>((resolve) => {
+        resolveSecondA = resolve;
+      });
+    });
+    (window as unknown as { api: unknown }).api = { getWith };
+
+    const { rerender } = render(<SpeakingPaceTrendCard />);
+    expect(await screen.findByText('132 từ/phút (6 câu; 30 ngày trước chưa đủ 5 câu)')).toBeTruthy();
+
+    await act(async () => {
+      authState.user = { id: 'u-2', email: 'u2@example.com' };
+      rerender(<SpeakingPaceTrendCard />);
+    });
+    await waitFor(() => expect(getWith).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
+
+    await act(async () => {
+      authState.user = { id: 'u-1', email: 'u1@example.com' };
+      rerender(<SpeakingPaceTrendCard />);
+    });
+    await waitFor(() => expect(getWith).toHaveBeenCalledTimes(3));
+    // Must stay hidden while u-1 re-fetch is still pending (no stale 132 từ/phút snapshot).
+    expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
+
+    await act(async () => {
+      resolveSecondA({
+        current_days: 30,
+        previous_days: 30,
+        min_samples: 5,
+        parts: [{ part: 2, current: { median_wpm: 141, sample_count: 8 }, previous: null }],
+      });
+    });
+    expect(await screen.findByText('141 từ/phút (8 câu; 30 ngày trước chưa đủ 5 câu)')).toBeTruthy();
+  });
 });

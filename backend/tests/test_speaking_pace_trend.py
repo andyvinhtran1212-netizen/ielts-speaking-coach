@@ -280,10 +280,16 @@ def test_fetch_marks_keeps_two_arg_default_signature_and_http_route_works():
     async def _active():
         return None
 
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _NOW if tz is not None else _NOW.replace(tzinfo=None)
+
     app.dependency_overrides[require_active_learner] = _active
     try:
         with patch.object(mod, "supabase_admin", db2), \
-             patch.object(mod, "get_supabase_user", side_effect=_auth):
+             patch.object(mod, "get_supabase_user", side_effect=_auth), \
+             patch.object(mod, "datetime", _FixedDatetime):
             res_ok = client.get(
                 "/api/speaking/pace-trend",
                 headers={"Authorization": "Bearer test-token"},

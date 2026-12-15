@@ -18,16 +18,20 @@ export type PaceTrendPayload = ApiGetJson<'/api/speaking/pace-trend'>;
 const DEFAULT_MIN_SAMPLES = 5;
 
 type CardState =
-  | { status: 'resolved'; accountId: string; payload: PaceTrendPayload }
-  | { status: 'hidden'; accountId: string };
+  | { status: 'resolved'; payload: PaceTrendPayload }
+  | { status: 'hidden' };
 
 export function SpeakingPaceTrendCard() {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  if (!accountId) return null;
+  return <SpeakingPaceTrendCardInner key={accountId} accountId={accountId} />;
+}
+
+function SpeakingPaceTrendCardInner({ accountId }: { accountId: string }) {
   const [cardState, setCardState] = useState<CardState | null>(null);
 
   useEffect(() => {
-    if (!accountId) return undefined;
     const controller = new AbortController();
     let disposed = false;
 
@@ -47,11 +51,11 @@ export function SpeakingPaceTrendCard() {
           { noRedirect: true },
         );
         if (!disposed && !controller.signal.aborted && payload) {
-          setCardState({ status: 'resolved', accountId, payload });
+          setCardState({ status: 'resolved', payload });
         }
       } catch {
         if (disposed || controller.signal.aborted) return;
-        setCardState({ status: 'hidden', accountId });
+        setCardState({ status: 'hidden' });
       }
     })();
 
@@ -61,7 +65,7 @@ export function SpeakingPaceTrendCard() {
     };
   }, [accountId]);
 
-  if (!accountId || !cardState || cardState.accountId !== accountId || cardState.status !== 'resolved') {
+  if (!cardState || cardState.status !== 'resolved') {
     return null;
   }
 
