@@ -696,6 +696,44 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     expect(btn.textContent).toBe('■ Dừng');
   });
 
+  it('reuses retained audio synchronously on second tap when settled 80ms within the 0.1s window (42.42s for 42.50s)', async () => {
+    runtime.nextAudioInit.push((audio) => {
+      audio.readyState = 0;
+      audio.duration = 75;
+      audio.asyncSeek = true;
+      audio.clampSeekTo = 42.42;
+    });
+    runtime.nextPlayPlans = [
+      () => Promise.reject(Object.assign(new Error('Autoplay blocked'), { name: 'NotAllowedError' })),
+      'resolve',
+    ];
+
+    await renderResult();
+    const btn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    const audio = runtime.audioInstances[0];
+    await act(async () => {
+      audio.readyState = 1;
+      audio.emit('loadedmetadata');
+      audio.seeking = false;
+      audio.emit('seeked');
+      await Promise.resolve();
+    });
+    expect(audio.currentTime).toBe(42.42);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(runtime.getSessionAudioUrls).toHaveBeenCalledTimes(1);
+
+    // Second tap must invoke play() synchronously inside fireEvent.click before any microtask flush.
+    fireEvent.click(btn);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(audio.seeking).toBe(false);
+    expect(runtime.audioInstances).toHaveLength(1);
+    expect(runtime.getSessionAudioUrls).toHaveBeenCalledTimes(1);
+    expect(audio.muted).toBe(false);
+  });
+
   it('rejects 0 < startSeconds <= 0.1 clamped to 0s and forward-clamped seeks firing timeupdate before seeked', async () => {
     // (a) startSeconds = 0.08 clamped to 0s must abort instead of playing unmuted from 0s.
     runtime.session = makeSession({

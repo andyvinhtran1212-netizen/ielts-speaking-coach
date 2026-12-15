@@ -1497,6 +1497,7 @@ function ResultContent({
         if (!isActiveAttempt()) return;
         failed = true;
         audio.pause();
+        audio.src = '';
         cleanupHandlers();
         if (alive.current) {
           setActiveAudio('');
@@ -1523,6 +1524,8 @@ function ResultContent({
           showToast('Trình duyệt chặn tự phát — hãy bấm lại để nghe đoạn này.');
           return;
         }
+        audio.pause();
+        audio.src = '';
         cleanupHandlers();
         if (!alive.current || playbackSeqRef.current !== attemptId) return;
         if (!allowResign || !sessionId || !questionId) {
@@ -1606,16 +1609,15 @@ function ResultContent({
         const hasOutOfRangeDuration = () => (
           Number.isFinite(audio.duration) && audio.duration < segment.startSeconds
         );
+        const isSettledWithinWindow = (settled: number, target: WeakWordWindow) => (
+          Number.isFinite(settled)
+          && settled > 0
+          && Math.abs(settled - target.startSeconds) <= 0.1
+          && settled < target.stopSeconds
+        );
         const verifySettledAndPlay = () => {
           if (!isActiveAttempt()) return;
-          const settled = Number(audio.currentTime);
-          if (
-            hasOutOfRangeDuration()
-            || !Number.isFinite(settled)
-            || settled <= 0
-            || Math.abs(settled - segment.startSeconds) > 0.1
-            || settled >= segment.stopSeconds
-          ) {
+          if (hasOutOfRangeDuration() || !isSettledWithinWindow(Number(audio.currentTime), segment)) {
             abortSeekUnavailable();
             return;
           }
@@ -1627,14 +1629,7 @@ function ResultContent({
             abortSeekUnavailable();
             return;
           }
-          const alreadySettled = Number(audio.currentTime);
-          if (
-            !audio.seeking
-            && Number.isFinite(alreadySettled)
-            && alreadySettled > 0
-            && Math.abs(alreadySettled - segment.startSeconds) <= 0.05
-            && alreadySettled < segment.stopSeconds
-          ) {
+          if (!audio.seeking && isSettledWithinWindow(Number(audio.currentTime), segment)) {
             beginAudiblePlay();
             return;
           }
