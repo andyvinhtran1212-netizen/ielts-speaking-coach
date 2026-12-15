@@ -1072,6 +1072,7 @@ def _fetch_in_progress_payload(
         # EXAMREAD-0067 FR-005: the server decides, with the exact comparison
         # `submit` applies, whether this attempt can still be handed in.
         "submit_deadline_passed": _submit_deadline_passed(row, test),
+        "server_now":         datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -1347,6 +1348,7 @@ async def start_shared_reading_test_attempt(
         "time_limit_minutes": test.get("time_limit_minutes") or 60,
         "resume_expires_at":  expires_at,
         "renderer_affinity":   None if affinity_aware else "legacy",
+        "server_now":         datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -1517,6 +1519,7 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
             "time_limit_minutes": test["time_limit_minutes"],
             "resume_expires_at":  expires_at,
             "renderer_affinity":   None if affinity_aware else "legacy",
+            "server_now":         datetime.now(timezone.utc).isoformat(),
         }
 
     logger.error(
