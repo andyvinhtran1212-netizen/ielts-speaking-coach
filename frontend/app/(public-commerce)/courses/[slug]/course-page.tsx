@@ -226,7 +226,11 @@ function BottomBar({ course, state, signedIn }: { course: CourseDetail; state: P
         <p className={styles.barTitle}>{shortName(course)}</p>
         <p className={styles.muted}>{fee ? `Học phí ${fee}` : opensOn ? `Dự kiến mở: ${opensOn}` : label}</p>
       </div>
-      {primary ? <Button href={primary.href} variant="primary">{primary.label}</Button> : null}
+      {primary ? (
+        state === 'upcoming'
+          ? <span data-open-alert-bar-action=""><Button href={primary.href} variant="primary">{primary.label}</Button></span>
+          : <Button href={primary.href} variant="primary">{primary.label}</Button>
+      ) : null}
     </div>
   );
 }

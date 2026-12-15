@@ -307,8 +307,14 @@ it('D-173 page + 503 open_alerts_unavailable: renders plain paragraph and "Thử
   expect(screen.queryByRole('alert')).toBeNull();
   expect(calls).toEqual([['GET', '/api/me/open-alerts']]);
 
+  let releaseRetry!: () => void;
+  holdGet = new Promise<void>((resolve) => { releaseRetry = resolve; });
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
-  expect(await screen.findByRole('button', SUBSCRIBE)).toBeTruthy();
+  const loadingBtn = await screen.findByRole('button', SUBSCRIBE);
+  expect((loadingBtn as HTMLButtonElement).disabled).toBe(true);
+  holdGet = null;
+  await act(async () => { releaseRetry(); });
+  await waitFor(() => expect((screen.getByRole('button', SUBSCRIBE) as HTMLButtonElement).disabled).toBe(false));
   expect(calls).toEqual([['GET', '/api/me/open-alerts'], ['GET', '/api/me/open-alerts']]);
 });
 

@@ -26,6 +26,7 @@ function viewer(course: CourseDetail, patch: Partial<CourseDetail['viewer']>, ex
 let calls: string[];
 let detail: Record<string, unknown>;
 let mine: Record<string, unknown>;
+let openAlertsAnswer: unknown;
 let detailHolds: Record<string, Promise<void>>;
 let detailRequests: [string, unknown][];
 
@@ -34,6 +35,7 @@ beforeEach(() => {
   calls = [];
   detail = {};
   mine = {};
+  openAlertsAnswer = { slugs: [] };
   detailHolds = {};
   detailRequests = [];
   auth.status = 'signed-out';
@@ -42,7 +44,10 @@ beforeEach(() => {
     getWith: async (path: string, _headers: unknown, options: unknown) => {
       const who = auth.id;
       calls.push(`GET ${path}`);
-      if (path === '/api/me/open-alerts') return { slugs: [] };
+      if (path === '/api/me/open-alerts') {
+        if (openAlertsAnswer instanceof Error) throw openAlertsAnswer;
+        return openAlertsAnswer;
+      }
       if (path === '/api/me/courses') return mine[who] ?? { items: [], content_visible_until: null };
       detailRequests.push([who, options]);
       if (detailHolds[who]) await detailHolds[who];
@@ -299,4 +304,22 @@ it('the mail unsubscribe strip is mounted on the course page', async () => {
   render(<CoursePage course={OPEN} />);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(window.location.hash).toBe('');
+});
+
+it('D-173 upcoming course + 503 open_alerts_unavailable: marks BottomBar CTA inside .page alongside unavailable notice', async () => {
+  auth.status = 'signed-in';
+  const upcoming: CourseDetail = { ...BARE, status: 'upcoming', expected_open_on: '2027-01-15' };
+  detail['learner-a'] = upcoming;
+  openAlertsAnswer = Object.assign(new Error('503'), {
+    status: 503,
+    detail: { error_code: 'open_alerts_unavailable', message: 'table missing' },
+  });
+
+  const { container } = render(<CoursePage course={upcoming} />);
+  await screen.findByText('Tính năng nhận báo khi mở chưa dùng được lúc này.');
+
+  expect(container.querySelector('[data-open-alert="unavailable"]')).toBeTruthy();
+  const barAction = container.querySelector('[data-course-bar] [data-open-alert-bar-action]');
+  expect(barAction).toBeTruthy();
+  expect(barAction?.textContent).toContain('Báo cho tôi khi mở');
 });

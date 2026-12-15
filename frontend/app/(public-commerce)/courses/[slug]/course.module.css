@@ -172,6 +172,7 @@
 
 /* The bar must not cover the keyboard while the alert email is being typed. */
 .page:has(form[data-open-alert] input:focus) .bar { display: none; }
+.page:has([data-open-alert='unavailable']) [data-open-alert-bar-action] { display: none; }
 
 @media (min-width: 1024px) {
   .page { padding-bottom: var(--av2-space-10); }
