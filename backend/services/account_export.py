@@ -918,15 +918,22 @@ async def collect_recordings(
     """
     prefix = f"{user_id}/"
     prefix_lower = prefix.lower()
+
+    def _norm_object_key(path: str) -> str:
+        stripped = path.strip()
+        if len(stripped) >= len(prefix) and stripped[:len(prefix)].lower() == prefix_lower:
+            return prefix_lower + stripped[len(prefix):]
+        return stripped
+
     excluded_sids = {str(s).strip().lower() for s in excluded_session_ids if s}
-    excluded_obj_paths = {str(p).strip().lower() for p in excluded_paths if p}
+    excluded_obj_paths = {_norm_object_key(str(p)) for p in excluded_paths if p}
 
     def _is_withheld_object(path: str) -> bool:
-        norm_path = path.strip().lower()
-        if norm_path in excluded_obj_paths:
+        if _norm_object_key(path) in excluded_obj_paths:
             return True
-        if norm_path.startswith(prefix_lower):
-            session_part = norm_path[len(prefix_lower):].split("/", 1)[0]
+        path_lower = path.strip().lower()
+        if path_lower.startswith(prefix_lower):
+            session_part = path_lower[len(prefix_lower):].split("/", 1)[0]
             if session_part in excluded_sids:
                 return True
         return False

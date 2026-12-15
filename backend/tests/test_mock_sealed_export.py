@@ -615,12 +615,14 @@ def test_recording_exclusion_handles_mixed_case_session_uuid_and_both_path_and_u
     from services import recording_audio
 
     monkeypatch.setattr(recording_audio.settings, "SUPABASE_URL", "https://proj.supabase.co")
-    sess_lower = "11111111-1111-1111-1111-111111111111"
+    sess_lower = "a1b2c3d4-e5f6-4789-abcd-ef0123456789"
     sess_upper = sess_lower.upper()
+    assert sess_upper != sess_lower
     storage = _FakeStorage()
     storage.objects[("audio-responses", f"{U1}/{sess_upper}/q1.webm")] = b"sealed-mixed-case-dir"
     storage.objects[("audio-responses", f"{U1}/custom/from-storage-path.webm")] = b"sealed-storage-path"
-    storage.objects[("audio-responses", f"{U1}/legacy/from-audio-url.webm")] = b"sealed-audio-url"
+    storage.objects[("audio-responses", f"{U1}/legacy/Take.WEBM")] = b"sealed-audio-url"
+    storage.objects[("audio-responses", f"{U1}/legacy/take.webm")] = b"free-case-variant"
     storage.objects[("audio-responses", f"{U1}/sess-free/q1.webm")] = b"free-audio"
 
     data = {
@@ -636,7 +638,12 @@ def test_recording_exclusion_handles_mixed_case_session_uuid_and_both_path_and_u
                 "id": "resp-sealed-both",
                 "session_id": sess_lower,
                 "audio_storage_path": f"{U1}/custom/from-storage-path.webm",
-                "audio_url": f"https://proj.supabase.co/storage/v1/object/sign/audio-responses/{U1}/legacy/from-audio-url.webm?token=abc",
+                "audio_url": f"https://proj.supabase.co/storage/v1/object/sign/audio-responses/{U1}/legacy/Take.WEBM?token=abc",
+            },
+            {
+                "id": "resp-free-case",
+                "session_id": "sess-free",
+                "audio_storage_path": f"{U1}/legacy/take.webm",
             },
             {
                 "id": "resp-free",
@@ -649,7 +656,7 @@ def test_recording_exclusion_handles_mixed_case_session_uuid_and_both_path_and_u
     left_out, withheld_sids, withheld_paths = ex._partition_sealed_mock(data, [])
     assert sess_lower in withheld_sids
     assert f"{U1}/custom/from-storage-path.webm" in withheld_paths
-    assert f"{U1}/legacy/from-audio-url.webm" in withheld_paths
+    assert f"{U1}/legacy/Take.WEBM" in withheld_paths
 
     audio, audio_skipped = asyncio.run(ex.collect_recordings(
         engine=object(),
@@ -659,7 +666,10 @@ def test_recording_exclusion_handles_mixed_case_session_uuid_and_both_path_and_u
         excluded_session_ids=withheld_sids,
         excluded_paths=withheld_paths,
     ))
-    assert list(audio.keys()) == [f"{U1}/sess-free/q1.webm"]
+    assert sorted(audio.keys()) == [
+        f"{U1}/legacy/take.webm",
+        f"{U1}/sess-free/q1.webm",
+    ]
     assert audio_skipped == []
     assert left_out == [{"part": "mock_exam", "sitting_id": "sit-sealed", "reason": "results_not_published"}]
 
