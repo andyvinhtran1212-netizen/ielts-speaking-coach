@@ -642,4 +642,126 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
     expect(sessionStorage.getItem(key)).toBeNull();
     second.unmount();
   });
+
+  it('clears and blocks recreating reading-hl:{oldId} when auto-submit retry sees state === not_in_progress with withheld /review', async () => {
+    Object.assign(window, {
+      __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
+    });
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    const p1Len = renderedPassageLength(1, 'First Passage', '<p>Alpha <em>beta</em> gamma delta epsilon.</p>');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
+
+    const test = makeTwoPassageTest();
+    let serverInProgress: ReturnType<typeof makeAttempt> | null = makeAttempt({
+      attempt_id: 'attempt-hl-1',
+      // 1s remaining so auto-submit fires immediately after entering Exam Room.
+      started_at: new Date(Date.now() - (60 * 60_000 - 1_000)).toISOString(),
+    });
+    let submitCalled = false;
+    const getWith = vi.fn(async (url: string) => {
+      if (url.includes('/boot')) return { test, in_progress: serverInProgress };
+      if (url.includes('/review')) {
+        throw Object.assign(new Error('Forbidden'), { status: 403 });
+      }
+      return {};
+    });
+    const postWith = vi.fn(async (url: string) => {
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      if (url.endsWith('/submit')) {
+        submitCalled = true;
+        // Server committed the submit, then reply was lost before reaching client.
+        serverInProgress = null;
+        throw new Error('Network connection lost');
+      }
+      return { attempt_id: 'attempt-hl-1' };
+    });
+    const patchWith = vi.fn(async (_url: string, body: { q_num: number }) => ({
+      attempt_id: 'attempt-hl-1',
+      q_num: body.q_num,
+    }));
+    Object.assign(window, { api: { get: vi.fn(), getWith, postWith, patchWith } });
+
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    await waitFor(() => expect(submitCalled).toBe(true), { timeout: 3_000 });
+
+    // Trigger retry immediately via online event -> /review returns 403, /boot returns in_progress: null.
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull(), { timeout: 3_000 });
+    await waitFor(() => expect(activeHighlightTexts()).toEqual([]));
+
+    const stalePane = document.querySelector('.reading-room-palette') as HTMLElement | null;
+    if (stalePane) {
+      selectPhrase(stalePane, 'Alpha');
+      fireEvent.mouseUp(stalePane, { clientX: 80, clientY: 120 });
+      expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
+    }
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
+  it('rebuilds Exam Room passage & question highlights when viewport crosses SplitPane 1280px <-> 850px breakpoint', async () => {
+    const originalWidth = window.innerWidth;
+    const setViewportWidth = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+      window.dispatchEvent(new Event('resize'));
+    };
+
+    try {
+      setViewportWidth(1280);
+      Object.assign(window, {
+        __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
+      });
+      installApi();
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await screen.findByRole('separator');
+      await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+      const passagePane = document.querySelector('.reading-room-palette') as HTMLElement;
+      const questionPane = document.querySelector('#exam-questions') as HTMLElement;
+      selectPhrase(passagePane, 'Alpha');
+      fireEvent.mouseUp(passagePane, { clientX: 80, clientY: 120 });
+      fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+
+      selectPhrase(questionPane, 'alpha');
+      fireEvent.mouseUp(questionPane, { clientX: 300, clientY: 120 });
+      fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+
+      await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha', 'alpha']));
+      const key = readingHighlightStorageKey('attempt-hl-1');
+      const storedBefore = sessionStorage.getItem(key);
+      expect(storedBefore).toBeTruthy();
+
+      // Shrink across 900px breakpoint (1280 -> 850): SplitPane remounts into tab layout.
+      await act(async () => {
+        setViewportWidth(850);
+      });
+      await screen.findByRole('tablist');
+      await waitFor(() => {
+        const hl = highlightMap.get('reading-highlight');
+        expect(hl?.ranges.map((r) => r.toString())).toEqual(['Alpha', 'alpha']);
+        expect(hl?.ranges.every((r) => r.startContainer.isConnected && r.endContainer.isConnected)).toBe(true);
+      });
+      expect(sessionStorage.getItem(key)).toBe(storedBefore);
+
+      // Grow back across 900px breakpoint (850 -> 1280): SplitPane remounts back into split layout.
+      await act(async () => {
+        setViewportWidth(1280);
+      });
+      await screen.findByRole('separator');
+      await waitFor(() => {
+        const hl = highlightMap.get('reading-highlight');
+        expect(hl?.ranges.map((r) => r.toString())).toEqual(['Alpha', 'alpha']);
+        expect(hl?.ranges.every((r) => r.startContainer.isConnected && r.endContainer.isConnected)).toBe(true);
+      });
+      expect(sessionStorage.getItem(key)).toBe(storedBefore);
+    } finally {
+      setViewportWidth(originalWidth);
+    }
+  });
 });

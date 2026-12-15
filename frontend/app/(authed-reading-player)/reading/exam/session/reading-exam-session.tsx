@@ -848,6 +848,7 @@ export function ReadingExamSession() {
     clearTarget: { scopeKey: string; offset: number } | null;
   } | null>(null);
   const [highlightVersion, setHighlightVersion] = useState(0);
+  const [scopeMountVersion, setScopeMountVersion] = useState(0);
   const [mockFlushed, setMockFlushed] = useState(false);
   const [replacedAttemptId, setReplacedAttemptId] = useState<string | null>(null);
   const [closedAttemptId, setClosedAttemptId] = useState<string | null>(null);
@@ -895,8 +896,16 @@ export function ReadingExamSession() {
   const highlightRangesRef = useRef<Range[]>([]);
   const passageScopeRef = useRef<HTMLElement | null>(null);
   const questionScopeRef = useRef<HTMLElement | null>(null);
-  const setPassageScopeEl = useCallback((el: HTMLElement | null) => { passageScopeRef.current = el; }, []);
-  const setQuestionScopeEl = useCallback((el: HTMLElement | null) => { questionScopeRef.current = el; }, []);
+  const setPassageScopeEl = useCallback((el: HTMLElement | null) => {
+    const prev = passageScopeRef.current;
+    passageScopeRef.current = el;
+    if (el && el !== prev) setScopeMountVersion((v) => v + 1);
+  }, []);
+  const setQuestionScopeEl = useCallback((el: HTMLElement | null) => {
+    const prev = questionScopeRef.current;
+    questionScopeRef.current = el;
+    if (el && el !== prev) setScopeMountVersion((v) => v + 1);
+  }, []);
   const submitDialogRef = useRef<HTMLDivElement>(null);
   const submitCancelRef = useRef<HTMLButtonElement>(null);
   const helpDialogRef = useRef<HTMLDivElement>(null);
@@ -1638,7 +1647,14 @@ export function ReadingExamSession() {
         // /review can withhold a committed result (confidence step, sealed mock), so a null above proves nothing:
         // only a server that still lists the attempt as in progress allows another POST.
         const { state } = await readAttemptState();
-        if (state === 'not_in_progress') { setSubmitOutcome('unconfirmed_manual'); return; }
+        if (state === 'not_in_progress') {
+          if (attempt?.attempt_id) {
+            closedAttemptIdRef.current = attempt.attempt_id;
+            setClosedAttemptId(attempt.attempt_id);
+          }
+          setSubmitOutcome('unconfirmed_manual');
+          return;
+        }
         // Offline or a failed read sends nothing and costs no try: the submit is queued until the network returns
         // (FR-010), bounded by the grace period above. Only a POST that is really sent counts toward the limit.
         if (state === 'unknown') return;
@@ -1653,7 +1669,7 @@ export function ReadingExamSession() {
     retryNowRef.current = () => void retry();
     if (onlineMissedRef.current) void retry();
     return () => { window.clearInterval(id); retryNowRef.current = null; };
-  }, [pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
+  }, [attempt?.attempt_id, pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
     try { await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]); } catch { /* counted below */ }
@@ -1991,7 +2007,7 @@ export function ReadingExamSession() {
     } else {
       registry.delete?.('reading-highlight');
     }
-  }, [activePassageHtml, attempt?.attempt_id, currentPassageKey, highlightVersion, isHighlightAttemptClosed, params?.adminPreview, phase, roomOn, safeHighlightStorage]);
+  }, [activePassageHtml, attempt?.attempt_id, currentPassageKey, highlightVersion, isHighlightAttemptClosed, params?.adminPreview, phase, roomOn, safeHighlightStorage, scopeMountVersion]);
 
   useEffect(() => {
     pendingHighlightRef.current = null;
