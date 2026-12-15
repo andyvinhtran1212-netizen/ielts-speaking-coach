@@ -648,6 +648,8 @@ export function SpeakingBehavior() {
     let profileRead = 0;
     let requestedTab = readRequestedMainTab();
     let requestedPart = readRequestedPart();
+    let activeLinkedPart: number | null = requestedPart;
+    let linkedAccount: string | null = accountRef.current;
     const pendingEdits = new Map<string, { base: any; patch: Record<string, any> }>();
     const editedScopes = new Set<string>();
     const currentDraftScope = () => (
@@ -708,7 +710,10 @@ export function SpeakingBehavior() {
         // old values become visible only through the permission-gated restore.
         const saved = handle?.read();
         const pending = pendingEdits.get(scope);
-        value = { ...(saved?.restored ? saved.value : pending?.base ?? value) };
+        const targetPart = pending?.base?.part ?? st.pbpPart;
+        const mergeSaved = Boolean(saved?.restored)
+          && (scope !== 'partbpart' || saved?.value?.part === targetPart);
+        value = { ...(mergeSaved ? saved!.value : pending?.base ?? value) };
         if (Array.isArray(value.topics)) value.topics = [...value.topics];
         for (const [key, text] of Object.entries(pending?.patch ?? {})) {
           if (key.startsWith('topics:')) value.topics[Number(key.slice(7))] = text;
@@ -755,7 +760,8 @@ export function SpeakingBehavior() {
           st.wantedTopics['prac-topic-select'] = v.topic;
           applyCueCardCopy('prac-custom-q', v.part); evaluateCueCardWarning('prac-custom-q', 'prac-custom-q-length-warning', v.part);
         } else if (scope === 'partbpart') {
-          if (requestedPart != null && v.part !== requestedPart) return;
+          const targetPart = requestedPart ?? activeLinkedPart;
+          if (targetPart != null && v.part !== targetPart) return;
           st.pbpPart = v.part; set('pbp-topic-custom', v.customTopic); st.wantedTopics['pbp-topic-select'] = v.topic;
         }
         else if (scope === 'fulltest') ['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic'].forEach((id, i) => set(id, v.topics[i]));
@@ -771,8 +777,10 @@ export function SpeakingBehavior() {
       if (edited || !st.accountId || !st.permissionsReady || st.permissionAccount !== st.accountId || st.dead) return;
       if (requestedTab) {
         st.restoreMode(requestedTab);
-        if (requestedTab === 'partbpart' && requestedPart != null) st.pbpPart = requestedPart;
+        const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+        if (linkPart != null) st.pbpPart = linkPart;
         switchMainTab(requestedTab, st, runtimeApi, cleanups);
+        syncDraftControls();
         if (requestedTab === 'partbpart' && runtimeApi) {
           stripPartQueryFromUrl();
           requestedPart = null;
@@ -813,11 +821,14 @@ export function SpeakingBehavior() {
       st.drafts.forEach(handle => handle.dispose()); st.drafts.clear();
       st.accountId = null;
       if (!keepFreshPreparation) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; }
-      if (previous && previous !== next) {
+      if ((previous && previous !== next) || (next && linkedAccount && linkedAccount !== next)) {
         requestedTab = null;
         requestedPart = null;
-        if (next || statusRef.current === 'signed-out') clearLearnerTabDraftAccount(previous);
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
+        if (previous && previous !== next && (next || statusRef.current === 'signed-out')) clearLearnerTabDraftAccount(previous);
       }
+      if (next) linkedAccount = next;
       st.accountId = next;
       syncDraftControls();
       if (next) {
@@ -825,12 +836,14 @@ export function SpeakingBehavior() {
         if (keepFreshPreparation) st.saveDraft();
         else restoreDraft();
         if (requestedTab && !keepFreshPreparation) {
-          if (requestedTab === 'partbpart' && requestedPart != null) st.pbpPart = requestedPart;
+          const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+          if (linkPart != null) st.pbpPart = linkPart;
           switchMainTab(requestedTab, st, runtimeApi, cleanups);
         }
         if (runtimeApi && st.permissionAccount !== next) void loadProfile(runtimeApi);
       } else if (requestedTab && !keepFreshPreparation) {
-        if (requestedTab === 'partbpart' && requestedPart != null) st.pbpPart = requestedPart;
+        const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+        if (linkPart != null) st.pbpPart = linkPart;
         switchMainTab(requestedTab, st, runtimeApi, cleanups);
       }
     };
@@ -839,7 +852,8 @@ export function SpeakingBehavior() {
     resetPreparation(st);
     syncDraftIdentity(accountRef.current);
     if (requestedTab) {
-      if (requestedTab === 'partbpart' && requestedPart != null) st.pbpPart = requestedPart;
+      const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+      if (linkPart != null) st.pbpPart = linkPart;
       switchMainTab(requestedTab, st, runtimeApi, cleanups);
     }
     const loadProfile = async (api: any) => {
@@ -922,7 +936,7 @@ export function SpeakingBehavior() {
         [1, 2, 3].forEach(p => { $('prac-part-' + p)?.classList.toggle('selected', p === 1); $('prac-tp-part-' + p)?.classList.toggle('selected', p === 1); });
         applyCueCardCopy('prac-custom-q', 1); evaluateCueCardWarning('prac-custom-q', 'prac-custom-q-length-warning', 1);
         if (runtimeApi) void loadTopicsInto('prac-topic-select', 1, runtimeApi, st);
-      } else if (scope === 'partbpart') { clear(['pbp-topic-custom', 'pbp-topic-select']); delete st.wantedTopics['pbp-topic-select']; st.pbpPart = 1; if (runtimeApi) selectPbpPart(1, st, runtimeApi); }
+      } else if (scope === 'partbpart') { requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); clear(['pbp-topic-custom', 'pbp-topic-select']); delete st.wantedTopics['pbp-topic-select']; st.pbpPart = 1; if (runtimeApi) selectPbpPart(1, st, runtimeApi); }
       else if (scope === 'fulltest') clear(['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic']);
       edited = true;
       draft('panel')?.save({ panel: st.mainTab, modalOpen, part: st.modalPart, mode: st.modalMode });
@@ -953,6 +967,8 @@ export function SpeakingBehavior() {
         e.preventDefault();
         requestedTab = null;
         requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
         switchMainTab(card.dataset.mode || 'dashboard', st, runtimeApi, cleanups);
         st.saveDraft();
       });
@@ -963,6 +979,8 @@ export function SpeakingBehavior() {
         e.preventDefault();
         requestedTab = null;
         requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
         switchMainTab('dashboard', st, runtimeApi, cleanups);
         st.saveDraft();
       }
@@ -971,6 +989,8 @@ export function SpeakingBehavior() {
       e.preventDefault();
       requestedTab = null;
       requestedPart = null;
+      activeLinkedPart = null;
+      stripPartQueryFromUrl();
       switchMainTab('practice', st, runtimeApi, cleanups);
       st.saveDraft();
     });
@@ -1132,7 +1152,7 @@ export function SpeakingBehavior() {
 
       // ── Panel Luyện tập ─────────────────────────────────────────────────
       [1, 2, 3].forEach((p) => {
-        on($('pbp-card-' + p), 'click', () => { requestedPart = null; delete st.wantedTopics['pbp-topic-select']; selectPbpPart(p, st, api); markEdit('partbpart', 'part', 'topic'); st.saveDraft(); });
+        on($('pbp-card-' + p), 'click', () => { requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); delete st.wantedTopics['pbp-topic-select']; selectPbpPart(p, st, api); markEdit('partbpart', 'part', 'topic'); st.saveDraft(); });
       });
 
       on($('prac-custom-q-start'), 'click', (e: any) => startFromCustomQuestions({
