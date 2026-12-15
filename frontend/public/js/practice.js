@@ -3838,7 +3838,7 @@
     var el = $('p2b-timer');
     if (!el) return;
     el.textContent = timerText;
-    el.style.color = _p2PrepSecsLeft <= 10 ? '#ef4444' : '#f97316';
+    el.dataset.urgent = String(_p2PrepSecsLeft <= 10);
   }
 
   function startP2SpeakingEarly() {
@@ -4047,7 +4047,7 @@
     var el = $('p2c-timer');
     if (!el) return;
     el.textContent = timerText;
-    el.style.color = _p2SpeakSecsLeft < 30 ? '#ef4444' : '#fff';
+    el.dataset.urgent = String(_p2SpeakSecsLeft < 30);
   }
 
   function _renderP2SpeakMinHint() {

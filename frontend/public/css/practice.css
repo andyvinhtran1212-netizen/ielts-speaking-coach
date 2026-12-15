@@ -451,6 +451,10 @@
   font-feature-settings: 'tnum';
 }
 
+.practice-prep-timer[data-urgent="true"] {
+  color: var(--av-error);
+}
+
 .practice-card-eyebrow {
   color: var(--av-text-muted);
 }
@@ -526,6 +530,10 @@
   color: var(--av-text-primary);
   font-family: var(--av-font-mono);
   font-feature-settings: 'tnum';
+}
+
+.practice-rec-timer[data-urgent="true"] {
+  color: var(--av-error);
 }
 
 /* Sprint 6.5.1: bumped from --av-text-muted to --av-text-secondary —
