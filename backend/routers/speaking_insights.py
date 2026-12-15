@@ -1,12 +1,4 @@
-"""routers/speaking_insights.py — learner Speaking pronunciation insights (SPK-WEAK-PHONEME-1).
-
-Exposes:
-    GET /api/speaking/weak-phonemes — aggregates the learner's persisted
-        ``speaking_progress_marks.weak_phonemes`` over the last 30 days across
-        free/self-practice sessions only (excludes mock sittings and class
-        assignments), returning up to 3 recurring weak phonemes once at least
-        10 assessed sentences exist.
-"""
+"""routers/speaking_insights.py — learner Speaking pronunciation, pace, and short-answer insights."""
 
 from __future__ import annotations
 
@@ -23,21 +15,30 @@ from starlette.concurrency import run_in_threadpool
 
 from database import supabase_admin
 from routers.auth import get_supabase_user
+from services import length_warning as _length_warning
 from services.errors import safe_error
+from services.length_warning import LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS
 from services.phoneme_ref import PHONEME_REF
 
 WINDOW_DAYS = 30
 PACE_LOOKBACK_DAYS = 60
 PACE_PARTS = (1, 2, 3)
+SHORT_ANSWER_PARTS = (1, 3)
 MIN_PACE_SAMPLES = 5
 MIN_SAMPLE_COUNT = 10
 MIN_PHONEME_SENTENCES = 3
 MAX_ITEMS = 3
+_SHORT_ANSWER_CANDIDATES = 20
+_SHORT_ANSWER_QUESTION_MAX_LEN = 160
 _SESSION_CHUNK_SIZE = 200
 _MARKS_PAGE_SIZE = 1000
 _MAX_MARKS_PAGES = 5
 _DEFAULT_MARK_COLS = "user_id,session_id,weak_phonemes,recorded_at,class_assignment_item_id"
 _PACE_MARK_COLS = "user_id,session_id,part,words_per_minute,recorded_at,class_assignment_item_id"
+_SHORT_ANSWER_MARK_COLS = (
+    "response_id,session_id,part,duration_seconds,recorded_at,class_assignment_item_id,user_id"
+)
+_DEFAULT_LENGTH_THRESHOLDS = LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/speaking", tags=["speaking-insights"])
@@ -73,6 +74,20 @@ class PaceTrendResponse(BaseModel):
     previous_days: int = WINDOW_DAYS
     min_samples: int = MIN_PACE_SAMPLES
     parts: list[PaceTrendPart] = Field(default_factory=list)
+
+
+class ShortAnswerItem(BaseModel):
+    part: int
+    seconds: int
+    threshold: int
+    question_text: str | None = None
+    session_id: str
+    recorded_at: str
+
+
+class ShortAnswersResponse(BaseModel):
+    window_days: int = WINDOW_DAYS
+    items: list[ShortAnswerItem] = Field(default_factory=list)
 
 
 def _fetch_marks(
@@ -449,3 +464,326 @@ async def get_pace_trend(
         previous_cutoff=previous_cutoff,
         truncated=truncated,
     )
+
+
+def _short_answer_thresholds() -> dict[int, float]:
+    # Support monkeypatching either routers.speaking_insights or services.length_warning.
+    mapping = (
+        LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS
+        if LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS is not _DEFAULT_LENGTH_THRESHOLDS
+        else _length_warning.LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS
+    )
+    resolved: dict[int, float] = {}
+    for part in SHORT_ANSWER_PARTS:
+        raw = mapping.get(part) if isinstance(mapping, dict) else None
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        val = float(raw)
+        if math.isfinite(val) and val > 0:
+            resolved[part] = val
+    return resolved
+
+
+def _valid_short_answer_part(raw_part: Any) -> int | None:
+    if isinstance(raw_part, bool) or not isinstance(raw_part, int):
+        return None
+    return raw_part if raw_part in SHORT_ANSWER_PARTS else None
+
+
+def _valid_duration_seconds(raw_duration: Any) -> float | None:
+    if isinstance(raw_duration, bool) or not isinstance(raw_duration, (int, float)):
+        return None
+    value = float(raw_duration)
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def _normalize_question_key(raw_text: Any) -> str | None:
+    if not isinstance(raw_text, str):
+        return None
+    normalized = " ".join(raw_text.split()).lower()
+    return normalized or None
+
+
+def _clean_question_text(raw_text: Any) -> str | None:
+    if not isinstance(raw_text, str):
+        return None
+    cleaned = " ".join(raw_text.split())
+    if not cleaned:
+        return None
+    return cleaned[:_SHORT_ANSWER_QUESTION_MAX_LEN]
+
+
+def _fetch_responses_questions(response_ids: list[str]) -> list[dict[str, Any]]:
+    res = (
+        supabase_admin.table("responses")
+        .select("id,question_id")
+        .in_("id", response_ids)
+        .execute()
+    )
+    return list(getattr(res, "data", None) or [])
+
+
+def _fetch_questions_text(question_ids: list[str]) -> list[dict[str, Any]]:
+    res = (
+        supabase_admin.table("questions")
+        .select("id,question_text")
+        .in_("id", question_ids)
+        .execute()
+    )
+    return list(getattr(res, "data", None) or [])
+
+
+def _extract_short_answer_candidates(
+    mark_rows: list[dict[str, Any]],
+    *,
+    user_id: str,
+    cutoff: datetime,
+    thresholds: dict[int, float],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    candidates: list[dict[str, Any]] = []
+    session_ids: list[str] = []
+    seen_sids: set[str] = set()
+
+    for row in mark_rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("user_id") is not None and str(row.get("user_id")) != user_id:
+            continue
+        if row.get("class_assignment_item_id") is not None:
+            continue
+        part = _valid_short_answer_part(row.get("part"))
+        if part is None:
+            continue
+        threshold = thresholds.get(part)
+        if threshold is None:
+            continue
+        duration = _valid_duration_seconds(row.get("duration_seconds"))
+        if duration is None or duration >= threshold:
+            continue
+        dt = _parse_recorded_at(row.get("recorded_at"))
+        if dt is None or dt < cutoff:
+            continue
+        sid = row.get("session_id")
+        if sid is None:
+            continue
+        sid_str = str(sid).strip()
+        if not sid_str:
+            continue
+        rid = row.get("response_id")
+        rid_str = str(rid).strip() if rid is not None and str(rid).strip() else None
+
+        candidates.append(
+            {
+                "part": part,
+                "duration": duration,
+                "threshold": threshold,
+                "ratio": duration / threshold,
+                "dt": dt,
+                "recorded_at": str(row.get("recorded_at")),
+                "session_id": sid_str,
+                "response_id": rid_str,
+            }
+        )
+        if sid_str not in seen_sids:
+            seen_sids.add(sid_str)
+            session_ids.append(sid_str)
+
+    return candidates, session_ids
+
+
+def _select_short_answer_top_candidates(
+    candidates: list[dict[str, Any]],
+    session_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    valid_session_ids = {
+        str(s["id"])
+        for s in session_rows
+        if isinstance(s, dict)
+        and s.get("id") is not None
+        and s.get("sitting_id") is None
+        and s.get("class_assignment_item_id") is None
+    }
+    eligible = [c for c in candidates if c["session_id"] in valid_session_ids]
+    eligible.sort(
+        key=lambda c: (
+            c["ratio"],
+            -c["dt"].timestamp(),
+            c["response_id"] or "",
+            c["session_id"],
+        )
+    )
+    return eligible[:_SHORT_ANSWER_CANDIDATES]
+
+
+def _build_short_answer_items(
+    top_candidates: list[dict[str, Any]],
+    response_rows: list[dict[str, Any]],
+    question_rows: list[dict[str, Any]],
+) -> list[ShortAnswerItem]:
+    question_id_by_response: dict[str, str] = {}
+    for row in response_rows:
+        if not isinstance(row, dict):
+            continue
+        rid = row.get("id")
+        qid = row.get("question_id")
+        if rid is not None and qid is not None:
+            question_id_by_response[str(rid)] = str(qid)
+
+    raw_text_by_question: dict[str, Any] = {}
+    for row in question_rows:
+        if not isinstance(row, dict):
+            continue
+        qid = row.get("id")
+        if qid is not None:
+            raw_text_by_question[str(qid)] = row.get("question_text")
+
+    deduped_by_key: dict[str, dict[str, Any]] = {}
+    null_entries: list[dict[str, Any]] = []
+
+    for candidate in top_candidates:
+        rid = candidate["response_id"]
+        qid = question_id_by_response.get(rid) if rid else None
+        raw_text = raw_text_by_question.get(qid) if qid else None
+        norm_key = _normalize_question_key(raw_text)
+        clean_text = _clean_question_text(raw_text)
+        enriched = {**candidate, "question_text": clean_text}
+
+        if norm_key is None:
+            null_entries.append(enriched)
+            continue
+
+        existing = deduped_by_key.get(norm_key)
+        if existing is None or (enriched["dt"], -enriched["ratio"]) > (
+            existing["dt"],
+            -existing["ratio"],
+        ):
+            deduped_by_key[norm_key] = enriched
+
+    winners = [*deduped_by_key.values(), *null_entries]
+    winners.sort(
+        key=lambda c: (
+            c["ratio"],
+            -c["dt"].timestamp(),
+            c["response_id"] or "",
+            c["session_id"],
+        )
+    )
+
+    return [
+        ShortAnswerItem(
+            part=item["part"],
+            seconds=int(round(item["duration"])),
+            threshold=int(round(item["threshold"])),
+            question_text=item["question_text"],
+            session_id=item["session_id"],
+            recorded_at=item["recorded_at"],
+        )
+        for item in winners[:MAX_ITEMS]
+    ]
+
+
+@router.get("/short-answers", response_model=ShortAnswersResponse)
+async def get_short_answers(
+    response: Response,
+    authorization: str | None = Header(default=None),
+) -> ShortAnswersResponse:
+    response.headers["Cache-Control"] = "private, no-store"
+    auth_user = await get_supabase_user(authorization)
+    user_id = auth_user.get("id") if isinstance(auth_user, dict) else None
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(401, "Missing authenticated user id")
+
+    thresholds = _short_answer_thresholds()
+    if not thresholds:
+        return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)
+    cutoff_iso = cutoff.isoformat()
+
+    try:
+        mark_rows = await run_in_threadpool(
+            _fetch_marks, user_id, cutoff_iso, _SHORT_ANSWER_MARK_COLS
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được dữ liệu câu trả lời ngắn.",
+            context="speaking_insights.short_answer_marks",
+        ) from exc
+
+    candidates, session_ids = _extract_short_answer_candidates(
+        mark_rows,
+        user_id=user_id,
+        cutoff=cutoff,
+        thresholds=thresholds,
+    )
+    if not session_ids:
+        return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
+
+    try:
+        session_rows = await run_in_threadpool(_fetch_sessions, session_ids)
+    except Exception as exc:  # noqa: BLE001
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được dữ liệu câu trả lời ngắn.",
+            context="speaking_insights.short_answer_sessions",
+        ) from exc
+
+    top_candidates = _select_short_answer_top_candidates(candidates, session_rows)
+    if not top_candidates:
+        return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
+
+    response_ids: list[str] = []
+    seen_rids: set[str] = set()
+    for c in top_candidates:
+        rid = c["response_id"]
+        if rid and rid not in seen_rids:
+            seen_rids.add(rid)
+            response_ids.append(rid)
+
+    response_rows: list[dict[str, Any]] = []
+    if response_ids:
+        try:
+            response_rows = await run_in_threadpool(_fetch_responses_questions, response_ids)
+        except Exception as exc:  # noqa: BLE001
+            raise safe_error(
+                exc,
+                status_code=503,
+                error_code="speaking_insights_unavailable",
+                message="Không tải được dữ liệu câu trả lời ngắn.",
+                context="speaking_insights.short_answer_responses",
+            ) from exc
+
+    question_ids: list[str] = []
+    seen_qids: set[str] = set()
+    for row in response_rows:
+        if not isinstance(row, dict):
+            continue
+        qid = row.get("question_id")
+        if qid is not None:
+            qid_str = str(qid).strip()
+            if qid_str and qid_str not in seen_qids:
+                seen_qids.add(qid_str)
+                question_ids.append(qid_str)
+
+    question_rows: list[dict[str, Any]] = []
+    if question_ids:
+        try:
+            question_rows = await run_in_threadpool(_fetch_questions_text, question_ids)
+        except Exception as exc:  # noqa: BLE001
+            raise safe_error(
+                exc,
+                status_code=503,
+                error_code="speaking_insights_unavailable",
+                message="Không tải được dữ liệu câu trả lời ngắn.",
+                context="speaking_insights.short_answer_questions",
+            ) from exc
+
+    items = _build_short_answer_items(top_candidates, response_rows, question_rows)
+    return ShortAnswersResponse(window_days=WINDOW_DAYS, items=items)
