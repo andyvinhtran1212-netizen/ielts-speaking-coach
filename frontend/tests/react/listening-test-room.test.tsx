@@ -153,8 +153,9 @@ describe('ListeningTestRoom', () => {
   });
 
   it('FR-010: an abandoned attempt shows the message with Back and no submit', () => {
-    render(<ListeningTestRoom {...props({ submit: { outcome: 'abandoned', message: 'This attempt was abandoned and was not submitted.', onSubmit: vi.fn(), onRetry: vi.fn() } })} />);
-    const alert = screen.getByText('This attempt was abandoned and was not submitted.').closest('[role="alert"]') as HTMLElement;
+    const abandonedMsg = 'Lượt làm này đã bị huỷ nên không nộp được. Hãy mở lại bài để làm lượt mới.';
+    render(<ListeningTestRoom {...props({ submit: { outcome: 'abandoned', message: abandonedMsg, onSubmit: vi.fn(), onRetry: vi.fn() } })} />);
+    const alert = screen.getByText(abandonedMsg).closest('[role="alert"]') as HTMLElement;
     expect(within(alert).getByRole('link', { name: 'Back' }).getAttribute('href')).toBe('/listening');
     expect(screen.queryByRole('button', { name: 'Submit answers' })).toBeNull();
   });
