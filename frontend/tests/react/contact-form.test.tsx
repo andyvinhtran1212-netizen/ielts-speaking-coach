@@ -320,3 +320,13 @@ it('handles React Flight-style fallbackEmailPromise thenables whose .then() retu
   send();
   await waitFor(() => expect(screen.getByRole('link', { name: 'Mở email' }).getAttribute('href')).toBe('mailto:hello@averlearning.com'));
 });
+
+it('encodes percent characters in fallbackEmail mailto href while displaying the raw mailbox', async () => {
+  next = async () => { throw apiError(503, {}); };
+  render(<ContactForm fallbackEmail="team%ops@averlearning.com" />);
+  fill({ 'Nội dung': 'Percent mailbox regression check.' });
+  send();
+  await waitFor(() => expect(document.querySelector('[data-contact="fallback"]')).not.toBeNull());
+  expect(document.querySelector('[data-contact="fallback"]')!.textContent).toContain('team%ops@averlearning.com');
+  expect(screen.getByRole('link', { name: 'Mở email' }).getAttribute('href')).toBe('mailto:team%25ops@averlearning.com');
+});

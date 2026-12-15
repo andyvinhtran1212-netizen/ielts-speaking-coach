@@ -377,7 +377,7 @@ export function ContactForm({
                   <strong className={styles.fallbackEmail}>{resolvedFallbackEmail}</strong>.
                 </p>
                 <div className={styles.fallbackActions}>
-                  <Button variant="secondary" size="sm" href={`mailto:${resolvedFallbackEmail}`}>
+                  <Button variant="secondary" size="sm" href={`mailto:${resolvedFallbackEmail.replaceAll('%', '%25')}`}>
                     Mở email
                   </Button>
                   <Button variant="secondary" size="sm" type="button" onClick={() => void copyMessageBody()}>
