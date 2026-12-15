@@ -29,6 +29,7 @@ from fastapi import HTTPException
 
 from config import settings
 from database import supabase_admin
+from services.writing_word_count import writing_word_count
 from models.writing_feedback import (
     GraderConfig,
     GradingResult,
@@ -344,7 +345,7 @@ def _now() -> str:
 
 
 def _word_count(text: str) -> int:
-    return len(text.split())
+    return writing_word_count(text)
 
 
 def _ensure_student_exists(student_id: str) -> None:

@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from config import settings
 from database import supabase_admin
+from services.writing_word_count import writing_word_count
 from services.maintenance_guard import ablock_new_work, ablock_new_work_unless_resuming
 from services.maintenance_guard import MAINTENANCE_RESPONSES
 from services.core_attempt_observation import bind_owned_attempt, observe_operation
@@ -920,12 +921,6 @@ _ACTIVE_ASSIGNMENT_STATES = {"pending", "in_progress"}
 # attempt and one accidental misclick"; lower would page admins on
 # noise, higher would let real abuse compound for too long.
 _AUTO_REVIEW_FLAG_THRESHOLD = 3
-
-
-def _word_count(text: str) -> int:
-    """Whitespace-split word count. Matches the column constraint
-    on writing_essays.word_count which is `>= 0`."""
-    return len((text or "").split())
 
 
 def _compute_timer_state(assignment: dict) -> dict:
@@ -2967,7 +2962,7 @@ async def extract_essay_text(
         "filename":   file.filename,
         "text":       text,
         "char_count": len(text),
-        "word_count": len(text.split()),
+        "word_count": writing_word_count(text),
     }
 
 

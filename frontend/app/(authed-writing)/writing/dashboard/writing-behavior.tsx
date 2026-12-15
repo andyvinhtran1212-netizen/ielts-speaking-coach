@@ -33,6 +33,7 @@
 
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, createElement, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { countWords } from '@/lib/writing-word-count.mjs';
 
 import { lazyLegacyRoom } from '@/components/exam-room/lazy-legacy-room';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
@@ -259,12 +260,6 @@ function formatRelativeTime(iso: string): string {
   if (diffSec < 3600) return Math.floor(diffSec / 60) + ' phút trước';
   if (diffSec < 86400) return Math.floor(diffSec / 3600) + ' giờ trước';
   return formatDate(iso);
-}
-
-function countWords(text: string): number {
-  const trimmed = (text || '').trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
 }
 
 function formatTimer(seconds: number | null | undefined): string {
