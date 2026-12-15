@@ -164,7 +164,7 @@ export function AdminUsage() {
           <div className="aus-directory-head"><div><p>Danh sách</p><h2>{codePayload ? 'Người dùng đang gắn mã' : 'Tất cả tài khoản'}</h2></div><div className="aus-controls"><label>Tìm người dùng<input aria-label="Tìm người dùng" type="search" value={query} onChange={(event) => updateQuery(event.target.value)} placeholder="Tên, email hoặc mã…" /></label><label>Sắp xếp<select aria-label="Sắp xếp" value={sort} onChange={(event) => updateSort(event.target.value)}>{SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div></div>
           {!codePayload && (dateFrom || dateTo) ? (
             <p className="aus-results" role="status">
-              Đang lọc theo ngày: chỉ tính phiên xong trong khoảng ngày đã chọn.
+              Đang lọc theo ngày mở phiên: đếm phiên mở và phiên xong trong khoảng ngày đã chọn (hạn mức vẫn tính trên toàn lịch sử).
             </p>
           ) : null}
           <p className="aus-results" aria-live="polite">Hiển thị {rows.length} / {payload.rows.length} người dùng</p>

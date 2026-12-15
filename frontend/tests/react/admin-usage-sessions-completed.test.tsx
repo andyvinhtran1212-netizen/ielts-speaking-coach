@@ -47,7 +47,7 @@ it('renders code aggregate completed/opened counts and date-filter notice withou
   const first = render(<AdminUsage />);
   await screen.findByText('Phiên nói: 2 xong / 4 đã mở', { selector: 'strong' });
   expect(getMock).toHaveBeenCalledWith('/admin/usage/users?date_from=2026-12-01&date_to=2026-12-15');
-  expect(screen.getByText(/phiên xong trong khoảng ngày/i)).toBeTruthy();
+  expect(screen.getByText('Đang lọc theo ngày mở phiên: đếm phiên mở và phiên xong trong khoảng ngày đã chọn (hạn mức vẫn tính trên toàn lịch sử).')).toBeTruthy();
   expect(screen.queryByText(/khớp hạn mức/i)).toBeNull();
   first.unmount();
 
