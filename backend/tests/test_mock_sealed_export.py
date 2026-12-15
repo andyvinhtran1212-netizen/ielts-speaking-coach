@@ -765,3 +765,116 @@ def test_run_one_snapshots_storage_before_collect_rows_blocking_late_sealed_audi
         assert f"recordings/{U1}/sess-free/q1.webm" in names
         assert f"recordings/{late_during_collect}" not in names
         assert f"recordings/{late_during_pdf}" not in names
+
+
+def test_sealed_sitting_strips_retest_and_writing_na_staff_notes_while_keeping_them_on_released_and_void():
+    retest_note = "Listening 6.5 / Reading 5.0 - needs retest before release"
+    writing_na_note = "Writing N/A pending 7.0 moderation"
+    data = {
+        "mock_exam_sittings.user_id": [
+            {
+                "id": "sit-sealed",
+                "mock_exam_id": "mock-1",
+                "user_id": U1,
+                "status": "graded",
+                "sealed": True,
+                "needs_retest": True,
+                "needs_retest_at": "2026-12-12T10:00:00+00:00",
+                "needs_retest_by": "admin-1",
+                "needs_retest_reason": retest_note,
+                "writing_not_applicable_at": "2026-12-12T10:05:00+00:00",
+                "writing_not_applicable_by": "admin-1",
+                "writing_not_applicable_reason": writing_na_note,
+                "created_at": "2026-12-12T09:00:00+00:00",
+            },
+            {
+                "id": "sit-pub",
+                "mock_exam_id": "mock-2",
+                "user_id": U1,
+                "status": "released",
+                "sealed": False,
+                "needs_retest": True,
+                "needs_retest_reason": "Published retest note",
+                "writing_not_applicable_reason": "Published writing N/A note",
+            },
+            {
+                "id": "sit-void",
+                "mock_exam_id": "mock-3",
+                "user_id": U1,
+                "status": "void",
+                "sealed": True,
+                "needs_retest": True,
+                "needs_retest_reason": "Void retest note",
+                "writing_not_applicable_reason": "Void writing N/A note",
+            },
+        ],
+    }
+
+    left_out = ex.withhold_sealed_mock(data, [])
+    by_id = {row["id"]: row for row in data["mock_exam_sittings.user_id"]}
+
+    sealed_row = by_id["sit-sealed"]
+    for forbidden in (
+        "needs_retest",
+        "needs_retest_at",
+        "needs_retest_by",
+        "needs_retest_reason",
+        "writing_not_applicable_at",
+        "writing_not_applicable_by",
+        "writing_not_applicable_reason",
+    ):
+        assert forbidden not in sealed_row
+
+    serialized_all = json.dumps({"data": data, "left_out": left_out})
+    assert retest_note not in serialized_all
+    assert writing_na_note not in serialized_all
+
+    assert by_id["sit-pub"]["needs_retest_reason"] == "Published retest note"
+    assert by_id["sit-pub"]["writing_not_applicable_reason"] == "Published writing N/A note"
+    assert by_id["sit-void"]["needs_retest_reason"] == "Void retest note"
+    assert by_id["sit-void"]["writing_not_applicable_reason"] == "Void writing N/A note"
+
+
+def test_recording_exclusion_matches_uppercase_hostname_in_legacy_audio_url(monkeypatch):
+    from services import recording_audio
+
+    monkeypatch.setattr(recording_audio.settings, "SUPABASE_URL", "https://proj.supabase.co")
+    storage = _FakeStorage()
+    storage.objects[("audio-responses", f"{U1}/legacy/UpperHost.webm")] = b"sealed-upper-host"
+    storage.objects[("audio-responses", f"{U1}/sess-free/q1.webm")] = b"free-audio"
+
+    data = {
+        "mock_exam_sittings.user_id": [
+            {"id": "sit-sealed", "user_id": U1, "status": "graded", "sealed": True},
+        ],
+        "sessions.user_id": [
+            {"id": "sess-sealed", "user_id": U1, "sitting_id": "sit-sealed", "status": "completed"},
+            {"id": "sess-free", "user_id": U1, "sitting_id": None, "status": "completed"},
+        ],
+        "responses.session_id": [
+            {
+                "id": "resp-sealed-upper",
+                "session_id": "sess-sealed",
+                "audio_url": f"https://PROJ.SUPABASE.CO/storage/v1/object/sign/audio-responses/{U1}/legacy/UpperHost.webm?token=abc",
+            },
+            {
+                "id": "resp-free",
+                "session_id": "sess-free",
+                "audio_storage_path": f"{U1}/sess-free/q1.webm",
+            },
+        ],
+    }
+
+    _left_out, withheld_sids, withheld_paths = ex._partition_sealed_mock(data, [])
+    assert f"{U1}/legacy/UpperHost.webm" in withheld_paths
+
+    audio, audio_skipped = asyncio.run(ex.collect_recordings(
+        engine=object(),
+        storage=storage,
+        user_id=U1,
+        responses=data["responses.session_id"],
+        excluded_session_ids=withheld_sids,
+        excluded_paths=withheld_paths,
+    ))
+    assert sorted(audio.keys()) == [f"{U1}/sess-free/q1.webm"]
+    assert audio_skipped == []

@@ -342,13 +342,6 @@ _WITHHELD_SITTING_SAFE_FIELDS = frozenset({
     "writing_started_at",
     "writing_submitted_at",
     "speaking_completed_at",
-    "needs_retest",
-    "needs_retest_at",
-    "needs_retest_by",
-    "needs_retest_reason",
-    "writing_not_applicable_at",
-    "writing_not_applicable_by",
-    "writing_not_applicable_reason",
     "created_at",
     "updated_at",
 })
