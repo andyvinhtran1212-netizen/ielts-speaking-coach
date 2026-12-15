@@ -89,15 +89,15 @@ _TASK2_TYPES = ("task2",)
 def _task_family_types(task_type: str | None) -> list[str] | None:
     if not task_type:
         return None
-    if task_type in _TASK1_TYPES or task_type.startswith("task1"):
+    if task_type in _TASK1_TYPES:
         return list(_TASK1_TYPES)
-    if task_type in _TASK2_TYPES or task_type == "task2":
+    if task_type in _TASK2_TYPES:
         return list(_TASK2_TYPES)
     return [task_type]
 
 
 def _main_criterion_label(task_type: str | None) -> str:
-    if task_type and (task_type in _TASK1_TYPES or task_type.startswith("task1")):
+    if task_type in _TASK1_TYPES:
         return "Task Achievement"
     return "Task Response"
 
