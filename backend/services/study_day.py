@@ -165,6 +165,20 @@ class VnDayBounds(NamedTuple):
     lte: Optional[str]
 
 
+_INVALID_DATE_MSG: dict[str, str] = {
+    "date_from": "date_from không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
+    "date_to": "date_to không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
+}
+_INVALID_TZ_MSG: dict[str, str] = {
+    "date_from": "date_from có múi giờ không hợp lệ (hỗ trợ từ -15:59 đến +15:59).",
+    "date_to": "date_to có múi giờ không hợp lệ (hỗ trợ từ -15:59 đến +15:59).",
+}
+_BAD_FORMAT_MSG: dict[str, str] = {
+    "date_from": "date_from không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+    "date_to": "date_to không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+}
+
+
 def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[date], Optional[str]]:
     """Parse strict `YYYY-MM-DD` or ISO-8601 datetime, raising HTTP 400 (VN) on invalid input."""
     if _PURE_DATE_RE.fullmatch(raw):
@@ -173,7 +187,7 @@ def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[
         except ValueError:
             raise HTTPException(
                 status_code=400,
-                detail=f"{param_name} không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
+                detail=_INVALID_DATE_MSG[param_name],
             ) from None
 
     ext_match = _EXTENDED_DATETIME_RE.fullmatch(raw)
@@ -193,13 +207,13 @@ def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[
         except ValueError:
             raise HTTPException(
                 status_code=400,
-                detail=f"{param_name} không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
+                detail=_INVALID_DATE_MSG[param_name],
             ) from None
         offset = parsed.utcoffset()
         if offset is not None and abs(offset) > _MAX_PG_TZ_OFFSET:
             raise HTTPException(
                 status_code=400,
-                detail=f"{param_name} có múi giờ không hợp lệ (hỗ trợ từ -15:59 đến +15:59).",
+                detail=_INVALID_TZ_MSG[param_name],
             )
         # Basic ISO-8601 without seconds (YYYYMMDDTHHMM) is normalized to extended ISO-8601
         # so PostgreSQL timestamptz always parses it cleanly.
@@ -209,7 +223,7 @@ def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[
 
     raise HTTPException(
         status_code=400,
-        detail=f"{param_name} không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+        detail=_BAD_FORMAT_MSG[param_name],
     )
 
 
