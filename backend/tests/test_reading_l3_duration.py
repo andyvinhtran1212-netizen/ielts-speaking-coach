@@ -389,7 +389,7 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
                 "q_num": n,
                 "question_type": "true_false_not_given",
                 "prompt": f"Question {n}",
-                "answer": "TRUE",
+                "answer": {"answer": "TRUE"},
                 "payload": {},
                 "skill_tag": "detail",
             }
@@ -451,7 +451,24 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         assert dry_reimport.json()["dry_run"] is True
         assert dry_reimport.json()["parsed_data"]["time_limit_minutes"] == 60
 
-        # 3) Re-importing existing 13-question test with omitted duration preserves 60m.
+        # 3) D-208 (RD-REIMPORT-GAP-1): active standalone in_progress attempt blocks commit re-import (409).
+        blocked_reimport = client.post(
+            "/admin/reading/content/import?dry_run=false",
+            files={"file": ("exist13.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
+            headers=_ADMIN_AUTH,
+        )
+        assert blocked_reimport.status_code == 409, blocked_reimport.text
+
+        # Submit the active 35m attempt under the original 60m limit before re-importing.
+        submit_active = client.post(
+            "/api/reading/test/attempts/11111111-1111-1111-1111-111111111111/submit",
+            headers={"Authorization": "Bearer fake.learner.jwt"},
+            json={"answers": [{"q_num": n, "user_answer": "TRUE"} for n in range(1, 14)]},
+        )
+        assert submit_active.status_code == 200, submit_active.text
+        assert submit_active.json()["score"] == 13
+
+        # Re-importing existing 13-question test with omitted duration now succeeds and preserves 60m.
         reimport_resp = client.post(
             "/admin/reading/content/import?dry_run=false",
             files={"file": ("exist13.md", _make_l3_md(13).encode("utf-8"), "text/markdown")},
@@ -464,19 +481,29 @@ def test_reimport_omitted_duration_preserves_existing_limit_across_submit_and_re
         exist_row = next(r for r in db.rows["reading_tests"] if r["test_id"] == "AVR-DUR-13")
         assert exist_row["time_limit_minutes"] == 60
 
-        # 4) In-progress attempt at 35m elapsed still submits under original 60m limit.
+        # 4) Post-reimport attempt at 35m elapsed still submits under preserved 60m limit.
+        db.rows["reading_test_attempts"].append({
+            "id": "33333333-3333-3333-3333-333333333333",
+            "user_id": learner["id"],
+            "test_id": "rt-exist-uuid",
+            "status": "in_progress",
+            "started_at": (now - timedelta(minutes=35)).isoformat(),
+            "resume_expires_at": (now + timedelta(hours=2)).isoformat(),
+            "answers": [],
+        })
         submit_resp = client.post(
-            "/api/reading/test/attempts/11111111-1111-1111-1111-111111111111/submit",
+            "/api/reading/test/attempts/33333333-3333-3333-3333-333333333333/submit",
             headers={"Authorization": "Bearer fake.learner.jwt"},
             json={"answers": [{"q_num": n, "user_answer": "TRUE"} for n in range(1, 14)]},
         )
         assert submit_resp.status_code == 200, submit_resp.text
         assert submit_resp.json()["score"] == 13
 
-        # 5) Review of both historical and newly submitted attempts retains 60m.
+        # 5) Review of historical, pre-reimport, and post-reimport attempts retains 60m.
         for att_id in (
             "22222222-2222-2222-2222-222222222222",
             "11111111-1111-1111-1111-111111111111",
+            "33333333-3333-3333-3333-333333333333",
         ):
             rev = client.get(
                 f"/api/reading/test/attempts/{att_id}/review",

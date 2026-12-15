@@ -1739,11 +1739,30 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
             .in_("passage_id", list(passage_order_by_id.keys()))
             .execute()
         )
-        answer_key = grader.collect_answer_key(q_res.data or [], passage_order_by_id)
+        q_rows = q_res.data or []
+        updating_detail = (
+            "Đề đang được cập nhật. Các câu trả lời của bạn đã được lưu. Hãy nộp lại sau ít phút."
+        )
+        passage_ids_with_questions = {
+            row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
+        }
+        if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
+            logger.warning(
+                "submit: test %s has l3_test passage(s) with 0 questions during submit — returning 503",
+                test_uuid,
+            )
+            raise HTTPException(503, updating_detail)
+        answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
         from services import mock_correction_service
         answer_key = mock_correction_service.apply_scoring_overrides(
             "reading", test_uuid, answer_key
         )
+        if not answer_key:
+            logger.warning(
+                "submit: test %s yielded empty answer_key during submit — returning 503",
+                test_uuid,
+            )
+            raise HTTPException(503, updating_detail)
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)

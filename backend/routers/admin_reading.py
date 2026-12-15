@@ -527,11 +527,26 @@ async def import_reading_content(
 
         # Sync the passage's comprehension questions (idempotent: replace the
         # whole set on re-import so a corrected file fully overwrites). Delete
-        # then insert — the FK is ON DELETE CASCADE but we scope by passage_id.
+        # then insert — snapshot existing rows first so a failed insert rolls back.
+        q_rows = (
+            build_reading_question_payloads(parsed.questions, passage_id)
+            if parsed.questions
+            else []
+        )
+        previous_rows = (
+            await asyncio.to_thread(_fetch_passage_question_rows, passage_id)
+            if result["action"] == "updated"
+            else []
+        )
         supabase_admin.table("reading_questions").delete().eq("passage_id", passage_id).execute()
-        if parsed.questions:
-            q_rows = build_reading_question_payloads(parsed.questions, passage_id)
-            supabase_admin.table("reading_questions").insert(q_rows).execute()
+        if q_rows:
+            try:
+                supabase_admin.table("reading_questions").insert(q_rows).execute()
+            except Exception:
+                await asyncio.to_thread(
+                    _restore_passage_questions, None, passage_id, previous_rows
+                )
+                raise
         result["question_count"] = len(parsed.questions)
     except HTTPException:
         raise
@@ -633,6 +648,76 @@ _IMAGE_TEMPLATE_KEYS = (
     "image_storage_path", "image_size_bytes", "image_format",
     "image_source", "image_uploaded_at", "image_uploaded_by",
 )
+
+
+def _fetch_passage_question_rows(passage_id: str) -> list[dict]:
+    """Snapshot all existing reading_questions rows for a passage before
+    delete-then-insert so a failed insert can restore them with original ids."""
+    rows = (
+        supabase_admin.table("reading_questions")
+        .select("*")
+        .eq("passage_id", passage_id)
+        .execute()
+        .data
+    ) or []
+    return [dict(r) for r in rows]
+
+
+def _restore_passage_questions(
+    test_id: str | None,
+    passage_id: str,
+    previous_rows: list[dict],
+) -> None:
+    """Best-effort rollback: re-insert snapshotted reading_questions rows
+    preserving original ids after a post-delete insert error."""
+    if not previous_rows:
+        return
+    try:
+        supabase_admin.table("reading_questions").insert(
+            [dict(r) for r in previous_rows]
+        ).execute()
+    except Exception as restore_exc:
+        logger.error(
+            "Failed to restore reading_questions after insert error test_id=%s passage_id=%s: %s",
+            test_id,
+            passage_id,
+            restore_exc,
+        )
+
+
+def _count_active_reading_attempts(test_id: str) -> int:
+    """Count non-expired standalone in_progress attempts blocking L3 re-import."""
+    from routers.reading_student import _submit_deadline_passed
+    from services.active_player_lifecycle import is_resume_active
+
+    test_res = (
+        supabase_admin.table("reading_tests")
+        .select("id,time_limit_minutes")
+        .eq("test_id", test_id)
+        .limit(1)
+        .execute()
+    )
+    if not test_res.data:
+        return 0
+    test_row = test_res.data[0]
+    now = datetime.now(timezone.utc)
+    q = (
+        supabase_admin.table("reading_test_attempts")
+        .select("id,started_at,resume_expires_at,sitting_id")
+        .eq("test_id", test_row["id"])
+        .eq("status", "in_progress")
+        .is_("sitting_id", "null")
+    )
+    if hasattr(q, "gt"):
+        q = q.gt("resume_expires_at", now.isoformat())
+    attempts = q.execute().data or []
+    return sum(
+        1
+        for attempt in attempts
+        if not attempt.get("sitting_id")
+        and is_resume_active(attempt, now=now)
+        and not _submit_deadline_passed(attempt, test_row, now=now)
+    )
 
 
 def _snapshot_question_images(passage_id: str) -> dict:
@@ -756,6 +841,22 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         _refuse_foreign_passage_slug(row, row.get("slug"), owner_test_id=owner_uuid,
                                      require_owner=True)
 
+    if parsed.test_id:
+        try:
+            active_count = await asyncio.to_thread(_count_active_reading_attempts, parsed.test_id)
+        except Exception as exc:
+            logger.error(
+                "import_reading_content L3 active-attempt check failed test_id=%s: %s",
+                parsed.test_id,
+                exc,
+            )
+            raise HTTPException(500, "Không kiểm được lượt đang làm của test. Vui lòng thử lại.")
+        if active_count > 0:
+            raise HTTPException(
+                409,
+                f"Đề đang có {active_count} người làm, hãy nhập lại sau.",
+            )
+
     try:
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
@@ -877,6 +978,7 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             passage_id = slug_to_passage_id.get(slug)
             if not passage_id:
                 continue
+            previous_rows = await asyncio.to_thread(_fetch_passage_question_rows, passage_id)
             preserved = _snapshot_question_images(passage_id)
             supabase_admin.table("reading_questions").delete().eq(
                 "passage_id", passage_id
@@ -885,7 +987,13 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
                 q_rows = [dict(r, passage_id=passage_id) for r in q_rows_partial]
                 if preserved:
                     _restore_question_images(q_rows, preserved)
-                supabase_admin.table("reading_questions").insert(q_rows).execute()
+                try:
+                    supabase_admin.table("reading_questions").insert(q_rows).execute()
+                except Exception:
+                    await asyncio.to_thread(
+                        _restore_passage_questions, parsed.test_id, passage_id, previous_rows
+                    )
+                    raise
                 total_qs += len(q_rows)
         result["question_count"] = total_qs
     except HTTPException:
