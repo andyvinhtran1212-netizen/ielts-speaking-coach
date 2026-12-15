@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  ORDER_FILTER_TABS,
+  adminOrderErrorText,
+  adminOrdersQuery,
+  canCancelOrder,
+  canConfirmOrder,
+  canRequestInfoOrder,
+  formatAdminVnd,
+  orderEventLabel,
+  orderStatusLabel,
+  parseOptionalVnd,
+  validateCancelDraft,
+  validateConfirmDraft,
+  validateRequestInfoDraft,
+} from '../lib/admin-enrollments-model.mjs';
+
+test('adminOrdersQuery builds status, late, q, cursor, and limit cleanly', () => {
+  const reported = adminOrdersQuery('transfer_reported', '  hv@example.com ');
+  assert.equal(reported.get('status'), 'transfer_reported');
+  assert.equal(reported.get('late'), null);
+  assert.equal(reported.get('q'), 'hv@example.com');
+  assert.equal(reported.get('limit'), '50');
+  assert.equal(reported.get('cursor'), null);
+
+  const late = adminOrdersQuery('late', '', 'cur-1');
+  assert.equal(late.get('status'), null);
+  assert.equal(late.get('late'), 'true');
+  assert.equal(late.get('q'), null);
+  assert.equal(late.get('cursor'), 'cur-1');
+
+  const all = adminOrdersQuery('all', 'AVER-AB12CD');
+  assert.equal(all.get('status'), null);
+  assert.equal(all.get('late'), null);
+  assert.equal(all.get('q'), 'AVER-AB12CD');
+
+  assert.equal(
+    ORDER_FILTER_TABS.some((tab) => tab.key === 'transfer_reported' && tab.countKey === 'transfer_reported'),
+    true,
+  );
+});
+
+test('action gating reflects backend enrollment order lifecycle', () => {
+  assert.equal(canConfirmOrder({ status: 'transfer_reported' }), true);
+  assert.equal(canConfirmOrder({ status: 'expired' }), true);
+  assert.equal(canConfirmOrder({ status: 'confirmed' }), false);
+  assert.equal(canConfirmOrder({ status: 'cancelled' }), false);
+
+  assert.equal(canRequestInfoOrder({ status: 'transfer_reported' }), true);
+  assert.equal(canRequestInfoOrder({ status: 'needs_info' }), true);
+  assert.equal(canRequestInfoOrder({ status: 'expired' }), false);
+  assert.equal(canRequestInfoOrder({ status: 'confirmed' }), false);
+
+  assert.equal(canCancelOrder({ status: 'awaiting_transfer' }), true);
+  assert.equal(canCancelOrder({ status: 'expired' }), false);
+  assert.equal(canCancelOrder({ status: 'confirmed' }), false);
+  assert.equal(canCancelOrder({ status: 'cancelled' }), false);
+});
+
+test('parseOptionalVnd and draft validators enforce backend rules', () => {
+  assert.deepEqual(parseOptionalVnd(''), { ok: true, value: null });
+  assert.deepEqual(parseOptionalVnd('1.250.000'), { ok: true, value: 1250000 });
+  assert.equal(parseOptionalVnd('-100').ok, false);
+  assert.equal(parseOptionalVnd('abc').ok, false);
+
+  const expiredConfirmBlocked = validateConfirmDraft(
+    { status: 'expired', tuition_vnd: 2000000 },
+    { allowExpired: false, note: '', receivedVndRaw: '' },
+  );
+  assert.equal(expiredConfirmBlocked.ok, false);
+
+  const expiredConfirmAllowed = validateConfirmDraft(
+    { status: 'expired', tuition_vnd: 2000000 },
+    { allowExpired: true, note: 'Đã nhận sao kê', receivedVndRaw: '2.100.000' },
+  );
+  assert.deepEqual(expiredConfirmAllowed, {
+    ok: true,
+    body: {
+      note: 'Đã nhận sao kê',
+      allow_expired: true,
+      received_vnd: 2100000,
+    },
+  });
+
+  const underpaidInvalid = validateRequestInfoDraft(
+    { tuition_vnd: 2000000 },
+    { infoKind: 'underpaid', receivedVndRaw: '2000000', message: 'Thiếu 200k' },
+  );
+  assert.equal(underpaidInvalid.ok, false);
+
+  const underpaidValid = validateRequestInfoDraft(
+    { tuition_vnd: 2000000 },
+    { infoKind: 'underpaid', receivedVndRaw: '1500000', message: 'Bạn mới chuyển 1.500.000đ.' },
+  );
+  assert.deepEqual(underpaidValid, {
+    ok: true,
+    body: {
+      info_kind: 'underpaid',
+      received_vnd: 1500000,
+      message: 'Bạn mới chuyển 1.500.000đ.',
+      supplement_by: null,
+    },
+  });
+
+  const cancelMismatch = validateCancelDraft(
+    { order_code: 'AVER-AB12CD' },
+    { message: 'Hết thời hạn chuyển khoản', confirmOrderCode: 'AVER-WRONG1' },
+  );
+  assert.equal(cancelMismatch.ok, false);
+
+  const cancelOk = validateCancelDraft(
+    { order_code: 'AVER-AB12CD' },
+    { message: 'Học viên yêu cầu huỷ đơn', confirmOrderCode: 'averab12cd' },
+  );
+  assert.deepEqual(cancelOk, {
+    ok: true,
+    body: {
+      message: 'Học viên yêu cầu huỷ đơn',
+      confirm_order_code: 'averab12cd',
+    },
+  });
+});
+
+test('labels, currency formatting, and AAL2 step-up error guidance are accurate', () => {
+  assert.equal(orderStatusLabel('transfer_reported'), 'Đã báo chuyển');
+  assert.equal(orderEventLabel('confirmed'), 'Admin xác nhận');
+  assert.equal(formatAdminVnd(1500000).includes('1.500.000'), true);
+
+  const stepUp = adminOrderErrorText({ status: 403, code: 'step_up_required' }, 'xác nhận đơn');
+  assert.equal(stepUp.stepUp, true);
+  assert.equal(stepUp.text.includes('AAL2'), true);
+
+  const cooloff = adminOrderErrorText(
+    { status: 403, code: 'step_up_required', reason: 'new_factor_cooloff' },
+    'huỷ đơn',
+  );
+  assert.equal(cooloff.stepUp, true);
+  assert.equal(cooloff.text.includes('15 phút'), true);
+
+  const forbidden = adminOrderErrorText({ status: 403, code: 'forbidden' }, 'huỷ đơn');
+  assert.equal(forbidden.stepUp, false);
+});

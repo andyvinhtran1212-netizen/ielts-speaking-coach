@@ -1,0 +1,100 @@
+export type OrderStatus =
+  | 'awaiting_transfer'
+  | 'transfer_reported'
+  | 'needs_info'
+  | 'confirmed'
+  | 'expired'
+  | 'cancelled';
+
+export type OrderInfoKind = 'underpaid' | 'not_found' | 'other';
+
+export type AdminOrderEvent = {
+  at: string | null;
+  action: string;
+  from_status: string | null;
+  to_status: string | null;
+  actor_kind: string | null;
+  actor_id: string | null;
+  note: string | null;
+};
+
+export type AdminOrderUser = {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+};
+
+export type AdminOrderView = {
+  id: string;
+  order_code: string;
+  status: OrderStatus;
+  product: {
+    slug: string | null;
+    title: string | null;
+    short_title: string | null;
+  };
+  tuition_vnd: number;
+  access_days: number | null;
+  ai_credits: number | null;
+  credit_valid_days: number | null;
+  pay_by: string | null;
+  created_at: string | null;
+  transfer_reported_at: string | null;
+  late_transfer_reported_at: string | null;
+  confirmed_at: string | null;
+  reopened_at: string | null;
+  info_kind: OrderInfoKind | null;
+  received_vnd: number | null;
+  overpaid_vnd: number | null;
+  admin_message: string | null;
+  supplement_by: string | null;
+  cancel_reason: 'learner' | 'admin' | null;
+  cancel_note: string | null;
+  cancelled_at: string | null;
+  entitlement_expires_at: string | null;
+  credits_granted: number | null;
+  learner_note: string | null;
+  user: AdminOrderUser;
+};
+
+export type AdminOrderDetail = AdminOrderView & {
+  events: AdminOrderEvent[];
+  other_open_order_code: string | null;
+};
+
+export type AdminOrderCounts = Record<string, number>;
+
+export const ORDER_STATUS_LABELS: Readonly<Record<string, string>>;
+export const ORDER_INFO_KIND_LABELS: Readonly<Record<string, string>>;
+export const ORDER_EVENT_ACTION_LABELS: Readonly<Record<string, string>>;
+export const ORDER_FILTER_TABS: readonly {
+  key: string;
+  label: string;
+  status: string | null;
+  late: boolean;
+  countKey: string | null;
+}[];
+export const ORDERS_PAGE_SIZE: number;
+
+export function orderStatusLabel(status: unknown): string;
+export function orderEventLabel(action: unknown): string;
+export function formatAdminVnd(value: unknown): string;
+export function formatAdminDateTime(iso: unknown): string;
+export function adminOrdersQuery(filterKey: string, search: string, cursor?: string | null, limit?: number): URLSearchParams;
+export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
+export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
+export function canCancelOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
+export function parseOptionalVnd(raw: unknown): { ok: true; value: number | null } | { ok: false; error: string };
+export function validateConfirmDraft(
+  order: Pick<AdminOrderView, 'status' | 'tuition_vnd'>,
+  draft: { note?: string; allowExpired?: boolean; receivedVndRaw?: string },
+): { ok: true; body: { note: string | null; allow_expired: boolean; received_vnd: number | null } } | { ok: false; error: string };
+export function validateRequestInfoDraft(
+  order: Pick<AdminOrderView, 'tuition_vnd'>,
+  draft: { infoKind?: string; receivedVndRaw?: string; message?: string },
+): { ok: true; body: { info_kind: OrderInfoKind; received_vnd: number | null; message: string; supplement_by: null } } | { ok: false; error: string };
+export function validateCancelDraft(
+  order: Pick<AdminOrderView, 'order_code'>,
+  draft: { message?: string; confirmOrderCode?: string },
+): { ok: true; body: { message: string; confirm_order_code: string } } | { ok: false; error: string };
+export function adminOrderErrorText(caught: unknown, actionLabel?: string): { stepUp: boolean; text: string };

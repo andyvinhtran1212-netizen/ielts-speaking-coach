@@ -1,0 +1,342 @@
+// D-221 / ADMIN-ENROLLMENT-ORDERS-1: Quản lý đơn đăng ký /admin/enrollments.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/components/admin-access-gate', () => ({
+  useAdminProfile: () => ({ id: 'admin-1', role: 'admin' }),
+}));
+
+import { AdminEnrollments } from '@/app/(authed-admin)/(enrollments)/admin/enrollments/admin-enrollments';
+import type { AdminOrderCounts, AdminOrderDetail, AdminOrderView } from '@/lib/admin-enrollments-model.mjs';
+
+function makeOrder(overrides: Partial<AdminOrderView> = {}): AdminOrderView {
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    order_code: 'AVER-AB12CD',
+    status: 'transfer_reported',
+    product: {
+      slug: 'ielts-65-online',
+      title: 'IELTS 6.5 Online',
+      short_title: 'IELTS 6.5',
+    },
+    tuition_vnd: 2500000,
+    access_days: 90,
+    ai_credits: 30,
+    credit_valid_days: 90,
+    pay_by: '2026-12-20T10:00:00Z',
+    created_at: '2026-12-15T03:00:00Z',
+    transfer_reported_at: '2026-12-15T04:00:00Z',
+    late_transfer_reported_at: null,
+    confirmed_at: null,
+    reopened_at: null,
+    info_kind: null,
+    received_vnd: null,
+    overpaid_vnd: null,
+    admin_message: null,
+    supplement_by: null,
+    cancel_reason: null,
+    cancel_note: null,
+    cancelled_at: null,
+    entitlement_expires_at: null,
+    credits_granted: null,
+    learner_note: 'Em da CK qua VCB',
+    user: {
+      id: 'user-1',
+      email: 'minh@example.com',
+      display_name: 'Minh Trần',
+    },
+    ...overrides,
+  };
+}
+
+function makeDetail(order: AdminOrderView, overrides: Partial<AdminOrderDetail> = {}): AdminOrderDetail {
+  return {
+    ...order,
+    other_open_order_code: null,
+    events: [
+      {
+        at: '2026-12-15T03:00:00Z',
+        action: 'created',
+        from_status: null,
+        to_status: 'awaiting_transfer',
+        actor_kind: 'learner',
+        actor_id: 'user-1',
+        note: null,
+      },
+      {
+        at: '2026-12-15T04:00:00Z',
+        action: 'transfer_reported',
+        from_status: 'awaiting_transfer',
+        to_status: 'transfer_reported',
+        actor_kind: 'learner',
+        actor_id: 'user-1',
+        note: 'Em da CK qua VCB',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+const ORDER_1_ID = '11111111-1111-4111-8111-111111111111';
+const ORDER_2_ID = '22222222-2222-4222-8222-222222222222';
+const ORDER_3_ID = '33333333-3333-4333-8333-333333333333';
+
+let countsState: AdminOrderCounts;
+let detailsById: Record<string, AdminOrderDetail>;
+const api = { getWith: vi.fn(), post: vi.fn() };
+
+beforeEach(() => {
+  countsState = {
+    transfer_reported: 2,
+    needs_info: 1,
+    expired_late_reported: 1,
+    awaiting_transfer: 3,
+  };
+  const order1 = makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD' });
+  const order2 = makeOrder({
+    id: ORDER_2_ID,
+    order_code: 'AVER-EF34GH',
+    status: 'needs_info',
+    user: { id: 'user-2', email: null, display_name: null },
+  });
+  const order3 = makeOrder({
+    id: ORDER_3_ID,
+    order_code: 'AVER-EX9999',
+    status: 'expired',
+    late_transfer_reported_at: '2026-12-15T05:00:00Z',
+  });
+  detailsById = {
+    [ORDER_1_ID]: makeDetail(order1, { other_open_order_code: 'AVER-OTHER1' }),
+    [ORDER_2_ID]: makeDetail(order2),
+    [ORDER_3_ID]: makeDetail(order3),
+  };
+
+  api.getWith.mockReset().mockImplementation((path: string) => {
+    if (path === '/admin/enrollment-orders/counts') {
+      return Promise.resolve({ ...countsState });
+    }
+    if (path.startsWith('/admin/enrollment-orders?')) {
+      const qs = new URLSearchParams(path.split('?')[1] ?? '');
+      const status = qs.get('status');
+      const late = qs.get('late');
+      const cursor = qs.get('cursor');
+      const q = qs.get('q');
+      const all = Object.values(detailsById);
+      const filtered = all.filter((item) => {
+        if (q && item.user.email !== q && !item.order_code.includes(q.toUpperCase())) return false;
+        if (late === 'true') return item.status === 'expired' && Boolean(item.late_transfer_reported_at);
+        if (status) return item.status === status;
+        return true;
+      });
+      if (!status && !late && !q) {
+        return cursor
+          ? Promise.resolve({ items: [detailsById[ORDER_2_ID]], next_cursor: null })
+          : Promise.resolve({ items: [detailsById[ORDER_1_ID]], next_cursor: 'cur-2' });
+      }
+      return Promise.resolve({ items: filtered, next_cursor: null });
+    }
+    if (path.startsWith('/admin/enrollment-orders/')) {
+      const id = decodeURIComponent(path.replace('/admin/enrollment-orders/', ''));
+      const found = detailsById[id];
+      return found ? Promise.resolve(found) : Promise.reject(Object.assign(new Error('Not found'), { status: 404 }));
+    }
+    return Promise.reject(new Error(`Unexpected GET: ${path}`));
+  });
+  api.post.mockReset();
+  Object.assign(window, { api });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('AdminEnrollments', () => {
+  it('renders counts, list, search, cursor pagination, and API-only buyer info in detail', async () => {
+    render(<AdminEnrollments />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /Đã báo chuyển/i }).textContent).toContain('2');
+    });
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(screen.getByText('Minh Trần')).toBeTruthy();
+    expect(screen.getByText('minh@example.com')).toBeTruthy();
+
+    // Select order -> detail shows warning for other open order & events.
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText(/Học viên còn đơn mở khác:/)).toBeTruthy();
+    expect(screen.getByText('AVER-OTHER1')).toBeTruthy();
+    expect(screen.getAllByText('Tạo đơn')).toHaveLength(2);
+
+    // Search by exact email.
+    fireEvent.change(screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i), {
+      target: { value: 'minh@example.com' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        '/admin/enrollment-orders?limit=50&status=transfer_reported&q=minh%40example.com',
+        undefined,
+        expect.anything(),
+      );
+    });
+
+    // Clear search and test "Tất cả" + "Tải thêm" + null email/name fallback.
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá lọc' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả' }));
+    const loadMore = await screen.findByRole('button', { name: 'Tải thêm' });
+    fireEvent.click(loadMore);
+    expect(await screen.findByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+  });
+
+  it('confirms an order and reloads counts, list, and detail from API instead of mutating optimistically', async () => {
+    api.post.mockImplementationOnce(async (path: string) => {
+      expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/confirm`);
+      countsState = { ...countsState, transfer_reported: 1 };
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({
+          id: ORDER_1_ID,
+          order_code: 'AVER-AB12CD',
+          status: 'confirmed',
+          received_vnd: 2600000,
+          overpaid_vnd: 100000,
+          confirmed_at: '2026-12-15T06:00:00Z',
+        }),
+      );
+      return { status: 'confirmed' };
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận' });
+    fireEvent.click(confirmBtn);
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Số tiền thực nhận/i), {
+      target: { value: '2.600.000' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Ghi chú nội bộ/i), {
+      target: { value: 'Khớp sao kê VCB' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.getByText('Chuyển dư')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Đã báo chuyển/i }).textContent).toContain('1');
+  });
+
+  it('requires allow_expired checkbox before confirming expired orders', async () => {
+    render(<AdminEnrollments />);
+    fireEvent.click(screen.getByRole('tab', { name: /Báo chuyển muộn/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-EX9999' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(
+      await within(dialog).findByText(/Đơn đã hết hạn: cần đánh dấu cho phép mở lại đơn hết hạn\./i),
+    ).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('validates underpaid amount in Hỏi thêm and reloads API after request-info + cancel', async () => {
+    api.post.mockImplementationOnce(async (path: string, body: unknown) => {
+      expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/request-info`);
+      expect(body).toEqual({
+        info_kind: 'underpaid',
+        received_vnd: 2000000,
+        message: 'Mới nhận được 2.000.000đ, vui lòng chuyển bù.',
+        supplement_by: null,
+      });
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({
+          id: ORDER_1_ID,
+          order_code: 'AVER-AB12CD',
+          status: 'needs_info',
+          info_kind: 'underpaid',
+          received_vnd: 2000000,
+          admin_message: 'Mới nhận được 2.000.000đ, vui lòng chuyển bù.',
+        }),
+      );
+      return { status: 'needs_info' };
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+
+    let dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Số tiền đã nhận/i), {
+      target: { value: '2500000' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Mới nhận được 2.000.000đ, vui lòng chuyển bù.' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    expect(await within(dialog).findByText(/phải nhỏ hơn học phí/i)).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText(/Số tiền đã nhận/i), {
+      target: { value: '2000000' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+
+    // Now test Cancel flow with order code verification.
+    api.post.mockImplementationOnce(async (path: string, body: unknown) => {
+      expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/cancel`);
+      expect(body).toEqual({
+        message: 'Học viên yêu cầu huỷ đơn để chọn khoá khác.',
+        confirm_order_code: 'AVER-AB12CD',
+      });
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({
+          id: ORDER_1_ID,
+          order_code: 'AVER-AB12CD',
+          status: 'cancelled',
+          cancel_reason: 'admin',
+          cancel_note: 'Học viên yêu cầu huỷ đơn để chọn khoá khác.',
+          cancelled_at: '2026-12-15T07:00:00Z',
+        }),
+      );
+      return { status: 'cancelled' };
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Huỷ đơn' }));
+    dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Lý do huỷ gửi học viên/i), {
+      target: { value: 'Học viên yêu cầu huỷ đơn để chọn khoá khác.' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Nhập lại mã đơn/i), {
+      target: { value: 'AVER-AB12CD' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }));
+    expect(await screen.findByText('Đã huỷ đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.getByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+  });
+
+  it('handles AAL2 step_up_required and new_factor_cooloff cleanly without crashing, plus API list failure', async () => {
+    api.post
+      .mockRejectedValueOnce(Object.assign(new Error('Step-up required'), { status: 403, code: 'step_up_required' }))
+      .mockRejectedValueOnce({
+        status: 403,
+        detail: { error_code: 'step_up_required', reason: 'new_factor_cooloff' },
+      });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(await within(dialog).findByText(/AAL2/i)).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(await within(dialog).findByText(/15 phút/i)).toBeTruthy();
+
+    // API error during reload surfaces visible banner with retry button.
+    api.getWith.mockRejectedValueOnce(Object.assign(new Error('Gateway down'), { status: 502 }));
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+  });
+});
