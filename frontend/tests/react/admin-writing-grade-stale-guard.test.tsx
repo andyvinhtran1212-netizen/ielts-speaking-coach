@@ -248,5 +248,159 @@ describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
     await screen.findByText('Reloaded reviewed v2');
     expect(screen.queryByRole('button', { name: 'Tải lại bài' })).toBeNull();
+
+    // Standard deliver succeeds after canonical reload clears staleConflict
+    fireEvent.click(screen.getByRole('button', { name: '✓ Trả bài cho học viên' }));
+    const confirmDialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Trả bài' }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][0]).toBe('/admin/writing/essays/essay-stale-1/mark-delivered');
+    await screen.findByText('Đã trả bài cho học viên.');
+  });
+
+  it('blocks instructor deliver on a clean claimed instructor review after 409 stale_version until reloaded', async () => {
+    const staleErr = Object.assign(new Error('Bài viết đã có bản nhận xét mới hơn ở tab khác.'), {
+      status: 409,
+      detail: {
+        error_code: 'stale_version',
+        message: 'Bài viết đã có bản nhận xét mới hơn ở tab khác.',
+        current_version: 2,
+      },
+    });
+    const instructorDetail = (version: number, summary: string) => ({
+      ...sampleDetail(version, summary, 'reviewed'),
+      grading_tier: 'instructor',
+    });
+    const claimedQueue = [{
+      review: {
+        id: 'rev-claimed-1',
+        status: 'claimed',
+        claimed_by: 'admin-1',
+        claimed_by_email: 'teacher@averlearning.test',
+      },
+    }];
+
+    let essayGetCount = 0;
+    get = vi.fn().mockImplementation(async (path: string) => {
+      if (path.startsWith('/admin/instructor/queue')) return claimedQueue;
+      essayGetCount += 1;
+      return essayGetCount === 1
+        ? instructorDetail(1, 'Instructor v1')
+        : instructorDetail(2, 'Instructor v2 reloaded');
+    });
+    patch = vi.fn().mockRejectedValueOnce(staleErr);
+    post = vi.fn().mockResolvedValue({ ok: true });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Instructor v1');
+
+    // Clean save on instructor review hits 409 stale_version -> sets staleConflict while dirty remains false
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('Bài viết đã có bản nhận xét mới hơn ở tab khác.')).toBeTruthy();
+
+    // Clicking Instructor Panel's deliver button MUST NOT open ConfirmDialog or POST /deliver
+    const panel = document.getElementById('instructor-panel') as HTMLElement;
+    fireEvent.click(within(panel).getByRole('button', { name: '✓ Trả bài cho học viên' }));
+    expect(screen.getByText('Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.')).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+
+    // Reloading clears staleConflict and allows instructor deliver to proceed
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    await screen.findByText('Instructor v2 reloaded');
+    expect(screen.queryByRole('button', { name: 'Tải lại bài' })).toBeNull();
+
+    fireEvent.click(within(document.getElementById('instructor-panel') as HTMLElement).getByRole('button', { name: '✓ Trả bài cho học viên' }));
+    const confirmDialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Deliver bài' }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][0]).toBe('/admin/instructor/reviews/rev-claimed-1/deliver');
+  });
+
+  it('confirms before discarding uncommitted open-editor edits, disables fieldset during pending reload GET, and restores editing if GET fails', async () => {
+    const staleErr = Object.assign(new Error('Bài viết đã có bản nhận xét mới hơn ở tab khác.'), {
+      status: 409,
+      detail: {
+        error_code: 'stale_version',
+        message: 'Bài viết đã có bản nhận xét mới hơn ở tab khác.',
+        current_version: 2,
+      },
+    });
+    let resolveReload1!: (val: unknown) => void;
+    let rejectReload1!: (err: unknown) => void;
+    let resolveReload2!: (val: unknown) => void;
+    let reloadAttempt = 0;
+
+    get = vi.fn().mockImplementation((path: string) => {
+      if (path !== '/admin/writing/essays/essay-stale-1') return Promise.resolve({});
+      reloadAttempt += 1;
+      if (reloadAttempt === 1) return Promise.resolve(sampleDetail(1, 'Initial v1', 'reviewed'));
+      if (reloadAttempt === 2) {
+        return new Promise((resolve, reject) => {
+          resolveReload1 = resolve;
+          rejectReload1 = reject;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveReload2 = resolve;
+      });
+    });
+    patch = vi.fn().mockRejectedValueOnce(staleErr);
+    post = vi.fn();
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Initial v1');
+
+    // Trigger 409 stale_version while clean (dirty === false)
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+
+    // Open overview section editor and type an uncommitted edit WITHOUT clicking "Lưu vào draft"
+    const section = document.querySelector('[data-section="overview"]') as HTMLElement;
+    fireEvent.click(within(section).getByRole('button', { name: /Sửa/ }));
+    const editor = within(section).getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: 'Uncommitted open editor text' } });
+
+    // Clicking "Tải lại bài" MUST prompt confirmation even though dirty === false
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    const confirmDialog1 = await screen.findByRole('alertdialog');
+    expect(confirmDialog1.textContent).toContain('Tải lại bản nhận xét mới nhất?');
+
+    // Cancelling preserves the open editor and uncommitted text
+    fireEvent.click(within(confirmDialog1).getByRole('button', { name: 'Huỷ' }));
+    expect((within(section).getByRole('textbox') as HTMLTextAreaElement).value).toBe('Uncommitted open editor text');
+    expect(reloadAttempt).toBe(1);
+
+    // Confirming starts deferred GET: fieldset + reload button are disabled while GET is pending
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Tải lại bài' }));
+    await waitFor(() => expect(reloadAttempt).toBe(2));
+
+    const fieldset = document.querySelector('fieldset.grade-fieldset') as HTMLFieldSetElement;
+    expect(fieldset.disabled).toBe(true);
+    expect((document.getElementById('btn-reload-stale') as HTMLButtonElement).disabled).toBe(true);
+    expect(typeof resolveReload1).toBe('function');
+
+    // Failing the deferred GET re-enables fieldset + reload button and preserves open editor text
+    rejectReload1(new Error('Gateway timeout'));
+    await screen.findByText('Không tải lại được bài: Gateway timeout');
+    expect(fieldset.disabled).toBe(false);
+    expect((document.getElementById('btn-reload-stale') as HTMLButtonElement).disabled).toBe(false);
+    expect((within(section).getByRole('textbox') as HTMLTextAreaElement).value).toBe('Uncommitted open editor text');
+
+    // Second reload attempt locks fieldset until GET resolves, then renders latest v2 and re-enables editing
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Tải lại bài' }));
+    await waitFor(() => expect(reloadAttempt).toBe(3));
+    expect(fieldset.disabled).toBe(true);
+    expect((document.getElementById('btn-reload-stale') as HTMLButtonElement).disabled).toBe(true);
+
+    resolveReload2(sampleDetail(2, 'Fresh v2 after reload', 'reviewed'));
+    await screen.findByText('Fresh v2 after reload');
+    expect(fieldset.disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Tải lại bài' })).toBeNull();
   });
 });
