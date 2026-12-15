@@ -6,6 +6,7 @@ vi.mock('@/components/exercise-book/exercise-book-entry', () => ({ ExerciseBookA
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   delete (window as { api?: unknown }).api;
   vi.restoreAllMocks();
 });
@@ -77,4 +78,45 @@ it('renders Hết hạn KPI card between Sắp đến hạn and Đã đóng and 
   expect(screen.getByText('Bài quá hạn')).toBeTruthy();
   expect(screen.queryByText('Bài sắp hạn')).toBeNull();
   expect(screen.queryByText('Bài đã đóng')).toBeNull();
+});
+
+it('keeps Hết hạn KPI synchronized with table rows and status badge when a due_at deadline passes after mount', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const t0 = Date.parse('2026-08-12T00:00:00.000Z');
+  vi.setSystemTime(t0);
+  const dueAt = new Date(t0 + 1).toISOString();
+
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: {
+      get: vi.fn(async (path: string) => {
+        if (path.endsWith('/assignments')) {
+          return {
+            assignments: [
+              { id: 'asg-edge', title: 'Bài chạm hạn', skill: 'reading', kind: 'daily', status: 'published', due_at: dueAt, content_id: 'r1', content_config: {}, recipient_scope: 'class', created_at: null, timed_started_at: null, progress: { assigned: 2, submitted: 0, late: 0, missing: 0, no_account: 0 } },
+            ],
+          };
+        }
+        if (path.includes('speaking-topics')) return { items: [] };
+        if (path.startsWith('/admin/exam-content')) return { items: [] };
+        throw new Error(`Unexpected GET ${path}`);
+      }),
+    },
+  });
+
+  render(<AdminClassHomework cohortId="cohort-1" members={[]} refreshKey={0} onMutation={vi.fn()} />);
+  await screen.findByText('Bài chạm hạn');
+
+  const kpiRegion = screen.getByLabelText('Tóm tắt bài tập');
+  expect(Array.from(kpiRegion.querySelectorAll('.acd-kpi > strong'), (el) => el.textContent)).toEqual(['1', '1', '0', '0']);
+
+  // Advance clock past due_at (+2ms) and filter by overdue
+  vi.setSystemTime(t0 + 2);
+  const statusSelect = screen.getByLabelText('Trạng thái') as HTMLSelectElement;
+  fireEvent.change(statusSelect, { target: { value: 'overdue' } });
+
+  expect(Array.from(kpiRegion.querySelectorAll('.acd-kpi > strong'), (el) => el.textContent)).toEqual(['0', '0', '1', '0']);
+  const table = screen.getByRole('region', { name: 'Bảng bài tập của lớp, có thể cuộn ngang' });
+  expect(within(table).getByText('Bài chạm hạn')).toBeTruthy();
+  expect(within(table).getByText('Hết hạn')).toBeTruthy();
 });
