@@ -9,12 +9,18 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type MouseEvent,
   type ReactNode,
 } from 'react';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import {
+  buildSpeakingVocabHintsPath,
+  shouldShowSpeakingVocabHints,
+  type SpeakingTopicVocabMatch,
+} from '@/lib/speaking-topic-vocab-hints.mjs';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { micState, type MicState } from './mic-status';
@@ -150,6 +156,174 @@ function ScorePills({ bands }: { bands: any[] }) {
       <span style={{ fontSize: 20, fontWeight: 700 }}>{band.display}</span>
     </div>
   ))}</>;
+}
+
+type VocabHintItem = {
+  lexeme_id?: string | null;
+  headword: string;
+  meaning_vi: string;
+  part_of_speech?: string | null;
+  pronunciation?: string | null;
+  audio_headword?: string | null;
+};
+
+type VocabHintsPayload = {
+  code: string;
+  lesson_id: string;
+  title: string;
+  items: VocabHintItem[];
+};
+
+function SpeakingVocabHints({
+  match,
+  cache,
+}: {
+  match: SpeakingTopicVocabMatch | null;
+  cache: Map<string, VocabHintsPayload>;
+}) {
+  const path = buildSpeakingVocabHintsPath(match, 6);
+  const [state, setState] = useState<{
+    path: string | null;
+    loading: boolean;
+    error: boolean;
+    payload: VocabHintsPayload | null;
+  }>(() => ({
+    path,
+    loading: Boolean(path && !cache.has(path)),
+    error: false,
+    payload: path ? cache.get(path) ?? null : null,
+  }));
+  const [playingHeadword, setPlayingHeadword] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const stopAudio = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load?.();
+      } catch {
+        // Ignore media teardown errors in headless/DOM environments.
+      }
+      audioRef.current = null;
+    }
+    setPlayingHeadword(null);
+  }, []);
+
+  useEffect(() => () => stopAudio(), [stopAudio]);
+
+  useEffect(() => {
+    stopAudio();
+    if (!path) {
+      setState({ path: null, loading: false, error: false, payload: null });
+      return;
+    }
+    const cached = cache.get(path);
+    if (cached) {
+      setState({ path, loading: false, error: false, payload: cached });
+      return;
+    }
+    const api = (window as any).api;
+    if (!api || typeof api.get !== 'function') {
+      setState({ path, loading: false, error: true, payload: null });
+      return;
+    }
+    let cancelled = false;
+    setState({ path, loading: true, error: false, payload: null });
+    Promise.resolve(api.get(path))
+      .then((payload: VocabHintsPayload) => {
+        if (cancelled) return;
+        if (payload && Array.isArray(payload.items)) {
+          cache.set(path, payload);
+          setState({ path, loading: false, error: false, payload });
+        } else {
+          setState({ path, loading: false, error: true, payload: null });
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setState({ path, loading: false, error: true, payload: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cache, path, stopAudio]);
+
+  if (!match || !path) return null;
+
+  const togglePlay = (item: VocabHintItem) => {
+    if (!item.audio_headword) return;
+    if (playingHeadword === item.headword) {
+      stopAudio();
+      return;
+    }
+    stopAudio();
+    if (typeof Audio !== 'function') return;
+    const audio = new Audio(item.audio_headword);
+    audioRef.current = audio;
+    setPlayingHeadword(item.headword);
+    audio.onended = () => {
+      if (audioRef.current === audio) setPlayingHeadword(null);
+    };
+    audio.onerror = () => {
+      if (audioRef.current === audio) setPlayingHeadword(null);
+    };
+    const maybePromise = audio.play?.();
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {
+        if (audioRef.current === audio) setPlayingHeadword(null);
+      });
+    }
+  };
+
+  const title = state.payload?.title || match.code;
+  const items = state.payload?.items ?? [];
+
+  return (
+    <details className="card practice-vocab-hints mb-5" data-speaking-vocab-hints={match.code}>
+      <summary className="practice-vocab-hints__summary">
+        <span>Từ vựng gợi ý · {title} (band 7+)</span>
+      </summary>
+      <div className="practice-vocab-hints__body">
+        <p className="practice-vocab-hints__disclaimer">
+          Gợi ý, không bắt buộc dùng. Chỉ chọn từ bạn đã hiểu.
+        </p>
+        {state.loading ? (
+          <p className="practice-vocab-hints__status">Đang tải gợi ý từ vựng…</p>
+        ) : state.error ? (
+          <p className="practice-vocab-hints__status">Chưa tải được gợi ý từ vựng lúc này.</p>
+        ) : (
+          <ul className="practice-vocab-hints__list">
+            {items.map((item) => (
+              <li className="practice-vocab-hints__item" key={item.lexeme_id || item.headword}>
+                <div className="practice-vocab-hints__item-main">
+                  <div className="practice-vocab-hints__head-row">
+                    <strong className="practice-vocab-hints__headword">{item.headword}</strong>
+                    {item.part_of_speech ? (
+                      <span className="practice-vocab-hints__pos">({item.part_of_speech})</span>
+                    ) : null}
+                  </div>
+                  <p className="practice-vocab-hints__meaning">{item.meaning_vi}</p>
+                </div>
+                {item.audio_headword ? (
+                  <button
+                    type="button"
+                    className="practice-vocab-hints__play"
+                    aria-label={`Nghe phát âm ${item.headword}`}
+                    aria-pressed={playingHeadword === item.headword}
+                    onClick={() => togglePlay(item)}
+                  >
+                    {playingHeadword === item.headword ? '■' : '▶'}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </details>
+  );
 }
 
 function isPrepTimerZero(prepTimer: unknown): boolean {
@@ -560,6 +734,36 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const examRoom = examRoomMode ? speakingRoomSlots(view, activeState) : null;
   const room = examRoom?.slots ?? null;
   const fullTestGate = useFullTestGate({ attemptActive: true });
+  const hintsCacheRef = useRef<Map<string, VocabHintsPayload>>(new Map());
+  const explicitSessionMode = typeof view.frame.sessionMode === 'string' ? view.frame.sessionMode : '';
+  const explicitExamRoomMode = typeof view.frame.examRoomSessionMode === 'string' ? view.frame.examRoomSessionMode : '';
+  const isTestOrClass = view.frame.fullTestMode === true
+    || view.frame.testModeBannerVisible === true
+    || view.frame.isClassAssignment === true
+    || explicitSessionMode === 'test_full'
+    || explicitSessionMode === 'test_part'
+    || explicitExamRoomMode === 'test_full'
+    || explicitExamRoomMode === 'test_part';
+  const effectiveMode = isTestOrClass
+    ? (explicitSessionMode || explicitExamRoomMode || 'test')
+    : (explicitSessionMode || explicitExamRoomMode || 'practice');
+  const badgePartMatch = /^Part\s+([123])\b/i.exec(String(view.prep.partBadge || ''));
+  const derivedPart = typeof view.frame.sessionPart === 'number'
+    ? view.frame.sessionPart
+    : (activeState === 'p2a' || activeState === 'p2b'
+      ? 2
+      : (badgePartMatch ? Number(badgePartMatch[1]) : null));
+  const prepTopic = activeState === 'prep'
+    ? (view.prep.topic || view.frame.sessionTopic || '')
+    : (activeState === 'p2a' || activeState === 'p2b'
+      ? (view.part2.topic || view.frame.sessionTopic || '')
+      : '');
+  const vocabHintMatch = shouldShowSpeakingVocabHints({
+    part: derivedPart,
+    mode: effectiveMode,
+    isClassAssignment: view.frame.isClassAssignment === true,
+    topic: prepTopic,
+  });
   const p2CueQuestion = String(view.part2.question || view.part2.prepQuestion || '');
   const p2bQuestion = String(view.part2.prepQuestion || view.part2.question || '');
   const p2HasCueCard = Boolean(p2CueQuestion || view.part2.bullets.length > 0 || view.part2.reflection);
@@ -688,6 +892,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             <div id="prep-cue-bullets" className="mb-3">{view.prep.cueBullets.map((bullet: string, index: number) => <div className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</div>)}</div>
             <p id="prep-cue-reflection" className="practice-cue-card__reflection text-sm italic">{view.prep.cueReflection}</p>
           </div>
+          {activeState === 'prep' ? <SpeakingVocabHints match={vocabHintMatch} cache={hintsCacheRef.current} /> : null}
           <p id="prep-instruction" className="practice-prep-instruction text-xs text-center mb-6">{view.prep.instruction}</p>
           {room?.prepMic}
           <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
@@ -760,6 +965,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         <div id="state-p2a" className={stateClass('p2a', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{view.part2.topic}</span></div>
           <div className="card practice-card--cue p-5 mb-5"><p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-3">Cue Card</p><p id="p2a-question" className="practice-p2a-question text-base font-semibold mb-4">{view.part2.question}</p><ul id="p2a-bullets" className="space-y-2 mb-3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul><p id="p2a-reflection" className="practice-p2a-reflection text-sm">{view.part2.reflection}</p></div>
+          {activeState === 'p2a' ? <SpeakingVocabHints match={vocabHintMatch} cache={hintsCacheRef.current} /> : null}
           <p className="practice-prep-instruction text-xs text-center mb-5">Đọc cue card kỹ, sau đó nhấn nút để bắt đầu 1 phút chuẩn bị.</p>
           <div id="p2a-submit-retry" className="ds-callout practice-error-callout mb-4" style={{ display: view.part2.retryVisible ? '' : 'none' }}><p id="p2a-submit-retry-msg" className="text-sm mb-3">{view.part2.retryMessage}</p><audio ref={p2RetryAudioRef} id="p2a-submit-retry-audio" src={view.part2.retryPlaybackUrl || undefined} controls preload="metadata" style={{ width: '100%', marginBottom: 12 }} /><div className="flex gap-3"><button type="button" className="btn-ghost py-3 text-sm font-semibold" style={{ flex: 1 }} onClick={() => callPractice('discardP2SubmissionRetry')}>Ghi lại</button><button type="button" className="btn-primary py-3 text-sm font-bold" style={{ flex: 2 }} onClick={() => callPractice('retryP2Submission')}>Gửi lại bản ghi</button></div></div>
           <div data-p2a-too-short-msg="" className="ds-callout practice-warning-callout text-sm mb-4" role={view.part2.tooShortMessage ? 'alert' : undefined} style={{ display: view.part2.tooShortMessage ? '' : 'none' }}><span aria-hidden="true">⚠</span><span>{view.part2.tooShortMessage}</span></div>
@@ -778,6 +984,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             />
           </div>
           <div className="card p-4 mb-5"><p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Ghi chú của bạn</p><textarea ref={p2NotesRef} key={view.part2.notesRevision} id="p2b-notes" rows={4} className="practice-p2b-notes" placeholder="Ghi nhanh ý chính, từ vựng quan trọng..." /></div>
+          {activeState === 'p2b' ? <SpeakingVocabHints match={vocabHintMatch} cache={hintsCacheRef.current} /> : null}
           {room?.part2Prep}
           <button type="button" className="btn-ghost w-full py-3 text-sm font-semibold" onClick={() => callPractice('startP2SpeakingEarly')}>Bỏ qua → Bắt đầu nói ngay</button>
         </div>
