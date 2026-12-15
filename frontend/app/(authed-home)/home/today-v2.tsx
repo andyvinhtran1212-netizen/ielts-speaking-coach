@@ -36,7 +36,9 @@ import { assignmentAction, normalizeClassAssignment } from '@/lib/my-class-model
 import {
   assignedRows,
   creditRows,
+  emptyDay,
   goalCopy,
+  hasAssignedWork,
   hasClassCredits,
   headingCopy,
   lessonActionCopy,
@@ -119,8 +121,8 @@ function Assigned({ today, opening, onOpen }: {
   if (today.degraded.has('assigned')) {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
+  if (!hasAssignedWork(today)) return null;
   const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
-  if (!rows.length && !today.dueLater && !today.overdueOld && !today.mockExams.length) return null;
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
       {rows.length ? (
@@ -296,6 +298,23 @@ function Banner({ today }: { today: Today }) {
     );
   }
   return null;
+}
+
+function EmptyDay({ today }: { today: Today }) {
+  if (!emptyDay(today)) return null;
+  if (!PRACTICE && !ASSIGNED && !LIBRARY) return null;
+  return (
+    <Section title="Chưa có bài nào được giao">
+      <p className={styles.meta}>Trong lúc chờ, bạn vẫn luyện tập được.</p>
+      <div className={styles.actions}>
+        {PRACTICE ? (
+          <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
+        ) : null}
+        {ASSIGNED ? <Button href={ASSIGNED} variant="secondary">Bài được giao</Button> : null}
+        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+      </div>
+    </Section>
+  );
 }
 
 function NoCourse({ today }: { today: Today }) {
@@ -486,6 +505,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
             {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
+            <EmptyDay today={t} />
             <NewResults today={t} onRendered={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />

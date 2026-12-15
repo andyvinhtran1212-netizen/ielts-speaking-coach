@@ -457,6 +457,56 @@ it('unmount aborts the pending Today read', async () => {
   expect(signal?.aborted).toBe(true);
 });
 
+it('TODAY-EMPTY-DAY-ACTIONS-1: shows EmptyDay actions for empty class, hides when assigned/degraded, and demotes Luyện tập when resume exists', async () => {
+  const view = mount(payload());
+  const block = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  expect(within(block).getByText('Trong lúc chờ, bạn vẫn luyện tập được.')).toBeTruthy();
+  const practice = within(block).getByRole('link', { name: 'Luyện tập' });
+  expect(practice.getAttribute('href')).toBe('/practice');
+  expect(practice.className).toMatch(/primary/);
+  expect(within(block).getByRole('link', { name: 'Bài được giao' }).getAttribute('href')).toBe('/course/assigned');
+  expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  view.unmount();
+
+  const assignedView = mount(payload({ assigned_due_soon: 1, assigned: [row('a1', { due: '2026-11-23T10:00:00Z' })] }));
+  await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  assignedView.unmount();
+
+  const degradedView = mount(payload({ degraded: ['assigned'] }));
+  await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  degradedView.unmount();
+
+  mount(payload({
+    resume: [{ kind: 'reading', title: 'Đọc hiểu bài 2', href: '/reading?id=r2', progress: { done: 2, total: 10 } }],
+  }));
+  const resumeEmptyBlock = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  const secondaryPractice = within(resumeEmptyBlock).getByRole('link', { name: 'Luyện tập' });
+  expect(secondaryPractice.className).toMatch(/secondary/);
+});
+
+it('TODAY-EMPTY-DAY-ACTIONS-1: hides EmptyDay completely when PRACTICE, ASSIGNED, and LIBRARY are all null', async () => {
+  vi.resetModules();
+  try {
+    vi.doMock('@/components/ui/shell/learner-sections', async () => {
+      const actual = await vi.importActual<typeof import('@/components/ui/shell/learner-sections')>(
+        '@/components/ui/shell/learner-sections',
+      );
+      return { ...actual, liveHref: () => null };
+    });
+    const { TodayV2: TodayNoLiveRoutes } = await import('@/app/(authed-home)/home/today-v2');
+    get = vi.fn(async () => payload());
+    post = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+    render(<TodayNoLiveRoutes accountId="learner-1" />);
+    await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' });
+    expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  } finally {
+    vi.resetModules();
+  }
+});
+
 // ── /home switch (FR-075) ─────────────────────────────────────────────────────
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null } }));
