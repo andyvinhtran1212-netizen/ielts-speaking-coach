@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { flushSync } from 'react-dom';
 import {
   Suspense,
   lazy,
@@ -627,13 +628,20 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     prevP2bLiveRef.current = { active: true, notesRevision };
     if (entered) {
       earlySkippedRef.current = false;
-      if (prepTimerText === '0:30') {
-        setP2PrepAnnouncement('Còn 30 giây.');
-      } else if (prepTimerText === '0:10') {
-        setP2PrepAnnouncement('Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.');
-      } else {
-        setP2PrepAnnouncement('Bắt đầu 1 phút chuẩn bị. Hết giờ máy sẽ tự ghi âm.');
+      const nextMsg = prepTimerText === '0:30'
+        ? 'Còn 30 giây.'
+        : prepTimerText === '0:10'
+          ? 'Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.'
+          : 'Bắt đầu 1 phút chuẩn bị. Hết giờ máy sẽ tự ghi âm.';
+      if (prev.active) {
+        // Re-entering prep inside p2b (notesRevision reset): force a DOM text mutation.
+        setP2PrepAnnouncement('');
+        const id = window.setTimeout(() => {
+          if (!earlySkippedRef.current) setP2PrepAnnouncement(nextMsg);
+        }, 0);
+        return () => window.clearTimeout(id);
       }
+      setP2PrepAnnouncement(nextMsg);
       return;
     }
     if (earlySkippedRef.current) return;
@@ -822,7 +830,9 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             className="btn-ghost w-full py-3 text-sm font-semibold"
             onClick={() => {
               earlySkippedRef.current = true;
-              setP2PrepAnnouncement('');
+              flushSync(() => {
+                setP2PrepAnnouncement('');
+              });
               callPractice('startP2SpeakingEarly');
             }}
           >Bỏ qua → Bắt đầu nói ngay</button>
@@ -830,7 +840,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
 
         <div id="state-p2c" className={stateClass('p2c', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           {room?.part2Speaking}
-          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" data-urgent={String(Boolean(view.part2.speakUrgent))}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" role={view.part2.speakMinHint ? 'status' : undefined} aria-live="polite" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
+          <div className="practice-p2c-timer-box text-center mb-6"><div className="flex items-center justify-center gap-3 mb-2"><span className="practice-rec-dot" /><span id="p2c-timer" className="practice-rec-timer text-5xl font-extrabold tabular-nums" data-urgent={String(Boolean(view.part2.speakUrgent))}>{view.part2.speakTimer}</span></div><p className="practice-rec-hint text-xs">Đang ghi âm — nói về chủ đề trên cue card</p><p data-p2c-min-hint="" className="practice-p2c-min-hint text-xs mt-2" style={{ display: view.part2.speakMinHint ? '' : 'none' }}>{view.part2.speakMinHint}</p></div>
           {(p2HasCueCard || p2SpeakNotes) ? (
             <details data-p2c-reference="" className="card practice-p2c-reference p-4 mb-5" open>
               <summary className="practice-p2c-reference__toggle text-xs font-bold uppercase tracking-wider">Thẻ đề &amp; ghi chú</summary>
