@@ -6,8 +6,8 @@ import HydratedSignal from '@/components/hydrated-signal';
 import { AdminListeningFulltestImport } from './admin-listening-fulltest-import';
 
 export const metadata: Metadata = {
-  title: 'Import full test · Admin Listening',
-  description: 'Kiểm định pack bốn file, xem answer key và ghi test Listening bằng readback canonical.',
+  title: 'Nhập đề thi đầy đủ · Admin Listening',
+  description: 'Kiểm định bộ bốn tệp, xem đáp án và lưu đề Listening bằng đối chiếu canonical.',
   robots: { index: false, follow: false },
 };
 

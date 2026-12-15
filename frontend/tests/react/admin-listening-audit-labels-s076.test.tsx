@@ -92,22 +92,27 @@ describe('K-D52-S076 AdminListeningAudit Vietnamese labels', () => {
     expect(within(table).getByText('Đã phát hành')).toBeTruthy();
     expect(within(table).getByText('Đã lưu trữ')).toBeTruthy();
 
-    // Pinned headings, buttons, data-labels & lookup labels stay intact
+    // Localized headings, buttons, data-labels & lookup labels
     expect(screen.getByRole('heading', { name: 'Audit chất lượng toàn bộ kho test' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Live health' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Retry 1 lookup failed' })).toBeTruthy();
-    expect(within(table).getAllByText('Lookup failed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('combobox', { name: 'Trạng thái trực tiếp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thử lại 1 mục lỗi' })).toBeTruthy();
+    expect(within(table).getAllByText('Không tra được').length).toBeGreaterThanOrEqual(1);
     expect(within(table).getAllByRole('button', { name: 'Đọc lại GET' }).length).toBe(3);
 
     const row1 = table.querySelector('tr[data-test-id="t1"]')!;
-    expect(row1.querySelector('td[data-label="Live structural"]')).toBeTruthy();
-    expect(row1.querySelector('td[data-label="Saved full audit"]')).toBeTruthy();
+    expect(row1.querySelector('td[data-label="Kiểm tra trực tiếp"]')).toBeTruthy();
+    expect(row1.querySelector('td[data-label="Kiểm tra đã lưu"]')).toBeTruthy();
 
     // Replaced English strings do not leak
     for (const replaced of [
       'Listening · Quality operations',
       'Evidence boundary',
       'Test health inventory',
+      'Live structural',
+      'Saved full audit',
+      'Live health',
+      'Lookup failed',
+      'Retry 1 lookup failed',
       'Draft',
       'Published',
       'Archived',
