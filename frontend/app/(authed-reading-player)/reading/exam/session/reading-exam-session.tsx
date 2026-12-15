@@ -970,7 +970,8 @@ export function ReadingExamSession() {
   const allowNarrowSectionEntry = phoneGate.decision === 'allowed' || mockSectionPermitted;
   const guarded = roomOn && !params?.adminPreview && !params?.mockEmbed;
   guardedRef.current = guarded;
-  const writeAllowed = !guarded || canWrite;
+  const isAttemptClosed = Boolean(attempt?.attempt_id && closedAttemptId === attempt.attempt_id);
+  const writeAllowed = (!guarded || canWrite) && !isAttemptClosed;
 
   useEffect(() => {
     try {
@@ -1475,7 +1476,13 @@ export function ReadingExamSession() {
   }, [canResumeOnPhone, isFullReadingEntry, mockSectionChecking, mockSectionPermitted, params?.mockEmbed, phase, phoneGate.decision, resume, resumeAvailable, startFreshIfAllowed]);
 
   const updateAnswer = useCallback((qNum: number, value: string) => {
-    if (collectionFrozenRef.current || (guardedRef.current && !canWriteRef.current)) return;
+    if (
+      collectionFrozenRef.current
+      || (guardedRef.current && !canWriteRef.current)
+      || (activeAttemptIdRef.current && closedAttemptIdRef.current === activeAttemptIdRef.current)
+    ) {
+      return;
+    }
     setCurrentQuestion(qNum);
     const next = new Map(answersRef.current);
     if (value) next.set(qNum, value); else next.delete(qNum);
@@ -1583,7 +1590,16 @@ export function ReadingExamSession() {
 
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
-    if (!attempt || submittingRef.current || phase === 'results' || phase === 'sealed' || (guardedRef.current && !canWriteRef.current)) return;
+    if (
+      !attempt
+      || submittingRef.current
+      || phase === 'results'
+      || phase === 'sealed'
+      || (guardedRef.current && !canWriteRef.current)
+      || closedAttemptIdRef.current === attempt.attempt_id
+    ) {
+      return;
+    }
     submittingRef.current = true;
     if (auto) setSubmitOutcome('submitting');
     try {
@@ -1763,7 +1779,9 @@ export function ReadingExamSession() {
     if (activeAttemptIdRef.current !== attempt.attempt_id) return;
     if (!fresh || fresh.attempt_id !== attempt.attempt_id) {
       closedAttemptIdRef.current = attempt.attempt_id;
+      canWriteRef.current = false;
       setClosedAttemptId(attempt.attempt_id);
+      setCanWrite(false);
       return;
     }
     recordClockSample(fresh.server_now, sentAt, receivedAt);
@@ -1808,9 +1826,19 @@ export function ReadingExamSession() {
       setCanWrite(false);
       void reloadFromServer().catch(() => {}).finally(() => {
         if (writeRightSeqRef.current !== seq) return;
+        if (activeAttemptIdRef.current && closedAttemptIdRef.current === activeAttemptIdRef.current) {
+          canWriteRef.current = false;
+          setCanWrite(false);
+          return;
+        }
         canWriteRef.current = true;
         setCanWrite(true);
       });
+      return;
+    }
+    if (next && activeAttemptIdRef.current && closedAttemptIdRef.current === activeAttemptIdRef.current) {
+      canWriteRef.current = false;
+      setCanWrite(false);
       return;
     }
     canWriteRef.current = next;

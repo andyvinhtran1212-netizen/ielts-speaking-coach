@@ -200,3 +200,20 @@ it.each(['test_id=test-1', 'share=share-1'])('keeps the start offset after a slo
   fireEvent.click(await screen.findByRole('button', { name: 'Start test' }));
   expect((await screen.findByRole('timer')).textContent).toBe('49:54');
 });
+
+it('keeps inputs read-only and sends zero answer PATCHes when slow-boot calibration refresh finds the attempt closed', async () => {
+  vi.stubGlobal('BroadcastChannel', undefined);
+  vi.setSystemTime(serverTime);
+  let boots = 0;
+  const api = setup(() => {
+    if (++boots > 1) return { test: paper, in_progress: null };
+    vi.setSystemTime(serverTime + 6000);
+    return { test: paper, in_progress: { ...attempt, server_now: new Date(serverTime + 6000).toISOString() } };
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+  const input = await screen.findByLabelText<HTMLInputElement>('Answer 1');
+  await waitFor(() => expect(boots).toBe(2));
+  expect(input.readOnly).toBe(true);
+  fireEvent.change(input, { target: { value: 'Unsaveable' } });
+  expect(api.patchWith).not.toHaveBeenCalled();
+});
