@@ -16,42 +16,36 @@ const MOCK_T09_HINTS = {
   title: 'Cities and Urban Life',
   items: [
     {
-      lexeme_id: 'lex_1',
       headword: 'Metropolis',
       meaning_vi: 'Đại đô thị, thành phố trung tâm rất lớn và sầm uất.',
       part_of_speech: 'noun',
       audio_headword: '/assets/advanced-vocab/versions/ADV-T09/abc/vocab/metropolis.mp3',
     },
     {
-      lexeme_id: 'lex_2',
       headword: 'Sprawling',
       meaning_vi: 'Trải rộng, mở rộng thiếu kiểm soát ra vùng ngoại ô.',
       part_of_speech: 'adjective',
       audio_headword: '/assets/advanced-vocab/versions/ADV-T09/abc/vocab/sprawling.mp3',
     },
     {
-      lexeme_id: 'lex_3',
       headword: 'Congestion',
       meaning_vi: 'Tình trạng tắc nghẽn giao thông nghiêm trọng.',
       part_of_speech: 'noun',
       audio_headword: '/assets/advanced-vocab/versions/ADV-T09/abc/vocab/congestion.mp3',
     },
     {
-      lexeme_id: 'lex_4',
       headword: 'Amenities',
       meaning_vi: 'Các tiện ích công cộng phục vụ đời sống đô thị.',
       part_of_speech: 'noun',
       audio_headword: '/assets/advanced-vocab/versions/ADV-T09/abc/vocab/amenities.mp3',
     },
     {
-      lexeme_id: 'lex_5',
       headword: 'Gentrification',
       meaning_vi: 'Quá trình chỉnh trang, nâng cấp khu dân cư khiến chi phí tăng.',
       part_of_speech: 'noun',
       audio_headword: '/assets/advanced-vocab/versions/ADV-T09/abc/vocab/gentrification.mp3',
     },
     {
-      lexeme_id: 'lex_6',
       headword: 'Cosmopolitan',
       meaning_vi: 'Mang tính quốc tế, đa văn hoá.',
       part_of_speech: 'adjective',
@@ -238,7 +232,7 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     });
     expect(createdAudios[0].pause).toHaveBeenCalledTimes(1);
 
-    // Play again, then start Part 3 inline recording -> hides hints & stops audio.
+    // Play again, then start Part 3 inline recording -> hides hints & stops audio synchronously.
     fireEvent.click(within(container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
     expect(createdAudios).toHaveLength(2);
     act(() => {
@@ -253,7 +247,7 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
       controller.currentState = 'p2b';
       controller.updateView('frame', { sessionPart: 2, sessionMode: 'practice' });
       controller.updateView('recording', { substate: 'idle' });
-      controller.updateView('part2', { topic: 'Cities', prepTimer: '0:20', speakingStarting: false });
+      controller.updateView('part2', { topic: 'Cities', prepTimer: '0:20' });
     });
     const p2bDetails = container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
     expect(p2bDetails).not.toBeNull();
@@ -265,5 +259,78 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     });
     expect(createdAudios[2].pause).toHaveBeenCalledTimes(1);
     expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints]')).toBeNull();
+  });
+
+  it('pauses hint audio synchronously before recorder start on Part 3 button, Part 2 early-start double-click, and prep expiry', async () => {
+    const events: string[] = [];
+    const { controller, container } = renderPractice('prep', {
+      frame: { sessionPart: 3, sessionMode: 'practice', isClassAssignment: false },
+      prep: { partBadge: 'Part 3', topic: 'Cities', inlineRecordingVisible: false, startButtonVisible: true },
+    });
+
+    await waitFor(() => {
+      expect((window as any).api.get).toHaveBeenCalledWith('/api/advanced-vocab/hints/T09?n=6');
+    });
+
+    (window as any).PracticeRecorder = { isStarting: () => true };
+    (window as any).PracticeApp = {
+      goToRecording: () => events.push('recorder:part3'),
+      startP2SpeakingEarly: () => events.push('recorder:part2-early'),
+    };
+
+    fireEvent.click(within(container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
+    const origPause = createdAudios[0].pause;
+    createdAudios[0].pause = vi.fn(() => {
+      events.push('audio:pause-0');
+      return origPause();
+    });
+
+    fireEvent.click(container.querySelector('#prep-start-btn') as HTMLButtonElement);
+    expect(events.slice(0, 2)).toEqual(['audio:pause-0', 'recorder:part3']);
+    expect(container.querySelector('#state-prep details[data-speaking-vocab-hints]')).toBeNull();
+
+    // Switch to Part 2 prep (p2b), play hint audio, double-click early start while mic is pending.
+    act(() => {
+      controller.currentState = 'p2b';
+      controller.updateView('frame', { sessionPart: 2, sessionMode: 'practice' });
+      controller.updateView('part2', { topic: 'Cities', prepTimer: '0:30', notesRevision: 1 });
+    });
+    const p2bDetails = container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
+    expect(p2bDetails).not.toBeNull();
+    fireEvent.click(within(p2bDetails).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
+    const origPause1 = createdAudios[1].pause;
+    createdAudios[1].pause = vi.fn(() => {
+      events.push('audio:pause-1');
+      return origPause1();
+    });
+
+    const earlyBtn = within(container.querySelector('#state-p2b') as HTMLElement).getByRole('button', { name: /Bắt đầu nói ngay/i });
+    fireEvent.click(earlyBtn);
+    fireEvent.click(earlyBtn);
+    expect(events.slice(2, 5)).toEqual(['audio:pause-1', 'recorder:part2-early', 'recorder:part2-early']);
+    expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints]')).toBeNull();
+
+    // Fresh prep question (notesRevision: 2) + prep-expiry hook stops audio before starting recorder.
+    act(() => {
+      controller.updateView('part2', { topic: 'Cities', prepTimer: '0:10', notesRevision: 2 });
+    });
+    const p2bDetails2 = container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
+    expect(p2bDetails2).not.toBeNull();
+    fireEvent.click(within(p2bDetails2).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
+    const origPause2 = createdAudios[2].pause;
+    createdAudios[2].pause = vi.fn(() => {
+      events.push('audio:pause-2');
+      return origPause2();
+    });
+
+    act(() => {
+      (window as any).__averStopSpeakingVocabHintAudio('p2');
+      events.push('recorder:part2-expiry');
+    });
+    expect(events.slice(5, 7)).toEqual(['audio:pause-2', 'recorder:part2-expiry']);
+    expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints]')).toBeNull();
+
+    delete (window as any).PracticeApp;
+    delete (window as any).PracticeRecorder;
   });
 });

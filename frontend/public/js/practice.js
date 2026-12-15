@@ -1103,6 +1103,9 @@
   // Called by prep button "Bắt đầu ghi âm"
   function goToRecording() {
     if (!_currentQ) return;
+    if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+      window.__averStopSpeakingVocabHintAudio('prep');
+    }
     _clearRecError();
     _resetRecorder();          // clean slate for this question
 
@@ -1306,6 +1309,9 @@
   async function startRecording() {
     if (_recSubState === 'recording') return false;
     if (_roomReadOnly()) return false;
+    if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+      window.__averStopSpeakingVocabHintAudio('prep');
+    }
     _stopAITts();
     _cancelSpeech();
     _clearRecError();
@@ -3785,7 +3791,6 @@
       notesRevision: _p2NotesRevision,
       tooShortMessage: '',
       speakNotes: '',
-      speakingStarting: false,
     })) {
       var qEl = $('p2b-question');
       if (qEl) qEl.textContent = question;
@@ -3812,6 +3817,9 @@
         },
         onDone: function () {
           _p2PrepTimerId = null;
+          if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+            window.__averStopSpeakingVocabHintAudio('p2');
+          }
           _startP2Speaking();
         },
       });
@@ -3822,6 +3830,9 @@
         if (_p2PrepSecsLeft <= 0) {
           _clearManagedEffect('p2-prep-countdown', _p2PrepTimerId, 'interval');
           _p2PrepTimerId = null;
+          if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+            window.__averStopSpeakingVocabHintAudio('p2');
+          }
           _startP2Speaking();
         }
       }, 1000);
@@ -3843,6 +3854,9 @@
   }
 
   function startP2SpeakingEarly() {
+    if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+      window.__averStopSpeakingVocabHintAudio('p2');
+    }
     _captureP2PrepNotes();
     if (_p2PrepTimerId) {
       _clearManagedEffect('p2-prep-countdown', _p2PrepTimerId, 'interval');
@@ -3889,7 +3903,6 @@
 
   async function _startP2Speaking() {
     if (_roomReadOnly()) return;
-    _updateNativeView('part2', { speakingStarting: true });
     var generation = _playerGeneration;
     // Part 2 has its own recorder entry point, so clear any previous take even
     // when the native controller owns the device lifecycle.
@@ -3918,7 +3931,6 @@
         _roomMicSettled(started, micBefore);
         if (started && _roomStartLost(nativeRecorder)) return;
         if (!started) {
-          _updateNativeView('part2', { speakingStarting: false });
           // A concurrent start is still in charge and should stay silent. Any
           // settled false result otherwise needs a visible recovery path.
           if (!nativeRecorder.isStarting()) {
@@ -3930,7 +3942,6 @@
         _analyser = nativeRecorder.getAnalyser();
       } catch (err) {
         if (!_playerActive || generation !== _playerGeneration) return;
-        _updateNativeView('part2', { speakingStarting: false });
         _roomMic(_roomMicFromError(err, micBefore));
         // Exam room: a known mic case stays on the preparation screen, whose
         // mic box shows the steps and "Thử lại"; "Bắt đầu nói ngay" starts again.
@@ -3950,7 +3961,6 @@
           return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         });
       } catch (err) {
-        _updateNativeView('part2', { speakingStarting: false });
         showError('Không thể mở microphone: ' + err.message);
         return;
       }
