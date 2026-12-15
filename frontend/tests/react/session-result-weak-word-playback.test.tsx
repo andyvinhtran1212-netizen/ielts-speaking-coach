@@ -650,4 +650,111 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     });
     await screen.findByText('Không phát được âm mẫu trên trình duyệt này.');
   });
+
+  it('skips /audio-urls refresh on NotAllowedError after async seek and plays synchronously on the next tap', async () => {
+    runtime.nextAudioInit.push((audio) => {
+      audio.readyState = 0;
+      audio.duration = 75;
+      audio.asyncSeek = true;
+    });
+    runtime.nextPlayPlans = [
+      () => Promise.reject(Object.assign(new Error('Autoplay blocked'), { name: 'NotAllowedError' })),
+      'resolve',
+    ];
+
+    await renderResult();
+    expect(runtime.getSessionAudioUrls).toHaveBeenCalledTimes(1);
+
+    const btn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    const audio = runtime.audioInstances[0];
+
+    await act(async () => {
+      audio.readyState = 1;
+      audio.emit('loadedmetadata');
+      audio.seeking = false;
+      audio.emit('seeked');
+      await Promise.resolve();
+    });
+
+    // Must NOT re-fetch /audio-urls; surfaces tap-to-play toast and resets button.
+    expect(runtime.getSessionAudioUrls).toHaveBeenCalledTimes(1);
+    await screen.findByText('Trình duyệt chặn tự phát — hãy bấm lại để nghe đoạn này.');
+    expect(btn.textContent).toBe('▶ Mình nói');
+    expect(audio.src).toBe('https://cdn.test/q1-initial.webm');
+
+    // Second tap reuses the seek-validated audio element synchronously inside the click gesture.
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    expect(runtime.audioInstances).toHaveLength(1);
+    expect(runtime.getSessionAudioUrls).toHaveBeenCalledTimes(1);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(audio.muted).toBe(false);
+    expect(btn.textContent).toBe('■ Dừng');
+  });
+
+  it('rejects 0 < startSeconds <= 0.1 clamped to 0s and forward-clamped seeks firing timeupdate before seeked', async () => {
+    // (a) startSeconds = 0.08 clamped to 0s must abort instead of playing unmuted from 0s.
+    runtime.session = makeSession({
+      pronunciation_sample_scope: 'full',
+      pronunciation_sample_start_s: 0,
+      pronunciation_payload: buildRawPayload({ offset: 800_000, duration: 4_000_000 }),
+    });
+    runtime.nextAudioInit.push((audio) => {
+      audio.readyState = 0;
+      audio.duration = 20;
+      audio.asyncSeek = true;
+      audio.clampSeekTo = 0;
+    });
+    const first = render(<SessionResultBehavior />);
+    await screen.findByText('schedule');
+
+    const btnSmall = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btnSmall);
+    });
+    const smallAudio = runtime.audioInstances[0];
+    await act(async () => {
+      smallAudio.readyState = 1;
+      smallAudio.emit('loadedmetadata');
+      smallAudio.seeking = false;
+      smallAudio.emit('seeked');
+    });
+    expect(smallAudio.play).not.toHaveBeenCalled();
+    await screen.findByText('Không thể phát đúng đoạn từ này từ bản ghi.');
+    expect(btnSmall.textContent).toBe('▶ Mình nói');
+    first.unmount();
+
+    // (b) Forward clamp beyond stopSeconds firing timeupdate before seeked must abort with error toast (not silent stop).
+    runtime.audioInstances = [];
+    runtime.session = makeSession();
+    runtime.nextAudioInit.push((audio) => {
+      audio.readyState = 0;
+      audio.duration = 75;
+      audio.asyncSeek = true;
+    });
+    render(<SessionResultBehavior />);
+    await screen.findByText('schedule');
+
+    const btnForward = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btnForward);
+    });
+    const forwardAudio = runtime.audioInstances[0];
+    await act(async () => {
+      forwardAudio.readyState = 1;
+      forwardAudio.emit('loadedmetadata');
+      // Browser clamps forward past stopSeconds (42.9) and fires timeupdate BEFORE seeked.
+      forwardAudio.currentTime = 43.5;
+      forwardAudio.ontimeupdate?.();
+      forwardAudio.seeking = false;
+      forwardAudio.emit('seeked');
+    });
+    expect(forwardAudio.play).not.toHaveBeenCalled();
+    await screen.findByText('Không thể phát đúng đoạn từ này từ bản ghi.');
+    expect(btnForward.textContent).toBe('▶ Mình nói');
+  });
 });

@@ -1254,6 +1254,7 @@ function ResultContent({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playbackSeqRef = useRef(0);
   const activeCleanupRef = useRef<(() => void) | null>(null);
+  const readyAudioRef = useRef<{ key: string; url: string; audio: HTMLAudioElement } | null>(null);
   const blobUrls = useRef(new Set<string>());
   const actionControllers = useRef(new Set<AbortController>());
   const audioDownloads = useRef(new Set<string>());
@@ -1362,6 +1363,18 @@ function ResultContent({
     }
   }, []);
 
+  const clearReadyAudio = useCallback(() => {
+    const ready = readyAudioRef.current;
+    readyAudioRef.current = null;
+    if (ready && ready.audio !== audioRef.current) {
+      ready.audio.onended = null;
+      ready.audio.onerror = null;
+      ready.audio.ontimeupdate = null;
+      ready.audio.pause();
+      ready.audio.src = '';
+    }
+  }, []);
+
   const stopActiveAudio = useCallback(() => {
     playbackSeqRef.current += 1;
     const current = audioRef.current;
@@ -1385,12 +1398,13 @@ function ResultContent({
       alive.current = false;
       stopSpeechSample();
       stopActiveAudio();
+      clearReadyAudio();
       actionControllers.current.forEach((controller) => controller.abort());
       actionControllers.current.clear();
       blobUrls.current.forEach((url) => URL.revokeObjectURL(url));
       blobUrls.current.clear();
     };
-  }, [stopActiveAudio, stopSpeechSample]);
+  }, [clearReadyAudio, stopActiveAudio, stopSpeechSample]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1416,7 +1430,15 @@ function ResultContent({
 
     const startAttempt = (url: string, allowResign: boolean) => {
       if (!alive.current || playbackSeqRef.current !== attemptId) return;
-      const audio = new Audio(url);
+      const reusable = readyAudioRef.current;
+      let audio: HTMLAudioElement;
+      if (reusable && reusable.key === key && reusable.url === url && reusable.audio.readyState >= 1) {
+        readyAudioRef.current = null;
+        audio = reusable.audio;
+      } else {
+        clearReadyAudio();
+        audio = new Audio(url);
+      }
       audioRef.current = audio;
       setActiveAudio(key);
 
@@ -1482,9 +1504,25 @@ function ResultContent({
         }
       };
 
-      const handleFailure = () => {
+      const handleFailure = (caught?: unknown) => {
         if (failed) return;
         failed = true;
+        const isNotAllowed = Boolean(
+          caught && typeof caught === 'object' && (caught as { name?: unknown }).name === 'NotAllowedError',
+        );
+        if (isNotAllowed) {
+          audio.pause();
+          cleanupHandlers();
+          if (!alive.current || playbackSeqRef.current !== attemptId) {
+            audio.src = '';
+            return;
+          }
+          clearReadyAudio();
+          readyAudioRef.current = { key, url, audio };
+          setActiveAudio('');
+          showToast('Trình duyệt chặn tự phát — hãy bấm lại để nghe đoạn này.');
+          return;
+        }
         cleanupHandlers();
         if (!alive.current || playbackSeqRef.current !== attemptId) return;
         if (!allowResign || !sessionId || !questionId) {
@@ -1512,8 +1550,8 @@ function ResultContent({
               return;
             }
             startAttempt(refreshedUrl, false);
-          } catch (caught) {
-            if (isAbort(caught) || controller.signal.aborted) return;
+          } catch (refreshError) {
+            if (isAbort(refreshError) || controller.signal.aborted) return;
             if (!alive.current || playbackSeqRef.current !== attemptId) return;
             setActiveAudio('');
             showToast('Không phát được audio. Hãy thử tải file về máy.');
@@ -1526,14 +1564,34 @@ function ResultContent({
       const beginAudiblePlay = () => {
         if (!isActiveAttempt() || playStarted) return;
         playStarted = true;
+        if (segment) {
+          audio.ontimeupdate = () => {
+            if (!isActiveAttempt()) return;
+            const now = Number(audio.currentTime || 0);
+            if (now >= segment.stopSeconds) {
+              stopAtSegmentEnd();
+              return;
+            }
+            const remaining = segment.stopSeconds - now;
+            if (now >= segment.startSeconds && remaining > 0 && remaining <= 0.25 && localTimer === null) {
+              localTimer = window.setTimeout(() => {
+                localTimer = null;
+                if (!isActiveAttempt()) return;
+                if (Number(audio.currentTime || 0) >= segment.stopSeconds) {
+                  stopAtSegmentEnd();
+                }
+              }, Math.ceil(remaining * 1000));
+            }
+          };
+        }
         audio.muted = false;
         try {
           const playResult = audio.play();
           if (playResult && typeof playResult.then === 'function') {
-            playResult.catch(handleFailure);
+            playResult.catch((err) => handleFailure(err));
           }
-        } catch (_) {
-          handleFailure();
+        } catch (err) {
+          handleFailure(err);
         }
       };
 
@@ -1542,96 +1600,92 @@ function ResultContent({
         cleanupHandlers();
         if (alive.current) setActiveAudio('');
       };
-      audio.onerror = handleFailure;
+      audio.onerror = () => handleFailure();
 
-      if (segment) {
-        audio.ontimeupdate = () => {
+      if (segment && segment.startSeconds > 0 && Number.isFinite(segment.startSeconds)) {
+        const hasOutOfRangeDuration = () => (
+          Number.isFinite(audio.duration) && audio.duration < segment.startSeconds
+        );
+        const verifySettledAndPlay = () => {
           if (!isActiveAttempt()) return;
-          const now = Number(audio.currentTime || 0);
-          if (now >= segment.stopSeconds) {
-            stopAtSegmentEnd();
+          const settled = Number(audio.currentTime);
+          if (
+            hasOutOfRangeDuration()
+            || !Number.isFinite(settled)
+            || settled <= 0
+            || Math.abs(settled - segment.startSeconds) > 0.1
+            || settled >= segment.stopSeconds
+          ) {
+            abortSeekUnavailable();
             return;
           }
-          const remaining = segment.stopSeconds - now;
-          if (now >= segment.startSeconds && remaining > 0 && remaining <= 0.25 && localTimer === null) {
-            localTimer = window.setTimeout(() => {
-              localTimer = null;
-              if (!isActiveAttempt()) return;
-              if (Number(audio.currentTime || 0) >= segment.stopSeconds) {
-                stopAtSegmentEnd();
-              }
-            }, Math.ceil(remaining * 1000));
+          beginAudiblePlay();
+        };
+        const seekAfterMetadata = () => {
+          if (!isActiveAttempt()) return;
+          if (hasOutOfRangeDuration()) {
+            abortSeekUnavailable();
+            return;
           }
+          const alreadySettled = Number(audio.currentTime);
+          if (
+            !audio.seeking
+            && Number.isFinite(alreadySettled)
+            && alreadySettled > 0
+            && Math.abs(alreadySettled - segment.startSeconds) <= 0.05
+            && alreadySettled < segment.stopSeconds
+          ) {
+            beginAudiblePlay();
+            return;
+          }
+          let seekThrew = false;
+          try {
+            audio.currentTime = segment.startSeconds;
+          } catch (_) {
+            seekThrew = true;
+          }
+          if (seekThrew) {
+            abortSeekUnavailable();
+            return;
+          }
+          if (audio.seeking && typeof audio.addEventListener === 'function') {
+            seekedHandler = () => {
+              seekedHandler = null;
+              verifySettledAndPlay();
+            };
+            audio.addEventListener('seeked', seekedHandler, { once: true });
+            return;
+          }
+          verifySettledAndPlay();
         };
 
-        if (segment.startSeconds > 0 && Number.isFinite(segment.startSeconds)) {
-          const minSettledStart = Math.max(0, segment.startSeconds - 0.1);
-          const hasOutOfRangeDuration = () => (
-            Number.isFinite(audio.duration) && audio.duration < segment.startSeconds
-          );
-          const verifySettledAndPlay = () => {
-            if (!isActiveAttempt()) return;
-            if (hasOutOfRangeDuration() || Number(audio.currentTime || 0) < minSettledStart) {
-              abortSeekUnavailable();
-              return;
-            }
-            beginAudiblePlay();
+        audio.muted = true;
+        if (audio.readyState >= 1) {
+          seekAfterMetadata();
+        } else if (typeof audio.addEventListener === 'function') {
+          metadataHandler = () => {
+            metadataHandler = null;
+            seekAfterMetadata();
           };
-          const seekAfterMetadata = () => {
-            if (!isActiveAttempt()) return;
-            if (hasOutOfRangeDuration()) {
-              abortSeekUnavailable();
-              return;
-            }
-            let seekThrew = false;
+          audio.addEventListener('loadedmetadata', metadataHandler, { once: true });
+          if (typeof audio.load === 'function') {
             try {
-              audio.currentTime = segment.startSeconds;
+              audio.load();
             } catch (_) {
-              seekThrew = true;
+              /* load() optional in synthetic mocks */
             }
-            if (seekThrew) {
-              abortSeekUnavailable();
-              return;
-            }
-            if (audio.seeking && typeof audio.addEventListener === 'function') {
-              seekedHandler = () => {
-                seekedHandler = null;
-                verifySettledAndPlay();
-              };
-              audio.addEventListener('seeked', seekedHandler, { once: true });
-              return;
-            }
-            verifySettledAndPlay();
-          };
-
-          audio.muted = true;
-          if (audio.readyState >= 1) {
-            seekAfterMetadata();
-          } else if (typeof audio.addEventListener === 'function') {
-            metadataHandler = () => {
-              metadataHandler = null;
-              seekAfterMetadata();
-            };
-            audio.addEventListener('loadedmetadata', metadataHandler, { once: true });
-            if (typeof audio.load === 'function') {
-              try {
-                audio.load();
-              } catch (_) {
-                /* load() optional in synthetic mocks */
-              }
-            }
-          } else {
-            seekAfterMetadata();
           }
-          return;
+        } else {
+          seekAfterMetadata();
         }
+        return;
       }
 
       beginAudiblePlay();
     };
 
     startAttempt(initialUrl, true);
-  }, [activeAudio, requestKey, sessionId, showToast, stopActiveAudio, stopSpeechSample]);
+  }, [activeAudio, clearReadyAudio, requestKey, sessionId, showToast, stopActiveAudio, stopSpeechSample]);
 
   const speakSample = useCallback((wordText: string, locale?: string) => {
     const trimmed = wordText.trim();
