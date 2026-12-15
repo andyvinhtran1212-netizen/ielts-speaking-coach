@@ -3357,6 +3357,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/advanced-vocab/hints/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Topic Hints */
+        get: operations["topic_hints_api_advanced_vocab_hints__code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/advanced-vocab/lessons/{bank_id}": {
         parameters: {
             query?: never;
@@ -28406,6 +28423,30 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** VocabHintItemResponse */
+        VocabHintItemResponse: {
+            /** Headword */
+            headword: string;
+            /** Meaning Vi */
+            meaning_vi: string;
+            /** Part Of Speech */
+            part_of_speech?: string | null;
+            /** Pronunciation */
+            pronunciation?: string | null;
+            /** Audio Headword */
+            audio_headword?: string | null;
+        };
+        /** VocabHintsResponse */
+        VocabHintsResponse: {
+            /** Code */
+            code: string;
+            /** Lesson Id */
+            lesson_id: string;
+            /** Title */
+            title: string;
+            /** Items */
+            items?: components["schemas"]["VocabHintItemResponse"][];
+        };
         /** VocabManualAddRequest */
         VocabManualAddRequest: {
             /** Headword */
@@ -35209,6 +35250,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    topic_hints_api_advanced_vocab_hints__code__get: {
+        parameters: {
+            query?: {
+                n?: number;
+                headwords?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VocabHintsResponse"];
                 };
             };
             /** @description Validation Error */
