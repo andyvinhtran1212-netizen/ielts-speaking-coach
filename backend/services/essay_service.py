@@ -1151,7 +1151,11 @@ async def _bg_grade_essay(
         #   • the lookup itself raised (defensive — grading must not
         #     fail because history is unavailable)
         recurring_patterns  = get_recurring_patterns(essay["student_id"])
-        band_trajectory     = get_band_trajectory(essay["student_id"])
+        band_trajectory     = get_band_trajectory(
+            essay["student_id"],
+            task_type=essay.get("task_type"),
+            exclude_essay_id=essay_id,
+        )
         sentence_structure  = get_sentence_structure_history(essay["student_id"])
 
         # ai_usage_logs.user_id references users.id, while writing_essays owns
