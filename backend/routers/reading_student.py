@@ -1631,6 +1631,37 @@ async def submit_reading_test_attempt(
     )
 
 
+def _persist_submit_body_answers(
+    attempt_id: str,
+    attempt: dict,
+    answers: list[_SubmitAnswerItem],
+    now: datetime,
+) -> None:
+    """Persist any answers carried in the submit body so a 503 retry never loses unsaved inputs."""
+    if not answers:
+        return
+    deduped = {int(a.q_num): (a.user_answer or "") for a in answers}
+    answered_at = now.isoformat()
+    rows = [
+        {
+            "attempt_id": attempt_id,
+            "q_num": qn,
+            "user_answer": ua,
+            "answered_at": answered_at,
+        }
+        for qn, ua in sorted(deduped.items())
+    ]
+    try:
+        supabase_admin.table("reading_attempt_answers").upsert(
+            rows, on_conflict="attempt_id,q_num"
+        ).execute()
+    except Exception as exc:
+        if is_active_player_expired_error(exc):
+            require_resume_active(attempt)
+            raise HTTPException(410, "Attempt đã hết thời gian tiếp tục.") from exc
+        raise
+
+
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
                                       user: Optional[dict], x_reading_anon: str | None) -> dict:
     """Sync body of submit_reading_test_attempt; runs in a worker thread."""
@@ -1740,29 +1771,26 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
             .execute()
         )
         q_rows = q_res.data or []
-        updating_detail = (
-            "Đề đang được cập nhật. Các câu trả lời của bạn đã được lưu. Hãy nộp lại sau ít phút."
-        )
+        def _fail_reimport_503(reason: str) -> None:
+            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
+            _persist_submit_body_answers(attempt_id, attempt, body.answers, now)
+            raise HTTPException(
+                503,
+                "Đề đang được cập nhật. Các câu trả lời của bạn đã được lưu. Hãy nộp lại sau ít phút.",
+            )
+
         passage_ids_with_questions = {
             row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
         }
         if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
-            logger.warning(
-                "submit: test %s has l3_test passage(s) with 0 questions during submit — returning 503",
-                test_uuid,
-            )
-            raise HTTPException(503, updating_detail)
+            _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
         answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
         from services import mock_correction_service
         answer_key = mock_correction_service.apply_scoring_overrides(
             "reading", test_uuid, answer_key
         )
         if not answer_key:
-            logger.warning(
-                "submit: test %s yielded empty answer_key during submit — returning 503",
-                test_uuid,
-            )
-            raise HTTPException(503, updating_detail)
+            _fail_reimport_503("yielded empty answer_key during submit")
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)

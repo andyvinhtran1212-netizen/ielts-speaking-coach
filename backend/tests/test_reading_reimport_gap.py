@@ -28,9 +28,21 @@ class _FakeQuery:
         self.op = "select"
         self.filters: list[tuple[str, str, object]] = []
         self.payload = None
+        self.select_cols: list[str] | None = None
+        self.order_col: str | None = None
+        self.order_desc = False
+        self.range_bounds: tuple[int, int] | None = None
+        self.limit_val: int | None = None
+        self.conflict_cols: list[str] = []
 
-    def select(self, *_args, **_kwargs):
+    def select(self, cols: str = "*", **_kwargs):
         self.op = "select"
+        raw = str(cols or "*").strip()
+        self.select_cols = (
+            [c.strip() for c in raw.split(",") if c.strip()]
+            if raw and raw != "*"
+            else None
+        )
         return self
 
     def eq(self, col: str, val):
@@ -49,15 +61,28 @@ class _FakeQuery:
         self.filters.append(("gt", col, val))
         return self
 
-    def limit(self, *_args):
+    def limit(self, n: int):
+        self.limit_val = n
         return self
 
-    def order(self, *_args, **_kwargs):
+    def order(self, col: str, desc: bool = False, **_kwargs):
+        self.order_col = col
+        self.order_desc = desc
+        return self
+
+    def range(self, start: int, end: int):
+        self.range_bounds = (start, end)
         return self
 
     def insert(self, payload):
         self.op = "insert"
         self.payload = payload
+        return self
+
+    def upsert(self, payload, on_conflict: str = ""):
+        self.op = "upsert"
+        self.payload = payload
+        self.conflict_cols = [c.strip() for c in on_conflict.split(",") if c.strip()]
         return self
 
     def update(self, payload):
@@ -84,8 +109,39 @@ class _FakeQuery:
         rows = self.db.rows.setdefault(self.table, [])
         self.db.ops.append((self.table, self.op))
         if self.op == "select":
-            hit = [dict(r) for r in rows if self._matches(r)]
+            matched = [r for r in rows if self._matches(r)]
+            if self.order_col:
+                matched.sort(key=lambda r: str(r.get(self.order_col) or ""), reverse=self.order_desc)
+            if self.range_bounds is not None:
+                start, end = self.range_bounds
+                matched = matched[start:end + 1]
+            if self.limit_val is not None:
+                matched = matched[:self.limit_val]
+            if self.select_cols is not None:
+                hit = [{c: r[c] for c in self.select_cols if c in r} for r in matched]
+            else:
+                hit = [dict(r) for r in matched]
             return SimpleNamespace(data=hit, count=len(hit))
+        if self.op == "upsert":
+            items = self.payload if isinstance(self.payload, list) else [self.payload]
+            upserted = []
+            for item in items:
+                row = dict(item)
+                existing = next(
+                    (
+                        r
+                        for r in rows
+                        if self.conflict_cols and all(r.get(c) == row.get(c) for c in self.conflict_cols)
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    existing.update(row)
+                    upserted.append(dict(existing))
+                else:
+                    rows.append(row)
+                    upserted.append(dict(row))
+            return SimpleNamespace(data=upserted, count=len(upserted))
         if self.op == "insert":
             self.db.insert_calls[self.table] = self.db.insert_calls.get(self.table, 0) + 1
             call_num = self.db.insert_calls[self.table]
@@ -350,6 +406,47 @@ def test_submit_retry_after_503_succeeds_within_hard_deadline(monkeypatch):
     assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
 
 
+def test_submit_503_persists_body_only_answers_for_retry(monkeypatch):
+    now = datetime.now(timezone.utc)
+    attempt = {
+        "id": "att-body",
+        "test_id": "test-uuid-1",
+        "status": "in_progress",
+        "started_at": _iso(now - timedelta(minutes=10)),
+        "resume_expires_at": _iso(now + timedelta(hours=23)),
+        "sitting_id": None,
+        "submitted_at": None,
+    }
+    test_row = {"id": "test-uuid-1", "test_id": "CAM-1", "time_limit_minutes": 60, "module": "academic"}
+    db = _FakeDB({
+        "reading_test_attempts": [attempt],
+        "reading_passages": [{"id": "p1", "test_id": "test-uuid-1", "library": "l3_test", "passage_order": 1}],
+        "reading_questions": [],
+        "reading_attempt_answers": [],
+    })
+    _wire_submit(monkeypatch, db, attempt, test_row)
+
+    with pytest.raises(HTTPException) as exc:
+        rs._submit_reading_test_attempt_sync(
+            "att-body",
+            rs._SubmitRequest(answers=[rs._SubmitAnswerItem(q_num=1, user_answer="TRUE")]),
+            {"id": "u1"},
+            None,
+        )
+    assert exc.value.status_code == 503
+    assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
+    assert db.rows["reading_test_attempts"][0]["submitted_at"] is None
+    assert [
+        (r["q_num"], r["user_answer"]) for r in db.rows["reading_attempt_answers"]
+    ] == [(1, "TRUE")]
+
+    # After reload, learner retries submit with empty body; persisted answer still grades.
+    db.rows["reading_questions"].append(_q_row("p1", 1, "TRUE"))
+    out = rs._submit_reading_test_attempt_sync("att-body", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
+    assert out["score"] == 1
+    assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
+
+
 # ── 2. Re-import 409 guard ────────────────────────────────────────────────────
 
 
@@ -477,7 +574,84 @@ def test_l3_dry_run_not_blocked_by_active_attempt(monkeypatch):
     assert out["validation_errors"] == []
 
 
+def test_l3_reimport_blocked_when_active_attempt_is_past_first_page(monkeypatch):
+    now = datetime.now(timezone.utc)
+    over_deadline_rows = [
+        {
+            "id": f"a-over-{i:04d}",
+            "test_id": "t1",
+            "status": "in_progress",
+            "sitting_id": None,
+            "started_at": _iso(now - timedelta(minutes=70)),
+            "resume_expires_at": _iso(now + timedelta(hours=22)),
+        }
+        for i in range(1005)
+    ]
+    active_page2_row = {
+        "id": "z-active-page2",
+        "test_id": "t1",
+        "status": "in_progress",
+        "sitting_id": None,
+        "started_at": _iso(now - timedelta(minutes=5)),
+        "resume_expires_at": _iso(now + timedelta(hours=23)),
+    }
+    db = _FakeDB({
+        "reading_tests": [{"id": "t1", "test_id": "CAM-1", "time_limit_minutes": 60}],
+        "reading_passages": [{"id": "p1-id", "slug": "p1", "test_id": "t1", "library": "l3_test"}],
+        "reading_questions": [_q_row("p1-id", 1, q_id="q-orig-1")],
+        "reading_test_attempts": [*over_deadline_rows, active_page2_row],
+    })
+    parsed = _wire_admin_l3(monkeypatch, db)
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "Đề đang có 1 người làm, hãy nhập lại sau."
+
+
 # ── 3. Restore on insert failure (/import-bundle & /import) ───────────────────
+
+
+def test_l3_reimport_preserves_template_images_in_single_read_and_restores_full_rows(monkeypatch):
+    old_q1 = _q_row("p1-id", 1, "TRUE", q_id="keep-img-1")
+    old_q1["payload"] = {"template": {"kind": "diagram_completion", "image_storage_path": "img/d1.png"}}
+
+    # (a) Successful re-import reads reading_questions ONCE per passage and preserves image_* keys.
+    db_ok = _FakeDB({
+        "reading_tests": [{"id": "t1", "test_id": "CAM-1", "time_limit_minutes": 60}],
+        "reading_passages": [{"id": "p1-id", "slug": "p1", "test_id": "t1", "library": "l3_test"}],
+        "reading_questions": [old_q1],
+    })
+    parsed_ok = SimpleNamespace(test_id="CAM-1", as_preview=lambda: {}, time_limit_minutes_explicit=True)
+    plan_ok = {
+        "test_row": {"test_id": "CAM-1", "title": "Test", "time_limit_minutes": 60},
+        "passage_rows": [{"slug": "p1", "title": "p1", "library": "l3_test"}],
+        "passage_questions": [("p1", [{"q_num": 1, "payload": {"template": {"kind": "diagram_completion"}}}])],
+    }
+    monkeypatch.setattr(ar, "supabase_admin", db_ok)
+    monkeypatch.setattr(ar, "validate_reading_test", lambda _p: [])
+    monkeypatch.setattr(ar, "build_reading_test_payloads", lambda _p: plan_ok)
+
+    out = asyncio.run(ar._commit_l3_parsed(parsed_ok, False, {"id": "admin-1"}))
+    assert out["action"] == "updated"
+    rq_selects = [op for t, op in db_ok.ops if t == "reading_questions" and op == "select"]
+    assert len(rq_selects) == 1
+    assert db_ok.rows["reading_questions"][0]["payload"]["template"]["image_storage_path"] == "img/d1.png"
+
+    # (b) Failed insert restores full row (id + nested payload.template.image_*).
+    db_fail = _FakeDB(
+        rows={
+            "reading_tests": [{"id": "t1", "test_id": "CAM-1", "time_limit_minutes": 60}],
+            "reading_passages": [{"id": "p1-id", "slug": "p1", "test_id": "t1", "library": "l3_test"}],
+            "reading_questions": [old_q1],
+        },
+        fail_insert_calls={"reading_questions": {1}},
+    )
+    monkeypatch.setattr(ar, "supabase_admin", db_fail)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(ar._commit_l3_parsed(parsed_ok, False, {"id": "admin-1"}))
+    assert exc.value.status_code == 500
+    assert db_fail.rows["reading_questions"] == [old_q1]
 
 
 def test_l3_import_restores_previous_questions_with_original_ids_on_insert_error(monkeypatch):

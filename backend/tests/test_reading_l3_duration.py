@@ -244,16 +244,27 @@ def test_import_bundle_dry_run_and_commit_write_computed_duration_for_13_questio
 
 
 class _InMemoryQuery:
+    def select(self, cols="*", **_k):
+        self.op = "select"
+        raw = str(cols or "*").strip()
+        self.select_cols = (
+            [c.strip() for c in raw.split(",") if c.strip()]
+            if raw and raw != "*"
+            else None
+        )
+        return self
+
     def __init__(self, db: "_InMemoryReadingDB", table: str):
         self.db = db
         self.table = table
         self.op = "select"
         self.filters: list[tuple[str, str, object]] = []
         self.payload = None
-
-    def select(self, *_a, **_k):
-        self.op = "select"
-        return self
+        self.select_cols: list[str] | None = None
+        self.order_col: str | None = None
+        self.order_desc = False
+        self.range_bounds: tuple[int, int] | None = None
+        self.limit_val: int | None = None
 
     def eq(self, col: str, val):
         self.filters.append(("eq", col, val))
@@ -275,10 +286,17 @@ class _InMemoryQuery:
         self.filters.append(("eq", col, None if val == "null" else val))
         return self
 
-    def limit(self, *_a):
+    def limit(self, n):
+        self.limit_val = n
         return self
 
-    def order(self, *_a, **_k):
+    def order(self, col: str, desc: bool = False, **_k):
+        self.order_col = col
+        self.order_desc = desc
+        return self
+
+    def range(self, start: int, end: int):
+        self.range_bounds = (start, end)
         return self
 
     def insert(self, payload):
@@ -311,7 +329,19 @@ class _InMemoryQuery:
     def execute(self):
         rows = self.db.rows.setdefault(self.table, [])
         if self.op == "select":
-            return SimpleNamespace(data=[dict(r) for r in rows if self._matches(r)], count=None)
+            matched = [r for r in rows if self._matches(r)]
+            if self.order_col:
+                matched.sort(key=lambda r: str(r.get(self.order_col) or ""), reverse=self.order_desc)
+            if self.range_bounds is not None:
+                start, end = self.range_bounds
+                matched = matched[start:end + 1]
+            if self.limit_val is not None:
+                matched = matched[:self.limit_val]
+            if self.select_cols is not None:
+                projected = [{c: r[c] for c in self.select_cols if c in r} for r in matched]
+            else:
+                projected = [dict(r) for r in matched]
+            return SimpleNamespace(data=projected, count=None)
         if self.op == "insert":
             items = self.payload if isinstance(self.payload, list) else [self.payload]
             inserted = []

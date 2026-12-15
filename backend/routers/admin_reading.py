@@ -650,17 +650,32 @@ _IMAGE_TEMPLATE_KEYS = (
 )
 
 
+_QUERY_PAGE_SIZE = 1000
+
+
+def _paged_select(build_query, *, page_size: int = _QUERY_PAGE_SIZE) -> list[dict]:
+    """Read every page of a deterministically ordered PostgREST query."""
+    probe = build_query()
+    if not hasattr(probe, "range"):
+        return list(probe.execute().data or [])
+    rows: list[dict] = []
+    start = 0
+    while True:
+        batch = list(build_query().range(start, start + page_size - 1).execute().data or [])
+        rows.extend(batch)
+        if len(batch) < page_size:
+            return rows
+        start += page_size
+
+
 def _fetch_passage_question_rows(passage_id: str) -> list[dict]:
     """Snapshot all existing reading_questions rows for a passage before
     delete-then-insert so a failed insert can restore them with original ids."""
-    rows = (
-        supabase_admin.table("reading_questions")
-        .select("*")
-        .eq("passage_id", passage_id)
-        .execute()
-        .data
-    ) or []
-    return [dict(r) for r in rows]
+    def _build():
+        q = supabase_admin.table("reading_questions").select("*").eq("passage_id", passage_id)
+        return q.order("id") if hasattr(q, "order") else q
+
+    return [dict(r) for r in _paged_select(_build)]
 
 
 def _restore_passage_questions(
@@ -701,16 +716,23 @@ def _count_active_reading_attempts(test_id: str) -> int:
         return 0
     test_row = test_res.data[0]
     now = datetime.now(timezone.utc)
-    q = (
-        supabase_admin.table("reading_test_attempts")
-        .select("id,started_at,resume_expires_at,sitting_id")
-        .eq("test_id", test_row["id"])
-        .eq("status", "in_progress")
-        .is_("sitting_id", "null")
-    )
-    if hasattr(q, "gt"):
-        q = q.gt("resume_expires_at", now.isoformat())
-    attempts = q.execute().data or []
+    now_iso = now.isoformat()
+
+    def _build():
+        q = (
+            supabase_admin.table("reading_test_attempts")
+            .select("id,status,started_at,resume_expires_at,sitting_id")
+            .eq("test_id", test_row["id"])
+            .eq("status", "in_progress")
+            .is_("sitting_id", "null")
+        )
+        if hasattr(q, "gt"):
+            q = q.gt("resume_expires_at", now_iso)
+        if hasattr(q, "order"):
+            q = q.order("id")
+        return q
+
+    attempts = _paged_select(_build)
     return sum(
         1
         for attempt in attempts
@@ -718,6 +740,17 @@ def _count_active_reading_attempts(test_id: str) -> int:
         and is_resume_active(attempt, now=now)
         and not _submit_deadline_passed(attempt, test_row, now=now)
     )
+
+
+def _extract_question_images(rows: list[dict]) -> dict:
+    """q_num → preserved payload.template image_* keys extracted from rows."""
+    snap: dict = {}
+    for r in rows:
+        template = ((r.get("payload") or {}).get("template")) or {}
+        img = {k: template[k] for k in _IMAGE_TEMPLATE_KEYS if k in template}
+        if img:
+            snap[r.get("q_num")] = img
+    return snap
 
 
 def _snapshot_question_images(passage_id: str) -> dict:
@@ -733,13 +766,7 @@ def _snapshot_question_images(passage_id: str) -> dict:
         ) or []
     except Exception:                                            # pragma: no cover
         return {}
-    snap: dict = {}
-    for r in rows:
-        template = ((r.get("payload") or {}).get("template")) or {}
-        img = {k: template[k] for k in _IMAGE_TEMPLATE_KEYS if k in template}
-        if img:
-            snap[r.get("q_num")] = img
-    return snap
+    return _extract_question_images(rows)
 
 
 def _restore_question_images(q_rows: list[dict], preserved: dict) -> None:
@@ -979,7 +1006,7 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
             if not passage_id:
                 continue
             previous_rows = await asyncio.to_thread(_fetch_passage_question_rows, passage_id)
-            preserved = _snapshot_question_images(passage_id)
+            preserved = _extract_question_images(previous_rows)
             supabase_admin.table("reading_questions").delete().eq(
                 "passage_id", passage_id
             ).execute()
