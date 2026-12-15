@@ -569,6 +569,7 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
       clampedAudio.emit('seeked');
     });
     expect(clampedAudio.play).not.toHaveBeenCalled();
+    expect(clampedAudio.src).toBe('');
     await screen.findByText('Không thể phát đúng đoạn từ này từ bản ghi.');
     expect(btn2.textContent).toBe('▶ Mình nói');
   });
@@ -629,6 +630,7 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
       fireEvent.click(playMineBtn);
     });
     await vi.waitFor(() => expect(playMineBtn.disabled).toBe(true));
+    expect(runtime.audioInstances[0].src).toBe('');
     expect(screen.getAllByText(UNAVAILABLE_COPY).length).toBeGreaterThanOrEqual(2);
   });
 
@@ -792,7 +794,26 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
       forwardAudio.emit('seeked');
     });
     expect(forwardAudio.play).not.toHaveBeenCalled();
+    expect(forwardAudio.src).toBe('');
     await screen.findByText('Không thể phát đúng đoạn từ này từ bản ghi.');
     expect(btnForward.textContent).toBe('▶ Mình nói');
+  });
+
+  it('pauses active audio and clears audio.src on unmount', async () => {
+    const view = render(<SessionResultBehavior />);
+    await screen.findByText('schedule');
+
+    const btn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    const audio = runtime.audioInstances[0];
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(btn.textContent).toBe('■ Dừng');
+
+    const pauseCallsBefore = audio.pause.mock.calls.length;
+    view.unmount();
+    expect(audio.pause.mock.calls.length).toBeGreaterThan(pauseCallsBefore);
+    expect(audio.src).toBe('');
   });
 });
