@@ -1631,6 +1631,14 @@ async def submit_reading_test_attempt(
     )
 
 
+_REIMPORT_IN_PROGRESS_CODE = "reading_reimport_in_progress"
+_REIMPORT_IN_PROGRESS_DETAIL = (
+    "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
+    "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
+    "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
+)
+
+
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
                                       user: Optional[dict], x_reading_anon: str | None) -> dict:
     """Sync body of submit_reading_test_attempt; runs in a worker thread."""
@@ -1739,11 +1747,29 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
             .in_("passage_id", list(passage_order_by_id.keys()))
             .execute()
         )
-        answer_key = grader.collect_answer_key(q_res.data or [], passage_order_by_id)
+        q_rows = q_res.data or []
+        def _fail_reimport_503(reason: str) -> None:
+            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error_code": _REIMPORT_IN_PROGRESS_CODE,
+                    "message": _REIMPORT_IN_PROGRESS_DETAIL,
+                },
+            )
+
+        passage_ids_with_questions = {
+            row.get("passage_id") for row in q_rows if row.get("passage_id") is not None
+        }
+        if any(pid not in passage_ids_with_questions for pid in passage_order_by_id):
+            _fail_reimport_503("has l3_test passage(s) with 0 questions during submit")
+        answer_key = grader.collect_answer_key(q_rows, passage_order_by_id)
         from services import mock_correction_service
         answer_key = mock_correction_service.apply_scoring_overrides(
             "reading", test_uuid, answer_key
         )
+        if not answer_key:
+            _fail_reimport_503("yielded empty answer_key during submit")
 
     # Sprint 20.9 D3 — gather authoritative answers from reading_attempt_answers
     # (where PATCH /answers has been atomically upserting per (attempt, q_num)

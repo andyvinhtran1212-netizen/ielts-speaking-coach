@@ -1233,3 +1233,11 @@ Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab
 | Retired source regex | Replacement (renders `<AdminVocabQuizImport />` and rejects `dry_run=false` upload) |
 |---|---|
 | `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
+
+## Reading Exam Room `submitRoom` payload behavioral replacement — 2026-12-15 (RD-REIMPORT-GAP-1 / D-208 / PR #3295)
+
+Under `RD-REIMPORT-GAP-1` (`D-208`, PR `#3295`), `submitRoom` in `frontend/app/(authed-reading-player)/reading/exam/session/reading-exam-session.tsx` switched from serializing `[...answersRef.current].map(...)` (which omitted locally cleared answers because `answersRef` deletes empty entries, and re-sent untouched answers) to `readingSubmitAnswers({ coordinator, answers, serverAnswers })`, matching standalone `submit()`. Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/reading-exam-native-controller.test.mjs:436` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/reading-stale-tab-submit.test.tsx`:
+
+| Retired source regex | Replacement (renders `<ReadingExamSession />` in standalone & exam-room modes) |
+|---|---|
+| `reading-exam-native-controller.test.mjs:436`: `assert.match(page, /\[\.\.\.answersRef\.current\]\.map/)` | `frontend/tests/react/reading-stale-tab-submit.test.tsx` renders `<ReadingExamSession />` in both standalone mode (503 `reading_reimport_in_progress` keeps player open with unsynced edits intact and retries via `"Nộp lại"`) and exam-room mode (verifying `submitRoom` and its retry after 503 send `{ answers: [{ q_num: 1, user_answer: '' }] }` for an unsynced cleared answer without re-sending untouched answers) |

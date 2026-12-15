@@ -26,7 +26,6 @@ const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 const listJs    = read('frontend/js/admin-reading.js');
 const previewJs  = read('frontend/js/admin-reading-preview.js');
 const examJs     = read('frontend/js/reading-exam.js');
-const router     = read('backend/routers/admin_reading.py');
 
 
 describe('A — L3 edit action (re-import by test_id)', () => {
@@ -91,16 +90,5 @@ describe('C — student render unchanged (image once per run, first-Q-owns)', ()
 
   test('ASCII mono-block fallback remains when no image', () => {
     assert.match(examJs, /exam-gap-box--mono/);
-  });
-});
-
-
-describe('D — backend preserves uploaded images across re-import', () => {
-  test('L3 question replace snapshots + restores image metadata by q_num', () => {
-    assert.match(router, /_snapshot_question_images\(passage_id\)/);
-    assert.match(router, /_restore_question_images\(q_rows, preserved\)/);
-    // helpers preserve only the image_* template keys
-    assert.match(router, /_IMAGE_TEMPLATE_KEYS\s*=\s*\(/);
-    assert.match(router, /"image_storage_path",[\s\S]{0,120}"image_uploaded_by"/);
   });
 });

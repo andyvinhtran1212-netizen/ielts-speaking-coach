@@ -145,6 +145,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/admin_class_assignments.py", "_resolve_speaking_lesson_set", "missing"): (1, SERVER_NUMBER),
     ("routers/admin_class_assignments.py", "_resolve_speaking_lesson_set", "st['title']; dup[0].get('title')"): (1, DB_VALUE),
     ("routers/admin_class_assignments.py", "_resolve_speaking_topic", "topic['title']; dup[0].get('title')"): (1, DB_VALUE),
+    ("routers/admin_reading.py", "_commit_l3_parsed", "active_count"): (1, SERVER_NUMBER),
     ("routers/admin_reading.py", "_fetch_question_or_404", "', '.join(_DIAGRAM_FLOW_TYPES); row.get('question_type')"): (1, DB_VALUE + " + constant list"),
     ("routers/admin_reading.py", "admin_delete_reading_test", "names"): (1, DB_VALUE),
     ("routers/admin_students.py", "update_student", "required_field"): (1, CONSTANT_B),
