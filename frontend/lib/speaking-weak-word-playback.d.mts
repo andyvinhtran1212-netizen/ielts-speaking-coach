@@ -24,3 +24,8 @@ export function resolveRefreshedQuestionAudioUrl(
   audioItems: unknown,
   questionId: string,
 ): string;
+
+export function pickLocalSpeechVoice<T extends { localService?: boolean; lang?: string; default?: boolean }>(
+  voices: readonly T[] | null | undefined,
+  locale?: string | null,
+): T | null;

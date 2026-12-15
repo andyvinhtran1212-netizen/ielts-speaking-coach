@@ -38,6 +38,7 @@ import {
 } from '@/lib/speaking-session-result-model.mjs';
 import {
   WEAK_WORD_AUDIO_UNAVAILABLE_COPY,
+  pickLocalSpeechVoice,
   resolveRefreshedQuestionAudioUrl,
   resolveWeakWordWindow,
   type WeakWordWindow,
@@ -753,6 +754,66 @@ function PronunciationWordDetails({
   );
 }
 
+function readSpeechSynthesisVoices(synth: SpeechSynthesis | null | undefined): SpeechSynthesisVoice[] {
+  if (!synth || typeof synth.speak !== 'function' || typeof synth.getVoices !== 'function') return [];
+  if (typeof SpeechSynthesisUtterance !== 'function') return [];
+  try {
+    const list = synth.getVoices();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+const speechVoiceListeners = new Set<() => void>();
+let detachSpeechVoicesSource: (() => void) | null = null;
+
+function subscribeSpeechSynthesisVoices(listener: () => void): () => void {
+  speechVoiceListeners.add(listener);
+  if (!detachSpeechVoicesSource && typeof window !== 'undefined') {
+    const synth = window.speechSynthesis;
+    const notify = () => {
+      speechVoiceListeners.forEach((cb) => cb());
+    };
+    if (synth && typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', notify);
+      detachSpeechVoicesSource = () => {
+        synth.removeEventListener?.('voiceschanged', notify);
+      };
+    } else if (synth && 'onvoiceschanged' in synth) {
+      const prev = synth.onvoiceschanged;
+      const handler: typeof synth.onvoiceschanged = function (event) {
+        if (typeof prev === 'function') prev.call(this, event);
+        notify();
+      };
+      synth.onvoiceschanged = handler;
+      detachSpeechVoicesSource = () => {
+        if (synth.onvoiceschanged === handler) synth.onvoiceschanged = prev ?? null;
+      };
+    }
+  }
+  return () => {
+    speechVoiceListeners.delete(listener);
+    if (speechVoiceListeners.size === 0 && detachSpeechVoicesSource) {
+      const detach = detachSpeechVoicesSource;
+      detachSpeechVoicesSource = null;
+      detach();
+    }
+  };
+}
+
+function useSpeechSynthesisVoices(): SpeechSynthesisVoice[] {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  useEffect(() => {
+    const sync = () => setVoices(
+      readSpeechSynthesisVoices(typeof window !== 'undefined' ? window.speechSynthesis : undefined),
+    );
+    sync();
+    return subscribeSpeechSynthesisVoices(sync);
+  }, []);
+  return voices;
+}
+
 function PronunciationDrilldown({
   payload,
   response,
@@ -775,6 +836,7 @@ function PronunciationDrilldown({
   onSpeakSample: (word: string, locale?: string) => void;
 }) {
   const [ready, setReady] = useState(false);
+  const voices = useSpeechSynthesisVoices();
   useEffect(() => {
     let disposed = false;
     whenGlobalReady(
@@ -794,6 +856,7 @@ function PronunciationDrilldown({
     window: resolveWeakWordWindow(response, word, { questionPart }),
   }));
   const hasPlayableWeakWord = weakWordEntries.some((entry: { window: WeakWordWindow | null }) => entry.window !== null);
+  const sampleVoice = pickLocalSpeechVoice(voices, response?.pronunciation_locale);
   return (
     <div className="result-pron-drilldown" style={{ marginTop: 10 }}>
       <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
@@ -887,7 +950,10 @@ function PronunciationDrilldown({
                       <button
                         aria-describedby={wordLabelId}
                         className="result-weak-word__btn"
-                        onClick={() => onSpeakSample(wordText, response?.pronunciation_locale)}
+                        disabled={!sampleVoice}
+                        onClick={() => {
+                          if (sampleVoice) onSpeakSample(wordText, response?.pronunciation_locale);
+                        }}
                         type="button"
                       >
                         ▶ Nghe mẫu
@@ -1685,17 +1751,22 @@ function ResultContent({
   const speakSample = useCallback((wordText: string, locale?: string) => {
     const trimmed = wordText.trim();
     if (!trimmed) return;
-    stopActiveAudio();
-    setActiveAudio('');
     const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
     if (!synth || typeof synth.speak !== 'function' || typeof SpeechSynthesisUtterance !== 'function') {
       showToast('Trình duyệt không hỗ trợ phát âm mẫu.');
       return;
     }
+    const localVoice = pickLocalSpeechVoice(readSpeechSynthesisVoices(synth), locale);
+    if (!localVoice) {
+      return;
+    }
+    stopActiveAudio();
+    setActiveAudio('');
     try {
       synth.cancel?.();
       const utterance = new SpeechSynthesisUtterance(trimmed);
-      utterance.lang = locale || 'en-US';
+      utterance.voice = localVoice;
+      utterance.lang = localVoice.lang;
       utterance.onerror = (event) => {
         const err = (event as SpeechSynthesisErrorEvent | undefined)?.error;
         if (err === 'canceled' || err === 'interrupted') return;

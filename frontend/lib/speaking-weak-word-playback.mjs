@@ -121,3 +121,51 @@ export function resolveRefreshedQuestionAudioUrl(audioItems, questionId) {
   }
   return '';
 }
+
+const BCP47_VOICE_TAG_RE = /^[a-z]{2,3}(?:-[a-z0-9]+)*$/i;
+
+function normalizeVoiceTag(tag) {
+  if (typeof tag !== 'string') return '';
+  const cleaned = tag.trim().replace(/_/g, '-').toLowerCase();
+  return BCP47_VOICE_TAG_RE.test(cleaned) ? cleaned : '';
+}
+
+export function pickLocalSpeechVoice(voices, locale) {
+  if (!Array.isArray(voices) || !voices.length) return null;
+  const hasExplicitLocale = typeof locale === 'string' && locale.trim() !== '';
+  const requested = hasExplicitLocale ? normalizeVoiceTag(locale) : 'en';
+  if (!requested) return null;
+  const primary = requested.split('-')[0];
+  if (primary !== 'en') return null;
+
+  const englishLocal = voices.filter((voice) => {
+    if (!voice || typeof voice !== 'object' || voice.localService !== true) return false;
+    const tag = normalizeVoiceTag(voice.lang);
+    return tag === 'en' || tag.startsWith('en-');
+  });
+  if (!englishLocal.length) return null;
+
+  const pickPreferred = (candidates) => candidates.find((v) => v.default === true) || candidates[0];
+
+  if (hasExplicitLocale && requested !== 'en') {
+    const exactMatches = englishLocal.filter((voice) => {
+      const tag = normalizeVoiceTag(voice.lang);
+      return tag === requested || tag.startsWith(`${requested}-`);
+    });
+    if (exactMatches.length) return pickPreferred(exactMatches);
+  }
+
+  const gbMatches = englishLocal.filter((voice) => {
+    const tag = normalizeVoiceTag(voice.lang);
+    return tag === 'en-gb' || tag.startsWith('en-gb-');
+  });
+  if (gbMatches.length) return pickPreferred(gbMatches);
+
+  const usMatches = englishLocal.filter((voice) => {
+    const tag = normalizeVoiceTag(voice.lang);
+    return tag === 'en-us' || tag.startsWith('en-us-');
+  });
+  if (usMatches.length) return pickPreferred(usMatches);
+
+  return pickPreferred(englishLocal);
+}

@@ -13,8 +13,10 @@ const runtime = vi.hoisted(() => ({
   audioInstances: [] as any[],
   nextPlayPlans: [] as Array<'resolve' | 'reject' | 'onerror' | (() => Promise<void>)>,
   nextAudioInit: [] as Array<(audio: any) => void>,
-  speakCalls: [] as Array<{ text: string; lang: string; utterance: any }>,
+  speakCalls: [] as Array<{ text: string; lang: string; voice: any; utterance: any }>,
   cancelCalls: 0,
+  voices: [] as any[],
+  voiceListeners: new Set<() => void>(),
 }));
 
 vi.mock('@/lib/auth/auth-provider', () => ({
@@ -198,6 +200,7 @@ class MockAudio {
 class MockUtterance {
   text: string;
   lang = '';
+  voice: any = null;
   onerror: null | ((event: { error: string }) => void) = null;
   constructor(text: string) {
     this.text = text;
@@ -225,6 +228,8 @@ beforeEach(() => {
   runtime.nextAudioInit = [];
   runtime.speakCalls = [];
   runtime.cancelCalls = 0;
+  runtime.voices = [{ name: 'Synthetic Local EN-GB', lang: 'en-GB', localService: true, default: true }];
+  runtime.voiceListeners = new Set();
 
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -237,11 +242,23 @@ beforeEach(() => {
   Object.defineProperty(window, 'speechSynthesis', {
     configurable: true,
     value: {
+      getVoices: vi.fn(() => runtime.voices),
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        if (type === 'voiceschanged') runtime.voiceListeners.add(cb);
+      }),
+      removeEventListener: vi.fn((type: string, cb: () => void) => {
+        if (type === 'voiceschanged') runtime.voiceListeners.delete(cb);
+      }),
       cancel: vi.fn(() => {
         runtime.cancelCalls += 1;
       }),
       speak: vi.fn((utterance: any) => {
-        runtime.speakCalls.push({ text: String(utterance?.text || ''), lang: String(utterance?.lang || ''), utterance });
+        runtime.speakCalls.push({
+          text: String(utterance?.text || ''),
+          lang: String(utterance?.lang || ''),
+          voice: utterance?.voice ?? null,
+          utterance,
+        });
       }),
     },
   });
@@ -274,7 +291,11 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
       fireEvent.click(speakSampleBtn);
     });
     expect(runtime.cancelCalls).toBe(1);
-    expect(runtime.speakCalls.map(({ text, lang }) => ({ text, lang }))).toEqual([{ text: 'schedule', lang: 'en-GB' }]);
+    expect(runtime.speakCalls.map(({ text, lang, voice }) => ({
+      text,
+      lang,
+      localService: voice?.localService,
+    }))).toEqual([{ text: 'schedule', lang: 'en-GB', localService: true }]);
 
     await act(async () => {
       fireEvent.click(playMineBtn);
@@ -815,5 +836,85 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     view.unmount();
     expect(audio.pause.mock.calls.length).toBeGreaterThan(pauseCallsBefore);
     expect(audio.src).toBe('');
+  });
+
+  it('disables Nghe mẫu and never calls speak when only remote or non-English voices exist, while preserving Mình nói on a synthetic word', async () => {
+    runtime.session = makeSession(
+      { pronunciation_payload: buildRawPayload({ word: 'alpha' }) },
+      { questions: [{ id: 'q1', question_text: 'Synthetic prompt alpha' }] },
+    );
+    runtime.voices = [
+      { name: 'Remote Cloud EN-GB', lang: 'en-GB', localService: false, default: true },
+      { name: 'Unknown Locality EN-US', lang: 'en-US' },
+      { name: 'Local Vietnamese', lang: 'vi-VN', localService: true },
+    ];
+
+    render(<SessionResultBehavior />);
+    await screen.findByText('alpha');
+
+    const speakSampleBtn = screen.getByRole('button', { name: '▶ Nghe mẫu' }) as HTMLButtonElement;
+    const playMineBtn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ alpha' }) as HTMLButtonElement;
+    expect(speakSampleBtn.disabled).toBe(true);
+    expect(playMineBtn.disabled).toBe(false);
+    expect(playMineBtn.textContent).toBe('▶ Mình nói');
+
+    await act(async () => {
+      fireEvent.click(speakSampleBtn);
+    });
+    expect(runtime.speakCalls).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(playMineBtn);
+    });
+    expect(runtime.audioInstances).toHaveLength(1);
+    expect(runtime.audioInstances[0].play).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Nghe mẫu disabled until voiceschanged yields an on-device English voice and guards against mid-click voice removal on a synthetic word', async () => {
+    runtime.session = makeSession(
+      { pronunciation_locale: 'en-US', pronunciation_payload: buildRawPayload({ word: 'bravo' }) },
+      { questions: [{ id: 'q1', question_text: 'Synthetic prompt bravo' }] },
+    );
+    runtime.voices = [];
+
+    render(<SessionResultBehavior />);
+    await screen.findByText('bravo');
+
+    const speakSampleBtn = screen.getByRole('button', { name: '▶ Nghe mẫu' }) as HTMLButtonElement;
+    expect(speakSampleBtn.disabled).toBe(true);
+
+    // voiceschanged with remote-only voices must keep Nghe mẫu disabled and never call speak.
+    await act(async () => {
+      runtime.voices = [{ name: 'Remote EN-US', lang: 'en-US', localService: false, default: true }];
+      runtime.voiceListeners.forEach((cb) => cb());
+    });
+    expect(speakSampleBtn.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(speakSampleBtn);
+    });
+    expect(runtime.speakCalls).toHaveLength(0);
+
+    // voiceschanged with an on-device English voice enables Nghe mẫu and assigns utterance.voice.
+    const localUsVoice = { name: 'On-Device EN-US', lang: 'en-US', localService: true, default: true };
+    await act(async () => {
+      runtime.voices = [{ name: 'Remote EN-US', lang: 'en-US', localService: false }, localUsVoice];
+      runtime.voiceListeners.forEach((cb) => cb());
+    });
+    expect(speakSampleBtn.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(speakSampleBtn);
+    });
+    expect(runtime.speakCalls).toHaveLength(1);
+    expect(runtime.speakCalls[0].text).toBe('bravo');
+    expect(runtime.speakCalls[0].voice).toBe(localUsVoice);
+    expect(runtime.speakCalls[0].lang).toBe('en-US');
+
+    // Defense-in-depth: if getVoices() loses the local voice before voiceschanged fires, speakSample refuses to call speak.
+    runtime.voices = [{ name: 'Remote EN-US', lang: 'en-US', localService: false }];
+    await act(async () => {
+      fireEvent.click(speakSampleBtn);
+    });
+    expect(runtime.speakCalls).toHaveLength(1);
   });
 });

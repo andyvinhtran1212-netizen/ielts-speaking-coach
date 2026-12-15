@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   WEAK_WORD_AUDIO_UNAVAILABLE_COPY,
   parsePronunciationPayload,
+  pickLocalSpeechVoice,
   resolvePronunciationSampleStartSeconds,
   resolveRefreshedQuestionAudioUrl,
   resolveWeakWordWindow,
@@ -239,5 +240,30 @@ describe('resolveRefreshedQuestionAudioUrl', () => {
       WEAK_WORD_AUDIO_UNAVAILABLE_COPY,
       'Bản ghi không còn phát được (có thể đã xoá theo chính sách lưu trữ)',
     );
+  });
+});
+
+describe('pickLocalSpeechVoice — on-device localService===true voice gate', () => {
+  test('selects matching localService===true English voice and rejects remote or unknown-locality voices', () => {
+    const remoteGb = { name: 'Cloud UK', lang: 'en-GB', localService: false, default: true };
+    const unknownUs = { name: 'Unknown US', lang: 'en-US' };
+    const stringTruthy = { name: 'Coerced US', lang: 'en-US', localService: 'true' };
+    const localVi = { name: 'Local VI', lang: 'vi-VN', localService: true, default: true };
+
+    assert.equal(pickLocalSpeechVoice([], 'en-GB'), null);
+    assert.equal(pickLocalSpeechVoice(null, 'en-GB'), null);
+    assert.equal(pickLocalSpeechVoice([remoteGb, unknownUs, stringTruthy, localVi], 'en-GB'), null);
+
+    const localUs = { name: 'Local US', lang: 'en-US', localService: true, default: false };
+    const localGb = { name: 'Local GB', lang: 'en_GB', localService: true, default: false };
+    const localAu = { name: 'Local AU', lang: 'en-AU', localService: true, default: true };
+
+    assert.equal(pickLocalSpeechVoice([remoteGb, localUs, localGb], 'en-GB'), localGb);
+    assert.equal(pickLocalSpeechVoice([remoteGb, localGb, localUs], 'en-US'), localUs);
+    assert.equal(pickLocalSpeechVoice([remoteGb, localUs], 'en-GB'), localUs);
+    assert.equal(pickLocalSpeechVoice([remoteGb, localAu], 'en-GB'), localAu);
+    assert.equal(pickLocalSpeechVoice([localUs, localGb]), localGb);
+    assert.equal(pickLocalSpeechVoice([localGb, localUs], 'vi-VN'), null);
+    assert.equal(pickLocalSpeechVoice([localGb, localUs], 'not a tag!'), null);
   });
 });
