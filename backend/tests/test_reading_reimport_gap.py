@@ -793,3 +793,58 @@ def test_l1_import_logs_error_when_restore_also_fails(monkeypatch, caplog):
     assert exc.value.status_code == 500
     error_messages = [rec.getMessage() for rec in caplog.records if rec.levelno >= logging.ERROR]
     assert any("p-l1" in msg for msg in error_messages)
+
+
+def test_l3_reimport_preserves_only_image_template_keys_by_q_num(monkeypatch):
+    old_q1 = {
+        **_q_row("p1-id", 1, q_id="q-old-1"),
+        "payload": {
+            "prompt": "Old diagram prompt",
+            "template": {
+                "image_storage_path": "reading/diagrams/p1-q1.png",
+                "image_size_bytes": 4096,
+                "image_format": "png",
+                "image_source": "manual_upload",
+                "image_uploaded_at": "2026-12-01T00:00:00+00:00",
+                "image_uploaded_by": "admin-9",
+                "summary_text": "stale non-image key",
+            },
+        },
+    }
+    old_q2 = _q_row("p1-id", 2, q_id="q-old-2")
+    db = _FakeDB({
+        "reading_tests": [{"id": "t1", "test_id": "CAM-1", "time_limit_minutes": 60}],
+        "reading_passages": [{"id": "p1-id", "slug": "p1", "test_id": "t1", "library": "l3_test"}],
+        "reading_questions": [old_q1, old_q2],
+    })
+    parsed = _wire_admin_l3(monkeypatch, db, slugs=("p1",))
+    # Override plan to emit fresh Q1 + Q2 payloads without uploaded image keys
+    monkeypatch.setattr(
+        ar,
+        "build_reading_test_payloads",
+        lambda _p: {
+            "test_row": {"test_id": "CAM-1", "title": "Test", "time_limit_minutes": 60},
+            "passage_rows": [{"slug": "p1", "title": "p1", "library": "l3_test"}],
+            "passage_questions": [
+                (
+                    "p1",
+                    [
+                        {"q_num": 1, "question_type": "diagram", "payload": {"prompt": "Updated"}},
+                        {"q_num": 2, "question_type": "tfng", "payload": {"prompt": "Q2"}},
+                    ],
+                )
+            ],
+        },
+    )
+
+    out = asyncio.run(ar._commit_l3_parsed(parsed, False, {"id": "admin-1"}))
+    assert out["action"] == "updated"
+
+    inserted = {r["q_num"]: r for r in db.rows["reading_questions"]}
+    assert set(inserted.keys()) == {1, 2}
+    q1_template = inserted[1]["payload"]["template"]
+    assert q1_template["image_storage_path"] == "reading/diagrams/p1-q1.png"
+    assert q1_template["image_uploaded_by"] == "admin-9"
+    assert set(q1_template.keys()) == set(ar._IMAGE_TEMPLATE_KEYS)
+    assert "summary_text" not in q1_template
+    assert "template" not in inserted[2]["payload"]
