@@ -51,7 +51,7 @@ async function buildSkimDetail({
     estimated_minutes: 6,
     body_markdown: BODY_MD,
     translation_vi: TRANS_VI,
-    glossary: [],
+    glossary: [{ term: 'Skimming', definition: 'Đọc lướt tìm ý chính.' }],
     grammar_focus: [
       {
         title: 'Participle clause',
@@ -184,7 +184,7 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
 
   it('uses aria-live="off" on timer and announces politely exactly twice (at 30s and 0:00)', async () => {
     const { api } = await renderSkimDetail({ slug: 'a11y-announce', wordCount: 600 });
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
 
     const toggle = screen.getByRole('switch', { name: /Luyện có giờ/ });
     fireEvent.click(toggle);
@@ -217,7 +217,7 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
 
   it('collapses reader & tablist without unmounting ReadingPanes, moves focus if inside reader, preserves drafts, and restores on Mở lại bài', async () => {
     const { view } = await renderSkimDetail({ slug: 'collapse-reopen', wordCount: 300 });
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
 
     const q1 = screen.getByRole('textbox', { name: 'Câu 1' }) as HTMLInputElement;
     fireEvent.change(q1, { target: { value: 'draft main idea' } });
@@ -252,7 +252,7 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
 
   it('keeps focus on question input when time expires outside rv-reader', async () => {
     await renderSkimDetail({ slug: 'focus-outside', wordCount: 300 });
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
 
     fireEvent.click(screen.getByRole('switch', { name: /Luyện có giờ/ }));
     const q1 = screen.getByRole('textbox', { name: 'Câu 1' });
@@ -266,7 +266,7 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
   it('does NOT reopen on non-final Kiểm tra, reopens on onLocate (with highlight/scroll/onReturn) and on allChecked', async () => {
     const { view } = await renderSkimDetail({ slug: 'locate-and-allchecked', wordCount: 300, questionCount: 2 });
     await screen.findByText(new RegExp(EVIDENCE_SOURCE));
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
 
     const translationTab = screen.getByRole('tab', { name: 'Bài dịch' });
     fireEvent.click(translationTab);
@@ -309,5 +309,48 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
 
     await waitFor(() => expect(panesWrap.hasAttribute('hidden')).toBe(false));
     expect(screen.queryByRole('button', { name: 'Mở lại bài' })).toBeNull();
+  });
+
+  it('guards toggle and retryExercise against reopening collapsed reader, handles throttled deadline jumps, and closes open ReadingDialog cleanly', async () => {
+    const { view } = await renderSkimDetail({ slug: 'r2-regressions', wordCount: 300, questionCount: 1 });
+    await screen.findByText(new RegExp(EVIDENCE_SOURCE));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+
+    // Complete Q1 so allChecked is already true BEFORE timer starts.
+    const q1 = screen.getByRole('textbox', { name: 'Câu 1' });
+    fireEvent.change(q1, { target: { value: 'main idea' } });
+    fireEvent.click(within(q1.closest('.rq-card')!).getByRole('button', { name: 'Kiểm tra' }));
+    await screen.findByRole('button', { name: 'Xem căn cứ trong bài' });
+
+    // Start timer, open glossary ReadingDialog (focus moves inside dialog inside articleRef), then simulate a 60s throttled jump in 1 tick.
+    const toggle = screen.getByRole('switch', { name: /Luyện có giờ/ });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Định nghĩa: Skimming' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    vi.setSystemTime(Date.now() + 60_000);
+    act(() => { vi.advanceTimersByTime(1_000); });
+
+    const panesWrap = view.container.querySelector('.rv-reader__panes') as HTMLElement;
+    expect(panesWrap.hasAttribute('hidden')).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const reopenBtn = screen.getByRole('button', { name: 'Mở lại bài' });
+    expect(document.activeElement).toBe(reopenBtn);
+
+    // Clicking toggle switch while collapsed must NOT reopen reader.
+    fireEvent.click(toggle);
+    expect(panesWrap.hasAttribute('hidden')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
+
+    // Clicking Làm lại (when allChecked was true before expiry) clears answers but preserves collapsed reader.
+    fireEvent.click(screen.getByRole('button', { name: 'Làm lại' }));
+    expect((screen.getByRole('textbox', { name: 'Câu 1' }) as HTMLInputElement).value).toBe('');
+    expect(panesWrap.hasAttribute('hidden')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
+
+    // Clicking Mở lại bài restores reader cleanly with no stale dialog left open.
+    fireEvent.click(reopenBtn);
+    expect(panesWrap.hasAttribute('hidden')).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

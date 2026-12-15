@@ -388,7 +388,9 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const [skimRemaining, setSkimRemaining] = useState(skimDurationSeconds);
   const [skimCollapsed, setSkimCollapsed] = useState(false);
   const [skimAnnouncement, setSkimAnnouncement] = useState('');
-  const skimRemainingRef = useRef(skimDurationSeconds);
+  const skimDeadlineRef = useRef<number | null>(null);
+  const skimWarnedRef = useRef(false);
+  const skimExpiredRef = useRef(false);
   const skimMoveFocusRef = useRef(false);
   const skimToggleRef = useRef<HTMLButtonElement>(null);
   const skimReopenRef = useRef<HTMLButtonElement>(null);
@@ -485,29 +487,34 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     setResults({});
     setEvidenceSelection(null);
     setNextState({ status: 'idle' });
-    setSkimEnabled(false);
-    setSkimCollapsed(false);
-    skimRemainingRef.current = skimDurationSeconds;
-    setSkimRemaining(skimDurationSeconds);
-    setSkimAnnouncement('');
-    skimMoveFocusRef.current = false;
+    if (!skimCollapsed) {
+      setSkimEnabled(false);
+      skimDeadlineRef.current = null;
+      skimWarnedRef.current = false;
+      skimExpiredRef.current = false;
+      setSkimRemaining(skimDurationSeconds);
+      setSkimAnnouncement('');
+      skimMoveFocusRef.current = false;
+    }
     setRetryGeneration((generation) => generation + 1);
   };
 
   const toggleSkimMode = () => {
-    if (!isSkimmingSkill || !isCurrent()) return;
+    if (!isSkimmingSkill || !isCurrent() || skimCollapsed) return;
     if (skimEnabled) {
       setSkimEnabled(false);
-      setSkimCollapsed(false);
-      skimRemainingRef.current = skimDurationSeconds;
+      skimDeadlineRef.current = null;
+      skimWarnedRef.current = false;
+      skimExpiredRef.current = false;
       setSkimRemaining(skimDurationSeconds);
       setSkimAnnouncement('');
       skimMoveFocusRef.current = false;
       return;
     }
-    skimRemainingRef.current = skimDurationSeconds;
+    skimDeadlineRef.current = Date.now() + skimDurationSeconds * 1000;
+    skimWarnedRef.current = false;
+    skimExpiredRef.current = false;
     setSkimRemaining(skimDurationSeconds);
-    setSkimCollapsed(false);
     setSkimAnnouncement('');
     skimMoveFocusRef.current = false;
     setSkimEnabled(true);
@@ -517,7 +524,9 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     if (!isCurrent()) return;
     setSkimCollapsed(false);
     setSkimEnabled(false);
-    skimRemainingRef.current = skimDurationSeconds;
+    skimDeadlineRef.current = null;
+    skimWarnedRef.current = false;
+    skimExpiredRef.current = false;
     setSkimRemaining(skimDurationSeconds);
     setSkimAnnouncement('');
     skimMoveFocusRef.current = false;
@@ -525,24 +534,45 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   };
 
   useEffect(() => {
-    if (!isSkimmingSkill || !skimEnabled) return undefined;
-    const id = window.setInterval(() => {
-      if (skimRemainingRef.current <= 0) return;
-      const next = skimRemainingRef.current - 1;
-      skimRemainingRef.current = next;
-      setSkimRemaining(next);
-      if (next === 30) {
-        setSkimAnnouncement('Còn 30 giây đọc lướt.');
-      } else if (next === 0) {
+    if (!isSkimmingSkill || !skimEnabled || skimExpiredRef.current) return undefined;
+    if (skimDeadlineRef.current === null) {
+      skimDeadlineRef.current = Date.now() + skimDurationSeconds * 1000;
+    }
+    const syncFromDeadline = () => {
+      const deadline = skimDeadlineRef.current;
+      if (deadline === null || skimExpiredRef.current) return false;
+      const remainingSec = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSkimRemaining(remainingSec);
+      if (remainingSec <= 30 && !skimWarnedRef.current) {
+        skimWarnedRef.current = true;
+        if (remainingSec > 0) {
+          setSkimAnnouncement('Còn 30 giây đọc lướt.');
+        }
+      }
+      if (remainingSec === 0) {
+        skimExpiredRef.current = true;
         const activeEl = document.activeElement;
         skimMoveFocusRef.current = Boolean(activeEl && articleRef.current?.contains(activeEl));
         setSkimCollapsed(true);
         setSkimAnnouncement('Đã hết giờ đọc lướt. Bài đọc đã thu lại; bạn vẫn có thể mở lại bài bất cứ lúc nào.');
+        return true;
+      }
+      return false;
+    };
+    const id = window.setInterval(() => {
+      if (syncFromDeadline()) window.clearInterval(id);
+    }, 1000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && syncFromDeadline()) {
         window.clearInterval(id);
       }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [isSkimmingSkill, skimEnabled]);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isSkimmingSkill, skimDurationSeconds, skimEnabled]);
 
   useEffect(() => {
     if (!skimCollapsed || !skimMoveFocusRef.current) return;
@@ -753,7 +783,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                   </div>
                 )}
                 <div className="rv-reader__panes" hidden={skimCollapsed}>
-                  <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} />
+                  <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} skimCollapsed={skimCollapsed} />
                 </div>
               </article>
               {detail.questions.length > 0 && (
@@ -841,7 +871,7 @@ function InlineStrong({ value }: { value: string }) {
   })}</>;
 }
 
-function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void }) {
+function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn, skimCollapsed = false }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void; skimCollapsed?: boolean }) {
   const tabs = useMemo(() => [
     { id: 'original', label: 'Văn bản gốc' },
     ...(detail.translationVi ? [{ id: 'translation', label: 'Bài dịch' }] : []),
@@ -879,7 +909,7 @@ function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn }: { c
         >{tab.label}</button>)}
       </div>}
       <div aria-labelledby="rv-tab-original" hidden={active === 'grammar'} id="rv-panel-original" role={tabs.length > 1 ? 'tabpanel' : undefined}>
-        <ReadingBody contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={onReturn} />
+        <ReadingBody contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={onReturn} skimCollapsed={skimCollapsed} />
       </div>
       {detail.translationVi && <div aria-labelledby="rv-tab-translation" className="rv-pane rv-pane--vi md-body" hidden={active !== 'translation'} id="rv-panel-translation" role="tabpanel">
         {detail.translationVi.split(/\n\s*\n/).map((paragraph, index) => paragraph.trim() ? <p key={index}><InlineStrong value={paragraph.trim()} /></p> : null)}
@@ -895,8 +925,11 @@ function ReadingPanes({ contextLinks, detail, evidenceSelection, onReturn }: { c
   );
 }
 
-function ReadingBody({ contextLinks, detail, evidenceSelection, onReturn }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void }) {
+function ReadingBody({ contextLinks, detail, evidenceSelection, onReturn, skimCollapsed = false }: { contextLinks: ContextLink[]; detail: NonNullable<Detail>; evidenceSelection: EvidenceSelection; onReturn(qNum: number): void; skimCollapsed?: boolean }) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  useEffect(() => {
+    if (skimCollapsed && dialog) setDialog(null);
+  }, [dialog, skimCollapsed]);
   return <>
     <PracticeReadingText body={detail.bodyMarkdown} glossary={detail.glossary} support={detail.practiceSupport} translation={detail.translationVi}
       coverImage={detail.imageUrl ? { src: detail.imageUrl, alt: detail.title } : null}
@@ -904,19 +937,23 @@ function ReadingBody({ contextLinks, detail, evidenceSelection, onReturn }: { co
       onGlossary={(index) => { if (detail.glossary[index]) setDialog({ kind: 'glossary', entry: detail.glossary[index] }); }}
       onZoom={(src, alt) => setDialog({ kind: 'image', src, alt })} />
     <ReadingDialog contextLink={dialog?.kind === 'glossary' ? contextLinks.find((link) => link.requestTerm === dialog.entry.term) || null : null}
-      dialog={dialog} onClose={() => setDialog(null)} />
+      dialog={dialog} onClose={() => setDialog(null)} suppressFocusRestore={skimCollapsed} />
   </>;
 }
 
-function ReadingDialog({ contextLink, dialog, onClose }: { contextLink: ContextLink | null; dialog: DialogState; onClose(): void }) {
+function ReadingDialog({ contextLink, dialog, onClose, suppressFocusRestore = false }: { contextLink: ContextLink | null; dialog: DialogState; onClose(): void; suppressFocusRestore?: boolean }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const suppressRestoreRef = useRef(suppressFocusRestore);
+  suppressRestoreRef.current = suppressFocusRestore;
   useEffect(() => {
     if (!dialog) return undefined;
     previousFocus.current = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); onCloseRef.current(); return; }
       if (event.key !== 'Tab' || !panel) return;
       const focusable = [...panel.querySelectorAll<HTMLElement>('button,[href],[tabindex]:not([tabindex="-1"])')].filter((node) => !node.hasAttribute('disabled'));
       if (!focusable.length) return;
@@ -928,9 +965,11 @@ function ReadingDialog({ contextLink, dialog, onClose }: { contextLink: ContextL
     panel?.querySelector<HTMLElement>('button')?.focus();
     return () => {
       document.removeEventListener('keydown', onKey);
-      previousFocus.current?.focus();
+      if (!suppressRestoreRef.current) {
+        previousFocus.current?.focus();
+      }
     };
-  }, [dialog, onClose]);
+  }, [dialog]);
   if (!dialog) return null;
   return <div className="rv-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div aria-labelledby="rv-dialog-title" aria-modal="true" className={`rv-dialog rv-dialog--${dialog.kind}`} ref={panelRef} role="dialog">
