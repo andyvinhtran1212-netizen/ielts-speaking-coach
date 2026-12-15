@@ -128,7 +128,8 @@ describe('SpeakingPaceTrendCard (SPK-PACE-TREND-1)', () => {
     expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
   });
 
-  it('clears stale A snapshot immediately on A -> B -> A account switch while A re-fetch is pending', async () => {
+  it('clears stale A snapshot immediately on A -> B -> A account switch while B and A re-fetches stay pending', async () => {
+    let resolveB!: (value: Payload) => void;
     let resolveSecondA!: (value: Payload) => void;
     let callCount = 0;
     const getWith = vi.fn(() => {
@@ -142,12 +143,9 @@ describe('SpeakingPaceTrendCard (SPK-PACE-TREND-1)', () => {
         } satisfies Payload);
       }
       if (callCount === 2) {
-        return Promise.resolve({
-          current_days: 30,
-          previous_days: 30,
-          min_samples: 5,
-          parts: [],
-        } satisfies Payload);
+        return new Promise<Payload>((resolve) => {
+          resolveB = resolve;
+        });
       }
       return new Promise<Payload>((resolve) => {
         resolveSecondA = resolve;
@@ -163,6 +161,7 @@ describe('SpeakingPaceTrendCard (SPK-PACE-TREND-1)', () => {
       rerender(<SpeakingPaceTrendCard />);
     });
     await waitFor(() => expect(getWith).toHaveBeenCalledTimes(2));
+    // B is still pending; old A card must already be cleared.
     expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
 
     await act(async () => {
@@ -170,7 +169,18 @@ describe('SpeakingPaceTrendCard (SPK-PACE-TREND-1)', () => {
       rerender(<SpeakingPaceTrendCard />);
     });
     await waitFor(() => expect(getWith).toHaveBeenCalledTimes(3));
-    // Must stay hidden while u-1 re-fetch is still pending (no stale 132 từ/phút snapshot).
+    // Must stay hidden while both B and u-1 re-fetch are pending (no stale 132 từ/phút snapshot).
+    expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
+
+    // Even if late B resolves after switching back to u-1, it must not render B's data.
+    await act(async () => {
+      resolveB({
+        current_days: 30,
+        previous_days: 30,
+        min_samples: 5,
+        parts: [{ part: 1, current: { median_wpm: 99, sample_count: 7 }, previous: null }],
+      });
+    });
     expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
 
     await act(async () => {
@@ -182,5 +192,28 @@ describe('SpeakingPaceTrendCard (SPK-PACE-TREND-1)', () => {
       });
     });
     expect(await screen.findByText('141 từ/phút (8 câu; 30 ngày trước chưa đủ 5 câu)')).toBeTruthy();
+  });
+
+  it('forwards assertSessionOwner to window.api.getWith and hides card on session owner mismatch or null', async () => {
+    let seenOpts: { noRedirect?: boolean; assertSessionOwner?: (owner: string | null) => void } | undefined;
+    const getWith = vi.fn((_path: string, _hdrs: unknown, opts?: typeof seenOpts) => {
+      seenOpts = opts;
+      opts?.assertSessionOwner?.('u-2');
+      return Promise.resolve({
+        current_days: 30,
+        previous_days: 30,
+        min_samples: 5,
+        parts: [{ part: 1, current: { median_wpm: 120, sample_count: 5 }, previous: null }],
+      } satisfies Payload);
+    });
+    (window as unknown as { api: unknown }).api = { getWith };
+
+    render(<SpeakingPaceTrendCard />);
+    await waitFor(() => expect(getWith).toHaveBeenCalledTimes(1));
+    expect(seenOpts?.noRedirect).toBe(true);
+    expect(typeof seenOpts?.assertSessionOwner).toBe('function');
+    expect(() => seenOpts?.assertSessionOwner?.('u-1')).not.toThrow();
+    expect(() => seenOpts?.assertSessionOwner?.(null)).toThrow('session owner mismatch');
+    expect(screen.queryByTestId('speaking-pace-trend-card')).toBeNull();
   });
 });

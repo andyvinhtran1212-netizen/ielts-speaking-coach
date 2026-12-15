@@ -48,7 +48,14 @@ function SpeakingPaceTrendCardInner({ accountId }: { accountId: string }) {
           '/api/speaking/pace-trend',
           undefined,
           controller.signal,
-          { noRedirect: true },
+          {
+            noRedirect: true,
+            assertSessionOwner: (sessionOwner) => {
+              if (!sessionOwner || sessionOwner !== accountId) {
+                throw new Error('session owner mismatch');
+              }
+            },
+          },
         );
         if (!disposed && !controller.signal.aborted && payload) {
           setCardState({ status: 'resolved', payload });

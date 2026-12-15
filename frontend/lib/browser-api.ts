@@ -30,11 +30,18 @@ export function getBrowserJson<Path extends ApiGetPath>(
    * /login. Only for reads on public pages, where an expired session must not
    * move the visitor (LIBRARY-0061 FR-001).
    */
-  { noRedirect = false }: { noRedirect?: boolean } = {},
+  { noRedirect = false, assertSessionOwner }: {
+    noRedirect?: boolean;
+    assertSessionOwner?: (sessionOwner: string | null) => void;
+  } = {},
 ): Promise<ApiGetJson<Path>> {
   const suffix = searchParamsSuffix(query);
-  const opts = signal || noRedirect
-    ? { ...(signal ? { signal } : {}), ...(noRedirect ? { noRedirect: true } : {}) }
+  const opts = signal || noRedirect || assertSessionOwner
+    ? {
+        ...(signal ? { signal } : {}),
+        ...(noRedirect ? { noRedirect: true } : {}),
+        ...(assertSessionOwner ? { assertSessionOwner } : {}),
+      }
     : undefined;
   return window.api.getWith<ApiGetJson<Path>>(`${endpoint}${suffix}`, undefined, opts);
 }
