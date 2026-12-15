@@ -79,20 +79,22 @@ it.each([
   },
 );
 
-it.each([0, 1, '1', '42'])('shows the saved integer estimate %j as a percentage', async (likelihood) => {
-  mount(payload({ ...FEEDBACK_JSON, aiContentAnalysis: { likelihood, explanation: '' } }));
+it.each([0, 1, '1', '42'])('hides the learner AI section even when a saved integer estimate %j is present', async (likelihood) => {
+  mount(payload({ ...FEEDBACK_JSON, improvedEssay: 'Sample rewrite.', aiContentAnalysis: { likelihood, explanation: 'Should stay hidden' } }));
   await openSampleTab();
-  const ai = within(document.getElementById('section-ai-content')!);
-  expect(ai.getByText(`${likelihood}%`)).toBeTruthy();
-  expect(ai.queryByText('100%')).toBeNull();
+  expect(screen.getByText('Sample rewrite.')).toBeTruthy();
+  expect(document.getElementById('section-ai-content')).toBeNull();
+  expect(screen.queryByText(/AI Detection|Xác suất AI/i)).toBeNull();
+  expect(screen.queryByText(`${likelihood}%`)).toBeNull();
+  expect(screen.queryByText('Should stay hidden')).toBeNull();
 });
 
-it('never fabricates a percentage from a legacy AI explanation without an estimate', async () => {
-  mount(payload({ ...FEEDBACK_JSON, aiContentAnalysis: { explanation: 'Legacy explanation' } }));
+it('hides the learner AI section even when a legacy AI explanation is present', async () => {
+  mount(payload({ ...FEEDBACK_JSON, improvedEssay: 'Sample rewrite.', aiContentAnalysis: { explanation: 'Legacy explanation' } }));
   await openSampleTab();
-  const ai = within(document.getElementById('section-ai-content')!);
-  expect(ai.getByText('Legacy explanation')).toBeTruthy();
-  expect(ai.queryByText(/%/)).toBeNull();
+  expect(screen.getByText('Sample rewrite.')).toBeTruthy();
+  expect(document.getElementById('section-ai-content')).toBeNull();
+  expect(screen.queryByText('Legacy explanation')).toBeNull();
 });
 
 it('renders only verified mistake fixes as a labelled ordered list between the intro and the tabs, without areasForImprovement', async () => {
