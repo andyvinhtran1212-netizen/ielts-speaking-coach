@@ -75,6 +75,7 @@ export function useReviewVocabBank(
   const ownerKey = normalizeOwner(userId);
   const epochRef = useRef(0);
   const ownerRef = useRef<string | null>(ownerKey);
+  const activeSessionRef = useRef<{ owner: string; epoch: number; controller: AbortController } | null>(null);
   ownerRef.current = ownerKey;
   const [available, setAvailable] = useState(false);
   const [savedByWord, setSavedByWord] = useState<Record<string, SavedReviewVocabEntry>>({});
@@ -83,19 +84,22 @@ export function useReviewVocabBank(
   useEffect(() => {
     const epoch = epochRef.current + 1;
     epochRef.current = epoch;
+    activeSessionRef.current = null;
     setAvailable(false);
     setSavedByWord({});
     setSessionKey(`${epoch}:${ownerKey ?? ''}`);
     if (!enabled || !ownerKey) return undefined;
 
     const expectedOwner = ownerKey;
+    const controller = new AbortController();
+    const activeSession = { owner: expectedOwner, epoch, controller };
+    activeSessionRef.current = activeSession;
     const assertSessionOwner = (sessionOwner: string | null) => {
-      if (epochRef.current !== epoch || !sessionOwner || sessionOwner !== expectedOwner) {
+      if (epochRef.current !== epoch || controller.signal.aborted || !sessionOwner || sessionOwner !== expectedOwner) {
         throw sessionOwnerMismatchError();
       }
     };
 
-    const controller = new AbortController();
     let disposed = false;
 
     void (async () => {
@@ -138,8 +142,8 @@ export function useReviewVocabBank(
           }
         }
       } catch (caught) {
-        if (isSessionOwnerMismatch(caught)) return;
-        // Stats succeeded so the bank is on; list failure is fail-soft.
+        if (isSessionOwnerMismatch(caught) || statusOf(caught) === 401 || statusOf(caught) === 403) return;
+        // Stats succeeded so the bank is on; non-auth list failure is fail-soft.
         nextMap = {};
       }
       if (disposed || controller.signal.aborted) return;
@@ -150,6 +154,9 @@ export function useReviewVocabBank(
     return () => {
       disposed = true;
       epochRef.current += 1;
+      if (activeSessionRef.current === activeSession) {
+        activeSessionRef.current = null;
+      }
       controller.abort();
     };
   }, [enabled, ownerKey]);
@@ -168,14 +175,23 @@ export function useReviewVocabBank(
     definitionVi: string | null;
     contextSentence: string | null;
   }): Promise<ReviewVocabSaveResult> => {
-    const requestEpoch = epochRef.current;
-    if (!ownerKey || ownerRef.current !== ownerKey) {
+    const active = activeSessionRef.current;
+    if (
+      !ownerKey
+      || ownerRef.current !== ownerKey
+      || !active
+      || active.owner !== ownerKey
+      || active.controller.signal.aborted
+    ) {
       return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
     }
+    const requestEpoch = active.epoch;
+    const signal = active.controller.signal;
     const assertSessionOwner = (sessionOwner: string | null) => {
       if (
         epochRef.current !== requestEpoch
         || ownerRef.current !== ownerKey
+        || signal.aborted
         || !sessionOwner
         || sessionOwner !== ownerKey
       ) {
@@ -199,12 +215,13 @@ export function useReviewVocabBank(
         },
         undefined,
         {
+          signal,
           assertSessionOwner,
           rejectUnauthorized: true,
         },
       );
     } catch (caught) {
-      if (epochRef.current !== requestEpoch) {
+      if (epochRef.current !== requestEpoch || signal.aborted) {
         return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
       }
       if (isSessionOwnerMismatch(caught)) {
@@ -224,7 +241,7 @@ export function useReviewVocabBank(
       throw caught;
     }
 
-    if (epochRef.current !== requestEpoch) {
+    if (epochRef.current !== requestEpoch || signal.aborted) {
       return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
     }
     if (!row || typeof row !== 'object') {

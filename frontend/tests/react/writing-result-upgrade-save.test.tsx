@@ -7,13 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WritingResultBehavior } from '@/app/(authed-writing-result)/writing/result/writing-result-behavior';
 
 const params = vi.hoisted(() => new URLSearchParams({ id: 'essay-1' }));
+const authState = vi.hoisted(() => ({ userId: 'learner-1' }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1' } }),
+  useAuth: () => ({ status: 'signed-in', user: { id: authState.userId } }),
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 vi.mock('@/components/learner/skill-hub/use-learner-v2', () => ({
-  useLearnerV2: () => ({ state: 'off', accountId: 'learner-1' }),
+  useLearnerV2: () => ({ state: 'off', accountId: authState.userId }),
 }));
 
 const LEXICAL = {
@@ -48,17 +49,24 @@ function makePayload(lexicalAnalysis: unknown) {
   };
 }
 
-let apiCalls: Array<{ method: string; path: string; body?: unknown; opts?: { assertSessionOwner?: (owner: string | null) => void } }>;
+let apiCalls: Array<{
+  method: string;
+  path: string;
+  body?: unknown;
+  opts?: { signal?: AbortSignal; assertSessionOwner?: (owner: string | null) => void; rejectUnauthorized?: boolean };
+}>;
 let dispatchedPostBodies: Array<{ path: string; body: unknown }>;
 let activeSessionOwner: string | null = 'learner-1';
 
 function setupApi({
   lexicalAnalysis,
   bankEnabled = true,
+  listStatus,
   beforePostAttach,
 }: {
   lexicalAnalysis?: unknown;
   bankEnabled?: boolean;
+  listStatus?: number;
   beforePostAttach?: () => Promise<void>;
 }) {
   apiCalls = [];
@@ -72,7 +80,7 @@ function setupApi({
   const getWith = vi.fn(async (
     path: string,
     _hdrs?: Record<string, string>,
-    opts?: { assertSessionOwner?: (owner: string | null) => void },
+    opts?: { signal?: AbortSignal; assertSessionOwner?: (owner: string | null) => void },
   ) => {
     apiCalls.push({ method: 'GET_WITH', path, opts });
     if (opts?.assertSessionOwner) {
@@ -83,6 +91,7 @@ function setupApi({
       return { total: 1 };
     }
     if (path === '/api/vocabulary/bank/') {
+      if (listStatus) throw Object.assign(new Error(String(listStatus)), { status: listStatus });
       return [{ id: 'saved-2', headword: 'crucial', context_sentence: null }];
     }
     return {};
@@ -91,7 +100,7 @@ function setupApi({
     path: string,
     body: unknown,
     _hdrs?: Record<string, string>,
-    opts?: { assertSessionOwner?: (owner: string | null) => void },
+    opts?: { signal?: AbortSignal; assertSessionOwner?: (owner: string | null) => void; rejectUnauthorized?: boolean },
   ) => {
     apiCalls.push({ method: 'POST_WITH', path, body, opts });
     if (beforePostAttach) {
@@ -112,6 +121,7 @@ function setupApi({
 }
 
 beforeEach(() => {
+  authState.userId = 'learner-1';
   activeSessionOwner = 'learner-1';
   const runtime = { window: {} as { WritingRenderers?: unknown } };
   runInNewContext(readFileSync(resolve(process.cwd(), 'public/js/writing-renderers.js'), 'utf8'), runtime);
@@ -251,5 +261,109 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
     fireEvent.click(freshBtn);
     expect(await within(freshSection).findByRole('button', { name: 'Đã lưu vào sổ từ: pivotal' })).toBeTruthy();
     expect(dispatchedPostBodies).toHaveLength(1);
+  });
+
+  it('keeps save controls hidden when stats returns 200 but bank list returns 401', async () => {
+    setupApi({ lexicalAnalysis: LEXICAL, bankEnabled: true, listStatus: 401 });
+    render(<WritingResultBehavior />);
+
+    await screen.findByText('📚 Từ vựng');
+    await waitFor(() =>
+      expect(apiCalls.some((c) => c.path === '/api/vocabulary/bank/')).toBe(true),
+    );
+    expect(screen.queryByRole('region', { name: 'Lưu từ gợi ý vào sổ từ' })).toBeNull();
+  });
+
+  it('passes an active AbortSignal to postWith that aborts on unmount or session change so a late 401 triggers 0 auth events or redirects', async () => {
+    const runLate401Case = async (cancelAction: (view: ReturnType<typeof render>) => void) => {
+      authState.userId = 'learner-1';
+      let resolveFetch!: (res: Response) => void;
+      let capturedSignal: AbortSignal | undefined;
+      const authEvents: string[] = [];
+      const onExpired = () => authEvents.push('aver:session-expired');
+      const onDisplaced = () => authEvents.push('aver:session-displaced');
+      window.addEventListener('aver:session-expired', onExpired);
+      window.addEventListener('aver:session-displaced', onDisplaced);
+
+      // Load real public/js/api.js into a controlled VM with mocked fetch returning a deferred 401.
+      const locationMock = { href: 'https://staging.averlearning.com/writing/result?id=essay-1', pathname: '/writing/result' };
+      const apiSandbox: Record<string, unknown> = {
+        window: {
+          location: locationMock,
+          dispatchEvent: (ev: Event) => {
+            authEvents.push(ev.type);
+            return true;
+          },
+          CustomEvent,
+          localStorage: { getItem: () => null },
+          crypto: { randomUUID: () => 'req-1' },
+          __AVER_SUPABASE_CLIENT__: {
+            auth: {
+              getSession: async () => ({
+                data: { session: { access_token: 'tok-1', user: { id: 'learner-1' } } },
+              }),
+            },
+          },
+        },
+        fetch: vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+          capturedSignal = init?.signal;
+          return new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          });
+        }),
+        URL,
+        Headers,
+        FormData,
+        AbortController,
+        Error,
+        Promise,
+        console,
+        setTimeout,
+        clearTimeout,
+      };
+      (apiSandbox.window as Record<string, unknown>).window = apiSandbox.window;
+      runInNewContext(readFileSync(resolve(process.cwd(), 'public/js/api.js'), 'utf8'), apiSandbox);
+      const realApi = (apiSandbox.window as { api: { postWith: (...args: unknown[]) => Promise<unknown> } }).api;
+
+      setupApi({ lexicalAnalysis: LEXICAL, bankEnabled: true });
+      const baseApi = (window as unknown as { api: Record<string, unknown> }).api;
+      baseApi.postWith = (...args: unknown[]) => realApi.postWith(...args);
+
+      const view = render(<WritingResultBehavior />);
+      const section = await screen.findByRole('region', { name: 'Lưu từ gợi ý vào sổ từ' });
+      fireEvent.click(within(section).getByRole('button', { name: 'Lưu vào sổ từ: pivotal' }));
+
+      await waitFor(() => expect(typeof resolveFetch).toBe('function'));
+      expect(capturedSignal).toBeInstanceOf(AbortSignal);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Cancel (unmount or account change) before the 401 settles -> AbortSignal aborts immediately.
+      cancelAction(view);
+      expect(capturedSignal?.aborted).toBe(true);
+
+      // Now the in-flight POST resolves with HTTP 401 -> real _apiRequest sees signal.aborted and skips auth events + redirect.
+      const displacedBody = { detail: { error_code: 'session_displaced', message: 'Displaced' } };
+      resolveFetch({
+        ok: false,
+        status: 401,
+        clone: () => ({ json: async () => displacedBody }),
+        json: async () => displacedBody,
+      } as unknown as Response);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(authEvents).toEqual([]);
+      expect(locationMock.href).toBe('https://staging.averlearning.com/writing/result?id=essay-1');
+      window.removeEventListener('aver:session-expired', onExpired);
+      window.removeEventListener('aver:session-displaced', onDisplaced);
+      view.unmount();
+    };
+
+    await runLate401Case((view) => view.unmount());
+    await runLate401Case((view) => {
+      authState.userId = 'learner-2';
+      activeSessionOwner = 'learner-2';
+      view.rerender(<WritingResultBehavior />);
+    });
+    authState.userId = 'learner-1';
   });
 });
