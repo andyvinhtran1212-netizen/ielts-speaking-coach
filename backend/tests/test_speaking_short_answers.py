@@ -11,6 +11,7 @@ import pytest
 from main import app
 from routers import speaking_insights as mod
 from services import length_warning as lw
+from services.retention import DEFAULT_WINDOW, OPEN_WINDOW, ContentWindow
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
 _T1 = (_NOW - timedelta(days=1)).isoformat()
@@ -31,8 +32,12 @@ class _FakeTable:
         self._fail_on = fail_on
         self.eq_calls: list[tuple[str, object]] = []
         self.in_calls: list[tuple[str, list]] = []
+        self.is_calls: list[tuple[str, object]] = []
+        self.or_calls: list[str] = []
+        self.select_cols: tuple[str, ...] = ()
 
-    def select(self, *_cols):
+    def select(self, *cols):
+        self.select_cols = cols
         return self
 
     def eq(self, field: str, value):
@@ -41,8 +46,26 @@ class _FakeTable:
         return self
 
     def is_(self, field: str, value):
+        self.is_calls.append((field, value))
         if value == "null":
             self._rows = [r for r in self._rows if r.get(field) is None]
+        return self
+
+    def or_(self, expr: str):
+        self.or_calls.append(expr)
+        clauses = [c.strip() for c in expr.split(",") if c.strip()]
+
+        def _matches(row: dict) -> bool:
+            for clause in clauses:
+                parts = clause.split(".", 2)
+                if len(parts) == 3 and parts[1] == "gte":
+                    field, _, bound = parts
+                    raw_val = row.get(field)
+                    if isinstance(raw_val, str) and raw_val >= bound:
+                        return True
+            return False
+
+        self._rows = [r for r in self._rows if _matches(r)]
         return self
 
     def gte(self, field: str, value):
@@ -119,19 +142,38 @@ def _mark(
 def _session(
     session_id: str,
     *,
+    user_id: str = "u-1",
+    status: str = "completed",
     sitting_id: str | None = None,
     class_assignment_item_id: str | None = None,
     full_test_attempt_id: str | None = None,
+    content_purged_at: str | None = None,
+    audio_purged_at: str | None = None,
+    started_at: str | None = _T1,
+    last_accessed_at: str | None = None,
 ) -> dict:
     return {
         "id": session_id,
+        "user_id": user_id,
+        "status": status,
         "sitting_id": sitting_id,
         "class_assignment_item_id": class_assignment_item_id,
         "full_test_attempt_id": full_test_attempt_id,
+        "content_purged_at": content_purged_at,
+        "audio_purged_at": audio_purged_at,
+        "started_at": started_at,
+        "last_accessed_at": last_accessed_at,
     }
 
 
-async def _call(db: _FakeDB, user_id: str = "u-1", now: datetime = _NOW):
+async def _call(
+    db: _FakeDB,
+    user_id: str = "u-1",
+    now: datetime = _NOW,
+    *,
+    window: ContentWindow = DEFAULT_WINDOW,
+    window_error: Exception | None = None,
+):
     from fastapi import Response
 
     async def _auth(_hdr):
@@ -142,10 +184,16 @@ async def _call(db: _FakeDB, user_id: str = "u-1", now: datetime = _NOW):
         def now(cls, tz=None):
             return now if tz is not None else now.replace(tzinfo=None)
 
+    def _window_fn(_uid):
+        if window_error is not None:
+            raise window_error
+        return window
+
     resp = Response()
     with patch.object(mod, "supabase_admin", db), \
          patch.object(mod, "get_supabase_user", side_effect=_auth), \
-         patch.object(mod, "datetime", _FixedDatetime):
+         patch.object(mod, "datetime", _FixedDatetime), \
+         patch.object(mod.retention_policy, "content_window", side_effect=_window_fn):
         out = await mod.get_short_answers(resp, authorization="Bearer test-token")
     return out, resp
 
@@ -356,7 +404,8 @@ def test_http_route_auth_openapi_and_response_shape():
     try:
         with patch.object(mod, "supabase_admin", db), \
              patch.object(mod, "get_supabase_user", side_effect=_auth), \
-             patch.object(mod, "datetime", _FixedDatetime):
+             patch.object(mod, "datetime", _FixedDatetime), \
+             patch.object(mod.retention_policy, "content_window", return_value=DEFAULT_WINDOW):
             res = client.get(
                 "/api/speaking/short-answers",
                 headers={"Authorization": "Bearer test-token"},
@@ -379,3 +428,126 @@ def test_http_route_auth_openapi_and_response_shape():
             }
         ],
     }
+
+
+@pytest.mark.asyncio
+async def test_content_purged_session_hidden_and_skips_response_question_reads():
+    marks = [_mark("r-purged", "s-purged", 1, 10.0, recorded_at=_T1)]
+    sessions = [_session("s-purged", content_purged_at=_T1)]
+    responses = [{"id": "r-purged", "question_id": "q-purged"}]
+    questions = [{"id": "q-purged", "question_text": "Should stay hidden"}]
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out, _ = await _call(db)
+    assert out.items == []
+    assert not any(t.name in ("responses", "questions") for t in db.tables_seen)
+
+
+@pytest.mark.asyncio
+async def test_closed_view_window_and_default_cutoff_hide_sessions_while_open_keeps_them():
+    old_session_ts = (_NOW - timedelta(days=90)).isoformat()
+    marks = [_mark("r-old", "s-old", 1, 10.0, recorded_at=_T1)]
+    sessions = [_session("s-old", started_at=old_session_ts, last_accessed_at=None)]
+    responses = [{"id": "r-old", "question_id": "q-old"}]
+    questions = [{"id": "q-old", "question_text": "Old session prompt"}]
+
+    # 1. Closed post-entitlement window -> returns empty immediately with 0 DB reads.
+    closed_window = ContentWindow("until", _NOW - timedelta(seconds=1))
+    db_closed = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out_closed, _ = await _call(db_closed, window=closed_window)
+    assert out_closed.items == []
+    assert db_closed.tables_seen == []
+
+    # 2. Default window (60d cutoff) -> session older than 60d hidden, 0 responses/questions reads.
+    db_default = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out_default, _ = await _call(db_default, window=DEFAULT_WINDOW)
+    assert out_default.items == []
+    assert not any(t.name in ("responses", "questions") for t in db_default.tables_seen)
+
+    # 3. Open window -> no age cutoff, session remains visible.
+    db_open = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out_open, _ = await _call(db_open, window=OPEN_WINDOW)
+    assert len(out_open.items) == 1
+    assert out_open.items[0].session_id == "s-old"
+
+
+@pytest.mark.asyncio
+async def test_other_owner_session_hidden_and_audio_only_purged_session_kept():
+    marks = [
+        _mark("r-foreign", "s-foreign", 1, 8.0, user_id="u-1", recorded_at=_T1),
+        _mark("r-audio-purged", "s-audio-purged", 1, 14.0, user_id="u-1", recorded_at=_T2),
+    ]
+    sessions = [
+        _session("s-foreign", user_id="u-other"),
+        _session("s-audio-purged", user_id="u-1", audio_purged_at=_T1, content_purged_at=None),
+    ]
+    responses = [
+        {"id": "r-foreign", "question_id": "q-foreign"},
+        {"id": "r-audio-purged", "question_id": "q-audio-purged"},
+    ]
+    questions = [
+        {"id": "q-foreign", "question_text": "Foreign user prompt"},
+        {"id": "q-audio-purged", "question_text": "Still visible after audio purge"},
+    ]
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out, _ = await _call(db, user_id="u-1")
+    assert [i.session_id for i in out.items] == ["s-audio-purged"]
+    assert out.items[0].question_text == "Still visible after audio purge"
+
+    # Also verify Python defense-in-depth inside _select_short_answer_top_candidates directly.
+    candidates, _ = mod._extract_short_answer_candidates(
+        marks,
+        user_id="u-1",
+        cutoff=_NOW - timedelta(days=30),
+        thresholds={1: 30.0, 3: 50.0},
+    )
+    top, valid_map = mod._select_short_answer_top_candidates(
+        candidates,
+        [
+            _session("s-foreign", user_id="u-other"),
+            _session("s-audio-purged", user_id="u-1", content_purged_at=_T1),
+        ],
+        user_id="u-1",
+        window=DEFAULT_WINDOW,
+        now=_NOW,
+    )
+    assert top == []
+    assert valid_map == {}
+
+
+@pytest.mark.asyncio
+async def test_listen_only_question_redacted_for_in_progress_and_revealed_for_completed():
+    marks = [
+        _mark("r-prog", "s-prog", 1, 10.0, recorded_at=_T1),
+        _mark("r-done", "s-done", 3, 20.0, recorded_at=_T2),
+    ]
+    sessions = [
+        _session("s-prog", status="in_progress"),
+        _session("s-done", status="completed"),
+    ]
+    responses = [
+        {"id": "r-prog", "question_id": "q-prog"},
+        {"id": "r-done", "question_id": "q-done"},
+    ]
+    questions = [
+        {"id": "q-prog", "question_text": "Hidden audio-only prompt", "listen_only": True},
+        {"id": "q-done", "question_text": "Revealed completed prompt", "listen_only": True},
+    ]
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out, _ = await _call(db)
+    by_session = {item.session_id: item for item in out.items}
+    assert by_session["s-prog"].question_text is None
+    assert by_session["s-done"].question_text == "Revealed completed prompt"
+
+
+@pytest.mark.asyncio
+async def test_content_window_failure_raises_503_via_safe_error():
+    from fastapi import HTTPException
+
+    db = _FakeDB()
+    with pytest.raises(HTTPException) as exc_info:
+        await _call(db, window_error=RuntimeError("retention backend down"))
+    assert exc_info.value.status_code == 503
+    assert db.tables_seen == []

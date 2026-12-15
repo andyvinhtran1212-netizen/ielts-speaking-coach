@@ -15,10 +15,14 @@ from starlette.concurrency import run_in_threadpool
 
 from database import supabase_admin
 from routers.auth import get_supabase_user
+from routers.sessions import _apply_history_visibility_filter
 from services import length_warning as _length_warning
+from services import retention_policy
 from services.errors import safe_error
 from services.length_warning import LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS
 from services.phoneme_ref import PHONEME_REF
+from services.question_visibility import redact_questions, should_reveal
+from services.retention import DEFAULT_WINDOW, ContentWindow, content_purge_cutoff
 
 WINDOW_DAYS = 30
 PACE_LOOKBACK_DAYS = 60
@@ -515,6 +519,65 @@ def _clean_question_text(raw_text: Any) -> str | None:
     return cleaned[:_SHORT_ANSWER_QUESTION_MAX_LEN]
 
 
+def _fetch_short_answer_sessions(
+    session_ids: list[str],
+    *,
+    user_id: str,
+    window: ContentWindow,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for start in range(0, len(session_ids), _SESSION_CHUNK_SIZE):
+        chunk = session_ids[start:start + _SESSION_CHUNK_SIZE]
+        q = (
+            supabase_admin.table("sessions")
+            .select(
+                "id,user_id,sitting_id,class_assignment_item_id,"
+                "status,content_purged_at,started_at,last_accessed_at"
+            )
+            .eq("user_id", user_id)
+            .in_("id", chunk)
+        )
+        q = _apply_history_visibility_filter(q, window, now=now)
+        res = q.execute()
+        rows.extend(getattr(res, "data", None) or [])
+    return rows
+
+
+def _session_is_visible(
+    session: Any,
+    *,
+    user_id: str,
+    window: ContentWindow | None,
+    now: datetime,
+) -> bool:
+    if not isinstance(session, dict) or session.get("id") is None:
+        return False
+    if str(session.get("user_id") or "") != user_id:
+        return False
+    if session.get("sitting_id") is not None:
+        return False
+    if session.get("class_assignment_item_id") is not None:
+        return False
+    if session.get("content_purged_at") is not None:
+        return False
+    effective_window = window or DEFAULT_WINDOW
+    if retention_policy.window_closed(effective_window, now=now):
+        return False
+    if effective_window.mode == "default":
+        cutoff_dt = _parse_recorded_at(content_purge_cutoff(now=now))
+        started_dt = _parse_recorded_at(session.get("started_at"))
+        accessed_dt = _parse_recorded_at(session.get("last_accessed_at"))
+        if cutoff_dt is not None:
+            has_recent = (
+                (started_dt is not None and started_dt >= cutoff_dt)
+                or (accessed_dt is not None and accessed_dt >= cutoff_dt)
+            )
+            if not has_recent:
+                return False
+    return True
+
+
 def _fetch_responses_questions(response_ids: list[str]) -> list[dict[str, Any]]:
     res = (
         supabase_admin.table("responses")
@@ -528,7 +591,7 @@ def _fetch_responses_questions(response_ids: list[str]) -> list[dict[str, Any]]:
 def _fetch_questions_text(question_ids: list[str]) -> list[dict[str, Any]]:
     res = (
         supabase_admin.table("questions")
-        .select("id,question_text")
+        .select("id,question_text,listen_only")
         .in_("id", question_ids)
         .execute()
     )
@@ -596,16 +659,18 @@ def _extract_short_answer_candidates(
 def _select_short_answer_top_candidates(
     candidates: list[dict[str, Any]],
     session_rows: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    valid_session_ids = {
-        str(s["id"])
+    *,
+    user_id: str,
+    window: ContentWindow | None = None,
+    now: datetime | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    effective_now = now or datetime.now(timezone.utc)
+    valid_sessions: dict[str, dict[str, Any]] = {
+        str(s["id"]): s
         for s in session_rows
-        if isinstance(s, dict)
-        and s.get("id") is not None
-        and s.get("sitting_id") is None
-        and s.get("class_assignment_item_id") is None
+        if _session_is_visible(s, user_id=user_id, window=window, now=effective_now)
     }
-    eligible = [c for c in candidates if c["session_id"] in valid_session_ids]
+    eligible = [c for c in candidates if c["session_id"] in valid_sessions]
     eligible.sort(
         key=lambda c: (
             c["ratio"],
@@ -614,13 +679,14 @@ def _select_short_answer_top_candidates(
             c["session_id"],
         )
     )
-    return eligible[:_SHORT_ANSWER_CANDIDATES]
+    return eligible[:_SHORT_ANSWER_CANDIDATES], valid_sessions
 
 
 def _build_short_answer_items(
     top_candidates: list[dict[str, Any]],
     response_rows: list[dict[str, Any]],
     question_rows: list[dict[str, Any]],
+    session_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[ShortAnswerItem]:
     question_id_by_response: dict[str, str] = {}
     for row in response_rows:
@@ -631,21 +697,30 @@ def _build_short_answer_items(
         if rid is not None and qid is not None:
             question_id_by_response[str(rid)] = str(qid)
 
-    raw_text_by_question: dict[str, Any] = {}
+    question_by_id: dict[str, dict[str, Any]] = {}
     for row in question_rows:
         if not isinstance(row, dict):
             continue
         qid = row.get("id")
         if qid is not None:
-            raw_text_by_question[str(qid)] = row.get("question_text")
+            question_by_id[str(qid)] = row
 
+    sessions_lookup = session_by_id or {}
     deduped_by_key: dict[str, dict[str, Any]] = {}
     null_entries: list[dict[str, Any]] = []
 
     for candidate in top_candidates:
         rid = candidate["response_id"]
         qid = question_id_by_response.get(rid) if rid else None
-        raw_text = raw_text_by_question.get(qid) if qid else None
+        q_row = question_by_id.get(qid) if qid else None
+        if q_row is not None:
+            visible_q = redact_questions(
+                [q_row],
+                reveal=should_reveal(sessions_lookup.get(candidate["session_id"])),
+            )[0]
+            raw_text = visible_q.get("question_text")
+        else:
+            raw_text = None
         norm_key = _normalize_question_key(raw_text)
         clean_text = _clean_question_text(raw_text)
         enriched = {**candidate, "question_text": clean_text}
@@ -699,7 +774,22 @@ async def get_short_answers(
     if not thresholds:
         return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)
+    now = datetime.now(timezone.utc)
+    try:
+        window = await run_in_threadpool(retention_policy.content_window, user_id)
+    except Exception as exc:  # noqa: BLE001
+        raise safe_error(
+            exc,
+            status_code=503,
+            error_code="speaking_insights_unavailable",
+            message="Không tải được dữ liệu câu trả lời ngắn.",
+            context="speaking_insights.short_answer_window",
+        ) from exc
+
+    if retention_policy.window_closed(window, now=now):
+        return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
+
+    cutoff = now - timedelta(days=WINDOW_DAYS)
     cutoff_iso = cutoff.isoformat()
 
     try:
@@ -725,7 +815,13 @@ async def get_short_answers(
         return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
 
     try:
-        session_rows = await run_in_threadpool(_fetch_sessions, session_ids)
+        session_rows = await run_in_threadpool(
+            _fetch_short_answer_sessions,
+            session_ids,
+            user_id=user_id,
+            window=window,
+            now=now,
+        )
     except Exception as exc:  # noqa: BLE001
         raise safe_error(
             exc,
@@ -735,7 +831,13 @@ async def get_short_answers(
             context="speaking_insights.short_answer_sessions",
         ) from exc
 
-    top_candidates = _select_short_answer_top_candidates(candidates, session_rows)
+    top_candidates, session_by_id = _select_short_answer_top_candidates(
+        candidates,
+        session_rows,
+        user_id=user_id,
+        window=window,
+        now=now,
+    )
     if not top_candidates:
         return ShortAnswersResponse(window_days=WINDOW_DAYS, items=[])
 
@@ -785,5 +887,10 @@ async def get_short_answers(
                 context="speaking_insights.short_answer_questions",
             ) from exc
 
-    items = _build_short_answer_items(top_candidates, response_rows, question_rows)
+    items = _build_short_answer_items(
+        top_candidates,
+        response_rows,
+        question_rows,
+        session_by_id=session_by_id,
+    )
     return ShortAnswersResponse(window_days=WINDOW_DAYS, items=items)

@@ -101,7 +101,7 @@ def test_every_reader_of_the_questions_table_is_accounted_for():
         "routers/tts.py",            # đọc question_text để tạo audio/mpeg, không trả chữ về client
         "services/pdf_generator.py", # lọc khi phiên chưa hoàn thành
         "services/speaking_session_links.py",  # select("session_id") để đếm câu full-test — không lấy chữ
-        "routers/speaking_insights.py",  # select("id,question_text") chỉ cho câu đã chấm từ speaking_progress_marks/responses của chính user (bỏ sitting_id, bài lớp giao)
+        "routers/speaking_insights.py",  # select("id,question_text,listen_only") lọc qua redact_questions(..., reveal=should_reveal(session))
     }
     assert hits == known, (
         f"nơi đọc mới chưa được xét: {hits - known}; "
@@ -118,9 +118,10 @@ def test_the_reveal_rule_lives_in_ONE_place():
 
     from routers import questions as q_mod
     from routers import sessions as s_mod
+    from routers import speaking_insights as si_mod
     from services import pdf_generator
 
-    for mod in (q_mod, s_mod, pdf_generator):
+    for mod in (q_mod, s_mod, si_mod, pdf_generator):
         src = re.sub(r"#[^\n]*", "", inspect.getsource(mod))
         # MỌI lời gọi có `reveal=` phải lấy giá trị từ should_reveal, không phải
         # từ một điều kiện viết tay. (Quét "!= completed" khắp module thì dính
