@@ -148,6 +148,8 @@ export function AdminEnrollments() {
   const dialogSubmittingRef = useRef(false);
   const dialogVerifyingRef = useRef(false);
   const verifyAbortRef = useRef<AbortController | null>(null);
+  const activeVerifyTargetRef = useRef<PendingAmbiguousTarget | null>(null);
+  const activeDialogAmbiguousTargetRef = useRef<PendingAmbiguousTarget | null>(null);
   const ambiguousTargetsByOrderRef = useRef<Map<string, PendingAmbiguousTarget>>(new Map());
   const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
@@ -170,6 +172,8 @@ export function AdminEnrollments() {
       mountedRef.current = false;
       verifyAbortRef.current?.abort();
       verifyAbortRef.current = null;
+      activeVerifyTargetRef.current = null;
+      dialogVerifyingRef.current = false;
     };
   }, []);
 
@@ -307,9 +311,33 @@ export function AdminEnrollments() {
         if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
           return 'superseded';
         }
+        if (!next || next.id !== orderId) {
+          setDetail(null);
+          setDetailError({
+            kind: 'error',
+            text: 'Không tải được chi tiết đơn: phản hồi máy chủ không khớp đơn đang chọn.',
+          });
+          setDetailLoading(false);
+          return 'error';
+        }
         const pending = ambiguousTargetsByOrderRef.current.get(orderId);
-        if (pending && next.id === orderId && isOrderActionConfirmed(pending.submission, pending.order, next)) {
+        if (pending && isOrderActionConfirmed(pending.submission, pending.order, next)) {
           ambiguousTargetsByOrderRef.current.delete(orderId);
+          if (activeVerifyTargetRef.current === pending) {
+            verifyAbortRef.current?.abort();
+            verifyAbortRef.current = null;
+            activeVerifyTargetRef.current = null;
+            dialogVerifyingRef.current = false;
+            setDialogVerifying(false);
+          }
+          if (activeDialogAmbiguousTargetRef.current === pending) {
+            activeDialogAmbiguousTargetRef.current = null;
+            setDialogKind(null);
+            setDialogOrder(null);
+            setDialogLockedAfterAmbiguousError(false);
+            setDialogAmbiguousTarget(null);
+            setDialogError(null);
+          }
         }
         setDetail(next);
         setDetailLoading(false);
@@ -442,6 +470,7 @@ export function AdminEnrollments() {
     if (pending) {
       setDialogOrder(pending.order);
       setDialogLockedAfterAmbiguousError(true);
+      activeDialogAmbiguousTargetRef.current = pending;
       setDialogAmbiguousTarget(pending);
       setDialogVerifying(false);
       setDialogError({
@@ -453,6 +482,7 @@ export function AdminEnrollments() {
     }
     setDialogOrder(detail);
     setDialogLockedAfterAmbiguousError(false);
+    activeDialogAmbiguousTargetRef.current = null;
     setDialogAmbiguousTarget(null);
     setDialogVerifying(false);
     setDialogError(null);
@@ -471,6 +501,7 @@ export function AdminEnrollments() {
     setDialogKind(null);
     setDialogOrder(null);
     setDialogLockedAfterAmbiguousError(false);
+    activeDialogAmbiguousTargetRef.current = null;
     setDialogAmbiguousTarget(null);
     setDialogError(null);
   }
@@ -483,6 +514,7 @@ export function AdminEnrollments() {
     verifyAbortRef.current?.abort();
     const ac = new AbortController();
     verifyAbortRef.current = ac;
+    activeVerifyTargetRef.current = target;
     dialogVerifyingRef.current = true;
     setDialogVerifying(true);
     const { order: targetOrder, submission, successText } = target;
@@ -505,6 +537,7 @@ export function AdminEnrollments() {
       }
       if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
         ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
+        activeDialogAmbiguousTargetRef.current = null;
         setDialogKind(null);
         setDialogOrder(null);
         setDialogLockedAfterAmbiguousError(false);
@@ -553,9 +586,10 @@ export function AdminEnrollments() {
     } finally {
       if (verifyAbortRef.current === ac) {
         verifyAbortRef.current = null;
+        activeVerifyTargetRef.current = null;
+        dialogVerifyingRef.current = false;
+        if (mountedRef.current) setDialogVerifying(false);
       }
-      dialogVerifyingRef.current = false;
-      if (mountedRef.current) setDialogVerifying(false);
     }
   }
 
@@ -586,6 +620,7 @@ export function AdminEnrollments() {
       await sendAction(targetOrder, submission);
       if (!mountedRef.current) return;
       ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
+      activeDialogAmbiguousTargetRef.current = null;
       setDialogKind(null);
       setDialogOrder(null);
       setDialogLockedAfterAmbiguousError(false);
@@ -619,6 +654,7 @@ export function AdminEnrollments() {
         successText: successMessage(targetOrder),
       };
       ambiguousTargetsByOrderRef.current.set(targetOrder.id, pendingTarget);
+      activeDialogAmbiguousTargetRef.current = pendingTarget;
       setDialogAmbiguousTarget(pendingTarget);
       setDialogError({
         kind: 'error',

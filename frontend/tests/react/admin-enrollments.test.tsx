@@ -1331,4 +1331,125 @@ describe('AdminEnrollments', () => {
       expect(screen.queryByText('Đang tải chi tiết đơn…')).toBeNull();
     });
   });
+
+  it('closes open locked dialog and aborts in-flight verify when loadDetail confirms the pending action, and rejects mismatched loadDetail payloads without clearing lock', async () => {
+    let failOrder1GetOnce = false;
+    let holdNextOrder1Verify = false;
+    let returnMismatchedOrder1Once = false;
+    let resolveInFlightVerify!: (detail: AdminOrderDetail) => void;
+    let capturedVerifySignal: AbortSignal | undefined;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _hdrs?: Record<string, string>, opts?: { signal?: AbortSignal }) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}`) {
+        if (failOrder1GetOnce) {
+          failOrder1GetOnce = false;
+          return Promise.reject({ status: 503, detail: 'Upstream read timeout' });
+        }
+        if (holdNextOrder1Verify) {
+          holdNextOrder1Verify = false;
+          capturedVerifySignal = opts?.signal;
+          return new Promise<AdminOrderDetail>((resolve) => {
+            resolveInFlightVerify = resolve;
+          });
+        }
+        if (returnMismatchedOrder1Once) {
+          returnMismatchedOrder1Once = false;
+          return Promise.resolve(detailsById[ORDER_2_ID]);
+        }
+      }
+      return baseGetWith(path);
+    });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    // 1) Trigger ambiguous 503 on request_info for order A so dialog stays open and locked.
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Loại vấn đề/i), { target: { value: 'not_found' } });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    failOrder1GetOnce = true;
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    await waitFor(() => {
+      expect(within(infoDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+
+    // 2) Mismatched loadDetail payload (returns ORDER_2_ID while ORDER_1_ID is selected) routes to error, does NOT install order B detail, and preserves the lock.
+    returnMismatchedOrder1Once = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText(/phản hồi máy chủ không khớp đơn đang chọn/i)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'AVER-EF34GH' })).toBeNull();
+    // Dialog remains open and locked because mismatched payload did NOT clear the lock.
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+
+    // 3) Start in-flight verify ("Kiểm tra lại"), then trigger workspace refresh whose loadDetail confirms the pending request_info.
+    holdNextOrder1Verify = true;
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => {
+      expect(typeof resolveInFlightVerify).toBe('function');
+    });
+    expect(capturedVerifySignal?.aborted).toBe(false);
+
+    const committedOrder1 = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'needs_info',
+        info_kind: 'not_found',
+        admin_message: 'Chưa thấy giao dịch trên sao kê.',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:10:00Z',
+            action: 'request_info',
+            from_status: 'transfer_reported',
+            to_status: 'needs_info',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: 'not_found',
+          },
+        ],
+      },
+    );
+    detailsById[ORDER_1_ID] = committedOrder1;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+
+    // loadDetail confirms pending submission -> closes the open dialog immediately, aborts in-flight verify, and renders confirmed detail.
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(capturedVerifySignal?.aborted).toBe(true);
+    expect(await screen.findByText('Chưa thấy giao dịch: Chưa thấy giao dịch trên sao kê.')).toBeTruthy();
+
+    // Late resolution of the aborted verify with stale unconfirmed payload is ignored (does NOT re-open dialog or overwrite detail).
+    resolveInFlightVerify(origOrder1);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.getByText('Chưa thấy giao dịch: Chưa thấy giao dịch trên sao kê.')).toBeTruthy();
+
+    // Subsequent action (Huỷ đơn) opens cleanly unlocked (proving lock + dialog state were cleared).
+    fireEvent.click(screen.getByRole('button', { name: 'Huỷ đơn' }));
+    const cancelDialog = screen.getByRole('dialog');
+    expect(within(cancelDialog).getByRole('heading', { name: 'Huỷ đơn AVER-AB12CD' })).toBeTruthy();
+    expect(within(cancelDialog).queryByRole('button', { name: 'Kiểm tra lại' })).toBeNull();
+    expect(rowBBtn).toBeTruthy();
+  });
 });
