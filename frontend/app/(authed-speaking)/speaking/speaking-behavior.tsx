@@ -809,6 +809,11 @@ export function SpeakingBehavior() {
       const previous = st.accountId;
       if (!next && statusRef.current === 'signed-out') {
         initialConfirmation = false;
+        requestedTab = null;
+        requestedPart = null;
+        activeLinkedPart = null;
+        linkedAccount = null;
+        stripPartQueryFromUrl();
         if (!previous) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; }
       }
       if (previous === next) return;
@@ -821,7 +826,8 @@ export function SpeakingBehavior() {
       st.drafts.forEach(handle => handle.dispose()); st.drafts.clear();
       st.accountId = null;
       if (!keepFreshPreparation) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; }
-      if ((previous && previous !== next) || (next && linkedAccount && linkedAccount !== next)) {
+      if ((previous && previous !== next && (next !== null || statusRef.current === 'signed-out'))
+          || (next && linkedAccount && linkedAccount !== next)) {
         requestedTab = null;
         requestedPart = null;
         activeLinkedPart = null;
@@ -957,8 +963,19 @@ export function SpeakingBehavior() {
         const result = await (window as any).getSupabase()?.auth.getSession();
         if (st.dead) return;
         const current = result?.error ? null : result?.data?.session?.user?.id;
-        if (current && current === accountRef.current && (!linkedAccount || linkedAccount === current)) { edited = false; syncDraftIdentity(current); }
-        else { requestedTab = null; requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); st.drafts.forEach(handle => handle.dispose()); st.drafts.clear(); }
+        if (current && current === accountRef.current && (!linkedAccount || linkedAccount === current)) {
+          edited = false;
+          syncDraftIdentity(current);
+        } else if (current && accountRef.current === null && statusRef.current !== 'signed-out' && (!linkedAccount || linkedAccount === current)) {
+          edited = false;
+        } else {
+          requestedTab = null;
+          requestedPart = null;
+          activeLinkedPart = null;
+          stripPartQueryFromUrl();
+          st.drafts.forEach(handle => handle.dispose());
+          st.drafts.clear();
+        }
       } catch { /* Concealed until a confirmed session is available. */ }
     };
     on(window, 'pageshow', resume);

@@ -150,9 +150,10 @@ it('clears requestedPart on account switch so a new account does not inherit Par
   const view = mount();
   expect(el('tab-partbpart').classList.contains('active')).toBe(true);
 
-  // Switch account from A to B before runtime readiness/profile finishes
+  // Switch account from A to B while ?part=3 is still in URL (before runtimeApi/profile finishes)
   auth.user = { id: 'B' };
   view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+  expect(window.location.search).toBe('?view=all&tab=partbpart');
   await act(async () => {
     releaseRuntime(true);
   });
@@ -164,7 +165,7 @@ it('clears requestedPart on account switch so a new account does not inherit Par
   expect(get).not.toHaveBeenCalledWith('/topics?part=3');
   view.unmount();
 
-  // Simulated reload after account switch does not re-open Part 3
+  // Simulated reload after account switch makes fresh /auth/me and does not re-open Part 3
   get.mockClear();
   const reloadView = mount();
   await ready();
@@ -316,4 +317,135 @@ it('keeps Part 3 precedence across same-account BFCache pagehide/pageshow (even 
     window.dispatchEvent(show);
   });
   expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
+});
+
+it('preserves Part 3 across AuthProvider pageshow initial-loading null race for same account and clears on account switch', async () => {
+  // Seed a Part 1 partbpart draft for account A
+  window.history.replaceState(null, '', '/speaking');
+  let view = mount();
+  await ready();
+  mode('partbpart');
+  edit('pbp-topic-custom', 'Part 1 stale draft');
+  view.unmount();
+
+  window.history.replaceState(null, '', '/speaking?view=all&tab=partbpart&part=3');
+  view = mount();
+  await ready();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=3'));
+  expect(el('tab-partbpart').classList.contains('active')).toBe(true);
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
+  expect(window.location.search).toBe('?view=all&tab=partbpart');
+
+  // Simulate AuthProvider::onPageShow synchronously resetting user=null/initial-loading
+  // while SpeakingBehavior::resume resolves getSession('A') BEFORE AuthProvider confirms.
+  get.mockClear();
+  let resolveSession!: (v: unknown) => void;
+  Object.defineProperty(window, 'getSupabase', {
+    configurable: true,
+    value: () => ({
+      auth: {
+        getSession: () =>
+          new Promise((resolve) => {
+            resolveSession = resolve;
+          }),
+      },
+    }),
+  });
+
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    auth.status = 'initial-loading';
+    auth.user = null;
+    view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+    const show = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(show, 'persisted', { value: true });
+    window.dispatchEvent(show);
+  });
+
+  await act(async () => {
+    resolveSession({ data: { session: { user: { id: 'A' } } } });
+  });
+  // Now AuthProvider finishes confirming same account A
+  await act(async () => {
+    auth.status = 'signed-in';
+    auth.user = { id: 'A' };
+    view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+  });
+
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=3'));
+  expect(el('tab-partbpart').classList.contains('active')).toBe(true);
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
+  expect(input('pbp-topic-custom').value).toBe('');
+
+  // Now repeat BFCache pageshow race where session + AuthProvider confirm account B
+  get.mockClear();
+  Object.defineProperty(window, 'getSupabase', {
+    configurable: true,
+    value: () => ({
+      auth: {
+        getSession: async () => ({ data: { session: { user: { id: 'B' } } } }),
+      },
+    }),
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    auth.status = 'initial-loading';
+    auth.user = null;
+    view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+    const show = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(show, 'persisted', { value: true });
+    window.dispatchEvent(show);
+  });
+  await act(async () => {
+    auth.status = 'signed-in';
+    auth.user = { id: 'B' };
+    view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+  });
+
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
+  expect(el('tab-dashboard').classList.contains('active')).toBe(true);
+  expect(get).not.toHaveBeenCalledWith('/topics?part=3');
+});
+
+it('keeps early Part 2 click after pre-auth edit across BFCache pagehide/pageshow with pending AuthProvider revalidation', async () => {
+  let releaseRuntime!: (ok: boolean) => void;
+  runtime.ready.mockReturnValue(new Promise<boolean>((resolve) => {
+    releaseRuntime = resolve;
+  }));
+
+  window.history.replaceState(null, '', '/speaking?view=all&tab=partbpart&part=3');
+  const view = mount();
+  edit('pbp-topic-custom', 'Pre-auth note');
+  click('pbp-card-2');
+
+  await act(async () => {
+    releaseRuntime(true);
+  });
+  await ready();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=2'));
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
+  expect(window.location.search).toBe('?view=all&tab=partbpart');
+
+  get.mockClear();
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    auth.status = 'initial-loading';
+    auth.user = null;
+    view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+    const show = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(show, 'persisted', { value: true });
+    window.dispatchEvent(show);
+  });
+  await act(async () => {
+    auth.status = 'signed-in';
+    auth.user = { id: 'A' };
+    view.rerender(<><SpeakingShell /><SpeakingBehavior /></>);
+  });
+
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=2'));
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
+  expect(input('pbp-topic-custom').value).toBe('Pre-auth note');
+  expect(window.location.search).toBe('?view=all&tab=partbpart');
 });
