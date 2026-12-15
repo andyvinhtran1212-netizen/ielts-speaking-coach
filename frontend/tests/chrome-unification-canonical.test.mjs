@@ -578,8 +578,8 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     // Reading is now an active nav link, not a locked span.
     assert.match(
       component,
-      /href="\/reading\/vocab"\s+data-tab="reading">Reading<\/a>/,
-      'Reading must be an active nav link (Sprint 20.2 unlock).',
+      /href="\/reading\/test"\s+data-tab="reading">Reading<\/a>/,
+      'Reading must be an active nav link (Sprint 20.2 unlock; D-221 entry on /reading/test).',
     );
     assert.ok(
       !/<span class="locked" aria-disabled="true">Reading<\/span>/.test(component),
@@ -660,7 +660,7 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     assert.match(component, /href="\/vocabulary"\s+data-tab="vocabulary"/);
     assert.match(component, /loggedIn\s*\?\s*['"]\/vocabulary\/hub['"]\s*:\s*['"]\/vocabulary['"]/);
     assert.match(component, /meta\[name="aver-auth-gated"\]\[content="1"\]/);
-    assert.match(component, /href="\/reading\/vocab"\s+data-tab="reading"/);
+    assert.match(component, /href="\/reading\/test"\s+data-tab="reading"/);
   });
 });
 

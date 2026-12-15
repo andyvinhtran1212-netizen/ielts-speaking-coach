@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
@@ -370,7 +371,19 @@ function ReadingTestLibrary({ accountKey }: { accountKey: string | null }) {
         <div className="rv-empty" id="state-loading">Đang chuẩn bị đề thi…</div>
       ) : null}
       {state.status === 'ready' && !state.tests.length ? (
-        <div className="rv-empty" id="state-empty">Chưa có bài thi nào.</div>
+        <div className="rv-empty" id="state-empty">
+          <p>Chưa có bài thi nào.</p>
+          <p style={{ marginTop: 8 }}>
+            Bạn có thể luyện{' '}
+            <Link
+              href="/reading/vocab"
+              style={{ color: 'var(--av-primary)', fontWeight: 600, textDecoration: 'underline' }}
+            >
+              Đọc theo từ vựng
+            </Link>
+            {' '}hoặc chọn nhóm bài luyện khác ở phía trên.
+          </p>
+        </div>
       ) : null}
       {state.status === 'error' ? (
         <div className="rv-error" id="state-error">Không tải được danh sách bài thi. Vui lòng thử lại. <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button></div>

@@ -50,7 +50,7 @@ const PRIMARY_NAV = [
   { tab: 'listening', href: '/listening', label: 'Listening' },
   { tab: 'grammar', href: '/grammar', label: 'Grammar' },
   { tab: 'vocabulary', href: '/vocabulary', label: 'Vocabulary' },
-  { tab: 'reading', href: '/reading/vocab', label: 'Reading' },
+  { tab: 'reading', href: '/reading/test', label: 'Reading' },
   { tab: 'mock', href: '/tests', label: 'Thi thử' },
 ] as const;
 

@@ -719,7 +719,7 @@ def _build_reading(sb, user_id: str) -> Dict[str, Any]:
         "attempts_count": int(total),
         **_band_readiness(_banded_tests_count(sb, "reading_test_attempts", user_id)),
         "primary_cta": "Đọc tiếp" if total else "Bắt đầu luyện đọc",
-        "primary_cta_url": "/reading/vocab",
+        "primary_cta_url": "/reading/test",
     }
 
 
