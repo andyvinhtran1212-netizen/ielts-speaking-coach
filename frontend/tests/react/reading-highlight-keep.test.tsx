@@ -1,0 +1,384 @@
+// D-242 / READING-HIGHLIGHT-KEEP-1: RTL behavioral tests for persistent Reading highlights
+// across passage switches, F5 reload, single-span Clear, stale markdown html, and submission cleanup.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ReadingExamSession } from '@/app/(authed-reading-player)/reading/exam/session/reading-exam-session';
+import {
+  readingHighlightScopeKey,
+  readingHighlightStorageKey,
+  scopeTextLength,
+} from '@/lib/reading-highlight-model.mjs';
+
+vi.mock('@/lib/auth/auth-provider', () => ({
+  useAuth: () => ({ status: 'signed-in', user: { id: 'learner-1', email: 'learner@example.com' } }),
+}));
+
+const globalReadyCtrl = vi.hoisted(() => ({
+  waitFn: async (_check?: unknown, _label?: string) => true,
+}));
+vi.mock('@/lib/when-global-ready.mjs', () => ({
+  whenGlobalReady: (check: unknown, label?: string) => globalReadyCtrl.waitFn(check, label),
+}));
+vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
+
+class FakeHighlight {
+  ranges: Range[];
+  constructor(...ranges: Range[]) {
+    this.ranges = ranges;
+  }
+}
+
+let highlightMap: Map<string, FakeHighlight>;
+
+function makeTwoPassageTest() {
+  return {
+    test_id: 'test-hl-1',
+    title: 'Highlight Keep Test',
+    time_limit_minutes: 60,
+    total_questions: 2,
+    passages: [
+      {
+        id: 'pass-1',
+        passage_order: 1,
+        title: 'First Passage',
+        body_markdown: 'Alpha beta gamma delta epsilon.',
+      },
+      {
+        id: 'pass-2',
+        passage_order: 2,
+        title: 'Second Passage',
+        body_markdown: 'Second passage text with unique words.',
+      },
+    ],
+    questions: [
+      { q_num: 1, passage_order: 1, question_type: 'short_answer', prompt: 'Question one about alpha.' },
+      { q_num: 2, passage_order: 2, question_type: 'short_answer', prompt: 'Question two about second.' },
+    ],
+  };
+}
+
+function makeAttempt(extra: Record<string, unknown> = {}) {
+  return {
+    attempt_id: 'attempt-hl-1',
+    started_at: new Date(Date.now() - 60_000).toISOString(),
+    time_limit_minutes: 60,
+    answers: [],
+    renderer_affinity: 'next',
+    ...extra,
+  };
+}
+
+function installApi({
+  test = makeTwoPassageTest(),
+  attempt = makeAttempt(),
+  onSubmit,
+}: {
+  test?: ReturnType<typeof makeTwoPassageTest>;
+  attempt?: ReturnType<typeof makeAttempt>;
+  onSubmit?: () => unknown;
+} = {}) {
+  const getWith = vi.fn(async (url: string) => {
+    if (url.includes('/boot')) return { test, in_progress: attempt };
+    return {};
+  });
+  const postWith = vi.fn(async (url: string) => {
+    if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+    if (url.endsWith('/submit')) {
+      return onSubmit ? onSubmit() : { attempt_id: attempt.attempt_id, score: 1, max_score: 2, per_question: [] };
+    }
+    return { attempt_id: attempt.attempt_id };
+  });
+  const patchWith = vi.fn(async (_url: string, body: { q_num: number }) => ({
+    attempt_id: attempt.attempt_id,
+    q_num: body.q_num,
+  }));
+  Object.assign(window, { api: { get: vi.fn(), getWith, postWith, patchWith } });
+  return { getWith, postWith, patchWith };
+}
+
+function findTextNodeContaining(root: HTMLElement, needle: string): Text {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    if ((node.nodeValue || '').includes(needle)) return node as Text;
+    node = walker.nextNode();
+  }
+  throw new Error(`Could not find text node containing "${needle}"`);
+}
+
+function selectPhrase(root: HTMLElement, phrase: string) {
+  const textNode = findTextNodeContaining(root, phrase);
+  const start = textNode.nodeValue!.indexOf(phrase);
+  const range = document.createRange();
+  range.setStart(textNode, start);
+  range.setEnd(textNode, start + phrase.length);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return range;
+}
+
+function collapseCaretInside(root: HTMLElement, phrase: string, offsetInPhrase = 2) {
+  const textNode = findTextNodeContaining(root, phrase);
+  const start = textNode.nodeValue!.indexOf(phrase) + offsetInPhrase;
+  const range = document.createRange();
+  range.setStart(textNode, start);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return range;
+}
+
+function activeHighlightTexts(): string[] {
+  const hl = highlightMap.get('reading-highlight');
+  return hl ? hl.ranges.map((r) => r.toString()) : [];
+}
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+beforeEach(() => {
+  globalReadyCtrl.waitFn = async () => true;
+  highlightMap = new Map();
+  Object.assign(globalThis, { CSS: { highlights: highlightMap } });
+  Object.assign(window, {
+    Highlight: FakeHighlight,
+    renderMarkdown: (md: string) => `<p>${md.replace(/beta/, '<em>beta</em>')}</p>`,
+    __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: [] },
+  });
+  window.history.replaceState(null, '', '/reading/exam/session?test_id=test-hl-1');
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+  delete (window as unknown as Record<string, unknown>).__AVER_RUNTIME_CONFIG__;
+});
+
+describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGHT-KEEP-1)', () => {
+  it('keeps passage & question highlights across Passage 1 -> Passage 2 -> Passage 1 and F5 reload, and Clear removes only one span', async () => {
+    installApi();
+    const first = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+
+    // Wait for rendered HTML (<em>beta</em>) to be mounted inside Passage 1.
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    const main = document.querySelector('main.exam-split') as HTMLElement;
+    const passageEl = document.querySelector('section.exam-passage') as HTMLElement;
+    const questionEl = document.querySelector('#exam-questions') as HTMLElement;
+
+    // 1. Highlight two separate phrases in Passage 1 and one in Questions of Passage 1.
+    selectPhrase(passageEl, 'Alpha');
+    fireEvent.mouseUp(main, { clientX: 80, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+
+    selectPhrase(passageEl, 'delta');
+    fireEvent.mouseUp(main, { clientX: 110, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+
+    selectPhrase(questionEl, 'alpha');
+    fireEvent.mouseUp(main, { clientX: 300, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha', 'delta', 'alpha']));
+
+    // Verify sessionStorage stores ONLY offsets & lengths (never passage text).
+    const rawStored = sessionStorage.getItem(readingHighlightStorageKey('attempt-hl-1'))!;
+    expect(rawStored).toBeTruthy();
+    expect(rawStored).not.toContain('Alpha');
+    expect(rawStored).not.toContain('delta');
+
+    // 2. Switch to Passage 2 -> Passage 1 ranges clear from CSS.highlights while stored safely.
+    fireEvent.click(screen.getByRole('button', { name: /Part 2/i }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body')?.textContent).toContain('Second passage'));
+    expect(activeHighlightTexts()).toEqual([]);
+
+    // 3. Switch back to Passage 1 -> all 3 highlights return intact!
+    fireEvent.click(screen.getByRole('button', { name: /Part 1/i }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha', 'delta', 'alpha']));
+
+    // 4. Click inside 'Alpha' (collapsed anchorNode/anchorOffset) -> Clear removes ONLY 'Alpha', keeping 'delta' & 'alpha'.
+    collapseCaretInside(passageEl, 'Alpha', 2);
+    fireEvent.mouseUp(main, { clientX: 85, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['delta', 'alpha']));
+
+    // 5. Simulate F5 reload -> remount restores remaining highlights from sessionStorage.
+    first.unmount();
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['delta', 'alpha']));
+  });
+
+  it('supports single-span Clear in Exam Room layout and ignores cross-scope selections', async () => {
+    Object.assign(window, {
+      __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
+    });
+    installApi();
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+    const passagePane = document.querySelector('.reading-room-palette') as HTMLElement;
+    const questionPane = document.querySelector('#exam-questions') as HTMLElement;
+
+    // Cross-scope selection spanning passage -> questions is ignored (no toolbar opened).
+    const crossRange = document.createRange();
+    crossRange.setStart(findTextNodeContaining(passagePane, 'Alpha'), 0);
+    crossRange.setEnd(findTextNodeContaining(questionPane, 'Question one'), 8);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(crossRange);
+    fireEvent.mouseUp(passagePane, { clientX: 100, clientY: 100 });
+    expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
+
+    // Two highlights inside room passage -> Clear removes only the clicked one.
+    selectPhrase(passagePane, 'Alpha');
+    fireEvent.mouseUp(passagePane, { clientX: 80, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+
+    selectPhrase(passagePane, 'epsilon');
+    fireEvent.mouseUp(passagePane, { clientX: 140, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha', 'epsilon']));
+
+    collapseCaretInside(passagePane, 'epsilon', 3);
+    fireEvent.mouseUp(passagePane, { clientX: 145, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha']));
+  });
+
+  it('never rebuilds highlights against stale previous-passage html or empty html while markdown renders asynchronously', async () => {
+    let resolveNextReady: ((ok: boolean) => void) | null = null;
+    let mdCalls = 0;
+    globalReadyCtrl.waitFn = (_check?: unknown, label?: string) => {
+      if (String(label || '').includes('renderMarkdown')) {
+        mdCalls += 1;
+        if (mdCalls >= 2) {
+          return new Promise<boolean>((resolve) => {
+            resolveNextReady = resolve;
+          });
+        }
+      }
+      return Promise.resolve(true);
+    };
+
+    // Pre-seed Passage 2 highlight matching its rendered DOM text length.
+    const probe = document.createElement('div');
+    probe.innerHTML = `<p class="exam-passage__part">Reading Passage 2</p><h1 class="exam-passage__title">Second Passage</h1><div class="reading-next-passage-body"><p>Second passage text with unique words.</p></div>`;
+    const p2Len = scopeTextLength(probe);
+    const uniqueIdx = probe.textContent!.indexOf('unique');
+    sessionStorage.setItem(
+      readingHighlightStorageKey('attempt-hl-1'),
+      JSON.stringify({
+        v: 1,
+        scopes: {
+          [readingHighlightScopeKey('p', 'pass-2')]: {
+            len: p2Len,
+            spans: [[uniqueIdx, uniqueIdx + 'unique'.length]],
+          },
+        },
+      }),
+    );
+
+    installApi();
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+    // Switch to Passage 2 while renderMarkdown is still pending (html === '').
+    fireEvent.click(screen.getByRole('button', { name: /Part 2/i }));
+    await waitFor(() => expect(document.querySelector('.exam-passage__title')?.textContent).toBe('Second Passage'));
+
+    // While html is empty, highlights MUST NOT be painted yet AND selection menu MUST NOT open.
+    expect(activeHighlightTexts()).toEqual([]);
+    const main = document.querySelector('main.exam-split') as HTMLElement;
+    const passageEl = document.querySelector('section.exam-passage') as HTMLElement;
+    selectPhrase(passageEl, 'unique');
+    fireEvent.mouseUp(main, { clientX: 80, clientY: 120 });
+    expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
+
+    // Now let Passage 2's markdown finish rendering -> persisted highlight paints accurately!
+    await act(async () => {
+      resolveNextReady?.(true);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['unique']));
+  });
+
+  it('clears sessionStorage key on automatic submit when time expires', async () => {
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: 10, spans: [[0, 4]] } } }));
+    installApi({
+      attempt: makeAttempt({
+        // 1 second remaining so auto-submit fires right after resuming.
+        started_at: new Date(Date.now() - (60 * 60_000 - 1_000)).toISOString(),
+      }),
+    });
+
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await screen.findByText('First Passage');
+
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull(), { timeout: 3_000 });
+    expect(activeHighlightTexts()).toEqual([]);
+  });
+
+  it('clears sessionStorage key when mockEmbed finishes mock-flush', async () => {
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-hl-1&mock_embed=1');
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: 10, spans: [[0, 4]] } } }));
+    installApi();
+
+    render(<ReadingExamSession />);
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: window.parent,
+        data: { type: 'mock-flush' },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+    expect(activeHighlightTexts()).toEqual([]);
+  });
+
+  it('ignores corrupted sessionStorage data without error and drops mismatched-len scopes cleanly', async () => {
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    sessionStorage.setItem(key, '<<<corrupted-json>>>');
+    installApi();
+    const first = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    expect(activeHighlightTexts()).toEqual([]);
+    first.unmount();
+
+    // Now seed valid JSON with wrong `len` for pass-1 -> dropped cleanly on render, zero painted ranges.
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: 9999, spans: [[0, 5]] } } }),
+    );
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+    expect(activeHighlightTexts()).toEqual([]);
+  });
+});
