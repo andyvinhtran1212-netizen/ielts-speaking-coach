@@ -160,6 +160,23 @@ describe('ListeningTestRoom', () => {
     expect(screen.queryByRole('button', { name: 'Submit answers' })).toBeNull();
   });
 
+  it('FR-010 (D-158): renders fixed Vietnamese 403/404 message on unconfirmed_manual while keeping Retry functional', () => {
+    const onRetry = vi.fn();
+    const msg403 = 'Bạn không còn quyền nộp bài này, ví dụ lớp đã lưu trữ (mã 403). Hãy hỏi giáo viên.';
+    render(<ListeningTestRoom {...props({ submit: { outcome: 'unconfirmed_manual', message: msg403, onSubmit: vi.fn(), onRetry } })} />);
+    const status = screen.getByText(msg403).closest('[role="status"]') as HTMLElement;
+    fireEvent.click(within(status).getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    const onRetry404 = vi.fn();
+    const msg404 = 'Không tìm thấy lượt làm này trên máy chủ (mã 404). Hãy mở lại bài từ danh sách.';
+    render(<ListeningTestRoom {...props({ submit: { outcome: 'unconfirmed_manual', message: msg404, onSubmit: vi.fn(), onRetry: onRetry404 } })} />);
+    const status404 = screen.getByText(msg404).closest('[role="status"]') as HTMLElement;
+    fireEvent.click(within(status404).getByRole('button', { name: 'Try again' }));
+    expect(onRetry404).toHaveBeenCalledTimes(1);
+  });
+
   it('FR-016: embedded has no submit button', () => {
     render(<ListeningTestRoom {...props({ embedded: true })} />);
     expect(screen.queryByRole('button', { name: 'Submit answers' })).toBeNull();

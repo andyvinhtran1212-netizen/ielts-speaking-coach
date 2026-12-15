@@ -180,7 +180,7 @@ describe('listeningSubmitOutcome (FR-010)', () => {
     assert.ok(!noStatus.message.includes('NaN'));
     assert.ok(!noStatus.message.includes('mã'));
 
-    for (const missing of [undefined, null, Number.NaN, '', 0]) {
+    for (const missing of [undefined, null, Number.NaN, '', 0, 1, 500, 999]) {
       const msg = listeningSubmitCopy(missing);
       assert.equal(msg, 'Máy chủ chưa nhận bài nộp. Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.');
       assert.ok(!msg.includes('NaN') && !msg.includes('mã'));

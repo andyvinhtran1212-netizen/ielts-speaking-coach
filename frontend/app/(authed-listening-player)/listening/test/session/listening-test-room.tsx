@@ -307,6 +307,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
       onSubmit: submit.onSubmit,
       disabledReason,
       outcome,
+      outcomeMessage: outcome === 'unconfirmed_manual' ? submit.message : undefined,
       onRetry: submit.onRetry,
     }}
     exit={{

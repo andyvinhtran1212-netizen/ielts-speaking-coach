@@ -12,14 +12,18 @@ import styles from './exam-room.module.css';
 import type { ExamRoomShellProps, ExamRoomSubmitOutcome } from './types';
 import type { ExamRoomStrings } from './strings';
 
-export function OutcomePanel({ outcome, savedUpTo, closedAt, strings, onRetry, exitHref, timeUp }: {
-  outcome: ExamRoomSubmitOutcome; savedUpTo?: string; closedAt?: string; strings: ExamRoomStrings;
+export function OutcomePanel({ outcome, outcomeMessage, savedUpTo, closedAt, strings, onRetry, exitHref, timeUp }: {
+  outcome: ExamRoomSubmitOutcome; outcomeMessage?: string | null; savedUpTo?: string; closedAt?: string; strings: ExamRoomStrings;
   onRetry?: () => void; exitHref: string; timeUp: boolean;
 }) {
   const model = submitOutcomeModel({ outcome, savedUpTo: savedUpTo ?? null, closedAt: closedAt ?? null, strings });
   // FR-034: "Time is up" belongs to the time-up path only; a lost submit on an
   // untimed surface (Listening, 0070 FR-010) or before the end says it plainly.
-  const text = outcome === 'unconfirmed' && !timeUp ? strings.shell.unconfirmedPending : model.text;
+  const text = outcome === 'unconfirmed_manual' && outcomeMessage
+    ? outcomeMessage
+    : outcome === 'unconfirmed' && !timeUp
+      ? strings.shell.unconfirmedPending
+      : model.text;
   if (!text && !timeUp) return null;
   return (
     <div className={styles.outcome} role="status" aria-live="polite" data-outcome={outcome}>

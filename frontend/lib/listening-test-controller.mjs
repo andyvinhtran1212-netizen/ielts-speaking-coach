@@ -514,7 +514,7 @@ export function listeningSubmitCopy(status) {
   if (code === 403) {
     return 'Bạn không còn quyền nộp bài này, ví dụ lớp đã lưu trữ (mã 403). Hãy hỏi giáo viên.';
   }
-  if (Number.isInteger(code) && code > 0) {
+  if (Number.isInteger(code) && code >= 400 && code <= 499) {
     return `Máy chủ chưa nhận bài nộp (mã ${code}). Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.`;
   }
   return 'Máy chủ chưa nhận bài nộp. Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.';
