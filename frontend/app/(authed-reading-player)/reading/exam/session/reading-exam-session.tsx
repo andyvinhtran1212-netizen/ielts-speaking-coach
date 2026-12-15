@@ -860,6 +860,13 @@ export function ReadingExamSession() {
   const clockOffsetMsRef = useRef(0);
   const hasClockSampleRef = useRef(false);
   const slowBootUnsampledRef = useRef(false);
+  const [clockRefreshState, setClockRefreshState] = useState<'idle' | 'refreshing' | 'failed'>('idle');
+  const clockRefreshStateRef = useRef<'idle' | 'refreshing' | 'failed'>('idle');
+  const updateClockRefreshState = useCallback((next: 'idle' | 'refreshing' | 'failed') => {
+    clockRefreshStateRef.current = next;
+    setClockRefreshState(next);
+  }, []);
+  const writeRightSeqRef = useRef(0);
   const recordClockSample = useCallback((serverNow: string | undefined, sentAt: number, receivedAt: number, fromBoot = false) => {
     clockOffsetMsRef.current = clockOffsetMs(serverNow, sentAt, receivedAt, clockOffsetMsRef.current);
     if (hasUsableClockSample(serverNow, sentAt, receivedAt)) {
@@ -972,6 +979,7 @@ export function ReadingExamSession() {
   guardedRef.current = guarded;
   const isAttemptClosed = Boolean(attempt?.attempt_id && closedAttemptId === attempt.attempt_id);
   const writeAllowed = (!guarded || canWrite) && !isAttemptClosed;
+  const uncalibratedSlowBoot = (guarded && slowBootUnsampledRef.current) || clockRefreshState !== 'idle';
 
   useEffect(() => {
     try {
@@ -1102,6 +1110,8 @@ export function ReadingExamSession() {
       setClosedAttemptId(null);
     }
     activeAttemptIdRef.current = nextAttemptId;
+    writeRightSeqRef.current += 1;
+    updateClockRefreshState('idle');
     serverAnswersGenerationRef.current += 1;
     questionSaveSeqRef.current.clear();
     serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
@@ -1310,6 +1320,8 @@ export function ReadingExamSession() {
     setMockFlushed(false);
     submittingRef.current = false;
     autoSubmittedRef.current = false;
+    writeRightSeqRef.current += 1;
+    updateClockRefreshState('idle');
     if (activeAttemptIdRef.current !== nextAttempt.attempt_id) {
       if (activeAttemptIdRef.current) setReplacedAttemptId(activeAttemptIdRef.current);
       activeAttemptIdRef.current = nextAttempt.attempt_id;
@@ -1338,19 +1350,19 @@ export function ReadingExamSession() {
       // The Exam Room tab guard already reloads the attempt before granting write access; if the guard is
       // unsupported, onWriteRightChange reloads once before opening writes.
       const needsClockRefresh = !guarded && !params?.mockEmbed && !params?.adminPreview && slowBootUnsampledRef.current;
-      if (!guarded) slowBootUnsampledRef.current = false;
       if (unverifiedAttemptRef.current || needsClockRefresh) {
         // Read the canonical attempt first; an unreadable server throws into the "Unable to resume" screen below
         // (with Retry), so the learner never writes into an attempt the server may have closed. Answers come from
         // the server's rows, never from the attempt held before. Also refreshes an unsampled slow (>5s) initial boot.
-        slowBootUnsampledRef.current = false;
         const live = await boot() as { inProgress?: (Attempt & { answers: any[] }) | null } | undefined;
+        slowBootUnsampledRef.current = false;
         if (!live) return;
         unverifiedAttemptRef.current = false;
         if (!live.inProgress) return; // boot left the prestart screen for the server's state (no attempt to resume)
         await enterAttempt(live.inProgress, answersFromRows(live.inProgress.answers));
         return;
       }
+      if (!guarded) slowBootUnsampledRef.current = false;
       await enterAttempt(attempt, answersRef.current);
     };
     void run().catch(() => {
@@ -1759,8 +1771,10 @@ export function ReadingExamSession() {
 
   /** FR-015: the attempt is read again from the server once this tab holds the write right. */
   const reloadFromServer = useCallback(async () => {
-    slowBootUnsampledRef.current = false;
-    if (!attempt || !params || params.adminPreview) return;
+    if (!attempt || !params || params.adminPreview) {
+      slowBootUnsampledRef.current = false;
+      return;
+    }
     const path = params.share
       ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
       : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
@@ -1775,6 +1789,8 @@ export function ReadingExamSession() {
       if (caught?.status === 401) setSessionState('expired');
       throw caught;
     }
+    slowBootUnsampledRef.current = false;
+    setSessionState((current) => (current === 'expired' ? 'active' : current));
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
     if (activeAttemptIdRef.current !== attempt.attempt_id) return;
     if (!fresh || fresh.attempt_id !== attempt.attempt_id) {
@@ -1817,15 +1833,14 @@ export function ReadingExamSession() {
     if (plan.drop.length) removeAckedFromCopy(storage, { ...copyScope, entries: plan.drop });
   }, [attempt, copyScope, deviceStorage, params?.adminPreview, phase, roomOn, updateAnswer, writeAllowed]);
 
-  const writeRightSeqRef = useRef(0);
-  const onWriteRightChange = useCallback((next: boolean) => {
-    const seq = ++writeRightSeqRef.current;
-    if (next && slowBootUnsampledRef.current) {
-      slowBootUnsampledRef.current = false;
-      canWriteRef.current = false;
-      setCanWrite(false);
-      void reloadFromServer().catch(() => {}).finally(() => {
+  const runSlowBootCalibration = useCallback((seq = ++writeRightSeqRef.current) => {
+    canWriteRef.current = false;
+    setCanWrite(false);
+    updateClockRefreshState('refreshing');
+    void reloadFromServer().then(
+      () => {
         if (writeRightSeqRef.current !== seq) return;
+        updateClockRefreshState('idle');
         if (activeAttemptIdRef.current && closedAttemptIdRef.current === activeAttemptIdRef.current) {
           canWriteRef.current = false;
           setCanWrite(false);
@@ -1833,8 +1848,25 @@ export function ReadingExamSession() {
         }
         canWriteRef.current = true;
         setCanWrite(true);
-      });
+      },
+      () => {
+        if (writeRightSeqRef.current !== seq) return;
+        slowBootUnsampledRef.current = true;
+        canWriteRef.current = false;
+        setCanWrite(false);
+        updateClockRefreshState('failed');
+      },
+    );
+  }, [reloadFromServer, updateClockRefreshState]);
+
+  const onWriteRightChange = useCallback((next: boolean) => {
+    const seq = ++writeRightSeqRef.current;
+    if (next && (slowBootUnsampledRef.current || clockRefreshStateRef.current === 'failed')) {
+      runSlowBootCalibration(seq);
       return;
+    }
+    if (!next && clockRefreshStateRef.current === 'refreshing') {
+      updateClockRefreshState('idle');
     }
     if (next && activeAttemptIdRef.current && closedAttemptIdRef.current === activeAttemptIdRef.current) {
       canWriteRef.current = false;
@@ -1843,7 +1875,7 @@ export function ReadingExamSession() {
     }
     canWriteRef.current = next;
     setCanWrite(next);
-  }, [reloadFromServer]);
+  }, [runSlowBootCalibration, updateClockRefreshState]);
 
   const chooseAsk = useCallback((item: ReadingAskItem, choice: 'use-local' | 'keep-saved') => {
     if (choice === 'use-local') updateAnswer(item.qNum, item.local);
@@ -1878,7 +1910,7 @@ export function ReadingExamSession() {
   }, [params?.mockEmbed, saveStates.size]);
 
   useEffect(() => {
-    if (phase !== 'inprogress' || !attempt || params?.mockEmbed) return undefined;
+    if (phase !== 'inprogress' || !attempt || params?.mockEmbed || uncalibratedSlowBoot) return undefined;
     const tick = () => {
       const next = readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes, Date.now(), clockOffsetMsRef.current);
       setRemaining(next);
@@ -1891,7 +1923,7 @@ export function ReadingExamSession() {
     tick();
     const interval = window.setInterval(tick, 1000);
     return () => window.clearInterval(interval);
-  }, [attempt, params?.mockEmbed, phase, roomOn, submit, submitRoom, writeAllowed]);
+  }, [attempt, params?.mockEmbed, phase, roomOn, submit, submitRoom, uncalibratedSlowBoot, writeAllowed]);
 
   const passages = test?.passages || [];
   const currentPassage = passages.find((passage) => Number(passage.passage_order || 1) === currentPart) || passages[0] || null;
@@ -2417,7 +2449,7 @@ export function ReadingExamSession() {
           attemptKey={attempt?.attempt_id || `preview:${test.test_id}`}
           ownerKey={params.share ? 'share-capability' : user?.id || 'anon'}
           exitHref={backHref}
-          timer={preview || params.mockEmbed ? null : { kind: 'countdown', remainingSeconds: remaining, onExpire: () => {} }}
+          timer={preview || params.mockEmbed || uncalibratedSlowBoot ? null : { kind: 'countdown', remainingSeconds: remaining, onExpire: () => {} }}
           saveStatus={saveStatus}
           sections={sections}
           questions={roomQuestions}
@@ -2447,6 +2479,13 @@ export function ReadingExamSession() {
             outcome: submitOutcome,
             savedUpTo: clockTime(lastSavedAt) ?? undefined,
             onRetry: () => void submitRoom(true),
+            disabledReason: !writeAllowed
+              ? (isAttemptClosed
+                ? 'This test attempt is no longer open.'
+                : clockRefreshState === 'failed'
+                  ? 'Could not connect. Check your connection and try again.'
+                  : 'Checking your test session…')
+              : undefined,
           }}
           flush={flushRoom}
           losesWork={() => (coordinatorRef.current?.snapshot?.().size ?? 0) > 0}
@@ -2456,6 +2495,8 @@ export function ReadingExamSession() {
           onWriteRightChange={onWriteRightChange}
           ask={ask}
           onAskChoice={chooseAsk}
+          clockRefreshFailed={clockRefreshState === 'failed'}
+          onRetryClockRefresh={() => runSlowBootCalibration()}
           toolbar={<button className="exam-tool" type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>Options</button>}
           notes={<>
             {params.mockEmbed ? <nav aria-label="Passages and questions" className="reading-next-embed-nav">

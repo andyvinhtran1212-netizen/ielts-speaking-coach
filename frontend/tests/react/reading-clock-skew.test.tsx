@@ -217,3 +217,51 @@ it('keeps inputs read-only and sends zero answer PATCHes when slow-boot calibrat
   fireEvent.change(input, { target: { value: 'Unsaveable' } });
   expect(api.patchWith).not.toHaveBeenCalled();
 });
+
+it('keeps writes locked with zero PATCH or submit POST when slow-boot calibration fails without BroadcastChannel, and recovers on Try again', async () => {
+  vi.stubGlobal('BroadcastChannel', undefined);
+  const deviceTime = serverTime + 61 * minute;
+  vi.setSystemTime(deviceTime);
+  let boots = 0;
+  const api = setup(() => {
+    const call = ++boots;
+    if (call === 1) {
+      vi.setSystemTime(deviceTime + 6000);
+      return {
+        test: paper,
+        in_progress: { ...attempt, server_now: new Date(serverTime + 6000).toISOString() },
+      };
+    }
+    if (call === 2) {
+      throw new Error('network outage');
+    }
+    return {
+      test: paper,
+      in_progress: { ...attempt, server_now: new Date(serverTime + 6000).toISOString() },
+    };
+  });
+  api.patchWith.mockResolvedValue({ ok: true });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+  const input = await screen.findByLabelText<HTMLInputElement>('Answer 1');
+  const retryBtn = await screen.findByRole('button', { name: 'Try again' });
+  expect(boots).toBe(2);
+  expect(input.readOnly).toBe(true);
+  expect(screen.getByRole('button', { name: 'Submit' }).hasAttribute('disabled')).toBe(true);
+
+  fireEvent.change(input, { target: { value: 'Locked edit' } });
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(api.postWith.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false);
+
+  // Clicking Try again re-runs calibration, restores server countdown, and unlocks writes cleanly.
+  fireEvent.click(retryBtn);
+  await waitFor(() => expect(input.readOnly).toBe(false));
+  expect(boots).toBe(3);
+  expect(screen.getByRole('timer').textContent).toBe('49:54');
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Submit' }).hasAttribute('disabled')).toBe(false);
+  expect(api.postWith.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false);
+
+  fireEvent.change(input, { target: { value: 'Recovered' } });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+});
