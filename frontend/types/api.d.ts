@@ -29642,9 +29642,9 @@ export interface operations {
                 /** @description Substring match on sessions.topic (ILIKE). */
                 search?: string | null;
                 sort?: string;
-                /** @description ISO date/datetime; sessions.started_at >= date_from */
+                /** @description ISO date (YYYY-MM-DD, Vietnam 00:00:00+07:00) or ISO-8601 datetime; sessions.started_at >= bound */
                 date_from?: string | null;
-                /** @description ISO date/datetime; sessions.started_at <= date_to */
+                /** @description ISO date (YYYY-MM-DD, exclusive < next Vietnam midnight) or ISO-8601 datetime (inclusive <=) */
                 date_to?: string | null;
                 /** @description 1-based page index (omit to disable pagination) */
                 page?: number | null;
