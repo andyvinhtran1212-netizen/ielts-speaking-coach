@@ -442,4 +442,233 @@ describe('AdminEnrollments', () => {
     expect(screen.getByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
     expect(document.activeElement).toBe(rowBBtn);
   });
+
+  it('keeps the table mounted, disables Tải thêm, and keeps row B clickable while post-action list refresh is pending', async () => {
+    let resolveDeferredList!: (value: { items: AdminOrderDetail[]; next_cursor: string | null }) => void;
+    let holdNextList = false;
+    api.post.mockResolvedValueOnce({ status: 'confirmed' });
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        if (holdNextList) {
+          holdNextList = false;
+          return new Promise((resolve) => {
+            resolveDeferredList = resolve;
+          });
+        }
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: 'cur-2',
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    const rowBBtn = await screen.findByRole('button', { name: 'AVER-EF34GH' });
+    const tableBeforeRefresh = screen.getByRole('table');
+    expect((screen.getByRole('button', { name: 'Tải thêm' }) as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    holdNextList = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    await waitFor(() => {
+      expect(typeof resolveDeferredList).toBe('function');
+    });
+
+    // Table stays mounted (same DOM node) while list GET is pending, Tải thêm is disabled, and row B is interactive.
+    expect(screen.getByRole('table')).toBe(tableBeforeRefresh);
+    expect(rowBBtn.isConnected).toBe(true);
+    expect(screen.getByText('Đang cập nhật…')).toBeTruthy();
+    expect(screen.queryByText('Đang tải danh sách đơn đăng ký…')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Tải thêm' }) as HTMLButtonElement).disabled).toBe(true);
+
+    rowBBtn.focus();
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(document.activeElement).toBe(rowBBtn);
+
+    resolveDeferredList({
+      items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+      next_cursor: 'cur-2',
+    });
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Tải thêm' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(rowBBtn);
+  });
+
+  it('replays loaded cursor pages on post-action refresh and surfaces subsequent-page errors without dropping page-1 rows', async () => {
+    let failSecondPageRefresh = false;
+    api.post.mockImplementationOnce(async () => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+      );
+      return { status: 'confirmed' };
+    });
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        const qs = new URLSearchParams(path.split('?')[1] ?? '');
+        const cursor = qs.get('cursor');
+        if (!qs.get('status') && !qs.get('late') && !qs.get('q')) {
+          if (cursor === 'cur-2') {
+            if (failSecondPageRefresh) {
+              return Promise.reject({ status: 503, detail: 'Temporary upstream failure' });
+            }
+            return Promise.resolve({ items: [detailsById[ORDER_2_ID]], next_cursor: null });
+          }
+          return Promise.resolve({ items: [detailsById[ORDER_1_ID]], next_cursor: 'cur-2' });
+        }
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(filterButton('Tất cả'));
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tải thêm' }));
+    expect(await screen.findByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    // Confirm row 1 -> post-action refresh replays cursor=cur-2 and keeps page-2 row mounted.
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    // If page-2 fails on a later refresh, page-1 canonical rows stay visible and error banner is surfaced.
+    failSecondPageRefresh = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Tải thêm' })).toBeTruthy();
+  });
+
+  it('locks dialog resubmit on 503 and network errors and keeps selection changes isolated from the locked dialog', async () => {
+    api.post
+      .mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+
+    const confirmDialog = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(await within(confirmDialog).findByRole('alert')).toBeTruthy();
+    await waitFor(() => {
+      expect(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }).textContent).toBe(
+        'Xác nhận kích hoạt',
+      );
+    });
+    const confirmSubmit = within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement;
+    expect(confirmSubmit.disabled).toBe(true);
+    fireEvent.click(confirmSubmit);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    // Changing selection while dialog is locked keeps dialog bound and locked to AVER-AB12CD.
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-EF34GH' }));
+    expect(within(confirmDialog).getByRole('heading', { name: 'Xác nhận đơn AVER-AB12CD' })).toBeTruthy();
+    expect(confirmSubmit.disabled).toBe(true);
+    fireEvent.click(within(confirmDialog).getAllByRole('button', { name: 'Đóng' })[0]);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    // Network failure on a fresh dialog for AVER-EF34GH also locks resubmit cleanly.
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Loại vấn đề/i), {
+      target: { value: 'not_found' },
+    });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    expect(await within(infoDialog).findByRole('alert')).toBeTruthy();
+    await waitFor(() => {
+      expect(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }).textContent).toBe(
+        'Gửi yêu cầu bổ sung',
+      );
+    });
+    expect(
+      (within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves row A success banner and focus isolation after A -> B -> A selection cycle during refresh', async () => {
+    let resolveStaleOrder1Detail!: (value: AdminOrderDetail) => void;
+    let holdNextOrder1Detail = false;
+    const staleOrder1 = detailsById[ORDER_1_ID];
+    const freshOrder1 = makeDetail(
+      makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+    );
+    api.post.mockImplementationOnce(async () => {
+      detailsById[ORDER_1_ID] = freshOrder1;
+      return { status: 'confirmed' };
+    });
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (holdNextOrder1Detail && path === `/admin/enrollment-orders/${ORDER_1_ID}`) {
+        holdNextOrder1Detail = false;
+        return new Promise<AdminOrderDetail>((resolve) => {
+          resolveStaleOrder1Detail = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    holdNextOrder1Detail = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    await waitFor(() => {
+      expect(typeof resolveStaleOrder1Detail).toBe('function');
+    });
+
+    // User switches A -> B -> A while the original refresh detail GET is still pending.
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    rowABtn.focus();
+    fireEvent.click(rowABtn);
+    expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+    expect(document.activeElement).toBe(rowABtn);
+
+    // Resolving the superseded detail GET preserves A's success banner, fresh detail, and rowABtn focus.
+    resolveStaleOrder1Detail(staleOrder1);
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.getByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+    expect(document.activeElement).toBe(rowABtn);
+  });
 });

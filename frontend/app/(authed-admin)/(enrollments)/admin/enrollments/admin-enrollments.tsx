@@ -37,6 +37,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Banner = { kind: 'success' | 'error'; text: string };
 type ActionDialogKind = 'confirm' | 'request_info' | 'cancel' | null;
+type LoadDetailResult = 'ok' | 'error' | 'superseded';
 
 type ConfirmDraft = {
   receivedVndRaw: string;
@@ -140,6 +141,7 @@ export function AdminEnrollments() {
   const activeSearchRef = useRef(appliedSearch);
   const selectedIdRef = useRef(selectedId);
   const loadedQueryRef = useRef(loadedQueryKey);
+  const loadedPageCountRef = useRef(1);
 
   activeFilterRef.current = filterKey;
   activeSearchRef.current = appliedSearch;
@@ -196,31 +198,74 @@ export function AdminEnrollments() {
     ): Promise<boolean> => {
       const seq = ++listSeqRef.current;
       const key = queryKeyFor(nextFilter, nextSearch);
+      const preserveRows = Boolean(opts.keepExistingRows) && loadedQueryRef.current === key;
+      const targetPages = preserveRows ? Math.max(1, loadedPageCountRef.current) : 1;
       setListLoading(true);
       setLoadingMore(false);
-      if (!opts.keepExistingRows) {
+      if (!preserveRows) {
+        loadedPageCountRef.current = 1;
         setOrders([]);
         setNextCursor(null);
         setLoadedQueryKey('');
         loadedQueryRef.current = '';
       }
       if (!opts.preserveBanner) setPageBanner(null);
+
+      const collected: AdminOrderView[] = [];
+      const seenIds = new Set<string>();
+      const seenCursors = new Set<string>();
+      let cursor: string | null = null;
+      let pagesFetched = 0;
+
       try {
-        const res = await listEnrollmentOrders(adminOrdersQuery(nextFilter, nextSearch, null), opts.signal);
-        if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) return false;
-        setOrders(res.items);
-        setNextCursor(res.next_cursor ?? null);
+        while (pagesFetched < targetPages) {
+          const res = await listEnrollmentOrders(
+            adminOrdersQuery(nextFilter, nextSearch, cursor),
+            opts.signal,
+          );
+          if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) {
+            return false;
+          }
+          pagesFetched += 1;
+          for (const item of res.items) {
+            if (!seenIds.has(item.id)) {
+              seenIds.add(item.id);
+              collected.push(item);
+            }
+          }
+          const next = res.next_cursor ?? null;
+          if (!next || seenCursors.has(next)) {
+            cursor = null;
+            break;
+          }
+          seenCursors.add(next);
+          cursor = next;
+        }
+        loadedPageCountRef.current = Math.max(1, pagesFetched);
+        setOrders(collected);
+        setNextCursor(cursor);
         setLoadedQueryKey(key);
         loadedQueryRef.current = key;
         setListLoading(false);
         return true;
       } catch (caught) {
-        if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) return false;
+        if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) {
+          return false;
+        }
         const { text } = adminOrderErrorText(caught, 'tải danh sách đơn');
-        setOrders([]);
-        setNextCursor(null);
-        setLoadedQueryKey('');
-        loadedQueryRef.current = '';
+        if (pagesFetched > 0) {
+          loadedPageCountRef.current = pagesFetched;
+          setOrders(collected);
+          setNextCursor(cursor);
+          setLoadedQueryKey(key);
+          loadedQueryRef.current = key;
+        } else if (!preserveRows) {
+          loadedPageCountRef.current = 1;
+          setOrders([]);
+          setNextCursor(null);
+          setLoadedQueryKey('');
+          loadedQueryRef.current = '';
+        }
         setPageBanner({ kind: 'error', text });
         setListLoading(false);
         return false;
@@ -229,25 +274,32 @@ export function AdminEnrollments() {
     [],
   );
 
-  const loadDetail = useCallback(async (orderId: string, signal?: AbortSignal): Promise<boolean> => {
-    const seq = ++detailSeqRef.current;
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const next = await getEnrollmentOrder(orderId, signal);
-      if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) return false;
-      setDetail(next);
-      setDetailLoading(false);
-      return true;
-    } catch (caught) {
-      if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) return false;
-      const { text } = adminOrderErrorText(caught, 'tải chi tiết đơn');
-      setDetail(null);
-      setDetailError({ kind: 'error', text });
-      setDetailLoading(false);
-      return false;
-    }
-  }, []);
+  const loadDetail = useCallback(
+    async (orderId: string, signal?: AbortSignal): Promise<LoadDetailResult> => {
+      const seq = ++detailSeqRef.current;
+      setDetailLoading(true);
+      setDetailError(null);
+      try {
+        const next = await getEnrollmentOrder(orderId, signal);
+        if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
+          return 'superseded';
+        }
+        setDetail(next);
+        setDetailLoading(false);
+        return 'ok';
+      } catch (caught) {
+        if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
+          return 'superseded';
+        }
+        const { text } = adminOrderErrorText(caught, 'tải chi tiết đơn');
+        setDetail(null);
+        setDetailError({ kind: 'error', text });
+        setDetailLoading(false);
+        return 'error';
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!apiReady) return;
@@ -282,20 +334,20 @@ export function AdminEnrollments() {
       targetOrderId: string | null = selectedIdRef.current,
       successText?: string,
       opts: { preserveBanner?: boolean } = {},
-    ) => {
+    ): Promise<LoadDetailResult> => {
       const currentFilter = activeFilterRef.current;
       const currentSearch = activeSearchRef.current;
-      const [countsOk, listOk, detailOk] = await Promise.all([
+      const [countsOk, listOk, detailResult] = await Promise.all([
         loadCounts(),
         loadOrders(currentFilter, currentSearch, { preserveBanner: true, keepExistingRows: true }),
-        targetOrderId ? loadDetail(targetOrderId) : Promise.resolve(true),
+        targetOrderId ? loadDetail(targetOrderId) : Promise.resolve<LoadDetailResult>('ok'),
       ]);
-      if (!mountedRef.current) return;
-      if (opts.preserveBanner) return;
-      const detailSuperseded = targetOrderId !== null && selectedIdRef.current !== targetOrderId;
-      if (countsOk && listOk && (detailOk || detailSuperseded)) {
+      if (!mountedRef.current) return 'superseded';
+      if (opts.preserveBanner) return detailResult;
+      if (countsOk && listOk && detailResult !== 'error') {
         setPageBanner(successText ? { kind: 'success', text: successText } : null);
       }
+      return detailResult;
     },
     [loadCounts, loadDetail, loadOrders],
   );
@@ -314,6 +366,7 @@ export function AdminEnrollments() {
       if (!mountedRef.current || seq !== listSeqRef.current || loadedQueryRef.current !== keyAtStart) {
         return;
       }
+      loadedPageCountRef.current += 1;
       setOrders((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...res.items.filter((item) => !seen.has(item.id))];
@@ -324,7 +377,7 @@ export function AdminEnrollments() {
       const { text } = adminOrderErrorText(caught, 'tải thêm đơn');
       setPageBanner({ kind: 'error', text });
     } finally {
-      if (mountedRef.current) setLoadingMore(false);
+      if (mountedRef.current && seq === listSeqRef.current) setLoadingMore(false);
     }
   }
 
@@ -388,8 +441,8 @@ export function AdminEnrollments() {
       setDialogKind(null);
       setDialogOrder(null);
       setDialogLockedAfterAmbiguousError(false);
-      await refreshWorkspace(selectedIdRef.current, successMessage(targetOrder));
-      if (mountedRef.current && selectedIdRef.current === targetOrder.id) {
+      const detailResult = await refreshWorkspace(selectedIdRef.current, successMessage(targetOrder));
+      if (mountedRef.current && detailResult !== 'superseded' && selectedIdRef.current === targetOrder.id) {
         detailHeadingRef.current?.focus();
       }
     } catch (caught) {
@@ -459,7 +512,7 @@ export function AdminEnrollments() {
     );
   }
 
-  const canLoadMore = Boolean(nextCursor) && loadedQueryKey === currentQueryKey && !listLoading;
+  const canLoadMore = Boolean(nextCursor) && loadedQueryKey === currentQueryKey;
   const confirmHint =
     dialogOrder?.received_vnd != null
       ? `Để trống để giữ nguyên số tiền đã ghi nhận (${formatAdminVnd(dialogOrder.received_vnd)}); nếu học viên đã chuyển bù, hãy nhập tổng số tiền đã nhận.`
@@ -552,8 +605,15 @@ export function AdminEnrollments() {
 
       <div className="eo-workspace">
         <section className="eo-panel" aria-label="Danh sách đơn đăng ký">
-          <h2>Danh sách đơn ({orders.length})</h2>
-          {listLoading ? (
+          <div className="eo-header">
+            <h2>Danh sách đơn ({orders.length})</h2>
+            {listLoading && orders.length > 0 && (
+              <span className="eo-muted" role="status">
+                Đang cập nhật…
+              </span>
+            )}
+          </div>
+          {listLoading && orders.length === 0 ? (
             <p className="eo-muted" role="status">
               Đang tải danh sách đơn đăng ký…
             </p>
@@ -615,7 +675,7 @@ export function AdminEnrollments() {
                 type="button"
                 className="av-button av-button--secondary av-button--sm"
                 onClick={() => void handleLoadMore()}
-                disabled={loadingMore}
+                disabled={loadingMore || listLoading}
               >
                 {loadingMore ? 'Đang tải…' : 'Tải thêm'}
               </button>
