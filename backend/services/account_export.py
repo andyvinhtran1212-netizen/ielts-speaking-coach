@@ -910,6 +910,7 @@ async def collect_recordings(
     *,
     excluded_session_ids: Iterable[str] = (),
     excluded_paths: Iterable[str] = (),
+    listed_paths: Optional[Iterable[str]] = None,
 ) -> tuple[dict[str, bytes], list[dict]]:
     """Archive retained objects after verifying their account prefix or Storage owner.
 
@@ -938,8 +939,13 @@ async def collect_recordings(
                 return True
         return False
 
+    raw_listed = (
+        await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, user_id)
+        if listed_paths is None
+        else listed_paths
+    )
     paths = {
-        path for path in await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, user_id)
+        path for path in raw_listed
         if path.startswith(prefix)
         and recording_path({"audio_storage_path": path})
         and not _is_withheld_object(path)
@@ -981,6 +987,9 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
     now = now or datetime.now(timezone.utc)
     uploading = False
     try:
+        # List Storage before opening the DB snapshot so audio uploaded concurrently
+        # for a new sealed mock session after collect_rows cannot slip into the ZIP.
+        listed_paths = await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, claim.user_id)
         data, skipped = await collect_rows(engine, claim.user_id)
         mock_left_out, withheld_session_ids, withheld_recording_paths = _partition_sealed_mock(data, skipped)
         pdfs, pdf_skipped = await speaking_pdfs(data, render_pdf)
@@ -991,6 +1000,7 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
             data.get("responses.session_id", []),
             excluded_session_ids=withheld_session_ids,
             excluded_paths=withheld_recording_paths,
+            listed_paths=listed_paths,
         )
         blob = build_zip(
             data,

@@ -692,3 +692,76 @@ def test_kp_evidence_unverified_context_sitting_id_withheld_without_leaking_into
     serialized = json.dumps(left_out)
     assert bogus_context_sid not in serialized
     assert {"part": "kp_evidence", "reason": "unverified_context_sitting_id", "count": 1} in left_out
+
+
+def test_run_one_snapshots_storage_before_collect_rows_blocking_late_sealed_audio(monkeypatch):
+    events: list[str] = []
+
+    class _RecordingStorage(_FakeStorage):
+        def list_prefix(self, bucket, prefix):
+            events.append("list_prefix")
+            return super().list_prefix(bucket, prefix)
+
+    storage = _RecordingStorage()
+    storage.objects[("audio-responses", f"{U1}/sess-free/q1.webm")] = b"free-audio"
+    late_during_collect = f"{U1}/late-sealed-collect/q1.webm"
+    late_during_pdf = f"{U1}/late-sealed-pdf/q1.webm"
+
+    data = {
+        "mock_exam_sittings.user_id": [],
+        "sessions.user_id": [
+            {"id": "sess-free", "user_id": U1, "sitting_id": None, "status": "completed"},
+        ],
+        "responses.session_id": [
+            {"id": "resp-free", "session_id": "sess-free", "audio_storage_path": f"{U1}/sess-free/q1.webm"},
+        ],
+    }
+
+    claim = ex.Claim(id="exp-late", user_id=U1, claim_token="tok-late", owner="w1")
+
+    async def fake_claim_next(_engine, _owner, _lease):
+        return claim
+
+    async def fake_collect_rows(_engine, _uid):
+        events.append("collect_rows")
+        storage.objects[("audio-responses", late_during_collect)] = b"sealed-late-collect"
+        return data, []
+
+    async def fake_pdf(session_id):
+        events.append("render_pdf")
+        storage.objects[("audio-responses", late_during_pdf)] = b"sealed-late-pdf"
+        return b"%PDF-" + session_id.encode()
+
+    async def fake_renew(_engine, _claim, _lease):
+        return True
+
+    async def fake_complete(_engine, _claim, _size, _days):
+        return SimpleNamespace(isoformat=lambda: "2026-12-22T00:00:00+00:00")
+
+    async def fake_send_letter(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(ex, "claim_next", fake_claim_next)
+    monkeypatch.setattr(ex, "collect_rows", fake_collect_rows)
+    monkeypatch.setattr(ex, "renew", fake_renew)
+    monkeypatch.setattr(ex, "complete", fake_complete)
+    monkeypatch.setattr(ex, "_send_ready_letter", fake_send_letter)
+
+    result = asyncio.run(ex.run_one(
+        engine=object(),
+        owner="w1",
+        storage=storage,
+        lease_seconds=300,
+        max_bytes=10_000_000,
+        link_days=7,
+        render_pdf=fake_pdf,
+    ))
+    assert result == "ready"
+    assert events.count("list_prefix") == 1
+    assert events.index("list_prefix") < events.index("collect_rows")
+    blob = storage.objects[(ex.EXPORT_BUCKET, claim.path)]
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        names = set(zf.namelist())
+        assert f"recordings/{U1}/sess-free/q1.webm" in names
+        assert f"recordings/{late_during_collect}" not in names
+        assert f"recordings/{late_during_pdf}" not in names
