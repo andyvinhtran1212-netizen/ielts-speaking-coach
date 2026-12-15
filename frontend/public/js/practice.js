@@ -5953,7 +5953,10 @@
       var detail = err && err.detail;
       var status = err && typeof err.status === 'number' && isFinite(err.status)
         ? err.status : null;
-      var code = (err && (err.code || (detail && detail.code))) || null;
+      var rawCode = err && (err.code || (detail && detail.code));
+      var code = typeof rawCode === 'string' && rawCode.trim()
+        ? rawCode.trim().slice(0, 64)
+        : null;
       window.aver.reportError('speaking upload kept for retry', {
         type: 'speaking_upload_retry_kept',
         surface: surface,

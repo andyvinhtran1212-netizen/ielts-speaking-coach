@@ -67,6 +67,13 @@ function acceptedFinalizePayload(payload, sessionIds) {
   return sessionIds.every((id) => returned.includes(id));
 }
 
+function isAudioTooShortError(error) {
+  return Boolean(
+    error
+    && (error.code === 'audio_too_short' || (error.detail && error.detail.code === 'audio_too_short')),
+  );
+}
+
 /**
  * @param {{
  *   surface?: string,
@@ -89,6 +96,7 @@ export function createSpeakingRetryKeptReporter({
     error = null,
   } = {}) {
     try {
+      if (isAudioTooShortError(error)) return;
       const key = `${cleanId(sessionId)}:${cleanId(questionId)}`;
       if (seen.has(key)) return;
       const reportError = typeof getReporter === 'function' ? getReporter() : null;
@@ -98,7 +106,10 @@ export function createSpeakingRetryKeptReporter({
       const status = error && typeof error.status === 'number' && Number.isFinite(error.status)
         ? error.status
         : null;
-      const code = (error && (error.code || (detail && detail.code))) || null;
+      const rawCode = error && (error.code || (detail && detail.code));
+      const code = typeof rawCode === 'string' && rawCode.trim()
+        ? rawCode.trim().slice(0, 64)
+        : null;
       reportError('speaking upload kept for retry', {
         type: 'speaking_upload_retry_kept',
         surface,
@@ -304,16 +315,18 @@ export class SpeakingFullTestController {
       })
       .catch((error) => {
         if (!this.disposed) {
-          this.retryable.set(key, { ...item, error });
-          try {
-            this.onRetryKept?.({
-              sessionId: sid,
-              questionId: qid,
-              part: entryPart,
-              error,
-            });
-          } catch {
-            // Telemetry must never break retry retention.
+          this.retryable.set(key, { ...item, part: entryPart, error });
+          if (!isAudioTooShortError(error)) {
+            try {
+              this.onRetryKept?.({
+                sessionId: sid,
+                questionId: qid,
+                part: entryPart,
+                error,
+              });
+            } catch {
+              // Telemetry must never break retry retention.
+            }
           }
         }
         throw error;

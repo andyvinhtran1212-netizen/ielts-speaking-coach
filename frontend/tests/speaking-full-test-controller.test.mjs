@@ -715,4 +715,55 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
     });
     assert.doesNotThrow(() => throwingReporter({ sessionId: 'ft-2', questionId: 'q-2', error: new Error('net') }));
   });
+
+  test('audio_too_short skips onRetryKept and reporter without poisoning seen, coerces non-string code to null, and retryFailed retains part', async () => {
+    const reports = [];
+    let reporterAvailable = false;
+    const reportRetryKept = createSpeakingRetryKeptReporter({
+      surface: 'full_test',
+      mode: 'test_full',
+      getReporter: () => (reporterAvailable ? (msg, extra) => reports.push({ msg, extra }) : null),
+    });
+
+    const tooShortTop = Object.assign(new Error('short'), { status: 422, code: 'audio_too_short' });
+    const tooShortDetail = Object.assign(new Error('short'), { status: 422, detail: { code: 'audio_too_short' } });
+    const badCodeObj = Object.assign(new Error('weird'), { status: 500, detail: { code: { nested: true } } });
+    const queue = [tooShortTop, tooShortDetail, badCodeObj, badCodeObj];
+    const events = [];
+
+    const { controller } = makeController({
+      submit: () => Promise.reject(queue.shift()),
+      onRetryKept: (payload) => {
+        events.push(payload);
+        reportRetryKept(payload);
+      },
+    });
+    controller.restore({ ownerId: 'user-a', currentSessionId: 'p1' });
+
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-short', blob: {}, part: 2 }));
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-short-detail', blob: {}, part: 2 }));
+    assert.equal(events.length, 0);
+
+    reporterAvailable = true;
+    reportRetryKept({ sessionId: 'p1', questionId: 'q-retry-part', part: 2, error: tooShortTop });
+    reportRetryKept({ sessionId: 'p1', questionId: 'q-retry-part', part: 2, error: tooShortDetail });
+    assert.equal(reports.length, 0);
+
+    reporterAvailable = false;
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-retry-part', blob: {}, part: 3 }));
+    assert.equal(events.length, 1);
+    assert.equal(reports.length, 0);
+
+    reporterAvailable = true;
+    await assert.rejects(controller.retryFailed());
+    assert.equal(reports.length, 1);
+    assert.deepEqual(reports[0].extra, {
+      type: 'speaking_upload_retry_kept',
+      surface: 'full_test',
+      part: 3,
+      mode: 'test_full',
+      status: 500,
+      code: null,
+    });
+  });
 });
