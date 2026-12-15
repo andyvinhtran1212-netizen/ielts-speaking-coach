@@ -153,6 +153,7 @@ type ContactFormProps = {
   prefillSignal?: number;
   errorPrefill?: ErrorReportPrefill | null;
   fallbackEmail?: string | null;
+  fallbackEmailPromise?: Promise<string>;
 };
 
 function validContactTopic(value: unknown): string {
@@ -166,6 +167,7 @@ export function ContactForm({
   prefillSignal = 0,
   errorPrefill,
   fallbackEmail,
+  fallbackEmailPromise,
 }: ContactFormProps = {}) {
   const shared = useContext(ContactDraftContext);
   const [localValues, setLocalValues] = useState<ContactValues>(EMPTY_VALUES);
@@ -175,9 +177,11 @@ export function ContactForm({
   const [localBusy, setLocalBusy] = useState(false);
   const [localSent, setLocalSent] = useState(false);
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
+  const [streamedFallbackEmail, setStreamedFallbackEmail] = useState<string | null>(null);
   const localMounted = useRef(true);
   const localEpochRef = useRef(0);
   const localAppliedErrorPrefillRef = useRef<string | null>(null);
+  const copySeqRef = useRef(0);
   const values = shared ? shared.values : localValues;
   const setValues = shared ? shared.setValues : setLocalValues;
   const errors = shared ? shared.errors : localErrors;
@@ -215,8 +219,24 @@ export function ContactForm({
     textarea.scrollIntoView?.({ block: 'center' });
   }, [focusBodyAtEnd]);
   useEffect(() => {
+    if (!fallbackEmailPromise) {
+      setStreamedFallbackEmail(null);
+      return undefined;
+    }
+    let active = true;
+    void fallbackEmailPromise
+      .then((email) => {
+        if (active) setStreamedFallbackEmail(resolveContactEmail(email));
+      })
+      .catch(() => {
+        if (active) setStreamedFallbackEmail(null);
+      });
+    return () => { active = false; };
+  }, [fallbackEmailPromise]);
+  useEffect(() => {
     if (!prefillSignal) return;
     const topic = validContactTopic(prefillTopic);
+    copySeqRef.current += 1;
     setSent(false);
     setFailure(null);
     setServiceUnavailable(false);
@@ -234,6 +254,7 @@ export function ContactForm({
     if (!body || appliedErrorPrefillRef.current === body) return;
     appliedErrorPrefillRef.current = body;
     const topic = validContactTopic(errorPrefill?.topic ?? prefillTopic);
+    copySeqRef.current += 1;
     setSent(false);
     setFailure(null);
     setServiceUnavailable(false);
@@ -246,19 +267,29 @@ export function ContactForm({
   function change(field: Field, value: string) {
     setValues((current) => ({ ...current, [field]: value }));
     setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
-    if (field === 'body') setCopyNotice(null);
+    if (field === 'body') {
+      copySeqRef.current += 1;
+      setCopyNotice(null);
+    }
   }
 
   async function copyMessageBody() {
+    const token = ++copySeqRef.current;
     try {
       if (!navigator.clipboard?.writeText) {
-        setCopyNotice('Trình duyệt không hỗ trợ chép tự động — bạn chọn và chép từ ô Nội dung nhé.');
+        if (mounted.current && copySeqRef.current === token) {
+          setCopyNotice('Trình duyệt không hỗ trợ chép tự động — bạn chọn và chép từ ô Nội dung nhé.');
+        }
         return;
       }
       await navigator.clipboard.writeText(values.body);
-      setCopyNotice('Đã chép nội dung.');
+      if (mounted.current && copySeqRef.current === token) {
+        setCopyNotice('Đã chép nội dung.');
+      }
     } catch {
-      setCopyNotice('Không tự chép được — bạn chọn và chép từ ô Nội dung nhé.');
+      if (mounted.current && copySeqRef.current === token) {
+        setCopyNotice('Không tự chép được — bạn chọn và chép từ ô Nội dung nhé.');
+      }
     }
   }
 
@@ -266,6 +297,7 @@ export function ContactForm({
     event.preventDefault();
     if (busy) return;
     const found = validateContact(values) as Errors;
+    copySeqRef.current += 1;
     setFailure(null);
     setServiceUnavailable(false);
     setCopyNotice(null);
@@ -304,6 +336,7 @@ export function ContactForm({
         <Button
           variant="text"
           onClick={() => {
+            copySeqRef.current += 1;
             setValues({ name: '', email: '', topic: '', body: '', website: '' });
             setFailure(null);
             setServiceUnavailable(false);
@@ -319,7 +352,7 @@ export function ContactForm({
 
   const shown = ORDER.filter((field) => errors[field]);
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
-  const resolvedFallbackEmail = resolveContactEmail(fallbackEmail);
+  const resolvedFallbackEmail = resolveContactEmail(fallbackEmail ?? streamedFallbackEmail);
   return (
     <form data-contact="form" onSubmit={submit} noValidate aria-labelledby="contact-form-title">
       <Heading id="contact-form-title">{CONTACT_COPY.title}</Heading>

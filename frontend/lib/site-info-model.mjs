@@ -12,6 +12,9 @@
  */
 
 const PLACEHOLDER = /XXX/;
+// Single mailbox only: disallow whitespace and URL delimiters (?, #, &) so an
+// unexpected string never injects query params or fragments into `mailto:`.
+const SAFE_MAILBOX_RE = /^[^\s@?#&]+@[^\s@?#&]+\.[^\s@?#&]+$/;
 
 export const AVER_FALLBACK_CONTACT_EMAIL = 'hello@averlearning.com';
 
@@ -89,10 +92,14 @@ export function contactRows(contact) {
  * @returns {string}
  */
 export function resolveContactEmail(siteInfoOrEmail) {
+  let raw = null;
   if (typeof siteInfoOrEmail === 'string') {
-    return siteText(siteInfoOrEmail) ?? AVER_FALLBACK_CONTACT_EMAIL;
+    raw = siteInfoOrEmail;
+  } else {
+    const obj = record(siteInfoOrEmail);
+    const contact = Object.prototype.hasOwnProperty.call(obj, 'contact') ? record(obj.contact) : obj;
+    raw = contact.email;
   }
-  const obj = record(siteInfoOrEmail);
-  const contact = Object.prototype.hasOwnProperty.call(obj, 'contact') ? record(obj.contact) : obj;
-  return siteText(contact.email) ?? AVER_FALLBACK_CONTACT_EMAIL;
+  const candidate = siteText(raw);
+  return candidate && SAFE_MAILBOX_RE.test(candidate) ? candidate : AVER_FALLBACK_CONTACT_EMAIL;
 }

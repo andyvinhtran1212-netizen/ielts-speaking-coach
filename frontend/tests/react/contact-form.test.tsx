@@ -268,4 +268,21 @@ it('CONTACT-FALLBACK-1: on 503 shows fallbackEmail with mailto (no body) and cop
   expect(document.querySelector('[data-contact="fallback"]')).toBeNull();
   expect(screen.queryByRole('link', { name: 'Mở email' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Chép nội dung' })).toBeNull();
+
+  // 4) Stale clipboard promise resolving after editing Nội dung must not show "Đã chép nội dung.".
+  cleanup();
+  let resolveCopy!: () => void;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: vi.fn(() => new Promise<void>((resolve) => { resolveCopy = resolve; })) },
+  });
+  next = async () => { throw apiError(503, {}); };
+  render(<ContactForm fallbackEmail="support@averlearning.com" />);
+  fill({ 'Nội dung': 'Bản nháp cũ cần chép.' });
+  send();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Chép nội dung' })).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: 'Chép nội dung' }));
+  fireEvent.change(screen.getByLabelText('Nội dung'), { target: { value: 'Bản nháp đã sửa sau khi bấm chép.' } });
+  await act(async () => { resolveCopy(); });
+  expect(screen.queryByText('Đã chép nội dung.')).toBeNull();
 });

@@ -56,4 +56,15 @@ test('resolveContactEmail prefers non-empty site-info email and falls back to AV
   assert.equal(resolveContactEmail({ contact: { email: 'contact@XXX.test' } }), AVER_FALLBACK_CONTACT_EMAIL);
   assert.equal(resolveContactEmail(emptySiteInfo()), AVER_FALLBACK_CONTACT_EMAIL);
   assert.equal(resolveContactEmail(null), AVER_FALLBACK_CONTACT_EMAIL);
+  for (const bad of [
+    'ops@aver.vn?subject=override',
+    'ops@aver.vn#fragment',
+    'ops@aver.vn&body=hi',
+    'a b@aver.vn',
+    'nodomain',
+    'a@@b.com',
+    'a@localhost',
+  ]) {
+    assert.equal(resolveContactEmail({ contact: { email: bad } }), AVER_FALLBACK_CONTACT_EMAIL, bad);
+  }
 });

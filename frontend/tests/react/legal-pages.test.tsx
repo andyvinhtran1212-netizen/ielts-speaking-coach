@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ pathname: '/terms' }));
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname }));
-vi.mock('@/app/(public-v2)/contact/site-contact-form', async () => {
-  const { ContactFormFromUrl } = await import('@/app/(public-v2)/contact/contact-form-from-url');
-  return { SiteContactForm: () => <ContactFormFromUrl /> };
+vi.mock('@/lib/site-info', async () => {
+  const { AVER_FALLBACK_CONTACT_EMAIL, emptySiteInfo } = await import('@/lib/site-info-model.mjs');
+  return {
+    getSiteInfo: vi.fn(async () => emptySiteInfo()),
+    getFallbackContactEmail: vi.fn(async () => AVER_FALLBACK_CONTACT_EMAIL),
+  };
 });
 
 import AboutPage, { metadata as aboutMeta } from '@/app/(public-v2)/about/page';
