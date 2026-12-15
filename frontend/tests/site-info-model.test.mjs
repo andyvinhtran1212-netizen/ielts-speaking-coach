@@ -64,6 +64,11 @@ test('resolveContactEmail prefers non-empty site-info email and falls back to AV
     'nodomain',
     'a@@b.com',
     'a@localhost',
+    'a..b@example.com',
+    'ops@-aver..vn',
+    'ops@aver.vn,other.vn',
+    '.a@example.com',
+    'a@example-.com',
   ]) {
     assert.equal(resolveContactEmail({ contact: { email: bad } }), AVER_FALLBACK_CONTACT_EMAIL, bad);
   }

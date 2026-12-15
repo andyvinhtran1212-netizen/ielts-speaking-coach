@@ -286,3 +286,37 @@ it('CONTACT-FALLBACK-1: on 503 shows fallbackEmail with mailto (no body) and cop
   await act(async () => { resolveCopy(); });
   expect(screen.queryByText('Đã chép nội dung.')).toBeNull();
 });
+
+it('handles React Flight-style fallbackEmailPromise thenables whose .then() returns undefined (resolve & reject)', async () => {
+  next = async () => { throw apiError(503, {}); };
+  let triggerResolve!: (value: string) => void;
+  const resolveFlightThenable = {
+    then(onFulfilled?: (v: string) => unknown) {
+      triggerResolve = (v: string) => { onFulfilled?.(v); };
+      return undefined;
+    },
+  } as unknown as Promise<string>;
+
+  render(<ContactForm fallbackEmailPromise={resolveFlightThenable} />);
+  await waitFor(() => expect(typeof triggerResolve).toBe('function'));
+  await act(async () => { triggerResolve('team@averlearning.com'); });
+  fill({ 'Nội dung': 'Flight thenable resolve test.' });
+  send();
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Mở email' }).getAttribute('href')).toBe('mailto:team@averlearning.com'));
+
+  cleanup();
+  let triggerReject!: (reason: unknown) => void;
+  const rejectFlightThenable = {
+    then(_onFulfilled?: (v: string) => unknown, onRejected?: (err: unknown) => unknown) {
+      triggerReject = (err: unknown) => { onRejected?.(err); };
+      return undefined;
+    },
+  } as unknown as Promise<string>;
+
+  render(<ContactForm fallbackEmailPromise={rejectFlightThenable} />);
+  await waitFor(() => expect(typeof triggerReject).toBe('function'));
+  await act(async () => { triggerReject(new Error('flight stream aborted')); });
+  fill({ 'Nội dung': 'Flight thenable reject test.' });
+  send();
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Mở email' }).getAttribute('href')).toBe('mailto:hello@averlearning.com'));
+});

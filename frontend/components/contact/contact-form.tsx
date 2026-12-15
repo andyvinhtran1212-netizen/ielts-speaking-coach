@@ -224,7 +224,7 @@ export function ContactForm({
       return undefined;
     }
     let active = true;
-    void fallbackEmailPromise
+    void Promise.resolve(fallbackEmailPromise)
       .then((email) => {
         if (active) setStreamedFallbackEmail(resolveContactEmail(email));
       })

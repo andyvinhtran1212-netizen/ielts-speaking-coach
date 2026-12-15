@@ -12,9 +12,9 @@
  */
 
 const PLACEHOLDER = /XXX/;
-// Single mailbox only: disallow whitespace and URL delimiters (?, #, &) so an
-// unexpected string never injects query params or fragments into `mailto:`.
-const SAFE_MAILBOX_RE = /^[^\s@?#&]+@[^\s@?#&]+\.[^\s@?#&]+$/;
+// Single mailbox only: enforce strict local-part and DNS domain-label syntax
+// so malformed addresses or URL delimiters never reach `mailto:`.
+const SAFE_MAILBOX_RE = /^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 
 export const AVER_FALLBACK_CONTACT_EMAIL = 'hello@averlearning.com';
 
