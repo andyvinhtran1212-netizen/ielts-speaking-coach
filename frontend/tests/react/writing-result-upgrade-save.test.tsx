@@ -301,13 +301,14 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
     expect(renderValues[beforeDisableCount]).toBeNull();
     expect(latest).toBeNull();
 
-    // Retained epoch-1 saveWord while disabled makes 0 transport calls.
+    // Retained epoch-1 saveWord while disabled makes 0 transport calls (0 postWith calls, 0 dispatches).
     const disabledResult = await epoch1Controller.saveWord({
       headword: 'pivotal',
       definitionVi: null,
       contextSentence: null,
     });
     expect(disabledResult.stale).toBe(true);
+    expect(apiCalls.filter((c) => c.method === 'POST_WITH')).toHaveLength(0);
     expect(dispatchedPostBodies).toHaveLength(0);
 
     // Re-enabling under the same ownerKey loads a fresh epoch; retained epoch-1 saveWord MUST NOT adopt it.
@@ -321,6 +322,7 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
       contextSentence: null,
     });
     expect(retiredResult.stale).toBe(true);
+    expect(apiCalls.filter((c) => c.method === 'POST_WITH')).toHaveLength(0);
     expect(dispatchedPostBodies).toHaveLength(0);
 
     // Active epoch-2 saveWord succeeds cleanly.
@@ -331,6 +333,7 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
     });
     expect(freshResult.stale).toBeFalsy();
     expect(freshResult.id).toBe('saved-1');
+    expect(apiCalls.filter((c) => c.method === 'POST_WITH')).toHaveLength(1);
     expect(dispatchedPostBodies).toHaveLength(1);
     view.unmount();
   });

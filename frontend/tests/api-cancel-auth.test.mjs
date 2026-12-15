@@ -58,3 +58,107 @@ for (const cancelled of [false, true]) {
     });
   }
 }
+
+test('401 and 403 cancel/switch during getSession() resolution suppress side effects and preserve synchronous continuation when active', async () => {
+  function setupWithSession(fetch, getSession) {
+    const trace = [];
+    const window = {
+      location: {
+        hostname: 'attention-fixture.invalid',
+        pathname: '/admin',
+        search: '',
+        set href(path) { trace.push(`href:${path}`); },
+        replace(path) { trace.push(`replace:${path}`); },
+      },
+      __AVER_SUPABASE_CLIENT__: { auth: { getSession } },
+      dispatchEvent(event) { trace.push(`event:${event.type}`); return true; },
+    };
+    vm.runInNewContext(source, { window, fetch, console, CustomEvent });
+    return { api: window.api, trace };
+  }
+
+  // 1. Active owner on 401 & 403 runs assertSessionOwner and side effect in exact same synchronous continuation.
+  for (const [status, body, expectedSideEffect] of [
+    [401, { detail: 'Token expired' }, 'href:/login'],
+    [403, { detail: { code: 'mfa_required' } }, 'replace:/admin/mfa?next=%2Fadmin'],
+    [403, { detail: 'Tài khoản chưa được kích hoạt' }, 'event:aver:account-inactive'],
+    [403, { detail: { error_code: 'account_deletion_pending' } }, 'replace:/account'],
+    [403, { detail: { code: 'step_up_required' } }, 'event:aver:admin-step-up-required'],
+  ]) {
+    const { api, trace } = setupWithSession(
+      async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      async () => ({ data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } }),
+    );
+    let callCount = 0;
+    await assert.rejects(
+      api.getWith('/admin/attention', undefined, {
+        rejectUnauthorized: true,
+        assertSessionOwner(owner) {
+          callCount += 1;
+          trace.push(`assert:${callCount}:${owner}`);
+          if (callCount === 2) Promise.resolve().then(() => trace.push('next-microtask'));
+        },
+      }),
+      { status },
+    );
+    const expectedTail = status === 401
+      ? ['assert:2:learner-a', 'event:aver:session-expired', expectedSideEffect, 'next-microtask']
+      : ['assert:2:learner-a', expectedSideEffect, 'next-microtask'];
+    assert.deepEqual(trace.slice(1), expectedTail);
+  }
+
+  // 2. Cancelling during post-response getSession() on 401 and 403 throws abort reason with 0 side effects.
+  for (const [status, body] of [
+    [401, { detail: 'Token expired' }],
+    [403, { detail: { code: 'mfa_required' } }],
+    [403, { detail: { code: 'step_up_required' } }],
+  ]) {
+    const controller = new AbortController();
+    let getSessionCalls = 0;
+    const { api, trace } = setupWithSession(
+      async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      async () => {
+        getSessionCalls += 1;
+        if (getSessionCalls === 2) controller.abort('aborted-in-getSession');
+        return { data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } };
+      },
+    );
+    let assertCount = 0;
+    await assert.rejects(
+      api.getWith('/admin/attention', undefined, {
+        signal: controller.signal,
+        assertSessionOwner() { assertCount += 1; },
+      }),
+      (err) => err === 'aborted-in-getSession',
+    );
+    assert.equal(assertCount, 1);
+    assert.deepEqual(trace, []);
+  }
+
+  // 3. Switching session owner during post-response getSession() on 401 and 403 suppresses all side effects.
+  for (const [status, body] of [
+    [401, { detail: 'Token expired' }],
+    [403, { detail: { code: 'mfa_required' } }],
+    [403, { detail: 'Tài khoản chưa được kích hoạt' }],
+    [403, { detail: { error_code: 'account_deletion_pending' } }],
+    [403, { detail: { code: 'step_up_required' } }],
+  ]) {
+    let activeOwner = 'learner-a';
+    const { api, trace } = setupWithSession(
+      async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      async () => ({
+        data: { session: activeOwner ? { access_token: `tok-${activeOwner}`, user: { id: activeOwner } } : null },
+      }),
+    );
+    await assert.rejects(
+      api.getWith('/admin/attention', undefined, {
+        assertSessionOwner(owner) {
+          if (owner !== 'learner-a') throw new Error(`owner-switched:${owner}`);
+          activeOwner = 'learner-b';
+        },
+      }),
+      { message: 'owner-switched:learner-b' },
+    );
+    assert.deepEqual(trace, []);
+  }
+});

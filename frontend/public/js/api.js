@@ -230,19 +230,19 @@
     return pending;
   }
 
-  async function _assertCurrentSessionOwner(opts, signal) {
-    if (!(opts && opts.assertSessionOwner)) return;
+  async function _readCurrentSessionOwner() {
     var currentResult = _sb ? await _sb.auth.getSession() : null;
     var currentSession = currentResult && currentResult.data && currentResult.data.session;
+    return currentSession && currentSession.access_token && currentSession.user ? currentSession.user.id : null;
+  }
+
+  function _throwIfAborted(signal) {
     if (signal && signal.aborted) {
       if (signal.reason !== undefined) throw signal.reason;
       var abortErr = new Error('Aborted');
       abortErr.name = 'AbortError';
       throw abortErr;
     }
-    opts.assertSessionOwner(
-      currentSession && currentSession.access_token && currentSession.user ? currentSession.user.id : null
-    );
   }
 
   async function _apiRequest(method, path, body, isFormData, extraHeaders, opts) {
@@ -350,30 +350,30 @@
       var displaced = await _displacedDetail(response);
       // Re-check after awaiting the 401 body so a cancellation fired while
       // parsing cannot announce session_displaced or redirect.
-      if (signal && signal.aborted) {
-        if (signal.reason !== undefined) throw signal.reason;
-        var abortErr = new Error('Aborted');
-        abortErr.name = 'AbortError';
-        throw abortErr;
+      _throwIfAborted(signal);
+      if (opts && opts.assertSessionOwner) {
+        // Re-verify session ownership and abort state synchronously in the same
+        // continuation right before emitting 401 side effects so a stale
+        // response from an earlier account cannot displace/redirect the active one.
+        var currentOwner401 = await _readCurrentSessionOwner();
+        _throwIfAborted(signal);
+        opts.assertSessionOwner(currentOwner401);
       }
-      // Re-verify session ownership right before emitting 401 side effects so a
-      // stale response from an earlier account cannot displace/redirect the active one.
-      await _assertCurrentSessionOwner(opts, signal);
       if (displaced) {
         _announceDisplaced(displaced);
-        return null;
+      } else {
+        // The canonical login entry lives at the site root (/login). The
+        // previous _appRoot+'login.html' build
+        // resolved correctly for /pages/X.html but broke for any deeper
+        // path (e.g. /pages/admin/listening/X.html → 404). Use an
+        // absolute path so redirect works from any depth.
+        // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
+        // claims the announcement (saves the draft, opens the dialog that returns
+        // here after sign-in); an unclaimed one keeps the old redirect.
+        if (!_announceExpired()) window.location.href = '/login';
       }
-      // The canonical login entry lives at the site root (/login). The
-      // previous _appRoot+'login.html' build
-      // resolved correctly for /pages/X.html but broke for any deeper
-      // path (e.g. /pages/admin/listening/X.html → 404). Use an
-      // absolute path so redirect works from any depth.
-      // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
-      // claims the announcement (saves the draft, opens the dialog that returns
-      // here after sign-in); an unclaimed one keeps the old redirect.
-      if (!_announceExpired()) window.location.href = '/login';
-      // Callers awaiting a bodyless write can distinguish the redirect from
-      // its successful 204. Preserve the legacy return for other callers.
+      // Callers awaiting a bodyless write can distinguish the redirect/notice
+      // from its successful 204. Preserve the legacy return for other callers.
       if (!(opts && opts.rejectUnauthorized)) return null;
     }
 
@@ -424,11 +424,16 @@
         var isStepUp = code === 'step_up_required' && fields.reason !== 'new_factor_cooloff'
           && !(opts && (opts.keepalive || opts._stepUpResent));
         if (isMfa || isInactive || isDeletionPending || isStepUp) {
-          await _assertCurrentSessionOwner(opts, signal);
+          if (opts && opts.assertSessionOwner) {
+            var currentOwner403 = await _readCurrentSessionOwner();
+            _throwIfAborted(signal);
+            opts.assertSessionOwner(currentOwner403);
+          }
           if (isMfa) _toAdminMfa();
           else if (isInactive) _announceInactive();
           else if (isDeletionPending) _toDeletionPending();
           else if (await _requestStepUp(fields)) {
+            _throwIfAborted(signal);
             var resendOpts = {};
             if (opts) { for (var optKey in opts) resendOpts[optKey] = opts[optKey]; }
             resendOpts._stepUpResent = true;
