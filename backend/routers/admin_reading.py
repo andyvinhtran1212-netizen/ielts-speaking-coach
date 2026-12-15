@@ -654,25 +654,30 @@ _QUERY_PAGE_SIZE = 1000
 
 
 def _paged_select(build_query, *, page_size: int = _QUERY_PAGE_SIZE) -> list[dict]:
-    """Read every page of a deterministically ordered PostgREST query."""
-    probe = build_query()
-    if not hasattr(probe, "range"):
+    """Read every page of a deterministically ordered keyset PostgREST query."""
+    probe = build_query(None)
+    if not hasattr(probe, "limit") or not hasattr(probe, "gt"):
         return list(probe.execute().data or [])
     rows: list[dict] = []
-    start = 0
+    last_id = None
     while True:
-        batch = list(build_query().range(start, start + page_size - 1).execute().data or [])
+        batch = list(build_query(last_id).limit(page_size).execute().data or [])
         rows.extend(batch)
         if len(batch) < page_size:
             return rows
-        start += page_size
+        next_id = batch[-1].get("id")
+        if next_id is None or next_id == last_id:
+            return rows
+        last_id = next_id
 
 
 def _fetch_passage_question_rows(passage_id: str) -> list[dict]:
     """Snapshot all existing reading_questions rows for a passage before
     delete-then-insert so a failed insert can restore them with original ids."""
-    def _build():
+    def _build(last_id):
         q = supabase_admin.table("reading_questions").select("*").eq("passage_id", passage_id)
+        if last_id is not None and hasattr(q, "gt"):
+            q = q.gt("id", last_id)
         return q.order("id") if hasattr(q, "order") else q
 
     return [dict(r) for r in _paged_select(_build)]
@@ -718,7 +723,7 @@ def _count_active_reading_attempts(test_id: str) -> int:
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
 
-    def _build():
+    def _build(last_id):
         q = (
             supabase_admin.table("reading_test_attempts")
             .select("id,status,started_at,resume_expires_at,sitting_id")
@@ -728,6 +733,8 @@ def _count_active_reading_attempts(test_id: str) -> int:
         )
         if hasattr(q, "gt"):
             q = q.gt("resume_expires_at", now_iso)
+            if last_id is not None:
+                q = q.gt("id", last_id)
         if hasattr(q, "order"):
             q = q.order("id")
         return q

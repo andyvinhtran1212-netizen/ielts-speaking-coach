@@ -1637,10 +1637,14 @@ def _persist_submit_body_answers(
     answers: list[_SubmitAnswerItem],
     now: datetime,
 ) -> None:
-    """Persist any answers carried in the submit body so a 503 retry never loses unsaved inputs."""
-    if not answers:
+    """Persist in-range answers carried in the submit body so a 503 retry never loses unsaved inputs."""
+    deduped = {
+        int(a.q_num): (a.user_answer or "")
+        for a in (answers or [])
+        if 1 <= int(a.q_num) <= 40
+    }
+    if not deduped:
         return
-    deduped = {int(a.q_num): (a.user_answer or "") for a in answers}
     answered_at = now.isoformat()
     rows = [
         {
@@ -1772,8 +1776,8 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         )
         q_rows = q_res.data or []
         def _fail_reimport_503(reason: str) -> None:
-            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
             _persist_submit_body_answers(attempt_id, attempt, body.answers, now)
+            logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
             raise HTTPException(
                 503,
                 "Đề đang được cập nhật. Các câu trả lời của bạn đã được lưu. Hãy nộp lại sau ít phút.",

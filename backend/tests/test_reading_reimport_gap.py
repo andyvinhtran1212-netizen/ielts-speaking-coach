@@ -127,6 +127,10 @@ class _FakeQuery:
             upserted = []
             for item in items:
                 row = dict(item)
+                if self.table == "reading_attempt_answers":
+                    qn = row.get("q_num")
+                    if not isinstance(qn, int) or qn < 1 or qn > 40:
+                        raise RuntimeError(f"23514 reading_attempt_answers q_num check failed: {qn!r}")
                 existing = next(
                     (
                         r
@@ -443,6 +447,46 @@ def test_submit_503_persists_body_only_answers_for_retry(monkeypatch):
     # After reload, learner retries submit with empty body; persisted answer still grades.
     db.rows["reading_questions"].append(_q_row("p1", 1, "TRUE"))
     out = rs._submit_reading_test_attempt_sync("att-body", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
+    assert out["score"] == 1
+    assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
+
+
+def test_submit_503_filters_out_of_range_qnums_and_keeps_valid_body_answers(monkeypatch):
+    now = datetime.now(timezone.utc)
+    attempt = {
+        "id": "att-mixed-qnum",
+        "test_id": "test-uuid-1",
+        "status": "in_progress",
+        "started_at": _iso(now - timedelta(minutes=10)),
+        "resume_expires_at": _iso(now + timedelta(hours=23)),
+        "sitting_id": None,
+        "submitted_at": None,
+    }
+    test_row = {"id": "test-uuid-1", "test_id": "CAM-1", "time_limit_minutes": 60, "module": "academic"}
+    db = _FakeDB({
+        "reading_test_attempts": [attempt],
+        "reading_passages": [{"id": "p1", "test_id": "test-uuid-1", "library": "l3_test", "passage_order": 1}],
+        "reading_questions": [],
+        "reading_attempt_answers": [],
+    })
+    _wire_submit(monkeypatch, db, attempt, test_row)
+
+    with pytest.raises(HTTPException) as exc:
+        rs._submit_reading_test_attempt_sync(
+            "att-mixed-qnum",
+            rs._SubmitRequest(answers=[
+                rs._SubmitAnswerItem(q_num=1, user_answer="TRUE"),
+                rs._SubmitAnswerItem(q_num=41, user_answer="EXTRA"),
+            ]),
+            {"id": "u1"},
+            None,
+        )
+    assert exc.value.status_code == 503
+    assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
+    assert [(r["q_num"], r["user_answer"]) for r in db.rows["reading_attempt_answers"]] == [(1, "TRUE")]
+
+    db.rows["reading_questions"].append(_q_row("p1", 1, "TRUE"))
+    out = rs._submit_reading_test_attempt_sync("att-mixed-qnum", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
     assert out["score"] == 1
     assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
 
