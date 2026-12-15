@@ -1631,39 +1631,11 @@ async def submit_reading_test_attempt(
     )
 
 
-def _persist_submit_body_answers(
-    attempt_id: str,
-    attempt: dict,
-    answers: list[_SubmitAnswerItem],
-    now: datetime,
-) -> None:
-    """Persist in-range answers carried in the submit body so a 503 retry never loses unsaved inputs."""
-    deduped = {
-        int(a.q_num): (a.user_answer or "")
-        for a in (answers or [])
-        if 1 <= int(a.q_num) <= 40
-    }
-    if not deduped:
-        return
-    answered_at = now.isoformat()
-    rows = [
-        {
-            "attempt_id": attempt_id,
-            "q_num": qn,
-            "user_answer": ua,
-            "answered_at": answered_at,
-        }
-        for qn, ua in sorted(deduped.items())
-    ]
-    try:
-        supabase_admin.table("reading_attempt_answers").upsert(
-            rows, on_conflict="attempt_id,q_num"
-        ).execute()
-    except Exception as exc:
-        if is_active_player_expired_error(exc):
-            require_resume_active(attempt)
-            raise HTTPException(410, "Attempt đã hết thời gian tiếp tục.") from exc
-        raise
+_REIMPORT_IN_PROGRESS_DETAIL = (
+    "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
+    "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
+    "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
+)
 
 
 def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
@@ -1776,12 +1748,8 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         )
         q_rows = q_res.data or []
         def _fail_reimport_503(reason: str) -> None:
-            _persist_submit_body_answers(attempt_id, attempt, body.answers, now)
             logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
-            raise HTTPException(
-                503,
-                "Đề đang được cập nhật. Các câu trả lời của bạn đã được lưu. Hãy nộp lại sau ít phút.",
-            )
+            raise HTTPException(503, _REIMPORT_IN_PROGRESS_DETAIL)
 
         passage_ids_with_questions = {
             row.get("passage_id") for row in q_rows if row.get("passage_id") is not None

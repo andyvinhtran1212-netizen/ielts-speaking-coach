@@ -284,9 +284,14 @@ def test_submit_returns_503_and_keeps_in_progress_when_any_l3_passage_has_zero_q
     with pytest.raises(HTTPException) as exc:
         rs._submit_reading_test_attempt_sync("att-1", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
     assert exc.value.status_code == 503
-    assert exc.value.detail == "Đề đang được cập nhật. Các câu trả lời của bạn đã được lưu. Hãy nộp lại sau ít phút."
+    assert exc.value.detail == (
+        "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
+        "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
+        "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
+    )
     assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
     assert db.writes("reading_test_attempts") == []
+    assert db.writes("reading_attempt_answers") == []
 
 
 def test_submit_returns_503_when_answer_key_is_empty(monkeypatch):
@@ -410,10 +415,10 @@ def test_submit_retry_after_503_succeeds_within_hard_deadline(monkeypatch):
     assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
 
 
-def test_submit_503_persists_body_only_answers_for_retry(monkeypatch):
+def test_submit_503_does_not_overwrite_newer_saved_answer(monkeypatch):
     now = datetime.now(timezone.utc)
     attempt = {
-        "id": "att-body",
+        "id": "att-newer",
         "test_id": "test-uuid-1",
         "status": "in_progress",
         "started_at": _iso(now - timedelta(minutes=10)),
@@ -426,68 +431,97 @@ def test_submit_503_persists_body_only_answers_for_retry(monkeypatch):
         "reading_test_attempts": [attempt],
         "reading_passages": [{"id": "p1", "test_id": "test-uuid-1", "library": "l3_test", "passage_order": 1}],
         "reading_questions": [],
-        "reading_attempt_answers": [],
+        "reading_attempt_answers": [
+            {"attempt_id": "att-newer", "q_num": 1, "user_answer": "TRUE"},
+        ],
     })
     _wire_submit(monkeypatch, db, attempt, test_row)
 
+    # Stale submit body carries an older value for q_num=1 plus extra/out-of-range answers.
     with pytest.raises(HTTPException) as exc:
         rs._submit_reading_test_attempt_sync(
-            "att-body",
-            rs._SubmitRequest(answers=[rs._SubmitAnswerItem(q_num=1, user_answer="TRUE")]),
-            {"id": "u1"},
-            None,
-        )
-    assert exc.value.status_code == 503
-    assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
-    assert db.rows["reading_test_attempts"][0]["submitted_at"] is None
-    assert [
-        (r["q_num"], r["user_answer"]) for r in db.rows["reading_attempt_answers"]
-    ] == [(1, "TRUE")]
-
-    # After reload, learner retries submit with empty body; persisted answer still grades.
-    db.rows["reading_questions"].append(_q_row("p1", 1, "TRUE"))
-    out = rs._submit_reading_test_attempt_sync("att-body", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
-    assert out["score"] == 1
-    assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
-
-
-def test_submit_503_filters_out_of_range_qnums_and_keeps_valid_body_answers(monkeypatch):
-    now = datetime.now(timezone.utc)
-    attempt = {
-        "id": "att-mixed-qnum",
-        "test_id": "test-uuid-1",
-        "status": "in_progress",
-        "started_at": _iso(now - timedelta(minutes=10)),
-        "resume_expires_at": _iso(now + timedelta(hours=23)),
-        "sitting_id": None,
-        "submitted_at": None,
-    }
-    test_row = {"id": "test-uuid-1", "test_id": "CAM-1", "time_limit_minutes": 60, "module": "academic"}
-    db = _FakeDB({
-        "reading_test_attempts": [attempt],
-        "reading_passages": [{"id": "p1", "test_id": "test-uuid-1", "library": "l3_test", "passage_order": 1}],
-        "reading_questions": [],
-        "reading_attempt_answers": [],
-    })
-    _wire_submit(monkeypatch, db, attempt, test_row)
-
-    with pytest.raises(HTTPException) as exc:
-        rs._submit_reading_test_attempt_sync(
-            "att-mixed-qnum",
+            "att-newer",
             rs._SubmitRequest(answers=[
-                rs._SubmitAnswerItem(q_num=1, user_answer="TRUE"),
+                rs._SubmitAnswerItem(q_num=1, user_answer="FALSE"),
+                rs._SubmitAnswerItem(q_num=2, user_answer="NOT GIVEN"),
                 rs._SubmitAnswerItem(q_num=41, user_answer="EXTRA"),
             ]),
             {"id": "u1"},
             None,
         )
     assert exc.value.status_code == 503
+    assert exc.value.detail == rs._REIMPORT_IN_PROGRESS_DETAIL
     assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
-    assert [(r["q_num"], r["user_answer"]) for r in db.rows["reading_attempt_answers"]] == [(1, "TRUE")]
+    assert db.rows["reading_test_attempts"][0]["submitted_at"] is None
+    assert db.writes("reading_attempt_answers") == []
+    assert db.writes("reading_test_attempts") == []
+    assert [
+        (r["q_num"], r["user_answer"]) for r in db.rows["reading_attempt_answers"]
+    ] == [(1, "TRUE")]
 
+    # After re-import completes and page reloads (empty submit body), retry grades newer saved "TRUE".
     db.rows["reading_questions"].append(_q_row("p1", 1, "TRUE"))
-    out = rs._submit_reading_test_attempt_sync("att-mixed-qnum", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
+    out = rs._submit_reading_test_attempt_sync("att-newer", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
     assert out["score"] == 1
+    assert out["max_score"] == 1
+    assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
+
+
+def test_submit_503_does_not_resurrect_explicitly_cleared_answer(monkeypatch):
+    now = datetime.now(timezone.utc)
+    attempt = {
+        "id": "att-cleared",
+        "test_id": "test-uuid-1",
+        "status": "in_progress",
+        "started_at": _iso(now - timedelta(minutes=10)),
+        "resume_expires_at": _iso(now + timedelta(hours=23)),
+        "sitting_id": None,
+        "submitted_at": None,
+    }
+    test_row = {"id": "test-uuid-1", "test_id": "CAM-1", "time_limit_minutes": 60, "module": "academic"}
+    db = _FakeDB({
+        "reading_test_attempts": [attempt],
+        "reading_passages": [{"id": "p1", "test_id": "test-uuid-1", "library": "l3_test", "passage_order": 1}],
+        "reading_questions": [],
+        "reading_attempt_answers": [
+            {"attempt_id": "att-cleared", "q_num": 1, "user_answer": "TRUE"},
+            {"attempt_id": "att-cleared", "q_num": 2, "user_answer": ""},
+        ],
+    })
+    _wire_submit(monkeypatch, db, attempt, test_row)
+
+    # Stale submit body sends an old non-empty value for explicitly cleared q_num=2.
+    with pytest.raises(HTTPException) as exc:
+        rs._submit_reading_test_attempt_sync(
+            "att-cleared",
+            rs._SubmitRequest(answers=[
+                rs._SubmitAnswerItem(q_num=2, user_answer="OLD_VAL"),
+            ]),
+            {"id": "u1"},
+            None,
+        )
+    assert exc.value.status_code == 503
+    assert exc.value.detail == rs._REIMPORT_IN_PROGRESS_DETAIL
+    assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
+    assert db.writes("reading_attempt_answers") == []
+    assert db.writes("reading_test_attempts") == []
+    assert [
+        (r["q_num"], r["user_answer"]) for r in db.rows["reading_attempt_answers"]
+    ] == [(1, "TRUE"), (2, "")]
+
+    # After re-import completes (with q2 key = "OLD_VAL"), retry grades cleared "" (not resurrected "OLD_VAL").
+    db.rows["reading_questions"].extend([
+        _q_row("p1", 1, "TRUE"),
+        _q_row("p1", 2, "OLD_VAL"),
+    ])
+    out = rs._submit_reading_test_attempt_sync("att-cleared", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
+    assert out["score"] == 1
+    assert out["max_score"] == 2
+    details_by_q = {d["q_num"]: d for d in out["per_question"]}
+    assert details_by_q[1]["user_answer"] == "TRUE"
+    assert details_by_q[1]["correct"] is True
+    assert details_by_q[2]["user_answer"] == ""
+    assert details_by_q[2]["correct"] is False
     assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
 
 
