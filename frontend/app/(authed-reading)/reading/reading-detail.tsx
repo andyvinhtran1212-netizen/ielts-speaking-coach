@@ -332,6 +332,18 @@ function ReadingDetailState({
   );
 }
 
+function skimTimerMinutes(wordCount: number | null | undefined): number {
+  if (typeof wordCount !== 'number' || !Number.isFinite(wordCount) || wordCount <= 0) return 2;
+  return Math.min(3, Math.max(1, Math.ceil(wordCount / 300)));
+}
+
+function formatSkimClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
 function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version, warnUnsavedOnMount }: {
   accountKey: string | null;
   embedded: boolean;
@@ -369,6 +381,18 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const correct = detail.questions.filter((question) => results[question.qNum]?.correct).length;
   const checkedCount = detail.questions.filter((question) => Boolean(results[question.qNum])).length;
   const allChecked = detail.questions.length > 0 && checkedCount === detail.questions.length;
+  const isSkimmingSkill = library === 'skill' && detail.skillFocus === 'skimming';
+  const skimMinutes = skimTimerMinutes(detail.wordCount);
+  const skimDurationSeconds = skimMinutes * 60;
+  const [skimEnabled, setSkimEnabled] = useState(false);
+  const [skimRemaining, setSkimRemaining] = useState(skimDurationSeconds);
+  const [skimCollapsed, setSkimCollapsed] = useState(false);
+  const [skimAnnouncement, setSkimAnnouncement] = useState('');
+  const skimRemainingRef = useRef(skimDurationSeconds);
+  const skimMoveFocusRef = useRef(false);
+  const skimToggleRef = useRef<HTMLButtonElement>(null);
+  const skimReopenRef = useRef<HTMLButtonElement>(null);
+  const prevAllCheckedRef = useRef(allChecked);
 
   useLayoutEffect(() => {
     active.current = true;
@@ -461,8 +485,77 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     setResults({});
     setEvidenceSelection(null);
     setNextState({ status: 'idle' });
+    setSkimEnabled(false);
+    setSkimCollapsed(false);
+    skimRemainingRef.current = skimDurationSeconds;
+    setSkimRemaining(skimDurationSeconds);
+    setSkimAnnouncement('');
+    skimMoveFocusRef.current = false;
     setRetryGeneration((generation) => generation + 1);
   };
+
+  const toggleSkimMode = () => {
+    if (!isSkimmingSkill || !isCurrent()) return;
+    if (skimEnabled) {
+      setSkimEnabled(false);
+      setSkimCollapsed(false);
+      skimRemainingRef.current = skimDurationSeconds;
+      setSkimRemaining(skimDurationSeconds);
+      setSkimAnnouncement('');
+      skimMoveFocusRef.current = false;
+      return;
+    }
+    skimRemainingRef.current = skimDurationSeconds;
+    setSkimRemaining(skimDurationSeconds);
+    setSkimCollapsed(false);
+    setSkimAnnouncement('');
+    skimMoveFocusRef.current = false;
+    setSkimEnabled(true);
+  };
+
+  const reopenSkimFromButton = () => {
+    if (!isCurrent()) return;
+    setSkimCollapsed(false);
+    setSkimEnabled(false);
+    skimRemainingRef.current = skimDurationSeconds;
+    setSkimRemaining(skimDurationSeconds);
+    setSkimAnnouncement('');
+    skimMoveFocusRef.current = false;
+    skimToggleRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!isSkimmingSkill || !skimEnabled) return undefined;
+    const id = window.setInterval(() => {
+      if (skimRemainingRef.current <= 0) return;
+      const next = skimRemainingRef.current - 1;
+      skimRemainingRef.current = next;
+      setSkimRemaining(next);
+      if (next === 30) {
+        setSkimAnnouncement('Còn 30 giây đọc lướt.');
+      } else if (next === 0) {
+        const activeEl = document.activeElement;
+        skimMoveFocusRef.current = Boolean(activeEl && articleRef.current?.contains(activeEl));
+        setSkimCollapsed(true);
+        setSkimAnnouncement('Đã hết giờ đọc lướt. Bài đọc đã thu lại; bạn vẫn có thể mở lại bài bất cứ lúc nào.');
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isSkimmingSkill, skimEnabled]);
+
+  useEffect(() => {
+    if (!skimCollapsed || !skimMoveFocusRef.current) return;
+    skimMoveFocusRef.current = false;
+    skimReopenRef.current?.focus();
+  }, [skimCollapsed]);
+
+  useEffect(() => {
+    if (!prevAllCheckedRef.current && allChecked && skimCollapsed) {
+      setSkimCollapsed(false);
+    }
+    prevAllCheckedRef.current = allChecked;
+  }, [allChecked, skimCollapsed]);
 
   useEffect(() => {
     if (retryGeneration === 0 || !detail.questions.length) return;
@@ -601,7 +694,38 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
               <div className="rv-detail__heading">
                 <div className="rv-detail__copy">
                   <p className="rv-kicker">{kicker}</p>
-                  {library === 'skill' && detail.skillFocus && <div className="rv-skill-banner">Kỹ năng trọng tâm · {SKILL_LABEL[detail.skillFocus] || detail.skillFocus}</div>}
+                  {library === 'skill' && detail.skillFocus && (
+                    <div className="rv-skill-row">
+                      <div className="rv-skill-banner">Kỹ năng trọng tâm · {SKILL_LABEL[detail.skillFocus] || detail.skillFocus}</div>
+                      {isSkimmingSkill && (
+                        <div className="rv-skim-controls">
+                          <button
+                            aria-checked={skimEnabled}
+                            className={`rv-skim-toggle${skimEnabled ? ' is-active' : ''}`}
+                            onClick={toggleSkimMode}
+                            ref={skimToggleRef}
+                            role="switch"
+                            type="button"
+                          >
+                            ⏱ Luyện có giờ · {skimMinutes} phút
+                          </button>
+                          {skimEnabled && (
+                            <span
+                              aria-label={`Thời gian đọc lướt còn ${formatSkimClock(skimRemaining)}`}
+                              aria-live="off"
+                              className={`rv-skim-timer${skimRemaining <= 30 && skimRemaining > 0 ? ' is-warning' : ''}${skimRemaining === 0 ? ' is-expired' : ''}`}
+                              role="timer"
+                            >
+                              {formatSkimClock(skimRemaining)}
+                            </span>
+                          )}
+                          <span aria-live="polite" className="rv-sr-only" role="status">
+                            {skimAnnouncement}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <h1 className="rv-passage__title">{detail.title}</h1>
                   {detail.topics.length > 0 && <div className="rv-detail__topics" aria-label="Chủ đề bài luyện">{detail.topics.map((topic) => <span key={topic}>{readingTopicLabel(topic)}</span>)}</div>}
                 </div>
@@ -615,7 +739,22 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
             <div className={`rv-passage-layout${detail.questions.length ? '' : ' rv-passage-layout--reading-only'}`}>
               <article className="rv-reader" aria-label={library === 'vocab' ? 'Nội dung bài đọc' : 'Nội dung bài luyện'} ref={articleRef}>
                 <header className="rv-reader__head"><p>Bài đọc</p><span>{library === 'vocab' ? 'Chạm vào từ gạch chân để xem nghĩa trong ngữ cảnh.' : 'Đọc theo mục tiêu kỹ năng, sau đó kiểm tra từng câu.'}</span></header>
-                <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} />
+                {skimCollapsed && (
+                  <div className="rv-skim-collapsed">
+                    <p>Bài đọc đã thu lại · trả lời theo ý chính bạn nhớ</p>
+                    <button
+                      className="rv-skim-reopen"
+                      onClick={reopenSkimFromButton}
+                      ref={skimReopenRef}
+                      type="button"
+                    >
+                      Mở lại bài
+                    </button>
+                  </div>
+                )}
+                <div className="rv-reader__panes" hidden={skimCollapsed}>
+                  <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} />
+                </div>
               </article>
               {detail.questions.length > 0 && (
                 <aside className="rv-questions" aria-label={heading} ref={questionsAsideRef}>
@@ -640,7 +779,10 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                       isCurrent={isCurrent}
                       onAnswer={(value) => changeAnswer(question.qNum, value)}
                       onResult={acceptResult}
-                      onLocate={(qNum, evidence) => setEvidenceSelection({ qNum, evidence, generation: (evidenceSelection?.generation || 0) + 1 })}
+                      onLocate={(qNum, evidence) => {
+                        if (skimCollapsed) setSkimCollapsed(false);
+                        setEvidenceSelection({ qNum, evidence, generation: (evidenceSelection?.generation || 0) + 1 });
+                      }}
                       question={question}
                       slug={detail.slug}
                       sourceSha256={detail.sourceSha256}
