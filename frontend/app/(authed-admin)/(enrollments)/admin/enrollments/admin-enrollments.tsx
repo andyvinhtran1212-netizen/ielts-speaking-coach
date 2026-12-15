@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, Field, StatusBanner } from '@/components/admin-directory-ui';
-
-type Banner = { kind: 'success' | 'error'; text: string };
 import {
   cancelEnrollmentOrder,
   confirmEnrollmentOrder,
@@ -35,6 +33,7 @@ import {
 } from '@/lib/admin-enrollments-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+type Banner = { kind: 'success' | 'error'; text: string };
 type ActionDialogKind = 'confirm' | 'request_info' | 'cancel' | null;
 
 type ConfirmDraft = {
@@ -53,6 +52,8 @@ type CancelDraft = {
   message: string;
   confirmOrderCode: string;
 };
+
+const MAX_SEARCH_LENGTH = 254;
 
 function statusBadgeClass(status: string): string {
   if (status === 'confirmed') return 'eo-badge eo-badge--ok';
@@ -73,6 +74,15 @@ function buyerEmailLabel(order: AdminOrderView): string {
   return order.user?.email || '—';
 }
 
+function queryKeyFor(filterKey: string, search: string): string {
+  return `${filterKey}::${search}`;
+}
+
+function isValidationHttpError(caught: unknown): boolean {
+  const status = (caught as { status?: number } | null)?.status;
+  return status === 422;
+}
+
 export function AdminEnrollments() {
   const profile = useAdminProfile();
   const [apiReady, setApiReady] = useState(false);
@@ -80,10 +90,12 @@ export function AdminEnrollments() {
   const [filterKey, setFilterKey] = useState<string>('transfer_reported');
   const [searchInput, setSearchInput] = useState<string>('');
   const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   const [counts, setCounts] = useState<AdminOrderCounts>({});
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadedQueryKey, setLoadedQueryKey] = useState<string>('');
   const [listLoading, setListLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
 
@@ -95,6 +107,7 @@ export function AdminEnrollments() {
   const [pageBanner, setPageBanner] = useState<Banner | null>(null);
 
   const [dialogKind, setDialogKind] = useState<ActionDialogKind>(null);
+  const [dialogOrder, setDialogOrder] = useState<AdminOrderDetail | null>(null);
   const [dialogBusy, setDialogBusy] = useState<boolean>(false);
   const [dialogError, setDialogError] = useState<Banner | null>(null);
 
@@ -117,6 +130,18 @@ export function AdminEnrollments() {
   const listSeqRef = useRef(0);
   const countsSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
+  const dialogSubmittingRef = useRef(false);
+  const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
+  const activeFilterRef = useRef(filterKey);
+  const activeSearchRef = useRef(appliedSearch);
+  const selectedIdRef = useRef(selectedId);
+  const loadedQueryRef = useRef(loadedQueryKey);
+
+  activeFilterRef.current = filterKey;
+  activeSearchRef.current = appliedSearch;
+  selectedIdRef.current = selectedId;
+  loadedQueryRef.current = loadedQueryKey;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -150,7 +175,7 @@ export function AdminEnrollments() {
     try {
       const next = await getOrderCounts(signal);
       if (!mountedRef.current || signal?.aborted || seq !== countsSeqRef.current) return false;
-      setCounts(next || {});
+      setCounts(next);
       return true;
     } catch (caught) {
       if (!mountedRef.current || signal?.aborted || seq !== countsSeqRef.current) return false;
@@ -164,22 +189,35 @@ export function AdminEnrollments() {
     async (
       nextFilter: string,
       nextSearch: string,
-      opts: { signal?: AbortSignal; preserveBanner?: boolean } = {},
+      opts: { signal?: AbortSignal; preserveBanner?: boolean; keepExistingRows?: boolean } = {},
     ): Promise<boolean> => {
       const seq = ++listSeqRef.current;
+      const key = queryKeyFor(nextFilter, nextSearch);
       setListLoading(true);
+      setLoadingMore(false);
+      if (!opts.keepExistingRows) {
+        setOrders([]);
+        setNextCursor(null);
+        setLoadedQueryKey('');
+        loadedQueryRef.current = '';
+      }
       if (!opts.preserveBanner) setPageBanner(null);
       try {
         const res = await listEnrollmentOrders(adminOrdersQuery(nextFilter, nextSearch, null), opts.signal);
         if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) return false;
-        const items = Array.isArray(res?.items) ? res.items : [];
-        setOrders(items);
-        setNextCursor(res?.next_cursor ?? null);
+        setOrders(res.items);
+        setNextCursor(res.next_cursor ?? null);
+        setLoadedQueryKey(key);
+        loadedQueryRef.current = key;
         setListLoading(false);
         return true;
       } catch (caught) {
         if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) return false;
         const { text } = adminOrderErrorText(caught, 'tải danh sách đơn');
+        setOrders([]);
+        setNextCursor(null);
+        setLoadedQueryKey('');
+        loadedQueryRef.current = '';
         setPageBanner({ kind: 'error', text });
         setListLoading(false);
         return false;
@@ -211,8 +249,16 @@ export function AdminEnrollments() {
   useEffect(() => {
     if (!apiReady) return;
     const ac = new AbortController();
-    void loadCounts(ac.signal);
-    void loadOrders(filterKey, appliedSearch, { signal: ac.signal });
+    void (async () => {
+      const [countsOk, listOk] = await Promise.all([
+        loadCounts(ac.signal),
+        loadOrders(filterKey, appliedSearch, { signal: ac.signal, preserveBanner: true }),
+      ]);
+      if (!mountedRef.current || ac.signal.aborted) return;
+      if (countsOk && listOk) {
+        setPageBanner(null);
+      }
+    })();
     return () => ac.abort();
   }, [apiReady, filterKey, appliedSearch, loadCounts, loadOrders]);
 
@@ -229,34 +275,46 @@ export function AdminEnrollments() {
   }, [apiReady, selectedId, loadDetail]);
 
   const refreshWorkspace = useCallback(
-    async (targetOrderId: string | null, successText?: string) => {
+    async (
+      targetOrderId: string | null = selectedIdRef.current,
+      successText?: string,
+      opts: { preserveBanner?: boolean } = {},
+    ) => {
+      const currentFilter = activeFilterRef.current;
+      const currentSearch = activeSearchRef.current;
       const [countsOk, listOk, detailOk] = await Promise.all([
         loadCounts(),
-        loadOrders(filterKey, appliedSearch, { preserveBanner: true }),
+        loadOrders(currentFilter, currentSearch, { preserveBanner: true, keepExistingRows: true }),
         targetOrderId ? loadDetail(targetOrderId) : Promise.resolve(true),
       ]);
       if (!mountedRef.current) return;
-      if (successText && countsOk && listOk && detailOk) {
-        setPageBanner({ kind: 'success', text: successText });
+      if (opts.preserveBanner) return;
+      if (countsOk && listOk && detailOk) {
+        setPageBanner(successText ? { kind: 'success', text: successText } : null);
       }
     },
-    [appliedSearch, filterKey, loadCounts, loadDetail, loadOrders],
+    [loadCounts, loadDetail, loadOrders],
   );
 
+  const currentQueryKey = queryKeyFor(filterKey, appliedSearch);
+
   async function handleLoadMore() {
-    if (!nextCursor || loadingMore) return;
+    if (!nextCursor || loadingMore || listLoading) return;
+    const keyAtStart = currentQueryKey;
+    if (loadedQueryRef.current !== keyAtStart) return;
     const seq = listSeqRef.current;
     setLoadingMore(true);
     setPageBanner(null);
     try {
       const res = await listEnrollmentOrders(adminOrdersQuery(filterKey, appliedSearch, nextCursor));
-      if (!mountedRef.current || seq !== listSeqRef.current) return;
-      const appended = Array.isArray(res?.items) ? res.items : [];
+      if (!mountedRef.current || seq !== listSeqRef.current || loadedQueryRef.current !== keyAtStart) {
+        return;
+      }
       setOrders((prev) => {
         const seen = new Set(prev.map((item) => item.id));
-        return [...prev, ...appended.filter((item) => !seen.has(item.id))];
+        return [...prev, ...res.items.filter((item) => !seen.has(item.id))];
       });
-      setNextCursor(res?.next_cursor ?? null);
+      setNextCursor(res.next_cursor ?? null);
     } catch (caught) {
       if (!mountedRef.current || seq !== listSeqRef.current) return;
       const { text } = adminOrderErrorText(caught, 'tải thêm đơn');
@@ -269,8 +327,13 @@ export function AdminEnrollments() {
   function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = searchInput.trim();
+    if (trimmed.length > MAX_SEARCH_LENGTH) {
+      setSearchError(`Từ khoá tìm kiếm tối đa ${MAX_SEARCH_LENGTH} ký tự.`);
+      return;
+    }
+    setSearchError(null);
     if (trimmed === appliedSearch) {
-      void loadOrders(filterKey, trimmed);
+      void refreshWorkspace(selectedId);
       return;
     }
     setAppliedSearch(trimmed);
@@ -278,11 +341,13 @@ export function AdminEnrollments() {
 
   function handleClearSearch() {
     setSearchInput('');
+    setSearchError(null);
     setAppliedSearch('');
   }
 
   function openActionDialog(kind: Exclude<ActionDialogKind, null>) {
-    if (!detail) return;
+    if (!detail || dialogSubmittingRef.current) return;
+    setDialogOrder(detail);
     setDialogError(null);
     if (kind === 'confirm') {
       setConfirmDraft({ receivedVndRaw: '', note: '', allowExpired: false });
@@ -295,82 +360,103 @@ export function AdminEnrollments() {
   }
 
   function closeActionDialog() {
-    if (dialogBusy) return;
+    if (dialogSubmittingRef.current || dialogBusy) return;
     setDialogKind(null);
+    setDialogOrder(null);
     setDialogError(null);
+  }
+
+  async function runOrderAction(
+    targetOrder: AdminOrderDetail | null,
+    actionLabel: string,
+    buildAndCall: (order: AdminOrderDetail) => Promise<boolean>,
+    successMessage: (order: AdminOrderDetail) => string,
+  ) {
+    if (!targetOrder || dialogSubmittingRef.current) return;
+    dialogSubmittingRef.current = true;
+    setDialogBusy(true);
+    setDialogError(null);
+    try {
+      const submitted = await buildAndCall(targetOrder);
+      if (!submitted || !mountedRef.current) return;
+      setDialogKind(null);
+      setDialogOrder(null);
+      await refreshWorkspace(targetOrder.id, successMessage(targetOrder));
+      if (mountedRef.current) detailHeadingRef.current?.focus();
+    } catch (caught) {
+      if (!mountedRef.current) return;
+      const { stepUp, text } = adminOrderErrorText(caught, actionLabel);
+      setDialogError({ kind: 'error', text });
+      // On ambiguous outcomes (409 transition conflict, 5xx, or network failure),
+      // reload canonical server truth so a committed write is visible before any retry.
+      if (!stepUp && !isValidationHttpError(caught)) {
+        void refreshWorkspace(targetOrder.id, undefined, { preserveBanner: true });
+      }
+    } finally {
+      dialogSubmittingRef.current = false;
+      if (mountedRef.current) setDialogBusy(false);
+    }
   }
 
   async function handleConfirmSubmit() {
-    if (!detail || dialogBusy) return;
-    const parsed = validateConfirmDraft(detail, confirmDraft);
-    if (!parsed.ok) {
-      setDialogError({ kind: 'error', text: parsed.error });
-      return;
-    }
-    setDialogBusy(true);
-    setDialogError(null);
-    try {
-      await confirmEnrollmentOrder(detail.id, parsed.body);
-      if (!mountedRef.current) return;
-      setDialogKind(null);
-      await refreshWorkspace(detail.id, `Đã xác nhận đơn ${detail.order_code}.`);
-    } catch (caught) {
-      if (!mountedRef.current) return;
-      const { text } = adminOrderErrorText(caught, 'xác nhận đơn');
-      setDialogError({ kind: 'error', text });
-    } finally {
-      if (mountedRef.current) setDialogBusy(false);
-    }
+    await runOrderAction(
+      dialogOrder,
+      'xác nhận đơn',
+      async (order) => {
+        const parsed = validateConfirmDraft(order, confirmDraft);
+        if (!parsed.ok) {
+          setDialogError({ kind: 'error', text: parsed.error });
+          return false;
+        }
+        await confirmEnrollmentOrder(order.id, parsed.body);
+        return true;
+      },
+      (order) => `Đã xác nhận đơn ${order.order_code}.`,
+    );
   }
 
   async function handleRequestInfoSubmit() {
-    if (!detail || dialogBusy) return;
-    const parsed = validateRequestInfoDraft(detail, requestInfoDraft);
-    if (!parsed.ok) {
-      setDialogError({ kind: 'error', text: parsed.error });
-      return;
-    }
-    setDialogBusy(true);
-    setDialogError(null);
-    try {
-      await requestOrderInfo(detail.id, parsed.body);
-      if (!mountedRef.current) return;
-      setDialogKind(null);
-      await refreshWorkspace(detail.id, `Đã gửi yêu cầu bổ sung cho đơn ${detail.order_code}.`);
-    } catch (caught) {
-      if (!mountedRef.current) return;
-      const { text } = adminOrderErrorText(caught, 'gửi yêu cầu bổ sung');
-      setDialogError({ kind: 'error', text });
-    } finally {
-      if (mountedRef.current) setDialogBusy(false);
-    }
+    await runOrderAction(
+      dialogOrder,
+      'gửi yêu cầu bổ sung',
+      async (order) => {
+        const parsed = validateRequestInfoDraft(order, requestInfoDraft);
+        if (!parsed.ok) {
+          setDialogError({ kind: 'error', text: parsed.error });
+          return false;
+        }
+        await requestOrderInfo(order.id, parsed.body);
+        return true;
+      },
+      (order) => `Đã gửi yêu cầu bổ sung cho đơn ${order.order_code}.`,
+    );
   }
 
   async function handleCancelSubmit() {
-    if (!detail || dialogBusy) return;
-    const parsed = validateCancelDraft(detail, cancelDraft);
-    if (!parsed.ok) {
-      setDialogError({ kind: 'error', text: parsed.error });
-      return;
-    }
-    setDialogBusy(true);
-    setDialogError(null);
-    try {
-      await cancelEnrollmentOrder(detail.id, parsed.body);
-      if (!mountedRef.current) return;
-      setDialogKind(null);
-      await refreshWorkspace(detail.id, `Đã huỷ đơn ${detail.order_code}.`);
-    } catch (caught) {
-      if (!mountedRef.current) return;
-      const { text } = adminOrderErrorText(caught, 'huỷ đơn');
-      setDialogError({ kind: 'error', text });
-    } finally {
-      if (mountedRef.current) setDialogBusy(false);
-    }
+    await runOrderAction(
+      dialogOrder,
+      'huỷ đơn',
+      async (order) => {
+        const parsed = validateCancelDraft(order, cancelDraft);
+        if (!parsed.ok) {
+          setDialogError({ kind: 'error', text: parsed.error });
+          return false;
+        }
+        await cancelEnrollmentOrder(order.id, parsed.body);
+        return true;
+      },
+      (order) => `Đã huỷ đơn ${order.order_code}.`,
+    );
   }
 
+  const canLoadMore = Boolean(nextCursor) && loadedQueryKey === currentQueryKey && !listLoading;
+  const confirmHint =
+    dialogOrder?.received_vnd != null
+      ? `Để trống để giữ nguyên số tiền đã ghi nhận (${formatAdminVnd(dialogOrder.received_vnd)}); nếu học viên đã chuyển bù, hãy nhập tổng số tiền đã nhận.`
+      : `Để trống nếu không ghi số khác; mặc định hệ thống dùng học phí (${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}).`;
+
   return (
-    <main className="eo-shell">
+    <div className="eo-shell">
       <header className="eo-header">
         <div>
           <h1>Đơn đăng ký</h1>
@@ -403,7 +489,7 @@ export function AdminEnrollments() {
         }
       />
 
-      <div className="eo-tabs" role="tablist" aria-label="Bộ lọc trạng thái đơn đăng ký">
+      <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
           const isActive = filterKey === tab.key;
           const countValue = tab.countKey ? counts[tab.countKey] : undefined;
@@ -411,8 +497,7 @@ export function AdminEnrollments() {
             <button
               key={tab.key}
               type="button"
-              role="tab"
-              aria-selected={isActive}
+              aria-pressed={isActive}
               className={`eo-tab${isActive ? ' is-active' : ''}`}
               onClick={() => setFilterKey(tab.key)}
             >
@@ -425,12 +510,18 @@ export function AdminEnrollments() {
 
       <form className="eo-search" onSubmit={handleSearchSubmit}>
         <div className="eo-search__field">
-          <Field label="Tìm theo email chính xác hoặc mã đơn">
+          <Field
+            label="Tìm theo email chính xác hoặc mã đơn"
+            hint={searchError ?? undefined}
+          >
             <input
               id="eo-search-input"
               type="search"
               value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
+              onChange={(event) => {
+                setSearchInput(event.target.value);
+                if (searchError) setSearchError(null);
+              }}
               placeholder="Ví dụ: hocvien@example.com hoặc AVER-AB12CD"
             />
           </Field>
@@ -507,7 +598,7 @@ export function AdminEnrollments() {
             </div>
           )}
 
-          {nextCursor && (
+          {canLoadMore && (
             <div className="eo-pager">
               <span>Còn đơn tiếp theo</span>
               <button
@@ -523,7 +614,9 @@ export function AdminEnrollments() {
         </section>
 
         <section className="eo-panel" aria-label="Chi tiết đơn đăng ký">
-          <h2>Chi tiết đơn</h2>
+          <h2 ref={detailHeadingRef} tabIndex={-1}>
+            Chi tiết đơn
+          </h2>
           {!selectedId ? (
             <p className="eo-muted">Chọn một đơn ở danh sách bên trái để kiểm tra thông tin và xử lý.</p>
           ) : detailLoading ? (
@@ -676,7 +769,7 @@ export function AdminEnrollments() {
                     {detail.events.map((ev, idx) => (
                       <li key={`${ev.at || 'na'}-${ev.action}-${idx}`}>
                         <div className="eo-events__meta">
-                          <strong>{orderEventLabel(ev.action)}</strong>
+                          <strong>{orderEventLabel(ev.action, ev)}</strong>
                           <span>{formatAdminDateTime(ev.at)}</span>
                         </div>
                         {(ev.from_status || ev.to_status) && (
@@ -698,8 +791,8 @@ export function AdminEnrollments() {
       </div>
 
       <Dialog
-        open={dialogKind === 'confirm' && Boolean(detail)}
-        title={`Xác nhận đơn ${detail?.order_code ?? ''}`}
+        open={dialogKind === 'confirm' && Boolean(dialogOrder)}
+        title={`Xác nhận đơn ${dialogOrder?.order_code ?? ''}`}
         description="Kích hoạt quyền học và cộng lượt AI ngay sau khi máy chủ xác nhận thành công."
         onClose={closeActionDialog}
         busy={dialogBusy}
@@ -725,10 +818,7 @@ export function AdminEnrollments() {
         }
       >
         <StatusBanner banner={dialogError} />
-        <Field
-          label="Số tiền thực nhận (VND)"
-          hint={`Để trống nếu nhận đúng ${formatAdminVnd(detail?.tuition_vnd ?? 0)}.`}
-        >
+        <Field label="Số tiền thực nhận (VND)" hint={confirmHint}>
           <input
             id="eo-confirm-received"
             type="text"
@@ -737,7 +827,7 @@ export function AdminEnrollments() {
             onChange={(event) =>
               setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
             }
-            placeholder={String(detail?.tuition_vnd ?? '')}
+            placeholder={String(dialogOrder?.tuition_vnd ?? '')}
           />
         </Field>
         <Field label="Ghi chú nội bộ (tuỳ chọn)">
@@ -748,7 +838,7 @@ export function AdminEnrollments() {
             onChange={(event) => setConfirmDraft((prev) => ({ ...prev, note: event.target.value }))}
           />
         </Field>
-        {detail?.status === 'expired' && (
+        {dialogOrder?.status === 'expired' && (
           <label className="eo-check">
             <input
               type="checkbox"
@@ -763,8 +853,8 @@ export function AdminEnrollments() {
       </Dialog>
 
       <Dialog
-        open={dialogKind === 'request_info' && Boolean(detail)}
-        title={`Hỏi thêm thông tin · ${detail?.order_code ?? ''}`}
+        open={dialogKind === 'request_info' && Boolean(dialogOrder)}
+        title={`Hỏi thêm thông tin · ${dialogOrder?.order_code ?? ''}`}
         description="Chuyển đơn sang trạng thái Cần bổ sung và gửi lời nhắn cho học viên."
         onClose={closeActionDialog}
         busy={dialogBusy}
@@ -807,7 +897,7 @@ export function AdminEnrollments() {
           label="Số tiền đã nhận (VND)"
           hint={
             requestInfoDraft.infoKind === 'underpaid'
-              ? `Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(detail?.tuition_vnd ?? 0)}.`
+              ? `Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
               : 'Tuỳ chọn.'
           }
         >
@@ -834,8 +924,8 @@ export function AdminEnrollments() {
       </Dialog>
 
       <Dialog
-        open={dialogKind === 'cancel' && Boolean(detail)}
-        title={`Huỷ đơn ${detail?.order_code ?? ''}`}
+        open={dialogKind === 'cancel' && Boolean(dialogOrder)}
+        title={`Huỷ đơn ${dialogOrder?.order_code ?? ''}`}
         description="Hành động này sẽ huỷ đơn đăng ký. Hãy nhập lý do rõ ràng và xác nhận lại mã đơn."
         onClose={closeActionDialog}
         busy={dialogBusy}
@@ -871,7 +961,7 @@ export function AdminEnrollments() {
             }
           />
         </Field>
-        <Field label={`Nhập lại mã đơn (${detail?.order_code ?? ''})`}>
+        <Field label={`Nhập lại mã đơn (${dialogOrder?.order_code ?? ''})`}>
           <input
             id="eo-cancel-code"
             type="text"
@@ -879,10 +969,10 @@ export function AdminEnrollments() {
             onChange={(event) =>
               setCancelDraft((prev) => ({ ...prev, confirmOrderCode: event.target.value }))
             }
-            placeholder={detail?.order_code ?? ''}
+            placeholder={dialogOrder?.order_code ?? ''}
           />
         </Field>
       </Dialog>
-    </main>
+    </div>
   );
 }

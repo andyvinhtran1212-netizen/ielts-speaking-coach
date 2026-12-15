@@ -77,7 +77,7 @@ export const ORDER_FILTER_TABS: readonly {
 export const ORDERS_PAGE_SIZE: number;
 
 export function orderStatusLabel(status: unknown): string;
-export function orderEventLabel(action: unknown): string;
+export function orderEventLabel(action: unknown, event?: Pick<AdminOrderEvent, 'from_status'> | null): string;
 export function formatAdminVnd(value: unknown): string;
 export function formatAdminDateTime(iso: unknown): string;
 export function adminOrdersQuery(filterKey: string, search: string, cursor?: string | null, limit?: number): URLSearchParams;

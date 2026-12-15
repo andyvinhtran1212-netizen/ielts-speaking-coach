@@ -56,7 +56,7 @@ function makeDetail(order: AdminOrderView, overrides: Partial<AdminOrderDetail> 
     events: [
       {
         at: '2026-12-15T03:00:00Z',
-        action: 'created',
+        action: 'create',
         from_status: null,
         to_status: 'awaiting_transfer',
         actor_kind: 'learner',
@@ -65,7 +65,7 @@ function makeDetail(order: AdminOrderView, overrides: Partial<AdminOrderDetail> 
       },
       {
         at: '2026-12-15T04:00:00Z',
-        action: 'transfer_reported',
+        action: 'report_transfer',
         from_status: 'awaiting_transfer',
         to_status: 'transfer_reported',
         actor_kind: 'learner',
@@ -84,6 +84,11 @@ const ORDER_3_ID = '33333333-3333-4333-8333-333333333333';
 let countsState: AdminOrderCounts;
 let detailsById: Record<string, AdminOrderDetail>;
 const api = { getWith: vi.fn(), post: vi.fn() };
+
+function filterButton(pattern: RegExp): HTMLElement {
+  const group = screen.getByRole('group', { name: 'Bộ lọc trạng thái đơn đăng ký' });
+  return within(group).getByRole('button', { name: pattern });
+}
 
 beforeEach(() => {
   countsState = {
@@ -151,21 +156,32 @@ afterEach(() => {
 });
 
 describe('AdminEnrollments', () => {
-  it('renders counts, list, search, cursor pagination, and API-only buyer info in detail', async () => {
-    render(<AdminEnrollments />);
+  it('renders counts, list, search validation, cursor pagination, and canonical events without nested main', async () => {
+    const view = render(<AdminEnrollments />);
+    expect(view.container.querySelector('main')).toBeNull();
 
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /Đã báo chuyển/i }).textContent).toContain('2');
+      expect(filterButton(/Đã báo chuyển/i).textContent).toContain('2');
     });
     expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
     expect(screen.getByText('Minh Trần')).toBeTruthy();
     expect(screen.getByText('minh@example.com')).toBeTruthy();
 
-    // Select order -> detail shows warning for other open order & events.
+    // Select order -> detail shows warning for other open order & canonical event labels.
     fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
     expect(await screen.findByText(/Học viên còn đơn mở khác:/)).toBeTruthy();
     expect(screen.getByText('AVER-OTHER1')).toBeTruthy();
     expect(screen.getAllByText('Tạo đơn')).toHaveLength(2);
+    expect(screen.getByText('Học viên báo đã chuyển')).toBeTruthy();
+
+    // Search over 254 chars shows client validation without calling API.
+    const callsBeforeLongSearch = api.getWith.mock.calls.length;
+    fireEvent.change(screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i), {
+      target: { value: 'a'.repeat(255) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+    expect(await screen.findByText(/tối đa 254 ký tự/i)).toBeTruthy();
+    expect(api.getWith).toHaveBeenCalledTimes(callsBeforeLongSearch);
 
     // Search by exact email.
     fireEvent.change(screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i), {
@@ -182,7 +198,7 @@ describe('AdminEnrollments', () => {
 
     // Clear search and test "Tất cả" + "Tải thêm" + null email/name fallback.
     fireEvent.click(screen.getByRole('button', { name: 'Xoá lọc' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Tất cả' }));
+    fireEvent.click(filterButton('Tất cả'));
     const loadMore = await screen.findByRole('button', { name: 'Tải thêm' });
     fireEvent.click(loadMore);
     expect(await screen.findByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
@@ -202,14 +218,26 @@ describe('AdminEnrollments', () => {
           overpaid_vnd: 100000,
           confirmed_at: '2026-12-15T06:00:00Z',
         }),
+        {
+          events: [
+            {
+              at: '2026-12-15T06:00:00Z',
+              action: 'confirm',
+              from_status: 'expired',
+              to_status: 'confirmed',
+              actor_kind: 'admin',
+              actor_id: 'admin-1',
+              note: 'Khớp sao kê VCB',
+            },
+          ],
+        },
       );
       return { status: 'confirmed' };
     });
 
     render(<AdminEnrollments />);
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
-    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận' });
-    fireEvent.click(confirmBtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
 
     const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(/Số tiền thực nhận/i), {
@@ -222,12 +250,13 @@ describe('AdminEnrollments', () => {
 
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.getByText('Chuyển dư')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: /Đã báo chuyển/i }).textContent).toContain('1');
+    expect(screen.getByText('Admin mở lại & xác nhận')).toBeTruthy();
+    expect(filterButton(/Đã báo chuyển/i).textContent).toContain('1');
   });
 
   it('requires allow_expired checkbox before confirming expired orders', async () => {
     render(<AdminEnrollments />);
-    fireEvent.click(screen.getByRole('tab', { name: /Báo chuyển muộn/i }));
+    fireEvent.click(filterButton(/Báo chuyển muộn/i));
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-EX9999' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
 
@@ -281,7 +310,6 @@ describe('AdminEnrollments', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
     expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
 
-    // Now test Cancel flow with order code verification.
     api.post.mockImplementationOnce(async (path: string, body: unknown) => {
       expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/cancel`);
       expect(body).toEqual({
@@ -314,12 +342,16 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText(/không còn thao tác thay đổi/i)).toBeTruthy();
   });
 
-  it('handles AAL2 step_up_required and new_factor_cooloff cleanly without crashing, plus API list failure', async () => {
+  it('handles AAL2 cooloff, rejects null 401 writes, and refreshes canonical server state on 409 conflicts', async () => {
     api.post
-      .mockRejectedValueOnce(Object.assign(new Error('Step-up required'), { status: 403, code: 'step_up_required' }))
-      .mockRejectedValueOnce({
-        status: 403,
-        detail: { error_code: 'step_up_required', reason: 'new_factor_cooloff' },
+      .mockRejectedValueOnce({ status: 403, detail: { code: 'step_up_required' } })
+      .mockRejectedValueOnce({ status: 403, detail: { code: 'step_up_required', reason: 'new_factor_cooloff' } })
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        detailsById[ORDER_1_ID] = makeDetail(
+          makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+        );
+        throw { status: 409, detail: { message: 'Đơn đã được xử lý trước đó.' } };
       });
 
     render(<AdminEnrollments />);
@@ -331,12 +363,17 @@ describe('AdminEnrollments', () => {
     expect(await within(dialog).findByText(/AAL2/i)).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
-    expect(await within(dialog).findByText(/15 phút/i)).toBeTruthy();
+    expect(await within(dialog).findByText(/24 giờ/i)).toBeTruthy();
 
-    // API error during reload surfaces visible banner with retry button.
-    api.getWith.mockRejectedValueOnce(Object.assign(new Error('Gateway down'), { status: 502 }));
+    // api.js resolves null on 401 redirect: rejected instead of reaching success banner.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(await within(dialog).findByText(/Phiên đăng nhập đã hết hạn/i)).toBeTruthy();
+    expect(screen.queryByText('Đã xác nhận đơn AVER-AB12CD.')).toBeNull();
+
+    // 409 conflict refreshes canonical detail/list/counts immediately.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(await within(dialog).findByText(/Đơn đã được xử lý trước đó\./i)).toBeTruthy();
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
-    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
-    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
   });
 });

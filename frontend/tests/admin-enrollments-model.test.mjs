@@ -59,9 +59,17 @@ test('action gating reflects backend enrollment order lifecycle', () => {
   assert.equal(canCancelOrder({ status: 'cancelled' }), false);
 });
 
-test('parseOptionalVnd and draft validators enforce backend rules', () => {
+test('parseOptionalVnd rejects malformed separators and accepts valid integer/thousands shapes', () => {
   assert.deepEqual(parseOptionalVnd(''), { ok: true, value: null });
+  assert.deepEqual(parseOptionalVnd('2500000'), { ok: true, value: 2500000 });
   assert.deepEqual(parseOptionalVnd('1.250.000'), { ok: true, value: 1250000 });
+  assert.deepEqual(parseOptionalVnd('1,250,000'), { ok: true, value: 1250000 });
+  assert.deepEqual(parseOptionalVnd('1 250 000'), { ok: true, value: 1250000 });
+
+  assert.equal(parseOptionalVnd('1,5').ok, false);
+  assert.equal(parseOptionalVnd('.').ok, false);
+  assert.equal(parseOptionalVnd('1.2.3').ok, false);
+  assert.equal(parseOptionalVnd('10.00').ok, false);
   assert.equal(parseOptionalVnd('-100').ok, false);
   assert.equal(parseOptionalVnd('abc').ok, false);
 
@@ -110,35 +118,47 @@ test('parseOptionalVnd and draft validators enforce backend rules', () => {
   );
   assert.equal(cancelMismatch.ok, false);
 
+  const cancelPunctMismatch = validateCancelDraft(
+    { order_code: 'AVER-AB12CD' },
+    { message: 'Học viên yêu cầu huỷ đơn', confirmOrderCode: 'AVER-AB_12CD' },
+  );
+  assert.equal(cancelPunctMismatch.ok, false);
+
   const cancelOk = validateCancelDraft(
     { order_code: 'AVER-AB12CD' },
-    { message: 'Học viên yêu cầu huỷ đơn', confirmOrderCode: 'averab12cd' },
+    { message: 'Học viên yêu cầu huỷ đơn', confirmOrderCode: 'aver ab12cd' },
   );
   assert.deepEqual(cancelOk, {
     ok: true,
     body: {
       message: 'Học viên yêu cầu huỷ đơn',
-      confirm_order_code: 'averab12cd',
+      confirm_order_code: 'aver ab12cd',
     },
   });
 });
 
-test('labels, currency formatting, and AAL2 step-up error guidance are accurate', () => {
+test('canonical backend event labels, currency formatting, and 24h AAL2 step-up error copy are accurate', () => {
   assert.equal(orderStatusLabel('transfer_reported'), 'Đã báo chuyển');
-  assert.equal(orderEventLabel('confirmed'), 'Admin xác nhận');
+  assert.equal(orderEventLabel('create'), 'Tạo đơn');
+  assert.equal(orderEventLabel('report_transfer', { from_status: 'awaiting_transfer' }), 'Học viên báo đã chuyển');
+  assert.equal(orderEventLabel('report_transfer', { from_status: 'expired' }), 'Học viên báo chuyển sau hạn');
+  assert.equal(orderEventLabel('confirm', { from_status: 'transfer_reported' }), 'Admin xác nhận');
+  assert.equal(orderEventLabel('confirm', { from_status: 'expired' }), 'Admin mở lại & xác nhận');
+  assert.equal(orderEventLabel('cancel'), 'Huỷ đơn');
+  assert.equal(orderEventLabel('expire'), 'Tự động hết hạn');
   assert.equal(formatAdminVnd(1500000).includes('1.500.000'), true);
 
-  const stepUp = adminOrderErrorText({ status: 403, code: 'step_up_required' }, 'xác nhận đơn');
+  const stepUp = adminOrderErrorText({ status: 403, detail: { code: 'step_up_required' } }, 'xác nhận đơn');
   assert.equal(stepUp.stepUp, true);
   assert.equal(stepUp.text.includes('AAL2'), true);
 
   const cooloff = adminOrderErrorText(
-    { status: 403, code: 'step_up_required', reason: 'new_factor_cooloff' },
+    { status: 403, detail: { code: 'step_up_required', reason: 'new_factor_cooloff' } },
     'huỷ đơn',
   );
   assert.equal(cooloff.stepUp, true);
-  assert.equal(cooloff.text.includes('15 phút'), true);
+  assert.equal(cooloff.text.includes('24 giờ'), true);
 
-  const forbidden = adminOrderErrorText({ status: 403, code: 'forbidden' }, 'huỷ đơn');
+  const forbidden = adminOrderErrorText({ status: 403, detail: { code: 'forbidden' } }, 'huỷ đơn');
   assert.equal(forbidden.stepUp, false);
 });

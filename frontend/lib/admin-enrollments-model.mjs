@@ -18,15 +18,14 @@ export const ORDER_INFO_KIND_LABELS = Object.freeze({
 });
 
 export const ORDER_EVENT_ACTION_LABELS = Object.freeze({
-  created: 'Tạo đơn',
-  transfer_reported: 'Học viên báo đã chuyển',
-  late_transfer_reported: 'Học viên báo chuyển sau hạn',
-  supplement_submitted: 'Học viên gửi bổ sung',
+  create: 'Tạo đơn',
+  report_transfer: 'Học viên báo đã chuyển',
+  supplement: 'Học viên gửi bổ sung',
   request_info: 'Admin hỏi thêm',
-  confirmed: 'Admin xác nhận',
-  reopened_confirmed: 'Admin mở lại & xác nhận',
-  cancelled: 'Huỷ đơn',
-  expired: 'Tự động hết hạn',
+  confirm: 'Admin xác nhận',
+  cancel: 'Huỷ đơn',
+  expire: 'Tự động hết hạn',
+  pay_reminder: 'Nhắc hạn thanh toán',
 });
 
 export const ORDER_FILTER_TABS = Object.freeze([
@@ -47,7 +46,13 @@ export function orderStatusLabel(status) {
   return ORDER_STATUS_LABELS[status] || String(status || '—');
 }
 
-export function orderEventLabel(action) {
+export function orderEventLabel(action, event = null) {
+  if (action === 'report_transfer' && event?.from_status === 'expired') {
+    return 'Học viên báo chuyển sau hạn';
+  }
+  if (action === 'confirm' && event?.from_status === 'expired') {
+    return 'Admin mở lại & xác nhận';
+  }
   return ORDER_EVENT_ACTION_LABELS[action] || String(action || '—');
 }
 
@@ -99,10 +104,19 @@ export function canCancelOrder(order) {
 }
 
 export function parseOptionalVnd(raw) {
-  const trimmed = String(raw ?? '').trim().replace(/[.,_\s]/g, '');
+  const trimmed = String(raw ?? '').trim();
   if (!trimmed) return { ok: true, value: null };
-  if (!/^\d+$/.test(trimmed)) return { ok: false, error: 'Số tiền phải là số nguyên không âm.' };
-  const n = Number(trimmed);
+  const validShape = /^\d+$/.test(trimmed)
+    || /^\d{1,3}(?:\.\d{3})+$/.test(trimmed)
+    || /^\d{1,3}(?:,\d{3})+$/.test(trimmed)
+    || /^\d{1,3}(?: \d{3})+$/.test(trimmed);
+  if (!validShape) {
+    return {
+      ok: false,
+      error: 'Số tiền phải là số nguyên không âm (vd: 2500000 hoặc 2.500.000).',
+    };
+  }
+  const n = Number(trimmed.replace(/[.,\s]/g, ''));
   if (!Number.isSafeInteger(n) || n < 0 || n > MAX_VND) {
     return { ok: false, error: 'Số tiền vượt quá giới hạn cho phép.' };
   }
@@ -164,9 +178,12 @@ export function validateRequestInfoDraft(order, draft) {
 }
 
 function normalizeCodeForCompare(raw) {
-  const alnum = String(raw ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!alnum) return '';
-  return alnum.startsWith('AVER') ? `AVER-${alnum.slice(4)}` : `AVER-${alnum}`;
+  const compact = String(raw ?? '').replace(/\s+/g, '').toUpperCase();
+  if (!compact) return '';
+  if (compact.startsWith('AVER') && !compact.startsWith('AVER-')) {
+    return `AVER-${compact.slice(4)}`;
+  }
+  return compact;
 }
 
 export function validateCancelDraft(order, draft) {
@@ -195,14 +212,14 @@ export function validateCancelDraft(order, draft) {
 export function adminOrderErrorText(caught, actionLabel = 'thao tác') {
   const err = /** @type {any} */ (caught) || {};
   const detail = err.detail && typeof err.detail === 'object' ? err.detail : null;
-  const code = detail?.error_code || err.code || null;
+  const code = detail?.code || detail?.error_code || err.code || null;
   const reason = detail?.reason || err.reason || null;
   const serverMsg = detail?.message || (typeof err.detail === 'string' ? err.detail : null) || err.message || '';
 
   if ((code === 'step_up_required' && reason === 'new_factor_cooloff') || code === 'new_factor_cooloff' || reason === 'new_factor_cooloff') {
     return {
       stepUp: true,
-      text: `Chưa ${actionLabel}: ${serverMsg || 'cần chờ 15 phút sau khi đổi mã hai bước rồi thử lại.'}`,
+      text: `Chưa ${actionLabel}: ${serverMsg || 'cần chờ đủ 24 giờ sau khi thêm hoặc đổi mã hai bước rồi thử lại.'}`,
     };
   }
   if (code === 'step_up_required' || code === 'mfa_required' || code === 'insufficient_aal') {
