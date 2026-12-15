@@ -74,20 +74,22 @@ export function useReviewVocabBank(
 ): ReviewVocabBankController | null {
   const ownerKey = normalizeOwner(userId);
   const epochRef = useRef(0);
+  const enabledRef = useRef(enabled);
   const ownerRef = useRef<string | null>(ownerKey);
   const activeSessionRef = useRef<{ owner: string; epoch: number; controller: AbortController } | null>(null);
+  enabledRef.current = enabled;
   ownerRef.current = ownerKey;
-  const [available, setAvailable] = useState(false);
-  const [savedByWord, setSavedByWord] = useState<Record<string, SavedReviewVocabEntry>>({});
-  const [sessionKey, setSessionKey] = useState('0');
+  const [loadedSession, setLoadedSession] = useState<{
+    owner: string;
+    epoch: number;
+    savedByWord: Record<string, SavedReviewVocabEntry>;
+  } | null>(null);
 
   useEffect(() => {
     const epoch = epochRef.current + 1;
     epochRef.current = epoch;
     activeSessionRef.current = null;
-    setAvailable(false);
-    setSavedByWord({});
-    setSessionKey(`${epoch}:${ownerKey ?? ''}`);
+    setLoadedSession(null);
     if (!enabled || !ownerKey) return undefined;
 
     const expectedOwner = ownerKey;
@@ -95,7 +97,14 @@ export function useReviewVocabBank(
     const activeSession = { owner: expectedOwner, epoch, controller };
     activeSessionRef.current = activeSession;
     const assertSessionOwner = (sessionOwner: string | null) => {
-      if (epochRef.current !== epoch || controller.signal.aborted || !sessionOwner || sessionOwner !== expectedOwner) {
+      if (
+        !enabledRef.current
+        || epochRef.current !== epoch
+        || activeSessionRef.current !== activeSession
+        || controller.signal.aborted
+        || !sessionOwner
+        || sessionOwner !== expectedOwner
+      ) {
         throw sessionOwnerMismatchError();
       }
     };
@@ -146,9 +155,8 @@ export function useReviewVocabBank(
         // Stats succeeded so the bank is on; non-auth list failure is fail-soft.
         nextMap = {};
       }
-      if (disposed || controller.signal.aborted) return;
-      setSavedByWord(nextMap);
-      setAvailable(true);
+      if (disposed || controller.signal.aborted || activeSessionRef.current !== activeSession) return;
+      setLoadedSession({ owner: expectedOwner, epoch, savedByWord: nextMap });
     })();
 
     return () => {
@@ -161,10 +169,26 @@ export function useReviewVocabBank(
     };
   }, [enabled, ownerKey]);
 
+  const activeSession = activeSessionRef.current;
+  const isAvailable = Boolean(
+    enabled
+    && ownerKey
+    && loadedSession
+    && loadedSession.owner === ownerKey
+    && activeSession
+    && activeSession.owner === ownerKey
+    && activeSession.epoch === loadedSession.epoch
+    && !activeSession.controller.signal.aborted,
+  );
+  const boundEpoch = isAvailable && loadedSession ? loadedSession.epoch : null;
+  const boundOwner = isAvailable && loadedSession ? loadedSession.owner : null;
+  const boundSavedByWord = isAvailable && loadedSession ? loadedSession.savedByWord : null;
+
   const getSaved = useCallback((headword: string): SavedReviewVocabEntry | null => {
+    if (!boundSavedByWord) return null;
     const k = keyOf(headword);
-    return k ? savedByWord[k] ?? null : null;
-  }, [savedByWord]);
+    return k ? boundSavedByWord[k] ?? null : null;
+  }, [boundSavedByWord]);
 
   const saveWord = useCallback(async ({
     headword,
@@ -177,23 +201,28 @@ export function useReviewVocabBank(
   }): Promise<ReviewVocabSaveResult> => {
     const active = activeSessionRef.current;
     if (
-      !ownerKey
-      || ownerRef.current !== ownerKey
+      !enabledRef.current
+      || boundEpoch === null
+      || !boundOwner
+      || ownerRef.current !== boundOwner
       || !active
-      || active.owner !== ownerKey
+      || active.epoch !== boundEpoch
+      || active.owner !== boundOwner
       || active.controller.signal.aborted
     ) {
       return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
     }
-    const requestEpoch = active.epoch;
+    const requestEpoch = boundEpoch;
     const signal = active.controller.signal;
     const assertSessionOwner = (sessionOwner: string | null) => {
       if (
-        epochRef.current !== requestEpoch
-        || ownerRef.current !== ownerKey
+        !enabledRef.current
+        || epochRef.current !== requestEpoch
+        || activeSessionRef.current !== active
+        || ownerRef.current !== boundOwner
         || signal.aborted
         || !sessionOwner
-        || sessionOwner !== ownerKey
+        || sessionOwner !== boundOwner
       ) {
         throw sessionOwnerMismatchError();
       }
@@ -201,7 +230,7 @@ export function useReviewVocabBank(
     const cleanHeadword = headword.trim();
     const k = keyOf(cleanHeadword);
     const cleanContext = normalizeContext(contextSentence);
-    const previous = k ? savedByWord[k] ?? null : null;
+    const previous = k && boundSavedByWord ? boundSavedByWord[k] ?? null : null;
 
     let row: BankRowPayload | null = null;
     try {
@@ -221,27 +250,36 @@ export function useReviewVocabBank(
         },
       );
     } catch (caught) {
-      if (epochRef.current !== requestEpoch || signal.aborted) {
+      if (!enabledRef.current || epochRef.current !== requestEpoch || activeSessionRef.current !== active || signal.aborted) {
         return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
       }
       if (isSessionOwnerMismatch(caught)) {
-        setAvailable(false);
-        setSavedByWord({});
+        if (activeSessionRef.current === active) {
+          activeSessionRef.current = null;
+        }
+        active.controller.abort();
+        setLoadedSession((prev) => (prev && prev.epoch === requestEpoch ? null : prev));
         return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
       }
       if (statusOf(caught) === 409) {
         if (k) {
-          setSavedByWord((prev) => ({
-            ...prev,
-            [k]: prev[k] ?? { id: '', headword: cleanHeadword, contextSentence: previous?.contextSentence ?? null },
-          }));
+          setLoadedSession((prev) => {
+            if (!prev || prev.epoch !== requestEpoch || prev.owner !== boundOwner) return prev;
+            return {
+              ...prev,
+              savedByWord: {
+                ...prev.savedByWord,
+                [k]: prev.savedByWord[k] ?? { id: '', headword: cleanHeadword, contextSentence: previous?.contextSentence ?? null },
+              },
+            };
+          });
         }
         return { id: previous?.id ?? null, alreadySaved: true, contextUpdated: false };
       }
       throw caught;
     }
 
-    if (epochRef.current !== requestEpoch || signal.aborted) {
+    if (!enabledRef.current || epochRef.current !== requestEpoch || activeSessionRef.current !== active || signal.aborted) {
       return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
     }
     if (!row || typeof row !== 'object') {
@@ -256,21 +294,29 @@ export function useReviewVocabBank(
     const savedId = typeof row?.id === 'string' ? row.id : previous?.id ?? null;
 
     if (k) {
-      setSavedByWord((prev) => ({
-        ...prev,
-        [k]: {
-          id: savedId || '',
-          headword: typeof row?.headword === 'string' && row.headword.trim() ? row.headword.trim() : cleanHeadword,
-          contextSentence: savedContext,
-        },
-      }));
+      setLoadedSession((prev) => {
+        if (!prev || prev.epoch !== requestEpoch || prev.owner !== boundOwner) return prev;
+        return {
+          ...prev,
+          savedByWord: {
+            ...prev.savedByWord,
+            [k]: {
+              id: savedId || '',
+              headword: typeof row?.headword === 'string' && row.headword.trim() ? row.headword.trim() : cleanHeadword,
+              contextSentence: savedContext,
+            },
+          },
+        };
+      });
     }
 
     return { id: savedId, alreadySaved, contextUpdated };
-  }, [ownerKey, savedByWord]);
+  }, [boundEpoch, boundOwner, boundSavedByWord]);
 
   return useMemo(
-    () => (available ? { sessionKey, getSaved, saveWord } : null),
-    [available, getSaved, saveWord, sessionKey],
+    () => (isAvailable && boundEpoch !== null && boundOwner
+      ? { sessionKey: `${boundEpoch}:${boundOwner}`, getSaved, saveWord }
+      : null),
+    [boundEpoch, boundOwner, getSaved, isAvailable, saveWord],
   );
 }

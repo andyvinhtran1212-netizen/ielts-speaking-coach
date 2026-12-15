@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WritingResultBehavior } from '@/app/(authed-writing-result)/writing/result/writing-result-behavior';
+import { type ReviewVocabBankController, useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 
 const params = vi.hoisted(() => new URLSearchParams({ id: 'essay-1' }));
 const authState = vi.hoisted(() => ({ userId: 'learner-1' }));
@@ -263,30 +264,102 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
     expect(dispatchedPostBodies).toHaveLength(1);
   });
 
-  it('keeps save controls hidden when stats returns 200 but bank list returns 401', async () => {
-    setupApi({ lexicalAnalysis: LEXICAL, bankEnabled: true, listStatus: 401 });
-    render(<WritingResultBehavior />);
+  it('keeps save controls hidden when stats returns 200 but bank list returns 401 or 403', async () => {
+    for (const status of [401, 403] as const) {
+      cleanup();
+      setupApi({ lexicalAnalysis: LEXICAL, bankEnabled: true, listStatus: status });
+      render(<WritingResultBehavior />);
 
-    await screen.findByText('📚 Từ vựng');
-    await waitFor(() =>
-      expect(apiCalls.some((c) => c.path === '/api/vocabulary/bank/')).toBe(true),
-    );
-    expect(screen.queryByRole('region', { name: 'Lưu từ gợi ý vào sổ từ' })).toBeNull();
+      await screen.findByText('📚 Từ vựng');
+      await waitFor(() =>
+        expect(apiCalls.some((c) => c.path === '/api/vocabulary/bank/')).toBe(true),
+      );
+      expect(screen.queryByRole('region', { name: 'Lưu từ gợi ý vào sổ từ' })).toBeNull();
+    }
   });
 
-  it('passes an active AbortSignal to postWith that aborts on unmount or session change so a late 401 triggers 0 auth events or redirects', async () => {
-    const runLate401Case = async (cancelAction: (view: ReturnType<typeof render>) => void) => {
+  it('gates controller immediately on disable and prevents a retained saveWord from firing across enabled true -> false -> true', async () => {
+    setupApi({ lexicalAnalysis: LEXICAL, bankEnabled: true });
+    const renderValues: Array<ReviewVocabBankController | null> = [];
+    let latest: ReviewVocabBankController | null = null;
+
+    function HookHarness({ enabled, userId }: { enabled: boolean; userId: string | null }) {
+      const bank = useReviewVocabBank(enabled, userId);
+      renderValues.push(bank);
+      latest = bank;
+      return <div data-testid="bank-state">{bank ? bank.sessionKey : 'none'}</div>;
+    }
+
+    const view = render(<HookHarness enabled={true} userId="learner-1" />);
+    await waitFor(() => expect(latest).not.toBeNull());
+    const epoch1Controller = latest!;
+    const epoch1SessionKey = epoch1Controller.sessionKey;
+
+    // Flipping enabled -> false must return null on that exact render (not only after effect).
+    const beforeDisableCount = renderValues.length;
+    view.rerender(<HookHarness enabled={false} userId="learner-1" />);
+    expect(renderValues[beforeDisableCount]).toBeNull();
+    expect(latest).toBeNull();
+
+    // Retained epoch-1 saveWord while disabled makes 0 transport calls.
+    const disabledResult = await epoch1Controller.saveWord({
+      headword: 'pivotal',
+      definitionVi: null,
+      contextSentence: null,
+    });
+    expect(disabledResult.stale).toBe(true);
+    expect(dispatchedPostBodies).toHaveLength(0);
+
+    // Re-enabling under the same ownerKey loads a fresh epoch; retained epoch-1 saveWord MUST NOT adopt it.
+    view.rerender(<HookHarness enabled={true} userId="learner-1" />);
+    await waitFor(() => expect(latest).not.toBeNull());
+    expect(latest!.sessionKey).not.toBe(epoch1SessionKey);
+
+    const retiredResult = await epoch1Controller.saveWord({
+      headword: 'pivotal',
+      definitionVi: null,
+      contextSentence: null,
+    });
+    expect(retiredResult.stale).toBe(true);
+    expect(dispatchedPostBodies).toHaveLength(0);
+
+    // Active epoch-2 saveWord succeeds cleanly.
+    const freshResult = await latest!.saveWord({
+      headword: 'pivotal',
+      definitionVi: null,
+      contextSentence: null,
+    });
+    expect(freshResult.stale).toBeFalsy();
+    expect(freshResult.id).toBe('saved-1');
+    expect(dispatchedPostBodies).toHaveLength(1);
+    view.unmount();
+  });
+
+  it('guards 401 handling across unmount, session change, and live credential switch while preserving active-owner 401 behavior', async () => {
+    const runRealApi401Scenario = async ({
+      body,
+      beforeSettle,
+    }: {
+      body: Record<string, unknown>;
+      beforeSettle: (ctx: {
+        view: ReturnType<typeof render>;
+        setSupabaseOwner: (owner: string | null) => void;
+        signal: AbortSignal | undefined;
+      }) => void;
+    }) => {
+      cleanup();
       authState.userId = 'learner-1';
+      activeSessionOwner = 'learner-1';
+      let currentSupabaseOwner: string | null = 'learner-1';
       let resolveFetch!: (res: Response) => void;
       let capturedSignal: AbortSignal | undefined;
+      let pendingPost: Promise<unknown> | undefined;
       const authEvents: string[] = [];
-      const onExpired = () => authEvents.push('aver:session-expired');
-      const onDisplaced = () => authEvents.push('aver:session-displaced');
-      window.addEventListener('aver:session-expired', onExpired);
-      window.addEventListener('aver:session-displaced', onDisplaced);
+      const locationMock = {
+        href: 'https://staging.averlearning.com/writing/result?id=essay-1',
+        pathname: '/writing/result',
+      };
 
-      // Load real public/js/api.js into a controlled VM with mocked fetch returning a deferred 401.
-      const locationMock = { href: 'https://staging.averlearning.com/writing/result?id=essay-1', pathname: '/writing/result' };
       const apiSandbox: Record<string, unknown> = {
         window: {
           location: locationMock,
@@ -300,7 +373,11 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
           __AVER_SUPABASE_CLIENT__: {
             auth: {
               getSession: async () => ({
-                data: { session: { access_token: 'tok-1', user: { id: 'learner-1' } } },
+                data: {
+                  session: currentSupabaseOwner
+                    ? { access_token: `tok-${currentSupabaseOwner}`, user: { id: currentSupabaseOwner } }
+                    : null,
+                },
               }),
             },
           },
@@ -315,6 +392,7 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
         Headers,
         FormData,
         AbortController,
+        CustomEvent,
         Error,
         Promise,
         console,
@@ -327,7 +405,10 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
 
       setupApi({ lexicalAnalysis: LEXICAL, bankEnabled: true });
       const baseApi = (window as unknown as { api: Record<string, unknown> }).api;
-      baseApi.postWith = (...args: unknown[]) => realApi.postWith(...args);
+      baseApi.postWith = (...args: unknown[]) => {
+        pendingPost = realApi.postWith(...args);
+        return pendingPost;
+      };
 
       const view = render(<WritingResultBehavior />);
       const section = await screen.findByRole('region', { name: 'Lưu từ gợi ý vào sổ từ' });
@@ -337,33 +418,86 @@ describe('D-162 WR-RESULT-SAVE-UPGRADE-WORD-1 lexical upgrade save block', () =>
       expect(capturedSignal).toBeInstanceOf(AbortSignal);
       expect(capturedSignal?.aborted).toBe(false);
 
-      // Cancel (unmount or account change) before the 401 settles -> AbortSignal aborts immediately.
-      cancelAction(view);
-      expect(capturedSignal?.aborted).toBe(true);
+      beforeSettle({
+        view,
+        setSupabaseOwner: (owner) => {
+          currentSupabaseOwner = owner;
+        },
+        signal: capturedSignal,
+      });
 
-      // Now the in-flight POST resolves with HTTP 401 -> real _apiRequest sees signal.aborted and skips auth events + redirect.
-      const displacedBody = { detail: { error_code: 'session_displaced', message: 'Displaced' } };
       resolveFetch({
         ok: false,
         status: 401,
-        clone: () => ({ json: async () => displacedBody }),
-        json: async () => displacedBody,
+        clone: () => ({ json: async () => body }),
+        json: async () => body,
       } as unknown as Response);
-      await new Promise((resolve) => setTimeout(resolve, 20));
 
-      expect(authEvents).toEqual([]);
-      expect(locationMock.href).toBe('https://staging.averlearning.com/writing/result?id=essay-1');
-      window.removeEventListener('aver:session-expired', onExpired);
-      window.removeEventListener('aver:session-displaced', onDisplaced);
+      // Await exact transport promise settlement (no fixed timer).
+      await expect(pendingPost).toBeDefined();
+      await pendingPost?.catch(() => undefined);
+
+      const result = {
+        authEvents,
+        href: locationMock.href,
+        signalAborted: capturedSignal?.aborted,
+      };
       view.unmount();
+      return result;
     };
 
-    await runLate401Case((view) => view.unmount());
-    await runLate401Case((view) => {
-      authState.userId = 'learner-2';
-      activeSessionOwner = 'learner-2';
-      view.rerender(<WritingResultBehavior />);
+    const displacedBody = { detail: { error_code: 'session_displaced', message: 'Displaced' } };
+    const expiredBody = { detail: 'Token expired' };
+
+    // 1. Unmount before 401 settles -> signal aborts, 0 auth events, 0 redirects.
+    const unmountRes = await runRealApi401Scenario({
+      body: displacedBody,
+      beforeSettle: ({ view }) => view.unmount(),
     });
-    authState.userId = 'learner-1';
+    expect(unmountRes.signalAborted).toBe(true);
+    expect(unmountRes.authEvents).toEqual([]);
+    expect(unmountRes.href).toBe('https://staging.averlearning.com/writing/result?id=essay-1');
+
+    // 2. React account switch before 401 settles -> signal aborts, 0 auth events, 0 redirects.
+    const rerenderRes = await runRealApi401Scenario({
+      body: displacedBody,
+      beforeSettle: ({ view }) => {
+        authState.userId = 'learner-2';
+        activeSessionOwner = 'learner-2';
+        view.rerender(<WritingResultBehavior />);
+      },
+    });
+    expect(rerenderRes.signalAborted).toBe(true);
+    expect(rerenderRes.authEvents).toEqual([]);
+    expect(rerenderRes.href).toBe('https://staging.averlearning.com/writing/result?id=essay-1');
+
+    // 3. Supabase credential switches A -> B BEFORE React cleanup aborts signal (signal still NOT aborted!)
+    //    -> _apiRequest re-verifies assertSessionOwner and suppresses both displaced and expired 401 side effects.
+    for (const body of [displacedBody, expiredBody]) {
+      const switchedRes = await runRealApi401Scenario({
+        body,
+        beforeSettle: ({ setSupabaseOwner, signal }) => {
+          setSupabaseOwner('learner-2');
+          expect(signal?.aborted).toBe(false);
+        },
+      });
+      expect(switchedRes.authEvents).toEqual([]);
+      expect(switchedRes.href).toBe('https://staging.averlearning.com/writing/result?id=essay-1');
+    }
+
+    // 4. Positive controls: active-owner 401 (learner-1 still signed in, signal not aborted) still emits & redirects.
+    const activeDisplacedRes = await runRealApi401Scenario({
+      body: displacedBody,
+      beforeSettle: () => {},
+    });
+    expect(activeDisplacedRes.authEvents).toEqual(['aver:session-displaced']);
+    expect(activeDisplacedRes.href).toBe('/login?notice=displaced');
+
+    const activeExpiredRes = await runRealApi401Scenario({
+      body: expiredBody,
+      beforeSettle: () => {},
+    });
+    expect(activeExpiredRes.authEvents).toEqual(['aver:session-expired']);
+    expect(activeExpiredRes.href).toBe('/login');
   });
 });

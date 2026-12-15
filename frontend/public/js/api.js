@@ -230,6 +230,21 @@
     return pending;
   }
 
+  async function _assertCurrentSessionOwner(opts, signal) {
+    if (!(opts && opts.assertSessionOwner)) return;
+    var currentResult = _sb ? await _sb.auth.getSession() : null;
+    var currentSession = currentResult && currentResult.data && currentResult.data.session;
+    if (signal && signal.aborted) {
+      if (signal.reason !== undefined) throw signal.reason;
+      var abortErr = new Error('Aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    opts.assertSessionOwner(
+      currentSession && currentSession.access_token && currentSession.user ? currentSession.user.id : null
+    );
+  }
+
   async function _apiRequest(method, path, body, isFormData, extraHeaders, opts) {
     // Đường `keepalive` KHÔNG ĐƯỢC `await` trước khi gọi `fetch`.
     //
@@ -261,7 +276,7 @@
     if (opts && opts.assertSessionOwner) {
       // Bind owner and credential to one snapshot, immediately before dispatch.
       var sessionResult = _sb ? await _sb.auth.getSession() : null;
-      var session = sessionResult && sessionResult.data.session;
+      var session = sessionResult && sessionResult.data && sessionResult.data.session;
       opts.assertSessionOwner(session && session.access_token && session.user ? session.user.id : null);
       token = session.access_token;
     } else {
@@ -341,6 +356,9 @@
         abortErr.name = 'AbortError';
         throw abortErr;
       }
+      // Re-verify session ownership right before emitting 401 side effects so a
+      // stale response from an earlier account cannot displace/redirect the active one.
+      await _assertCurrentSessionOwner(opts, signal);
       if (displaced) {
         _announceDisplaced(displaced);
         return null;
@@ -400,18 +418,17 @@
         try { window.dispatchEvent(new CustomEvent('aver:maintenance')); } catch (_) {}
       }
       if (response.status === 403 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
-        if (code === 'mfa_required') _toAdminMfa();
-        else if (detail === 'Tài khoản chưa được kích hoạt') _announceInactive();
-        else if (isObj && detail.error_code === 'account_deletion_pending') _toDeletionPending();
-        else if (code === 'step_up_required' && fields.reason !== 'new_factor_cooloff'
-                 && !(opts && (opts.keepalive || opts._stepUpResent))) {
-          // FR-020: the server refused before any change, so after a fresh
-          // TOTP the SAME request is sent once more with the new token — and
-          // never a second time: a repeated refusal is thrown to the caller.
-          // Amendment 2 (FR-020a): a cool-off refusal (a factor added or
-          // changed under 24 h ago) is not cured by a fresh code, so it gets
-          // no prompt and no resend; the caller shows detail.message (the wait).
-          if (await _requestStepUp(fields)) {
+        var isMfa = code === 'mfa_required';
+        var isInactive = detail === 'Tài khoản chưa được kích hoạt';
+        var isDeletionPending = !!(isObj && detail.error_code === 'account_deletion_pending');
+        var isStepUp = code === 'step_up_required' && fields.reason !== 'new_factor_cooloff'
+          && !(opts && (opts.keepalive || opts._stepUpResent));
+        if (isMfa || isInactive || isDeletionPending || isStepUp) {
+          await _assertCurrentSessionOwner(opts, signal);
+          if (isMfa) _toAdminMfa();
+          else if (isInactive) _announceInactive();
+          else if (isDeletionPending) _toDeletionPending();
+          else if (await _requestStepUp(fields)) {
             var resendOpts = {};
             if (opts) { for (var optKey in opts) resendOpts[optKey] = opts[optKey]; }
             resendOpts._stepUpResent = true;
