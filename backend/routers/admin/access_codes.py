@@ -20,6 +20,7 @@ from services.access_code_gen import (
 from services import staff_guard, staff_security
 from services import admin_reading_dashboard
 from services.access_code_permissions import (
+    SESSION_USED_STATUS,
     get_completed_session_counts,
     get_users_code_summary,
     validate_permissions_or_raise,
@@ -560,14 +561,17 @@ def _writing_feedback_supplemental_cost(
 def _aggregate_usage_for_users(
     user_ids: list[str], date_from: str | None = None, date_to: str | None = None
 ) -> dict[str, dict]:
-    """Per-user {sessions, last_active, ai_cost_usd} for the given users.
+    """Per-user {sessions, sessions_completed, last_active, ai_cost_usd} for the given users.
 
     Batched in bounded user-id chunks (no per-user N+1), and every source page is
     read past PostgREST's response cap. Pattern #29: a failed sub-query degrades
     THAT metric to None rather than failing the whole rollup. ISO-UTC timestamps
     compare lexicographically.
     """
-    out = {uid: {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0} for uid in user_ids}
+    out = {
+        uid: {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0}
+        for uid in user_ids
+    }
     if not user_ids:
         return out
 
@@ -583,7 +587,7 @@ def _aggregate_usage_for_users(
             def sessions_query():
                 query = (
                     supabase_admin.table("sessions")
-                    .select("id, user_id, started_at")
+                    .select("id, user_id, started_at, status")
                     .in_("user_id", id_chunk)
                     .lte("started_at", snapshot_to)
                 )
@@ -598,12 +602,15 @@ def _aggregate_usage_for_users(
                 if uid not in out:
                     continue
                 out[uid]["sessions"] += 1
+                if row.get("status") == SESSION_USED_STATUS:
+                    out[uid]["sessions_completed"] += 1
                 if ts and (out[uid]["last_active"] is None or ts > out[uid]["last_active"]):
                     out[uid]["last_active"] = ts
     except Exception as exc:
         logger.warning("usage: sessions aggregate failed: %s", exc)
         for uid in out:
             out[uid]["sessions"] = None
+            out[uid]["sessions_completed"] = None
             out[uid]["last_active"] = None
 
     try:
@@ -795,7 +802,10 @@ async def usage_by_user(
             "email": u.get("email") or "",
             "name": u.get("display_name") or "",
             "role": u.get("role"),
-            **agg.get(u["id"], {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0}),
+            **agg.get(
+                u["id"],
+                {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0},
+            ),
         }
         for u in users
     ]
@@ -843,7 +853,10 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
             "email": (users.get(uid) or {}).get("email") or "",
             "name": (users.get(uid) or {}).get("display_name") or "",
             "role": (users.get(uid) or {}).get("role"),
-            **agg.get(uid, {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0}),
+            **agg.get(
+                uid,
+                {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0},
+            ),
         }
         for uid in uids
     ]
@@ -854,6 +867,11 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
         None
         if any(p["sessions"] is None for p in per_user)
         else sum(p["sessions"] for p in per_user)
+    )
+    total_sessions_completed = (
+        None
+        if any(p["sessions_completed"] is None for p in per_user)
+        else sum(p["sessions_completed"] for p in per_user)
     )
     total_cost = (
         None
@@ -866,6 +884,7 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
         "aggregate": {
             "assigned_user_count": len(uids),
             "total_sessions": total_sessions,
+            "total_sessions_completed": total_sessions_completed,
             "total_ai_cost_usd": total_cost,
         },
     }
