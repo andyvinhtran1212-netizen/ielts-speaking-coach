@@ -64,6 +64,10 @@ class _Query:
         self.filters.append(("gte", col, str(val)))
         return self
 
+    def gt(self, col: str, val):
+        self.filters.append(("gt", col, str(val)))
+        return self
+
     def or_(self, *_args, **_kwargs):
         return self
 
@@ -90,6 +94,8 @@ class _Query:
             if op == "in" and cur not in val:
                 return False
             if op == "gte" and (cur is None or str(cur) < str(val)):
+                return False
+            if op == "gt" and (cur is None or str(cur) <= str(val)):
                 return False
         return True
 
@@ -333,3 +339,89 @@ def test_build_new_results_excludes_mock_sitting_sessions_and_essays():
 
     out = student_today.build_new_results(db, "u-1", now)
     assert sorted(item["key"] for item in out["new_results"]) == ["speaking:s-practice", "writing:w-practice"]
+
+
+# ── Gate 5: PATCH /sessions/{id}/complete ─────────────────────────────────────
+
+
+def _complete_session_setup(monkeypatch, *, status: str, sealed: bool):
+    future_iso = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    bands = {
+        "overall_band": 7.5,
+        "band_fc": 7.0,
+        "band_lr": 7.5,
+        "band_gra": 7.5,
+        "band_p": 8.0,
+    }
+    session_row = {
+        "id": "sess-1",
+        "user_id": "u-1",
+        "mode": "test_full",
+        "part": 2,
+        "topic": "Travel",
+        "status": status,
+        "started_at": "2026-12-10T08:00:00+00:00",
+        "resume_expires_at": future_iso,
+        "sitting_id": "sit-1",
+        **(bands if status == "completed" else {}),
+    }
+    db = _DB({
+        "sessions": [session_row],
+        "mock_exam_sittings": [{"id": "sit-1", "sealed": sealed}],
+    })
+    monkeypatch.setattr(sessions_router, "supabase_admin", db)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", db)
+    monkeypatch.setattr(sessions_router, "get_supabase_user", AsyncMock(return_value={"id": "u-1"}))
+    monkeypatch.setattr(sessions_router, "refuse_if_class_session_archived", AsyncMock(return_value=None))
+    monkeypatch.setattr(sessions_router, "_record_class_submission", lambda *_a, **_kw: False)
+    monkeypatch.setattr(sessions_router, "_compute_session_bands", lambda *_a, **_kw: dict(bands))
+    return db, bands
+
+
+@pytest.mark.parametrize("sealed", [True, False])
+def test_complete_session_first_completion_redacts_when_sealed(monkeypatch, sealed):
+    db, bands = _complete_session_setup(monkeypatch, status="in_progress", sealed=sealed)
+    out = asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    for col, expected in bands.items():
+        assert db.rows["sessions"][0][col] == expected
+        if sealed:
+            assert out[col] is None
+        else:
+            assert out[col] == expected
+    if sealed:
+        assert out["results_sealed"] is True
+    else:
+        assert not out.get("results_sealed")
+
+
+@pytest.mark.parametrize("sealed", [True, False])
+def test_complete_session_idempotent_retry_redacts_when_sealed(monkeypatch, sealed):
+    _db, bands = _complete_session_setup(monkeypatch, status="completed", sealed=sealed)
+    out = asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    for col, expected in bands.items():
+        assert out[col] == (None if sealed else expected)
+    assert bool(out.get("results_sealed")) is sealed
+
+
+@pytest.mark.parametrize("sealed", [True, False])
+def test_complete_session_concurrent_fallback_redacts_when_sealed(monkeypatch, sealed):
+    db, bands = _complete_session_setup(monkeypatch, status="in_progress", sealed=sealed)
+    orig_table = db.table
+
+    class _ConcurrentSessionQuery(_Query):
+        def execute(self):
+            if self.op == "update":
+                self.db.rows["sessions"][0].update({"status": "completed", **bands})
+                return SimpleNamespace(data=[], count=0)
+            return super().execute()
+
+    def _table(name: str):
+        if name == "sessions":
+            return _ConcurrentSessionQuery(db, name)
+        return orig_table(name)
+
+    monkeypatch.setattr(db, "table", _table)
+    out = asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    for col, expected in bands.items():
+        assert out[col] == (None if sealed else expected)
+    assert bool(out.get("results_sealed")) is sealed

@@ -2255,6 +2255,18 @@ def _record_class_submission(session: dict, *, archive_gated: bool = False) -> b
         return False
 
 
+async def _finalize_complete_session_response(row: dict) -> dict:
+    """Build complete_session payload while redacting bands for sealed mock sittings."""
+    out = {**row, "session_id": row["id"]}
+    sitting_id = out.get("sitting_id")
+    if sitting_id:
+        from services import mock_exam_service
+
+        if await asyncio.to_thread(mock_exam_service.is_sealed, sitting_id):
+            mock_exam_service.redact_sealed_session_rows([out], {str(sitting_id)})
+    return out
+
+
 @router.patch("/{session_id}/complete")
 @observe_operation("speaking", "finalize", correlate_by=("session_id",))
 async def complete_session(
@@ -2304,7 +2316,7 @@ async def complete_session(
         # never handed in, permanently. _record_class_submission is a no-op once
         # the item already carries a submitted_at.
         _record_class_submission(session)
-        return {**session, "session_id": session["id"]}
+        return await _finalize_complete_session_response(session)
     if session["status"] == "completed":
         # Already completed but band is null (e.g. prior DB save failure) — fall through to recompute.
         logger.info("[complete_session] re-computing band for already-completed session=%s (overall_band was null)", session_id)
@@ -2411,11 +2423,11 @@ async def complete_session(
         fresh = fresh_result.data[0]
         if fresh.get("status") == "completed":
             _record_class_submission(fresh)
-            return {**fresh, "session_id": fresh["id"]}
+            return await _finalize_complete_session_response(fresh)
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         raise HTTPException(409, "Session đã thay đổi; hãy tải lại trạng thái.")
 
     completed = result.data[0]
     _record_class_submission(completed)
-    return {**completed, "session_id": completed["id"]}
+    return await _finalize_complete_session_response(completed)
