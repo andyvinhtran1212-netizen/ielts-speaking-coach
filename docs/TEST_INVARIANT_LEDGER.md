@@ -1233,3 +1233,14 @@ Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab
 | Retired source regex | Replacement (renders `<AdminVocabQuizImport />` and rejects `dry_run=false` upload) |
 |---|---|
 | `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
+
+## Reading entry cutover to `/reading/test` behavioral replacements — 2026-12-15 (READING-ENTRY-TEST-1 / D-221)
+
+Under `READING-ENTRY-TEST-1` (`D-221`), Reading entry (`<aver-chrome>` nav link `data-tab="reading"`, `speculationrules` `href_matches`, `/reading`, and Student Home CTA) moved from `/reading/vocab` to `/reading/test`, while `/reading?hub=1` and direct links to `/reading/vocab` (including an empty-state suggestion link on `/reading/test`) stay intact. Per `TESTPOLICY-0057`, the stale `aver-chrome.js` source-reading regexes across 4 `.mjs` files were retired and replaced by executable DOM / Shadow DOM / RTL checks in `frontend/tests/react/chrome-active-tab.test.tsx` and `frontend/tests/react/reading-test-empty-suggestion.test.tsx`:
+
+| Retired source regex | Replacement (executes real `<aver-chrome>` Web Component / Next components) |
+|---|---|
+| `frontend/tests/sprint-20-2-l1-reading.test.mjs:90` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` in JSDOM, asserting `0` `span.locked` nodes and `.nav-links a[data-tab="reading"]` href `"/reading/test"` with label `"Reading"` |
+| `frontend/tests/sprint-20-3-l2-skill-and-admin.test.mjs:133` (`href="/reading/vocab" data-tab="reading">Reading</a>` + `span.locked`) | `frontend/tests/react/chrome-active-tab.test.tsx` Shadow DOM primary-nav and zero-locked-spans behavioral assertions |
+| `frontend/tests/chrome-unification-canonical.test.mjs:575-588, 663` (Reading nav regex & `span.locked` count against `aver-chrome.js` text) | `frontend/tests/react/chrome-active-tab.test.tsx` mounts `<aver-chrome>` for every canonical tab and asserts exact `PRIMARY_NAV` hrefs + `0` `.locked` spans |
+| `frontend/tests/perf-resource-hints.test.mjs:119` (`href_matches: '/reading/vocab'` source regex in `CHROME`) | `frontend/tests/react/chrome-active-tab.test.tsx` enables `HTMLScriptElement.supports('speculationrules')`, mounts `<aver-chrome>`, parses the injected `<script type="speculationrules" data-aver-speculation>`, and asserts `eagerness === 'moderate'` with `'/reading/test'` present and `'/reading/vocab'` / `'/pages/practice.html'` / `'/pages/admin'` absent |

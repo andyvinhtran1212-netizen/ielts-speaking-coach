@@ -359,11 +359,11 @@ Trang chủ học viên hiện là bảng điểm (`GET /api/student/home-summar
 - **When** mở `/writing/dashboard`
 - **Then** thấy bốn khối đúng thứ tự; khối 1 là "Bắt đầu với một bài"; khối 4 chỉ là câu "Bạn chưa nộp bài Writing nào…"; không có band; sau khi nộp một bài và tải lại, khối 4 có một dòng với cách chấm đúng nguồn, khối 1 ẩn nếu không còn bản nháp
 
-### Scenario 21 — `/reading` thành hub
+### Scenario 21 — `/reading` thành hub khi có `?hub=1`
 
 - **Given** cờ bật cho QA
-- **When** mở `/reading`
-- **Then** thấy hub Reading bốn khối, không bị chuyển sang `/reading/vocab`; tắt cờ thì mở `/reading` vẫn chuyển sang `/reading/vocab`
+- **When** mở `/reading` (mặc định) và `/reading?hub=1`
+- **Then** mở `/reading` chuyển sang `/reading/test` (và khi không có bài thi nào ở `/reading/test`, hiện trạng thái rỗng kèm gợi ý "Đọc theo từ vựng" dẫn tới `/reading/vocab`, không tự chuyển trang); mở `/reading?hub=1` thấy hub Reading bốn khối khi cờ bật, tắt cờ thì `/reading?hub=1` cũng chuyển sang `/reading/test`
 
 ### Scenario 22 — Buổi học của lớp
 

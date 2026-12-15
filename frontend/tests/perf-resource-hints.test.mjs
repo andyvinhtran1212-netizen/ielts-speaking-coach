@@ -114,9 +114,10 @@ describe('Perf P2.3 — aver-chrome injects prefetch speculation rules', () => {
       // THẬT SỰ bấm, nếu không luật này lặng lẽ mất tác dụng.
       // [cutover /writing/dashboard 2026-08-05] cùng lý do hai dòng trên.
       '/home', '/speaking', '/writing/dashboard',
-      // [cutover /reading/test 2026-12-15] prefetch phải khớp đường người
-      // dùng THẬT SỰ bấm, nếu không luật này lặng lẽ mất tác dụng.
-      '/listening', '/reading/test',
+      // [D-221] Reading prefetch (`/reading/test`) is verified behaviorally via
+      // `<aver-chrome>` DOM execution in `frontend/tests/react/chrome-active-tab.test.tsx`
+      // (`TESTPOLICY-0057`), not regex source reading here.
+      '/listening',
       // [cutover /grammar 2026-08-03] prerender route CANONICAL, không phải bản legacy.
       // [cutover /vocabulary 2026-08-15] public wiki now has a clean App
       // Router owner; prefetch must follow the same canonical chrome target.

@@ -10,10 +10,18 @@ vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => tru
 
 let assignSpy: ReturnType<typeof vi.fn>;
 let replaceSpy: ReturnType<typeof vi.fn>;
+let getWithMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   assignSpy = vi.fn();
   replaceSpy = vi.fn();
+  getWithMock = vi.fn(async (path: string) => {
+    if (path === '/api/reading/test' || path.startsWith('/api/reading/test?')) {
+      return { items: [], total: 0, limit: 50, offset: 0 };
+    }
+    if (path.startsWith('/api/reading/test-attempts')) return [];
+    return [];
+  });
   Object.defineProperty(window, 'location', {
     configurable: true,
     value: { ...window.location, href: 'https://aver.test/reading/test', assign: assignSpy, replace: replaceSpy },
@@ -22,11 +30,7 @@ beforeEach(() => {
     configurable: true,
     value: {
       get: vi.fn(async () => []),
-      getWith: vi.fn(async (path: string) => {
-        if (path.startsWith('/api/reading/tests')) return { tests: [], total: 0 };
-        if (path.startsWith('/api/reading/test-attempts')) return [];
-        return [];
-      }),
+      getWith: getWithMock,
     },
   });
 });
@@ -40,6 +44,11 @@ it('shows Đọc theo từ vựng suggestion in empty state without auto-redirec
   render(<ReadingTestBehavior />);
 
   const emptyEl = await screen.findByText('Chưa có bài thi nào.');
+  expect(getWithMock).toHaveBeenCalledWith(
+    '/api/reading/test?limit=50&test_type=full',
+    undefined,
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
   const container = emptyEl.closest('#state-empty') as HTMLElement;
   expect(container).toBeTruthy();
 
