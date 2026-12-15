@@ -16,14 +16,19 @@ import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from '
 import { Button, Notice, TextField } from '@/components/ui';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { deleteBrowserJsonAt, getBrowserJson, postBrowserJsonAtWith } from '@/lib/browser-api';
-import { OPEN_ALERT_COPY, normalizeEmail, openAlertErrorMessage, openAlertPath } from '@/lib/open-alert-model.mjs';
+import { OPEN_ALERT_COPY, isOpenAlertsUnavailable, normalizeEmail, openAlertErrorMessage, openAlertPath } from '@/lib/open-alert-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const CONTRACT = '/api/courses/{slug}/open-alerts' as const;
 
 type View = 'idle' | 'form' | 'subscribed';
 /** Signed in only: has the server list been read for this viewer? */
-type ListState = 'loading' | 'ready' | 'error';
+type ListState = 'loading' | 'ready' | 'error' | 'unavailable';
+type Variant = 'card' | 'page';
+
+function listStateFromError(error: unknown): ListState {
+  return isOpenAlertsUnavailable(error) ? 'unavailable' : 'error';
+}
 
 async function transportReady(): Promise<void> {
   if (!await whenGlobalReady(() => !!window.api?.deleteWith, 'window.api')) {
@@ -31,7 +36,7 @@ async function transportReady(): Promise<void> {
   }
 }
 
-export function OpenAlertToggle({ slug }: { slug: string }) {
+export function OpenAlertToggle({ slug, variant }: { slug: string; variant: Variant }) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in';
   const viewerKey = signedIn ? `user:${user?.id ?? ''}` : status;
@@ -57,8 +62,8 @@ export function OpenAlertToggle({ slug }: { slug: string }) {
 
   const loadList = useCallback((signal: AbortSignal) => {
     setList('loading');
-    readList(signal).catch(() => {
-      if (!signal.aborted) setList('error');
+    readList(signal).catch((caught) => {
+      if (!signal.aborted) setList(listStateFromError(caught));
     });
   }, [readList]);
 
@@ -103,8 +108,8 @@ export function OpenAlertToggle({ slug }: { slug: string }) {
   async function rereadAfterChange(signal: AbortSignal) {
     try {
       await readList(signal);
-    } catch {
-      if (!signal.aborted) setList('error');
+    } catch (caught) {
+      if (!signal.aborted) setList(listStateFromError(caught));
     }
   }
 
@@ -142,6 +147,16 @@ export function OpenAlertToggle({ slug }: { slug: string }) {
       <div data-open-alert="loading">
         <Button variant="secondary" disabled>{OPEN_ALERT_COPY.subscribe}</Button>
         <p>{OPEN_ALERT_COPY.note}</p>
+      </div>
+    );
+  }
+
+  if (signedIn && list === 'unavailable') {
+    if (variant === 'card') return null;
+    return (
+      <div data-open-alert="unavailable">
+        <p>{OPEN_ALERT_COPY.listFeatureUnavailable}</p>
+        <Button variant="text" onClick={retryList}>{OPEN_ALERT_COPY.retry}</Button>
       </div>
     );
   }

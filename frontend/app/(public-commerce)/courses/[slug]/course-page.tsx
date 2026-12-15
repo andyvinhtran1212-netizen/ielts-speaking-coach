@@ -177,7 +177,7 @@ function RegistrationPanel({
         </div>
       ) : null}
 
-      {state === 'upcoming' || (state === 'expired' && !primary) ? <OpenAlertToggle slug={course.slug} /> : null}
+      {state === 'upcoming' || (state === 'expired' && !primary) ? <OpenAlertToggle slug={course.slug} variant="page" /> : null}
 
       {state === 'expired' ? (
         <>

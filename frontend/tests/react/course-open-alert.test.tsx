@@ -62,7 +62,7 @@ const SUBSCRIBE = { name: 'Báo cho tôi khi mở' };
 const NOTE = 'Chỉ gửi một thư khi khoá mở đăng ký. Bạn bỏ nhận được bất cứ lúc nào.';
 
 it('guest: the button opens an email field under the row, no popup', async () => {
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   expect(screen.getByText(NOTE)).toBeTruthy();
   expect(screen.queryByLabelText('Email nhận báo')).toBeNull();
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
@@ -72,7 +72,7 @@ it('guest: the button opens an email field under the row, no popup', async () =>
 });
 
 it('guest: a malformed email is reported under the field and nothing is sent', async () => {
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
   fireEvent.change(screen.getByLabelText('Email nhận báo'), { target: { value: 'not-an-email' } });
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
@@ -82,7 +82,7 @@ it('guest: a malformed email is reported under the field and nothing is sent', a
 });
 
 it('guest: subscribing shows "Đã đăng ký nhận báo" with the mail-link note and stores no token', async () => {
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
   fireEvent.change(screen.getByLabelText('Email nhận báo'), { target: { value: '  hoc.vien@example.test ' } });
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
@@ -95,7 +95,7 @@ it('guest: subscribing shows "Đã đăng ký nhận báo" with the mail-link no
 
 it('guest: a server refusal keeps the typed email and shows the message', async () => {
   failNext = apiError(429, { error_code: 'open_alert_rate_limited', message: 'Bạn đã gửi nhiều lần quá. Bạn thử lại sau nhé.' });
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
   fireEvent.change(screen.getByLabelText('Email nhận báo'), { target: { value: 'hoc.vien@example.test' } });
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
@@ -105,7 +105,7 @@ it('guest: a server refusal keeps the typed email and shows the message', async 
 
 it('signed in, not subscribed: only the button; one click subscribes through the session', async () => {
   auth.status = 'signed-in';
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   await waitFor(() => expect(calls).toEqual([['GET', '/api/me/open-alerts']]));
   expect(screen.queryByLabelText('Email nhận báo')).toBeNull();
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
@@ -116,7 +116,7 @@ it('signed in, not subscribed: only the button; one click subscribes through the
 it('signed in, already subscribed: "Bỏ nhận" calls DELETE with the session and re-reads the list', async () => {
   auth.status = 'signed-in';
   mine = ['ielts-7'];
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Bỏ nhận' }));
   expect(await screen.findByRole('button', SUBSCRIBE)).toBeTruthy();
   expect(calls).toEqual([
@@ -165,7 +165,7 @@ it('a broken #bo-nhan= link tells the user, sends nothing and clears the hash', 
 
 it('StrictMode, signed in: subscribing finishes (no stuck "Đang gửi…")', async () => {
   auth.status = 'signed-in';
-  render(<StrictMode><OpenAlertToggle slug="ielts-7" /></StrictMode>);
+  render(<StrictMode><OpenAlertToggle slug="ielts-7" variant="page" /></StrictMode>);
   fireEvent.click(await screen.findByRole('button', SUBSCRIBE));
   expect(await screen.findByText('Đã đăng ký nhận báo')).toBeTruthy();
   expect(screen.queryByText('Đang gửi…')).toBeNull();
@@ -174,7 +174,7 @@ it('StrictMode, signed in: subscribing finishes (no stuck "Đang gửi…")', as
 
 it('StrictMode, guest: a refused request recovers the button and shows the message', async () => {
   failNext = apiError(503, { error_code: 'open_alerts_unavailable', message: 'x' });
-  render(<StrictMode><OpenAlertToggle slug="ielts-7" /></StrictMode>);
+  render(<StrictMode><OpenAlertToggle slug="ielts-7" variant="page" /></StrictMode>);
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
   fireEvent.change(screen.getByLabelText('Email nhận báo'), { target: { value: 'hoc.vien@example.test' } });
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
@@ -187,7 +187,7 @@ it('signed in: a failed list read says so and retries; no state is guessed', asy
   auth.status = 'signed-in';
   mine = ['ielts-7'];
   failGet = new TypeError('Failed to fetch');
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   expect(await screen.findByText('Chưa đọc được trạng thái nhận báo của bạn. Bạn thử lại nhé.')).toBeTruthy();
   expect(screen.queryByText('Đã đăng ký nhận báo')).toBeNull();
   expect(screen.queryByRole('button', SUBSCRIBE)).toBeNull();
@@ -199,7 +199,7 @@ it('signed in: a failed list read says so and retries; no state is guessed', asy
 it('signed in: a failed re-read after "Bỏ nhận" shows the warning, not an assumed state', async () => {
   auth.status = 'signed-in';
   mine = ['ielts-7'];
-  render(<OpenAlertToggle slug="ielts-7" />);
+  render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   const unsub = await screen.findByRole('button', { name: 'Bỏ nhận' });
   failGet = new TypeError('Failed to fetch');
   fireEvent.click(unsub);
@@ -214,11 +214,11 @@ it('account A → B: the view follows B, and A\'s late answer is dropped', async
   lists = { 'learner-a': ['ielts-7'], 'learner-b': [] };
   let release!: () => void;
   holdGet = new Promise<void>((resolve) => { release = resolve; });
-  const view = render(<OpenAlertToggle slug="ielts-7" />);
+  const view = render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   await waitFor(() => expect(calls).toHaveLength(1)); // A's read is in flight
   holdGet = null;
   auth.id = 'learner-b';
-  view.rerender(<OpenAlertToggle slug="ielts-7" />);
+  view.rerender(<OpenAlertToggle slug="ielts-7" variant="page" />);
   expect(await screen.findByRole('button', SUBSCRIBE)).toBeTruthy();
   release(); // A's answer ("subscribed") arrives after B took over
   await new Promise((r) => setTimeout(r, 0));
@@ -230,14 +230,14 @@ it('account A → B: the view follows B, and A\'s late answer is dropped', async
 it('account A → B: a mutation waiting for transport is never sent', async () => {
   auth.status = 'signed-in';
   lists = { 'learner-a': ['ielts-7'], 'learner-b': [] };
-  const view = render(<OpenAlertToggle slug="ielts-7" />);
+  const view = render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   const unsubscribe = await screen.findByRole('button', { name: 'Bỏ nhận' });
 
   let release!: (ready: boolean) => void;
   transport.whenGlobalReady.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
   fireEvent.click(unsubscribe);
   auth.id = 'learner-b';
-  view.rerender(<OpenAlertToggle slug="ielts-7" />);
+  view.rerender(<OpenAlertToggle slug="ielts-7" variant="page" />);
   await screen.findByRole('button', SUBSCRIBE);
   await act(async () => { release(true); });
 
@@ -257,14 +257,14 @@ it('account A → B: the request is aborted while the transport loads the sessio
   });
   window.api.postWith = post as typeof window.api.postWith;
 
-  const view = render(<OpenAlertToggle slug="ielts-7" />);
+  const view = render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   await waitFor(() => expect((screen.getByRole('button', SUBSCRIBE) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', SUBSCRIBE));
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
   const [, , , { signal }] = post.mock.calls[0];
 
   auth.id = 'learner-b';
-  view.rerender(<OpenAlertToggle slug="ielts-7" />);
+  view.rerender(<OpenAlertToggle slug="ielts-7" variant="page" />);
   await act(async () => { release(); });
 
   expect(signal.aborted).toBe(true);
@@ -274,11 +274,61 @@ it('account A → B: the request is aborted while the transport loads the sessio
 it('sign-out resets to the guest view with no "Bỏ nhận"', async () => {
   auth.status = 'signed-in';
   mine = ['ielts-7'];
-  const view = render(<OpenAlertToggle slug="ielts-7" />);
+  const view = render(<OpenAlertToggle slug="ielts-7" variant="page" />);
   expect(await screen.findByRole('button', { name: 'Bỏ nhận' })).toBeTruthy();
   auth.status = 'signed-out';
-  view.rerender(<OpenAlertToggle slug="ielts-7" />);
+  view.rerender(<OpenAlertToggle slug="ielts-7" variant="page" />);
   expect(await screen.findByRole('button', SUBSCRIBE)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Bỏ nhận' })).toBeNull();
   expect(screen.queryByText('Đã đăng ký nhận báo')).toBeNull();
+});
+
+it('D-173 card + 503 open_alerts_unavailable: renders null with exactly 1 GET and zero alert', async () => {
+  auth.status = 'signed-in';
+  failGet = apiError(503, { error_code: 'open_alerts_unavailable', message: 'table missing' });
+  const { container } = render(<OpenAlertToggle slug="ielts-7" variant="card" />);
+  await waitFor(() => expect(calls).toEqual([['GET', '/api/me/open-alerts']]));
+  await waitFor(() => expect(container.innerHTML).toBe(''));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByText(/Chưa đọc được/)).toBeNull();
+  expect(screen.queryByText(/Tính năng nhận báo khi mở/)).toBeNull();
+});
+
+it('D-173 page + 503 open_alerts_unavailable: renders plain paragraph and "Thử lại" (no role=alert or aria-live); clicking triggers 2nd GET', async () => {
+  auth.status = 'signed-in';
+  failGet = apiError(503, { error_code: 'open_alerts_unavailable', message: 'table missing' });
+  const { container } = render(<OpenAlertToggle slug="ielts-7" variant="page" />);
+  const msg = await screen.findByText('Tính năng nhận báo khi mở chưa dùng được lúc này.');
+  expect(msg.tagName).toBe('P');
+  const box = container.querySelector('[data-open-alert="unavailable"]');
+  expect(box).toBeTruthy();
+  expect(box?.getAttribute('role')).toBeNull();
+  expect(box?.getAttribute('aria-live')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(calls).toEqual([['GET', '/api/me/open-alerts']]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+  expect(await screen.findByRole('button', SUBSCRIBE)).toBeTruthy();
+  expect(calls).toEqual([['GET', '/api/me/open-alerts'], ['GET', '/api/me/open-alerts']]);
+});
+
+it('D-173 keeps list-error warning on 503 without open_alerts_unavailable code and on network failure', async () => {
+  auth.status = 'signed-in';
+  failGet = apiError(503, { error_code: 'other_503', message: 'db down' });
+  const cardView = render(<OpenAlertToggle slug="ielts-7" variant="card" />);
+  expect(await screen.findByText('Chưa đọc được trạng thái nhận báo của bạn. Bạn thử lại nhé.')).toBeTruthy();
+  expect(cardView.container.querySelector('[data-open-alert="list-error"]')).toBeTruthy();
+  cleanup();
+
+  failGet = new TypeError('Failed to fetch');
+  const pageView = render(<OpenAlertToggle slug="ielts-7" variant="page" />);
+  expect(await screen.findByText('Chưa đọc được trạng thái nhận báo của bạn. Bạn thử lại nhé.')).toBeTruthy();
+  expect(pageView.container.querySelector('[data-open-alert="list-error"]')).toBeTruthy();
+});
+
+it('D-173 guest on card still sees subscribe button without calling /api/me/open-alerts', () => {
+  auth.status = 'signed-out';
+  render(<OpenAlertToggle slug="ielts-7" variant="card" />);
+  expect(screen.getByRole('button', SUBSCRIBE)).toBeTruthy();
+  expect(calls).toEqual([]);
 });
