@@ -2256,14 +2256,27 @@ def _record_class_submission(session: dict, *, archive_gated: bool = False) -> b
 
 
 async def _finalize_complete_session_response(row: dict) -> dict:
-    """Build complete_session payload while redacting bands for sealed mock sittings."""
+    """Build complete_session payload while fail-closed redacting sealed mock sittings."""
     out = {**row, "session_id": row["id"]}
     sitting_id = out.get("sitting_id")
     if sitting_id:
         from services import mock_exam_service
 
-        if await asyncio.to_thread(mock_exam_service.is_sealed, sitting_id):
-            mock_exam_service.redact_sealed_session_rows([out], {str(sitting_id)})
+        sid = str(sitting_id)
+        try:
+            sealed = sid in await asyncio.to_thread(
+                mock_exam_service.sealed_sitting_ids, {sid}
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[complete_session] seal lookup failed; failing closed session=%s sitting=%s: %s",
+                out.get("id"), sitting_id, exc,
+            )
+            sealed = True
+        if sealed:
+            mock_exam_service.redact_sealed_session_rows([out], {sid})
+            for diag_key in ("error_message", "error_code", "failed_step"):
+                out.pop(diag_key, None)
     return out
 
 

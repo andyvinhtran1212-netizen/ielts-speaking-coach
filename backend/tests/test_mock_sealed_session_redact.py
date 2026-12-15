@@ -425,3 +425,40 @@ def test_complete_session_concurrent_fallback_redacts_when_sealed(monkeypatch, s
     for col, expected in bands.items():
         assert out[col] == (None if sealed else expected)
     assert bool(out.get("results_sealed")) is sealed
+
+
+def test_complete_session_fails_closed_when_seal_lookup_raises(monkeypatch):
+    db, bands = _complete_session_setup(monkeypatch, status="in_progress", sealed=False)
+
+    def _boom(_ids):
+        raise RuntimeError("transient db error")
+
+    monkeypatch.setattr(mock_exam_service, "sealed_sitting_ids", _boom)
+    out = asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    assert out["results_sealed"] is True
+    for col, expected in bands.items():
+        assert db.rows["sessions"][0][col] == expected
+        assert out[col] is None
+
+
+@pytest.mark.parametrize("sealed", [True, False])
+def test_complete_session_strips_internal_diagnostics_only_when_sealed(monkeypatch, sealed):
+    db, bands = _complete_session_setup(monkeypatch, status="completed", sealed=sealed)
+    db.rows["sessions"][0].update({
+        "error_message": "Azure timeout detail",
+        "error_code": "AZURE_TIMEOUT",
+        "failed_step": "pronunciation",
+    })
+    out = asyncio.run(sessions_router.complete_session("sess-1", authorization="Bearer tok"))
+    if sealed:
+        assert out["results_sealed"] is True
+        for col in bands:
+            assert out[col] is None
+        for diag_key in ("error_message", "error_code", "failed_step"):
+            assert diag_key not in out
+            assert diag_key in db.rows["sessions"][0]
+    else:
+        assert not out.get("results_sealed")
+        assert out["error_message"] == "Azure timeout detail"
+        assert out["error_code"] == "AZURE_TIMEOUT"
+        assert out["failed_step"] == "pronunciation"
