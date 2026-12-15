@@ -501,7 +501,7 @@ describe('AdminEnrollments', () => {
     expect(document.activeElement).toBe(rowBBtn);
   });
 
-  it('replays loaded cursor pages on post-action refresh and surfaces subsequent-page errors without dropping page-1 rows', async () => {
+  it('replays loaded cursor pages on post-action refresh, recovers via Thử lại after page-2 failure, and avoids over-counting after Tải thêm', async () => {
     let failSecondPageRefresh = false;
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_1_ID] = makeDetail(
@@ -516,11 +516,14 @@ describe('AdminEnrollments', () => {
         const qs = new URLSearchParams(path.split('?')[1] ?? '');
         const cursor = qs.get('cursor');
         if (!qs.get('status') && !qs.get('late') && !qs.get('q')) {
+          if (cursor === 'cur-3') {
+            return Promise.resolve({ items: [detailsById[ORDER_3_ID]], next_cursor: null });
+          }
           if (cursor === 'cur-2') {
             if (failSecondPageRefresh) {
               return Promise.reject({ status: 503, detail: 'Temporary upstream failure' });
             }
-            return Promise.resolve({ items: [detailsById[ORDER_2_ID]], next_cursor: null });
+            return Promise.resolve({ items: [detailsById[ORDER_2_ID]], next_cursor: 'cur-3' });
           }
           return Promise.resolve({ items: [detailsById[ORDER_1_ID]], next_cursor: 'cur-2' });
         }
@@ -533,6 +536,7 @@ describe('AdminEnrollments', () => {
     expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Tải thêm' }));
     expect(await screen.findByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'AVER-EX9999' })).toBeNull();
 
     // Confirm row 1 -> post-action refresh replays cursor=cur-2 and keeps page-2 row mounted.
     fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
@@ -543,13 +547,38 @@ describe('AdminEnrollments', () => {
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'AVER-EX9999' })).toBeNull();
 
-    // If page-2 fails on a later refresh, page-1 canonical rows stay visible and error banner is surfaced.
+    // If page-2 fails on refresh, page-1 canonical rows stay visible and error banner is surfaced.
     failSecondPageRefresh = true;
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'AVER-EF34GH' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Tải thêm' })).toBeTruthy();
+
+    // Once API recovers, clicking "Thử lại" replays both pages, restores page-2 row, and clears alert.
+    failSecondPageRefresh = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    expect(await screen.findByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+    expect(screen.queryByRole('button', { name: 'AVER-EX9999' })).toBeNull();
+
+    // Fail page-2 again, then recover via "Tải thêm" instead of "Thử lại": subsequent refresh replays 2 pages (not 3).
+    failSecondPageRefresh = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    failSecondPageRefresh = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Tải thêm' }));
+    expect(await screen.findByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Đang cập nhật…')).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'AVER-EX9999' })).toBeNull();
   });
 
   it('locks dialog resubmit on 503 and network errors and keeps selection changes isolated from the locked dialog', async () => {
@@ -669,6 +698,67 @@ describe('AdminEnrollments', () => {
     resolveStaleOrder1Detail(staleOrder1);
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.getByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+    expect(document.activeElement).toBe(rowABtn);
+  });
+
+  it('does not steal focus after A -> B -> A when post-action loadDetail(A) finishes before deferred loadOrders()', async () => {
+    let resolveDeferredList!: (value: { items: AdminOrderDetail[]; next_cursor: string | null }) => void;
+    let holdNextList = false;
+    const freshOrder1 = makeDetail(
+      makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+    );
+    api.post.mockImplementationOnce(async () => {
+      detailsById[ORDER_1_ID] = freshOrder1;
+      return { status: 'confirmed' };
+    });
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        if (holdNextList) {
+          holdNextList = false;
+          return new Promise((resolve) => {
+            resolveDeferredList = resolve;
+          });
+        }
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    holdNextList = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    // Post-action loadDetail(A) resolves immediately ('ok') while loadOrders() is still pending.
+    expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+    await waitFor(() => {
+      expect(typeof resolveDeferredList).toBe('function');
+    });
+
+    // User cycles A -> B -> A while deferred list refresh is still in flight.
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    rowABtn.focus();
+    fireEvent.click(rowABtn);
+    expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+    expect(document.activeElement).toBe(rowABtn);
+
+    // Resolving loadOrders() shows A's success banner without stealing focus from rowABtn.
+    resolveDeferredList({
+      items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+      next_cursor: null,
+    });
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(document.activeElement).toBe(rowABtn);
   });
 });

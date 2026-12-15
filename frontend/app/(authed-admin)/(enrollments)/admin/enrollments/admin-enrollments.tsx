@@ -140,8 +140,10 @@ export function AdminEnrollments() {
   const activeFilterRef = useRef(filterKey);
   const activeSearchRef = useRef(appliedSearch);
   const selectedIdRef = useRef(selectedId);
+  const selectionRevisionRef = useRef(0);
   const loadedQueryRef = useRef(loadedQueryKey);
   const loadedPageCountRef = useRef(1);
+  const displayedPagesRef = useRef(1);
 
   activeFilterRef.current = filterKey;
   activeSearchRef.current = appliedSearch;
@@ -204,6 +206,7 @@ export function AdminEnrollments() {
       setLoadingMore(false);
       if (!preserveRows) {
         loadedPageCountRef.current = 1;
+        displayedPagesRef.current = 1;
         setOrders([]);
         setNextCursor(null);
         setLoadedQueryKey('');
@@ -241,7 +244,9 @@ export function AdminEnrollments() {
           seenCursors.add(next);
           cursor = next;
         }
-        loadedPageCountRef.current = Math.max(1, pagesFetched);
+        const resolvedPages = Math.max(1, pagesFetched);
+        displayedPagesRef.current = resolvedPages;
+        loadedPageCountRef.current = resolvedPages;
         setOrders(collected);
         setNextCursor(cursor);
         setLoadedQueryKey(key);
@@ -254,13 +259,15 @@ export function AdminEnrollments() {
         }
         const { text } = adminOrderErrorText(caught, 'tải danh sách đơn');
         if (pagesFetched > 0) {
-          loadedPageCountRef.current = pagesFetched;
+          displayedPagesRef.current = pagesFetched;
+          loadedPageCountRef.current = Math.max(targetPages, pagesFetched);
           setOrders(collected);
           setNextCursor(cursor);
           setLoadedQueryKey(key);
           loadedQueryRef.current = key;
         } else if (!preserveRows) {
           loadedPageCountRef.current = 1;
+          displayedPagesRef.current = 1;
           setOrders([]);
           setNextCursor(null);
           setLoadedQueryKey('');
@@ -366,7 +373,8 @@ export function AdminEnrollments() {
       if (!mountedRef.current || seq !== listSeqRef.current || loadedQueryRef.current !== keyAtStart) {
         return;
       }
-      loadedPageCountRef.current += 1;
+      displayedPagesRef.current += 1;
+      loadedPageCountRef.current = Math.max(loadedPageCountRef.current, displayedPagesRef.current);
       setOrders((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         return [...prev, ...res.items.filter((item) => !seen.has(item.id))];
@@ -394,6 +402,12 @@ export function AdminEnrollments() {
       return;
     }
     setAppliedSearch(trimmed);
+  }
+
+  function selectOrder(id: string) {
+    selectionRevisionRef.current += 1;
+    selectedIdRef.current = id;
+    setSelectedId(id);
   }
 
   function handleClearSearch() {
@@ -432,6 +446,7 @@ export function AdminEnrollments() {
     successMessage: (order: AdminOrderDetail) => string,
   ) {
     if (!targetOrder || dialogSubmittingRef.current || dialogLockedAfterAmbiguousError) return;
+    const selectionRevisionAtStart = selectionRevisionRef.current;
     dialogSubmittingRef.current = true;
     setDialogBusy(true);
     setDialogError(null);
@@ -442,7 +457,12 @@ export function AdminEnrollments() {
       setDialogOrder(null);
       setDialogLockedAfterAmbiguousError(false);
       const detailResult = await refreshWorkspace(selectedIdRef.current, successMessage(targetOrder));
-      if (mountedRef.current && detailResult !== 'superseded' && selectedIdRef.current === targetOrder.id) {
+      if (
+        mountedRef.current &&
+        detailResult !== 'superseded' &&
+        selectedIdRef.current === targetOrder.id &&
+        selectionRevisionRef.current === selectionRevisionAtStart
+      ) {
         detailHeadingRef.current?.focus();
       }
     } catch (caught) {
@@ -640,7 +660,7 @@ export function AdminEnrollments() {
                             type="button"
                             className="eo-order-btn"
                             aria-pressed={isSelected}
-                            onClick={() => setSelectedId(order.id)}
+                            onClick={() => selectOrder(order.id)}
                           >
                             {order.order_code}
                           </button>
