@@ -8,10 +8,24 @@ assignments, 404, and the admin guard.
 """
 
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 
 from routers import admin as admin_module
+
+
+def _cmp_val(val):
+    if not isinstance(val, str):
+        return val
+    try:
+        raw = f"{val}T00:00:00+00:00" if len(val) == 10 else val.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return val
 
 
 def _run(coro):
@@ -34,7 +48,7 @@ class _B:
 
     def __init__(self, name, tables, calls):
         self._name, self._t, self._calls, self._eqs, self._ins = name, tables, calls, [], []
-        self._gtes, self._gts, self._ltes = [], [], []
+        self._gtes, self._gts, self._ltes, self._lts = [], [], [], []
         self._order_col, self._order_desc, self._limit = None, False, None
 
     def select(self, *a, **k): return self
@@ -57,6 +71,9 @@ class _B:
     def lte(self, col, val):
         self._ltes.append((col, val))
         return self
+    def lt(self, col, val):
+        self._lts.append((col, val))
+        return self
 
     def eq(self, col, val):
         self._eqs.append((col, val))
@@ -73,11 +90,17 @@ class _B:
         for col, values in self._ins:
             rows = [r for r in rows if r.get(col) in values]
         for col, val in self._gtes:
-            rows = [r for r in rows if r.get(col) is None or r.get(col) >= val]
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) >= cval]
         for col, val in self._gts:
-            rows = [r for r in rows if r.get(col) is not None and r.get(col) > val]
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is not None and _cmp_val(r.get(col)) > cval]
         for col, val in self._ltes:
-            rows = [r for r in rows if r.get(col) is None or r.get(col) <= val]
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) <= cval]
+        for col, val in self._lts:
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) < cval]
         if self._order_col:
             rows.sort(
                 key=lambda row: row.get(self._order_col) or "",
@@ -286,6 +309,60 @@ def test_usage_by_user_sessions_completed_respects_date_filter(monkeypatch):
     ))
     assert out[0]["sessions"] == 2
     assert out[0]["sessions_completed"] == 1
+
+
+def test_usage_by_user_date_only_date_to_includes_full_end_day_and_excludes_next_day(monkeypatch):
+    from fastapi import HTTPException
+    from routers.admin import access_codes as access_codes_module
+
+    class _FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = cls(2026, 12, 17, 0, 0, 0, tzinfo=timezone.utc)
+            return base.astimezone(tz) if tz is not None else base.replace(tzinfo=None)
+
+    monkeypatch.setattr(access_codes_module, "datetime", _FixedClock)
+
+    _install(monkeypatch, {
+        "users": [{"id": "u1", "email": "a@x", "display_name": "A", "role": "student"}],
+        "sessions": [
+            {"id": "s-before", "user_id": "u1", "started_at": "2026-11-30T23:59:59Z", "status": "completed"},
+            {"id": "s-noon", "user_id": "u1", "started_at": "2026-12-15T12:00:00Z", "status": "completed"},
+            {"id": "s-late", "user_id": "u1", "started_at": "2026-12-15T23:59:59.999999Z", "status": "in_progress"},
+            {"id": "s-next", "user_id": "u1", "started_at": "2026-12-16T00:00:00Z", "status": "completed"},
+        ],
+        "ai_usage_logs": [
+            {"id": "l-noon", "user_id": "u1", "cost_usd_est": 0.02, "created_at": "2026-12-15T12:00:00Z"},
+            {"id": "l-next", "user_id": "u1", "cost_usd_est": 0.50, "created_at": "2026-12-16T00:00:00Z"},
+        ],
+        "students": [{"id": "stu-1", "user_id": "u1"}],
+        "writing_essays": [{"id": "e1", "student_id": "stu-1"}],
+        "writing_feedback": [
+            {
+                "id": "f-noon", "essay_id": "e1", "model_used": "gemini-2.5-pro",
+                "tokens_input": 10, "tokens_output": 10, "cost_usd": 0.03,
+                "created_at": "2026-12-15T12:00:00Z",
+            },
+            {
+                "id": "f-next", "essay_id": "e1", "model_used": "gemini-2.5-pro",
+                "tokens_input": 10, "tokens_output": 10, "cost_usd": 0.40,
+                "created_at": "2026-12-16T00:00:00Z",
+            },
+        ],
+    })
+    out = _run(admin_module.usage_by_user(
+        authorization="x",
+        date_from="2026-12-01",
+        date_to="2026-12-15",
+    ))
+    assert out[0]["sessions"] == 2
+    assert out[0]["sessions_completed"] == 1
+    assert out[0]["last_active"] == "2026-12-15T23:59:59.999999Z"
+    assert out[0]["ai_cost_usd"] == 0.05
+
+    with pytest.raises(HTTPException) as exc_info:
+        _run(admin_module.usage_by_user(authorization="x", date_to="2026-02-30"))
+    assert exc_info.value.status_code == 400
 
 
 def test_usage_by_user_merges_historical_writing_without_double_count(monkeypatch):
