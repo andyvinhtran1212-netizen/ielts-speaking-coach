@@ -236,4 +236,92 @@ describe('LR-GAP-INPUT-ASSIST-1 across Reading, Listening, Practice Run, and sha
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByText(TELEX_WARNING_TEXT)).toBeNull();
   });
+
+  it('keeps ađress and crêpe unchanged in input and submitted payload with conditional Telex notice (no strip-accent instruction)', async () => {
+    const TEST_ID = '11111111-1111-4111-8111-111111111102';
+    mockSearch = `id=${TEST_ID}`;
+    const postWith = vi.fn(async (_path: string, body: { q_num: number; user_answer: string }) => ({
+      q_num: body.q_num,
+      correct: true,
+      canonical_correct: true,
+      recorded: true,
+      answered_before: false,
+    }));
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        getWith: vi.fn(async (path: string) => {
+          if (path === `/api/listening/tests/${TEST_ID}`) {
+            return {
+              id: TEST_ID,
+              test_id: 'PRAC-GAP-2',
+              test_type: 'practice',
+              title: 'Practice Gap Accent Preservation',
+              audio_url: 'https://audio.test/p2.mp3',
+              audio_duration_seconds: 25,
+              sections: [{
+                section_num: 1,
+                exercises: [{
+                  payload: {
+                    instruction: 'Write ONE WORD.',
+                    questions: [
+                      { q_num: 1, prompt: 'Write the ____.' },
+                      { q_num: 2, prompt: 'Order a ____.' },
+                    ],
+                  },
+                }],
+              }],
+            };
+          }
+          if (path === `/api/listening/tests/${TEST_ID}/practice-windows`) {
+            return { test_id: TEST_ID, windows: { 1: { start: 0, end: 5 }, 2: { start: 5, end: 10 } } };
+          }
+          if (path === `/api/listening/tests/${TEST_ID}/attempts/in-progress`) {
+            return { attempt: { attempt_id: 'att-2', started_at: '2026-12-15T00:00:00Z', answers: [] } };
+          }
+          throw new Error(`Unexpected GET ${path}`);
+        }),
+        postWith,
+      },
+    });
+
+    const expectedNotice = 'Nếu bàn phím vừa tự thêm dấu ngoài ý muốn, hãy kiểm tra chế độ gõ trước khi nộp.';
+    render(<ListeningPracticeRun />);
+
+    const q1Input = (await screen.findByLabelText('Câu trả lời câu 1')) as HTMLInputElement;
+    fireEvent.change(q1Input, { target: { value: 'ađress' } });
+    expect(q1Input.value).toBe('ađress');
+    const q1Status = screen.getByRole('status');
+    expect(q1Status.textContent).toBe(expectedNotice);
+    expect(q1Status.textContent).not.toMatch(/không có dấu|tắt đi|hãy tắt|bỏ dấu/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    await screen.findByRole('button', { name: 'Câu tiếp theo →' });
+    expect(postWith).toHaveBeenNthCalledWith(
+      1,
+      '/api/listening/tests/attempts/att-2/check',
+      { q_num: 1, user_answer: 'ađress' },
+      expect.any(Object),
+      { noRedirect: true },
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Câu tiếp theo →' }));
+    const q2Input = (await screen.findByLabelText('Câu trả lời câu 2')) as HTMLInputElement;
+    fireEvent.change(q2Input, { target: { value: 'crêpe' } });
+    expect(q2Input.value).toBe('crêpe');
+    const q2Status = q2Input.nextElementSibling as HTMLElement;
+    expect(q2Status.getAttribute('role')).toBe('status');
+    expect(q2Status.textContent).toBe(expectedNotice);
+    expect(q2Status.textContent).not.toMatch(/không có dấu|tắt đi|hãy tắt|bỏ dấu/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra' }));
+    await screen.findByRole('button', { name: 'Xem tổng kết →' });
+    expect(postWith).toHaveBeenNthCalledWith(
+      2,
+      '/api/listening/tests/attempts/att-2/check',
+      { q_num: 2, user_answer: 'crêpe' },
+      expect.any(Object),
+      { noRedirect: true },
+    );
+  });
 });

@@ -6,7 +6,7 @@ export const EXAM_TEXT_INPUT_PROPS = {
 } as const;
 
 export const TELEX_WARNING_TEXT =
-  'Nếu bạn đang bật gõ tiếng Việt (Telex), hãy tắt đi: đáp án tiếng Anh không có dấu.';
+  'Nếu bàn phím vừa tự thêm dấu ngoài ý muốn, hãy kiểm tra chế độ gõ trước khi nộp.';
 
 // Matches Vietnamese-specific base letters, U+1EA0-1EF9, and single-toned vowels except standalone é/É.
 const VIETNAMESE_LETTER_RE = /[đĐăĂâÂêÊôÔơƠưƯ\u1EA0-\u1EF9áàãÁÀÃèÈíìĩÍÌĨóòõÓÒÕúùũÚÙŨýÝ]/;

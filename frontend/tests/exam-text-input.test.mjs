@@ -17,7 +17,7 @@ describe('exam-text-input helper', () => {
     });
     assert.equal(
       TELEX_WARNING_TEXT,
-      'Nếu bạn đang bật gõ tiếng Việt (Telex), hãy tắt đi: đáp án tiếng Anh không có dấu.',
+      'Nếu bàn phím vừa tự thêm dấu ngoài ý muốn, hãy kiểm tra chế độ gõ trước khi nộp.',
     );
   });
 
