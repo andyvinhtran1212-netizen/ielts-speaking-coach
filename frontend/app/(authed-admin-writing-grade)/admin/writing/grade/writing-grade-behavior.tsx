@@ -518,6 +518,7 @@ export function AdminWritingGradeBehavior() {
   const essayId = params?.get('id') || params?.get('essay_id') || '';
   const requestKey = adminGradeRequestKey(admin.id, essayId);
   const [reloadToken, setReloadToken] = useState(0);
+  const [ratingReloadEpoch, setRatingReloadEpoch] = useState(0);
   const [gradeState, setGradeState] = useState<KeyedGradeView>({ key: '', value: { phase: 'loading' } });
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [editing, setEditing] = useState<string | null>(null);
@@ -740,6 +741,7 @@ export function AdminWritingGradeBehavior() {
       setMistakeEntries([]);
       setMistakeCardEdit(null);
       setLastSaved('');
+      setRatingReloadEpoch((value) => value + 1);
       setGradeState({ key: requestKey, value: { phase: 'ready', workspace: loaded } });
       setMessage('success', 'Đã tải lại bản nhận xét mới nhất.');
     } catch (caught) {
@@ -1165,7 +1167,7 @@ export function AdminWritingGradeBehavior() {
         </details>
       ) : null}
 
-      <RatingPanel key={`rating:${detail.id}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
+      <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
       <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
 
       <div className="grade-body">

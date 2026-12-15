@@ -403,4 +403,81 @@ describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
     expect(fieldset.disabled).toBe(false);
     expect(screen.queryByRole('button', { name: 'Tải lại bài' })).toBeNull();
   });
+
+  it('resets RatingPanel to canonical v2/v3 rating, note, and status after 409 stale_version reload (PR #3302 Codex P2)', async () => {
+    const staleErr = (currentVersion: number) => Object.assign(
+      new Error('Bài viết đã có bản nhận xét mới hơn ở tab khác.'),
+      {
+        status: 409,
+        detail: {
+          error_code: 'stale_version',
+          message: 'Bài viết đã có bản nhận xét mới hơn ở tab khác.',
+          current_version: currentVersion,
+        },
+      },
+    );
+    const v1 = sampleDetail(1, 'Version 1 graded', 'graded');
+    const v2Cleared = sampleDetail(2, 'Version 2 regraded (unrated)', 'graded');
+    const v3Rated = {
+      ...sampleDetail(3, 'Version 3 regraded (rated)', 'graded'),
+      grade_rating: {
+        rating: 5,
+        note: 'Canonical v3 note',
+        rated_at: '2026-12-15T10:00:00Z',
+      },
+    };
+
+    get = vi.fn()
+      .mockResolvedValueOnce(v1)
+      .mockResolvedValueOnce(v2Cleared)
+      .mockResolvedValueOnce(v3Rated);
+    patch = vi.fn()
+      .mockRejectedValueOnce(staleErr(2))
+      .mockRejectedValueOnce(staleErr(3));
+    post = vi.fn().mockResolvedValue({ ok: true });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Version 1 graded');
+
+    // Rate v1 -> save rating -> status becomes saved
+    fireEvent.click(screen.getByRole('button', { name: '3 sao' }));
+    const noteInput = document.getElementById('gr-note') as HTMLTextAreaElement;
+    fireEvent.change(noteInput, { target: { value: 'Old v1 note' } });
+    fireEvent.click(document.getElementById('gr-save') as HTMLButtonElement);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]).toEqual([
+      '/admin/writing/essays/essay-stale-1/grade-rating',
+      { rating: 3, note: 'Old v1 note' },
+    ]);
+    expect(document.getElementById('gr-status')?.textContent).toBe('✓ Đã lưu đánh giá');
+
+    // Hit 409 stale_version on save -> reload v2 (no grade_rating) -> RatingPanel resets cleanly
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    await screen.findByText('Version 2 regraded (unrated)');
+
+    for (let star = 1; star <= 5; star += 1) {
+      expect(screen.getByRole('button', { name: `${star} sao` }).getAttribute('aria-pressed')).toBe('false');
+    }
+    expect((document.getElementById('gr-note') as HTMLTextAreaElement).value).toBe('');
+    expect(document.getElementById('gr-status')?.textContent).toBe('');
+
+    // Clicking save rating on cleared v2 validates 0 stars instead of submitting stale v1 rating
+    fireEvent.click(document.getElementById('gr-save') as HTMLButtonElement);
+    expect(document.getElementById('gr-status')?.textContent).toBe('Chọn 1–5 sao trước khi lưu.');
+    expect(post).toHaveBeenCalledTimes(1);
+
+    // Hit 409 again -> reload v3 (with canonical rating 5 + note) -> RatingPanel reflects canonical v3
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    await screen.findByText('Version 3 regraded (rated)');
+
+    expect(screen.getByRole('button', { name: '5 sao' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '3 sao' }).getAttribute('aria-pressed')).toBe('false');
+    expect((document.getElementById('gr-note') as HTMLTextAreaElement).value).toBe('Canonical v3 note');
+    expect(document.getElementById('gr-status')?.textContent).toMatch(/^Đã đánh giá /);
+  });
 });
