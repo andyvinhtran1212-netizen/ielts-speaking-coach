@@ -500,3 +500,40 @@ it('(f) clicking #pbp-card-3 after runtime.ready while AuthProvider getSession()
   await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=3'));
   expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
 });
+
+it('(g) switching Part 1 -> Part 2 before auth confirms does not leak a seeded Part 1 custom topic into Part 2', async () => {
+  // Seed a saved Part 1 custom-topic draft for account A.
+  window.history.replaceState(null, '', '/speaking');
+  const seedView = mount();
+  await ready();
+  mode('partbpart');
+  edit('pbp-topic-custom', 'Part 1 secret topic');
+  seedView.unmount();
+  expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY) || '').toContain('Part 1 secret topic');
+
+  // Reopen with ?tab=partbpart&part=3 while AuthProvider getSession() is pending.
+  get.mockClear();
+  let resolveInitialSession!: (value: unknown) => void;
+  getSession.mockImplementationOnce(
+    () => new Promise((resolve) => { resolveInitialSession = resolve; }),
+  );
+  window.history.replaceState(null, '', '/speaking?view=all&tab=partbpart&part=3');
+  const view = mount();
+
+  // Click Part 1 (pending.base.part = 1), then Part 2 (pending.patch.part = 2) before auth confirms.
+  click('pbp-card-1');
+  click('pbp-card-2');
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
+
+  await waitFor(() => expect(resolveInitialSession).toBeTypeOf('function'));
+  await act(async () => {
+    resolveInitialSession({ data: { session: sessionFor('A') } });
+  });
+  await ready();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=2'));
+
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
+  expect(input('pbp-topic-custom').value).toBe('');
+  expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY) || '').not.toContain('Part 1 secret topic');
+  view.unmount();
+});

@@ -714,7 +714,7 @@ export function SpeakingBehavior() {
         // old values become visible only through the permission-gated restore.
         const saved = handle?.read();
         const pending = pendingEdits.get(scope);
-        const targetPart = pending?.base?.part ?? st.pbpPart;
+        const targetPart = pending?.patch?.part ?? pending?.base?.part ?? st.pbpPart;
         const mergeSaved = Boolean(saved?.restored)
           && (scope !== 'partbpart' || saved?.value?.part === targetPart);
         value = { ...(mergeSaved ? saved!.value : pending?.base ?? value) };
