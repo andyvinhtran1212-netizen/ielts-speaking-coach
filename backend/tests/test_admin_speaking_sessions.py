@@ -373,7 +373,7 @@ def test_session_list_date_filter_uses_vn_bounds_and_validates_inputs(monkeypatc
     assert ("lt", "started_at", "2027-01-01T00:00:00+07:00") in session_filters
     assert not any(op == "lte" for op, _col, _val in session_filters)
 
-    # Full datetime strings preserve inclusive lte on date_to.
+    # Full datetime strings (extended & basic ISO-8601) preserve inclusive lte on date_to.
     asyncio.run(admin.admin_list_sessions(
         authorization="Bearer test",
         date_from="2026-04-01T08:30:00+07:00",
@@ -386,10 +386,27 @@ def test_session_list_date_filter_uses_vn_bounds_and_validates_inputs(monkeypatc
     assert ("lte", "started_at", "2026-04-30T17:00:00Z") in dt_filters
     assert not any(op == "lt" for op, _col, _val in dt_filters)
 
-    # Invalid date_from or date_to fails fast with HTTP 400 (VN message).
+    asyncio.run(admin.admin_list_sessions(
+        authorization="Bearer test",
+        date_from="20260401T120000Z",
+        date_to="20260430T120000Z",
+        limit=50,
+        offset=0,
+    ))
+    basic_filters = [f for table, f in db.query_filters if table == "sessions"][-1]
+    assert ("gte", "started_at", "20260401T120000Z") in basic_filters
+    assert ("lte", "started_at", "20260430T120000Z") in basic_filters
+    assert not any(op == "lt" for op, _col, _val in basic_filters)
+
+    # Invalid date_from or date_to (including out-of-range offsets) fails fast with HTTP 400 before DB query.
+    calls_before_invalid = len(db.calls)
     for bad_kwargs, expected_param in (
         ({"date_from": "bad-date"}, "date_from"),
+        ({"date_from": "2026-04-01T12:00:00+16:00"}, "date_from"),
+        ({"date_from": "2026-04-01T12:00:00+00:60"}, "date_from"),
         ({"date_to": "2026-02-29"}, "date_to"),
+        ({"date_to": "2026-04-01T12:00:00-16:00"}, "date_to"),
+        ({"date_to": "2026-04-01T12:00:00+00:60"}, "date_to"),
     ):
         try:
             asyncio.run(admin.admin_list_sessions(
@@ -403,3 +420,4 @@ def test_session_list_date_filter_uses_vn_bounds_and_validates_inputs(monkeypatc
             assert expected_param in str(exc.detail)
         else:
             raise AssertionError(f"Expected 400 for {bad_kwargs}")
+    assert len(db.calls) == calls_before_invalid

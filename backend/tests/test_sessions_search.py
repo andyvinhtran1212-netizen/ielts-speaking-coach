@@ -221,15 +221,23 @@ def test_date_range_preserves_full_datetime_and_rejects_invalid_with_400(monkeyp
     assert ("started_at", "2026-04-30T17:30:00Z") in rec["lte"]
     assert "lt" not in rec
 
-    with pytest.raises(HTTPException) as bad_from:
-        _call(date_from="2026/04/01")
-    assert bad_from.value.status_code == 400
-    assert "date_from" in str(bad_from.value.detail)
+    rec_basic = _patch(monkeypatch, data=[], count=0)
+    _call(date_from="20260401T120000Z", date_to="20260430T120000Z")
+    assert ("started_at", "20260401T120000Z") in rec_basic["gte"]
+    assert ("started_at", "20260430T120000Z") in rec_basic["lte"]
+    assert "lt" not in rec_basic
 
-    with pytest.raises(HTTPException) as bad_to:
-        _call(date_to="2026-02-29")
-    assert bad_to.value.status_code == 400
-    assert "date_to" in str(bad_to.value.detail)
+    for bad_from_val in ("2026/04/01", "2026-04-01T12:00:00+16:00", "2026-04-01T12:00:00+00:60"):
+        with pytest.raises(HTTPException) as bad_from:
+            _call(date_from=bad_from_val)
+        assert bad_from.value.status_code == 400
+        assert "date_from" in str(bad_from.value.detail)
+
+    for bad_to_val in ("2026-02-29", "2026-04-01T12:00:00-16:00", "2026-04-01T12:00:00+00:60"):
+        with pytest.raises(HTTPException) as bad_to:
+            _call(date_to=bad_to_val)
+        assert bad_to.value.status_code == 400
+        assert "date_to" in str(bad_to.value.detail)
 
 
 # ── Sort directions ──────────────────────────────────────────────────────────

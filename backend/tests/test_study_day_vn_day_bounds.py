@@ -84,6 +84,18 @@ def test_vn_day_bounds_preserves_full_datetime_lte_and_unset_inputs():
     assert pg_lt is None
     assert pg_lte == "2026-04-01T23:59:59"
 
+    # Basic ISO-8601 datetimes preserve gte/lte semantics; ±15:59 offset bounds are accepted.
+    basic_gte, basic_lt, basic_lte = vn_day_bounds("20260401T120000Z", "20260430T235959+1559")
+    assert basic_gte == "20260401T120000Z"
+    assert basic_lt is None
+    assert basic_lte == "20260430T235959+1559"
+
+    # Basic ISO-8601 without seconds normalizes cleanly for PostgreSQL while preserving lte.
+    short_gte, short_lt, short_lte = vn_day_bounds("20260401T0830Z", "20260401T1830-15:59")
+    assert short_gte == "2026-04-01T08:30:00+00:00"
+    assert short_lt is None
+    assert short_lte == "2026-04-01T18:30:00-15:59"
+
 
 @pytest.mark.parametrize(
     "bad_value",
@@ -97,7 +109,15 @@ def test_vn_day_bounds_preserves_full_datetime_lte_and_unset_inputs():
         "2026-13-01",
         "2026-04-31",
         "2026-04-01T25:00:00Z",
+        "2026-04-01T10:00:00+16:00",
+        "2026-04-01T10:00:00-16:00",
+        "2026-04-01T10:00:00+23:59",
         "2026-04-01T10:00:00+25:00",
+        "2026-04-01T10:00:00+00:60",
+        "2026-04-01T10:00:00-00:60",
+        "20260401T120000+1600",
+        "20260401T120000+0060",
+        "20260229T120000Z",
         "   ",
         "2026-04-01 ",
         "2026-04-01,or(id.eq.1)",

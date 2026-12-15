@@ -144,9 +144,14 @@ def vn_next_midnight(now: Optional[datetime] = None) -> datetime:
 
 
 _PURE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_ISO_DATETIME_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:[Zz]|[+-]\d{2}(?::?\d{2})?)?$"
+_TZ_OFFSET_RE = r"(?:[Zz]|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)"
+_EXTENDED_DATETIME_RE = re.compile(
+    rf"^\d{{4}}-\d{{2}}-\d{{2}}[Tt ]\d{{2}}:\d{{2}}(?::\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$"
 )
+_BASIC_DATETIME_RE = re.compile(
+    rf"^\d{{8}}[Tt](\d{{4}})(\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$"
+)
+_MAX_PG_TZ_OFFSET = timedelta(hours=15, minutes=59)
 
 
 class VnDayBounds(NamedTuple):
@@ -168,7 +173,9 @@ def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[
                 detail=f"{param_name} không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
             ) from None
 
-    if _ISO_DATETIME_RE.fullmatch(raw):
+    ext_match = _EXTENDED_DATETIME_RE.fullmatch(raw)
+    basic_match = None if ext_match else _BASIC_DATETIME_RE.fullmatch(raw)
+    if ext_match or basic_match:
         normalized = f"{raw[:-1]}Z" if raw.endswith("z") else raw
         probe = normalized
         if "." in probe:
@@ -179,12 +186,22 @@ def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[
             if frac_end > 6:
                 probe = f"{head}.{tail[:6]}{tail[frac_end:]}"
         try:
-            datetime.fromisoformat(probe)
+            parsed = datetime.fromisoformat(probe)
         except ValueError:
             raise HTTPException(
                 status_code=400,
                 detail=f"{param_name} không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
             ) from None
+        offset = parsed.utcoffset()
+        if offset is not None and abs(offset) > _MAX_PG_TZ_OFFSET:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{param_name} có múi giờ không hợp lệ (hỗ trợ từ -15:59 đến +15:59).",
+            )
+        # Basic ISO-8601 without seconds (YYYYMMDDTHHMM) is normalized to extended ISO-8601
+        # so PostgreSQL timestamptz always parses it cleanly.
+        if basic_match and basic_match.group(2) is None:
+            return None, parsed.isoformat()
         return None, normalized
 
     raise HTTPException(
