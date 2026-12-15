@@ -1631,6 +1631,7 @@ async def submit_reading_test_attempt(
     )
 
 
+_REIMPORT_IN_PROGRESS_CODE = "reading_reimport_in_progress"
 _REIMPORT_IN_PROGRESS_DETAIL = (
     "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
     "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
@@ -1749,7 +1750,13 @@ def _submit_reading_test_attempt_sync(attempt_id: str, body: _SubmitRequest,
         q_rows = q_res.data or []
         def _fail_reimport_503(reason: str) -> None:
             logger.warning("submit: test %s %s — returning 503", test_uuid, reason)
-            raise HTTPException(503, _REIMPORT_IN_PROGRESS_DETAIL)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error_code": _REIMPORT_IN_PROGRESS_CODE,
+                    "message": _REIMPORT_IN_PROGRESS_DETAIL,
+                },
+            )
 
         passage_ids_with_questions = {
             row.get("passage_id") for row in q_rows if row.get("passage_id") is not None

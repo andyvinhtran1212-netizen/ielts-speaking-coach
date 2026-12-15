@@ -284,11 +284,14 @@ def test_submit_returns_503_and_keeps_in_progress_when_any_l3_passage_has_zero_q
     with pytest.raises(HTTPException) as exc:
         rs._submit_reading_test_attempt_sync("att-1", rs._SubmitRequest(answers=[]), {"id": "u1"}, None)
     assert exc.value.status_code == 503
-    assert exc.value.detail == (
-        "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
-        "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
-        "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
-    )
+    assert exc.value.detail == {
+        "error_code": "reading_reimport_in_progress",
+        "message": (
+            "Đề đang được cập nhật nên chưa thể chấm bài lúc này. "
+            "Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; "
+            "nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút."
+        ),
+    }
     assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
     assert db.writes("reading_test_attempts") == []
     assert db.writes("reading_attempt_answers") == []
@@ -450,7 +453,10 @@ def test_submit_503_does_not_overwrite_newer_saved_answer(monkeypatch):
             None,
         )
     assert exc.value.status_code == 503
-    assert exc.value.detail == rs._REIMPORT_IN_PROGRESS_DETAIL
+    assert exc.value.detail == {
+        "error_code": rs._REIMPORT_IN_PROGRESS_CODE,
+        "message": rs._REIMPORT_IN_PROGRESS_DETAIL,
+    }
     assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
     assert db.rows["reading_test_attempts"][0]["submitted_at"] is None
     assert db.writes("reading_attempt_answers") == []
@@ -501,7 +507,10 @@ def test_submit_503_does_not_resurrect_explicitly_cleared_answer(monkeypatch):
             None,
         )
     assert exc.value.status_code == 503
-    assert exc.value.detail == rs._REIMPORT_IN_PROGRESS_DETAIL
+    assert exc.value.detail == {
+        "error_code": rs._REIMPORT_IN_PROGRESS_CODE,
+        "message": rs._REIMPORT_IN_PROGRESS_DETAIL,
+    }
     assert db.rows["reading_test_attempts"][0]["status"] == "in_progress"
     assert db.writes("reading_attempt_answers") == []
     assert db.writes("reading_test_attempts") == []
@@ -523,6 +532,48 @@ def test_submit_503_does_not_resurrect_explicitly_cleared_answer(monkeypatch):
     assert details_by_q[2]["user_answer"] == ""
     assert details_by_q[2]["correct"] is False
     assert db.rows["reading_test_attempts"][0]["status"] == "submitted"
+
+
+def test_submit_http_503_preserves_structured_vietnamese_message_through_safe_detail(monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+
+    now = datetime.now(timezone.utc)
+    attempt = {
+        "id": "att-http-503",
+        "test_id": "test-uuid-1",
+        "status": "in_progress",
+        "started_at": _iso(now - timedelta(minutes=10)),
+        "resume_expires_at": _iso(now + timedelta(hours=23)),
+        "sitting_id": None,
+        "submitted_at": None,
+    }
+    test_row = {"id": "test-uuid-1", "test_id": "CAM-1", "time_limit_minutes": 60, "module": "academic"}
+    db = _FakeDB({
+        "reading_test_attempts": [attempt],
+        "reading_passages": [{"id": "p1", "test_id": "test-uuid-1", "library": "l3_test", "passage_order": 1}],
+        "reading_questions": [],
+        "reading_attempt_answers": [
+            {"attempt_id": "att-http-503", "q_num": 1, "user_answer": "TRUE"},
+        ],
+    })
+    _wire_submit(monkeypatch, db, attempt, test_row)
+    monkeypatch.setattr(rs, "_optional_auth", AsyncMock(return_value={"id": "u1"}))
+    monkeypatch.setattr(rs, "_attempt_write_keys", AsyncMock(return_value=("attempt:att-http-503",)))
+
+    client = TestClient(app, raise_server_exceptions=False)
+    resp = client.post(
+        "/api/reading/test/attempts/att-http-503/submit",
+        json={"answers": [{"q_num": 1, "user_answer": "FALSE"}]},
+    )
+    assert resp.status_code == 503
+    assert resp.json()["detail"] == {
+        "error_code": "reading_reimport_in_progress",
+        "message": rs._REIMPORT_IN_PROGRESS_DETAIL,
+    }
+    assert db.writes("reading_attempt_answers") == []
+    assert db.writes("reading_test_attempts") == []
+    assert db.rows["reading_attempt_answers"][0]["user_answer"] == "TRUE"
 
 
 # ── 2. Re-import 409 guard ────────────────────────────────────────────────────
