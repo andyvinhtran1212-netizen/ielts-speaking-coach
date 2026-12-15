@@ -536,7 +536,7 @@ def test_submit_503_does_not_resurrect_explicitly_cleared_answer(monkeypatch):
 
 def test_submit_http_503_preserves_structured_vietnamese_message_through_safe_detail(monkeypatch):
     from fastapi.testclient import TestClient
-    from main import app
+    import main
 
     now = datetime.now(timezone.utc)
     attempt = {
@@ -561,16 +561,30 @@ def test_submit_http_503_preserves_structured_vietnamese_message_through_safe_de
     monkeypatch.setattr(rs, "_optional_auth", AsyncMock(return_value={"id": "u1"}))
     monkeypatch.setattr(rs, "_attempt_write_keys", AsyncMock(return_value=("attempt:att-http-503",)))
 
-    client = TestClient(app, raise_server_exceptions=False)
-    resp = client.post(
-        "/api/reading/test/attempts/att-http-503/submit",
-        json={"answers": [{"q_num": 1, "user_answer": "FALSE"}]},
-    )
+    async def _no_lifespan():
+        return None
+
+    monkeypatch.setattr(main, "startup_event", _no_lifespan)
+    monkeypatch.setattr(main, "shutdown_event", _no_lifespan)
+    main._handled_5xx_log_windows.clear()
+    main._handled_5xx_log_global_window[:] = [float("-inf"), 0, False]
+    error_log_rows: list[dict] = []
+    monkeypatch.setattr(main, "_insert_error_log_safely", error_log_rows.append)
+
+    with TestClient(main.app, raise_server_exceptions=False) as client:
+        resp = client.post(
+            "/api/reading/test/attempts/att-http-503/submit",
+            json={"answers": [{"q_num": 1, "user_answer": "FALSE"}]},
+        )
     assert resp.status_code == 503
     assert resp.json()["detail"] == {
         "error_code": "reading_reimport_in_progress",
         "message": rs._REIMPORT_IN_PROGRESS_DETAIL,
     }
+    # Expected 503 re-import gate logs at warning (not error) and performs 0 learner-data writes.
+    assert len(error_log_rows) == 1
+    assert error_log_rows[0]["level"] == "warning"
+    assert error_log_rows[0]["extra"]["error_code"] == "reading_reimport_in_progress"
     assert db.writes("reading_attempt_answers") == []
     assert db.writes("reading_test_attempts") == []
     assert db.rows["reading_attempt_answers"][0]["user_answer"] == "TRUE"

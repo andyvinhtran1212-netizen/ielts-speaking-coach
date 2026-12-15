@@ -1,6 +1,6 @@
 // D-203 / READING-STALE-TAB-SUBMIT-1: non-room Reading submit sends only
 // unacknowledged or unsynced answers so stale tabs do not overwrite newer edits.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -405,13 +405,21 @@ describe('ReadingExamSession non-room submit()', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain(serverMsg);
+    // Notice must live inside footer.exam-palette so the 4-row grid keeps <main className="exam-split"> in Row 3.
+    const footer = document.querySelector('footer.exam-palette') as HTMLElement;
+    expect(footer).toBeTruthy();
+    expect(footer.contains(alert)).toBe(true);
+    expect(within(footer).getByRole('button', { name: 'Nộp lại' })).toBeTruthy();
+    expect(document.querySelector('section.reading-next-part-strip')?.nextElementSibling).toBe(
+      document.querySelector('main.exam-split'),
+    );
     // Must stay in the inprogress view with unsynced local edit intact and 0 extra /boot calls.
     const liveInputs = screen.getAllByRole('textbox') as HTMLInputElement[];
     expect(liveInputs[1].value).toBe('unsynced-local-2');
     expect(bootCount).toBe(1);
 
     // Retry directly via "Nộp lại" button -> submits unsynced local edit cleanly and finishes.
-    fireEvent.click(screen.getByRole('button', { name: 'Nộp lại' }));
+    fireEvent.click(within(footer).getByRole('button', { name: 'Nộp lại' }));
     await waitFor(() => {
       expect(submitAttempts).toBe(2);
     });
@@ -424,6 +432,97 @@ describe('ReadingExamSession non-room submit()', () => {
     });
     expect(bootCount).toBe(1);
     expect(screen.queryByRole('button', { name: 'Nộp lại' })).toBeNull();
+  });
+
+  it('does not auto-resubmit after countdown expires while a manual 503 reimport submit is in flight until Nộp lại is clicked', async () => {
+    const serverMsg =
+      'Đề đang được cập nhật nên chưa thể chấm bài lúc này. Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút.';
+    let submitAttempts = 0;
+    let rejectFirstSubmit!: (err: unknown) => void;
+
+    const patchWith = vi.fn(async (_url: string, body: { q_num: number; user_answer: string }) => ({
+      attempt_id: 'attempt-1',
+      q_num: body.q_num,
+    }));
+    const postWith = vi.fn(async (url: string) => {
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      if (url.endsWith('/submit')) {
+        submitAttempts += 1;
+        if (submitAttempts === 1) {
+          return await new Promise((_resolve, reject) => {
+            rejectFirstSubmit = reject;
+          });
+        }
+        return { attempt_id: 'attempt-1', score: 1, max_score: 3, per_question: [] };
+      }
+      return {};
+    });
+    const getWith = vi.fn(async (url: string) => {
+      if (url.includes('/boot')) {
+        return {
+          test: makeTest(),
+          in_progress: {
+            ...makeAttempt([{ q_num: 1, user_answer: 'saved-1' }]),
+            // 2 seconds left on timer.
+            started_at: new Date(Date.now() - (60 * 60_000 - 2_000)).toISOString(),
+          },
+        };
+      }
+      return {};
+    });
+    Object.assign(window, { api: { get: vi.fn(), getWith, postWith, patchWith } });
+
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await screen.findAllByRole('textbox');
+
+    vi.useFakeTimers();
+    try {
+      // Start manual submit before countdown expires.
+      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Submit answers' }));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(submitAttempts).toBe(1);
+
+      // Countdown hits 0 while the first POST /submit is still in flight.
+      await act(async () => {
+        vi.advanceTimersByTime(2_500);
+      });
+
+      // Reject first POST with structured 503 reading_reimport_in_progress.
+      await act(async () => {
+        rejectFirstSubmit(
+          Object.assign(new Error(serverMsg), {
+            status: 503,
+            detail: { error_code: 'reading_reimport_in_progress', message: serverMsg },
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Advancing further timer ticks must NOT fire a duplicate automatic POST or clear submitNotice.
+      await act(async () => {
+        vi.advanceTimersByTime(3_000);
+      });
+      expect(submitAttempts).toBe(1);
+      const footer = document.querySelector('footer.exam-palette') as HTMLElement;
+      expect(within(footer).getByRole('alert').textContent).toContain(serverMsg);
+      const retryBtn = within(footer).getByRole('button', { name: 'Nộp lại' });
+
+      // Clicking "Nộp lại" triggers the second POST cleanly.
+      await act(async () => {
+        fireEvent.click(retryBtn);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(submitAttempts).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('includes unsynced cleared answer ("") in exam-room submitRoom retry via readingSubmitAnswers', async () => {

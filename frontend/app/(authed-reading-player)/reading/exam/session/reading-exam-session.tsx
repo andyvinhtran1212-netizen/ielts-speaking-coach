@@ -1447,6 +1447,9 @@ export function ReadingExamSession() {
         caught?.status === 503
         || caught?.detail?.error_code === READING_REIMPORT_IN_PROGRESS_CODE;
       if (isReimport503) {
+        if (readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes) === 0) {
+          autoSubmittedRef.current = true;
+        }
         const rawDetailMessage = typeof caught?.detail?.message === 'string' ? caught.detail.message.trim() : '';
         const rawErrorMessage =
           typeof caught?.message === 'string' && caught.message.trim() && !/^HTTP\s+503$/i.test(caught.message.trim())
@@ -2123,19 +2126,6 @@ export function ReadingExamSession() {
           <strong>Part {currentPart}</strong>
           <span>{questions.length ? `Read the text and answer questions ${questions[0].q_num}–${questions.at(-1)?.q_num}.` : 'Read the text and answer the questions.'}</span>
         </section>
-        {submitNotice ? (
-          <div className="reading-next-save-banner" role="alert">
-            <span>{submitNotice}</span>
-            <button
-              className="exam-btn exam-btn--primary"
-              type="button"
-              disabled={phase === 'submitting'}
-              onClick={() => void submit()}
-            >
-              Nộp lại
-            </button>
-          </div>
-        ) : null}
         <main className="exam-split reading-next-state" id="reading-next-player" style={{ '--exam-split-left': `${splitPercent}%` } as CSSProperties} onMouseUp={offerHighlight}>
           <section className="exam-passage" aria-label="Reading passage"><PassageView passage={currentPassage} /></section>
           <div
@@ -2200,6 +2190,19 @@ export function ReadingExamSession() {
               </div>;
             })}
           </div>
+          {submitNotice ? (
+            <div className="reading-next-save-banner" role="alert">
+              <span>{submitNotice}</span>
+              <button
+                className="exam-btn exam-btn--primary"
+                type="button"
+                disabled={phase === 'submitting'}
+                onClick={() => void submit()}
+              >
+                Nộp lại
+              </button>
+            </div>
+          ) : null}
           {saveStates.size ? <p className="reading-next-save-banner" role="status">
             {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
             {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
