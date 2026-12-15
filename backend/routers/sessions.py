@@ -1287,6 +1287,9 @@ async def get_session(
         results_sealed = mock_exam_service.is_sealed(session["sitting_id"])
         if results_sealed:
             responses = []
+            mock_exam_service.redact_sealed_session_rows(
+                [session], {str(session["sitting_id"])}
+            )
 
     await attach_playback_urls(supabase_admin, responses)
 
