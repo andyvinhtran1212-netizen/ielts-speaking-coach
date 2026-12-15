@@ -910,6 +910,9 @@ async def list_sessions(
     """
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
+    from services.study_day import vn_day_bounds
+
+    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
     # COURSEACCESS-0055 plan 5.14: the caller's content window (one lookup per
     # request; flag off or lookup error → today's 60-day rule).
     window = await asyncio.to_thread(retention_policy.content_window, user_id)
@@ -948,10 +951,12 @@ async def list_sessions(
             q = q.eq("part", part)
         if search and search.strip():
             q = q.ilike("topic", f"%{search.strip()}%")
-        if date_from:
-            q = q.gte("started_at", date_from)
-        if date_to:
-            q = q.lte("started_at", date_to)
+        if gte_at:
+            q = q.gte("started_at", gte_at)
+        if lt_at:
+            q = q.lt("started_at", lt_at)
+        if lte_at:
+            q = q.lte("started_at", lte_at)
 
         if not include_hidden:
             q = _apply_history_visibility_filter(q, window, now=now)

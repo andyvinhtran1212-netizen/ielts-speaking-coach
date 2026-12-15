@@ -64,6 +64,10 @@ class _RecordingBuilder:
         self._rec.setdefault("gte", []).append((col, val))
         return self
 
+    def lt(self, col, val):
+        self._rec.setdefault("lt", []).append((col, val))
+        return self
+
     def lte(self, col, val):
         self._rec.setdefault("lte", []).append((col, val))
         return self
@@ -195,11 +199,37 @@ def test_search_uses_ilike_on_topic(monkeypatch):
 
 def test_date_range_uses_started_at(monkeypatch):
     """Filter columns must match the real schema: sessions.started_at, not
-    a non-existent created_at."""
+    a non-existent created_at.
+
+    D-238 / TZ-DATE-FILTER-VN-1 (đổi contract có chủ ý): ngày thuần YYYY-MM-DD
+    dùng biên nửa mở [00:00:00+07:00, ngày kế 00:00:00+07:00) theo giờ Việt Nam
+    thay vì gte/lte chuỗi ngày trần (00:00 UTC).
+    """
     rec = _patch(monkeypatch, data=[], count=0)
     _call(date_from="2026-04-01", date_to="2026-04-30")
-    assert ("started_at", "2026-04-01") in rec["gte"]
-    assert ("started_at", "2026-04-30") in rec["lte"]
+    assert ("started_at", "2026-04-01T00:00:00+07:00") in rec["gte"]
+    assert ("started_at", "2026-05-01T00:00:00+07:00") in rec["lt"]
+    assert "lte" not in rec
+
+
+def test_date_range_preserves_full_datetime_and_rejects_invalid_with_400(monkeypatch):
+    from fastapi import HTTPException
+
+    rec = _patch(monkeypatch, data=[], count=0)
+    _call(date_from="2026-04-01T08:00:00+07:00", date_to="2026-04-30T17:30:00Z")
+    assert ("started_at", "2026-04-01T08:00:00+07:00") in rec["gte"]
+    assert ("started_at", "2026-04-30T17:30:00Z") in rec["lte"]
+    assert "lt" not in rec
+
+    with pytest.raises(HTTPException) as bad_from:
+        _call(date_from="2026/04/01")
+    assert bad_from.value.status_code == 400
+    assert "date_from" in str(bad_from.value.detail)
+
+    with pytest.raises(HTTPException) as bad_to:
+        _call(date_to="2026-02-29")
+    assert bad_to.value.status_code == 400
+    assert "date_to" in str(bad_to.value.detail)
 
 
 # ── Sort directions ──────────────────────────────────────────────────────────

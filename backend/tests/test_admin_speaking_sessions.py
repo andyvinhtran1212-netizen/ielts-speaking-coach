@@ -19,6 +19,7 @@ class _Query:
         self.action = "select"
         self.payload = None
         self.equals = []
+        self.filters = []
 
     def select(self, *_args, **_kwargs): self.action = "select"; return self
     def update(self, payload, *_args, **_kwargs): self.action = "update"; self.payload = payload; return self
@@ -29,10 +30,19 @@ class _Query:
     def filter(self, *_args, **_kwargs): return self
     def is_(self, *_args, **_kwargs): return self
     def order(self, *_args, **_kwargs): return self
-    def lt(self, *_args, **_kwargs): return self
+    def gte(self, column, value, *_args, **_kwargs):
+        self.filters.append(("gte", column, value))
+        return self
+    def lt(self, column, value, *_args, **_kwargs):
+        self.filters.append(("lt", column, value))
+        return self
+    def lte(self, column, value, *_args, **_kwargs):
+        self.filters.append(("lte", column, value))
+        return self
     def limit(self, *_args, **_kwargs): return self
     def execute(self):
         self.db.calls.append((self.table, self.action, self.payload))
+        self.db.query_filters.append((self.table, list(self.filters)))
         if self.action == "update": return SimpleNamespace(data=[self.payload])
         def matches(row): return all(row.get(column) == value for column, value in self.equals)
         if self.table == "sessions": return SimpleNamespace(data=[row for row in self.db.sessions if matches(row)])
@@ -52,6 +62,7 @@ class _DB:
         self.users = users or []
         self.fail_users = fail_users
         self.calls = []
+        self.query_filters = []
 
     def table(self, name): return _Query(self, name)
 
@@ -343,3 +354,52 @@ def test_session_list_email_lookup_failure_is_not_empty_truth(monkeypatch):
         assert "tra email" in str(exc.detail)
     else:
         raise AssertionError("lookup failure must not masquerade as an empty session list")
+
+
+def test_session_list_date_filter_uses_vn_bounds_and_validates_inputs(monkeypatch):
+    db = _DB(sessions=[{"id": "s1", "user_id": "u1"}], users=[{"id": "u1", "email": "a@example.test"}])
+    monkeypatch.setattr(admin, "supabase_admin", db)
+    monkeypatch.setattr(admin, "require_admin", _admin)
+
+    asyncio.run(admin.admin_list_sessions(
+        authorization="Bearer test",
+        date_from="2026-12-31",
+        date_to="2026-12-31",
+        limit=50,
+        offset=0,
+    ))
+    session_filters = [f for table, f in db.query_filters if table == "sessions"][-1]
+    assert ("gte", "started_at", "2026-12-31T00:00:00+07:00") in session_filters
+    assert ("lt", "started_at", "2027-01-01T00:00:00+07:00") in session_filters
+    assert not any(op == "lte" for op, _col, _val in session_filters)
+
+    # Full datetime strings preserve inclusive lte on date_to.
+    asyncio.run(admin.admin_list_sessions(
+        authorization="Bearer test",
+        date_from="2026-04-01T08:30:00+07:00",
+        date_to="2026-04-30T17:00:00Z",
+        limit=50,
+        offset=0,
+    ))
+    dt_filters = [f for table, f in db.query_filters if table == "sessions"][-1]
+    assert ("gte", "started_at", "2026-04-01T08:30:00+07:00") in dt_filters
+    assert ("lte", "started_at", "2026-04-30T17:00:00Z") in dt_filters
+    assert not any(op == "lt" for op, _col, _val in dt_filters)
+
+    # Invalid date_from or date_to fails fast with HTTP 400 (VN message).
+    for bad_kwargs, expected_param in (
+        ({"date_from": "bad-date"}, "date_from"),
+        ({"date_to": "2026-02-29"}, "date_to"),
+    ):
+        try:
+            asyncio.run(admin.admin_list_sessions(
+                authorization="Bearer test",
+                limit=50,
+                offset=0,
+                **bad_kwargs,
+            ))
+        except HTTPException as exc:
+            assert exc.status_code == 400
+            assert expected_param in str(exc.detail)
+        else:
+            raise AssertionError(f"Expected 400 for {bad_kwargs}")
