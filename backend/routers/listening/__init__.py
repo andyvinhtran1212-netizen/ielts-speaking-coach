@@ -47,6 +47,7 @@ from ._common import *  # noqa: F401,F403 — _reexport below also brings names 
 _reexport(_common)
 
 from services import cambridge_access_gate
+from services.supabase_paging import fetch_all
 
 
 def _require_listening_content_cohort(parent_test_id: str | None, user_id: str | None) -> None:
@@ -1750,25 +1751,33 @@ async def get_listening_analytics(
     else:
         cutoff = None
 
-    q = (
-        supabase_admin.table("listening_test_attempts")
-        .select(
-            "id,test_id,status,score,grading_details,created_at,submitted_at,"
-            "scoring_policy,result_summary"
+    def _build_attempts_query():
+        q = (
+            supabase_admin.table("listening_test_attempts")
+            .select(
+                "id,test_id,status,score,grading_details,created_at,submitted_at,"
+                "scoring_policy,result_summary"
+            )
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .order("id", desc=True)
         )
-        .eq("user_id", user_id)
-        .order("created_at", desc=True)
+        if cutoff is not None:
+            q = q.gte("created_at", cutoff.isoformat())
+        return q
+
+    attempts_raw = await run_in_threadpool(fetch_all, _build_attempts_query, label="listening_analytics")
+    assisted_attempt_ids = await run_in_threadpool(
+        _assisted_programme_attempt_ids,
+        [
+            str(row["id"]) for row in attempts_raw
+            if row.get("scoring_policy") == "report_only"
+        ],
     )
-    if cutoff is not None:
-        q = q.gte("created_at", cutoff.isoformat())
-    attempts_raw = q.execute().data or []
-    assisted_attempt_ids = _assisted_programme_attempt_ids([
-        str(row["id"]) for row in attempts_raw
-        if row.get("scoring_policy") == "report_only"
-    ])
 
     # Resolve test_type + title theo lô (không dùng relational select).
-    tests = _rows_by_id(
+    tests = await run_in_threadpool(
+        _rows_by_id,
         "listening_tests",
         [r.get("test_id") for r in attempts_raw],
         "id,test_id,title,test_type",

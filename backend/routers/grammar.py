@@ -37,6 +37,7 @@ from services.errors import clip_user_value
 from services import grammar_weak_areas, kp_evidence
 from services.grammar_content import CONTENT_DIR, GROUPS_FILE, MAPPING_FILE, grammar_service
 from services.public_cache import cacheable_json, content_last_modified
+from services.supabase_paging import fetch_all
 
 logger = logging.getLogger(__name__)
 
@@ -298,24 +299,32 @@ async def get_dashboard_data(
     t30 = (now - timedelta(days=30)).isoformat()
     eligible_slugs = list(grammar_service.articles_by_slug)
 
-    # ── Fetch all data in parallel (sequential calls — Supabase client is sync) ─
+    # ── Fetch all data (paged recommendation reads offloaded to threadpool) ────
     try:
-        recs_14_res = (
-            supabase_admin.table("grammar_recommendations")
-            .select("recommended_slug, recommended_title, created_at")
-            .eq("user_id", user_id)
-            .gte("created_at", t14)
-            .in_("recommended_slug", eligible_slugs)
-            .execute()
-        )
-        recs_30_res = (
-            supabase_admin.table("grammar_recommendations")
-            .select("recommended_slug, recommended_title, created_at")
-            .eq("user_id", user_id)
-            .gte("created_at", t30)
-            .in_("recommended_slug", eligible_slugs)
-            .execute()
-        )
+        def _build_recs_14():
+            return (
+                supabase_admin.table("grammar_recommendations")
+                .select("id, recommended_slug, recommended_title, created_at")
+                .eq("user_id", user_id)
+                .gte("created_at", t14)
+                .in_("recommended_slug", eligible_slugs)
+                .order("created_at")
+                .order("id")
+            )
+
+        def _build_recs_30():
+            return (
+                supabase_admin.table("grammar_recommendations")
+                .select("id, recommended_slug, recommended_title, created_at")
+                .eq("user_id", user_id)
+                .gte("created_at", t30)
+                .in_("recommended_slug", eligible_slugs)
+                .order("created_at")
+                .order("id")
+            )
+
+        recs_14_rows = await asyncio.to_thread(fetch_all, _build_recs_14, label="grammar_recs_14")
+        recs_30_rows = await asyncio.to_thread(fetch_all, _build_recs_30, label="grammar_recs_30")
         views_res = (
             supabase_admin.table("article_views")
             .select("article_slug, article_title, article_category, last_viewed_at")
@@ -350,8 +359,8 @@ async def get_dashboard_data(
 
     # The content index owns eligibility, titles and categories. Stored history
     # may refer to removed content or operational documents, but is not deleted.
-    recs_14 = [r for r in (recs_14_res.data or []) if grammar_service.get_article_by_slug(r.get("recommended_slug"))]
-    recs_30 = [r for r in (recs_30_res.data or []) if grammar_service.get_article_by_slug(r.get("recommended_slug"))]
+    recs_14 = [r for r in recs_14_rows if grammar_service.get_article_by_slug(r.get("recommended_slug"))]
+    recs_30 = [r for r in recs_30_rows if grammar_service.get_article_by_slug(r.get("recommended_slug"))]
 
     # ── grammar_focus_this_week ───────────────────────────────────────────────
     slug_counts_14 = Counter(r["recommended_slug"] for r in recs_14 if r.get("recommended_slug"))
