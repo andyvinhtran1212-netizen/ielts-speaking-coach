@@ -233,11 +233,12 @@ it('strips ?part=3 when typing before /auth/me resolves (edited path) so reload 
   expect(window.history.state).toEqual({ s: 1 });
   view.unmount();
 
+  get.mockClear();
   get.mockImplementation(async (path: string) => (path === '/auth/me' ? { id: 'A', permissions: ['all'] } : []));
   const reloadView = mount();
   await ready();
+  await waitFor(() => expect(input('pbp-topic-custom').value).toBe('Typed before auth'));
   expect(get).toHaveBeenCalledWith('/auth/me');
-  expect(input('pbp-topic-custom').value).toBe('Typed before auth');
   expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
   reloadView.unmount();
 });
@@ -372,8 +373,8 @@ it('(d) real AuthProvider BFCache pagehide/pageshow resolving to null or rejecti
     const view = mount();
     await ready();
     await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=3'));
-    mode('partbpart');
     edit('pbp-topic-custom', 'Sensitive linked draft');
+    expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY) || '').toContain('Sensitive linked draft');
 
     get.mockClear();
     if (outcome === 'null') {
@@ -390,6 +391,7 @@ it('(d) real AuthProvider BFCache pagehide/pageshow resolving to null or rejecti
     await waitFor(() => expect(el('tab-dashboard').classList.contains('active')).toBe(true));
     expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
     expect(input('pbp-topic-custom').value).toBe('');
+    expect(window.sessionStorage.getItem(LEARNER_DRAFT_KEY) || '').not.toContain('Sensitive linked draft');
     expect(window.location.search).toBe('?view=all&tab=partbpart');
     expect(get).not.toHaveBeenCalledWith('/topics?part=3');
     view.unmount();
@@ -467,4 +469,34 @@ it('(e) keeps early Part 2 click after pre-auth edit from initial-loading across
   expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
   expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
   reloadView.unmount();
+});
+
+it('(f) clicking #pbp-card-3 after runtime.ready while AuthProvider getSession() is pending defers /topics?part=3 until confirmed', async () => {
+  let resolveInitialSession!: (value: unknown) => void;
+  getSession.mockImplementationOnce(
+    () => new Promise((resolve) => { resolveInitialSession = resolve; }),
+  );
+
+  window.history.replaceState(null, '', '/speaking?view=all&tab=partbpart');
+  mount();
+
+  // runtime.ready settles immediately while AuthProvider is still in initial-loading.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  click('pbp-card-3');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
+  expect(get).not.toHaveBeenCalledWith('/topics?part=3');
+  expect(get).not.toHaveBeenCalledWith('/auth/me');
+
+  await act(async () => {
+    resolveInitialSession({ data: { session: sessionFor('A') } });
+  });
+  await ready();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=3'));
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
 });

@@ -282,7 +282,7 @@ function switchMainTab(tab: string, st: State, api: any | null, cleanups: Array<
   });
   const discard = $('speaking-draft-discard') as HTMLButtonElement | null;
   if (discard) discard.disabled = tab === 'dashboard';
-  if (api) loadMainTabData(tab, st, api);
+  if (api && st.accountId) loadMainTabData(tab, st, api);
   else if (tab === 'partbpart') selectPbpPart(st.pbpPart, st, null);
 }
 
@@ -955,8 +955,8 @@ export function SpeakingBehavior() {
         st.pracPart = 1; st.pracTopicPart = 1;
         [1, 2, 3].forEach(p => { $('prac-part-' + p)?.classList.toggle('selected', p === 1); $('prac-tp-part-' + p)?.classList.toggle('selected', p === 1); });
         applyCueCardCopy('prac-custom-q', 1); evaluateCueCardWarning('prac-custom-q', 'prac-custom-q-length-warning', 1);
-        if (runtimeApi) void loadTopicsInto('prac-topic-select', 1, runtimeApi, st);
-      } else if (scope === 'partbpart') { requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); clear(['pbp-topic-custom', 'pbp-topic-select']); delete st.wantedTopics['pbp-topic-select']; st.pbpPart = 1; if (runtimeApi) selectPbpPart(1, st, runtimeApi); }
+        if (runtimeApi && st.accountId) void loadTopicsInto('prac-topic-select', 1, runtimeApi, st);
+      } else if (scope === 'partbpart') { requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); clear(['pbp-topic-custom', 'pbp-topic-select']); delete st.wantedTopics['pbp-topic-select']; st.pbpPart = 1; selectPbpPart(1, st, st.accountId ? runtimeApi : null); }
       else if (scope === 'fulltest') clear(['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic']);
       edited = true;
       draft('panel')?.save({ panel: st.mainTab, modalOpen, part: st.modalPart, mode: st.modalMode });
@@ -964,7 +964,7 @@ export function SpeakingBehavior() {
     };
     on($('speaking-draft-discard'), 'click', discardPreparation);
     on($('speaking-modal-draft-discard'), 'click', discardPreparation);
-    const conceal = () => { edited = false; initialConfirmation = false; pendingEdits.clear(); editedScopes.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
+    const conceal = () => { resumeSeq++; edited = false; initialConfirmation = false; pendingEdits.clear(); editedScopes.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
     on(window, 'pagehide', conceal);
     const resume = async (event: PageTransitionEvent) => {
       if (!event.persisted) return;
@@ -981,6 +981,7 @@ export function SpeakingBehavior() {
         if (current && current === accountRef.current && (!linkedAccount || linkedAccount === current)) {
           syncDraftIdentity(current);
         } else {
+          const priorAccount = accountRef.current || linkedAccount;
           requestedTab = null;
           requestedPart = null;
           activeLinkedPart = null;
@@ -988,6 +989,9 @@ export function SpeakingBehavior() {
           stripPartQueryFromUrl();
           st.drafts.forEach(handle => handle.dispose());
           st.drafts.clear();
+          if (priorAccount && priorAccount !== current) {
+            clearLearnerTabDraftAccount(priorAccount);
+          }
         }
       } catch { /* Concealed until a confirmed session is available. */ }
     };
@@ -1047,7 +1051,7 @@ export function SpeakingBehavior() {
         st.pracTopicPart = p;
         delete st.wantedTopics['prac-topic-select'];
         [1, 2, 3].forEach((q) => $('prac-tp-part-' + q)?.classList.toggle('selected', q === p));
-        if (runtimeApi) void loadTopicsInto('prac-topic-select', p, runtimeApi, st);
+        if (runtimeApi) { if (st.accountId) void loadTopicsInto('prac-topic-select', p, runtimeApi, st); }
         markEdit('practice', 'topicPart', 'topic');
         st.saveDraft();
       });
@@ -1056,7 +1060,7 @@ export function SpeakingBehavior() {
         activeLinkedPart = null;
         stripPartQueryFromUrl();
         delete st.wantedTopics['pbp-topic-select'];
-        selectPbpPart(p, st, runtimeApi);
+        selectPbpPart(p, st, st.accountId ? runtimeApi : null);
         markEdit('partbpart', 'part', 'topic');
         st.saveDraft();
       });
