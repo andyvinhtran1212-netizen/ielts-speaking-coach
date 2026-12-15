@@ -20,7 +20,7 @@ const catalog = { sets: [set], courses: [{ id: 'course-2', name: 'Khóa C2' }], 
 function session(mode = 'learn') { return { id: 'session-1', set_id: 'set-1', title: 'Education', revision: 1, mode,
   items: [{ card_id: card.id, prompt: 'tiếp thu', card: mode === 'flashcards' ? card : null }], answers: [], completed: false, correct: null }; }
 function api(get: (url: string) => unknown, post: (url: string, body: any) => unknown = async () => ({})) {
-  const transport = { getWith: vi.fn(get), post: vi.fn(post) };
+  const transport = { getWith: vi.fn(get), post: vi.fn(post), postWith: vi.fn(post) };
   Object.defineProperty(window, 'api', { configurable: true, value: transport }); return transport;
 }
 
@@ -319,12 +319,17 @@ it('offers wrong-word review with idempotent retry and vocab-bank save when enab
   const saveBtn = await screen.findByRole('button', { name: /Lưu từ kèm câu gốc: acquire/ });
   fireEvent.click(saveBtn);
   await screen.findByRole('button', { name: /Đã lưu vào sổ từ: acquire/ });
-  expect(transport.post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-    headword: 'acquire',
-    definition_vi: 'tiếp thu',
-    context_sentence: 'We acquire skills.',
-    category: 'topic',
-  });
+  expect(transport.postWith).toHaveBeenCalledWith(
+    '/api/vocabulary/bank/',
+    {
+      headword: 'acquire',
+      definition_vi: 'tiếp thu',
+      context_sentence: 'We acquire skills.',
+      category: 'topic',
+    },
+    undefined,
+    expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+  );
 
   fireEvent.click(screen.getByRole('button', { name: 'Ôn lại từ sai' }));
   await screen.findByText('Mất kết nối');
@@ -420,12 +425,17 @@ it('saves words from set detail card list to the vocab bank and hides button whe
 
   fireEvent.click(saveBtn);
   await screen.findByRole('button', { name: 'Đã lưu vào sổ từ: acquire' });
-  expect(transport.post).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-    headword: 'acquire',
-    definition_vi: 'tiếp thu',
-    context_sentence: 'We acquire skills.',
-    category: 'topic',
-  });
+  expect(transport.postWith).toHaveBeenCalledWith(
+    '/api/vocabulary/bank/',
+    {
+      headword: 'acquire',
+      definition_vi: 'tiếp thu',
+      context_sentence: 'We acquire skills.',
+      category: 'topic',
+    },
+    undefined,
+    expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+  );
 
   view.unmount();
   const denyTransport = api(async (url) => {

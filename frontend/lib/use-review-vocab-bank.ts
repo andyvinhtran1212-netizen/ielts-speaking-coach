@@ -48,16 +48,34 @@ function statusOf(caught: unknown): number | null {
   return typeof value === 'number' ? value : null;
 }
 
+function normalizeOwner(userId: string | null | undefined): string | null {
+  if (typeof userId !== 'string') return null;
+  const trimmed = userId.trim();
+  return trimmed || null;
+}
+
+function isSessionOwnerMismatch(caught: unknown): boolean {
+  return (caught as { code?: unknown } | null)?.code === 'session_owner_mismatch';
+}
+
+function sessionOwnerMismatchError(): Error & { code: 'session_owner_mismatch' } {
+  return Object.assign(new Error('session owner mismatch'), { code: 'session_owner_mismatch' as const });
+}
+
 /**
  * Fetches `/api/vocabulary/bank/stats` once per review workspace to decide if
  * the signed-in viewer has the Vocab Bank enabled (`200`). Any 401/403/error
- * returns `null` so save buttons stay completely hidden.
+ * or missing/mismatched session owner fails closed (`null`) so save buttons
+ * stay hidden and never dispatch under another account's credentials.
  */
 export function useReviewVocabBank(
   enabled: boolean,
   userId?: string | null,
 ): ReviewVocabBankController | null {
+  const ownerKey = normalizeOwner(userId);
   const epochRef = useRef(0);
+  const ownerRef = useRef<string | null>(ownerKey);
+  ownerRef.current = ownerKey;
   const [available, setAvailable] = useState(false);
   const [savedByWord, setSavedByWord] = useState<Record<string, SavedReviewVocabEntry>>({});
   const [sessionKey, setSessionKey] = useState('0');
@@ -67,15 +85,22 @@ export function useReviewVocabBank(
     epochRef.current = epoch;
     setAvailable(false);
     setSavedByWord({});
-    setSessionKey(`${epoch}:${userId ?? ''}`);
-    if (!enabled) return undefined;
+    setSessionKey(`${epoch}:${ownerKey ?? ''}`);
+    if (!enabled || !ownerKey) return undefined;
+
+    const expectedOwner = ownerKey;
+    const assertSessionOwner = (sessionOwner: string | null) => {
+      if (epochRef.current !== epoch || !sessionOwner || sessionOwner !== expectedOwner) {
+        throw sessionOwnerMismatchError();
+      }
+    };
 
     const controller = new AbortController();
     let disposed = false;
 
     void (async () => {
       const ready = await whenGlobalReady(
-        () => typeof window !== 'undefined' && !!window.api?.getWith,
+        () => typeof window !== 'undefined' && !!window.api?.getWith && !!window.api?.postWith,
         'window.api (review vocab bank)',
         { signal: controller.signal },
       );
@@ -85,6 +110,7 @@ export function useReviewVocabBank(
         const stats = await window.api.getWith<{ total?: unknown }>('/api/vocabulary/bank/stats', undefined, {
           noRedirect: true,
           signal: controller.signal,
+          assertSessionOwner,
         });
         if (typeof stats?.total !== 'number') return;
       } catch {
@@ -97,6 +123,7 @@ export function useReviewVocabBank(
         const rows = await window.api.getWith<unknown>('/api/vocabulary/bank/', undefined, {
           noRedirect: true,
           signal: controller.signal,
+          assertSessionOwner,
         });
         if (Array.isArray(rows)) {
           for (const raw of rows as BankRowPayload[]) {
@@ -110,7 +137,8 @@ export function useReviewVocabBank(
             };
           }
         }
-      } catch {
+      } catch (caught) {
+        if (isSessionOwnerMismatch(caught)) return;
         // Stats succeeded so the bank is on; list failure is fail-soft.
         nextMap = {};
       }
@@ -124,7 +152,7 @@ export function useReviewVocabBank(
       epochRef.current += 1;
       controller.abort();
     };
-  }, [enabled, userId]);
+  }, [enabled, ownerKey]);
 
   const getSaved = useCallback((headword: string): SavedReviewVocabEntry | null => {
     const k = keyOf(headword);
@@ -141,6 +169,19 @@ export function useReviewVocabBank(
     contextSentence: string | null;
   }): Promise<ReviewVocabSaveResult> => {
     const requestEpoch = epochRef.current;
+    if (!ownerKey || ownerRef.current !== ownerKey) {
+      return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
+    }
+    const assertSessionOwner = (sessionOwner: string | null) => {
+      if (
+        epochRef.current !== requestEpoch
+        || ownerRef.current !== ownerKey
+        || !sessionOwner
+        || sessionOwner !== ownerKey
+      ) {
+        throw sessionOwnerMismatchError();
+      }
+    };
     const cleanHeadword = headword.trim();
     const k = keyOf(cleanHeadword);
     const cleanContext = normalizeContext(contextSentence);
@@ -148,14 +189,27 @@ export function useReviewVocabBank(
 
     let row: BankRowPayload | null = null;
     try {
-      row = await window.api.post<BankRowPayload>('/api/vocabulary/bank/', {
-        headword: cleanHeadword,
-        definition_vi: definitionVi || null,
-        context_sentence: cleanContext,
-        category: 'topic',
-      });
+      row = await window.api.postWith<BankRowPayload>(
+        '/api/vocabulary/bank/',
+        {
+          headword: cleanHeadword,
+          definition_vi: definitionVi || null,
+          context_sentence: cleanContext,
+          category: 'topic',
+        },
+        undefined,
+        {
+          assertSessionOwner,
+          rejectUnauthorized: true,
+        },
+      );
     } catch (caught) {
       if (epochRef.current !== requestEpoch) {
+        return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
+      }
+      if (isSessionOwnerMismatch(caught)) {
+        setAvailable(false);
+        setSavedByWord({});
         return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
       }
       if (statusOf(caught) === 409) {
@@ -172,6 +226,9 @@ export function useReviewVocabBank(
 
     if (epochRef.current !== requestEpoch) {
       return { id: null, alreadySaved: false, contextUpdated: false, stale: true };
+    }
+    if (!row || typeof row !== 'object') {
+      throw new Error('Không lưu được từ vào sổ từ.');
     }
 
     const alreadySaved = Boolean(row?.already_saved) || previous !== null;
@@ -193,7 +250,7 @@ export function useReviewVocabBank(
     }
 
     return { id: savedId, alreadySaved, contextUpdated };
-  }, [savedByWord]);
+  }, [ownerKey, savedByWord]);
 
   return useMemo(
     () => (available ? { sessionKey, getSaved, saveWord } : null),

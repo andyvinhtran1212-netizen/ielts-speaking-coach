@@ -440,7 +440,11 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       if (url.endsWith('/resume')) return resume;
       return bankRead(url);
     });
-    apiMock.post = bankPost;
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
 
     render(<QuizPlayer />);
     await answerShown();
@@ -451,12 +455,17 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
     fireEvent.click(saveBtn);
 
     await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
-    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'alpha',
-      definition_vi: 'chữ cái đầu tiên',
-      context_sentence: 'Alpha particles move fast.',
-      category: 'topic',
-    });
+    expect(bankPost).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'alpha',
+        definition_vi: 'chữ cái đầu tiên',
+        context_sentence: 'Alpha particles move fast.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
   });
 
   it('hides save button in selectedCard Dialog when vocab bank stats fail (403)', async () => {
@@ -498,7 +507,11 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       if (url.endsWith('/resume')) return resume;
       return bankRead(url);
     });
-    apiMock.post = bankPost;
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
 
     const view = render(<QuizPlayer />);
     fireEvent.click(await screen.findByRole('button', { name: 'first' }));
@@ -508,12 +521,17 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
     const saveBtn = await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
     fireEvent.click(saveBtn);
     await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
-    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'alpha',
-      definition_vi: 'chữ cái đầu tiên',
-      context_sentence: 'Alpha particles move fast.',
-      category: 'topic',
-    });
+    expect(bankPost).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'alpha',
+        definition_vi: 'chữ cái đầu tiên',
+        context_sentence: 'Alpha particles move fast.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
 
     view.unmount();
     apiMock.getWith = vi.fn(async (url: string) => {
