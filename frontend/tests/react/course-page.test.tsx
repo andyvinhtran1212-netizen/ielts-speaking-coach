@@ -27,6 +27,7 @@ let calls: string[];
 let detail: Record<string, unknown>;
 let mine: Record<string, unknown>;
 let openAlertsAnswer: unknown;
+let openAlertsHold: Promise<void> | null;
 let detailHolds: Record<string, Promise<void>>;
 let detailRequests: [string, unknown][];
 
@@ -36,6 +37,7 @@ beforeEach(() => {
   detail = {};
   mine = {};
   openAlertsAnswer = { slugs: [] };
+  openAlertsHold = null;
   detailHolds = {};
   detailRequests = [];
   auth.status = 'signed-out';
@@ -45,6 +47,7 @@ beforeEach(() => {
       const who = auth.id;
       calls.push(`GET ${path}`);
       if (path === '/api/me/open-alerts') {
+        if (openAlertsHold) await openAlertsHold;
         if (openAlertsAnswer instanceof Error) throw openAlertsAnswer;
         return openAlertsAnswer;
       }
@@ -306,9 +309,9 @@ it('the mail unsubscribe strip is mounted on the course page', async () => {
   expect(window.location.hash).toBe('');
 });
 
-it('D-173 upcoming course + 503 open_alerts_unavailable: marks BottomBar CTA inside .page alongside unavailable notice', async () => {
+it('D-173 upcoming course + 503 open_alerts_unavailable: omits BottomBar CTA link in DOM (including while retry GET is pending) until recovery', async () => {
   auth.status = 'signed-in';
-  const upcoming: CourseDetail = { ...BARE, status: 'upcoming', expected_open_on: '2027-01-15' };
+  const upcoming: CourseDetail = { ...OPEN, status: 'upcoming', expected_open_on: '2027-01-15' };
   detail['learner-a'] = upcoming;
   openAlertsAnswer = Object.assign(new Error('503'), {
     status: 503,
@@ -318,8 +321,17 @@ it('D-173 upcoming course + 503 open_alerts_unavailable: marks BottomBar CTA ins
   const { container } = render(<CoursePage course={upcoming} />);
   await screen.findByText('Tính năng nhận báo khi mở chưa dùng được lúc này.');
 
-  expect(container.querySelector('[data-open-alert="unavailable"]')).toBeTruthy();
-  const barAction = container.querySelector('[data-course-bar] [data-open-alert-bar-action]');
-  expect(barAction).toBeTruthy();
-  expect(barAction?.textContent).toContain('Báo cho tôi khi mở');
+  const bar = container.querySelector('[data-course-bar]') as HTMLElement;
+  expect(bar).toBeTruthy();
+  expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull();
+
+  let releaseRetry!: () => void;
+  openAlertsHold = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  openAlertsAnswer = { slugs: [] };
+  fireEvent.click(panel().getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull());
+
+  openAlertsHold = null;
+  await act(async () => { releaseRetry(); });
+  expect((await within(bar).findByRole('link', { name: 'Báo cho tôi khi mở' })).getAttribute('href')).toBe('#dang-ky');
 });

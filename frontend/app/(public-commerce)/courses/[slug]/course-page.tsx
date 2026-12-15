@@ -154,8 +154,14 @@ function primaryAction(course: CourseDetail, state: PanelState, signedIn: boolea
 }
 
 function RegistrationPanel({
-  course, state, signedIn, visibleUntil,
-}: { course: CourseDetail; state: PanelState; signedIn: boolean; visibleUntil: string | null }) {
+  course, state, signedIn, visibleUntil, onAlertAvailabilityChange,
+}: {
+  course: CourseDetail;
+  state: PanelState;
+  signedIn: boolean;
+  visibleUntil: string | null;
+  onAlertAvailabilityChange: (unavailable: boolean) => void;
+}) {
   const primary = primaryAction(course, state, signedIn);
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
   const preview = state === 'upcoming' ? null : firstPreviewHref(course);
@@ -177,7 +183,9 @@ function RegistrationPanel({
         </div>
       ) : null}
 
-      {state === 'upcoming' || (state === 'expired' && !primary) ? <OpenAlertToggle slug={course.slug} variant="page" /> : null}
+      {state === 'upcoming' || (state === 'expired' && !primary) ? (
+        <OpenAlertToggle slug={course.slug} variant="page" onAvailabilityChange={onAlertAvailabilityChange} />
+      ) : null}
 
       {state === 'expired' ? (
         <>
@@ -213,9 +221,11 @@ function RegistrationPanel({
 }
 
 /** Below 1024px the panel's one action sits in a bar at the bottom (CSS decides which is shown). */
-function BottomBar({ course, state, signedIn }: { course: CourseDetail; state: PanelState; signedIn: boolean }) {
+function BottomBar({
+  course, state, signedIn, alertUnavailable,
+}: { course: CourseDetail; state: PanelState; signedIn: boolean; alertUnavailable: boolean }) {
   const primary = state === 'upcoming'
-    ? { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` }
+    ? (alertUnavailable ? null : { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` })
     : primaryAction(course, state, signedIn);
   const fee = state === 'open' ? formatVnd(course.tuition_vnd) : null;
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
@@ -226,11 +236,7 @@ function BottomBar({ course, state, signedIn }: { course: CourseDetail; state: P
         <p className={styles.barTitle}>{shortName(course)}</p>
         <p className={styles.muted}>{fee ? `Học phí ${fee}` : opensOn ? `Dự kiến mở: ${opensOn}` : label}</p>
       </div>
-      {primary ? (
-        state === 'upcoming'
-          ? <span data-open-alert-bar-action=""><Button href={primary.href} variant="primary">{primary.label}</Button></span>
-          : <Button href={primary.href} variant="primary">{primary.label}</Button>
-      ) : null}
+      {primary ? <Button href={primary.href} variant="primary">{primary.label}</Button> : null}
     </div>
   );
 }
@@ -376,6 +382,7 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
   const [viewerRead, setViewerRead] = useState<ViewerRead | null>(null);
+  const [alertUnavailable, setAlertUnavailable] = useState(false);
   const generation = useRef(0);
   const slug = initial.slug;
 
@@ -401,6 +408,7 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
   }, [slug]);
 
   useEffect(() => {
+    setAlertUnavailable(false);
     const gen = ++generation.current;
     if (accountId) loadViewer(accountId, gen);
     else setViewerRead(null);
@@ -447,9 +455,15 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
           {/* Slot "Học viên khoá này nói gì" (spec 0059 mục 10 câu 18): drawn only when real reviews exist. */}
           <Faq course={course} />
         </div>
-        <RegistrationPanel course={course} state={state} signedIn={signedIn} visibleUntil={visibleUntil} />
+        <RegistrationPanel
+          course={course}
+          state={state}
+          signedIn={signedIn}
+          visibleUntil={visibleUntil}
+          onAlertAvailabilityChange={setAlertUnavailable}
+        />
       </div>
-      <BottomBar course={course} state={state} signedIn={signedIn} />
+      <BottomBar course={course} state={state} signedIn={signedIn} alertUnavailable={alertUnavailable} />
     </div>
   );
 }

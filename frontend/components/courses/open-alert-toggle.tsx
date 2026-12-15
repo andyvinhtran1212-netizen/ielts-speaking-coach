@@ -11,7 +11,7 @@
 // Signed in, "đã đăng ký" is only ever what GET /api/me/open-alerts said; when
 // that read fails the UI says so and offers a retry instead of guessing.
 
-import { useCallback, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Button, Notice, TextField } from '@/components/ui';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -36,18 +36,29 @@ async function transportReady(): Promise<void> {
   }
 }
 
-export function OpenAlertToggle({ slug, variant }: { slug: string; variant: Variant }) {
+export function OpenAlertToggle({
+  slug,
+  variant,
+  onAvailabilityChange,
+}: {
+  slug: string;
+  variant: Variant;
+  onAvailabilityChange?: (unavailable: boolean) => void;
+}) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in';
   const viewerKey = signedIn ? `user:${user?.id ?? ''}` : status;
 
   const [view, setView] = useState<View>('idle');
   const [list, setList] = useState<ListState>('loading');
+  const [retryingFromUnavailable, setRetryingFromUnavailable] = useState(false);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [fieldError, setFieldError] = useState<string | undefined>();
   const [error, setError] = useState<string | null>(null);
   const viewerRequests = useRef<AbortController | null>(null);
+  const onAvailabilityRef = useRef(onAvailabilityChange);
+  onAvailabilityRef.current = onAvailabilityChange;
 
   const readList = useCallback(async (signal: AbortSignal) => {
     await transportReady();
@@ -57,13 +68,18 @@ export function OpenAlertToggle({ slug, variant }: { slug: string; variant: Vari
     const slugs = Array.isArray(data?.slugs) ? data.slugs : null;
     if (!slugs) throw new Error('open-alerts list malformed');
     setView(slugs.includes(slug) ? 'subscribed' : 'idle');
+    setRetryingFromUnavailable(false);
     setList('ready');
   }, [slug]);
 
-  const loadList = useCallback((signal: AbortSignal) => {
+  const loadList = useCallback((signal: AbortSignal, keepUnavailable = false) => {
+    setRetryingFromUnavailable(keepUnavailable);
     setList('loading');
     readList(signal).catch((caught) => {
-      if (!signal.aborted) setList(listStateFromError(caught));
+      if (!signal.aborted) {
+        setRetryingFromUnavailable(false);
+        setList(listStateFromError(caught));
+      }
     });
   }, [readList]);
 
@@ -72,6 +88,7 @@ export function OpenAlertToggle({ slug, variant }: { slug: string; variant: Vari
     const requests = new AbortController();
     viewerRequests.current = requests;
     setView('idle');
+    setRetryingFromUnavailable(false);
     setEmail('');
     setBusy(false);
     setFieldError(undefined);
@@ -80,9 +97,15 @@ export function OpenAlertToggle({ slug, variant }: { slug: string; variant: Vari
     return () => { requests.abort(); };
   }, [viewerKey, signedIn, loadList]);
 
+  useEffect(() => {
+    onAvailabilityRef.current?.(signedIn && (list === 'unavailable' || retryingFromUnavailable));
+  }, [signedIn, list, retryingFromUnavailable]);
+
+  useEffect(() => () => { onAvailabilityRef.current?.(false); }, []);
+
   function retryList() {
     const signal = viewerRequests.current?.signal;
-    if (signal && !signal.aborted) loadList(signal);
+    if (signal && !signal.aborted) loadList(signal, list === 'unavailable');
   }
 
   async function run(action: (signal: AbortSignal) => Promise<void>) {
