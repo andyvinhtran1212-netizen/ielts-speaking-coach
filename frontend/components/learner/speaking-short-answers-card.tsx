@@ -97,11 +97,11 @@ function SpeakingShortAnswersCardInner({ accountId }: { accountId: string }) {
         </h2>
       </div>
       <ul className={styles.list}>
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const question = item.question_text?.trim();
           return (
             <li
-              key={`${item.session_id}:${item.part}:${item.recorded_at}`}
+              key={`${item.session_id}:${item.part}:${item.recorded_at}:${idx}`}
               className={styles.row}
             >
               <div className={styles.body}>

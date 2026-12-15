@@ -36,6 +36,7 @@ class _FakeTable:
         self.or_calls: list[str] = []
         self.order_calls: list[tuple[str, bool]] = []
         self._range: tuple[int, int] | None = None
+        self._limit: int | None = None
         self.select_cols: tuple[str, ...] = ()
 
     def select(self, *cols):
@@ -55,19 +56,44 @@ class _FakeTable:
 
     def or_(self, expr: str):
         self.or_calls.append(expr)
-        clauses = [c.strip() for c in expr.split(",") if c.strip()]
 
-        def _matches(row: dict) -> bool:
-            for clause in clauses:
-                parts = clause.split(".", 2)
-                if len(parts) == 3 and parts[1] == "gte":
-                    field, _, bound = parts
-                    raw_val = row.get(field)
-                    if isinstance(raw_val, str) and raw_val >= bound:
-                        return True
+        def _split_top_level(text: str) -> list[str]:
+            parts: list[str] = []
+            depth = 0
+            start = 0
+            for idx, ch in enumerate(text):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    parts.append(text[start:idx].strip())
+                    start = idx + 1
+            tail = text[start:].strip()
+            if tail:
+                parts.append(tail)
+            return parts
+
+        def _eval_atom(row: dict, atom: str) -> bool:
+            if atom.startswith("and(") and atom.endswith(")"):
+                return all(_eval_atom(row, sub) for sub in _split_top_level(atom[4:-1]))
+            parts = atom.split(".", 2)
+            if len(parts) != 3:
+                return False
+            field, op, bound = parts
+            raw_val = row.get(field)
+            if not isinstance(raw_val, str):
+                return False
+            if op == "gte":
+                return raw_val >= bound
+            if op == "lt":
+                return raw_val < bound
+            if op == "eq":
+                return raw_val == bound
             return False
 
-        self._rows = [r for r in self._rows if _matches(r)]
+        clauses = _split_top_level(expr)
+        self._rows = [r for r in self._rows if any(_eval_atom(r, c) for c in clauses)]
         return self
 
     def gte(self, field: str, value):
@@ -113,6 +139,10 @@ class _FakeTable:
         self._range = (start, end)
         return self
 
+    def limit(self, count: int):
+        self._limit = count
+        return self
+
     def execute(self):
         if self._fail_on == self.name:
             raise RuntimeError(f"boom on {self.name}")
@@ -122,6 +152,8 @@ class _FakeTable:
         if self._range is not None:
             start, end = self._range
             rows = rows[start:end + 1]
+        if self._limit is not None:
+            rows = rows[:self._limit]
         return _Resp(rows)
 
 
@@ -251,12 +283,12 @@ async def test_part_thresholds_boundaries_part2_null_and_zero_excluded():
     ]
     sessions = [_session(m["session_id"]) for m in marks]
     responses = [
-        {"id": "r-p1-in", "question_id": "q-1"},
-        {"id": "r-p3-in", "question_id": "q-3"},
+        {"id": "r-p1-in", "session_id": "s-p1-in", "question_id": "q-1"},
+        {"id": "r-p3-in", "session_id": "s-p3-in", "question_id": "q-3"},
     ]
     questions = [
-        {"id": "q-1", "question_text": "Do you work or study?"},
-        {"id": "q-3", "question_text": "Why do people move to cities?"},
+        {"id": "q-1", "session_id": "s-p1-in", "question_text": "Do you work or study?"},
+        {"id": "q-3", "session_id": "s-p3-in", "question_text": "Why do people move to cities?"},
     ]
 
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
@@ -284,20 +316,20 @@ async def test_deduplicates_normalized_question_keeping_latest_and_fills_3_beyon
         rec_at = (_NOW - timedelta(days=(1 if idx == 7 else 15 - idx))).isoformat()
         marks.append(_mark(rid, sid, 1, 10.0 + idx, recorded_at=rec_at))
         sessions.append(_session(sid))
-        responses.append({"id": rid, "question_id": qid})
+        responses.append({"id": rid, "session_id": sid, "question_id": qid})
         variant = "  Describe   YOUR hometown " if idx % 2 == 0 else "describe your hometown"
-        questions.append({"id": qid, "question_text": variant})
+        questions.append({"id": qid, "session_id": sid, "question_text": variant})
 
     marks.append(_mark("r-q2", "s-q2", 3, 35.0, recorded_at=_T2))
     sessions.append(_session("s-q2"))
-    responses.append({"id": "r-q2", "question_id": "q-2"})
-    questions.append({"id": "q-2", "question_text": "How has technology changed education?"})
+    responses.append({"id": "r-q2", "session_id": "s-q2", "question_id": "q-2"})
+    questions.append({"id": "q-2", "session_id": "s-q2", "question_text": "How has technology changed education?"})
 
     long_q = "X" * 200
     marks.append(_mark("r-q3", "s-q3", 1, 22.0, recorded_at=_T3))
     sessions.append(_session("s-q3"))
-    responses.append({"id": "r-q3", "question_id": "q-3"})
-    questions.append({"id": "q-3", "question_text": long_q})
+    responses.append({"id": "r-q3", "session_id": "s-q3", "question_id": "q-3"})
+    questions.append({"id": "q-3", "session_id": "s-q3", "question_text": long_q})
 
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
     out, _ = await _call(db)
@@ -328,8 +360,8 @@ async def test_filters_owner_class_and_mock_sittings_but_keeps_full_test_session
         _session("s-mock", sitting_id="sit-1"),
         _session("s-ft", full_test_attempt_id="ft-1"),
     ]
-    responses = [{"id": "r-ft", "question_id": "q-ft"}]
-    questions = [{"id": "q-ft", "question_text": "What makes a good leader?"}]
+    responses = [{"id": "r-ft", "session_id": "s-ft", "question_id": "q-ft"}]
+    questions = [{"id": "q-ft", "session_id": "s-ft", "question_text": "What makes a good leader?"}]
 
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
     out, _ = await _call(db, user_id="u-1")
@@ -348,8 +380,8 @@ async def test_deleted_questions_return_null_and_do_not_deduplicate_together():
     ]
     sessions = [_session(m["session_id"]) for m in marks]
     responses = [
-        {"id": "r-del-1", "question_id": "q-missing"},
-        {"id": "r-del-2", "question_id": None},
+        {"id": "r-del-1", "session_id": "s-del-1", "question_id": "q-missing"},
+        {"id": "r-del-2", "session_id": "s-del-2", "question_id": None},
     ]
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=[])
     out, _ = await _call(db)
@@ -365,8 +397,14 @@ async def test_thresholds_follow_monkeypatched_length_warning_constant(monkeypat
         _mark("r-2", "s-2", 1, 35.0, recorded_at=_T2),
     ]
     sessions = [_session("s-1"), _session("s-2")]
-    responses = [{"id": "r-1", "question_id": "q-1"}, {"id": "r-2", "question_id": "q-2"}]
-    questions = [{"id": "q-1", "question_text": "Q1"}, {"id": "q-2", "question_text": "Q2"}]
+    responses = [
+        {"id": "r-1", "session_id": "s-1", "question_id": "q-1"},
+        {"id": "r-2", "session_id": "s-2", "question_id": "q-2"},
+    ]
+    questions = [
+        {"id": "q-1", "session_id": "s-1", "question_text": "Q1"},
+        {"id": "q-2", "session_id": "s-2", "question_text": "Q2"},
+    ]
 
     monkeypatch.setattr(lw, "LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS", {1: 40.0, 2: 90.0, 3: 50.0})
     out_expanded, _ = await _call(
@@ -391,8 +429,8 @@ async def test_db_failure_raises_503_via_safe_error(failing_table):
 
     marks = [_mark("r-1", "s-1", 1, 10.0, recorded_at=_T1)]
     sessions = [_session("s-1")]
-    responses = [{"id": "r-1", "question_id": "q-1"}]
-    questions = [{"id": "q-1", "question_text": "Q1"}]
+    responses = [{"id": "r-1", "session_id": "s-1", "question_id": "q-1"}]
+    questions = [{"id": "q-1", "session_id": "s-1", "question_text": "Q1"}]
     db = _FakeDB(
         marks=marks,
         sessions=sessions,
@@ -417,8 +455,8 @@ def test_http_route_auth_openapi_and_response_shape():
 
     marks = [_mark("r-1", "s-1", 3, 18.4, recorded_at=_T1)]
     sessions = [_session("s-1")]
-    responses = [{"id": "r-1", "question_id": "q-1"}]
-    questions = [{"id": "q-1", "question_text": "What do you think?"}]
+    responses = [{"id": "r-1", "session_id": "s-1", "question_id": "q-1"}]
+    questions = [{"id": "q-1", "session_id": "s-1", "question_text": "What do you think?"}]
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
 
     async def _auth(_hdr):
@@ -466,8 +504,8 @@ def test_http_route_auth_openapi_and_response_shape():
 async def test_content_purged_session_hidden_and_skips_response_question_reads():
     marks = [_mark("r-purged", "s-purged", 1, 10.0, recorded_at=_T1)]
     sessions = [_session("s-purged", content_purged_at=_T1)]
-    responses = [{"id": "r-purged", "question_id": "q-purged"}]
-    questions = [{"id": "q-purged", "question_text": "Should stay hidden"}]
+    responses = [{"id": "r-purged", "session_id": "s-purged", "question_id": "q-purged"}]
+    questions = [{"id": "q-purged", "session_id": "s-purged", "question_text": "Should stay hidden"}]
 
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
     out, _ = await _call(db)
@@ -480,8 +518,8 @@ async def test_closed_view_window_and_default_cutoff_hide_sessions_while_open_ke
     old_session_ts = (_NOW - timedelta(days=90)).isoformat()
     marks = [_mark("r-old", "s-old", 1, 10.0, recorded_at=_T1)]
     sessions = [_session("s-old", started_at=old_session_ts, last_accessed_at=None)]
-    responses = [{"id": "r-old", "question_id": "q-old"}]
-    questions = [{"id": "q-old", "question_text": "Old session prompt"}]
+    responses = [{"id": "r-old", "session_id": "s-old", "question_id": "q-old"}]
+    questions = [{"id": "q-old", "session_id": "s-old", "question_text": "Old session prompt"}]
 
     # 1. Closed post-entitlement window -> returns empty immediately with 0 DB reads.
     closed_window = ContentWindow("until", _NOW - timedelta(seconds=1))
@@ -514,12 +552,12 @@ async def test_other_owner_session_hidden_and_audio_only_purged_session_kept():
         _session("s-audio-purged", user_id="u-1", audio_purged_at=_T1, content_purged_at=None),
     ]
     responses = [
-        {"id": "r-foreign", "question_id": "q-foreign"},
-        {"id": "r-audio-purged", "question_id": "q-audio-purged"},
+        {"id": "r-foreign", "session_id": "s-foreign", "question_id": "q-foreign"},
+        {"id": "r-audio-purged", "session_id": "s-audio-purged", "question_id": "q-audio-purged"},
     ]
     questions = [
-        {"id": "q-foreign", "question_text": "Foreign user prompt"},
-        {"id": "q-audio-purged", "question_text": "Still visible after audio purge"},
+        {"id": "q-foreign", "session_id": "s-foreign", "question_text": "Foreign user prompt"},
+        {"id": "q-audio-purged", "session_id": "s-audio-purged", "question_text": "Still visible after audio purge"},
     ]
 
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
@@ -559,12 +597,12 @@ async def test_listen_only_question_redacted_for_in_progress_and_revealed_for_co
         _session("s-done", status="completed"),
     ]
     responses = [
-        {"id": "r-prog", "question_id": "q-prog"},
-        {"id": "r-done", "question_id": "q-done"},
+        {"id": "r-prog", "session_id": "s-prog", "question_id": "q-prog"},
+        {"id": "r-done", "session_id": "s-done", "question_id": "q-done"},
     ]
     questions = [
-        {"id": "q-prog", "question_text": "Hidden audio-only prompt", "listen_only": True},
-        {"id": "q-done", "question_text": "Revealed completed prompt", "listen_only": True},
+        {"id": "q-prog", "session_id": "s-prog", "question_text": "Hidden audio-only prompt", "listen_only": True},
+        {"id": "q-done", "session_id": "s-done", "question_text": "Revealed completed prompt", "listen_only": True},
     ]
 
     db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
@@ -695,3 +733,82 @@ async def test_mismatched_response_or_question_session_id_redacts_question_text(
     assert by_session["s-1"].question_text is None
     assert by_session["s-2"].question_text is None
     assert by_session["s-3"].question_text == "Valid question"
+
+
+@pytest.mark.asyncio
+async def test_null_session_id_on_response_or_question_redacts_text_and_skips_unmatched_question_fetch():
+    marks = [
+        _mark("r-null-resp", "s-1", 1, 8.0, recorded_at=_T1),
+        _mark("r-null-q", "s-2", 1, 9.0, recorded_at=_T2),
+        _mark("r-ok", "s-3", 1, 10.0, recorded_at=_T3),
+    ]
+    sessions = [_session("s-1"), _session("s-2"), _session("s-3")]
+    responses = [
+        {"id": "r-null-resp", "session_id": None, "question_id": "q-should-not-fetch"},
+        {"id": "r-null-q", "session_id": "s-2", "question_id": "q-null-sid"},
+        {"id": "r-ok", "session_id": "s-3", "question_id": "q-ok"},
+    ]
+    questions = [
+        {"id": "q-should-not-fetch", "session_id": "s-1", "question_text": "Must not be fetched"},
+        {"id": "q-null-sid", "session_id": None, "question_text": "Missing question session_id"},
+        {"id": "q-ok", "session_id": "s-3", "question_text": "Matched question"},
+    ]
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out, _ = await _call(db)
+    by_session = {item.session_id: item for item in out.items}
+    assert by_session["s-1"].question_text is None
+    assert by_session["s-2"].question_text is None
+    assert by_session["s-3"].question_text == "Matched question"
+    # Unmatched response with session_id=None must never even be included in questions.in_("id", ...)
+    q_tables = [t for t in db.tables_seen if t.name == "questions"]
+    assert len(q_tables) == 1
+    assert "q-should-not-fetch" not in q_tables[0].in_calls[0][1]
+
+
+@pytest.mark.asyncio
+async def test_keyset_pagination_survives_concurrent_insert_and_fails_closed_at_page_ceiling(monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(mod, "_MARKS_PAGE_SIZE", 2)
+    monkeypatch.setattr(mod, "_SHORT_ANSWER_MAX_PAGES", 4)
+    same_ts = _T1
+    marks = [
+        _mark("r-04", "s-04", 1, 20.0, recorded_at=same_ts),
+        _mark("r-03", "s-03", 1, 18.0, recorded_at=same_ts),
+        _mark("r-02", "s-02", 1, 16.0, recorded_at=same_ts),
+        _mark("r-01", "s-01", 1, 5.0, recorded_at=same_ts),
+    ]
+    sessions = [_session(m["session_id"]) for m in marks]
+    responses = [{"id": m["response_id"], "session_id": m["session_id"], "question_id": f"q-{m['response_id']}"} for m in marks]
+    questions = [{"id": f"q-{m['response_id']}", "session_id": m["session_id"], "question_text": f"Q {m['response_id']}"} for m in marks]
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    orig_table = db.table
+    marks_calls = 0
+
+    def _table_with_concurrent_insert(name: str):
+        nonlocal marks_calls
+        if name == "speaking_progress_marks":
+            marks_calls += 1
+            if marks_calls == 2:
+                # Concurrent insert of a newer mark while paging must NOT duplicate r-03 or drop r-01.
+                db._data["speaking_progress_marks"].insert(
+                    0, _mark("r-99", "s-99", 1, 25.0, recorded_at=_NOW.isoformat())
+                )
+        return orig_table(name)
+
+    db.table = _table_with_concurrent_insert  # type: ignore[method-assign]
+    out, _ = await _call(db)
+    assert out.items[0].session_id == "s-01"
+    assert out.items[0].seconds == 5
+    mark_tables = [t for t in db.tables_seen if t.name == "speaking_progress_marks"]
+    assert any("and(recorded_at.eq." in expr for t in mark_tables for expr in t.or_calls)
+
+    # Exceeding _SHORT_ANSWER_MAX_PAGES without exhausting rows fails closed with 503.
+    monkeypatch.setattr(mod, "_SHORT_ANSWER_MAX_PAGES", 2)
+    full_marks = [_mark(f"r-{i:02d}", f"s-{i:02d}", 1, 10.0, recorded_at=same_ts) for i in range(6)]
+    db_ceiling = _FakeDB(marks=full_marks, sessions=[_session(m["session_id"]) for m in full_marks])
+    with pytest.raises(HTTPException) as exc_info:
+        await _call(db_ceiling)
+    assert exc_info.value.status_code == 503

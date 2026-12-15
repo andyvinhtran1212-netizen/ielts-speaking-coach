@@ -528,10 +528,9 @@ def _fetch_short_answer_marks(
     parts = sorted(thresholds.keys())
     max_threshold = max(thresholds.values())
     rows: list[dict[str, Any]] = []
-    for page in range(_SHORT_ANSWER_MAX_PAGES):
-        start = page * _MARKS_PAGE_SIZE
-        end = start + _MARKS_PAGE_SIZE - 1
-        res = (
+    cursor: tuple[str, str] | None = None
+    for _ in range(_SHORT_ANSWER_MAX_PAGES):
+        q = (
             supabase_admin.table("speaking_progress_marks")
             .select(_SHORT_ANSWER_MARK_COLS)
             .eq("user_id", user_id)
@@ -540,16 +539,40 @@ def _fetch_short_answer_marks(
             .gt("duration_seconds", 0)
             .lt("duration_seconds", max_threshold)
             .gte("recorded_at", cutoff_iso)
-            .order("recorded_at", desc=True)
+        )
+        if cursor is not None:
+            last_ts, last_rid = cursor
+            q = q.or_(
+                f"recorded_at.lt.{last_ts},"
+                f"and(recorded_at.eq.{last_ts},response_id.lt.{last_rid})"
+            )
+        res = (
+            q.order("recorded_at", desc=True)
             .order("response_id", desc=True)
-            .range(start, end)
+            .limit(_MARKS_PAGE_SIZE)
             .execute()
         )
         batch = list(getattr(res, "data", None) or [])
         rows.extend(batch)
         if len(batch) < _MARKS_PAGE_SIZE:
-            break
-    return rows
+            return rows
+        last_row = batch[-1]
+        last_ts = last_row.get("recorded_at")
+        last_rid = last_row.get("response_id")
+        if (
+            not isinstance(last_ts, str)
+            or not last_ts
+            or last_rid is None
+            or not str(last_rid).strip()
+        ):
+            raise RuntimeError("short_answer_marks keyset cursor missing recorded_at/response_id")
+        next_cursor = (last_ts, str(last_rid).strip())
+        if cursor is not None and next_cursor >= cursor:
+            raise RuntimeError("short_answer_marks keyset cursor did not advance")
+        cursor = next_cursor
+    raise RuntimeError(
+        f"short_answer_marks exceeded page ceiling ({_SHORT_ANSWER_MAX_PAGES})"
+    )
 
 
 def _fetch_short_answer_sessions(
@@ -748,8 +771,7 @@ def _build_short_answer_items(
         resp_row = response_by_id.get(rid) if rid else None
         if (
             resp_row is not None
-            and resp_row.get("session_id") is not None
-            and str(resp_row.get("session_id")) != candidate["session_id"]
+            and str(resp_row.get("session_id") or "") != candidate["session_id"]
         ):
             resp_row = None
         qid = (
@@ -760,8 +782,7 @@ def _build_short_answer_items(
         q_row = question_by_id.get(qid) if qid else None
         if (
             q_row is not None
-            and q_row.get("session_id") is not None
-            and str(q_row.get("session_id")) != candidate["session_id"]
+            and str(q_row.get("session_id") or "") != candidate["session_id"]
         ):
             q_row = None
         if q_row is not None:
@@ -918,10 +939,20 @@ async def get_short_answers(
                 context="speaking_insights.short_answer_responses",
             ) from exc
 
+    expected_session_by_response: dict[str, str] = {}
+    for c in top_candidates:
+        rid = c["response_id"]
+        if rid:
+            expected_session_by_response[rid] = c["session_id"]
+
     question_ids: list[str] = []
     seen_qids: set[str] = set()
     for row in response_rows:
         if not isinstance(row, dict):
+            continue
+        rid = str(row.get("id") or "")
+        expected_sid = expected_session_by_response.get(rid)
+        if not expected_sid or str(row.get("session_id") or "") != expected_sid:
             continue
         qid = row.get("question_id")
         if qid is not None:
