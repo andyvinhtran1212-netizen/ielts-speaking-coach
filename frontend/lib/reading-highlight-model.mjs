@@ -42,20 +42,30 @@ export function isInsideExcludedSubtree(node, root) {
 }
 
 /**
- * Walk every text node inside `root` while rejecting subtrees under form
- * controls (`SELECT`, `OPTION`, `INPUT`, `TEXTAREA`, `BUTTON`) and `[aria-live]`.
+ * Partition accepted text nodes inside `root` into contiguous runs separated by
+ * excluded subtrees (`SELECT`, `OPTION`, `INPUT`, `TEXTAREA`, `BUTTON`, `[aria-live]`).
+ * Ordinary inline markup (`<em>`, `<span>`, etc.) stays in the same contiguous run.
  */
-export function walkHighlightTextNodes(root) {
+export function walkHighlightRuns(root) {
   if (!root || !root.ownerDocument || typeof root.ownerDocument.createTreeWalker !== 'function') {
     return [];
   }
+  const runs = [];
+  let currentRun = [];
   const walker = root.ownerDocument.createTreeWalker(
     root,
     SHOW_ELEMENT | SHOW_TEXT,
     {
       acceptNode(node) {
         if (node.nodeType === NODE_TYPE_ELEMENT) {
-          return isExcludedHighlightElement(node) ? FILTER_REJECT : FILTER_SKIP;
+          if (isExcludedHighlightElement(node)) {
+            if (currentRun.length) {
+              runs.push(currentRun);
+              currentRun = [];
+            }
+            return FILTER_REJECT;
+          }
+          return FILTER_SKIP;
         }
         if (node.nodeType === NODE_TYPE_TEXT) {
           return FILTER_ACCEPT;
@@ -64,11 +74,25 @@ export function walkHighlightTextNodes(root) {
       },
     },
   );
-  const nodes = [];
   let current = walker.nextNode();
   while (current) {
-    nodes.push(current);
+    currentRun.push(current);
     current = walker.nextNode();
+  }
+  if (currentRun.length) {
+    runs.push(currentRun);
+  }
+  return runs;
+}
+
+/**
+ * Walk every text node inside `root` while rejecting subtrees under form
+ * controls (`SELECT`, `OPTION`, `INPUT`, `TEXTAREA`, `BUTTON`) and `[aria-live]`.
+ */
+export function walkHighlightTextNodes(root) {
+  const nodes = [];
+  for (const run of walkHighlightRuns(root)) {
+    for (const node of run) nodes.push(node);
   }
   return nodes;
 }
@@ -148,43 +172,79 @@ export function rangeToOffsets(root, range) {
 }
 
 /**
+ * Rebuild one or more DOM `Range`s inside `root` from `{ start, end }` offsets,
+ * splitting across any excluded controls (`SELECT`, `INPUT`, `BUTTON`, `[aria-live]`)
+ * so `CSS.highlights` never paints excluded subtrees.
+ * Returns `[]` when offsets are invalid or exceed `root`'s accepted text length.
+ */
+export function offsetsToRanges(root, start, end) {
+  if (!root || !root.ownerDocument || typeof root.ownerDocument.createRange !== 'function') {
+    return [];
+  }
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
+    return [];
+  }
+  const runs = walkHighlightRuns(root);
+  let totalLen = 0;
+  for (const run of runs) {
+    for (const textNode of run) totalLen += (textNode.nodeValue || '').length;
+  }
+  if (end > totalLen) return [];
+
+  const ranges = [];
+  let acc = 0;
+  for (const run of runs) {
+    let runLen = 0;
+    for (const textNode of run) runLen += (textNode.nodeValue || '').length;
+    const runStart = acc;
+    const runEnd = acc + runLen;
+    const segStart = Math.max(start, runStart);
+    const segEnd = Math.min(end, runEnd);
+    if (segEnd > segStart) {
+      let startNode = null;
+      let startOff = 0;
+      let endNode = null;
+      let endOff = 0;
+      let nodeAcc = runStart;
+      for (const textNode of run) {
+        const len = (textNode.nodeValue || '').length;
+        const nextAcc = nodeAcc + len;
+        if (startNode === null && len > 0 && segStart >= nodeAcc && segStart < nextAcc) {
+          startNode = textNode;
+          startOff = segStart - nodeAcc;
+        }
+        if (endNode === null && len > 0 && segEnd > nodeAcc && segEnd <= nextAcc) {
+          endNode = textNode;
+          endOff = segEnd - nodeAcc;
+          break;
+        }
+        nodeAcc = nextAcc;
+      }
+      if (startNode && endNode) {
+        const range = root.ownerDocument.createRange();
+        range.setStart(startNode, startOff);
+        range.setEnd(endNode, endOff);
+        ranges.push(range);
+      }
+    }
+    acc = runEnd;
+  }
+  return ranges;
+}
+
+/**
  * Rebuild a DOM `Range` inside `root` from `{ start, end }` offsets.
  * Returns `null` when offsets are invalid or exceed `root`'s accepted text length.
  */
 export function offsetsToRange(root, start, end) {
-  if (!root || !root.ownerDocument || typeof root.ownerDocument.createRange !== 'function') {
-    return null;
-  }
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start) {
-    return null;
-  }
-  const textNodes = walkHighlightTextNodes(root);
-  let startNode = null;
-  let startOff = 0;
-  let endNode = null;
-  let endOff = 0;
-  let acc = 0;
-
-  for (const textNode of textNodes) {
-    const len = (textNode.nodeValue || '').length;
-    const nextAcc = acc + len;
-    if (startNode === null && len > 0 && start >= acc && start < nextAcc) {
-      startNode = textNode;
-      startOff = start - acc;
-    }
-    if (endNode === null && len > 0 && end > acc && end <= nextAcc) {
-      endNode = textNode;
-      endOff = end - acc;
-      break;
-    }
-    acc = nextAcc;
-  }
-
-  if (!startNode || !endNode) return null;
-  const range = root.ownerDocument.createRange();
-  range.setStart(startNode, startOff);
-  range.setEnd(endNode, endOff);
-  return range;
+  const ranges = offsetsToRanges(root, start, end);
+  if (ranges.length === 0) return null;
+  if (ranges.length === 1) return ranges[0];
+  const combined = root.ownerDocument.createRange();
+  combined.setStart(ranges[0].startContainer, ranges[0].startOffset);
+  const last = ranges[ranges.length - 1];
+  combined.setEnd(last.endContainer, last.endOffset);
+  return combined;
 }
 
 function isValidSpan(span) {
@@ -242,11 +302,11 @@ export function findSpanIndexAt(spans, offset) {
  */
 export function removeSpanAt(spans, offset) {
   if (!Array.isArray(spans)) return [];
-  const idx = findSpanIndexAt(spans, offset);
   const copy = spans.filter(isValidSpan).map((s) => ({ start: s.start, end: s.end }));
+  const idx = findSpanIndexAt(copy, offset);
   if (idx === -1) return copy;
-  const target = spans[idx];
-  return copy.filter((s) => !(s.start === target.start && s.end === target.end));
+  copy.splice(idx, 1);
+  return copy;
 }
 
 /**
@@ -265,8 +325,7 @@ export function buildScopeRanges(root, entry) {
   const ranges = [];
   for (const span of Array.isArray(entry.spans) ? entry.spans : []) {
     if (!isValidSpan(span)) continue;
-    const range = offsetsToRange(root, span.start, span.end);
-    if (range) ranges.push(range);
+    ranges.push(...offsetsToRanges(root, span.start, span.end));
   }
   return { valid: true, ranges };
 }

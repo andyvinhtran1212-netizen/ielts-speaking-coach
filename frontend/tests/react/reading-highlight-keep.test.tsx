@@ -131,6 +131,12 @@ function collapseCaretInside(root: HTMLElement, phrase: string, offsetInPhrase =
   return range;
 }
 
+function renderedPassageLength(partNum: number, title: string, htmlBody: string): number {
+  const probe = document.createElement('div');
+  probe.innerHTML = `<p class="exam-passage__part">Reading Passage ${partNum}</p><h1 class="exam-passage__title">${title}</h1><div class="reading-next-passage-body">${htmlBody}</div>`;
+  return scopeTextLength(probe);
+}
+
 function activeHighlightTexts(): string[] {
   const hl = highlightMap.get('reading-highlight');
   return hl ? hl.ranges.map((r) => r.toString()) : [];
@@ -320,7 +326,8 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
 
   it('clears sessionStorage key on automatic submit when time expires', async () => {
     const key = readingHighlightStorageKey('attempt-hl-1');
-    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: 10, spans: [[0, 4]] } } }));
+    const p1Len = renderedPassageLength(1, 'First Passage', '<p>Alpha <em>beta</em> gamma delta epsilon.</p>');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
     installApi({
       attempt: makeAttempt({
         // 1 second remaining so auto-submit fires right after resuming.
@@ -339,12 +346,14 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
   it('clears sessionStorage key when mockEmbed finishes mock-flush', async () => {
     window.history.replaceState(null, '', '/reading/exam/session?test_id=test-hl-1&mock_embed=1');
     const key = readingHighlightStorageKey('attempt-hl-1');
-    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: 10, spans: [[0, 4]] } } }));
+    const p1Len = renderedPassageLength(1, 'First Passage', '<p>Alpha <em>beta</em> gamma delta epsilon.</p>');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
     installApi();
 
     render(<ReadingExamSession />);
     await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
     expect(sessionStorage.getItem(key)).not.toBeNull();
+    await waitFor(() => expect(activeHighlightTexts().length).toBeGreaterThan(0));
 
     await act(async () => {
       window.dispatchEvent(new MessageEvent('message', {
@@ -358,6 +367,90 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
 
     await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
     expect(activeHighlightTexts()).toEqual([]);
+  });
+
+  it('keeps sessionStorage key when mockEmbed mock-flush still has unsaved answers', async () => {
+    window.history.replaceState(null, '', '/reading/exam/session?test_id=test-hl-1&mock_embed=1');
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    const p1Len = renderedPassageLength(1, 'First Passage', '<p>Alpha <em>beta</em> gamma delta epsilon.</p>');
+    sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
+    const { patchWith } = installApi();
+    patchWith.mockRejectedValue(Object.assign(new Error('Validation error'), { status: 422 }));
+
+    render(<ReadingExamSession />);
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(activeHighlightTexts().length).toBeGreaterThan(0));
+
+    // Enter an answer whose PATCH fails (terminal 422) so coordinator snapshot stays non-empty.
+    const input = document.querySelector('#exam-questions input') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    fireEvent.change(input, { target: { value: 'alpha answer' } });
+
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: window.parent,
+        data: { type: 'mock-flush' },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(patchWith).toHaveBeenCalled());
+    // Because unsaved > 0, the highlight store must NOT be cleared yet.
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+  });
+
+  it('clears previous attempt highlights when replaced by a new attempt (attempt-a -> attempt-b) without erasing attempt-b', async () => {
+    const keyA = readingHighlightStorageKey('attempt-hl-1');
+    const keyB = readingHighlightStorageKey('attempt-hl-2');
+    const probe = document.createElement('div');
+    probe.innerHTML =
+      '<p class="exam-passage__part">Reading Passage 1</p><h1 class="exam-passage__title">First Passage</h1><div class="reading-next-passage-body"><p>Alpha <em>beta</em> gamma delta epsilon.</p></div>';
+    const p1Len = scopeTextLength(probe);
+    const gammaIdx = probe.textContent!.indexOf('gamma');
+
+    sessionStorage.setItem(keyA, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
+    sessionStorage.setItem(
+      keyB,
+      JSON.stringify({
+        v: 1,
+        scopes: {
+          [readingHighlightScopeKey('p', 'pass-1')]: {
+            len: p1Len,
+            spans: [[gammaIdx, gammaIdx + 'gamma'.length]],
+          },
+        },
+      }),
+    );
+
+    const test = makeTwoPassageTest();
+    let activeAttempt = makeAttempt({ attempt_id: 'attempt-hl-1' });
+    const getWith = vi.fn(async (url: string) => {
+      if (url.includes('/boot')) return { test, in_progress: activeAttempt };
+      return {};
+    });
+    const postWith = vi.fn(async (url: string) => {
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      if (url.endsWith('/attempts')) {
+        activeAttempt = makeAttempt({ attempt_id: 'attempt-hl-2' });
+        return { attempt_id: 'attempt-hl-2' };
+      }
+      return { attempt_id: activeAttempt.attempt_id };
+    });
+    const patchWith = vi.fn(async (_url: string, body: { q_num: number }) => ({
+      attempt_id: activeAttempt.attempt_id,
+      q_num: body.q_num,
+    }));
+    Object.assign(window, { api: { get: vi.fn(), getWith, postWith, patchWith } });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Start a new attempt' }));
+
+    await waitFor(() => expect(sessionStorage.getItem(keyA)).toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['gamma']));
+    expect(sessionStorage.getItem(keyB)).not.toBeNull();
   });
 
   it('ignores corrupted sessionStorage data without error and drops mismatched-len scopes cleanly', async () => {

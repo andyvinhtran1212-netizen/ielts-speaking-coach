@@ -8,6 +8,7 @@ import {
   findSpanIndexAt,
   nodeOffsetToCharOffset,
   offsetsToRange,
+  offsetsToRanges,
   rangeToOffsets,
   readHighlightStore,
   readingHighlightScopeKey,
@@ -62,6 +63,13 @@ describe('reading-highlight-model (D-242)', () => {
     expect(afterRemove).toEqual([{ start: 15, end: 22 }]);
     // Pure: original array untouched.
     expect(spans).toHaveLength(2);
+
+    // Low #2: removing from an unnormalized list with duplicate spans deletes strictly by index.
+    const dupes = [
+      { start: 4, end: 10 },
+      { start: 4, end: 10 },
+    ];
+    expect(removeSpanAt(dupes, 6)).toEqual([{ start: 4, end: 10 }]);
   });
 
   it('returns null when offsets exceed scope text length or are invalid', () => {
@@ -123,6 +131,53 @@ describe('reading-highlight-model (D-242)', () => {
       expect(nodeOffsetToCharOffset(root, opt.firstChild, 2)).toBeNull();
       expect(nodeOffsetToCharOffset(root, root.querySelector('button')!.firstChild, 1)).toBeNull();
       expect(nodeOffsetToCharOffset(root, root.querySelector('[aria-live]')!.firstChild, 1)).toBeNull();
+    } finally {
+      root.remove();
+    }
+  });
+
+  it('splits spans across excluded <button> and [aria-live] subtrees so CSS.highlights never paints excluded controls', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<p>Before <em>control</em> <button type="button">Flag</button> middle <span aria-live="polite">Saved</span> after text.</p>';
+    document.body.appendChild(root);
+    try {
+      const p = root.querySelector('p')!;
+      const beforeText = p.firstChild as Text;
+      const afterText = p.lastChild as Text;
+
+      const selRange = document.createRange();
+      selRange.setStart(beforeText, 0); // "Before "
+      selRange.setEnd(afterText, afterText.nodeValue!.length); // " after text."
+
+      const lenBefore = scopeTextLength(root);
+      const offsets = rangeToOffsets(root, selRange);
+      expect(offsets).not.toBeNull();
+
+      const splitRanges = offsetsToRanges(root, offsets!.start, offsets!.end);
+      expect(splitRanges).toHaveLength(3);
+      expect(splitRanges.map((r) => r.toString())).toEqual([
+        'Before control ',
+        ' middle ',
+        ' after text.',
+      ]);
+      for (const r of splitRanges) {
+        expect(r.toString()).not.toContain('Flag');
+        expect(r.toString()).not.toContain('Saved');
+      }
+
+      // Mutate button + aria-live text -> len and rebuilt ranges stay invariant.
+      root.querySelector('button')!.textContent = 'Flagged for review';
+      root.querySelector('[aria-live]')!.textContent = 'All answers saved 100%';
+      expect(scopeTextLength(root)).toBe(lenBefore);
+
+      const built = buildScopeRanges(root, { len: lenBefore, spans: [offsets!] });
+      expect(built.valid).toBe(true);
+      expect(built.ranges.map((r) => r.toString())).toEqual([
+        'Before control ',
+        ' middle ',
+        ' after text.',
+      ]);
     } finally {
       root.remove();
     }

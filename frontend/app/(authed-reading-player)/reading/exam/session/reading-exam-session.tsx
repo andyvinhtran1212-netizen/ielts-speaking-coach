@@ -171,10 +171,15 @@ function questionOptions(question: Question) {
   return Array.isArray(question.payload?.options) ? question.payload!.options! : [];
 }
 
-function useRenderedMarkdown(markdown: string, passage = false) {
+function useRenderedMarkdown(markdown: string, passage = false, scopeKey = '') {
   const source = markdown || '';
-  const [rendered, setRendered] = useState<{ source: string; html: string }>({ source: '', html: '' });
+  const [rendered, setRendered] = useState<{ scopeKey: string; source: string; html: string }>({
+    scopeKey: '',
+    source: '',
+    html: '',
+  });
   useEffect(() => {
+    if (!source) return undefined;
     let disposed = false;
     void whenGlobalReady(
       () => typeof (window as any).renderMarkdown === 'function',
@@ -183,29 +188,24 @@ function useRenderedMarkdown(markdown: string, passage = false) {
       if (!disposed && ready) {
         const out = (window as any).renderMarkdown(source, { breaks: false });
         setRendered({
+          scopeKey,
           source,
           html: passage ? formatReadingPassage(out, document) : out,
         });
       }
     });
     return () => { disposed = true; };
-  }, [source, passage]);
-  return rendered.source === source ? rendered.html : '';
+  }, [source, passage, scopeKey]);
+  return source && rendered.scopeKey === scopeKey && rendered.source === source ? rendered.html : '';
 }
 
 function PassageView({
   passage,
-  passageKey,
-  onHtmlReady,
+  html,
 }: {
   passage: Passage | null;
-  passageKey?: string;
-  onHtmlReady?: (key: string, html: string) => void;
+  html: string;
 }) {
-  const html = useRenderedMarkdown(passage?.body_markdown || '', true);
-  useEffect(() => {
-    if (passageKey && onHtmlReady) onHtmlReady(passageKey, html);
-  }, [html, onHtmlReady, passageKey]);
   if (!passage) return null;
   return (
     <>
@@ -846,9 +846,9 @@ export function ReadingExamSession() {
     canHighlight: boolean;
     clearTarget: { scopeKey: string; offset: number } | null;
   } | null>(null);
-  const [renderedPassage, setRenderedPassage] = useState<{ key: string; html: string }>({ key: '', html: '' });
   const [highlightVersion, setHighlightVersion] = useState(0);
   const [mockFlushed, setMockFlushed] = useState(false);
+  const [replacedAttemptId, setReplacedAttemptId] = useState<string | null>(null);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [remaining, setRemaining] = useState(0);
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -888,6 +888,7 @@ export function ReadingExamSession() {
   const pendingHighlightRef = useRef<{ scopeKey: string; span: HighlightSpan; scopeKind: 'p' | 'q' } | null>(null);
   const highlightStoreRef = useRef<HighlightStore>({});
   const highlightLoadedAttemptRef = useRef<string | null>(null);
+  const trackedHighlightAttemptRef = useRef<string | null>(null);
   const highlightRangesRef = useRef<Range[]>([]);
   const passageScopeRef = useRef<HTMLElement | null>(null);
   const questionScopeRef = useRef<HTMLElement | null>(null);
@@ -1060,7 +1061,11 @@ export function ReadingExamSession() {
     }
     setAdmissionRequired(false);
     setPasswordNeeded(false);
-    activeAttemptIdRef.current = normalized.inProgress ? normalized.inProgress.attempt_id : null;
+    const nextAttemptId = normalized.inProgress ? normalized.inProgress.attempt_id : null;
+    if (activeAttemptIdRef.current && activeAttemptIdRef.current !== nextAttemptId) {
+      setReplacedAttemptId(activeAttemptIdRef.current);
+    }
+    activeAttemptIdRef.current = nextAttemptId;
     serverAnswersGenerationRef.current += 1;
     questionSaveSeqRef.current.clear();
     serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
@@ -1270,6 +1275,7 @@ export function ReadingExamSession() {
     submittingRef.current = false;
     autoSubmittedRef.current = false;
     if (activeAttemptIdRef.current !== nextAttempt.attempt_id) {
+      if (activeAttemptIdRef.current) setReplacedAttemptId(activeAttemptIdRef.current);
       activeAttemptIdRef.current = nextAttempt.attempt_id;
       serverAnswersGenerationRef.current += 1;
       questionSaveSeqRef.current.clear();
@@ -1681,7 +1687,11 @@ export function ReadingExamSession() {
       throw caught;
     }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
-    if (!fresh || fresh.attempt_id !== attempt.attempt_id || activeAttemptIdRef.current !== attempt.attempt_id) return;
+    if (!fresh || fresh.attempt_id !== attempt.attempt_id) {
+      setReplacedAttemptId(attempt.attempt_id);
+      return;
+    }
+    if (activeAttemptIdRef.current !== attempt.attempt_id) return;
     const server = answersFromRows(fresh.answers);
     const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, unknown> | undefined;
     // Queued answers stay queued (the coordinator is not re-seeded); one that another tab changed meanwhile loses to the server.
@@ -1732,8 +1742,8 @@ export function ReadingExamSession() {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       document.body.inert = true;
       try { await coordinatorRef.current?.flush?.(); } catch {}
-      setMockFlushed(true);
       const unsaved = coordinatorRef.current?.snapshot?.().size ?? saveStates.size;
+      if (unsaved === 0) setMockFlushed(true);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
           { type: 'mock-flushed', section: 'reading', unsaved },
@@ -1768,10 +1778,13 @@ export function ReadingExamSession() {
       ? String(currentPassage.id).trim()
       : String(currentPassage.passage_order || currentPart))
     : '';
-  const activePassageHtml = currentPassageKey && renderedPassage.key === currentPassageKey ? renderedPassage.html : '';
-  const handlePassageHtmlReady = useCallback((key: string, html: string) => {
-    setRenderedPassage((prev) => (prev.key === key && prev.html === html ? prev : { key, html }));
-  }, []);
+  // Lifted into ReadingExamSession so rendered HTML and `activePassageHtml` commit atomically
+  // in the exact same React render (zero 1-commit lag on first mouseUp after passage switch).
+  const activePassageHtml = useRenderedMarkdown(
+    ['inprogress', 'submitting'].includes(phase) && currentPassage ? (currentPassage.body_markdown || '') : '',
+    true,
+    ['inprogress', 'submitting'].includes(phase) ? currentPassageKey : '',
+  );
   const safeHighlightStorage = useCallback((): Storage | null => {
     try { return window.sessionStorage; } catch { return null; }
   }, []);
@@ -1837,11 +1850,50 @@ export function ReadingExamSession() {
   }, [attempt?.attempt_id, params?.adminPreview, phase, safeHighlightStorage]);
 
   // D-242: single cleanup effect for `reading-hl:{attempt_id}` whenever leaving
-  // `inprogress` to a submitted state (manual submit, auto-submit on timer expiry,
-  // mockEmbed mock-flush, or attempt already submitted/overdue).
+  // `inprogress` to a submitted/replaced state (manual submit, auto-submit on timer expiry,
+  // mockEmbed mock-flush with unsaved=0, attempt already submitted/overdue, or closed/replaced
+  // by another tab or a new attempt). Never deletes active attempt on ordinary unmount/F5.
   useEffect(() => {
-    const attemptId = attempt?.attempt_id;
-    if (!attemptId) return;
+    const storage = safeHighlightStorage();
+    const prevId = trackedHighlightAttemptRef.current;
+    const currId = attempt?.attempt_id ?? null;
+    const isCanonicalPhase =
+      phase === 'prestart'
+      || phase === 'inprogress'
+      || phase === 'results'
+      || phase === 'capture'
+      || phase === 'sealed';
+
+    if (replacedAttemptId) {
+      clearHighlightStore(storage, replacedAttemptId);
+      if (highlightLoadedAttemptRef.current === replacedAttemptId) {
+        highlightLoadedAttemptRef.current = null;
+        highlightStoreRef.current = {};
+      }
+      if (trackedHighlightAttemptRef.current === replacedAttemptId) {
+        trackedHighlightAttemptRef.current = null;
+      }
+      if (replacedAttemptId === currId) {
+        highlightRangesRef.current = [];
+        try { (CSS as any).highlights?.delete?.('reading-highlight'); } catch {}
+        setSelectionMenu(null);
+        setReplacedAttemptId(null);
+        return;
+      }
+      setReplacedAttemptId(null);
+    }
+
+    if (prevId && prevId !== currId && isCanonicalPhase) {
+      clearHighlightStore(storage, prevId);
+      if (highlightLoadedAttemptRef.current === prevId) {
+        highlightLoadedAttemptRef.current = null;
+        highlightStoreRef.current = {};
+      }
+      trackedHighlightAttemptRef.current = null;
+    }
+
+    if (!currId) return;
+
     const attemptStatus = (attempt as { status?: string } | null)?.status;
     const isFinished =
       phase === 'results'
@@ -1851,15 +1903,23 @@ export function ReadingExamSession() {
       || submitOutcome === 'expired_unsubmitted'
       || mockFlushed
       || attemptStatus === 'submitted'
-      || attempt.submit_deadline_passed === true;
-    if (!isFinished) return;
-    clearHighlightStore(safeHighlightStorage(), attemptId);
-    highlightStoreRef.current = {};
-    highlightRangesRef.current = [];
-    highlightLoadedAttemptRef.current = null;
-    try { (CSS as any).highlights?.delete?.('reading-highlight'); } catch {}
-    setSelectionMenu(null);
-  }, [attempt, mockFlushed, phase, safeHighlightStorage, submitOutcome]);
+      || attempt?.submit_deadline_passed === true;
+
+    if (isFinished) {
+      clearHighlightStore(storage, currId);
+      highlightStoreRef.current = {};
+      highlightRangesRef.current = [];
+      highlightLoadedAttemptRef.current = null;
+      trackedHighlightAttemptRef.current = null;
+      try { (CSS as any).highlights?.delete?.('reading-highlight'); } catch {}
+      setSelectionMenu(null);
+      return;
+    }
+
+    if (phase === 'inprogress' || phase === 'prestart') {
+      trackedHighlightAttemptRef.current = currId;
+    }
+  }, [attempt, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
 
   // Rebuild CSS.highlights Ranges whenever passage, rendered HTML, or stored spans change.
   useEffect(() => {
@@ -2228,7 +2288,7 @@ export function ReadingExamSession() {
           onJump={jumpToQuestion}
           onToggleFlag={toggleFlag}
           flagsReady={flagReady}
-          passage={<div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} passageKey={currentPassageKey} onHtmlReady={handlePassageHtmlReady} /></div>}
+          passage={<div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></div>}
           questionPane={<div ref={setQuestionScopeEl} id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
             <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
@@ -2384,7 +2444,7 @@ export function ReadingExamSession() {
           <span>{questions.length ? `Read the text and answer questions ${questions[0].q_num}–${questions.at(-1)?.q_num}.` : 'Read the text and answer the questions.'}</span>
         </section>
         <main className="exam-split reading-next-state" id="reading-next-player" style={{ '--exam-split-left': `${splitPercent}%` } as CSSProperties} onMouseUp={offerHighlight}>
-          <section ref={setPassageScopeEl} className="exam-passage" aria-label="Reading passage"><PassageView key={currentPassageKey} passage={currentPassage} passageKey={currentPassageKey} onHtmlReady={handlePassageHtmlReady} /></section>
+          <section ref={setPassageScopeEl} className="exam-passage" aria-label="Reading passage"><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></section>
           <div
             className="exam-divider"
             role="separator"
