@@ -553,7 +553,9 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
       if (remainingSec === 0) {
         skimExpiredRef.current = true;
         const activeEl = document.activeElement;
-        skimMoveFocusRef.current = Boolean(activeEl && articleRef.current?.contains(activeEl));
+        skimMoveFocusRef.current = Boolean(
+          activeEl && (articleRef.current?.contains(activeEl) || activeEl === skimToggleRef.current),
+        );
         setSkimCollapsed(true);
         setSkimAnnouncement('Đã hết giờ đọc lướt. Bài đọc đã thu lại; bạn vẫn có thể mở lại bài bất cứ lúc nào.');
         return true;

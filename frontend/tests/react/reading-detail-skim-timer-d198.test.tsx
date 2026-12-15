@@ -371,4 +371,19 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
     expect(screen.getByRole('timer').textContent).toBe('0:01');
     expect(liveStatus.textContent).toBe('Còn 1 giây đọc lướt.');
   });
+
+  it('moves focus to Mở lại bài when the focused skim switch is disabled on expiry', async () => {
+    await renderSkimDetail({ slug: 'focused-switch-expiry', wordCount: 300, questionCount: 1 });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+
+    const toggle = screen.getByRole('switch', { name: /Luyện có giờ/ });
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(document.activeElement).toBe(toggle);
+
+    act(() => { vi.advanceTimersByTime(60_000); });
+    const reopenBtn = screen.getByRole('button', { name: 'Mở lại bài' });
+    expect(toggle.hasAttribute('disabled')).toBe(true);
+    expect(document.activeElement).toBe(reopenBtn);
+  });
 });
