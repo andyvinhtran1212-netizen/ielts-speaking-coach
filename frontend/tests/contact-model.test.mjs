@@ -9,6 +9,7 @@ import {
   contactErrorMessage,
   contactPayload,
   errorReportPrefill,
+  isContactServiceUnavailable,
   validateContact,
 } from '../lib/contact-model.mjs';
 
@@ -52,6 +53,10 @@ test('server answers map to the right place; a thrown fetch and a 5xx keep the d
   assert.deepEqual(contactErrorMessage({ status: 503, detail: { message: 'x' } }), { message: CONTACT_COPY.unavailable, field: null });
   assert.deepEqual(contactErrorMessage(new TypeError('Failed to fetch')), { message: CONTACT_COPY.network, field: null });
   assert.deepEqual(contactErrorMessage({ status: 422, detail: { field: 'topic', message: 'm' } }), { message: 'm', field: null });
+  assert.equal(isContactServiceUnavailable({ status: 503 }), true);
+  assert.equal(isContactServiceUnavailable({ status: 422 }), false);
+  assert.equal(isContactServiceUnavailable({ status: 500 }), false);
+  assert.equal(isContactServiceUnavailable(new TypeError('Failed to fetch')), false);
 });
 
 test('a filled honeypot value is passed through to the payload', () => {

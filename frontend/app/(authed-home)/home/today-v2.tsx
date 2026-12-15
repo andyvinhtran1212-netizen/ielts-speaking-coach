@@ -70,6 +70,8 @@ const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
 const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
+const GRAMMAR = liveHref({ href: '/grammar', today: null });
+const GRAMMAR_ERRORS = GRAMMAR ? `${GRAMMAR}?mode=learning#diem-can-cung-co` : null;
 const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
 function enrollHref(code: string): string | null {
@@ -267,7 +269,7 @@ function RepeatError({ today }: { today: Today }) {
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary" size="sm">Ôn 10 phút</Button> : null}
-        {PROGRESS ? <a className={styles.link} href={PROGRESS}>Xem cả {error.totalErrors} lỗi</a> : null}
+        {GRAMMAR_ERRORS ? <a className={styles.link} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
       </div>
     </Section>
   );
