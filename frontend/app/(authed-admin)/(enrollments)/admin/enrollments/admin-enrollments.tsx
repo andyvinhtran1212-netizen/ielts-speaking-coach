@@ -41,6 +41,11 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 type Banner = { kind: 'success' | 'error'; text: string };
 type ActionDialogKind = 'confirm' | 'request_info' | 'cancel' | null;
 type LoadDetailResult = 'ok' | 'error' | 'superseded';
+
+type LoadDetailOutcome = {
+  status: LoadDetailResult;
+  confirmedPending: PendingAmbiguousTarget | null;
+};
 type PendingAmbiguousTarget = {
   kind: Exclude<ActionDialogKind, null>;
   order: AdminOrderDetail;
@@ -301,15 +306,36 @@ export function AdminEnrollments() {
     [],
   );
 
+  const refreshCountsAndOrdersAfterConfirm = useCallback(
+    async (confirmedSuccessText: string): Promise<void> => {
+      const [countsOk, listOk] = await Promise.all([
+        loadCounts(),
+        loadOrders(activeFilterRef.current, activeSearchRef.current, {
+          preserveBanner: true,
+          keepExistingRows: true,
+        }),
+      ]);
+      if (!mountedRef.current) return;
+      if (countsOk && listOk) {
+        setPageBanner({ kind: 'success', text: confirmedSuccessText });
+      }
+    },
+    [loadCounts, loadOrders],
+  );
+
   const loadDetail = useCallback(
-    async (orderId: string, signal?: AbortSignal): Promise<LoadDetailResult> => {
+    async (
+      orderId: string,
+      signal?: AbortSignal,
+      opts: { deferConfirmRefresh?: boolean } = {},
+    ): Promise<LoadDetailOutcome> => {
       const seq = ++detailSeqRef.current;
       setDetailLoading(true);
       setDetailError(null);
       try {
         const next = await getEnrollmentOrder(orderId, signal);
         if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
-          return 'superseded';
+          return { status: 'superseded', confirmedPending: null };
         }
         if (!next || next.id !== orderId) {
           setDetail(null);
@@ -318,10 +344,12 @@ export function AdminEnrollments() {
             text: 'Không tải được chi tiết đơn: phản hồi máy chủ không khớp đơn đang chọn.',
           });
           setDetailLoading(false);
-          return 'error';
+          return { status: 'error', confirmedPending: null };
         }
+        let confirmedPending: PendingAmbiguousTarget | null = null;
         const pending = ambiguousTargetsByOrderRef.current.get(orderId);
         if (pending && isOrderActionConfirmed(pending.submission, pending.order, next)) {
+          confirmedPending = pending;
           ambiguousTargetsByOrderRef.current.delete(orderId);
           if (activeVerifyTargetRef.current === pending) {
             verifyAbortRef.current?.abort();
@@ -341,19 +369,22 @@ export function AdminEnrollments() {
         }
         setDetail(next);
         setDetailLoading(false);
-        return 'ok';
+        if (confirmedPending && !opts.deferConfirmRefresh) {
+          void refreshCountsAndOrdersAfterConfirm(confirmedPending.successText);
+        }
+        return { status: 'ok', confirmedPending };
       } catch (caught) {
         if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
-          return 'superseded';
+          return { status: 'superseded', confirmedPending: null };
         }
         const { text } = adminOrderErrorText(caught, 'tải chi tiết đơn');
         setDetail(null);
         setDetailError({ kind: 'error', text });
         setDetailLoading(false);
-        return 'error';
+        return { status: 'error', confirmedPending: null };
       }
     },
-    [],
+    [refreshCountsAndOrdersAfterConfirm],
   );
 
   useEffect(() => {
@@ -390,19 +421,23 @@ export function AdminEnrollments() {
       successText?: string,
       opts: { preserveBanner?: boolean } = {},
     ): Promise<LoadDetailResult> => {
+      const detailOutcome: LoadDetailOutcome = targetOrderId
+        ? await loadDetail(targetOrderId, undefined, { deferConfirmRefresh: true })
+        : { status: 'ok', confirmedPending: null };
+      if (!mountedRef.current) return 'superseded';
       const currentFilter = activeFilterRef.current;
       const currentSearch = activeSearchRef.current;
-      const [countsOk, listOk, detailResult] = await Promise.all([
+      const [countsOk, listOk] = await Promise.all([
         loadCounts(),
         loadOrders(currentFilter, currentSearch, { preserveBanner: true, keepExistingRows: true }),
-        targetOrderId ? loadDetail(targetOrderId) : Promise.resolve<LoadDetailResult>('ok'),
       ]);
       if (!mountedRef.current) return 'superseded';
-      if (opts.preserveBanner) return detailResult;
-      if (countsOk && listOk && detailResult !== 'error') {
-        setPageBanner(successText ? { kind: 'success', text: successText } : null);
+      const resolvedSuccessText = successText ?? detailOutcome.confirmedPending?.successText;
+      if (opts.preserveBanner && !detailOutcome.confirmedPending) return detailOutcome.status;
+      if (countsOk && listOk && detailOutcome.status !== 'error') {
+        setPageBanner(resolvedSuccessText ? { kind: 'success', text: resolvedSuccessText } : null);
       }
-      return detailResult;
+      return detailOutcome.status;
     },
     [loadCounts, loadDetail, loadOrders],
   );

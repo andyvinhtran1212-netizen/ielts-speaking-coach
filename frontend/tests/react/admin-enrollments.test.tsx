@@ -1452,4 +1452,195 @@ describe('AdminEnrollments', () => {
     expect(within(cancelDialog).queryByRole('button', { name: 'Kiểm tra lại' })).toBeNull();
     expect(rowBBtn).toBeTruthy();
   });
+
+  it('refreshes counts and list with confirmed success banner when loadDetail or refreshWorkspace confirms a pending action, and preserves refresh errors', async () => {
+    let countsCalls = 0;
+    let listCalls = 0;
+    let failOrder1GetOnce = false;
+    let failNextListOnce = false;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        countsCalls += 1;
+        return Promise.resolve({
+          transfer_reported: detailsById[ORDER_1_ID].status === 'transfer_reported' ? 1 : 0,
+          needs_info:
+            (detailsById[ORDER_1_ID].status === 'needs_info' ? 1 : 0) +
+            (detailsById[ORDER_2_ID].status === 'needs_info' ? 1 : 0),
+          confirmed: detailsById[ORDER_1_ID].status === 'confirmed' ? 1 : 0,
+        });
+      }
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        listCalls += 1;
+        if (failNextListOnce) {
+          failNextListOnce = false;
+          return Promise.reject({ status: 503, detail: 'List refresh failed' });
+        }
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}` && failOrder1GetOnce) {
+        failOrder1GetOnce = false;
+        return Promise.reject({ status: 503, detail: 'Upstream read timeout' });
+      }
+      return baseGetWith(path);
+    });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    // (a) Row reselection confirming pending submission refreshes counts + list and shows pending.successText.
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Loại vấn đề/i), { target: { value: 'not_found' } });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    failOrder1GetOnce = true;
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    await waitFor(() => {
+      expect(within(infoDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+    fireEvent.click(within(infoDialog).getAllByRole('button', { name: 'Đóng' })[0]);
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    const committedInfoOrder1 = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'needs_info',
+        info_kind: 'not_found',
+        admin_message: 'Chưa thấy giao dịch trên sao kê.',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:10:00Z',
+            action: 'request_info',
+            from_status: 'transfer_reported',
+            to_status: 'needs_info',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: 'not_found',
+          },
+        ],
+      },
+    );
+    detailsById[ORDER_1_ID] = committedInfoOrder1;
+
+    const countsBeforeReselect = countsCalls;
+    const listBeforeReselect = listCalls;
+    fireEvent.click(rowABtn);
+
+    expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+    await waitFor(() => {
+      expect(countsCalls).toBe(countsBeforeReselect + 1);
+      expect(listCalls).toBe(listBeforeReselect + 1);
+    });
+    // Row A status pill in the table reflects refreshed needs_info state (not stale transfer_reported).
+    const rowATr = screen.getByRole('button', { name: 'AVER-AB12CD' }).closest('tr')!;
+    expect(within(rowATr).getByText('Cần bổ sung')).toBeTruthy();
+
+    // (b) Standalone loadDetail confirmation when loadOrders fails preserves refresh error banner (does NOT overwrite with success).
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    failOrder1GetOnce = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog1 = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog1).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    await waitFor(() => {
+      expect(within(confirmDialog1).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+    fireEvent.click(within(confirmDialog1).getAllByRole('button', { name: 'Đóng' })[0]);
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'confirmed',
+        confirmed_at: '2026-12-15T06:20:00Z',
+      }),
+      {
+        events: [
+          ...committedInfoOrder1.events,
+          {
+            at: '2026-12-15T06:20:00Z',
+            action: 'confirm',
+            from_status: 'needs_info',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
+    );
+    failNextListOnce = true;
+    fireEvent.click(rowABtn);
+    expect(await screen.findByText(/List refresh failed/i)).toBeTruthy();
+    expect(screen.queryByText('Đã xác nhận đơn AVER-AB12CD.')).toBeNull();
+
+    // (c) refreshWorkspace ("Làm mới") confirming a pending submission on ORDER_2_ID does a single counts+list refresh and preserves pending.successText.
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    const origOrder2 = detailsById[ORDER_2_ID];
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    let failOrder2GetOnce = true;
+    const prevImpl = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path === `/admin/enrollment-orders/${ORDER_2_ID}` && failOrder2GetOnce) {
+        failOrder2GetOnce = false;
+        return Promise.reject({ status: 503, detail: 'Upstream read timeout' });
+      }
+      return prevImpl(path);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog2 = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    await waitFor(() => {
+      expect(within(confirmDialog2).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+
+    detailsById[ORDER_2_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_2_ID,
+        order_code: 'AVER-EF34GH',
+        status: 'confirmed',
+        confirmed_at: '2026-12-15T06:30:00Z',
+      }),
+      {
+        events: [
+          ...origOrder2.events,
+          {
+            at: '2026-12-15T06:30:00Z',
+            action: 'confirm',
+            from_status: 'needs_info',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
+    );
+
+    const countsBeforeWorkspaceRefresh = countsCalls;
+    const listBeforeWorkspaceRefresh = listCalls;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+
+    expect(await screen.findByText('Đã xác nhận đơn AVER-EF34GH.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(countsCalls).toBe(countsBeforeWorkspaceRefresh + 1);
+    expect(listCalls).toBe(listBeforeWorkspaceRefresh + 1);
+  });
 });
