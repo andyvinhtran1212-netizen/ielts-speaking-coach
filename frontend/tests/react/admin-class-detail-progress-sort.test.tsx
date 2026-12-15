@@ -371,6 +371,7 @@ it('switches from roster tab to progress tab sorted by activity_asc with reset f
     return el!;
   });
   expect(new URLSearchParams(window.location.search).get('tab')).toBe('progress');
+  await waitFor(() => expect(document.activeElement?.id).toBe('acx-tab-progress'));
   expect((within(progressPanel).getByLabelText('Sắp xếp') as HTMLSelectElement).value).toBe('activity_asc');
   expect((within(progressPanel).getByLabelText('Bài tập') as HTMLSelectElement).value).toBe('all');
   expect(rowNames(progressPanel)).toEqual(['Bình', 'An', 'Chi', 'Dũng']);

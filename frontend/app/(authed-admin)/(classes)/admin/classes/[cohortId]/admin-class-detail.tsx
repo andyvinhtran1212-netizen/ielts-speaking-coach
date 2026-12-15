@@ -336,6 +336,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     setProgressSort('activity_asc');
     setProgressFilter('all');
     selectTab('progress');
+    window.requestAnimationFrame(() => document.getElementById('acx-tab-progress')?.focus());
   };
 
   const openSubmissions = useCallback((assignment: ClassAssignment) => {

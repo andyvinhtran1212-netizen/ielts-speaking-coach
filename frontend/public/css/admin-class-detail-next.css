@@ -75,7 +75,7 @@
 .acx-roster-toolbar > span { min-height: 40px; padding: 0 var(--av-space-2); color: var(--av-text-secondary); font-size: var(--av-fs-xs); display: flex; align-items: center; justify-content: flex-end; }
 .acx-roster-progress-note { margin: var(--av-space-2) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
 .acx-roster-progress-link { padding: 0; border: 0; background: none; color: var(--av-primary); font: inherit; font-weight: var(--av-fw-semibold); text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.acx-roster-progress-link:hover:not(:disabled) { opacity: .85; }
+.acx-roster-progress-link:hover:not(:disabled) { text-decoration-thickness: 2px; }
 .acx-roster-progress-link:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 .acx-roster-progress-link:disabled { opacity: .55; cursor: progress; }
 .acx-roster-table { min-width: 980px; }
