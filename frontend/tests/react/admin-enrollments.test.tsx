@@ -818,6 +818,20 @@ describe('AdminEnrollments', () => {
         status: 'confirmed',
         confirmed_at: '2026-12-15T06:00:00Z',
       }),
+      {
+        events: [
+          ...detailsById[ORDER_1_ID].events,
+          {
+            at: '2026-12-15T06:00:00Z',
+            action: 'confirm',
+            from_status: 'transfer_reported',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
     );
     const getsBeforeReject = order1GetCount;
     rejectPendingPost({ status: 503, detail: 'Gateway Timeout' });
@@ -872,7 +886,7 @@ describe('AdminEnrollments', () => {
             to_status: 'needs_info',
             actor_kind: 'admin',
             actor_id: 'admin-1',
-            note: 'Chưa thấy giao dịch trên sao kê.',
+            note: 'not_found',
           },
         ],
       },
@@ -949,5 +963,249 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText('Hết hạn bổ sung, huỷ theo yêu cầu.')).toBeTruthy();
     expect(screen.getByText('Chuyển thiếu tiền: Mới nhận được 2.000.000đ, vui lòng chuyển bù.')).toBeTruthy();
     expect(screen.queryByText(/Chuyển thiếu tiền:\s*Hết hạn bổ sung/)).toBeNull();
+  });
+
+  it('persists unresolved lock per order across close, row switch, return, and reopen without allowing second POST', async () => {
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog1 = screen.getByRole('dialog');
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    await waitFor(() => {
+      expect(within(dialog1).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+    expect(
+      (within(dialog1).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Close dialog, switch to B, return to A, and reopen (even via another button like "Hỏi thêm").
+    fireEvent.click(within(dialog1).getAllByRole('button', { name: 'Đóng' })[0]);
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    fireEvent.click(rowABtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-AB12CD' })).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const reopenedDialog = screen.getByRole('dialog');
+    expect(within(reopenedDialog).getByRole('heading', { name: 'Xác nhận đơn AVER-AB12CD' })).toBeTruthy();
+    expect(within(reopenedDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    const lockedSubmit = within(reopenedDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement;
+    expect(lockedSubmit.disabled).toBe(true);
+    fireEvent.click(lockedSubmit);
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    // Concurrent learner cancel does not resolve admin's pending confirm.
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'cancelled',
+        cancel_reason: 'learner',
+      }),
+      {
+        events: [
+          ...detailsById[ORDER_1_ID].events,
+          {
+            at: '2026-12-15T06:05:00Z',
+            action: 'cancel',
+            from_status: 'transfer_reported',
+            to_status: 'cancelled',
+            actor_kind: 'learner',
+            actor_id: 'user-1',
+            note: null,
+          },
+        ],
+      },
+    );
+    fireEvent.click(within(reopenedDialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => {
+      expect(within(reopenedDialog).getByRole('alert').textContent).toContain('Chưa xác minh được kết quả');
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    // Once matching admin confirm appears, Kiểm tra lại unlocks & closes cleanly.
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'confirmed',
+      }),
+      {
+        events: [
+          ...detailsById[ORDER_1_ID].events,
+          {
+            at: '2026-12-15T06:06:00Z',
+            action: 'confirm',
+            from_status: 'transfer_reported',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
+    );
+    fireEvent.click(within(reopenedDialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('guards verify GET against stale A -> B -> A detail overwrite, mismatched fresh.id, list failure masking, and unmount abort', async () => {
+    // 1) Mismatched fresh.id + A -> B -> A stale verify GET isolation.
+    let resolveDeferredVerify!: (value: AdminOrderDetail) => void;
+    let holdNextOrder1Verify = false;
+    let failOrdersRefreshOnce = false;
+    const capturedSignals: AbortSignal[] = [];
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (opts?.signal) capturedSignals.push(opts.signal);
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        if (failOrdersRefreshOnce) {
+          failOrdersRefreshOnce = false;
+          return Promise.reject({ status: 503, detail: 'List refresh unavailable' });
+        }
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}` && holdNextOrder1Verify) {
+        holdNextOrder1Verify = false;
+        return new Promise<AdminOrderDetail>((resolve) => {
+          resolveDeferredVerify = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    const view1 = render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    // Return mismatched ID (even with confirmed + confirm event) on the verify GET triggered by POST 503.
+    detailsById[ORDER_1_ID] = {
+      ...origOrder1,
+      id: ORDER_2_ID,
+      status: 'confirmed',
+      events: [
+        ...origOrder1.events,
+        {
+          at: '2026-12-15T06:00:00Z',
+          action: 'confirm',
+          from_status: 'transfer_reported',
+          to_status: 'confirmed',
+          actor_kind: 'admin',
+          actor_id: 'admin-1',
+          note: null,
+        },
+      ],
+    };
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    await waitFor(() => {
+      expect(within(dialog).getByRole('alert').textContent).toContain('không khớp đơn AVER-AB12CD');
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    // Restore valid ORDER_1_ID detail and test A -> B -> A during pending verify GET.
+    detailsById[ORDER_1_ID] = origOrder1;
+    holdNextOrder1Verify = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => {
+      expect(typeof resolveDeferredVerify).toBe('function');
+    });
+
+    const newerOrder1 = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'transfer_reported',
+        learner_note: 'Ghi chú mới từ loadDetail',
+      }),
+    );
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    detailsById[ORDER_1_ID] = newerOrder1;
+    fireEvent.click(rowABtn);
+    expect(await screen.findByText('Ghi chú mới từ loadDetail')).toBeTruthy();
+
+    // Resolving the stale verify GET with older snapshot does NOT clobber newer loadDetail(A) state.
+    resolveDeferredVerify(origOrder1);
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Kiểm tra lại' }).textContent).toBe('Kiểm tra lại');
+    });
+    expect(screen.getByText('Ghi chú mới từ loadDetail')).toBeTruthy();
+
+    // 2) Low: confirmed verify GET + failing loadOrders keeps error banner & "Thử lại" visible (not masked by success).
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'confirmed',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:00:00Z',
+            action: 'confirm',
+            from_status: 'transfer_reported',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
+    );
+    failOrdersRefreshOnce = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    expect(await screen.findByRole('button', { name: 'Thử lại' })).toBeTruthy();
+    expect(screen.queryByText('Đã xác nhận đơn AVER-AB12CD.')).toBeNull();
+
+    // 3) Unmount during verify GET aborts its AbortSignal cleanly.
+    view1.unmount();
+    cleanup();
+    detailsById[ORDER_1_ID] = origOrder1;
+    const signalsBefore = capturedSignals.length;
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    const view2 = render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog2 = screen.getByRole('dialog');
+    holdNextOrder1Verify = true;
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    await waitFor(() => {
+      expect(typeof resolveDeferredVerify).toBe('function');
+    });
+    const verifySignal = capturedSignals.slice(signalsBefore).at(-1);
+    expect(verifySignal?.aborted).toBe(false);
+    view2.unmount();
+    expect(verifySignal?.aborted).toBe(true);
+    resolveDeferredVerify(origOrder1);
   });
 });

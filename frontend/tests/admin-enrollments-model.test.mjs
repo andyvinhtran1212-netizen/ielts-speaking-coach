@@ -178,17 +178,105 @@ test('canonical backend event labels, currency formatting, and 24h AAL2 step-up 
   assert.equal(isAmbiguousOrderError({ status: 422 }), false);
   assert.equal(isAmbiguousOrderError({ status: 401 }), false);
 
-  const prevOrder = { id: 'o1', status: 'needs_info', admin_message: 'Cũ', info_kind: 'underpaid', events: [{ action: 'request_info' }] };
-  assert.equal(isOrderActionConfirmed('confirm', prevOrder, { ...prevOrder, status: 'confirmed' }), true);
-  assert.equal(isOrderActionConfirmed('confirm', prevOrder, { ...prevOrder, status: 'needs_info' }), false);
-  assert.equal(isOrderActionConfirmed('cancel', prevOrder, { ...prevOrder, status: 'cancelled' }), true);
-  assert.equal(isOrderActionConfirmed('request_info', prevOrder, prevOrder), false);
+  const prevOrder = {
+    id: 'o1',
+    status: 'needs_info',
+    admin_message: 'Cũ',
+    info_kind: 'underpaid',
+    received_vnd: 1500000,
+    events: [{ at: '2026-12-15T01:00:00Z', action: 'request_info', from_status: 'transfer_reported', to_status: 'needs_info', actor_kind: 'admin', actor_id: 'admin-1', note: 'underpaid' }],
+  };
   assert.equal(
-    isOrderActionConfirmed('request_info', prevOrder, {
-      ...prevOrder,
-      admin_message: 'Mới',
-      events: [{ action: 'request_info' }, { action: 'request_info' }],
-    }),
+    isOrderActionConfirmed(
+      { kind: 'confirm', actorId: 'admin-1', receivedVnd: 2000000, note: 'OK' },
+      prevOrder,
+      {
+        ...prevOrder,
+        status: 'confirmed',
+        received_vnd: 2000000,
+        events: [
+          ...prevOrder.events,
+          { at: '2026-12-15T02:00:00Z', action: 'confirm', from_status: 'needs_info', to_status: 'confirmed', actor_kind: 'admin', actor_id: 'admin-1', note: 'OK' },
+        ],
+      },
+    ),
+    true,
+  );
+  // Status match without a new matching event fails closed.
+  assert.equal(
+    isOrderActionConfirmed(
+      { kind: 'confirm', actorId: 'admin-1', receivedVnd: null, note: null },
+      prevOrder,
+      { ...prevOrder, status: 'confirmed' },
+    ),
+    false,
+  );
+  // Mismatched order ID fails closed.
+  assert.equal(
+    isOrderActionConfirmed(
+      { kind: 'confirm', actorId: 'admin-1', receivedVnd: null, note: null },
+      prevOrder,
+      {
+        ...prevOrder,
+        id: 'o2',
+        status: 'confirmed',
+        events: [
+          ...prevOrder.events,
+          { at: '2026-12-15T02:00:00Z', action: 'confirm', from_status: 'needs_info', to_status: 'confirmed', actor_kind: 'admin', actor_id: 'admin-1', note: null },
+        ],
+      },
+    ),
+    false,
+  );
+  // Concurrent learner cancellation does not satisfy admin cancel.
+  assert.equal(
+    isOrderActionConfirmed(
+      { kind: 'cancel', actorId: 'admin-1', message: 'Admin huỷ' },
+      prevOrder,
+      {
+        ...prevOrder,
+        status: 'cancelled',
+        cancel_reason: 'learner',
+        cancel_note: null,
+        events: [
+          ...prevOrder.events,
+          { at: '2026-12-15T02:00:00Z', action: 'cancel', from_status: 'needs_info', to_status: 'cancelled', actor_kind: 'learner', actor_id: 'user-1', note: null },
+        ],
+      },
+    ),
+    false,
+  );
+  // Competing admin action does not satisfy another admin's pending submission.
+  assert.equal(
+    isOrderActionConfirmed(
+      { kind: 'cancel', actorId: 'admin-1', message: 'Admin huỷ' },
+      prevOrder,
+      {
+        ...prevOrder,
+        status: 'cancelled',
+        cancel_reason: 'admin',
+        cancel_note: 'Admin huỷ',
+        events: [
+          ...prevOrder.events,
+          { at: '2026-12-15T02:00:00Z', action: 'cancel', from_status: 'needs_info', to_status: 'cancelled', actor_kind: 'admin', actor_id: 'admin-2', note: 'Admin huỷ' },
+        ],
+      },
+    ),
+    false,
+  );
+  // Identical repeat request_info succeeds when a matching new event for actorId is appended.
+  assert.equal(
+    isOrderActionConfirmed(
+      { kind: 'request_info', actorId: 'admin-1', infoKind: 'underpaid', receivedVnd: 1500000, message: 'Cũ' },
+      prevOrder,
+      {
+        ...prevOrder,
+        events: [
+          ...prevOrder.events,
+          { at: '2026-12-15T03:00:00Z', action: 'request_info', from_status: 'needs_info', to_status: 'needs_info', actor_kind: 'admin', actor_id: 'admin-1', note: 'underpaid' },
+        ],
+      },
+    ),
     true,
   );
 });

@@ -34,12 +34,19 @@ import {
   type AdminOrderCounts,
   type AdminOrderDetail,
   type AdminOrderView,
+  type SubmittedOrderAction,
 } from '@/lib/admin-enrollments-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 type Banner = { kind: 'success' | 'error'; text: string };
 type ActionDialogKind = 'confirm' | 'request_info' | 'cancel' | null;
 type LoadDetailResult = 'ok' | 'error' | 'superseded';
+type PendingAmbiguousTarget = {
+  kind: Exclude<ActionDialogKind, null>;
+  order: AdminOrderDetail;
+  submission: SubmittedOrderAction;
+  successText: string;
+};
 
 type ConfirmDraft = {
   receivedVndRaw: string;
@@ -116,11 +123,7 @@ export function AdminEnrollments() {
   const [dialogBusy, setDialogBusy] = useState<boolean>(false);
   const [dialogVerifying, setDialogVerifying] = useState<boolean>(false);
   const [dialogLockedAfterAmbiguousError, setDialogLockedAfterAmbiguousError] = useState<boolean>(false);
-  const [dialogAmbiguousTarget, setDialogAmbiguousTarget] = useState<{
-    kind: Exclude<ActionDialogKind, null>;
-    order: AdminOrderDetail;
-    successText: string;
-  } | null>(null);
+  const [dialogAmbiguousTarget, setDialogAmbiguousTarget] = useState<PendingAmbiguousTarget | null>(null);
   const [dialogError, setDialogError] = useState<Banner | null>(null);
 
   const [confirmDraft, setConfirmDraft] = useState<ConfirmDraft>({
@@ -144,6 +147,8 @@ export function AdminEnrollments() {
   const detailSeqRef = useRef(0);
   const dialogSubmittingRef = useRef(false);
   const dialogVerifyingRef = useRef(false);
+  const verifyAbortRef = useRef<AbortController | null>(null);
+  const ambiguousTargetsByOrderRef = useRef<Map<string, PendingAmbiguousTarget>>(new Map());
   const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
   const activeFilterRef = useRef(filterKey);
@@ -163,6 +168,8 @@ export function AdminEnrollments() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      verifyAbortRef.current?.abort();
+      verifyAbortRef.current = null;
     };
   }, []);
 
@@ -427,6 +434,19 @@ export function AdminEnrollments() {
 
   function openActionDialog(kind: Exclude<ActionDialogKind, null>) {
     if (!detail || dialogSubmittingRef.current || dialogVerifyingRef.current) return;
+    const pending = ambiguousTargetsByOrderRef.current.get(detail.id) || null;
+    if (pending) {
+      setDialogOrder(pending.order);
+      setDialogLockedAfterAmbiguousError(true);
+      setDialogAmbiguousTarget(pending);
+      setDialogVerifying(false);
+      setDialogError({
+        kind: 'error',
+        text: `Chưa xác minh được kết quả thao tác trước đó cho đơn ${pending.order.order_code}. Vui lòng bấm Kiểm tra lại (chỉ đọc, không gửi lại thao tác).`,
+      });
+      setDialogKind(pending.kind);
+      return;
+    }
     setDialogOrder(detail);
     setDialogLockedAfterAmbiguousError(false);
     setDialogAmbiguousTarget(null);
@@ -452,36 +472,50 @@ export function AdminEnrollments() {
   }
 
   async function verifyOrderAfterAmbiguousOutcome(
-    kind: Exclude<ActionDialogKind, null>,
-    targetOrder: AdminOrderDetail,
-    successText: string,
+    target: PendingAmbiguousTarget,
     selectionRevisionAtStart?: number,
   ) {
     if (dialogVerifyingRef.current) return;
+    verifyAbortRef.current?.abort();
+    const ac = new AbortController();
+    verifyAbortRef.current = ac;
     dialogVerifyingRef.current = true;
     setDialogVerifying(true);
+    const { order: targetOrder, submission, successText } = target;
+    const detailSeqAtStart = detailSeqRef.current;
     try {
-      const fresh = await getEnrollmentOrder(targetOrder.id);
-      if (!mountedRef.current) return;
-      if (selectedIdRef.current === targetOrder.id) {
+      const fresh = await getEnrollmentOrder(targetOrder.id, ac.signal);
+      if (!mountedRef.current || ac.signal.aborted) return;
+      if (!fresh || fresh.id !== targetOrder.id) {
+        setDialogError({
+          kind: 'error',
+          text: `Chưa xác minh được kết quả: phản hồi máy chủ không khớp đơn ${targetOrder.order_code}. Vui lòng bấm Kiểm tra lại (không gửi lại thao tác).`,
+        });
+        return;
+      }
+      if (selectedIdRef.current === targetOrder.id && detailSeqRef.current === detailSeqAtStart) {
+        detailSeqRef.current += 1;
         setDetail(fresh);
         setDetailError(null);
       }
-      if (isOrderActionConfirmed(kind, targetOrder, fresh)) {
+      if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
+        ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
         setDialogKind(null);
         setDialogOrder(null);
         setDialogLockedAfterAmbiguousError(false);
         setDialogAmbiguousTarget(null);
         setDialogError(null);
-        await Promise.all([
+        const [countsOk, listOk] = await Promise.all([
           loadCounts(),
           loadOrders(activeFilterRef.current, activeSearchRef.current, {
             preserveBanner: true,
             keepExistingRows: true,
           }),
         ]);
-        if (!mountedRef.current) return;
-        setPageBanner({ kind: 'success', text: successText });
+        if (!mountedRef.current || ac.signal.aborted) return;
+        if (countsOk && listOk) {
+          setPageBanner({ kind: 'success', text: successText });
+        }
         if (
           selectionRevisionAtStart !== undefined &&
           selectedIdRef.current === targetOrder.id &&
@@ -506,12 +540,15 @@ export function AdminEnrollments() {
             : `Chưa xác minh được kết quả: máy chủ chưa ghi nhận thay đổi cho đơn ${targetOrder.order_code}. Bạn có thể bấm Kiểm tra lại (chỉ đọc, không gửi lại thao tác) hoặc đóng hộp thoại.`,
       });
     } catch {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || ac.signal.aborted) return;
       setDialogError({
         kind: 'error',
         text: `Chưa xác minh được kết quả: chưa đọc lại được đơn ${targetOrder.order_code} từ máy chủ. Bấm Kiểm tra lại để đối chiếu (không gửi lại thao tác).`,
       });
     } finally {
+      if (verifyAbortRef.current === ac) {
+        verifyAbortRef.current = null;
+      }
       dialogVerifyingRef.current = false;
       if (mountedRef.current) setDialogVerifying(false);
     }
@@ -521,17 +558,29 @@ export function AdminEnrollments() {
     kind: Exclude<ActionDialogKind, null>,
     targetOrder: AdminOrderDetail | null,
     actionLabel: string,
-    buildAndCall: (order: AdminOrderDetail) => Promise<boolean>,
+    prepareSubmission: (order: AdminOrderDetail) => SubmittedOrderAction | null,
+    sendAction: (order: AdminOrderDetail, submission: SubmittedOrderAction) => Promise<void>,
     successMessage: (order: AdminOrderDetail) => string,
   ) {
-    if (!targetOrder || dialogSubmittingRef.current || dialogLockedAfterAmbiguousError) return;
+    if (
+      !targetOrder ||
+      dialogSubmittingRef.current ||
+      dialogLockedAfterAmbiguousError ||
+      ambiguousTargetsByOrderRef.current.has(targetOrder.id)
+    ) {
+      return;
+    }
     const selectionRevisionAtStart = selectionRevisionRef.current;
     dialogSubmittingRef.current = true;
     setDialogBusy(true);
     setDialogError(null);
+    let submission: SubmittedOrderAction | null = null;
     try {
-      const submitted = await buildAndCall(targetOrder);
-      if (!submitted || !mountedRef.current) return;
+      submission = prepareSubmission(targetOrder);
+      if (!submission || !mountedRef.current) return;
+      await sendAction(targetOrder, submission);
+      if (!mountedRef.current) return;
+      ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
       setDialogKind(null);
       setDialogOrder(null);
       setDialogLockedAfterAmbiguousError(false);
@@ -553,18 +602,24 @@ export function AdminEnrollments() {
         return;
       }
       setDialogLockedAfterAmbiguousError(true);
-      if (!isAmbiguousOrderError(caught)) {
+      if (!isAmbiguousOrderError(caught) || !submission) {
         setDialogError({ kind: 'error', text });
         await refreshWorkspace(selectedIdRef.current, undefined, { preserveBanner: true });
         return;
       }
-      const successText = successMessage(targetOrder);
-      setDialogAmbiguousTarget({ kind, order: targetOrder, successText });
+      const pendingTarget: PendingAmbiguousTarget = {
+        kind,
+        order: targetOrder,
+        submission,
+        successText: successMessage(targetOrder),
+      };
+      ambiguousTargetsByOrderRef.current.set(targetOrder.id, pendingTarget);
+      setDialogAmbiguousTarget(pendingTarget);
       setDialogError({
         kind: 'error',
         text: `Chưa xác minh được kết quả thao tác với máy chủ cho đơn ${targetOrder.order_code}. Đang kiểm tra lại trạng thái đơn (không gửi lại yêu cầu)…`,
       });
-      await verifyOrderAfterAmbiguousOutcome(kind, targetOrder, successText, selectionRevisionAtStart);
+      await verifyOrderAfterAmbiguousOutcome(pendingTarget, selectionRevisionAtStart);
     } finally {
       dialogSubmittingRef.current = false;
       if (mountedRef.current) setDialogBusy(false);
@@ -576,14 +631,26 @@ export function AdminEnrollments() {
       'confirm',
       dialogOrder,
       'xác nhận đơn',
-      async (order) => {
+      (order) => {
         const parsed = validateConfirmDraft(order, confirmDraft);
         if (!parsed.ok) {
           setDialogError({ kind: 'error', text: parsed.error });
-          return false;
+          return null;
         }
-        await confirmEnrollmentOrder(order.id, parsed.body);
-        return true;
+        return {
+          kind: 'confirm',
+          actorId: profile?.id ?? null,
+          receivedVnd: parsed.body.received_vnd,
+          note: parsed.body.note,
+        };
+      },
+      async (order, submission) => {
+        if (submission.kind !== 'confirm') return;
+        await confirmEnrollmentOrder(order.id, {
+          note: submission.note,
+          allow_expired: order.status === 'expired' ? confirmDraft.allowExpired : false,
+          received_vnd: submission.receivedVnd,
+        });
       },
       (order) => `Đã xác nhận đơn ${order.order_code}.`,
     );
@@ -594,32 +661,58 @@ export function AdminEnrollments() {
       'request_info',
       dialogOrder,
       'gửi yêu cầu bổ sung',
-      async (order) => {
+      (order) => {
         const parsed = validateRequestInfoDraft(order, requestInfoDraft);
         if (!parsed.ok) {
           setDialogError({ kind: 'error', text: parsed.error });
-          return false;
+          return null;
         }
-        await requestOrderInfo(order.id, parsed.body);
-        return true;
+        return {
+          kind: 'request_info',
+          actorId: profile?.id ?? null,
+          infoKind: parsed.body.info_kind,
+          receivedVnd: parsed.body.received_vnd,
+          message: parsed.body.message,
+        };
+      },
+      async (order, submission) => {
+        if (submission.kind !== 'request_info') return;
+        await requestOrderInfo(order.id, {
+          info_kind: submission.infoKind,
+          received_vnd: submission.receivedVnd,
+          message: submission.message,
+          supplement_by: null,
+        });
       },
       (order) => `Đã gửi yêu cầu bổ sung cho đơn ${order.order_code}.`,
     );
   }
 
   async function handleCancelSubmit() {
+    let confirmCode = '';
     await runOrderAction(
       'cancel',
       dialogOrder,
       'huỷ đơn',
-      async (order) => {
+      (order) => {
         const parsed = validateCancelDraft(order, cancelDraft);
         if (!parsed.ok) {
           setDialogError({ kind: 'error', text: parsed.error });
-          return false;
+          return null;
         }
-        await cancelEnrollmentOrder(order.id, parsed.body);
-        return true;
+        confirmCode = parsed.body.confirm_order_code;
+        return {
+          kind: 'cancel',
+          actorId: profile?.id ?? null,
+          message: parsed.body.message,
+        };
+      },
+      async (order, submission) => {
+        if (submission.kind !== 'cancel') return;
+        await cancelEnrollmentOrder(order.id, {
+          message: submission.message,
+          confirm_order_code: confirmCode,
+        });
       },
       (order) => `Đã huỷ đơn ${order.order_code}.`,
     );
@@ -631,13 +724,7 @@ export function AdminEnrollments() {
       <button
         type="button"
         className="av-button av-button--secondary"
-        onClick={() =>
-          void verifyOrderAfterAmbiguousOutcome(
-            dialogAmbiguousTarget.kind,
-            dialogAmbiguousTarget.order,
-            dialogAmbiguousTarget.successText,
-          )
-        }
+        onClick={() => void verifyOrderAfterAmbiguousOutcome(dialogAmbiguousTarget)}
         disabled={dialogBusy || dialogVerifying}
       >
         {dialogVerifying ? 'Đang kiểm tra…' : 'Kiểm tra lại'}

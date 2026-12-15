@@ -99,10 +99,36 @@ export function validateCancelDraft(
   order: Pick<AdminOrderView, 'order_code'>,
   draft: { message?: string; confirmOrderCode?: string },
 ): { ok: true; body: { message: string; confirm_order_code: string } } | { ok: false; error: string };
+export type SubmittedOrderAction =
+  | {
+      kind: 'confirm';
+      actorId: string | null;
+      receivedVnd: number | null;
+      note: string | null;
+    }
+  | {
+      kind: 'request_info';
+      actorId: string | null;
+      infoKind: OrderInfoKind;
+      receivedVnd: number | null;
+      message: string;
+    }
+  | {
+      kind: 'cancel';
+      actorId: string | null;
+      message: string;
+    };
+
 export function adminOrderErrorText(caught: unknown, actionLabel?: string): { stepUp: boolean; text: string };
 export function isAmbiguousOrderError(caught: unknown): boolean;
 export function isOrderActionConfirmed(
-  kind: 'confirm' | 'request_info' | 'cancel',
+  submission: SubmittedOrderAction,
   previous: Pick<AdminOrderDetail, 'id' | 'status' | 'admin_message' | 'info_kind' | 'events'>,
-  fresh: Pick<AdminOrderDetail, 'id' | 'status' | 'admin_message' | 'info_kind' | 'events'> | null | undefined,
+  fresh:
+    | Pick<
+        AdminOrderDetail,
+        'id' | 'status' | 'received_vnd' | 'cancel_reason' | 'cancel_note' | 'admin_message' | 'info_kind' | 'events'
+      >
+    | null
+    | undefined,
 ): boolean;

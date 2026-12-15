@@ -253,20 +253,90 @@ export function isAmbiguousOrderError(caught) {
   return status === null || status === 408 || status >= 500;
 }
 
-export function isOrderActionConfirmed(kind, previous, fresh) {
-  if (!previous || !fresh || fresh.id !== previous.id) return false;
-  if (kind === 'confirm') return fresh.status === 'confirmed';
-  if (kind === 'cancel') return fresh.status === 'cancelled';
-  if (kind === 'request_info') {
-    if (fresh.status !== 'needs_info') return false;
-    const prevCount = Array.isArray(previous.events) ? previous.events.length : 0;
-    const nextCount = Array.isArray(fresh.events) ? fresh.events.length : 0;
-    return (
-      previous.status !== 'needs_info' ||
-      nextCount > prevCount ||
-      fresh.admin_message !== previous.admin_message ||
-      fresh.info_kind !== previous.info_kind
+function eventFingerprint(ev) {
+  if (!ev || typeof ev !== 'object') return '';
+  return [
+    ev.at ?? '',
+    ev.action ?? '',
+    ev.from_status ?? '',
+    ev.to_status ?? '',
+    ev.actor_kind ?? '',
+    ev.actor_id ?? '',
+    ev.note ?? '',
+  ].join('\0');
+}
+
+function findNewOrderEvents(previousEvents, freshEvents) {
+  const prev = Array.isArray(previousEvents) ? previousEvents : [];
+  const next = Array.isArray(freshEvents) ? freshEvents : [];
+  const remainingCounts = new Map();
+  for (const ev of prev) {
+    const key = eventFingerprint(ev);
+    remainingCounts.set(key, (remainingCounts.get(key) || 0) + 1);
+  }
+  const added = [];
+  for (const ev of next) {
+    const key = eventFingerprint(ev);
+    const left = remainingCounts.get(key) || 0;
+    if (left > 0) {
+      remainingCounts.set(key, left - 1);
+    } else {
+      added.push(ev);
+    }
+  }
+  return added;
+}
+
+function matchesActor(ev, actorId) {
+  if (!ev || ev.actor_kind !== 'admin') return false;
+  if (actorId) return ev.actor_id === actorId;
+  return true;
+}
+
+export function isOrderActionConfirmed(submission, previous, fresh) {
+  if (!submission || !previous || !fresh || fresh.id !== previous.id) return false;
+  const newEvents = findNewOrderEvents(previous.events, fresh.events);
+  if (newEvents.length === 0) return false;
+  const actorId = submission.actorId || null;
+
+  if (submission.kind === 'confirm') {
+    if (fresh.status !== 'confirmed') return false;
+    if (submission.receivedVnd != null && fresh.received_vnd !== submission.receivedVnd) return false;
+    const expectedNote = submission.note ?? null;
+    return newEvents.some(
+      (ev) =>
+        ev.action === 'confirm' &&
+        matchesActor(ev, actorId) &&
+        (ev.to_status == null || ev.to_status === 'confirmed') &&
+        (expectedNote === null ? ev.note == null || ev.note === '' : ev.note === expectedNote),
     );
   }
+
+  if (submission.kind === 'cancel') {
+    if (fresh.status !== 'cancelled' || fresh.cancel_reason !== 'admin') return false;
+    if (fresh.cancel_note !== submission.message) return false;
+    return newEvents.some(
+      (ev) =>
+        ev.action === 'cancel' &&
+        matchesActor(ev, actorId) &&
+        (ev.to_status == null || ev.to_status === 'cancelled') &&
+        (ev.note == null || ev.note === submission.message),
+    );
+  }
+
+  if (submission.kind === 'request_info') {
+    if (fresh.status !== 'needs_info') return false;
+    if (fresh.info_kind !== submission.infoKind) return false;
+    if (fresh.admin_message !== submission.message) return false;
+    if (submission.receivedVnd != null && fresh.received_vnd !== submission.receivedVnd) return false;
+    return newEvents.some(
+      (ev) =>
+        ev.action === 'request_info' &&
+        matchesActor(ev, actorId) &&
+        (ev.to_status == null || ev.to_status === 'needs_info') &&
+        (ev.note == null || ev.note === submission.infoKind || ev.note === submission.message),
+    );
+  }
+
   return false;
 }
