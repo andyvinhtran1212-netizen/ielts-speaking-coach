@@ -409,6 +409,9 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
 
   useEffect(() => {
     setAlertUnavailable(false);
+  }, [accountId, slug]);
+
+  useEffect(() => {
     const gen = ++generation.current;
     if (accountId) loadViewer(accountId, gen);
     else setViewerRead(null);
