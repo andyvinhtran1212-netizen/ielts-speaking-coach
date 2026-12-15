@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PracticePageShell } from '@/app/(authed-practice)/practice/session/practice-page-shell';
+import { SessionExpiredGate } from '@/components/session-expired-gate';
+import { SESSION_EXPIRED_EVENT } from '@/lib/session-expired-model.mjs';
 import { SpeakingPlayerController } from '@/lib/speaking-player-controller.mjs';
 
 vi.mock('@/styles/av2/fonts', () => ({ av2FontClass: 'av2-fonts' }));
@@ -59,7 +61,8 @@ const createdAudios: Array<{ src: string; play: ReturnType<typeof vi.fn>; pause:
 beforeEach(() => {
   createdAudios.length = 0;
   (window as any).api = {
-    get: vi.fn().mockResolvedValue(MOCK_T09_HINTS),
+    get: vi.fn(),
+    getWith: vi.fn().mockResolvedValue(MOCK_T09_HINTS),
   };
   (globalThis as any).Audio = vi.fn().mockImplementation(function (this: any, src: string) {
     const instance = {
@@ -78,8 +81,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as any).api;
+  delete (window as any).initSupabase;
+  delete (window as any).getSupabase;
+  delete (window as any).__averSessionExpiredOpen;
   delete (globalThis as any).Audio;
 });
 
@@ -101,8 +108,16 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     });
 
     await waitFor(() => {
-      expect((window as any).api.get).toHaveBeenCalledWith('/api/advanced-vocab/hints/T09?n=6');
+      expect((window as any).api.getWith).toHaveBeenCalledWith(
+        '/api/advanced-vocab/hints/T09?n=6',
+        undefined,
+        expect.objectContaining({
+          noRedirect: true,
+          signal: expect.any(AbortSignal),
+        }),
+      );
     });
+    expect((window as any).api.get).not.toHaveBeenCalled();
 
     const details = container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
     expect(details).not.toBeNull();
@@ -130,7 +145,7 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     });
 
     await waitFor(() => {
-      expect((window as any).api.get).toHaveBeenCalledTimes(1);
+      expect((window as any).api.getWith).toHaveBeenCalledTimes(1);
     });
     expect(container.querySelector('#state-p2a details[data-speaking-vocab-hints="T09"]')).not.toBeNull();
 
@@ -142,7 +157,7 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     const p2bDetails = container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
     expect(p2bDetails).not.toBeNull();
     expect(within(p2bDetails).getAllByRole('listitem')).toHaveLength(6);
-    expect((window as any).api.get).toHaveBeenCalledTimes(1);
+    expect((window as any).api.getWith).toHaveBeenCalledTimes(1);
 
     act(() => {
       controller.currentState = 'p2c';
@@ -209,6 +224,7 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
   ])('never renders hints or fetches API for $label', ({ state, frame, prep, part2 }) => {
     const { container } = renderPractice(state, { frame, prep, part2 });
     expect(container.querySelector('details[data-speaking-vocab-hints]')).toBeNull();
+    expect((window as any).api.getWith).not.toHaveBeenCalled();
     expect((window as any).api.get).not.toHaveBeenCalled();
   });
 
@@ -219,7 +235,11 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     });
 
     await waitFor(() => {
-      expect((window as any).api.get).toHaveBeenCalledWith('/api/advanced-vocab/hints/T09?n=6');
+      expect((window as any).api.getWith).toHaveBeenCalledWith(
+        '/api/advanced-vocab/hints/T09?n=6',
+        undefined,
+        expect.objectContaining({ noRedirect: true, signal: expect.any(AbortSignal) }),
+      );
     });
     const prepDetails = container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
     fireEvent.click(within(prepDetails).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
@@ -269,7 +289,11 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     });
 
     await waitFor(() => {
-      expect((window as any).api.get).toHaveBeenCalledWith('/api/advanced-vocab/hints/T09?n=6');
+      expect((window as any).api.getWith).toHaveBeenCalledWith(
+        '/api/advanced-vocab/hints/T09?n=6',
+        undefined,
+        expect.objectContaining({ noRedirect: true, signal: expect.any(AbortSignal) }),
+      );
     });
 
     (window as any).PracticeRecorder = { isStarting: () => true };
@@ -369,5 +393,210 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
 
     delete (window as any).PracticeApp;
     delete (window as any).PracticeRecorder;
+  });
+
+  function installDialogModalSpies() {
+    const origShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+    const origClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+    const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    });
+    const closeSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      writable: true,
+      value: showModalSpy,
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+      configurable: true,
+      writable: true,
+      value: closeSpy,
+    });
+    const restore = () => {
+      if (origShowModal) {
+        Object.defineProperty(HTMLDialogElement.prototype, 'showModal', origShowModal);
+      } else {
+        delete (HTMLDialogElement.prototype as any).showModal;
+      }
+      if (origClose) {
+        Object.defineProperty(HTMLDialogElement.prototype, 'close', origClose);
+      } else {
+        delete (HTMLDialogElement.prototype as any).close;
+      }
+    };
+    return { showModalSpy, restore };
+  }
+
+  it('aborts in-flight hints request on recording start and prevents delayed 401 from opening SessionExpiredGate or navigating to login', async () => {
+    const { showModalSpy, restore: restoreDialog } = installDialogModalSpies();
+
+    const locationNavigations: string[] = [];
+    const actualWindow = window;
+    const fakeLocation = {
+      hostname: 'localhost',
+      pathname: '/practice/session',
+      search: '?session_id=session-3317',
+      _href: 'http://localhost:3000/practice/session?session_id=session-3317',
+      get href() {
+        return this._href;
+      },
+      set href(next: string) {
+        locationNavigations.push(`href:${next}`);
+        this._href = next;
+      },
+      replace: vi.fn((next: string) => {
+        locationNavigations.push(`replace:${next}`);
+      }),
+      assign: vi.fn((next: string) => {
+        locationNavigations.push(`assign:${next}`);
+      }),
+    };
+    vi.stubGlobal(
+      'window',
+      new Proxy(actualWindow, {
+        get(target, key) {
+          if (key === 'location') return fakeLocation;
+          return Reflect.get(target, key, target);
+        },
+      }),
+    );
+
+    let resolveDeferredHints!: (response: Response) => void;
+    let capturedSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        resolveDeferredHints = resolve;
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    vi.resetModules();
+    await import('@/public/js/api.js');
+
+    let expiredAnnouncements = 0;
+    const onExpired = () => {
+      expiredAnnouncements += 1;
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+
+    try {
+      const controller = new SpeakingPlayerController({ document });
+      controller.currentState = 'prep';
+      controller.updateView('frame', {
+        sessionPart: 3,
+        sessionMode: 'practice',
+        isClassAssignment: false,
+      });
+      controller.updateView('prep', {
+        partBadge: 'Part 3',
+        topic: 'Cities',
+        questionText: 'How have cities changed?',
+        inlineRecordingVisible: false,
+      });
+
+      const { container } = render(
+        <>
+          <PracticePageShell player={controller as any} />
+          <SessionExpiredGate />
+        </>,
+      );
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+      expect(String(fetchMock.mock.calls[0][0])).toContain('/api/advanced-vocab/hints/T09?n=6');
+      expect(capturedSignal).toBeInstanceOf(AbortSignal);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Learner begins recording while the hints request is still pending.
+      act(() => {
+        controller.updateView('prep', { inlineRecordingVisible: true });
+        controller.updateView('recording', { substate: 'recording', timer: '0:01' });
+      });
+
+      expect(container.querySelector('#state-prep details[data-speaking-vocab-hints]')).toBeNull();
+      expect(capturedSignal?.aborted).toBe(true);
+
+      // Delayed 401 settles after recording has started -> must neither open SessionExpiredGate nor navigate.
+      await act(async () => {
+        resolveDeferredHints(
+          new Response(JSON.stringify({ detail: 'Token expired' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(showModalSpy).not.toHaveBeenCalled();
+      expect(expiredAnnouncements).toBe(0);
+      expect(locationNavigations).toEqual([]);
+    } finally {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+      restoreDialog();
+    }
+  });
+
+  it('does not trigger SessionExpiredGate or login navigation when hints return 401 before recording starts', async () => {
+    const { showModalSpy, restore: restoreDialog } = installDialogModalSpies();
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ detail: 'Token expired' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    vi.resetModules();
+    await import('@/public/js/api.js');
+
+    let expiredAnnouncements = 0;
+    const onExpired = () => {
+      expiredAnnouncements += 1;
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+
+    try {
+      const controller = new SpeakingPlayerController({ document });
+      controller.currentState = 'p2b';
+      controller.updateView('frame', {
+        sessionPart: 2,
+        sessionMode: 'practice',
+        isClassAssignment: false,
+      });
+      controller.updateView('part2', {
+        topic: 'Cities',
+        prepTimer: '0:45',
+      });
+
+      const { container } = render(
+        <>
+          <PracticePageShell player={controller as any} />
+          <SessionExpiredGate />
+        </>,
+      );
+
+      await waitFor(() => {
+        expect(
+          within(container.querySelector('#state-p2b') as HTMLElement).getByText(
+            'Chưa tải được gợi ý từ vựng lúc này.',
+          ),
+        ).toBeTruthy();
+      });
+
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(showModalSpy).not.toHaveBeenCalled();
+      expect(expiredAnnouncements).toBe(0);
+    } finally {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+      restoreDialog();
+    }
   });
 });

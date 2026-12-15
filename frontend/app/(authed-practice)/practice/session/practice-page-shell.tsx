@@ -17,6 +17,8 @@ import {
 } from 'react';
 
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
+import { getBrowserJsonAt } from '@/lib/browser-api';
+import type { ApiGetJson } from '@/lib/openapi-contract';
 import {
   buildSpeakingVocabHintsPath,
   normalizeSpeakingTopicKey,
@@ -160,18 +162,9 @@ function ScorePills({ bands }: { bands: any[] }) {
   ))}</>;
 }
 
-type VocabHintItem = {
-  headword: string;
-  meaning_vi: string;
-  part_of_speech?: string | null;
-  pronunciation?: string | null;
-  audio_headword?: string | null;
-};
-
-type VocabHintsPayload = {
-  code: string;
-  lesson_id: string;
-  title: string;
+type VocabHintsResponse = ApiGetJson<'/api/advanced-vocab/hints/{code}'>;
+type VocabHintItem = NonNullable<VocabHintsResponse['items']>[number];
+type VocabHintsPayload = Omit<VocabHintsResponse, 'items'> & {
   items: VocabHintItem[];
 };
 
@@ -237,29 +230,34 @@ function SpeakingVocabHints({
       setState({ path, loading: false, error: false, payload: cached });
       return;
     }
-    const api = (window as any).api;
-    if (!api || typeof api.get !== 'function') {
+    const api = typeof window !== 'undefined' ? window.api : undefined;
+    if (!api || typeof api.getWith !== 'function') {
       setState({ path, loading: false, error: true, payload: null });
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setState({ path, loading: true, error: false, payload: null });
-    Promise.resolve(api.get(path))
-      .then((payload: VocabHintsPayload) => {
-        if (cancelled) return;
+    Promise.resolve(
+      getBrowserJsonAt('/api/advanced-vocab/hints/{code}', path, controller.signal, {
+        noRedirect: true,
+      }),
+    )
+      .then((payload) => {
+        if (controller.signal.aborted) return;
         if (payload && Array.isArray(payload.items)) {
-          cache.set(path, payload);
-          setState({ path, loading: false, error: false, payload });
+          const normalized: VocabHintsPayload = { ...payload, items: payload.items };
+          cache.set(path, normalized);
+          setState({ path, loading: false, error: false, payload: normalized });
         } else {
           setState({ path, loading: false, error: true, payload: null });
         }
       })
       .catch(() => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setState({ path, loading: false, error: true, payload: null });
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [cache, path, topicKey, stopAudio]);
 
