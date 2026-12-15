@@ -175,3 +175,116 @@ def test_listening_route_patterns_stay_synced_with_route_registry_mjs():
     assert len(registry_routes) == 27
     assert len(mod._LISTENING_ROUTE_PATTERNS) == 27
     assert set(mod._LISTENING_ROUTE_PATTERNS) == registry_routes
+
+
+def test_all_27_concrete_routes_static_precedence_and_double_encoded_listening(client):
+    http, fake = client
+    concrete_samples = {
+        "/listening/exercise-book": "/listening/exercise-book",
+        "/listening/exercise-book/tests/test-123": "/listening/exercise-book/tests/[testId]",
+        "/listening/exercise-book/attempts/att-1/review": "/listening/exercise-book/attempts/[attemptId]/review",
+        "/listening": "/listening",
+        "/listening/analytics": "/listening/analytics",
+        "/listening/browse": "/listening/browse",
+        "/listening/dictation": "/listening/dictation",
+        "/listening/general": "/listening/general",
+        "/listening/gist": "/listening/gist",
+        "/listening/ielts": "/listening/ielts",
+        "/listening/mcq": "/listening/mcq",
+        "/listening/mini-test": "/listening/mini-test",
+        "/listening/practice": "/listening/practice",
+        "/listening/skills": "/listening/skills",
+        "/listening/tests": "/listening/tests",
+        "/listening/tf": "/listening/tf",
+        "/listening/general/lesson-9": "/listening/general/[lessonId]",
+        "/listening/ielts/abc-lesson": "/listening/ielts/[lessonId]",
+        "/listening/ielts/80-days": "/listening/ielts/80-days",
+        "/listening/ielts/80-days/day-15": "/listening/ielts/80-days/[day]",
+        "/listening/lessons/lesson-42": "/listening/lessons/[lessonId]",
+        "/listening/dictation/session": "/listening/dictation/session",
+        "/listening/practice-run": "/listening/practice-run",
+        "/listening/test/session": "/listening/test/session",
+        "/listening/review": "/listening/review",
+        "/listening/programmes/form/p-1": "/listening/programmes/form/[testId]",
+        "/listening/programmes/result/att-2": "/listening/programmes/result/[attemptId]",
+    }
+    assert set(concrete_samples.values()) == set(mod._LISTENING_ROUTE_PATTERNS)
+    for concrete, expected in concrete_samples.items():
+        fake.rows.clear()
+        resp = http.post("/api/error-logs", json={"message": "TypeError: x", "url": concrete})
+        assert resp.status_code == 200
+        assert fake.rows[0]["url"] == expected
+
+    # Double-encoded /listening must still trigger Listening redaction and template match.
+    fake.rows.clear()
+    resp = http.post(
+        "/api/error-logs",
+        json={
+            "message": "SYNTHETIC_SECRET",
+            "stack": "secret stack",
+            "url": "/%256cistening/general/lesson-1?answer=secret",
+            "extra": {"answer": "secret"},
+        },
+    )
+    assert resp.status_code == 200
+    assert fake.rows[0]["message"] == "Listening client error"
+    assert fake.rows[0]["stack"] is None
+    assert fake.rows[0]["extra"] is None
+    assert fake.rows[0]["url"] == "/listening/general/[lessonId]"
+
+
+def test_malformed_urls_filename_bounds_control_chars_request_id_and_error_prefix(client):
+    http, fake = client
+    long_chunk = "a" * 260
+    valid_uuid = "123e4567-e89b-12d3-a456-426614174000"
+    valid_fb_id = "fb-1734250000123-abc9xy"
+
+    # Malformed IPv6 bracketed authority must return 200 (never 500) and drop bad filename.
+    resp = http.post(
+        "/api/error-logs",
+        json={
+            "message": "\nTypeError: secret",
+            "url": "https://[invalid/listening",
+            "request_id": "SyntheticLearnerName",
+            "extra": {"filename": "https://[invalid/_next/static/chunks/app.js"},
+        },
+    )
+    assert resp.status_code == 200
+    assert fake.rows[0]["message"] == "Listening client error"
+    assert fake.rows[0]["url"] == "/listening/[private]"
+    assert fake.rows[0]["request_id"] is None
+    assert fake.rows[0]["extra"] is None
+
+    # Control characters & >256-char filename dropped; 41-char prefix falls back; valid request_id kept.
+    fake.rows.clear()
+    resp2 = http.post(
+        "/api/error-logs",
+        json={
+            "message": ("A" * 41) + "Error: secret",
+            "url": "/listening/tests",
+            "request_id": valid_uuid,
+            "extra": {"filename": f"/_next/static/chunks/{long_chunk}.js"},
+        },
+    )
+    assert resp2.status_code == 200
+    assert fake.rows[0]["message"] == "Listening client error"
+    assert fake.rows[0]["request_id"] == valid_uuid
+    assert fake.rows[0]["extra"] is None
+
+    assert mod._listening_safe_extra({"filename": "/_next/static/chunks/a\nb.js"}) is None
+    assert mod._listening_safe_extra({"filename": "/_next/static/chunks/a\rb.js"}) is None
+    assert mod._listening_safe_extra({"filename": "/_next/static/chunks/a\tb.js"}) is None
+    assert mod._listening_safe_extra({"filename": "/_next/static/chunks/a%0ab.js"}) is None
+
+    fake.rows.clear()
+    resp3 = http.post(
+        "/api/error-logs",
+        json={
+            "message": "TypeError: detail",
+            "url": "/listening/tests",
+            "request_id": valid_fb_id,
+        },
+    )
+    assert resp3.status_code == 200
+    assert fake.rows[0]["message"] == "Listening client error: TypeError"
+    assert fake.rows[0]["request_id"] == valid_fb_id

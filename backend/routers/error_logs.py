@@ -113,11 +113,12 @@ _LISTENING_DIGEST_RE = re.compile(r"^[0-9]{1,20}$")
 _LISTENING_FILENAME_RE = re.compile(r"^/_next/static/[A-Za-z0-9/_.-]+\.js$")
 _LISTENING_SEG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LISTENING_ERROR_NAME_RE = re.compile(
-    r"^\s*([A-Z][A-Za-z]{1,40}(?:Error|Exception))(?=:|\s|$)"
+    r"^([A-Z][A-Za-z]{1,39}(?:Error|Exception))(?=:|\s|$)"
 )
 _LISTENING_IMPLEMENTATIONS = frozenset({"next", "legacy"})
 _LISTENING_ENVIRONMENTS = frozenset({"production", "staging", "preview", "development"})
 _LISTENING_INT_KEYS = frozenset({"age_ms", "loaded_at", "line", "col"})
+_LISTENING_MAX_FILENAME_LEN = 256
 
 # Mirrored from frontend/lib/route-registry.mjs (27 /listening routes).
 _LISTENING_ROUTE_PATTERNS: tuple[str, ...] = (
@@ -149,8 +150,17 @@ _LISTENING_ROUTE_PATTERNS: tuple[str, ...] = (
     "/listening/programmes/form/[testId]",
     "/listening/programmes/result/[attemptId]",
 )
+
+
+def _compiled_route_sort_key(pattern: str) -> tuple[int, int, str]:
+    parts = pattern.strip("/").split("/")
+    dynamic_count = sum(1 for seg in parts if seg.startswith("[") and seg.endswith("]"))
+    return (dynamic_count, len(parts), pattern)
+
+
 _LISTENING_COMPILED_ROUTES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
-    (tuple(p.strip("/").split("/")), p) for p in _LISTENING_ROUTE_PATTERNS
+    (tuple(p.strip("/").split("/")), p)
+    for p in sorted(_LISTENING_ROUTE_PATTERNS, key=_compiled_route_sort_key)
 )
 
 
@@ -158,9 +168,36 @@ def _is_strict_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _unquote_bounded(value: str, passes: int = 3) -> str:
+    cur = value
+    for _ in range(passes):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
+def _is_safe_listening_request_id(value: object) -> bool:
+    return isinstance(value, str) and bool(
+        _LISTENING_UUID_RE.fullmatch(value) or _LISTENING_FB_REQ_RE.fullmatch(value)
+    )
+
+
 def _clean_next_static_filename(value: str) -> str | None:
-    path = unquote(urlsplit(value).path)
-    if ".." in path or not _LISTENING_FILENAME_RE.fullmatch(path):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None
+    try:
+        raw_path = urlsplit(value).path
+    except ValueError:
+        return None
+    path = _unquote_bounded(raw_path)
+    if (
+        len(path) > _LISTENING_MAX_FILENAME_LEN
+        or ".." in path
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
+        or not _LISTENING_FILENAME_RE.fullmatch(path)
+    ):
         return None
     return path
 
@@ -187,9 +224,7 @@ def _listening_safe_extra(extra: object) -> dict[str, str | int] | None:
             if _is_strict_int(value) and value >= 0:
                 safe[key] = value
         elif key in ("api_request_id", "api_ref"):
-            if isinstance(value, str) and (
-                _LISTENING_UUID_RE.fullmatch(value) or _LISTENING_FB_REQ_RE.fullmatch(value)
-            ):
+            if _is_safe_listening_request_id(value):
                 safe[key] = value
         elif key == "digest":
             if isinstance(value, str) and _LISTENING_DIGEST_RE.fullmatch(value):
@@ -204,8 +239,11 @@ def _listening_safe_extra(extra: object) -> dict[str, str | int] | None:
 
 def _listening_route_pattern(url: str | None) -> str:
     """Map Listening paths to parameterized route-registry templates; fallback private."""
-    raw_path = urlsplit(url or "").path
-    path = unquote(raw_path).rstrip("/") or "/"
+    try:
+        raw_path = urlsplit(url or "").path
+    except ValueError:
+        return "/listening/[private]"
+    path = _unquote_bounded(raw_path).rstrip("/") or "/"
     if path != "/listening" and not path.startswith("/listening/"):
         return "/listening/[private]"
     parts = tuple(path.strip("/").split("/"))
@@ -289,11 +327,12 @@ async def report_frontend_error(
 
     # Free-text Listening diagnostics can contain answers, names or transcripts.
     # Retain only shape-allowlisted metadata + parameterized route templates (SA-2280-F11).
-    if "/listening" in unquote(body.url or "").lower():
+    if "/listening" in _unquote_bounded(body.url or "").lower():
         payload.update(
             message=_listening_safe_message(body.message),
             stack=None,
             url=_listening_route_pattern(body.url),
+            request_id=body.request_id if _is_safe_listening_request_id(body.request_id) else None,
             extra=_listening_safe_extra(body.extra),
             user_agent=None,
         )
