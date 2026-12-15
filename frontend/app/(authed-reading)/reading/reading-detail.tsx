@@ -392,6 +392,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   const skimWarnedRef = useRef(false);
   const skimExpiredRef = useRef(false);
   const skimMoveFocusRef = useRef(false);
+  const skimFocusToggleOnReopenRef = useRef(false);
   const skimToggleRef = useRef<HTMLButtonElement>(null);
   const skimReopenRef = useRef<HTMLButtonElement>(null);
   const prevAllCheckedRef = useRef(allChecked);
@@ -530,7 +531,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
     setSkimRemaining(skimDurationSeconds);
     setSkimAnnouncement('');
     skimMoveFocusRef.current = false;
-    skimToggleRef.current?.focus();
+    skimFocusToggleOnReopenRef.current = true;
   };
 
   useEffect(() => {
@@ -546,7 +547,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
       if (remainingSec <= 30 && !skimWarnedRef.current) {
         skimWarnedRef.current = true;
         if (remainingSec > 0) {
-          setSkimAnnouncement('Còn 30 giây đọc lướt.');
+          setSkimAnnouncement(`Còn ${remainingSec} giây đọc lướt.`);
         }
       }
       if (remainingSec === 0) {
@@ -575,9 +576,15 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
   }, [isSkimmingSkill, skimDurationSeconds, skimEnabled]);
 
   useEffect(() => {
-    if (!skimCollapsed || !skimMoveFocusRef.current) return;
-    skimMoveFocusRef.current = false;
-    skimReopenRef.current?.focus();
+    if (skimCollapsed) {
+      if (!skimMoveFocusRef.current) return;
+      skimMoveFocusRef.current = false;
+      skimReopenRef.current?.focus();
+      return;
+    }
+    if (!skimFocusToggleOnReopenRef.current) return;
+    skimFocusToggleOnReopenRef.current = false;
+    skimToggleRef.current?.focus();
   }, [skimCollapsed]);
 
   useEffect(() => {
@@ -732,6 +739,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
                           <button
                             aria-checked={skimEnabled}
                             className={`rv-skim-toggle${skimEnabled ? ' is-active' : ''}`}
+                            disabled={skimCollapsed}
                             onClick={toggleSkimMode}
                             ref={skimToggleRef}
                             role="switch"

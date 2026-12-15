@@ -942,7 +942,8 @@
   cursor: pointer;
   transition: background-color var(--av-duration-fast) var(--av-easing-default), border-color var(--av-duration-fast) var(--av-easing-default);
 }
-.rv-skim-toggle:hover { border-color: var(--av-primary-border); background: var(--av-primary-soft); }
+.rv-skim-toggle:hover:not(:disabled) { border-color: var(--av-primary-border); background: var(--av-primary-soft); }
+.rv-skim-toggle:disabled { opacity: 0.65; cursor: not-allowed; }
 .rv-skim-toggle.is-active {
   border-color: var(--av-primary);
   background: var(--av-primary);

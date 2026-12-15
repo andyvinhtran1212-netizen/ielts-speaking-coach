@@ -337,7 +337,8 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
     const reopenBtn = screen.getByRole('button', { name: 'Mở lại bài' });
     expect(document.activeElement).toBe(reopenBtn);
 
-    // Clicking toggle switch while collapsed must NOT reopen reader.
+    // Clicking toggle switch while collapsed is disabled and must NOT reopen reader.
+    expect(toggle.hasAttribute('disabled')).toBe(true);
     fireEvent.click(toggle);
     expect(panesWrap.hasAttribute('hidden')).toBe(true);
     expect(screen.getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
@@ -348,9 +349,26 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
     expect(panesWrap.hasAttribute('hidden')).toBe(true);
     expect(screen.getByRole('button', { name: 'Mở lại bài' })).toBeTruthy();
 
-    // Clicking Mở lại bài restores reader cleanly with no stale dialog left open.
+    // Clicking Mở lại bài restores reader cleanly, re-enables toggle + restores focus, with no stale dialog.
     fireEvent.click(reopenBtn);
     expect(panesWrap.hasAttribute('hidden')).toBe(false);
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toggle.hasAttribute('disabled')).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('announces accurate remaining seconds when returning from a throttled tab at 0:01', async () => {
+    await renderSkimDetail({ slug: 'delayed-wakeup-1s', wordCount: 300, questionCount: 1 });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+
+    const toggle = screen.getByRole('switch', { name: /Luyện có giờ/ });
+    fireEvent.click(toggle);
+    const liveStatus = toggle.closest('.rv-skim-controls')!.querySelector('[aria-live="polite"]')!;
+
+    vi.setSystemTime(Date.now() + 59_000);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    expect(screen.getByRole('timer').textContent).toBe('0:01');
+    expect(liveStatus.textContent).toBe('Còn 1 giây đọc lướt.');
   });
 });
