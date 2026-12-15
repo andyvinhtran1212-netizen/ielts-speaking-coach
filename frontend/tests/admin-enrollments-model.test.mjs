@@ -9,6 +9,8 @@ import {
   canConfirmOrder,
   canRequestInfoOrder,
   formatAdminVnd,
+  isAmbiguousOrderError,
+  isOrderActionConfirmed,
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
@@ -168,4 +170,25 @@ test('canonical backend event labels, currency formatting, and 24h AAL2 step-up 
 
   const forbidden = adminOrderErrorText({ status: 403, detail: { code: 'forbidden' } }, 'huỷ đơn');
   assert.equal(forbidden.stepUp, false);
+
+  assert.equal(isAmbiguousOrderError({ status: 503, detail: 'Service Unavailable' }), true);
+  assert.equal(isAmbiguousOrderError(new TypeError('Failed to fetch')), true);
+  assert.equal(isAmbiguousOrderError({ status: 408 }), true);
+  assert.equal(isAmbiguousOrderError({ status: 409 }), false);
+  assert.equal(isAmbiguousOrderError({ status: 422 }), false);
+  assert.equal(isAmbiguousOrderError({ status: 401 }), false);
+
+  const prevOrder = { id: 'o1', status: 'needs_info', admin_message: 'Cũ', info_kind: 'underpaid', events: [{ action: 'request_info' }] };
+  assert.equal(isOrderActionConfirmed('confirm', prevOrder, { ...prevOrder, status: 'confirmed' }), true);
+  assert.equal(isOrderActionConfirmed('confirm', prevOrder, { ...prevOrder, status: 'needs_info' }), false);
+  assert.equal(isOrderActionConfirmed('cancel', prevOrder, { ...prevOrder, status: 'cancelled' }), true);
+  assert.equal(isOrderActionConfirmed('request_info', prevOrder, prevOrder), false);
+  assert.equal(
+    isOrderActionConfirmed('request_info', prevOrder, {
+      ...prevOrder,
+      admin_message: 'Mới',
+      events: [{ action: 'request_info' }, { action: 'request_info' }],
+    }),
+    true,
+  );
 });

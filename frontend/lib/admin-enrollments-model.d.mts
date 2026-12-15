@@ -100,3 +100,9 @@ export function validateCancelDraft(
   draft: { message?: string; confirmOrderCode?: string },
 ): { ok: true; body: { message: string; confirm_order_code: string } } | { ok: false; error: string };
 export function adminOrderErrorText(caught: unknown, actionLabel?: string): { stepUp: boolean; text: string };
+export function isAmbiguousOrderError(caught: unknown): boolean;
+export function isOrderActionConfirmed(
+  kind: 'confirm' | 'request_info' | 'cancel',
+  previous: Pick<AdminOrderDetail, 'id' | 'status' | 'admin_message' | 'info_kind' | 'events'>,
+  fresh: Pick<AdminOrderDetail, 'id' | 'status' | 'admin_message' | 'info_kind' | 'events'> | null | undefined,
+): boolean;

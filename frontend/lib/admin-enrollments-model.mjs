@@ -243,3 +243,30 @@ export function adminOrderErrorText(caught, actionLabel = 'thao tác') {
     text: `Chưa ${actionLabel}: ${serverMsg || 'lỗi không xác định.'}`,
   };
 }
+
+export function isAmbiguousOrderError(caught) {
+  const err = /** @type {any} */ (caught) || {};
+  const status = typeof err.status === 'number' ? err.status : null;
+  if (status === 422 || status === 400 || status === 401 || status === 403 || status === 404 || status === 409) {
+    return false;
+  }
+  return status === null || status === 408 || status >= 500;
+}
+
+export function isOrderActionConfirmed(kind, previous, fresh) {
+  if (!previous || !fresh || fresh.id !== previous.id) return false;
+  if (kind === 'confirm') return fresh.status === 'confirmed';
+  if (kind === 'cancel') return fresh.status === 'cancelled';
+  if (kind === 'request_info') {
+    if (fresh.status !== 'needs_info') return false;
+    const prevCount = Array.isArray(previous.events) ? previous.events.length : 0;
+    const nextCount = Array.isArray(fresh.events) ? fresh.events.length : 0;
+    return (
+      previous.status !== 'needs_info' ||
+      nextCount > prevCount ||
+      fresh.admin_message !== previous.admin_message ||
+      fresh.info_kind !== previous.info_kind
+    );
+  }
+  return false;
+}

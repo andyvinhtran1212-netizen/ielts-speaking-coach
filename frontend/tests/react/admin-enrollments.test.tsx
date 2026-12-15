@@ -603,7 +603,10 @@ describe('AdminEnrollments', () => {
 
     const confirmDialog = screen.getByRole('dialog');
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
-    expect(await within(confirmDialog).findByRole('alert')).toBeTruthy();
+    const alert503 = await within(confirmDialog).findByRole('alert');
+    expect(alert503.textContent).toContain('Chưa xác minh được kết quả');
+    expect(alert503.textContent).not.toContain('Chưa xác nhận đơn');
+    expect(within(confirmDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
     await waitFor(() => {
       expect(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }).textContent).toBe(
         'Xác nhận kích hoạt',
@@ -760,5 +763,191 @@ describe('AdminEnrollments', () => {
     });
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(document.activeElement).toBe(rowABtn);
+  });
+
+  it('verifies targetOrder.id (not switched row) on ambiguous 503/hang, surfaces confirmation without failure or second POST, and supports read-only Kiểm tra lại', async () => {
+    let rejectPendingPost!: (err: unknown) => void;
+    api.post.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectPendingPost = reject;
+        }),
+    );
+
+    let order1GetCount = 0;
+    let failOrder2GetOnce = false;
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}`) {
+        order1GetCount += 1;
+      }
+      if (failOrder2GetOnce && path === `/admin/enrollment-orders/${ORDER_2_ID}`) {
+        failOrder2GetOnce = false;
+        return Promise.reject({ status: 503, detail: 'Upstream read timeout' });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    await waitFor(() => {
+      expect(typeof rejectPendingPost).toBe('function');
+    });
+
+    // Admin switches selection to row B while POST for row A is hanging, then POST completes on server before returning 503.
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'confirmed',
+        confirmed_at: '2026-12-15T06:00:00Z',
+      }),
+    );
+    const getsBeforeReject = order1GetCount;
+    rejectPendingPost({ status: 503, detail: 'Gateway Timeout' });
+
+    // Verifies exact targetOrder.id (ORDER_1_ID), surfaces confirmed banner, keeps row B selected, and sends 0 extra POSTs.
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(order1GetCount).toBe(getsBeforeReject + 1);
+    expect(screen.getByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/Chưa xác nhận đơn/i)).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+
+    // Second scenario: POST 503 AND initial verification GET 503 -> shows read-only "Kiểm tra lại", then confirms on retry GET without second POST.
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    failOrder2GetOnce = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Loại vấn đề/i), {
+      target: { value: 'not_found' },
+    });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+
+    const alert = await within(infoDialog).findByRole('alert');
+    await waitFor(() => {
+      expect(alert.textContent).toContain('Chưa xác minh được kết quả');
+      expect(within(infoDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+    expect(alert.textContent).not.toContain('Chưa gửi yêu cầu bổ sung');
+    expect(
+      (within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Clicking "Kiểm tra lại" sends ONLY GET for ORDER_2_ID (0 extra POSTs) and surfaces confirmed outcome.
+    detailsById[ORDER_2_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_2_ID,
+        order_code: 'AVER-EF34GH',
+        status: 'needs_info',
+        info_kind: 'not_found',
+        admin_message: 'Chưa thấy giao dịch trên sao kê.',
+      }),
+      {
+        events: [
+          ...detailsById[ORDER_2_ID].events,
+          {
+            at: '2026-12-15T06:10:00Z',
+            action: 'request_info',
+            from_status: 'needs_info',
+            to_status: 'needs_info',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: 'Chưa thấy giao dịch trên sao kê.',
+          },
+        ],
+      },
+    );
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-EF34GH.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it('displays cancel_note separately from prior info_kind/admin_message immediately and after reload', async () => {
+    api.post
+      .mockImplementationOnce(async () => {
+        detailsById[ORDER_1_ID] = makeDetail(
+          makeOrder({
+            id: ORDER_1_ID,
+            order_code: 'AVER-AB12CD',
+            status: 'needs_info',
+            info_kind: 'underpaid',
+            received_vnd: 2000000,
+            admin_message: 'Mới nhận được 2.000.000đ, vui lòng chuyển bù.',
+          }),
+        );
+        return { status: 'needs_info' };
+      })
+      .mockImplementationOnce(async () => {
+        detailsById[ORDER_1_ID] = makeDetail(
+          makeOrder({
+            id: ORDER_1_ID,
+            order_code: 'AVER-AB12CD',
+            status: 'cancelled',
+            info_kind: 'underpaid',
+            received_vnd: 2000000,
+            admin_message: 'Mới nhận được 2.000.000đ, vui lòng chuyển bù.',
+            cancel_reason: 'admin',
+            cancel_note: 'Hết hạn bổ sung, huỷ theo yêu cầu.',
+            cancelled_at: '2026-12-15T08:00:00Z',
+          }),
+        );
+        return { status: 'cancelled' };
+      });
+
+    const firstMount = render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Số tiền đã nhận/i), { target: { value: '2000000' } });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Mới nhận được 2.000.000đ, vui lòng chuyển bù.' },
+    });
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Huỷ đơn' }));
+    const cancelDialog = screen.getByRole('dialog');
+    fireEvent.change(within(cancelDialog).getByLabelText(/Lý do huỷ gửi học viên/i), {
+      target: { value: 'Hết hạn bổ sung, huỷ theo yêu cầu.' },
+    });
+    fireEvent.change(within(cancelDialog).getByLabelText(/Nhập lại mã đơn/i), { target: { value: 'AVER-AB12CD' } });
+    fireEvent.click(within(cancelDialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }));
+
+    expect(await screen.findByText('Đã huỷ đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.getByText('Lý do huỷ')).toBeTruthy();
+    expect(screen.getByText('Hết hạn bổ sung, huỷ theo yêu cầu.')).toBeTruthy();
+    expect(screen.getByText('Chuyển thiếu tiền: Mới nhận được 2.000.000đ, vui lòng chuyển bù.')).toBeTruthy();
+    expect(screen.queryByText(/Chuyển thiếu tiền:\s*Hết hạn bổ sung/)).toBeNull();
+
+    // Simulate page reload and re-select cancelled order.
+    firstMount.unmount();
+    render(<AdminEnrollments />);
+    fireEvent.click(filterButton('Đã huỷ'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Lý do huỷ')).toBeTruthy();
+    expect(screen.getByText('Hết hạn bổ sung, huỷ theo yêu cầu.')).toBeTruthy();
+    expect(screen.getByText('Chuyển thiếu tiền: Mới nhận được 2.000.000đ, vui lòng chuyển bù.')).toBeTruthy();
+    expect(screen.queryByText(/Chuyển thiếu tiền:\s*Hết hạn bổ sung/)).toBeNull();
   });
 });
