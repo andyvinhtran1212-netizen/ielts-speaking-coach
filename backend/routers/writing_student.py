@@ -53,6 +53,7 @@ from services import activation_gate
 from services import class_archive_service
 from services import credits
 from services import essay_service
+from services import mock_exam_service
 from services import core_admission
 from services import test_data_visibility
 from services import retention_policy
@@ -381,7 +382,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             .select(
                 "id, task_type, prompt_text, status, "
                 "created_at, delivered_at, student_first_viewed_at, "
-                "is_flagged, flag_reasons, self_practice_committed"
+                "is_flagged, flag_reasons, sitting_id, self_practice_committed"
             )
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -397,7 +398,7 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
                         .select(
                             "id, task_type, prompt_text, status, "
                             "created_at, delivered_at, student_first_viewed_at, "
-                            "is_flagged, flag_reasons"
+                            "is_flagged, flag_reasons, sitting_id"
                         )
                         .eq("student_id", student["id"])
                         .is_("deleted_at", "null")          # hide soft-deleted essays
@@ -420,14 +421,38 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
 
     rows = [r for r in (result.data or []) if r.get("self_practice_committed") is not False]
 
+    # D-246 — batch fail-closed seal check (`sealed_sitting_ids` once per list)
+    # so prematurely delivered mock-exam Writing essays never leak band or
+    # "Mới" badge before mock results are released.
+    sitting_ids = sorted(
+        {str(r["sitting_id"]) for r in rows if r.get("sitting_id") is not None and str(r["sitting_id"]).strip()}
+    )
+    sealed_sittings: set[str] = (
+        await asyncio.to_thread(
+            mock_exam_service.resolve_sealed_sitting_ids_fail_closed,
+            sitting_ids,
+            db=supabase_admin,
+        )
+        if sitting_ids
+        else set()
+    )
+
     # Sprint 2.5.5 — surface the overall band on delivered essays so
     # the dashboard card can render a band pill.  We re-fetch
     # writing_feedback in a single batch query keyed on delivered
-    # essay ids; non-delivered essays skip the join entirely (no row
-    # exists yet, or the row is admin-internal).  Failure here is
-    # non-fatal: cards just render without a band pill.
+    # essay ids; non-delivered (or sealed mock) essays skip the join
+    # entirely (no row exists yet, or the row is admin-internal / sealed).
+    # Failure here is non-fatal: cards just render without a band pill.
     band_by_essay: dict[str, float] = {}
-    delivered_ids = [r["id"] for r in rows if r.get("status") == "delivered"]
+    delivered_ids = [
+        r["id"]
+        for r in rows
+        if r.get("status") == "delivered"
+        and not (
+            r.get("sitting_id") is not None
+            and str(r["sitting_id"]).strip() in sealed_sittings
+        )
+    ]
     if delivered_ids:
         try:
             fb_result = (
@@ -458,6 +483,10 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
 
     essays: list[dict] = []
     for e in rows:
+        is_row_sealed = bool(
+            e.get("sitting_id") is not None
+            and str(e["sitting_id"]).strip() in sealed_sittings
+        )
         prompt = e.get("prompt_text") or ""
         if len(prompt) > _PROMPT_PREVIEW_CHARS:
             prompt_preview = prompt[:_PROMPT_PREVIEW_CHARS].rstrip() + "..."
@@ -472,9 +501,13 @@ async def list_my_essays(student: dict = Depends(get_current_student)):
             "delivered_at":       e.get("delivered_at"),
             "is_flagged":         bool(e.get("is_flagged")),
             "flag_reasons":       e.get("flag_reasons") or [],
-            "overall_band_score": band_by_essay.get(e["id"]),
-            # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet.
-            "has_new_feedback":   e["status"] == "delivered" and e.get("student_first_viewed_at") is None,
+            "overall_band_score": None if is_row_sealed else band_by_essay.get(e["id"]),
+            # R2b — "Mới" badge: delivered + the student hasn't opened/exported it yet (suppressed while sealed).
+            "has_new_feedback":   (
+                False
+                if is_row_sealed
+                else (e["status"] == "delivered" and e.get("student_first_viewed_at") is None)
+            ),
             "is_self_practice":   bool(sp_flags.get(str(e["id"]), False)),
         })
 
@@ -651,7 +684,7 @@ async def get_my_essay(
                 "id, task_type, prompt_text, prompt_image_url, essay_text, "
                 "status, created_at, delivered_at, hide_subbands, "
                 "is_flagged, flag_reasons, flagged_at, error_message, "
-                "self_practice_committed"
+                "sitting_id, self_practice_committed"
             )
             .eq("id", essay_id)
             .eq("student_id", student["id"])
@@ -668,7 +701,8 @@ async def get_my_essay(
                         .select(
                             "id, task_type, prompt_text, prompt_image_url, essay_text, "
                             "status, created_at, delivered_at, hide_subbands, "
-                            "is_flagged, flag_reasons, flagged_at, error_message"
+                            "is_flagged, flag_reasons, flagged_at, error_message, "
+                            "sitting_id"
                         )
                         .eq("id", essay_id)
                         .eq("student_id", student["id"])
@@ -697,6 +731,14 @@ async def get_my_essay(
 
     essay = dict(essay_result.data[0])
     essay.pop("self_practice_committed", None)
+    sitting_id = essay.pop("sitting_id", None)
+    if sitting_id is not None and str(sitting_id).strip():
+        if await asyncio.to_thread(
+            mock_exam_service.is_sitting_sealed_fail_closed,
+            sitting_id,
+            db=supabase_admin,
+        ):
+            raise HTTPException(status_code=409, detail="Kết quả thi thử chưa công bố.")
 
     # R2b — opening a delivered essay clears its "Mới" badge. Idempotent
     # (only stamps when still NULL, via the .is_ guard) + best-effort (a
@@ -846,7 +888,7 @@ async def export_my_essay_docx(
     try:
         owner_result = (
             supabase_admin.table("writing_essays")
-            .select("status, hide_subbands, self_practice_committed")
+            .select("status, hide_subbands, sitting_id, self_practice_committed")
             .eq("id", essay_id)
             .eq("student_id", student["id"])
             .is_("deleted_at", "null")          # soft-deleted → 404 (no export)
@@ -859,7 +901,7 @@ async def export_my_essay_docx(
                 owner_result = await asyncio.to_thread(
                     lambda: (
                         supabase_admin.table("writing_essays")
-                        .select("status, hide_subbands")
+                        .select("status, hide_subbands, sitting_id")
                         .eq("id", essay_id)
                         .eq("student_id", student["id"])
                         .is_("deleted_at", "null")          # soft-deleted → 404 (no export)
@@ -882,6 +924,15 @@ async def export_my_essay_docx(
 
     if not owner_result.data or owner_result.data[0].get("self_practice_committed") is False:
         raise HTTPException(status_code=404, detail="Essay không tìm thấy")
+
+    sitting_id = owner_result.data[0].get("sitting_id")
+    if sitting_id is not None and str(sitting_id).strip():
+        if await asyncio.to_thread(
+            mock_exam_service.is_sitting_sealed_fail_closed,
+            sitting_id,
+            db=supabase_admin,
+        ):
+            raise HTTPException(status_code=409, detail="Kết quả thi thử chưa công bố.")
 
     if owner_result.data[0].get("status") != "delivered":
         raise HTTPException(

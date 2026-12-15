@@ -176,13 +176,41 @@ def _deliver_essay(
     Returns a structured outcome instead of raising for status/not-found, so the
     bulk caller can skip+report and the single caller can map to 404/409:
         {"essay_id", "ok": bool, "status": <current|'delivered'|None>,
-         "reason": None | 'not_found' | 'not_reviewed'}
-    Only `reviewed` → `delivered` is allowed (mirrors the immutable state machine);
-    on success it stamps delivered_at/delivery_method/status, persists the
-    hide_subbands flag (T3·1 — default False = show the 4 sub-bands, the legacy
-    behaviour), and closes any accepted regrade request. Raises only on a real DB
-    failure (HTTPException 500).
+         "reason": None | 'not_found' | 'not_reviewed' | 'mock_sealed'}
+    Only `reviewed` → `delivered` is allowed (mirrors the immutable state machine),
+    and mock-exam essays linked to a sealed sitting cannot be delivered before
+    mock release (`D-246`); on success it stamps delivered_at/delivery_method/status,
+    persists the hide_subbands flag (T3·1 — default False = show the 4 sub-bands,
+    the legacy behaviour), and closes any accepted regrade request. Raises only
+    on a real DB failure (HTTPException 500).
     """
+    from services import mock_exam_service
+
+    try:
+        pre_resp = (
+            supabase_admin.table("writing_essays")
+            .select("status, sitting_id")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        _logger.error("[writing-delivery] pre-deliver lookup failed essay=%s: %s", essay_id, exc)
+        raise HTTPException(500, "Database delivery update failed")
+    raw_pre_rows = getattr(pre_resp, "data", None)
+    if isinstance(raw_pre_rows, list) and raw_pre_rows and isinstance(raw_pre_rows[0], dict):
+        essay_row = raw_pre_rows[0]
+        sitting_id = essay_row.get("sitting_id")
+        if sitting_id is not None and str(sitting_id).strip():
+            if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
+                return {
+                    "essay_id": essay_id,
+                    "ok": False,
+                    "status": essay_row.get("status"),
+                    "reason": "mock_sealed",
+                }
+
     try:
         raw = supabase_admin.rpc("fn_deliver_writing_essay", {
             "p_essay_id": essay_id,
@@ -867,6 +895,15 @@ async def mark_delivered(
     )
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
+    if outcome["reason"] == "mock_sealed":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mock_sealed",
+                "error_code": "mock_sealed",
+                "message": "Bài thi thử chưa công bố, giao qua nút Công bố kết quả.",
+            },
+        )
     if outcome["reason"] == "not_reviewed":
         raise HTTPException(
             status_code=409,

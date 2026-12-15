@@ -422,14 +422,57 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
             .execute()
         )
         rows = resp.data or []
+        unsealed = {
+            str(row["id"])
+            for row in rows
+            if isinstance(row, dict) and row.get("id") is not None and row.get("sealed") is False
+        }
     except Exception:
         return set(ids)
-    unsealed = {
-        str(row["id"])
-        for row in rows
-        if row.get("id") is not None and row.get("sealed") is False
-    }
     return {sid for sid in ids if sid not in unsealed}
+
+
+_DEFAULT_IS_SEALED = is_sealed
+_DEFAULT_SEALED_SITTING_IDS = sealed_sitting_ids
+
+
+def resolve_sealed_sitting_ids_fail_closed(sitting_ids, *, db=None) -> set[str]:
+    """Batch fail-closed seal check honoring caller ``db`` overrides and test stubs."""
+    import inspect
+
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return set()
+    try:
+        fn = sealed_sitting_ids
+        if fn is _DEFAULT_SEALED_SITTING_IDS:
+            return fn(ids, db=db)
+        try:
+            sig = inspect.signature(fn)
+            accepts_db = "db" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts_db = False
+        raw = fn(ids, db=db) if (db is not None and accepts_db) else fn(ids)
+        return {str(s) for s in (raw or set())}
+    except Exception:  # noqa: BLE001
+        return set(ids)
+
+
+def is_sitting_sealed_fail_closed(sitting_id, *, db=None) -> bool:
+    """Single-sitting fail-closed seal check honoring caller ``db`` overrides and test stubs."""
+    if sitting_id is None or not str(sitting_id).strip():
+        return False
+    sid = str(sitting_id).strip()
+    try:
+        if sealed_sitting_ids is not _DEFAULT_SEALED_SITTING_IDS:
+            return sid in resolve_sealed_sitting_ids_fail_closed([sid], db=db)
+        if is_sealed is not _DEFAULT_IS_SEALED:
+            return bool(is_sealed(sid))
+        return sid in sealed_sitting_ids([sid], db=db)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 _SEALED_SESSION_BAND_COLS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
