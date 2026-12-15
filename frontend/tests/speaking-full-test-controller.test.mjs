@@ -728,11 +728,14 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
     const tooShortTop = Object.assign(new Error('short'), { status: 422, code: 'audio_too_short' });
     const tooShortDetail = Object.assign(new Error('short'), { status: 422, detail: { code: 'audio_too_short' } });
     const badCodeObj = Object.assign(new Error('weird'), { status: 500, detail: { code: { nested: true } } });
-    const queue = [tooShortTop, tooShortDetail, badCodeObj, badCodeObj];
     const events = [];
 
     const { controller } = makeController({
-      submit: () => Promise.reject(queue.shift()),
+      submit: ({ questionId }) => {
+        if (questionId === 'q-short') return Promise.reject(tooShortTop);
+        if (questionId === 'q-short-detail') return Promise.reject(tooShortDetail);
+        return Promise.reject(badCodeObj);
+      },
       onRetryKept: (payload) => {
         events.push(payload);
         reportRetryKept(payload);
