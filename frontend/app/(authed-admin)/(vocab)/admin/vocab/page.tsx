@@ -20,7 +20,7 @@ const destinations = [
   { eyebrow: 'Cấu trúc chương trình', title: 'Chủ đề', description: 'Quản lý chủ đề và liên kết từ vựng với ngân hàng câu hỏi.', detail: 'Chủ đề · Thẻ từ · Ngân hàng', href: '/admin/vocab/topics', status: 'LIVE' },
   { eyebrow: 'Kiểm duyệt cá nhân hoá', title: 'D1 Curation', description: 'Rà soát câu điền từ, ngữ cảnh và nguồn sinh trước khi phát hành.', detail: 'Duyệt · Sửa · Ẩn tạm', href: '/admin/vocab/d1-curation', status: 'LIVE' },
   { eyebrow: 'Chuẩn hoá ngôn ngữ', title: 'Lemma Overrides', description: 'Sửa ánh xạ từ gốc cho thành ngữ, danh từ riêng và trường hợp spaCy nhận sai.', detail: 'Tìm kiếm · Ghi đè · Đối soát', href: '/admin/vocab/lemmas', status: 'LIVE' },
-  { eyebrow: 'Bài luyện D1', title: 'Exercises pool', description: 'Điều phối hàng đợi bản nháp, duyệt xuất bản/từ chối và sinh hàng loạt.', detail: 'Bản nháp · Duyệt · Sinh bài', href: '/admin/vocab/exercises', status: 'LIVE' },
+  { eyebrow: 'Bài luyện D1', title: 'Kho bài tập Từ vựng', description: 'Điều phối hàng đợi bản nháp, duyệt xuất bản/từ chối và sinh hàng loạt.', detail: 'Bản nháp · Duyệt · Sinh bài', href: '/admin/vocab/exercises', status: 'LIVE' },
   { eyebrow: 'Ngân hàng kiểm tra', title: 'Bài kiểm tra Quick-Check', description: 'Quản lý câu hỏi và cấu hình bài kiểm tra theo chủ đề hoặc kỹ năng.', detail: 'Ngân hàng · Câu hỏi · Nhập dữ liệu', href: '/admin/vocab/quiz', status: 'LIVE' },
 ] as const;
 

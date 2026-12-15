@@ -79,8 +79,10 @@ describe('AdminListeningContentDetail Vietnamese localization (S076)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Audio nằm ở test bundle')).toBeTruthy();
-      expect(screen.getByText(/1\/4 đã phát hành/)).toBeTruthy();
+      expect(screen.getByText(/3\/4 loại · 4 khối · 1\/4 đã phát hành/)).toBeTruthy();
     });
+    expect(screen.getAllByText(/khối ·/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\bblock\b/)).toBeNull();
 
     expect(screen.getByRole('navigation', { name: 'Điều hướng phân cấp' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Kho nội dung Listening' })).toBeTruthy();
