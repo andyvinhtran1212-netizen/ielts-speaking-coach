@@ -507,8 +507,15 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     active: false,
     notesRevision: undefined,
   });
+  const prepResetTimerRef = useRef<number | null>(null);
   const earlySkippedRef = useRef(false);
   const [p2PrepAnnouncement, setP2PrepAnnouncement] = useState('');
+  const clearPrepResetTimer = useCallback(() => {
+    if (prepResetTimerRef.current !== null) {
+      window.clearTimeout(prepResetTimerRef.current);
+      prepResetTimerRef.current = null;
+    }
+  }, []);
   const subscribe = useCallback(
     (listener: () => void) => player.subscribeState(listener),
     [player],
@@ -615,9 +622,12 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       ?? p2bRef.current?.querySelector<HTMLElement>('[data-room-slot="part2-prep"]');
     micBox?.scrollIntoView?.({ block: 'nearest' });
   }, [activeState, currentMicState, examRoomMode, notesRevision, player, prepExpired]);
+  useEffect(() => () => clearPrepResetTimer(), [clearPrepResetTimer]);
+
   const prepTimerText = view.part2.prepTimer;
   useEffect(() => {
     if (activeState !== 'p2b') {
+      clearPrepResetTimer();
       prevP2bLiveRef.current = { active: false, notesRevision };
       earlySkippedRef.current = false;
       setP2PrepAnnouncement('');
@@ -627,6 +637,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     const entered = !prev.active || prev.notesRevision !== notesRevision;
     prevP2bLiveRef.current = { active: true, notesRevision };
     if (entered) {
+      clearPrepResetTimer();
       earlySkippedRef.current = false;
       const nextMsg = prepTimerText === '0:30'
         ? 'Còn 30 giây.'
@@ -634,23 +645,27 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           ? 'Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.'
           : 'Bắt đầu 1 phút chuẩn bị. Hết giờ máy sẽ tự ghi âm.';
       if (prev.active) {
-        // Re-entering prep inside p2b (notesRevision reset): force a DOM text mutation.
+        // Re-entering prep inside p2b (notesRevision reset): keep timer in a ref so ordinary
+        // prepTimerText ticks (e.g. '0:59') before timeout fires do not cancel the announcement.
         setP2PrepAnnouncement('');
-        const id = window.setTimeout(() => {
+        prepResetTimerRef.current = window.setTimeout(() => {
+          prepResetTimerRef.current = null;
           if (!earlySkippedRef.current) setP2PrepAnnouncement(nextMsg);
         }, 0);
-        return () => window.clearTimeout(id);
+        return;
       }
       setP2PrepAnnouncement(nextMsg);
       return;
     }
     if (earlySkippedRef.current) return;
     if (prepTimerText === '0:30') {
+      clearPrepResetTimer();
       setP2PrepAnnouncement('Còn 30 giây.');
     } else if (prepTimerText === '0:10') {
+      clearPrepResetTimer();
       setP2PrepAnnouncement('Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.');
     }
-  }, [activeState, notesRevision, prepTimerText]);
+  }, [activeState, clearPrepResetTimer, notesRevision, prepTimerText]);
 
   const showLegacyNarrowNotice = !examRoom
     && (view.frame.fullTestMode === true || view.frame.examRoomSessionMode === 'test_full')
@@ -829,6 +844,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             type="button"
             className="btn-ghost w-full py-3 text-sm font-semibold"
             onClick={() => {
+              clearPrepResetTimer();
               earlySkippedRef.current = true;
               flushSync(() => {
                 setP2PrepAnnouncement('');

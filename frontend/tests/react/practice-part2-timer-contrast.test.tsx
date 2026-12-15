@@ -104,6 +104,10 @@ describe('SPK-P2-TIMER-CONTRAST-1 / D-232 — Part 2 timer data-urgent & prep ar
     act(() => {
       controller.updateView('part2', { prepTimer: '1:00', prepUrgent: false, notesRevision: 2 });
     });
+    // Ordinary tick committing before the reset timeout fires must NOT cancel the announcement.
+    act(() => {
+      controller.updateView('part2', { prepTimer: '0:59', prepUrgent: false });
+    });
     await waitFor(() => {
       expect(seenTransitions).toContain('');
       expect(liveRegion.textContent).toBe('Bắt đầu 1 phút chuẩn bị. Hết giờ máy sẽ tự ghi âm.');
