@@ -1,6 +1,8 @@
 // /help — Trợ giúp (LEARNERCORE-0063 FR-062; sheet TroGiupLanDau screen 1).
 import type { Metadata } from 'next';
 
+import { getFallbackContactEmail } from '@/lib/site-info';
+
 import { HelpPage } from './help-page';
 
 export const metadata: Metadata = {
@@ -9,5 +11,6 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <HelpPage />;
+  const fallbackEmailPromise = getFallbackContactEmail();
+  return <HelpPage fallbackEmailPromise={fallbackEmailPromise} />;
 }
