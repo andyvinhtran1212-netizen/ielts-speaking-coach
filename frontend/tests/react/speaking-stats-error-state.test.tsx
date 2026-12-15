@@ -75,9 +75,12 @@ describe('SPK-STATS-ERROR-STATE-1 (D-210): /speaking stats failure truth', () =>
       throw new Error('network error');
     };
 
-    render(<><SpeakingShell /><SpeakingStats /></>);
+    const { container } = render(<><SpeakingShell /><SpeakingStats /></>);
 
+    expect(document.querySelectorAll('#stats-error')).toHaveLength(1);
+    const statGrid = container.querySelector('#tab-dashboard section.grid')!;
     const errEl = document.getElementById('stats-error')!;
+    expect(statGrid.nextElementSibling).toBe(errEl);
     await waitFor(() => expect(errEl.classList.contains('hidden')).toBe(false));
     expect(errEl.getAttribute('role')).toBe('status');
     expect(errEl.textContent).toBe('Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.');

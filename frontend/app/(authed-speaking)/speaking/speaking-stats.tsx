@@ -72,8 +72,8 @@ function showStatsError(hasCache: boolean) {
   if (hasCache) {
     if (errEl) {
       errEl.setAttribute('role', 'status');
-      errEl.textContent = 'Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.';
       errEl.classList.remove('hidden');
+      errEl.textContent = 'Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.';
     }
     return;
   }
@@ -90,8 +90,8 @@ function showStatsError(hasCache: boolean) {
   $('charts-section')?.classList.add('hidden');
   if (errEl) {
     errEl.setAttribute('role', 'alert');
-    errEl.textContent = 'Không tải được số liệu. Kiểm tra kết nối rồi tải lại trang.';
     errEl.classList.remove('hidden');
+    errEl.textContent = 'Không tải được số liệu. Kiểm tra kết nối rồi tải lại trang.';
   }
 }
 
@@ -459,7 +459,11 @@ export function SpeakingStats() {
         const agg = await api.get('/api/dashboard/init');
         if (dead) return;
         if (agg?.summary) {
-          $('stats-error')?.classList.add('hidden');
+          const errEl = $('stats-error');
+          if (errEl) {
+            errEl.classList.add('hidden');
+            errEl.textContent = '';
+          }
           renderStats(agg.summary);
           renderCharts(agg.sessions || []);
           writeDashCache(uid, agg);
