@@ -706,10 +706,21 @@ def _settle_writing_credit_after_grade(
             credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
 
         rows = (
-            supabase_admin.table("writing_essays").select("review_mode")
+            supabase_admin.table("writing_essays").select("review_mode, sitting_id")
             .eq("id", essay_id).limit(1).execute()
         ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
+            sitting_id = rows[0].get("sitting_id")
+            if sitting_id is not None and str(sitting_id).strip():
+                from services import mock_exam_service
+
+                if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
+                    logger.info(
+                        "[credits] skipping ai_instant delivery for sealed mock essay=%s sitting=%s (reason=mock_sealed)",
+                        essay_id,
+                        sitting_id,
+                    )
+                    return
             if credits.deliver_writing_essay_instant(essay_id) == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
