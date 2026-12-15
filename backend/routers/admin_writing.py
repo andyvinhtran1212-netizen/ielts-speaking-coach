@@ -545,6 +545,12 @@ async def grade_ratings_summary(authorization: str | None = Header(None)):
 _EDITS_INVALID_MESSAGE = "Edits không đúng schema"
 
 
+def _normalize_positive_version(raw) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return None
+    return raw
+
+
 @router.post("/essays/{essay_id}/review-start")
 async def mark_essay_review_start(
     essay_id: UUID,
@@ -593,6 +599,7 @@ async def update_feedback(
     essay_id: UUID,
     edits: dict,
     review_active_seconds: Annotated[Optional[int], Query(ge=0, le=86400)] = None,
+    base_version: Annotated[Optional[int], Query(ge=1)] = None,
     authorization: str | None = Header(None),
 ):
     """Persist admin edits over the AI feedback.
@@ -678,6 +685,17 @@ async def update_feedback(
             ),
         )
 
+    current_version = _normalize_positive_version(review_meta.get("current_version"))
+    if base_version is not None and current_version != base_version:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "stale_version",
+                "message": "Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. Vui lòng tải lại bài trước khi lưu.",
+                "current_version": current_version,
+            },
+        )
+
     blind_mode_active = bool(review_meta.get("blind_grading_active"))
     if blind_mode_active and not essay_service.has_explicit_four_criterion_bands(edits):
         raise HTTPException(
@@ -738,6 +756,7 @@ async def update_feedback(
     )
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
+    resulting_version = current_version
     if edited:
         upsert_kwargs: dict = {"edited_by": admin["id"]}
         if active_seconds is not None:
@@ -747,7 +766,12 @@ async def update_feedback(
                 "review_active_seconds": active_seconds,
                 "review_minutes": round(active_seconds / 60.0, 2),
             }
-        essay_service.upsert_composed_version(str(essay_id), validated, **upsert_kwargs)
+        new_version = essay_service.upsert_composed_version(
+            str(essay_id), validated, **upsert_kwargs
+        )
+        normalized_new = _normalize_positive_version(new_version)
+        if normalized_new is not None:
+            resulting_version = normalized_new
 
     # Audit/badge fields stay on writing_essays (orthogonal to the version):
     # is_manually_edited drives the "✏ Đã sửa thủ công" badge; last_edited_*
@@ -803,6 +827,7 @@ async def update_feedback(
         "essay_id":           str(essay_id),
         "status":             "reviewed",
         "is_manually_edited": edited or bool(r.data[0].get("is_manually_edited")),
+        "current_version":    resulting_version,
     }
     if active_seconds is not None:
         resp["review_active_seconds"] = active_seconds

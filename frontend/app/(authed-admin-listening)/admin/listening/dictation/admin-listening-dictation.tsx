@@ -202,7 +202,7 @@ function WordTrend({ title, rows, emptyNote }: { title: string; rows: Array<{ la
 function ReportRow({ row, lookupFailed, selected, onSelect }: { row: Row; lookupFailed: boolean; selected: boolean; onSelect: (id: string) => void }) {
   return <tr data-session-id={row.id} aria-current={selected ? 'true' : undefined}>
     <td data-label="Hoàn thành"><time dateTime={row.completedAt || row.createdAt || undefined}>{formatDictationReportDate(row.completedAt || row.createdAt)}</time><code>{row.id}</code></td>
-    <td data-label="Học viên"><strong>{lookupFailed ? '⚠ Lookup failed' : row.user.displayName || row.user.email || 'Học viên không còn liên kết'}</strong><small>{lookupFailed ? row.user.id : row.user.email || row.user.id}</small></td>
+    <td data-label="Học viên"><strong>{lookupFailed ? '⚠ Không tra được' : row.user.displayName || row.user.email || 'Học viên không còn liên kết'}</strong><small>{lookupFailed ? row.user.id : row.user.email || row.user.id}</small></td>
     <td data-label="Test & phần"><strong>{row.testId || 'Test đã xóa'}</strong><small>{row.sectionTitle || (row.sectionNumber == null ? 'Không rõ phần' : `Phần ${row.sectionNumber}`)}</small></td>
     <td data-label="Câu hoàn hảo"><strong>{row.correctCount ?? '—'}/{row.totalSentences ?? '—'}</strong><small>điểm câu = 100%</small></td>
     <td data-label="Độ chính xác"><strong className={`aldict-accuracy ${accuracyTone(row.accuracy)}`}>{accuracyText(row.accuracy)}</strong><small>{accuracyLabel(row.accuracy)}</small><small>{dictationPolicyLabel(row.gradingVersion)}</small></td>
@@ -222,7 +222,7 @@ function ReportDetail({ state, expectedKey, headingRef, onClose }: { state: Deta
 }
 
 function DetailBody({ detail }: { detail: Detail }) {
-  const userName = detail.associationLookupFailed ? '⚠ Lookup failed' : detail.user.displayName || detail.user.email || detail.user.id;
+  const userName = detail.associationLookupFailed ? '⚠ Không tra được' : detail.user.displayName || detail.user.email || detail.user.id;
   return <>
     <p>{dictationPolicyLabel(detail.gradingVersion)}</p>
     {detail.associationLookupFailed && <div className="alc-banner is-warning" role="alert"><strong>Lookup học viên thất bại</strong><span>Không đọc được danh tính canonical cho phiên này; evidence vẫn được giữ nguyên.</span></div>}

@@ -28,3 +28,21 @@ export function coursesHref(slug, opts = {}) {
   if (!enabled) return fallback;
   return slug ? `/courses/${encodeURIComponent(slug)}` : '/courses';
 }
+
+/**
+ * Enrollment link for a specific course slug when public commerce is enabled.
+ * @param {string | null | undefined} slug
+ * @param {{ flag?: string }} [opts]
+ * @returns {string | null}
+ */
+export function courseEnrollHref(slug, opts = {}) {
+  const clean = typeof slug === 'string' ? slug.trim() : '';
+  if (!clean) return null;
+  const base = 'flag' in opts ? coursesHref(clean, { flag: opts.flag }) : coursesHref(clean);
+  return base ? `${base}/enroll` : null;
+}
+
+/** @param {string} slug */
+export function courseHubHref(slug) {
+  return `/course?product=${encodeURIComponent(slug)}`;
+}

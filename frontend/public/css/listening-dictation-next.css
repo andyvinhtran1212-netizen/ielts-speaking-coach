@@ -67,6 +67,10 @@
 .dict-next-stage textarea:focus,
 .dict-next-modal textarea:focus { outline: 2px solid var(--av-brand-teal-700); outline-offset: 2px; }
 .dict-next-stage textarea:disabled { opacity: .72; }
+.dict-next-keyhint { display: none; margin: 8px 0 0; color: var(--av-text-muted); font-size: 12px; line-height: 1.5; }
+@media (pointer: fine) {
+  .dict-next-keyhint { display: block; }
+}
 .dict-next-hints { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 14px; }
 .dict-next-hints span { color: var(--av-text-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
 .dict-next-hints b { padding: 4px 8px; border-radius: 999px; background: var(--av-surface-card); color: var(--av-text-secondary); font-size: 12px; }

@@ -1234,6 +1234,14 @@ Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab
 |---|---|
 | `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
 
+## Admin Listening Audit failure & GET-only retry behavioral replacement — 2026-12-15 (ADMIN-LABELS-LEFTOVER-1 / D-239 / PR #3305)
+
+Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening)/admin/listening/audit/admin-listening-audit.tsx` localized the lookup failure pill (`"Không tra được"`) and failed-items retry button (`"Thử lại N mục lỗi"`). Per `TESTPOLICY-0057`, the two stale `.tsx` UI-string source-reading regexes in `frontend/tests/admin-listening-audit-next-behavior.test.mjs:154-155` were retired (while keeping the GET-only negative write-method guard) and replaced by an executable React Testing Library test in `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx`:
+
+| Retired source regex (`admin-listening-audit-next-behavior.test.mjs:154-155`) | Replacement (renders `<AdminListeningAudit />` and retries failed audit GET) |
+|---|---|
+| `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
+
 ## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
 
 Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
