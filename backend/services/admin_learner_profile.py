@@ -88,12 +88,13 @@ def _iso(value: Any) -> Optional[str]:
 # ── 1 · Alerts ─────────────────────────────────────────────────────────────
 
 def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
-           failed_sources: Optional[list[str]] = None) -> dict[str, Any]:
+           failed_sources: Optional[list[str]] = None,
+           hide_test: bool = False) -> dict[str, Any]:
     """Raises when the thresholds or the class work cannot be read: an
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
         raise RuntimeError("thresholds unavailable")
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now)
+    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test)
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
     if failed_sources is not None:

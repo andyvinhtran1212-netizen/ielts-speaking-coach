@@ -386,7 +386,8 @@ def _speaking_bands(user_id: str) -> list[float]:
 
 def summary(person: Person, thresholds: Optional[dict[str, Optional[int]]],
             *, now: Optional[datetime] = None,
-            cohort_ids: Optional[frozenset[str]] = None) -> tuple[dict[str, Any], list[str]]:
+            cohort_ids: Optional[frozenset[str]] = None,
+            hide_test: bool = False) -> tuple[dict[str, Any], list[str]]:
     """``(summary, sources_failed)``. A failed source leaves its field
     ``null`` (and is named); an empty one is an empty list, never a guess.
 
@@ -419,7 +420,10 @@ def summary(person: Person, thresholds: Optional[dict[str, Optional[int]]],
             rows = history[person.student_id].overdue
             if overdue is not None:
                 overdue = {"count": len(rows), "latest_title": rows[0]["title"] if rows else None}
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now, history=history)
+    result = learner_attention.compute(
+        [person.attention_input()], thresholds, now=now, history=history,
+        hide_test=hide_test, include_band_drop=(cohort_ids is None),
+    )
     failed += result.sources_failed
 
     bands: dict[str, Optional[list[float]]] = {"writing": [], "speaking": []}

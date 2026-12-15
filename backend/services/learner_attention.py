@@ -348,7 +348,7 @@ def _read_speaking_scores(
     *,
     hide_test: bool = False,
 ) -> dict[str, list[float]]:
-    grouped: dict[str, list[tuple[datetime, float]]] = {}
+    grouped: dict[str, list[tuple[datetime, str, float]]] = {}
     unique_ids = list(dict.fromkeys(str(uid) for uid in user_ids if uid))
     for offset in range(0, len(unique_ids), _ID_CHUNK):
         chunk = unique_ids[offset:offset + _ID_CHUNK]
@@ -362,6 +362,7 @@ def _read_speaking_scores(
             .is_("full_test_attempt_id", "null")
             .gte("started_at", cutoff_iso)
             .order("started_at", desc=True)
+            .order("id", desc=True)
         ))
         for row in rows:
             if hide_test and test_data_visibility.is_test_label(row.get("topic")):
@@ -370,26 +371,91 @@ def _read_speaking_scores(
             band = _float_band(row.get("overall_band"))
             started = _parse(row.get("started_at"))
             if uid and band is not None and started is not None:
-                grouped.setdefault(uid, []).append((started, band))
+                grouped.setdefault(uid, []).append((started, str(row.get("id") or ""), band))
     out: dict[str, list[float]] = {}
     for uid, items in grouped.items():
-        items.sort(key=lambda pair: pair[0], reverse=True)
-        out[uid] = [band for _, band in items[:_BAND_WINDOW_COUNT]]
+        items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        out[uid] = [band for _, _, band in items[:_BAND_WINDOW_COUNT]]
     return out
 
 
-def _read_writing_scores(student_ids: list[str], cutoff_iso: str) -> dict[str, list[float]]:
-    grouped: dict[str, list[tuple[datetime, float]]] = {}
+def _hidden_writing_essay_ids(rows: list[dict]) -> set[str]:
+    """Essay ids whose prompt text, prompt title, or assignment name is QA/test data."""
+    hidden: set[str] = set()
+    remaining_ids: list[str] = []
+    self_prompt_by_essay: dict[str, str] = {}
+    for row in rows:
+        eid = str(row.get("id") or "")
+        if not eid:
+            continue
+        embedded_prompt = row.get("writing_prompts")
+        embedded_title = embedded_prompt.get("title") if isinstance(embedded_prompt, dict) else None
+        if test_data_visibility.is_test_label(
+            row.get("prompt_text"), row.get("prompt_title"), embedded_title,
+        ):
+            hidden.add(eid)
+            continue
+        remaining_ids.append(eid)
+        if row.get("self_practice_prompt_id"):
+            self_prompt_by_essay[eid] = str(row["self_practice_prompt_id"])
+
+    assignment_by_essay: dict[str, dict[str, str]] = {}
+    for offset in range(0, len(remaining_ids), _ID_CHUNK):
+        chunk = remaining_ids[offset:offset + _ID_CHUNK]
+        for wa in _paged(lambda c=chunk: (
+            supabase_admin.table("writing_assignments")
+            .select("id, essay_id, name, prompt_id")
+            .in_("essay_id", c)
+            .order("id")
+        )):
+            eid = str(wa.get("essay_id") or "")
+            if not eid:
+                continue
+            assignment_by_essay[eid] = {
+                "name": str(wa.get("name") or ""),
+                "prompt_id": str(wa.get("prompt_id") or ""),
+            }
+
+    prompt_ids = [
+        pid for pid in (
+            list(self_prompt_by_essay.values())
+            + [info["prompt_id"] for info in assignment_by_essay.values() if info["prompt_id"]]
+        )
+        if pid
+    ]
+    prompt_titles = _writing_prompt_titles(prompt_ids) if prompt_ids else {}
+
+    for eid in remaining_ids:
+        wa_info = assignment_by_essay.get(eid) or {}
+        prompt_id = self_prompt_by_essay.get(eid) or wa_info.get("prompt_id") or ""
+        if test_data_visibility.is_test_label(
+            wa_info.get("name"),
+            prompt_titles.get(prompt_id) if prompt_id else None,
+        ):
+            hidden.add(eid)
+    return hidden
+
+
+def _read_writing_scores(
+    student_ids: list[str],
+    cutoff_iso: str,
+    *,
+    hide_test: bool = False,
+) -> dict[str, list[float]]:
+    grouped: dict[str, list[tuple[datetime, str, float]]] = {}
     unique_ids = list(dict.fromkeys(str(sid) for sid in student_ids if sid))
+    candidate_rows: list[dict] = []
     for offset in range(0, len(unique_ids), _ID_CHUNK):
         chunk = unique_ids[offset:offset + _ID_CHUNK]
-        rows = _paged(lambda c=chunk: (
-            run_committed_essay_filtered(
-                lambda extra, flt: apply_committed_essay_filter(
+        rows = run_committed_essay_filtered(
+            lambda extra, flt, c=chunk: _paged(
+                lambda c=c, extra=extra, flt=flt: apply_committed_essay_filter(
                     supabase_admin.table("writing_essays")
                     .select(
-                        f"id, student_id, status, is_flagged, delivered_at{extra}, "
-                        "writing_feedback:writing_feedback_current(overall_band_score)"
+                        "id, student_id, status, is_flagged, delivered_at"
+                        + (", prompt_text" if hide_test else "")
+                        + (f"{extra}, self_practice_prompt_id" if (hide_test and extra) else extra)
+                        + ", writing_feedback:writing_feedback_current(overall_band_score)"
                     )
                     .in_("student_id", c)
                     .eq("status", "delivered")
@@ -397,23 +463,31 @@ def _read_writing_scores(student_ids: list[str], cutoff_iso: str) -> dict[str, l
                     .is_("sitting_id", "null")
                     .gte("delivered_at", cutoff_iso),
                     flt,
-                ).order("delivered_at", desc=True)
+                )
+                .order("delivered_at", desc=True)
+                .order("id", desc=True)
             )
-        ))
+        )
         for row in filter_committed_essays(rows):
             if row.get("is_flagged"):
                 continue
-            sid = str(row.get("student_id") or "")
-            delivered = _parse(row.get("delivered_at"))
-            fb = row.get("writing_feedback")
-            fb = fb[0] if isinstance(fb, list) and fb else fb
-            band = _float_band(fb.get("overall_band_score")) if isinstance(fb, dict) else None
-            if sid and band is not None and delivered is not None:
-                grouped.setdefault(sid, []).append((delivered, band))
+            candidate_rows.append(row)
+
+    hidden_ids = _hidden_writing_essay_ids(candidate_rows) if (hide_test and candidate_rows) else set()
+    for row in candidate_rows:
+        if str(row.get("id") or "") in hidden_ids:
+            continue
+        sid = str(row.get("student_id") or "")
+        delivered = _parse(row.get("delivered_at"))
+        fb = row.get("writing_feedback")
+        fb = fb[0] if isinstance(fb, list) and fb else fb
+        band = _float_band(fb.get("overall_band_score")) if isinstance(fb, dict) else None
+        if sid and band is not None and delivered is not None:
+            grouped.setdefault(sid, []).append((delivered, str(row.get("id") or ""), band))
     out: dict[str, list[float]] = {}
     for sid, items in grouped.items():
-        items.sort(key=lambda pair: pair[0], reverse=True)
-        out[sid] = [band for _, band in items[:_BAND_WINDOW_COUNT]]
+        items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        out[sid] = [band for _, _, band in items[:_BAND_WINDOW_COUNT]]
     return out
 
 
@@ -432,7 +506,7 @@ _UNREAD = object()
 
 def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, Optional[int]]],
             *, now: Optional[datetime] = None, history: Any = _UNREAD,
-            hide_test: bool = False) -> AttentionResult:
+            hide_test: bool = False, include_band_drop: bool = True) -> AttentionResult:
     """Reasons for each learner.
 
     ``learners``: ``{key, student_id?, user_id?, last_active_at?,
@@ -440,7 +514,8 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
     ``None`` when they could not be read (then nothing is decided and
     ``thresholds`` is reported failed). ``history``: an :func:`assignment_history`
     result the caller already read, or ``None`` when that read failed; by
-    default it is read here.
+    default it is read here. ``include_band_drop``: ``False`` for teacher-scoped
+    reads (FR-102) so unscoped practice bands are never disclosed.
     """
     now = now or datetime.now(timezone.utc)
     people = list(learners)
@@ -466,7 +541,7 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
     band_drop_undecided: set[str] = set()
     late_n = thresholds.get("late_streak_count")
     idle_days = thresholds.get("inactive_days")
-    drop_tenths = thresholds.get("band_drop_tenths")
+    drop_tenths = thresholds.get("band_drop_tenths") if include_band_drop else None
 
     speaking_scores: dict[str, list[float]] = {}
     writing_scores: dict[str, list[float]] = {}
@@ -484,7 +559,7 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
                 failed.append("speaking")
         if student_ids:
             try:
-                writing_scores = _read_writing_scores(student_ids, cutoff_iso)
+                writing_scores = _read_writing_scores(student_ids, cutoff_iso, hide_test=hide_test)
             except Exception as exc:
                 logger.warning("learner_attention: writing scores unavailable (%s)", type(exc).__name__)
                 scores_failed.add("writing")
