@@ -766,6 +766,7 @@ def test_patch_feedback_records_active_seconds_when_started_at_was_null():
         "essay_id": _ESSAY_ID,
         "status": "reviewed",
         "is_manually_edited": True,
+        "current_version": 2,
         "review_active_seconds": 420,
         "review_minutes": 7.0,
     }
