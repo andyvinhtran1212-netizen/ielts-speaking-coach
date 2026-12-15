@@ -441,7 +441,7 @@ def _attention(ctx: _Ctx) -> learner_attention.AttentionResult:
             logger.warning("staff_attention: block=assignment_history failed (%s)", type(exc).__name__)
             history = None
         return learner_attention.compute([p.attention_input() for p in people], ctx.thresholds,
-                                         now=ctx.now, history=history)
+                                         now=ctx.now, history=history, hide_test=ctx.hide_test)
     return ctx.memo("attention", read)
 
 

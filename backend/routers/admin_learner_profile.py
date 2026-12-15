@@ -60,15 +60,17 @@ async def get_learner_overview(ref: str, authorization: str | None = Header(defa
     thresholds = await _thresholds()
     now = datetime.now(timezone.utc)
     failed: list[str] = []
+    alert_failed: list[str] = []
     alerts, goal, continuity, assigned, scores, due_notes = await asyncio.gather(
-        _block("alerts", lambda: profile.alerts(person, thresholds, now=now), failed),
+        _block("alerts", lambda: profile.alerts(person, thresholds, now=now, failed_sources=alert_failed), failed),
         _block("goal", lambda: profile.goal(person), failed),
         _block("continuity", lambda: profile.continuity(person, now=now), failed),
         _block("assigned", lambda: profile.assigned(person, now=now), failed),
         _block("scores", lambda: profile.scores(person), failed),
         _block("care_notes", lambda: care_notes.due(person), failed),
     )
-    if (assigned and assigned["undecided"]) or (alerts and alerts["undecided"]):
+    failed.extend(alert_failed)
+    if (assigned and assigned["undecided"]) or (alerts and "late_streak" in alerts["undecided"]):
         failed.append("assignments")
     return {"alerts": alerts, "goal": goal, "continuity": continuity, "assigned": assigned,
             "scores": scores, "side": profile.side(due_notes), "sources_failed": sorted(set(failed))}

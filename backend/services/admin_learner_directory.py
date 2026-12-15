@@ -65,7 +65,9 @@ class Person:
         return (user.get("display_name") or "").strip() or (user.get("email") or "")
 
     def attention_input(self) -> dict[str, Any]:
-        return {"key": self.ref, "student_id": self.student_id, "has_account": self.user is not None,
+        return {"key": self.ref, "student_id": self.student_id,
+                "user_id": str(self.user["id"]) if self.user else None,
+                "has_account": self.user is not None,
                 "last_active_at": (self.user or {}).get("last_seen_at"),
                 "account_created_at": (self.user or {}).get("created_at")}
 
@@ -264,9 +266,14 @@ def directory(*, q: Optional[str], cohort_id: Optional[str], archived: bool, att
     people.sort(key=sort_key)
     undecided: list[str] = []
     if attention:
-        result = learner_attention.compute([p.attention_input() for p in people], thresholds)
+        result = learner_attention.compute(
+            [p.attention_input() for p in people], thresholds, hide_test=hide_test
+        )
         failed += result.sources_failed
-        if result.unread:
+        if result.unread or (
+            attention == "band_drop"
+            and ("speaking" in result.sources_failed or "writing" in result.sources_failed)
+        ):
             raise HTTPException(503, {"code": "attention_unavailable",
                                       "message": "Chưa tính được danh sách cần chú ý. Thử lại sau ít phút."})
 
@@ -283,7 +290,9 @@ def directory(*, q: Optional[str], cohort_id: Optional[str], archived: bool, att
         page_people = people[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     else:
         page_people = people[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
-        result = learner_attention.compute([p.attention_input() for p in page_people], thresholds)
+        result = learner_attention.compute(
+            [p.attention_input() for p in page_people], thresholds, hide_test=hide_test
+        )
         failed += result.sources_failed
 
     items = [learner_row(p, None if cohorts is None else cohorts.get(p.student_id or "", []),

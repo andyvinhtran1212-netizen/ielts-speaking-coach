@@ -63,6 +63,7 @@ export const BLOCK_LABEL = {
 export const ALERT_LABEL = {
   late_streak: 'nộp trễ liên tiếp',
   inactive: 'không hoạt động',
+  band_drop: 'điểm tụt',
   course_expiring: 'quyền khoá sắp hết hạn',
   low_credits: 'sắp hết lượt chấm',
 };

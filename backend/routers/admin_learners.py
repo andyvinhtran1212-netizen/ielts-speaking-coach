@@ -58,7 +58,7 @@ async def list_learners(
     cohort_id: Optional[UUID] = Query(default=None),
     kind: Optional[Literal["offline", "online", "both", "none"]] = Query(default=None),
     status: Optional[Literal["active", "expiring", "expired", "archived"]] = Query(default=None),
-    attention: Optional[Literal["any", "late_streak", "inactive", "expiring", "low_credits"]] = Query(default=None),
+    attention: Optional[Literal["any", "late_streak", "inactive", "band_drop", "expiring", "low_credits"]] = Query(default=None),
     credits_max: Optional[int] = Query(default=None, ge=0),
     role: str = Query(default="user,student", max_length=64),
     page: int = Query(default=1, ge=1, le=10_000),

@@ -46,6 +46,7 @@ _FINISHED = (None, "completed", "time_cap")   # quiz_sessions.ended_by of a fini
 _ACTIONS = {
     "late_streak": "Xem bài được giao",
     "inactive": "Gửi nhắc",
+    "band_drop": "Xem bài làm",
     "course_expiring": "Xem khoá và quyền",
     "low_credits": "Xem lượt chấm",
 }
@@ -86,7 +87,8 @@ def _iso(value: Any) -> Optional[str]:
 
 # ── 1 · Alerts ─────────────────────────────────────────────────────────────
 
-def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict[str, Any]:
+def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
+           failed_sources: Optional[list[str]] = None) -> dict[str, Any]:
     """Raises when the thresholds or the class work cannot be read: an
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
@@ -94,6 +96,8 @@ def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict
     result = learner_attention.compute([person.attention_input()], thresholds, now=now)
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
+    if failed_sources is not None:
+        failed_sources.extend(result.sources_failed)
     reasons = result.reasons.get(person.ref, [])
     fired = {r["code"] for r in reasons}
     checked: list[str] = []
@@ -101,10 +105,16 @@ def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict
     # undecided: it is neither open nor checked off, and the other reasons
     # still show.
     undecided = ["late_streak"] if person.ref in result.undecided else []
-    if thresholds.get("late_streak_count") is not None and person.student_id and not undecided:
+    if person.ref in result.band_drop_undecided:
+        undecided.append("band_drop")
+    if thresholds.get("late_streak_count") is not None and person.student_id and "late_streak" not in undecided:
         checked.append("late_streak")
     if thresholds.get("inactive_days") is not None and person.user is not None:
         checked.append("inactive")
+    if (thresholds.get("band_drop_tenths") is not None
+            and (person.user is not None or person.student_id is not None)
+            and "band_drop" not in undecided):
+        checked.append("band_drop")
     return {
         "open": [{"code": r["code"], "text": r["text"], "action": _ACTIONS[r["code"]]} for r in reasons],
         "checked_off": [code for code in checked if code not in fired],
