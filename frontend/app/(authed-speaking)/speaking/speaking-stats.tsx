@@ -67,6 +67,34 @@ function renderStats(summary: any) {
   $('charts-section')?.classList.toggle('hidden', none);
 }
 
+function showStatsError(hasCache: boolean) {
+  const errEl = $('stats-error');
+  if (hasCache) {
+    if (errEl) {
+      errEl.setAttribute('role', 'status');
+      errEl.textContent = 'Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+
+  for (const id of ['stat-band', 'stat-total', 'stat-last-date', 'stat-streak']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  for (const id of ['stat-band-sub', 'stat-last-topic']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  $('dashboard-empty')?.classList.add('hidden');
+  $('charts-section')?.classList.add('hidden');
+  if (errEl) {
+    errEl.setAttribute('role', 'alert');
+    errEl.textContent = 'Không tải được số liệu. Kiểm tra kết nối rồi tải lại trang.';
+    errEl.classList.remove('hidden');
+  }
+}
+
 // ── Lịch sử ─────────────────────────────────────────────────────────────────
 
 function renderHistory(sessions: any[], total: number | undefined, st: HistoryState) {
@@ -426,18 +454,22 @@ export function SpeakingStats() {
       // Khu ngữ pháp fetch riêng — hỏng nó không được kéo sập số liệu.
       loadGrammarDashboard(api, isDead);
 
+      const hasCache = Boolean(cached?.summary);
       try {
         const agg = await api.get('/api/dashboard/init');
         if (dead) return;
         if (agg?.summary) {
+          $('stats-error')?.classList.add('hidden');
           renderStats(agg.summary);
           renderCharts(agg.sessions || []);
           writeDashCache(uid, agg);
+        } else if (agg !== null) {
+          showStatsError(hasCache);
         }
+        // agg === null (401): api.js đã mở hộp phiên hết hạn tại chỗ hoặc chuyển trang.
       } catch {
-        // Không có số liệu ⇒ vẫn phải giải quyết khung xương, nếu không nó
-        // nhấp nháy mãi. `{}` cho mọi ô về '—'/0 và mở khối "chưa có gì".
-        if (!dead) renderStats({});
+        // Không gọi renderStats({}) — giữ cache nếu có hoặc hiện trạng thái lỗi thay vì giả người mới.
+        if (!dead) showStatsError(hasCache);
       }
 
       await loadHistory(st, isDead);

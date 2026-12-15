@@ -12,8 +12,7 @@
 // PR hành vi, giống khuôn `home-behavior.tsx`. Danh sách đầy đủ nằm trong mô tả
 // PR để không cái nào rơi mất.
 //
-// TRẠNG THÁI: MỚI CÓ VỎ. Chưa có tầng hành vi, chưa có ai trỏ tới route này, và
-// `/pages/speaking.html` vẫn là canonical.
+// TRẠNG THÁI: đã nối đầy đủ hành vi (`speaking-behavior.tsx`, `speaking-stats.tsx`).
 
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
@@ -90,6 +89,8 @@ export function SpeakingShell() {
 
           </section>
 
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
+
           {/* Sprint 8.1 — "Tiếp tục luyện tập" banner (#continue-cta) retired.
                Re-entering practice now happens through the unified "Bắt đầu
                luyện tập" mode-card grid below. The session-resume affordance
@@ -138,6 +139,8 @@ export function SpeakingShell() {
             </div>
           </section>
 
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
+
           <SpeakingWeakPhonemesCard />
           <SpeakingPaceTrendCard />
 
@@ -171,6 +174,8 @@ export function SpeakingShell() {
               </a>
             </div>
           </section>
+
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
 
           {/* ── PART 2b: Grammar Dashboard ──────────────────────── */}
           <section id="grammar-dashboard-section" className="grammar-section mb-8">
@@ -228,6 +233,8 @@ export function SpeakingShell() {
               <p className="text-xs" style={{ color: "var(--av-text-muted)" }}>Hoàn thành một buổi luyện để nhận phản hồi ngữ pháp cá nhân hoá.</p>
             </div>
           </section>
+
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
 
           {/* ── PART 2c: Vocab updates — RETIRED (Phase 1, My Vocabulary removal) ──
             The "Cập nhật từ vựng gần đây" widget was removed together with the
@@ -332,6 +339,8 @@ export function SpeakingShell() {
             {/* Pagination (Phase 2.5) — hidden when no filters applied */}
             <div id="history-pagination" className="hidden mt-4" style={{ display: "none", justifyContent: "center", alignItems: "center", gap: "8px", fontSize: "13px", color: "var(--av-text-secondary)" }}></div>
           </section>
+
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
 
         </div>{/* /inner padding wrapper */}
         </div>{/* /tab-dashboard */}
