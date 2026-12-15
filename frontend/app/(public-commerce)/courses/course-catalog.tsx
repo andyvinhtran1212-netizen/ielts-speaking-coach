@@ -97,7 +97,7 @@ function RowActions({ item, state, primary }: { item: CourseItem; state: RowStat
     return (
       <div className={styles.actions}>
         {view}
-        <div className={styles.alert}><OpenAlertToggle slug={item.slug} /></div>
+        <div className={styles.alert}><OpenAlertToggle slug={item.slug} variant="card" /></div>
       </div>
     );
   }
