@@ -15353,6 +15353,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/pace-trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pace Trend */
+        get: operations["get_pace_trend_api_speaking_pace_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -24121,6 +24138,40 @@ export interface components {
             /** Credits Left */
             credits_left: number | null;
             credits_carried: components["schemas"]["CreditsCarried"] | null;
+        };
+        /** PaceTrendPart */
+        PaceTrendPart: {
+            /** Part */
+            part: number;
+            current?: components["schemas"]["PaceWindowStats"] | null;
+            previous?: components["schemas"]["PaceWindowStats"] | null;
+        };
+        /** PaceTrendResponse */
+        PaceTrendResponse: {
+            /**
+             * Current Days
+             * @default 30
+             */
+            current_days: number;
+            /**
+             * Previous Days
+             * @default 30
+             */
+            previous_days: number;
+            /**
+             * Min Samples
+             * @default 5
+             */
+            min_samples: number;
+            /** Parts */
+            parts?: components["schemas"]["PaceTrendPart"][];
+        };
+        /** PaceWindowStats */
+        PaceWindowStats: {
+            /** Median Wpm */
+            median_wpm: number;
+            /** Sample Count */
+            sample_count: number;
         };
         /** PaperPolicyDependency */
         PaperPolicyDependency: {
@@ -56378,6 +56429,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WeakPhonemesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pace_trend_api_speaking_pace_trend_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaceTrendResponse"];
                 };
             };
             /** @description Validation Error */
