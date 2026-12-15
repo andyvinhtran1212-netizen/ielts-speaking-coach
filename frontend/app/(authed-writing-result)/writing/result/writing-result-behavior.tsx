@@ -17,7 +17,10 @@ import {
   selectWritingTips,
   writingBandLabel,
   writingTipPreview,
+  writingUpgradeSaveRows,
 } from '@/lib/writing-result-model.mjs';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
+import { useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import { fixLink } from '@/lib/fix-link-model.mjs';
 import { selfPracticeRetryHref } from '@/lib/writing-self-practice-model.mjs';
 import { pendingProgress } from '@/lib/result-pending-model.mjs';
@@ -388,6 +391,16 @@ function WritingResultReady({
     const value = sectionValue(key);
     return <Section sectionKey={key} title={title} value={value} hidden={shouldHide(key, value)} />;
   };
+  const lexicalValue = sectionValue('lexical');
+  const lexicalHidden = shouldHide('lexical', lexicalValue);
+  const upgradeSaveRows = useMemo(
+    () => (lexicalHidden ? [] : writingUpgradeSaveRows(lexicalValue)),
+    [lexicalHidden, lexicalValue],
+  );
+  const vocabBank = useReviewVocabBank(
+    Boolean(accountKey) && !lexicalHidden && upgradeSaveRows.length > 0,
+    accountKey,
+  );
 
   const retryHref = selfPracticeRetryHref(essay);
   const showClassNext = Boolean(fromMyClass && !v2 && accountKey);
@@ -569,7 +582,26 @@ function WritingResultReady({
               </TabPanel>
               <TabPanel active={tab === 'loi'} panel="loi">{section('mistakes', '❌ Lỗi cần sửa')}{section('recurring', '🔁 Lỗi lặp lại')}</TabPanel>
               <TabPanel active={tab === 'nangcao'} panel="nangcao">
-                {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
+                {section('lexical', '📚 Từ vựng')}
+                {!lexicalHidden && vocabBank && upgradeSaveRows.length > 0 ? (
+                  <section id="section-lexical-save" className="grade-section" aria-labelledby="lexical-save-title">
+                    <header className="section-header"><h2 id="lexical-save-title">Lưu từ gợi ý vào sổ từ</h2></header>
+                    <div className="section-content">
+                      <ul className="lexical-save-list">
+                        {upgradeSaveRows.map((row) => (
+                          <li className="lexical-save-row" key={row.entry.headword.toLowerCase()}>
+                            <span className="lexical-save-word">
+                              {row.entry.headword}
+                              {row.original ? ` (thay cho "${row.original}")` : ''}
+                            </span>
+                            <ReviewVocabSaveButton bank={vocabBank} entry={row.entry} contextSentence={null} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </section>
+                ) : null}
+                {section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
               </TabPanel>
               <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}{section('ai-content', '🤖 AI Detection')}</TabPanel>
               {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Ghi chú của giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
