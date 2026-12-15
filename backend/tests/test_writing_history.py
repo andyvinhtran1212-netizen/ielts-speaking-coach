@@ -43,12 +43,17 @@ def _mock_db_returning(rows: list[dict] | None = None, *, raises: Exception | No
     """Build a mock supabase_admin whose chained query returns `rows`
     (or raises on .execute() if `raises` is set)."""
     mock_db = MagicMock()
-    # R2a soft-delete: the service now chains .eq().is_("writing_essays.deleted_at","null").order().limit()
-    chain = mock_db.table.return_value.select.return_value.eq.return_value.is_.return_value.order.return_value.limit.return_value
+    query = MagicMock()
+    mock_db.table.return_value = query
+    query.select.return_value = query
+    query.eq.return_value = query
+    query.is_.return_value = query
+    query.order.return_value = query
+    query.limit.return_value = query
     if raises is not None:
-        chain.execute.side_effect = raises
+        query.execute.side_effect = raises
     else:
-        chain.execute.return_value = MagicMock(data=rows or [])
+        query.execute.return_value = MagicMock(data=rows or [])
     return mock_db
 
 
@@ -284,6 +289,22 @@ def test_band_trajectory_db_failure():
     with patch("services.writing_history.supabase_admin",
                _mock_db_returning(raises=RuntimeError("DB down"))):
         assert get_band_trajectory("student-uuid") is None
+
+
+def test_band_trajectory_filters_delivered_and_visible_subbands():
+    """M3.3: band trajectory must exclude undelivered and hide_subbands=True essays."""
+    rows = [_row(b) for b in (6.5, 6.0, 6.0, 5.5, 5.5)]
+    mock_db = _mock_db_returning(rows)
+    with patch("services.writing_history.supabase_admin", mock_db):
+        result = get_band_trajectory("student-uuid")
+
+    assert result is not None
+    query = mock_db.table.return_value
+    eq_args = [call.args for call in query.eq.call_args_list]
+    assert ("writing_essays.student_id", "student-uuid") in eq_args
+    assert ("writing_essays.status", "delivered") in eq_args
+    assert ("writing_essays.hide_subbands", False) in eq_args
+    query.is_.assert_any_call("writing_essays.deleted_at", "null")
 
 
 # ── Phase 1.5b — formatter integration ───────────────────────────────

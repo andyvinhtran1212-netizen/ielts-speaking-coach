@@ -249,6 +249,8 @@ def get_band_trajectory(student_id: str) -> dict | None:
                 "writing_essays!inner(student_id)"
             )
             .eq("writing_essays.student_id", student_id)
+            .eq("writing_essays.status", "delivered")
+            .eq("writing_essays.hide_subbands", False)
             .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from band trajectory
             .order("created_at", desc=True)
             .limit(HISTORY_WINDOW)

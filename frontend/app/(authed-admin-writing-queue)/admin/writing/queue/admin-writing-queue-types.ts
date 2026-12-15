@@ -9,4 +9,4 @@ export type QueueRow = {
 };
 export type QueueCohort = { id: string; name: string };
 export type QueueBanner = null | { kind: 'success' | 'error'; text: string };
-export type QueueConfirm = null | { kind: 'deliver'; ids: string[] } | { kind: 'skip' | 'grade'; row: QueueRow };
+export type QueueConfirm = null | { kind: 'deliver'; ids: string[]; hideSubbands: boolean } | { kind: 'skip' | 'grade'; row: QueueRow };

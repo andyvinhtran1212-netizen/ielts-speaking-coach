@@ -201,7 +201,9 @@ export function normalizeBulkDelivery(raw, expectedIds) {
   if (Number(data.delivered_count) !== delivered.length || Number(data.skipped_count) !== skipped.length ||
       new Set(accounted).size !== accounted.length || accounted.length !== expected.length ||
       accounted.some((id) => !expected.includes(id)) || expected.some((id) => !accounted.includes(id))) return null;
-  return { delivered, skipped };
+  // K-D52-S084: the echoed flag is the only proof the backend honoured "Ẩn điểm";
+  // an older backend ignores the field and omits it, so absence is `null`, not false.
+  return { delivered, skipped, hideSubbands: typeof data.hide_subbands === 'boolean' ? data.hide_subbands : null };
 }
 
 export function normalizeStartGrading(raw, essayId) {

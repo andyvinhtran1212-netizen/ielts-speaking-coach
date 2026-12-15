@@ -105,6 +105,7 @@ class BulkMarkDeliveredRequest(BaseModel):
     # Cap mirrors the list endpoint page size — a bulk-deliver acts on a queue page.
     essay_ids: list[UUID] = Field(..., min_length=1, max_length=200)
     method: str = Field(default="google_docs_paste", max_length=32)
+    hide_subbands: bool = Field(default=False)
 
 
 class RegradeRequest(BaseModel):
@@ -208,7 +209,12 @@ def _deliver_essay(
             )
         except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
             _logger.warning("[score-pair] failed essay=%s: %s", essay_id, exc)
-        return {"essay_id": essay_id, "ok": True, "status": "delivered", "reason": None}
+        return {
+            "essay_id": essay_id,
+            "ok": True,
+            "status": "delivered",
+            "reason": None,
+        }
     reason = result.get("reason")
     return {
         "essay_id": essay_id,
@@ -810,6 +816,41 @@ async def update_feedback(
     return resp
 
 
+def _read_confirmed_hide_subbands(essay_ids: list[str], *, requested: bool) -> bool | None:
+    """Read back persisted hide_subbands from writing_essays; return None if unverified."""
+    if not essay_ids:
+        return bool(requested)
+    try:
+        rows = (
+            supabase_admin.table("writing_essays")
+            .select("id, hide_subbands")
+            .in_("id", essay_ids)
+            .execute()
+            .data
+        )
+    except Exception as exc:  # noqa: BLE001 — readback failure surfaces as unconfirmed (None)
+        _logger.warning("[writing-delivery] hide_subbands readback failed count=%d: %s", len(essay_ids), exc)
+        return None
+    if not isinstance(rows, list):
+        _logger.warning("[writing-delivery] hide_subbands readback returned non-list count=%d", len(essay_ids))
+        return None
+    by_id = {
+        str(row["id"]): row["hide_subbands"]
+        for row in rows
+        if isinstance(row, dict)
+        and row.get("id") is not None
+        and isinstance(row.get("hide_subbands"), bool)
+    }
+    if not all(eid in by_id for eid in essay_ids):
+        _logger.warning(
+            "[writing-delivery] hide_subbands readback incomplete expected=%d got=%d",
+            len(essay_ids), len(by_id),
+        )
+        return None
+    flags = [by_id[eid] for eid in essay_ids]
+    return all(flags) if requested else any(flags)
+
+
 @router.post("/essays/{essay_id}/mark-delivered")
 async def mark_delivered(
     essay_id: UUID,
@@ -851,11 +892,16 @@ async def mark_delivered(
         )
     # TODO(19.4 email deferred): notify the student their essay is graded.
     await observe_writing_batch([str(essay_id)])
+    confirmed_hide_subbands = await asyncio.to_thread(
+        _read_confirmed_hide_subbands,
+        [str(essay_id)],
+        requested=body.hide_subbands,
+    )
     return {
         "essay_id":      str(essay_id),
         "status":        "delivered",
         "method":        body.method,
-        "hide_subbands": body.hide_subbands,
+        "hide_subbands": confirmed_hide_subbands,
     }
 
 
@@ -923,7 +969,7 @@ async def bulk_mark_delivered(
             if sid in seen:          # de-dupe a repeated id defensively
                 continue
             seen.add(sid)
-            outcome = _deliver_essay(sid, body.method, actor_id=actor_id)
+            outcome = _deliver_essay(sid, body.method, hide_subbands=body.hide_subbands, actor_id=actor_id)
             if outcome["ok"]:
                 delivered.append(sid)
             else:
@@ -934,12 +980,19 @@ async def bulk_mark_delivered(
         if delivered:
             await observe_writing_batch(delivered)
 
+    confirmed_hide_subbands = await asyncio.to_thread(
+        _read_confirmed_hide_subbands,
+        delivered,
+        requested=body.hide_subbands,
+    )
+
     return {
         "delivered":       delivered,
         "skipped":         skipped,
         "delivered_count": len(delivered),
         "skipped_count":   len(skipped),
         "method":          body.method,
+        "hide_subbands":   confirmed_hide_subbands,
     }
 
 

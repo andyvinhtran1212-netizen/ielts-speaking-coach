@@ -281,9 +281,9 @@ export function AdminWritingQueue() {
     try {
       if (action.kind === 'deliver') {
         const result = normalizeBulkDelivery(
-          await window.api.post<unknown>('/admin/writing/essays/bulk-mark-delivered', { essay_ids: action.ids }),
+          await window.api.post<unknown>('/admin/writing/essays/bulk-mark-delivered', { essay_ids: action.ids, hide_subbands: action.hideSubbands }),
           action.ids,
-        ) as { delivered: string[]; skipped: { id: string }[] } | null;
+        ) as { delivered: string[]; skipped: { id: string }[]; hideSubbands: boolean | null } | null;
         if (!result) throw new Error('Máy chủ không xác nhận đầy đủ kết quả trả bài.');
         const canonical = await loadQueue(filters, true);
         if (!canonical) throw new Error('Yêu cầu đã được tiếp nhận nhưng chưa đọc lại được trạng thái canonical. Hãy tải lại trước khi thao tác tiếp.');
@@ -291,9 +291,20 @@ export function AdminWritingQueue() {
         if (stillReviewed.length) throw new Error(`${stillReviewed.length} bài vẫn còn ở lane Chờ trả sau khi đọc lại. Chưa thể xác nhận hoàn tất.`);
         if (currentViewKey.current === view) {
           setSelected(new Set());
-          setBanner({ kind: result.skipped.length ? 'error' : 'success', text: result.skipped.length
+          const hideUnconfirmed = action.hideSubbands && result.delivered.length > 0 && result.hideSubbands !== true;
+          const unexpectedHide = !action.hideSubbands && result.delivered.length > 0 && result.hideSubbands === true;
+          const skippedSuffix = result.skipped.length
+            ? ` Ngoài ra ${result.skipped.length} bài bị backend bỏ qua vì không còn ở trạng thái đã duyệt.`
+            : '';
+          setBanner({ kind: result.skipped.length || hideUnconfirmed || unexpectedHide ? 'error' : 'success', text: hideUnconfirmed
+            ? `Đã trả ${result.delivered.length} bài nhưng máy chủ chưa xác nhận đã ẩn điểm (${result.hideSubbands === false ? 'máy chủ trả về tắt ẩn điểm' : 'phiên bản backend chưa hỗ trợ'}). Học viên có thể vẫn thấy điểm — hãy kiểm tra lại từng bài trước khi thông báo.${skippedSuffix}`
+            : unexpectedHide
+            ? `Đã trả ${result.delivered.length} bài nhưng máy chủ phản hồi đã bật ẩn điểm ngoài dự kiến. Hãy kiểm tra lại từng bài.${skippedSuffix}`
+            : result.skipped.length
             ? `Đã trả ${result.delivered.length} bài; ${result.skipped.length} bài bị backend bỏ qua vì không còn ở trạng thái đã duyệt.`
-            : `Đã trả ${result.delivered.length} bài và đồng bộ lại từ máy chủ.` });
+            : action.hideSubbands
+              ? `Đã trả ${result.delivered.length} bài (đã ẩn điểm) và đồng bộ lại từ máy chủ.`
+              : `Đã trả ${result.delivered.length} bài và đồng bộ lại từ máy chủ.` });
         }
       } else if (action.kind === 'grade') {
         const acknowledged = normalizeStartGrading(
@@ -330,7 +341,7 @@ export function AdminWritingQueue() {
   };
 
   const confirmCopy = confirm?.kind === 'deliver'
-    ? { title: `Trả ${confirm.ids.length} bài cho học viên?`, description: 'Chỉ bài vẫn ở trạng thái Chờ trả mới được phát hành. Backend sẽ kiểm lại từng bài và màn hình sẽ đọc lại trạng thái sau thao tác.', button: 'Trả bài đã chọn' }
+    ? { title: `Trả ${confirm.ids.length} bài cho học viên?`, description: 'Chỉ bài vẫn ở trạng thái Chờ trả mới được phát hành. Mặc định học viên vẫn thấy điểm tổng và 4 điểm tiêu chí nếu không bật tùy chọn ẩn điểm bên dưới; backend sẽ kiểm lại từng bài và màn hình sẽ đọc lại trạng thái sau thao tác.', button: 'Trả bài đã chọn' }
     : confirm?.kind === 'skip'
       ? { title: 'Bỏ qua chấm bài Writing này?', description: 'Học viên vẫn nhận band Writing do giám khảo nhập nhưng không có bài chữa cho phần này. Chỉ bài Mock pending và dưới mức từ tối thiểu mới được phép bỏ qua.', button: 'Bỏ qua chấm' }
       : { title: 'Đưa bài vào hàng chấm?', description: 'Thao tác này bắt đầu một lượt chấm AI tiêu chuẩn. Với bài ngắn, đây là quyết định chấm dù chưa đạt số từ IELTS tối thiểu.', button: 'Bắt đầu chấm' };
@@ -366,7 +377,7 @@ export function AdminWritingQueue() {
         <button type="button" className="adm-btn-secondary" disabled={Boolean(loading || busyId)} onClick={() => void loadQueue(filters)}>{loading ? 'Đang tải…' : 'Làm mới'}</button>
       </div>
 
-      {bulkable && selected.size > 0 && <div className="awq-bulk"><span aria-live="polite"><strong>{selected.size} bài đã chọn</strong><small>Backend sẽ kiểm lại trạng thái từng bài.</small></span><button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'deliver', ids: [...selected] })}>Trả bài đã chọn</button></div>}
+      {bulkable && selected.size > 0 && <div className="awq-bulk"><span aria-live="polite"><strong>{selected.size} bài đã chọn</strong><small>Backend sẽ kiểm lại trạng thái từng bài.</small></span><button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm({ kind: 'deliver', ids: [...selected], hideSubbands: false })}>Trả bài đã chọn</button></div>}
       {loading && !hasSnapshot && <div className="awq-state" role="status"><span className="awq-spinner" aria-hidden="true" /><strong>Đang tải hàng chờ…</strong><span>Đọc bài viết và trạng thái canonical từ máy chủ.</span></div>}
       {!loading && !hasSnapshot && loadError && <div className="awq-state is-error"><strong>Chưa có dữ liệu để hiển thị</strong><span>Khắc phục lỗi phía trên rồi thử tải lại.</span></div>}
       {hasSnapshot && !visibleRows.length && <div className="awq-state"><strong>{totalComplete ? 'Lane này đang trống' : 'Chưa thấy bài trong phần dữ liệu đã đọc'}</strong><span>{totalComplete ? (filters.overdue ? 'Không có bài quá hạn trong phạm vi đã chọn.' : 'Không có bài nào khớp lớp và trạng thái hiện tại.') : 'Trang yêu cầu có thể nằm ngoài danh sách tương thích. Giữ nguyên trang để thử lại khi máy chủ mới sẵn sàng.'}</span></div>}
@@ -406,6 +417,17 @@ export function AdminWritingQueue() {
     <Dialog open={Boolean(confirm && hasSnapshot)} title={confirmCopy.title} description={confirmCopy.description} busy={Boolean(busyId)} onClose={() => setConfirm(null)} actions={<>
       <button className="adm-btn-secondary" type="button" disabled={Boolean(busyId)} onClick={() => setConfirm(null)}>Hủy</button>
       <button className="adm-btn-primary" type="button" disabled={Boolean(busyId)} onClick={() => void runMutation()}>{busyId ? 'Đang xử lý…' : confirmCopy.button}</button>
-    </>} />
+    </>}>
+      {confirm?.kind === 'deliver' && <label className="awq-dialog-check">
+        <input type="checkbox" checked={confirm.hideSubbands} disabled={Boolean(busyId)} onChange={(event) => {
+          const checked = event.target.checked;
+          setConfirm((current) => (current?.kind === 'deliver' ? { ...current, hideSubbands: checked } : current));
+        }} />
+        <span>
+          <strong>Ẩn điểm</strong>
+          <small>Ẩn điểm tổng và 4 điểm tiêu chí (bao gồm thẻ đánh giá theo tiêu chí) đối với toàn bộ bài được trả trong lượt này; nhận xét tổng quan, phân tích lỗi và bài chữa định tính vẫn hiển thị cho học viên.</small>
+        </span>
+      </label>}
+    </Dialog>
   </main>;
 }

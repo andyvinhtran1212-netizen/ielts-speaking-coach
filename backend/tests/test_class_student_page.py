@@ -1300,3 +1300,44 @@ def test_due_sort_key_treats_a_malformed_ledger_due_at_as_no_deadline():
         {"item_id": "ok", "assignment": {"due_at": "2026-10-25T02:00:00Z"}},
     ]
     assert [r["item_id"] for r in sorted(rows, key=mod._due_sort_key)] == ["ok", "bad"]
+
+
+def test_hide_subbands_delivered_essay_keeps_result_link_without_band():
+    """K-D52-S084 M1: /my-class keeps review_state='returned' and result_path
+    for delivered essays with hide_subbands=True, without reading or returning
+    their band; a sibling hide_subbands=False essay still shows its band."""
+    queried: list[str] = []
+    hidden_give = _handed_in("w-hid", "e-hid", status="returned")
+    db_only_hidden = _review_db(
+        [hidden_give],
+        [{"id": "e-hid", "status": "delivered", "hide_subbands": True, "deleted_at": None}],
+        [{"essay_id": "e-hid", "overall_band_score": 8.0}],
+        queried=queried,
+    )
+    with patch.object(mod, "supabase_admin", db_only_hidden):
+        out, stale = mod._visible_writing_gives("s1", ["c1"], NOW)
+    assert stale is False
+    assert out[0]["review_state"] == "returned"
+    assert out[0]["result_path"] == "/writing/result?essay_id=e-hid"
+    assert out[0]["band"] is None
+    assert "writing_feedback_current" not in queried
+
+    visible_give = _handed_in("w-vis", "e-vis", status="returned")
+    db_mixed = _review_db(
+        [hidden_give, visible_give],
+        [
+            {"id": "e-hid", "status": "delivered", "hide_subbands": True, "deleted_at": None},
+            {"id": "e-vis", "status": "delivered", "hide_subbands": False, "deleted_at": None},
+        ],
+        [
+            {"essay_id": "e-hid", "overall_band_score": 8.0},
+            {"essay_id": "e-vis", "overall_band_score": 6.5},
+        ],
+    )
+    with patch.object(mod, "supabase_admin", db_mixed):
+        mixed_out, _ = mod._visible_writing_gives("s1", ["c1"], NOW)
+    by_item = {row["item_id"]: row for row in mixed_out}
+    assert by_item["w-hid"]["band"] is None
+    assert by_item["w-hid"]["result_path"] == "/writing/result?essay_id=e-hid"
+    assert by_item["w-vis"]["band"] == 6.5
+    assert by_item["w-vis"]["result_path"] == "/writing/result?essay_id=e-vis"

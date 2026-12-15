@@ -1130,3 +1130,40 @@ def test_speaking_card_returns_last_session_id_and_url_by_state(fake_db, aggrega
     )["skills"]["speaking"]
     assert partial_speaking["last_session_id"] == partial_p1
     assert partial_speaking["last_session_url"] == f"/result?id={partial_p1}"
+
+
+def test_writing_last_band_hides_score_when_newest_delivery_has_hide_subbands(fake_db, aggregator):
+    """K-D52-S084 M1: when the student's newest delivered essay has hide_subbands=True,
+    the Home writing card must return last_band=None (even if an older essay was
+    visible) while a newest visible delivery still reports its band."""
+    user_id = str(uuid4())
+    student_id = str(uuid4())
+    fake_db.tables["students"].append({"id": student_id, "user_id": user_id})
+
+    older_visible_id = str(uuid4())
+    newest_hidden_id = str(uuid4())
+    _seed_essay(
+        fake_db, student_id, id=older_visible_id, status="delivered",
+        hide_subbands=False, created_at=_days_ago_iso(2),
+    )
+    _seed_essay(
+        fake_db, student_id, id=newest_hidden_id, status="delivered",
+        hide_subbands=True, created_at=_today_iso(),
+    )
+    fake_db.tables["writing_feedback"].extend([
+        {"essay_id": older_visible_id, "overall_band_score": 6.5},
+        {"essay_id": newest_hidden_id, "overall_band_score": 8.0},
+    ])
+
+    hidden_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="S084", email="s084@x.com",
+    )
+    assert hidden_payload["skills"]["writing"]["essays_count"] == 2
+    assert hidden_payload["skills"]["writing"]["last_band"] is None
+
+    # Control: when newest delivered essay is visible, its band surfaces normally.
+    fake_db.tables["writing_essays"][1]["hide_subbands"] = False
+    visible_payload = aggregator.get_home_summary(
+        fake_db, user_id, name="S084", email="s084@x.com",
+    )
+    assert visible_payload["skills"]["writing"]["last_band"] == 8.0

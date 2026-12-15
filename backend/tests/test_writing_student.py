@@ -364,14 +364,20 @@ def test_get_essay_returns_feedback_when_delivered(monkeypatch):
     assert out["feedback"] == fb_payload
 
 
-def test_get_essay_signals_hide_subbands_overall_still_present(monkeypatch):
-    """T3·1: GET surfaces essay.hide_subbands so the FE can conditionally
-    render the 4 sub-bands (T3·2). The flag lives on the essay and never
-    touches feedback — the OVERALL band is returned regardless of the flag."""
+def test_get_essay_hide_subbands_redacts_scores_server_side(monkeypatch):
+    """T3·1 + K-D52-S084: GET still surfaces essay.hide_subbands for the FE, but
+    an essay delivered with "Ẩn điểm" no longer ships any score to the student:
+    the overall + 4 criterion band columns are nulled and the score-bearing
+    feedback_json keys are dropped. Narrative sections stay readable."""
     fb_payload = {
-        "feedback_json":      {"overallBandScore": 7.0},
-        "overall_band_score": 7.0,
-        "created_at":         "2026-05-05T11:00:00Z",
+        "feedback_json":           {"overallBandScore": 7.0, "criteriaFeedback": {"x": 1},
+                                     "mistakeAnalysis": ["keep"]},
+        "overall_band_score":      7.0,
+        "band_main_criterion":     6.5,
+        "band_coherence_cohesion": 6.5,
+        "band_lexical_resource":   7.0,
+        "band_grammatical_range":  7.0,
+        "created_at":              "2026-05-05T11:00:00Z",
     }
     client = _patch(
         monkeypatch,
@@ -390,7 +396,10 @@ def test_get_essay_signals_hide_subbands_overall_still_present(monkeypatch):
     out = _run(ws_module.get_my_essay(_ESSAY_ID, student=student))
 
     assert out["essay"]["hide_subbands"] is True             # signal for the FE
-    assert out["feedback"]["overall_band_score"] == 7.0      # overall ALWAYS present
+    for col in ("overall_band_score", "band_main_criterion", "band_coherence_cohesion",
+                "band_lexical_resource", "band_grammatical_range"):
+        assert out["feedback"][col] is None, col
+    assert out["feedback"]["feedback_json"] == {"mistakeAnalysis": ["keep"]}
     # The detail projection actually fetches the column.
     detail_select = next(
         c["select"] for c in client.calls
@@ -524,6 +533,47 @@ def test_my_essays_includes_band_score_for_delivered_essays(monkeypatch):
     assert len(band_calls) == 1
     in_filter = next((v for col, v in band_calls[0]["filters"] if col == "essay_id"), None)
     assert in_filter == ["e1"]
+
+
+def test_my_essays_hides_band_for_hide_subbands_essays(monkeypatch):
+    """K-D52-S084: a delivered essay with hide_subbands=true must not leak its
+    overall band through the dashboard list, and its id is not even sent to the
+    band batch query. A delivered essay without the flag still shows the band."""
+    client = _ListClient(
+        students_data=[_student_row()],
+        essays_data=[
+            {"id": "e1", "task_type": "task2", "prompt_text": "Q1",
+             "status": "delivered", "created_at": "2026-05-05T10:00:00Z",
+             "delivered_at": "2026-05-05T11:00:00Z", "hide_subbands": True},
+            {"id": "e2", "task_type": "task2", "prompt_text": "Q2",
+             "status": "delivered", "created_at": "2026-05-04T10:00:00Z",
+             "delivered_at": "2026-05-04T11:00:00Z", "hide_subbands": False},
+        ],
+        band_rows=[
+            {"essay_id": "e1", "overall_band_score": 7.0},
+            {"essay_id": "e2", "overall_band_score": 6.5},
+        ],
+    )
+
+    async def _fake_user(_authz): return {"id": _USER_ID}
+    monkeypatch.setattr(ws_module, "get_supabase_user", _fake_user)
+    monkeypatch.setattr(ws_module, "supabase_admin", client)
+
+    student = _run(ws_module.get_current_student(authorization="Bearer x"))
+    out = _run(ws_module.list_my_essays(student=student))
+
+    by_id = {row["id"]: row for row in out["essays"]}
+    assert by_id["e1"]["overall_band_score"] is None
+    assert by_id["e2"]["overall_band_score"] == 6.5
+    band_calls = [c for c in client.calls
+                  if c["table"] == "writing_feedback"
+                  and "overall_band_score" in (c.get("select") or "")]
+    in_filter = next((v for col, v in band_calls[0]["filters"] if col == "essay_id"), None)
+    assert in_filter == ["e2"]
+    list_select = next(c["select"] for c in client.calls
+                       if c["table"] == "writing_essays" and c["action"] == "select"
+                       and "student_first_viewed_at" in (c["select"] or ""))
+    assert "hide_subbands" in list_select
 
 
 def test_my_essays_band_batch_failure_degrades_gracefully(monkeypatch):
