@@ -194,9 +194,76 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
       frame: { sessionPart: 2, sessionMode: 'practice', isClassAssignment: false },
       part2: { topic: 'An unmapped custom topic xyz' },
     },
+    {
+      label: 'Mock sitting even when sessionMode reports practice',
+      state: 'prep',
+      frame: { sessionPart: 3, sessionMode: 'practice', sittingId: 'sit_mock_123' },
+      prep: { partBadge: 'Part 3', topic: 'Cities' },
+    },
+    {
+      label: 'fullTestMode true even when sessionMode reports practice',
+      state: 'prep',
+      frame: { sessionPart: 3, sessionMode: 'practice', fullTestMode: true },
+      prep: { partBadge: 'Part 3', topic: 'Cities' },
+    },
+    {
+      label: 'testModeBannerVisible true even when sessionMode reports practice',
+      state: 'p2a',
+      frame: { sessionPart: 2, sessionMode: 'practice', testModeBannerVisible: true },
+      part2: { topic: 'Cities' },
+    },
   ])('never renders hints or fetches API for $label', ({ state, frame, prep, part2 }) => {
     const { container } = renderPractice(state, { frame, prep, part2 });
     expect(container.querySelector('details[data-speaking-vocab-hints]')).toBeNull();
     expect((window as any).api.get).not.toHaveBeenCalled();
+  });
+
+  it('stops hint audio on Part 3 inline recording start, Part 2 prep-expiry / speaking start, and same-lesson topic change', async () => {
+    const { controller, container } = renderPractice('prep', {
+      frame: { sessionPart: 3, sessionMode: 'practice', isClassAssignment: false },
+      prep: { partBadge: 'Part 3', topic: 'Cities', inlineRecordingVisible: false },
+    });
+
+    await waitFor(() => {
+      expect((window as any).api.get).toHaveBeenCalledWith('/api/advanced-vocab/hints/T09?n=6');
+    });
+    const prepDetails = container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
+    fireEvent.click(within(prepDetails).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
+    expect(createdAudios).toHaveLength(1);
+    expect(createdAudios[0].pause).toHaveBeenCalledTimes(0);
+
+    // Same-lesson topic switch ("Cities" -> "Quiet places", both T09) must stop active audio immediately.
+    act(() => {
+      controller.updateView('prep', { topic: 'Quiet places' });
+    });
+    expect(createdAudios[0].pause).toHaveBeenCalledTimes(1);
+
+    // Play again, then start Part 3 inline recording -> hides hints & stops audio.
+    fireEvent.click(within(container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
+    expect(createdAudios).toHaveLength(2);
+    act(() => {
+      controller.updateView('prep', { inlineRecordingVisible: true });
+      controller.updateView('recording', { substate: 'recording' });
+    });
+    expect(createdAudios[1].pause).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#state-prep details[data-speaking-vocab-hints]')).toBeNull();
+
+    // Part 2 prep: play audio in p2b, then expire prepTimer to 0:00 -> stops audio immediately before p2c.
+    act(() => {
+      controller.currentState = 'p2b';
+      controller.updateView('frame', { sessionPart: 2, sessionMode: 'practice' });
+      controller.updateView('recording', { substate: 'idle' });
+      controller.updateView('part2', { topic: 'Cities', prepTimer: '0:20', speakingStarting: false });
+    });
+    const p2bDetails = container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
+    expect(p2bDetails).not.toBeNull();
+    fireEvent.click(within(p2bDetails).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
+    expect(createdAudios).toHaveLength(3);
+
+    act(() => {
+      controller.updateView('part2', { prepTimer: '0:00' });
+    });
+    expect(createdAudios[2].pause).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints]')).toBeNull();
   });
 });

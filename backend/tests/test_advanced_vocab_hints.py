@@ -49,6 +49,7 @@ def test_hints_route_returns_6_safe_items_with_public_audio_urls():
         assert forbidden not in serialized
 
     for item in body["items"]:
+        assert "lexeme_id" not in item
         assert item["headword"]
         assert item["meaning_vi"]
         assert item["audio_headword"].startswith("/assets/advanced-vocab/versions/ADV-T01/")

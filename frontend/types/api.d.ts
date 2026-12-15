@@ -28425,8 +28425,6 @@ export interface components {
         };
         /** VocabHintItemResponse */
         VocabHintItemResponse: {
-            /** Lexeme Id */
-            lexeme_id?: string | null;
             /** Headword */
             headword: string;
             /** Meaning Vi */

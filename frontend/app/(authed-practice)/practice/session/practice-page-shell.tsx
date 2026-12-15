@@ -18,6 +18,7 @@ import {
 import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-notice';
 import {
   buildSpeakingVocabHintsPath,
+  normalizeSpeakingTopicKey,
   shouldShowSpeakingVocabHints,
   type SpeakingTopicVocabMatch,
 } from '@/lib/speaking-topic-vocab-hints.mjs';
@@ -159,7 +160,6 @@ function ScorePills({ bands }: { bands: any[] }) {
 }
 
 type VocabHintItem = {
-  lexeme_id?: string | null;
   headword: string;
   meaning_vi: string;
   part_of_speech?: string | null;
@@ -176,9 +176,11 @@ type VocabHintsPayload = {
 
 function SpeakingVocabHints({
   match,
+  topicKey,
   cache,
 }: {
   match: SpeakingTopicVocabMatch | null;
+  topicKey: string;
   cache: Map<string, VocabHintsPayload>;
 }) {
   const path = buildSpeakingVocabHintsPath(match, 6);
@@ -248,7 +250,7 @@ function SpeakingVocabHints({
     return () => {
       cancelled = true;
     };
-  }, [cache, path, stopAudio]);
+  }, [cache, path, topicKey, stopAudio]);
 
   if (!match || !path) return null;
 
@@ -296,7 +298,7 @@ function SpeakingVocabHints({
         ) : (
           <ul className="practice-vocab-hints__list">
             {items.map((item) => (
-              <li className="practice-vocab-hints__item" key={item.lexeme_id || item.headword}>
+              <li className="practice-vocab-hints__item" key={item.headword}>
                 <div className="practice-vocab-hints__item-main">
                   <div className="practice-vocab-hints__head-row">
                     <strong className="practice-vocab-hints__headword">{item.headword}</strong>
@@ -737,15 +739,17 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const hintsCacheRef = useRef<Map<string, VocabHintsPayload>>(new Map());
   const explicitSessionMode = typeof view.frame.sessionMode === 'string' ? view.frame.sessionMode : '';
   const explicitExamRoomMode = typeof view.frame.examRoomSessionMode === 'string' ? view.frame.examRoomSessionMode : '';
+  const isMockSitting = Boolean(view.frame.sittingId);
   const isTestOrClass = view.frame.fullTestMode === true
     || view.frame.testModeBannerVisible === true
     || view.frame.isClassAssignment === true
+    || isMockSitting
     || explicitSessionMode === 'test_full'
     || explicitSessionMode === 'test_part'
     || explicitExamRoomMode === 'test_full'
     || explicitExamRoomMode === 'test_part';
   const effectiveMode = isTestOrClass
-    ? (explicitSessionMode || explicitExamRoomMode || 'test')
+    ? 'test'
     : (explicitSessionMode || explicitExamRoomMode || 'practice');
   const badgePartMatch = /^Part\s+([123])\b/i.exec(String(view.prep.partBadge || ''));
   const derivedPart = typeof view.frame.sessionPart === 'number'
@@ -758,6 +762,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
     : (activeState === 'p2a' || activeState === 'p2b'
       ? (view.part2.topic || view.frame.sessionTopic || '')
       : '');
+  const normalizedTopicKey = normalizeSpeakingTopicKey(prepTopic);
   const vocabHintMatch = shouldShowSpeakingVocabHints({
     part: derivedPart,
     mode: effectiveMode,
@@ -770,6 +775,13 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   const p2SpeakNotes = String(view.part2.speakNotes || '').trim() ? String(view.part2.speakNotes) : '';
   const currentMicState = micState(view.mic?.state);
   const prepExpired = isPrepTimerZero(view.part2.prepTimer);
+  const showPrepVocabHints = activeState === 'prep'
+    && view.prep.inlineRecordingVisible !== true
+    && view.recording.substate !== 'recording';
+  const showP2bVocabHints = activeState === 'p2b'
+    && !prepExpired
+    && view.part2.speakingStarting !== true
+    && view.recording.substate !== 'recording';
   const notesRevision = view.part2.notesRevision;
   const speakNotesRef = useRef(view.part2.speakNotes);
   speakNotesRef.current = view.part2.speakNotes;
@@ -892,7 +904,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             <div id="prep-cue-bullets" className="mb-3">{view.prep.cueBullets.map((bullet: string, index: number) => <div className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</div>)}</div>
             <p id="prep-cue-reflection" className="practice-cue-card__reflection text-sm italic">{view.prep.cueReflection}</p>
           </div>
-          {activeState === 'prep' ? <SpeakingVocabHints match={vocabHintMatch} cache={hintsCacheRef.current} /> : null}
+          {showPrepVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} /> : null}
           <p id="prep-instruction" className="practice-prep-instruction text-xs text-center mb-6">{view.prep.instruction}</p>
           {room?.prepMic}
           <button id="prep-start-btn" type="button" className="btn-primary practice-icon-btn w-full py-4 text-base" style={{ display: view.prep.startButtonVisible ? '' : 'none' }} onClick={() => callPractice('goToRecording')}><Icon name="mic" />Bắt đầu ghi âm</button>
@@ -965,7 +977,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         <div id="state-p2a" className={stateClass('p2a', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
           <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{view.part2.topic}</span></div>
           <div className="card practice-card--cue p-5 mb-5"><p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-3">Cue Card</p><p id="p2a-question" className="practice-p2a-question text-base font-semibold mb-4">{view.part2.question}</p><ul id="p2a-bullets" className="space-y-2 mb-3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul><p id="p2a-reflection" className="practice-p2a-reflection text-sm">{view.part2.reflection}</p></div>
-          {activeState === 'p2a' ? <SpeakingVocabHints match={vocabHintMatch} cache={hintsCacheRef.current} /> : null}
+          {activeState === 'p2a' ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} /> : null}
           <p className="practice-prep-instruction text-xs text-center mb-5">Đọc cue card kỹ, sau đó nhấn nút để bắt đầu 1 phút chuẩn bị.</p>
           <div id="p2a-submit-retry" className="ds-callout practice-error-callout mb-4" style={{ display: view.part2.retryVisible ? '' : 'none' }}><p id="p2a-submit-retry-msg" className="text-sm mb-3">{view.part2.retryMessage}</p><audio ref={p2RetryAudioRef} id="p2a-submit-retry-audio" src={view.part2.retryPlaybackUrl || undefined} controls preload="metadata" style={{ width: '100%', marginBottom: 12 }} /><div className="flex gap-3"><button type="button" className="btn-ghost py-3 text-sm font-semibold" style={{ flex: 1 }} onClick={() => callPractice('discardP2SubmissionRetry')}>Ghi lại</button><button type="button" className="btn-primary py-3 text-sm font-bold" style={{ flex: 2 }} onClick={() => callPractice('retryP2Submission')}>Gửi lại bản ghi</button></div></div>
           <div data-p2a-too-short-msg="" className="ds-callout practice-warning-callout text-sm mb-4" role={view.part2.tooShortMessage ? 'alert' : undefined} style={{ display: view.part2.tooShortMessage ? '' : 'none' }}><span aria-hidden="true">⚠</span><span>{view.part2.tooShortMessage}</span></div>
@@ -984,7 +996,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
             />
           </div>
           <div className="card p-4 mb-5"><p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Ghi chú của bạn</p><textarea ref={p2NotesRef} key={view.part2.notesRevision} id="p2b-notes" rows={4} className="practice-p2b-notes" placeholder="Ghi nhanh ý chính, từ vựng quan trọng..." /></div>
-          {activeState === 'p2b' ? <SpeakingVocabHints match={vocabHintMatch} cache={hintsCacheRef.current} /> : null}
+          {showP2bVocabHints ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} /> : null}
           {room?.part2Prep}
           <button type="button" className="btn-ghost w-full py-3 text-sm font-semibold" onClick={() => callPractice('startP2SpeakingEarly')}>Bỏ qua → Bắt đầu nói ngay</button>
         </div>

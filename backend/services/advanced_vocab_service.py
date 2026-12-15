@@ -130,7 +130,6 @@ def _load_static_hints_payload(code: str) -> dict[str, Any]:
         if not headword:
             continue
         items.append({
-            "lexeme_id": str(word.get("lexeme_id") or "").strip() or None,
             "headword": headword,
             "meaning_vi": _first_meaning_line(word),
             "part_of_speech": str(word.get("part_of_speech") or "").strip() or None,

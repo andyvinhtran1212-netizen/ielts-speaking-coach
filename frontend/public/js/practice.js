@@ -3785,6 +3785,7 @@
       notesRevision: _p2NotesRevision,
       tooShortMessage: '',
       speakNotes: '',
+      speakingStarting: false,
     })) {
       var qEl = $('p2b-question');
       if (qEl) qEl.textContent = question;
@@ -3888,6 +3889,7 @@
 
   async function _startP2Speaking() {
     if (_roomReadOnly()) return;
+    _updateNativeView('part2', { speakingStarting: true });
     var generation = _playerGeneration;
     // Part 2 has its own recorder entry point, so clear any previous take even
     // when the native controller owns the device lifecycle.
@@ -3916,6 +3918,7 @@
         _roomMicSettled(started, micBefore);
         if (started && _roomStartLost(nativeRecorder)) return;
         if (!started) {
+          _updateNativeView('part2', { speakingStarting: false });
           // A concurrent start is still in charge and should stay silent. Any
           // settled false result otherwise needs a visible recovery path.
           if (!nativeRecorder.isStarting()) {
@@ -3927,6 +3930,7 @@
         _analyser = nativeRecorder.getAnalyser();
       } catch (err) {
         if (!_playerActive || generation !== _playerGeneration) return;
+        _updateNativeView('part2', { speakingStarting: false });
         _roomMic(_roomMicFromError(err, micBefore));
         // Exam room: a known mic case stays on the preparation screen, whose
         // mic box shows the steps and "Thử lại"; "Bắt đầu nói ngay" starts again.
@@ -3946,6 +3950,7 @@
           return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         });
       } catch (err) {
+        _updateNativeView('part2', { speakingStarting: false });
         showError('Không thể mở microphone: ' + err.message);
         return;
       }
@@ -6507,6 +6512,7 @@
         sessionPart: _sessionData ? (_sessionData.part || null) : null,
         sessionMode: _sessionData && _sessionData.mode ? _sessionData.mode : 'practice',
         sessionTopic: _sessionData && _sessionData.topic ? _sessionData.topic : '',
+        sittingId: _sittingId || (_sessionData && _sessionData.sitting_id) || null,
         isClassAssignment: Boolean(classItemId),
         returnHref: classItemId ? '/course/assigned' : '/speaking',
         returnLabel: classItemId ? 'Về lớp học' : 'Quay lại',

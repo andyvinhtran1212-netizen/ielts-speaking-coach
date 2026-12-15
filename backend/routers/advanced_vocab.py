@@ -117,7 +117,6 @@ class ControlledRewriteCompleteResponse(BaseModel):
 
 
 class VocabHintItemResponse(BaseModel):
-    lexeme_id: str | None = None
     headword: str
     meaning_vi: str
     part_of_speech: str | None = None

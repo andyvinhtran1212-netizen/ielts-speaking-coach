@@ -27,7 +27,24 @@ test('duplicate/variant topic strings resolve to the same code and ignore full-t
   assert.deepEqual(first, { code: 'T30', headwords: [] });
   assert.deepEqual(second, first);
 
+  assert.deepEqual(resolveSpeakingTopicVocab('Cities.'), { code: 'T09', headwords: [] });
+  assert.deepEqual(resolveSpeakingTopicVocab('CITIES'), { code: 'T09', headwords: [] });
+  assert.deepEqual(resolveSpeakingTopicVocab('“Cities!”'), { code: 'T09', headwords: [] });
+  assert.deepEqual(
+    resolveSpeakingTopicVocab('A long\u2013term goal you would like to achieve.'),
+    { code: 'T14', headwords: [] },
+  );
+  assert.deepEqual(
+    resolveSpeakingTopicVocab('Doctors biology and medical research'),
+    { code: 'T23', headwords: [] },
+  );
+  assert.deepEqual(
+    resolveSpeakingTopicVocab('“Children’s habits”', { "“children's habits!”": 'T01' }),
+    { code: 'T01', headwords: [] },
+  );
+
   assert.equal(resolveSpeakingTopicVocab('Work ||| Cities ||| Sports'), null);
+  assert.equal(resolveSpeakingTopicVocab('Cities. ||| Sports'), null);
   assert.equal(resolveSpeakingTopicVocab('Completely unknown topic xyz'), null);
 });
 
