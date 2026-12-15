@@ -1596,8 +1596,16 @@ export function ReadingExamSession() {
         if (live.state === 'in_progress' && live.deadlinePassed === true) {
           // FR-021: nothing can be sent any more, so the device copy goes.
           if (copyScope) clearLocalCopy(deviceStorage(), copyScope);
+          closedAttemptIdRef.current = attempt.attempt_id;
+          setClosedAttemptId(attempt.attempt_id);
           setSubmitOutcome('expired_unsubmitted');
-        } else setSubmitOutcome('unconfirmed_manual');
+        } else {
+          if (live.state === 'not_in_progress') {
+            closedAttemptIdRef.current = attempt.attempt_id;
+            setClosedAttemptId(attempt.attempt_id);
+          }
+          setSubmitOutcome('unconfirmed_manual');
+        }
         return;
       }
       if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }

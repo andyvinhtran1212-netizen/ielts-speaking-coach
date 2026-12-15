@@ -696,12 +696,77 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
     await waitFor(() => expect(activeHighlightTexts()).toEqual([]));
 
     const stalePane = document.querySelector('.reading-room-palette') as HTMLElement | null;
-    if (stalePane) {
-      selectPhrase(stalePane, 'Alpha');
-      fireEvent.mouseUp(stalePane, { clientX: 80, clientY: 120 });
-      expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
-    }
+    expect(stalePane).toBeTruthy();
+    selectPhrase(stalePane!, 'Alpha');
+    fireEvent.mouseUp(stalePane!, { clientX: 80, clientY: 120 });
+    expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
     expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
+  it('clears and blocks recreating reading-hl:{oldId} after post-grace 422 in submitRoom for both not_in_progress and deadlinePassed branches', async () => {
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    const p1Len = renderedPassageLength(1, 'First Passage', '<p>Alpha <em>beta</em> gamma delta epsilon.</p>');
+
+    for (const branch of ['not_in_progress', 'deadline_passed'] as const) {
+      cleanup();
+      sessionStorage.clear();
+      localStorage.clear();
+      highlightMap = new Map();
+      Object.assign(globalThis, { CSS: { highlights: highlightMap } });
+      Object.assign(window, {
+        __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
+      });
+      sessionStorage.setItem(key, JSON.stringify({ v: 1, scopes: { 'p:pass-1': { len: p1Len, spans: [[0, 5]] } } }));
+
+      const test = makeTwoPassageTest();
+      const baseAttempt = makeAttempt({
+        attempt_id: 'attempt-hl-1',
+        // Past 60m + 5m grace so pastGrace() is true when 422 returns.
+        started_at: new Date(Date.now() - 66 * 60_000).toISOString(),
+      });
+      let submitTried = false;
+      const getWith = vi.fn(async (url: string) => {
+        if (url.includes('/boot')) {
+          if (!submitTried) return { test, in_progress: baseAttempt };
+          return branch === 'not_in_progress'
+            ? { test, in_progress: null }
+            : { test, in_progress: { ...baseAttempt, submit_deadline_passed: true } };
+        }
+        if (url.includes('/review')) {
+          throw Object.assign(new Error('Forbidden'), { status: 403 });
+        }
+        return {};
+      });
+      const postWith = vi.fn(async (url: string) => {
+        if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+        if (url.endsWith('/submit')) {
+          submitTried = true;
+          throw Object.assign(new Error('Past deadline'), { status: 422 });
+        }
+        return { attempt_id: 'attempt-hl-1' };
+      });
+      const patchWith = vi.fn(async (_url: string, body: { q_num: number }) => ({
+        attempt_id: 'attempt-hl-1',
+        q_num: body.q_num,
+      }));
+      Object.assign(window, { api: { get: vi.fn(), getWith, postWith, patchWith } });
+
+      render(<ReadingExamSession />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      await screen.findByLabelText('Reading passage');
+      await waitFor(() => expect(submitTried).toBe(true), { timeout: 3_000 });
+
+      await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull(), { timeout: 3_000 });
+      await waitFor(() => expect(activeHighlightTexts()).toEqual([]));
+
+      // Subsequent selection below OutcomePanel MUST NOT open toolbar or recreate storage.
+      const stalePane = document.querySelector('.reading-room-palette') as HTMLElement | null;
+      expect(stalePane).toBeTruthy();
+      selectPhrase(stalePane!, 'Alpha');
+      fireEvent.mouseUp(stalePane!, { clientX: 80, clientY: 120 });
+      expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
+      expect(sessionStorage.getItem(key)).toBeNull();
+    }
   });
 
   it('rebuilds Exam Room passage & question highlights when viewport crosses SplitPane 1280px <-> 850px breakpoint', async () => {
