@@ -47,10 +47,10 @@ await stubAdminMfaStatus(page);
 
 await page.goto(`${BASE}/admin/listening?status=published`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Kho nội dung Listening', exact: true }).waitFor();
-await page.getByText('2/4 loại · 3 block · 1/4 published · 1 mini', { exact: true }).waitFor();
+await page.getByText('2/4 loại · 3 khối · 1/4 đã phát hành · 1 mini', { exact: true }).waitFor();
 check('backend admin gate và canonical paging chạy', requests.includes('GET /auth/me') && requests.includes('GET /admin/listening/content?status=published&limit=20&offset=0'));
 check('hostile title được React escape', await page.getByText('City transport <script>', { exact: true }).count() === 1 && await page.locator('script').filter({ hasText: 'City transport' }).count() === 0);
-check('nhiều block và mini-test giữ canonical truth', await page.getByText('2/4 loại · 3 block · 1/4 published · 1 mini', { exact: true }).count() === 1);
+check('nhiều block và mini-test giữ canonical truth', await page.getByText('2/4 loại · 3 khối · 1/4 đã phát hành · 1 mini', { exact: true }).count() === 1);
 check('test-section dùng audio parent bundle', requests.includes('GET /admin/listening/tests/t1') && await page.getByText('Ở test bundle', { exact: true }).count() === 1);
 check('lookup lỗi không biến thành chưa có', await page.getByText('Không đọc được', { exact: true }).count() === 1 && await page.getByText('Không đồng nghĩa “chưa có”', { exact: true }).count() === 1);
 check('malformed row được báo nhưng total server giữ nguyên', await page.getByText(/Đã loại 1 dòng/).count() === 1 && await page.getByText(/23 mục/).count() === 1);

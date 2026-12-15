@@ -893,8 +893,8 @@ async def list_sessions(
     # endpoint stays backwards-compatible when the caller passes none of them.
     search: Optional[str] = Query(default=None, max_length=200, description="Substring match on sessions.topic (ILIKE)."),
     sort: str = Query(default="newest", pattern="^(newest|oldest|score_desc|score_asc)$"),
-    date_from: Optional[str] = Query(default=None, description="ISO date/datetime; sessions.started_at >= date_from"),
-    date_to: Optional[str] = Query(default=None,   description="ISO date/datetime; sessions.started_at <= date_to"),
+    date_from: Optional[str] = Query(default=None, description="ISO date (YYYY-MM-DD, Vietnam 00:00:00+07:00) or ISO-8601 datetime; sessions.started_at >= bound"),
+    date_to: Optional[str] = Query(default=None,   description="ISO date (YYYY-MM-DD, exclusive < next Vietnam midnight) or ISO-8601 datetime (inclusive <=)"),
     page: Optional[int] = Query(default=None, ge=1, description="1-based page index (omit to disable pagination)"),
     page_size: int = Query(default=20, ge=5, le=100),
     include_hidden: bool = Query(default=False, description="Sprint 16.2.1 — include content-purged (>60d inactive) sessions. Default false hides them from the history list; true powers a future 'Show hidden' view."),
@@ -910,6 +910,9 @@ async def list_sessions(
     """
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
+    from services.study_day import vn_day_bounds
+
+    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
     # COURSEACCESS-0055 plan 5.14: the caller's content window (one lookup per
     # request; flag off or lookup error → today's 60-day rule).
     window = await asyncio.to_thread(retention_policy.content_window, user_id)
@@ -948,10 +951,12 @@ async def list_sessions(
             q = q.eq("part", part)
         if search and search.strip():
             q = q.ilike("topic", f"%{search.strip()}%")
-        if date_from:
-            q = q.gte("started_at", date_from)
-        if date_to:
-            q = q.lte("started_at", date_to)
+        if gte_at:
+            q = q.gte("started_at", gte_at)
+        if lt_at:
+            q = q.lt("started_at", lt_at)
+        if lte_at:
+            q = q.lte("started_at", lte_at)
 
         if not include_hidden:
             q = _apply_history_visibility_filter(q, window, now=now)

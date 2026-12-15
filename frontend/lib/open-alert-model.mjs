@@ -24,6 +24,7 @@ export const OPEN_ALERT_COPY = Object.freeze({
   unsubscribeLinkBroken: 'Liên kết bỏ nhận không đúng hoặc không còn dùng được. Bạn mở lại liên kết trong thư, hoặc đăng nhập để bỏ nhận.',
   retry: 'Thử lại',
   listUnavailable: 'Chưa đọc được trạng thái nhận báo của bạn. Bạn thử lại nhé.',
+  listFeatureUnavailable: 'Tính năng nhận báo khi mở chưa dùng được lúc này.',
 });
 
 /** @param {unknown} value @returns {string} trimmed email, or '' when invalid */
@@ -51,6 +52,19 @@ export function parseUnsubscribeHash(hash) {
 /** @param {string} slug */
 export function openAlertPath(slug) {
   return `/api/courses/${encodeURIComponent(slug)}/open-alerts`;
+}
+
+/**
+ * True when GET /api/me/open-alerts intentionally returns 503 with
+ * detail.error_code === 'open_alerts_unavailable' (feature not rolled out yet).
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+export function isOpenAlertsUnavailable(error) {
+  const e = /** @type {{ status?: unknown, detail?: unknown } | null} */ (error && typeof error === 'object' ? error : null);
+  if (e?.status !== 503) return false;
+  const detail = e.detail && typeof e.detail === 'object' ? /** @type {Record<string, unknown>} */ (e.detail) : null;
+  return detail?.error_code === 'open_alerts_unavailable';
 }
 
 /**

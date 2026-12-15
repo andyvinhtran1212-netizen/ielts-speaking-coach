@@ -36,7 +36,9 @@ import { assignmentAction, normalizeClassAssignment } from '@/lib/my-class-model
 import {
   assignedRows,
   creditRows,
+  emptyDay,
   goalCopy,
+  hasAssignedWork,
   hasClassCredits,
   headingCopy,
   lessonActionCopy,
@@ -68,6 +70,8 @@ const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
 const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
+const GRAMMAR = liveHref({ href: '/grammar', today: null });
+const GRAMMAR_ERRORS = GRAMMAR ? `${GRAMMAR}?mode=learning#diem-can-cung-co` : null;
 const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
 function enrollHref(code: string): string | null {
@@ -119,8 +123,8 @@ function Assigned({ today, opening, onOpen }: {
   if (today.degraded.has('assigned')) {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
+  if (!hasAssignedWork(today)) return null;
   const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
-  if (!rows.length && !today.dueLater && !today.overdueOld && !today.mockExams.length) return null;
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
       {rows.length ? (
@@ -265,7 +269,7 @@ function RepeatError({ today }: { today: Today }) {
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary" size="sm">Ôn 10 phút</Button> : null}
-        {PROGRESS ? <a className={styles.link} href={PROGRESS}>Xem cả {error.totalErrors} lỗi</a> : null}
+        {GRAMMAR_ERRORS ? <a className={styles.link} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
       </div>
     </Section>
   );
@@ -296,6 +300,23 @@ function Banner({ today }: { today: Today }) {
     );
   }
   return null;
+}
+
+function EmptyDay({ today }: { today: Today }) {
+  if (!emptyDay(today)) return null;
+  if (!PRACTICE && !ASSIGNED && !LIBRARY) return null;
+  return (
+    <Section title="Chưa có bài nào được giao">
+      <p className={styles.meta}>Trong lúc chờ, bạn vẫn luyện tập được.</p>
+      <div className={styles.actions}>
+        {PRACTICE ? (
+          <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
+        ) : null}
+        {ASSIGNED ? <Button href={ASSIGNED} variant="secondary">Bài được giao</Button> : null}
+        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+      </div>
+    </Section>
+  );
 }
 
 function NoCourse({ today }: { today: Today }) {
@@ -486,6 +507,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
             {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
             {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
+            <EmptyDay today={t} />
             <NewResults today={t} onRendered={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />

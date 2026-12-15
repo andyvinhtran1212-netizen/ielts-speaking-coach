@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminListeningAudit } from '@/app/(authed-admin-listening)/admin/listening/audit/admin-listening-audit';
@@ -92,22 +92,27 @@ describe('K-D52-S076 AdminListeningAudit Vietnamese labels', () => {
     expect(within(table).getByText('Đã phát hành')).toBeTruthy();
     expect(within(table).getByText('Đã lưu trữ')).toBeTruthy();
 
-    // Pinned headings, buttons, data-labels & lookup labels stay intact
+    // Localized headings, buttons, data-labels & lookup labels
     expect(screen.getByRole('heading', { name: 'Audit chất lượng toàn bộ kho test' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Live health' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Retry 1 lookup failed' })).toBeTruthy();
-    expect(within(table).getAllByText('Lookup failed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('combobox', { name: 'Trạng thái trực tiếp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thử lại 1 mục lỗi' })).toBeTruthy();
+    expect(within(table).getAllByText('Không tra được').length).toBeGreaterThanOrEqual(1);
     expect(within(table).getAllByRole('button', { name: 'Đọc lại GET' }).length).toBe(3);
 
     const row1 = table.querySelector('tr[data-test-id="t1"]')!;
-    expect(row1.querySelector('td[data-label="Live structural"]')).toBeTruthy();
-    expect(row1.querySelector('td[data-label="Saved full audit"]')).toBeTruthy();
+    expect(row1.querySelector('td[data-label="Kiểm tra trực tiếp"]')).toBeTruthy();
+    expect(row1.querySelector('td[data-label="Kiểm tra đã lưu"]')).toBeTruthy();
 
     // Replaced English strings do not leak
     for (const replaced of [
       'Listening · Quality operations',
       'Evidence boundary',
       'Test health inventory',
+      'Live structural',
+      'Saved full audit',
+      'Live health',
+      'Lookup failed',
+      'Retry 1 lookup failed',
       'Draft',
       'Published',
       'Archived',
@@ -116,5 +121,74 @@ describe('K-D52-S076 AdminListeningAudit Vietnamese labels', () => {
     ]) {
       expect(screen.queryByText(replaced)).toBeNull();
     }
+  });
+
+  it('never converts a failed audit GET into a clean row and retries only failed tests via GET', async () => {
+    const items = [
+      makeRow('t1', 'LIS-1', 'published'),
+      makeRow('t2', 'LIS-2', 'draft'),
+    ];
+    let t2Attempts = 0;
+    const get = vi.fn(async (url: string) => {
+      if (url.startsWith('/admin/listening/tests?')) {
+        return { items, total: items.length, limit: 100, offset: 0 };
+      }
+      if (url === '/admin/listening/tests/t1/audit') {
+        return {
+          uuid: 't1',
+          test_id: 'LIS-1',
+          title: 'Listening LIS-1',
+          status: 'published',
+          test_type: 'full',
+          question_count: 40,
+          section_count: 4,
+          live: { issues: [], health: { error_count: 0, warning_count: 0, status: 'passed' } },
+          saved: null,
+        };
+      }
+      if (url === '/admin/listening/tests/t2/audit') {
+        t2Attempts += 1;
+        if (t2Attempts === 1) throw new Error('503 fixture lookup');
+        return {
+          uuid: 't2',
+          test_id: 'LIS-2',
+          title: 'Listening LIS-2',
+          status: 'draft',
+          test_type: 'full',
+          question_count: 40,
+          section_count: 4,
+          live: {
+            issues: [{ q_num: 1, dimension: 'audio', severity: 'error', code: 'err_1', message: 'e1', resolved: false }],
+            health: { error_count: 1, warning_count: 0, status: 'has_issues' },
+          },
+          saved: null,
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    const post = vi.fn();
+    const patch = vi.fn();
+    const del = vi.fn();
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post, patch, delete: del } });
+
+    render(<AdminListeningAudit />);
+
+    const retryBtn = await screen.findByRole('button', { name: 'Thử lại 1 mục lỗi' });
+    const table = screen.getByRole('table');
+    const row2 = table.querySelector('tr[data-test-id="t2"]') as HTMLElement;
+    expect(within(row2).getByText('Không tra được')).toBeTruthy();
+    expect(within(row2).getByText('503 fixture lookup')).toBeTruthy();
+    expect(within(row2).queryByText('0 lỗi · 0 cảnh báo')).toBeNull();
+
+    // Clicking the retry button re-requests only the failed GET and never invokes write methods.
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => expect(within(row2).getByText('1 lỗi · 0 cảnh báo')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Thử lại 1 mục lỗi' })).toBeNull();
+    expect(get.mock.calls.filter(([url]) => url === '/admin/listening/tests/t1/audit')).toHaveLength(1);
+    expect(get.mock.calls.filter(([url]) => url === '/admin/listening/tests/t2/audit')).toHaveLength(2);
+    expect(post).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
   });
 });

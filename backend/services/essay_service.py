@@ -2676,7 +2676,7 @@ def get_essay_review_meta(
     try:
         rows = (
             client.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at, self_practice_committed")
+            .select("id, status, sitting_id, admin_review_started_at, current_version, self_practice_committed")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
@@ -2687,7 +2687,7 @@ def get_essay_review_meta(
             raise
         rows = (
             client.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at")
+            .select("id, status, sitting_id, admin_review_started_at, current_version")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)

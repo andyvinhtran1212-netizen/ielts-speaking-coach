@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CourseHubPage } from '@/app/(authed-v2-course)/course/course-hub';
 import CoursePage from '@/app/(authed-v2-course)/course/page';
+import { normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'loading', me: null } as { status: string; me: Record<string, unknown> | null } }));
@@ -165,7 +166,8 @@ it('expired course: "Đã hết hạn", no renewal with commerce off, no lesson 
   expect(getWith).not.toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything());
 });
 
-it('eligible expired courses link to the public catalogue when commerce is on (FR-037)', async () => {
+// Intentional D-150 contract update: "Đăng ký lại" now links directly to `/courses/<slug>/enroll`.
+it('eligible expired courses link to their course enroll page when commerce is on (FR-037, D-150)', async () => {
   vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   mount(payload({
     online: [
@@ -176,8 +178,18 @@ it('eligible expired courses link to the public catalogue when commerce is on (F
     has_online: true,
   }));
 
-  expect((await screen.findByRole('link', { name: 'Đăng ký lại' })).getAttribute('href')).toBe('/courses');
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại' })).getAttribute('href')).toBe('/courses/old/enroll');
   expect(screen.getByRole('link', { name: 'Xem khoá' }).getAttribute('href')).toBe('/courses/unowned-course');
+});
+
+it('D-150: expired course without product slug falls back "Đăng ký lại" to /courses when commerce is on', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({
+    online: [online('OLD', { state: 'expired', can_renew: true, product_slug: null })],
+    has_online: true,
+  }));
+
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại' })).getAttribute('href')).toBe('/courses');
 });
 
 it('switching to an expired course drops the pending lessons of the previous one (FR-037)', async () => {
@@ -363,4 +375,35 @@ it('signing out in another tab removes the open learner page and sends this tab 
   expect(docReplace).toHaveBeenCalledExactlyOnceWith('/login');
   expect(replace).not.toHaveBeenCalled();
   expect(getWith).toHaveBeenCalledTimes(1);
+});
+
+it('D-150: ?product=<slug> opens the bought course over server selected; ?course= still wins; unmatched ?product= falls back to selected', async () => {
+  const two = payload({
+    online: [
+      online('OLD', { product_slug: 'old-slug' }),
+      online('NEW', { product_slug: 'new-slug' }),
+    ],
+    has_online: true,
+    selected: 'OLD',
+  });
+  const hub = normalizeCourse(two)!;
+  expect(selectedCourse(hub, null)).toBe('OLD');
+  expect(selectedCourse(hub, null, 'new-slug')).toBe('NEW');
+  expect(selectedCourse(hub, null, 'missing-slug')).toBe('OLD');
+  expect(selectedCourse(hub, 'OLD', 'new-slug')).toBe('OLD');
+
+  search.value = 'product=new-slug';
+  mount(two);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/NEW/lessons', undefined, expect.anything()));
+  expect(getWith).not.toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything());
+  cleanup();
+
+  search.value = 'product=unknown-slug';
+  mount(two);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything()));
+  cleanup();
+
+  search.value = 'course=OLD&product=new-slug';
+  mount(two);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything()));
 });

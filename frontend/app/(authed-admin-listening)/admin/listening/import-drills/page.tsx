@@ -6,7 +6,7 @@ import HydratedSignal from '@/components/hydrated-signal';
 import { AdminListeningDrillImport } from './admin-listening-drill-import';
 
 export const metadata: Metadata = {
-  title: 'Import skill drills · Admin Listening',
+  title: 'Nhập bài luyện kỹ năng · Admin Listening',
   description: 'Ghép file theo Test ID, dry-run và ghi tuần tự các Listening skill drill bằng canonical readback.',
   robots: { index: false, follow: false },
 };

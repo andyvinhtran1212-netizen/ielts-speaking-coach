@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -29,6 +29,21 @@ import { MockPostTestCapture } from '@/components/mock-post-test-capture';
 import { useAttemptReviewFlags } from '@/lib/use-attempt-review-flags';
 import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status';
 import { formatReadingPassage } from '@/lib/reading-passage-presentation.mjs';
+import {
+  addSpan,
+  buildScopeRanges,
+  clearHighlightStore,
+  findSpanIndexAt,
+  nodeOffsetToCharOffset,
+  rangeToOffsets,
+  readHighlightStore,
+  readingHighlightScopeKey,
+  removeSpanAt,
+  scopeTextLength,
+  writeHighlightStore,
+  type HighlightSpan,
+  type HighlightStore,
+} from '@/lib/reading-highlight-model.mjs';
 import { numberedBlankPattern, plainDiagramPrompt } from '@/lib/numbered-blank.mjs';
 import { examResultNextStepSummaryVi, examResultOutcomes } from '@/lib/exam-result-outcomes.mjs';
 import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-library-item.mjs';
@@ -156,39 +171,55 @@ function questionOptions(question: Question) {
   return Array.isArray(question.payload?.options) ? question.payload!.options! : [];
 }
 
-function useRenderedMarkdown(markdown: string, passage = false) {
-  const [html, setHtml] = useState('');
+function useRenderedMarkdown(markdown: string, passage = false, scopeKey = '') {
+  const source = markdown || '';
+  const [rendered, setRendered] = useState<{ scopeKey: string; source: string; html: string }>({
+    scopeKey: '',
+    source: '',
+    html: '',
+  });
   useEffect(() => {
+    if (!source) return undefined;
     let disposed = false;
     void whenGlobalReady(
       () => typeof (window as any).renderMarkdown === 'function',
       'window.renderMarkdown (Reading exam)',
     ).then((ready) => {
       if (!disposed && ready) {
-        const rendered = (window as any).renderMarkdown(markdown || '', { breaks: false });
-        setHtml(passage ? formatReadingPassage(rendered, document) : rendered);
+        const out = (window as any).renderMarkdown(source, { breaks: false });
+        setRendered({
+          scopeKey,
+          source,
+          html: passage ? formatReadingPassage(out, document) : out,
+        });
       }
     });
     return () => { disposed = true; };
-  }, [markdown, passage]);
-  return html;
+  }, [source, passage, scopeKey]);
+  return source && rendered.scopeKey === scopeKey && rendered.source === source ? rendered.html : '';
 }
 
-function PassageView({ passage }: { passage: Passage | null }) {
-  const html = useRenderedMarkdown(passage?.body_markdown || '', true);
+const PassageView = memo(function PassageView({
+  passage,
+  html,
+}: {
+  passage: Passage | null;
+  html: string;
+}) {
+  const markup = useMemo(() => ({ __html: html }), [html]);
   if (!passage) return null;
   return (
     <>
       <p className="exam-passage__part">Reading Passage {passage.passage_order || 1}</p>
       <h1 className="exam-passage__title">{passage.title || 'Reading passage'}</h1>
       {html ? (
-        <div className="reading-next-passage-body" dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="reading-next-passage-body" dangerouslySetInnerHTML={markup} />
       ) : (
         <div className="reading-next-passage-body">{passage.body_markdown || ''}</div>
       )}
     </>
   );
-}
+});
 
 function InlineGap({ question, value, onChange }: {
   question: Question;
@@ -355,7 +386,7 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
         {question.payload?.image_url ? <img className="exam-diagram-image" src={question.payload.image_url} alt={`Question ${question.q_num} diagram`} /> : null}
         {!hasInlinePrompt ? <p className="exam-q__prompt">{question.prompt || ''}</p> : null}
         <QuestionControl question={question} value={answer} onChange={onAnswer} />
-        {saveState ? <small role="status">
+        {saveState ? <small role="status" aria-live="polite">
           {saveState === 'pending' ? 'Saving…' : saveState === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
         </small> : null}
       </div>
@@ -394,7 +425,7 @@ type QuestionRunProps = {
 
 function SaveHint({ state }: { state?: 'pending' | 'retrying' | 'failed' }) {
   if (!state) return null;
-  return <small className="reading-next-gap-save" role="status">
+  return <small className="reading-next-gap-save" role="status" aria-live="polite">
     {state === 'pending' ? 'Saving…' : state === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
   </small>;
 }
@@ -810,7 +841,17 @@ export function ReadingExamSession() {
   const [currentPart, setCurrentPart] = useState(1);
   const [currentQuestion, setCurrentQuestion] = useState(1);
   const [splitPercent, setSplitPercent] = useState(50);
-  const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number } | null>(null);
+  const [selectionMenu, setSelectionMenu] = useState<{
+    x: number;
+    y: number;
+    canHighlight: boolean;
+    clearTarget: { scopeKey: string; offset: number } | null;
+  } | null>(null);
+  const [highlightVersion, setHighlightVersion] = useState(0);
+  const [scopeMountVersion, setScopeMountVersion] = useState(0);
+  const [mockFlushed, setMockFlushed] = useState(false);
+  const [replacedAttemptId, setReplacedAttemptId] = useState<string | null>(null);
+  const [closedAttemptId, setClosedAttemptId] = useState<string | null>(null);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [remaining, setRemaining] = useState(0);
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -847,8 +888,24 @@ export function ReadingExamSession() {
   const bootKeyRef = useRef<string | null>(null);
   const autoSubmittedRef = useRef(false);
   const autoEnteredMockRef = useRef(false);
-  const selectedRangeRef = useRef<Range | null>(null);
+  const pendingHighlightRef = useRef<{ scopeKey: string; span: HighlightSpan; scopeKind: 'p' | 'q' } | null>(null);
+  const highlightStoreRef = useRef<HighlightStore>({});
+  const highlightLoadedAttemptRef = useRef<string | null>(null);
+  const trackedHighlightAttemptRef = useRef<string | null>(null);
+  const closedAttemptIdRef = useRef<string | null>(null);
   const highlightRangesRef = useRef<Range[]>([]);
+  const passageScopeRef = useRef<HTMLElement | null>(null);
+  const questionScopeRef = useRef<HTMLElement | null>(null);
+  const setPassageScopeEl = useCallback((el: HTMLElement | null) => {
+    const prev = passageScopeRef.current;
+    passageScopeRef.current = el;
+    if (el && el !== prev) setScopeMountVersion((v) => v + 1);
+  }, []);
+  const setQuestionScopeEl = useCallback((el: HTMLElement | null) => {
+    const prev = questionScopeRef.current;
+    questionScopeRef.current = el;
+    if (el && el !== prev) setScopeMountVersion((v) => v + 1);
+  }, []);
   const submitDialogRef = useRef<HTMLDivElement>(null);
   const submitCancelRef = useRef<HTMLButtonElement>(null);
   const helpDialogRef = useRef<HTMLDivElement>(null);
@@ -1016,7 +1073,15 @@ export function ReadingExamSession() {
     }
     setAdmissionRequired(false);
     setPasswordNeeded(false);
-    activeAttemptIdRef.current = normalized.inProgress ? normalized.inProgress.attempt_id : null;
+    const nextAttemptId = normalized.inProgress ? normalized.inProgress.attempt_id : null;
+    if (activeAttemptIdRef.current && activeAttemptIdRef.current !== nextAttemptId) {
+      setReplacedAttemptId(activeAttemptIdRef.current);
+    }
+    if (nextAttemptId && nextAttemptId !== closedAttemptIdRef.current) {
+      closedAttemptIdRef.current = null;
+      setClosedAttemptId(null);
+    }
+    activeAttemptIdRef.current = nextAttemptId;
     serverAnswersGenerationRef.current += 1;
     questionSaveSeqRef.current.clear();
     serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
@@ -1222,12 +1287,18 @@ export function ReadingExamSession() {
     setResult(null);
     setSubmitOpen(false);
     setSubmitOutcome('idle');
+    setMockFlushed(false);
     submittingRef.current = false;
     autoSubmittedRef.current = false;
     if (activeAttemptIdRef.current !== nextAttempt.attempt_id) {
+      if (activeAttemptIdRef.current) setReplacedAttemptId(activeAttemptIdRef.current);
       activeAttemptIdRef.current = nextAttempt.attempt_id;
       serverAnswersGenerationRef.current += 1;
       questionSaveSeqRef.current.clear();
+    }
+    if (closedAttemptIdRef.current && closedAttemptIdRef.current !== nextAttempt.attempt_id) {
+      closedAttemptIdRef.current = null;
+      setClosedAttemptId(null);
     }
     setAttempt(nextAttempt);
     setResumeAvailable(false);
@@ -1525,8 +1596,16 @@ export function ReadingExamSession() {
         if (live.state === 'in_progress' && live.deadlinePassed === true) {
           // FR-021: nothing can be sent any more, so the device copy goes.
           if (copyScope) clearLocalCopy(deviceStorage(), copyScope);
+          closedAttemptIdRef.current = attempt.attempt_id;
+          setClosedAttemptId(attempt.attempt_id);
           setSubmitOutcome('expired_unsubmitted');
-        } else setSubmitOutcome('unconfirmed_manual');
+        } else {
+          if (live.state === 'not_in_progress') {
+            closedAttemptIdRef.current = attempt.attempt_id;
+            setClosedAttemptId(attempt.attempt_id);
+          }
+          setSubmitOutcome('unconfirmed_manual');
+        }
         return;
       }
       if (auto) { setSubmitOutcome(pastGrace() ? 'unconfirmed_manual' : 'unconfirmed'); return; }
@@ -1576,7 +1655,14 @@ export function ReadingExamSession() {
         // /review can withhold a committed result (confidence step, sealed mock), so a null above proves nothing:
         // only a server that still lists the attempt as in progress allows another POST.
         const { state } = await readAttemptState();
-        if (state === 'not_in_progress') { setSubmitOutcome('unconfirmed_manual'); return; }
+        if (state === 'not_in_progress') {
+          if (attempt?.attempt_id) {
+            closedAttemptIdRef.current = attempt.attempt_id;
+            setClosedAttemptId(attempt.attempt_id);
+          }
+          setSubmitOutcome('unconfirmed_manual');
+          return;
+        }
         // Offline or a failed read sends nothing and costs no try: the submit is queued until the network returns
         // (FR-010), bounded by the grace period above. Only a POST that is really sent counts toward the limit.
         if (state === 'unknown') return;
@@ -1591,7 +1677,7 @@ export function ReadingExamSession() {
     retryNowRef.current = () => void retry();
     if (onlineMissedRef.current) void retry();
     return () => { window.clearInterval(id); retryNowRef.current = null; };
-  }, [pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
+  }, [attempt?.attempt_id, pastGrace, readAttemptState, recoverSubmitted, roomOn, submitOutcome, submitRoom]);
 
   const flushRoom = useCallback(async () => {
     try { await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]); } catch { /* counted below */ }
@@ -1636,7 +1722,12 @@ export function ReadingExamSession() {
       throw caught;
     }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
-    if (!fresh || fresh.attempt_id !== attempt.attempt_id || activeAttemptIdRef.current !== attempt.attempt_id) return;
+    if (!fresh || fresh.attempt_id !== attempt.attempt_id) {
+      closedAttemptIdRef.current = attempt.attempt_id;
+      setClosedAttemptId(attempt.attempt_id);
+      return;
+    }
+    if (activeAttemptIdRef.current !== attempt.attempt_id) return;
     const server = answersFromRows(fresh.answers);
     const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, unknown> | undefined;
     // Queued answers stay queued (the coordinator is not re-seeded); one that another tab changed meanwhile loses to the server.
@@ -1688,6 +1779,7 @@ export function ReadingExamSession() {
       document.body.inert = true;
       try { await coordinatorRef.current?.flush?.(); } catch {}
       const unsaved = coordinatorRef.current?.snapshot?.().size ?? saveStates.size;
+      if (unsaved === 0) setMockFlushed(true);
       if (event.source) {
         (event.source as WindowProxy).postMessage(
           { type: 'mock-flushed', section: 'reading', unsaved },
@@ -1717,6 +1809,21 @@ export function ReadingExamSession() {
 
   const passages = test?.passages || [];
   const currentPassage = passages.find((passage) => Number(passage.passage_order || 1) === currentPart) || passages[0] || null;
+  const currentPassageKey = currentPassage
+    ? (currentPassage.id != null && String(currentPassage.id).trim()
+      ? String(currentPassage.id).trim()
+      : String(currentPassage.passage_order || currentPart))
+    : '';
+  // Lifted into ReadingExamSession so rendered HTML and `activePassageHtml` commit atomically
+  // in the exact same React render (zero 1-commit lag on first mouseUp after passage switch).
+  const activePassageHtml = useRenderedMarkdown(
+    ['inprogress', 'submitting'].includes(phase) && currentPassage ? (currentPassage.body_markdown || '') : '',
+    true,
+    ['inprogress', 'submitting'].includes(phase) ? currentPassageKey : '',
+  );
+  const safeHighlightStorage = useCallback((): Storage | null => {
+    try { return window.sessionStorage; } catch { return null; }
+  }, []);
   const questions = (test?.questions || []).filter((question) => Number(question.passage_order || 1) === currentPart);
   const mockQuestionNumbers = useMemo(() => (test?.questions || []).map((question) => Number(question.q_num)), [test?.questions]);
   useMockEmbedAnswers({
@@ -1752,36 +1859,330 @@ export function ReadingExamSession() {
     if (next) jumpToQuestion(next.q_num);
   };
 
-  const offerHighlight = (event: ReactMouseEvent<HTMLElement>) => {
-    const selection = window.getSelection();
-    if (!(CSS as any).highlights || !(window as any).Highlight || !selection || selection.isCollapsed || !selection.toString().trim() || !selection.rangeCount) {
+  const isHighlightAttemptClosed = Boolean(
+    attempt?.attempt_id
+    && (closedAttemptId === attempt.attempt_id || closedAttemptIdRef.current === attempt.attempt_id),
+  );
+
+  const persistHighlights = useCallback((nextStore: HighlightStore) => {
+    const attemptId = attempt?.attempt_id ?? null;
+    if (attemptId && (closedAttemptId === attemptId || closedAttemptIdRef.current === attemptId)) {
+      return;
+    }
+    highlightStoreRef.current = nextStore;
+    if (attemptId && !params?.adminPreview) {
+      writeHighlightStore(safeHighlightStorage(), attemptId, nextStore);
+    }
+    setHighlightVersion((v) => v + 1);
+  }, [attempt?.attempt_id, closedAttemptId, params?.adminPreview, safeHighlightStorage]);
+
+  // Hydrate persisted offset-only highlights for the active attempt (F5 / resume).
+  useEffect(() => {
+    const attemptId = attempt?.attempt_id ?? null;
+    if (!attemptId || params?.adminPreview || closedAttemptId === attemptId) {
+      if (highlightLoadedAttemptRef.current !== null) {
+        highlightLoadedAttemptRef.current = null;
+        highlightStoreRef.current = {};
+        setHighlightVersion((v) => v + 1);
+      }
+      return;
+    }
+    if (phase !== 'inprogress') return;
+    if (highlightLoadedAttemptRef.current === attemptId) return;
+    highlightLoadedAttemptRef.current = attemptId;
+    highlightStoreRef.current = readHighlightStore(safeHighlightStorage(), attemptId);
+    setHighlightVersion((v) => v + 1);
+  }, [attempt?.attempt_id, closedAttemptId, params?.adminPreview, phase, safeHighlightStorage]);
+
+  // D-242: single cleanup effect for `reading-hl:{attempt_id}` whenever leaving
+  // `inprogress` to a submitted/replaced state (manual submit, auto-submit on timer expiry,
+  // mockEmbed mock-flush with unsaved=0, attempt already submitted/overdue, or closed/replaced
+  // by another tab or a new attempt). Never deletes active attempt on ordinary unmount/F5.
+  useEffect(() => {
+    const storage = safeHighlightStorage();
+    const prevId = trackedHighlightAttemptRef.current;
+    const currId = attempt?.attempt_id ?? null;
+    const isCanonicalPhase =
+      phase === 'prestart'
+      || phase === 'inprogress'
+      || phase === 'results'
+      || phase === 'capture'
+      || phase === 'sealed';
+
+    if (replacedAttemptId) {
+      clearHighlightStore(storage, replacedAttemptId);
+      if (highlightLoadedAttemptRef.current === replacedAttemptId) {
+        highlightLoadedAttemptRef.current = null;
+        highlightStoreRef.current = {};
+      }
+      if (trackedHighlightAttemptRef.current === replacedAttemptId) {
+        trackedHighlightAttemptRef.current = null;
+      }
+      setReplacedAttemptId(null);
+    }
+
+    if (prevId && prevId !== currId && isCanonicalPhase) {
+      clearHighlightStore(storage, prevId);
+      if (highlightLoadedAttemptRef.current === prevId) {
+        highlightLoadedAttemptRef.current = null;
+        highlightStoreRef.current = {};
+      }
+      trackedHighlightAttemptRef.current = null;
+    }
+
+    if (!currId) return;
+
+    const attemptStatus = (attempt as { status?: string } | null)?.status;
+    const isFinished =
+      phase === 'results'
+      || phase === 'capture'
+      || phase === 'sealed'
+      || submitOutcome === 'confirmed'
+      || submitOutcome === 'expired_unsubmitted'
+      || mockFlushed
+      || (closedAttemptId !== null && closedAttemptId === currId)
+      || attemptStatus === 'submitted'
+      || attempt?.submit_deadline_passed === true;
+
+    if (isFinished) {
+      clearHighlightStore(storage, currId);
+      highlightStoreRef.current = {};
+      highlightRangesRef.current = [];
+      highlightLoadedAttemptRef.current = null;
+      trackedHighlightAttemptRef.current = null;
+      try { (CSS as any).highlights?.delete?.('reading-highlight'); } catch {}
       setSelectionMenu(null);
       return;
     }
-    const range = selection.getRangeAt(0);
-    if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
-    selectedRangeRef.current = range.cloneRange();
-    setSelectionMenu({ x: Math.min(window.innerWidth - 190, Math.max(12, event.clientX)), y: Math.min(window.innerHeight - 54, Math.max(12, event.clientY + 10)) });
+
+    if (phase === 'inprogress' || phase === 'prestart') {
+      trackedHighlightAttemptRef.current = currId;
+    }
+  }, [attempt, closedAttemptId, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
+
+  // Rebuild CSS.highlights Ranges whenever passage, rendered HTML, or stored spans change.
+  useEffect(() => {
+    const registry = typeof CSS !== 'undefined' ? (CSS as any).highlights : null;
+    const HighlightCtor = typeof window !== 'undefined' ? (window as any).Highlight : null;
+    if (!registry || !HighlightCtor) return;
+    if (phase !== 'inprogress' || !currentPassageKey || isHighlightAttemptClosed) {
+      highlightRangesRef.current = [];
+      registry.delete?.('reading-highlight');
+      return;
+    }
+
+    const store = highlightStoreRef.current;
+    let mutated = false;
+    let nextStore = store;
+    const ranges: Range[] = [];
+
+    const pScopeKey = readingHighlightScopeKey('p', currentPassageKey);
+    const pEntry = store[pScopeKey];
+    if (pEntry && activePassageHtml && passageScopeRef.current) {
+      const built = buildScopeRanges(passageScopeRef.current, pEntry);
+      if (!built.valid) {
+        nextStore = { ...nextStore };
+        delete nextStore[pScopeKey];
+        mutated = true;
+      } else {
+        ranges.push(...built.ranges);
+      }
+    }
+
+    const qScopeKey = readingHighlightScopeKey('q', currentPassageKey);
+    const qEntry = store[qScopeKey];
+    if (qEntry && questionScopeRef.current) {
+      const built = buildScopeRanges(questionScopeRef.current, qEntry);
+      if (!built.valid) {
+        nextStore = { ...nextStore };
+        delete nextStore[qScopeKey];
+        mutated = true;
+      } else {
+        ranges.push(...built.ranges);
+      }
+    }
+
+    if (mutated) {
+      highlightStoreRef.current = nextStore;
+      if (attempt?.attempt_id && !params?.adminPreview) {
+        writeHighlightStore(safeHighlightStorage(), attempt.attempt_id, nextStore);
+      }
+    }
+
+    highlightRangesRef.current = ranges;
+    if (ranges.length) {
+      registry.set('reading-highlight', new HighlightCtor(...ranges));
+    } else {
+      registry.delete?.('reading-highlight');
+    }
+  }, [activePassageHtml, attempt?.attempt_id, currentPassageKey, highlightVersion, isHighlightAttemptClosed, params?.adminPreview, phase, roomOn, safeHighlightStorage, scopeMountVersion]);
+
+  useEffect(() => {
+    pendingHighlightRef.current = null;
+    setSelectionMenu(null);
+  }, [currentPassageKey]);
+
+  useEffect(() => () => {
+    try { (CSS as any).highlights?.delete?.('reading-highlight'); } catch {}
+  }, []);
+
+  const offerHighlight = (event: ReactMouseEvent<HTMLElement>) => {
+    const selection = window.getSelection();
+    if (isHighlightAttemptClosed || !(CSS as any).highlights || !(window as any).Highlight || !selection || !currentPassageKey) {
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
+
+    const passageEl = passageScopeRef.current;
+    const questionEl = questionScopeRef.current;
+    const hasNonCollapsed = !selection.isCollapsed && Boolean(selection.toString().trim()) && selection.rangeCount > 0;
+
+    let scopeKind: 'p' | 'q' | null = null;
+    let scopeRoot: HTMLElement | null = null;
+    let pendingSpan: HighlightSpan | null = null;
+
+    if (hasNonCollapsed) {
+      const range = selection.getRangeAt(0);
+      if (!event.currentTarget.contains(range.commonAncestorContainer)) {
+        pendingHighlightRef.current = null;
+        setSelectionMenu(null);
+        return;
+      }
+      if (passageEl && passageEl.contains(range.startContainer) && passageEl.contains(range.endContainer)) {
+        scopeKind = 'p';
+        scopeRoot = passageEl;
+      } else if (questionEl && questionEl.contains(range.startContainer) && questionEl.contains(range.endContainer)) {
+        scopeKind = 'q';
+        scopeRoot = questionEl;
+      } else {
+        // Cross-scope selection (spans passage and questions or outside both): ignore.
+        pendingHighlightRef.current = null;
+        setSelectionMenu(null);
+        return;
+      }
+      if (scopeKind === 'p' && !activePassageHtml) {
+        pendingHighlightRef.current = null;
+        setSelectionMenu(null);
+        return;
+      }
+      pendingSpan = rangeToOffsets(scopeRoot, range);
+    } else if (selection.anchorNode) {
+      if (passageEl && passageEl.contains(selection.anchorNode)) {
+        scopeKind = 'p';
+        scopeRoot = passageEl;
+      } else if (questionEl && questionEl.contains(selection.anchorNode)) {
+        scopeKind = 'q';
+        scopeRoot = questionEl;
+      }
+      if (scopeKind === 'p' && !activePassageHtml) {
+        pendingHighlightRef.current = null;
+        setSelectionMenu(null);
+        return;
+      }
+    }
+
+    if (!scopeKind || !scopeRoot) {
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
+
+    const scopeKey = readingHighlightScopeKey(scopeKind, currentPassageKey);
+    const anchorOffset = selection.anchorNode
+      ? nodeOffsetToCharOffset(scopeRoot, selection.anchorNode, selection.anchorOffset)
+      : null;
+    const existingEntry = highlightStoreRef.current[scopeKey];
+    const clearTarget =
+      anchorOffset !== null && existingEntry && findSpanIndexAt(existingEntry.spans, anchorOffset) !== -1
+        ? { scopeKey, offset: anchorOffset }
+        : null;
+
+    if (!pendingSpan && !clearTarget) {
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
+
+    pendingHighlightRef.current = pendingSpan ? { scopeKey, span: pendingSpan, scopeKind } : null;
+    setSelectionMenu({
+      x: Math.min(window.innerWidth - 190, Math.max(12, event.clientX)),
+      y: Math.min(window.innerHeight - 54, Math.max(12, event.clientY + 10)),
+      canHighlight: Boolean(pendingSpan),
+      clearTarget,
+    });
   };
 
   const applyHighlight = () => {
-    const range = selectedRangeRef.current;
-    const registry = (CSS as any).highlights;
-    const Highlight = (window as any).Highlight;
-    if (range && registry && Highlight) {
-      highlightRangesRef.current.push(range);
-      registry.set('reading-highlight', new Highlight(...highlightRangesRef.current));
+    if (isHighlightAttemptClosed) {
+      window.getSelection()?.removeAllRanges();
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
+    const pending = pendingHighlightRef.current;
+    if (pending) {
+      const scopeRoot = pending.scopeKind === 'p' ? passageScopeRef.current : questionScopeRef.current;
+      if (scopeRoot && (pending.scopeKind !== 'p' || activePassageHtml)) {
+        const len = scopeTextLength(scopeRoot);
+        const existing = highlightStoreRef.current[pending.scopeKey];
+        const baseSpans = existing && existing.len === len ? existing.spans : [];
+        const nextSpans = addSpan(baseSpans, pending.span);
+        const nextStore: HighlightStore = {
+          ...highlightStoreRef.current,
+          [pending.scopeKey]: { len, spans: nextSpans },
+        };
+        persistHighlights(nextStore);
+      }
     }
     window.getSelection()?.removeAllRanges();
-    selectedRangeRef.current = null;
+    pendingHighlightRef.current = null;
+    setSelectionMenu(null);
+  };
+
+  const clearSingleHighlight = () => {
+    if (isHighlightAttemptClosed) {
+      window.getSelection()?.removeAllRanges();
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
+    const target = selectionMenu?.clearTarget;
+    if (target) {
+      const existing = highlightStoreRef.current[target.scopeKey];
+      if (existing) {
+        const nextSpans = removeSpanAt(existing.spans, target.offset);
+        const nextStore: HighlightStore = { ...highlightStoreRef.current };
+        if (nextSpans.length) {
+          nextStore[target.scopeKey] = { len: existing.len, spans: nextSpans };
+        } else {
+          delete nextStore[target.scopeKey];
+        }
+        persistHighlights(nextStore);
+      }
+    }
+    window.getSelection()?.removeAllRanges();
+    pendingHighlightRef.current = null;
     setSelectionMenu(null);
   };
 
   const clearHighlights = () => {
     (CSS as any).highlights?.delete?.('reading-highlight');
     highlightRangesRef.current = [];
+    pendingHighlightRef.current = null;
+    if (!isHighlightAttemptClosed) persistHighlights({});
     setSelectionMenu(null);
   };
+
+  const hasAnyHighlights = highlightVersion >= 0
+    && Object.values(highlightStoreRef.current).some((entry) => entry.spans.length > 0);
+  const selectionToolbar = selectionMenu ? (
+    <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools">
+      {selectionMenu.canHighlight ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button> : null}
+      {selectionMenu.clearTarget ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearSingleHighlight}>Clear</button> : null}
+      {hasAnyHighlights ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}
+    </div>
+  ) : null;
 
   useEffect(() => {
     const testing = !roomOn && ['inprogress', 'submitting'].includes(phase);
@@ -1938,8 +2339,8 @@ export function ReadingExamSession() {
           onJump={jumpToQuestion}
           onToggleFlag={toggleFlag}
           flagsReady={flagReady}
-          passage={<div className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView passage={currentPassage} /></div>}
-          questionPane={<div id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
+          passage={<div ref={setPassageScopeEl} className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></div>}
+          questionPane={<div ref={setQuestionScopeEl} id="exam-questions" className="reading-room-palette" data-room-palette={roomFullTest ? 'default' : displayTheme} onMouseUp={offerHighlight}>
             <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
@@ -1996,7 +2397,7 @@ export function ReadingExamSession() {
             {!preview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} lang="en" /> : null}
           </>}
         />
-        {selectionMenu ? <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button>{highlightRangesRef.current.length ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}</div> : null}
+        {selectionToolbar}
       </ReadingWriteContext.Provider>
     );
   }
@@ -2094,7 +2495,7 @@ export function ReadingExamSession() {
           <span>{questions.length ? `Read the text and answer questions ${questions[0].q_num}–${questions.at(-1)?.q_num}.` : 'Read the text and answer the questions.'}</span>
         </section>
         <main className="exam-split reading-next-state" id="reading-next-player" style={{ '--exam-split-left': `${splitPercent}%` } as CSSProperties} onMouseUp={offerHighlight}>
-          <section className="exam-passage" aria-label="Reading passage"><PassageView passage={currentPassage} /></section>
+          <section ref={setPassageScopeEl} className="exam-passage" aria-label="Reading passage"><PassageView key={currentPassageKey} passage={currentPassage} html={activePassageHtml} /></section>
           <div
             className="exam-divider"
             role="separator"
@@ -2119,7 +2520,7 @@ export function ReadingExamSession() {
               else setSplitPercent((value) => Math.min(70, Math.max(30, value + (event.key === 'ArrowLeft' ? -2 : 2))));
             }}
           />
-          <section className="exam-questions" id="exam-questions" aria-label="Questions">
+          <section ref={setQuestionScopeEl} className="exam-questions" id="exam-questions" aria-label="Questions">
             <div className="exam-questions__part-heading"><strong>Part {currentPart}</strong>{questions.length ? ` — Questions ${questions[0].q_num}–${questions.at(-1)?.q_num}` : ''}</div>
             <div className="reading-next-question-group">{questionRuns.map((run) => <QuestionRun
               key={`${run[0].question_type || 'question'}-${run[0].q_num}`}
@@ -2135,7 +2536,7 @@ export function ReadingExamSession() {
             />)}</div>
           </section>
         </main>
-        {selectionMenu ? <div className="reading-next-selection-tools" style={{ left: selectionMenu.x, top: selectionMenu.y }} role="toolbar" aria-label="Selected text tools"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={applyHighlight}>Highlight</button>{highlightRangesRef.current.length ? <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={clearHighlights}>Clear all</button> : null}</div> : null}
+        {selectionToolbar}
         <footer className="exam-palette" role="navigation" aria-label="Question palette">
           <div className="exam-palette__grid" role="group" aria-label={`Questions 1 to ${total}`}>
             {passages.map((passage) => {

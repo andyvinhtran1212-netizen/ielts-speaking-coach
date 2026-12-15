@@ -17407,7 +17407,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
         };
@@ -24035,7 +24035,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
             /** Action */
@@ -24046,9 +24046,9 @@ export interface components {
             /** Open */
             open: components["schemas"]["OverviewAlert"][];
             /** Checked Off */
-            checked_off: ("late_streak" | "inactive" | "course_expiring" | "low_credits")[];
+            checked_off: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
             /** Undecided */
-            undecided: ("late_streak" | "inactive" | "course_expiring" | "low_credits")[];
+            undecided: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
         };
         /** OverviewAssigned */
         OverviewAssigned: {
@@ -29642,9 +29642,9 @@ export interface operations {
                 /** @description Substring match on sessions.topic (ILIKE). */
                 search?: string | null;
                 sort?: string;
-                /** @description ISO date/datetime; sessions.started_at >= date_from */
+                /** @description ISO date (YYYY-MM-DD, Vietnam 00:00:00+07:00) or ISO-8601 datetime; sessions.started_at >= bound */
                 date_from?: string | null;
-                /** @description ISO date/datetime; sessions.started_at <= date_to */
+                /** @description ISO date (YYYY-MM-DD, exclusive < next Vietnam midnight) or ISO-8601 datetime (inclusive <=) */
                 date_to?: string | null;
                 /** @description 1-based page index (omit to disable pagination) */
                 page?: number | null;
@@ -36337,7 +36337,7 @@ export interface operations {
                 cohort_id?: string | null;
                 kind?: ("offline" | "online" | "both" | "none") | null;
                 status?: ("active" | "expiring" | "expired" | "archived") | null;
-                attention?: ("any" | "late_streak" | "inactive" | "expiring" | "low_credits") | null;
+                attention?: ("any" | "late_streak" | "inactive" | "band_drop" | "expiring" | "low_credits") | null;
                 credits_max?: number | null;
                 role?: string;
                 page?: number;
@@ -37574,6 +37574,7 @@ export interface operations {
         parameters: {
             query?: {
                 review_active_seconds?: number | null;
+                base_version?: number | null;
             };
             header?: {
                 authorization?: string | null;
