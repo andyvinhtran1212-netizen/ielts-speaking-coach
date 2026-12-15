@@ -655,8 +655,11 @@ export function AdminWritingGradeBehavior() {
       const feedbackBaseUrl = `/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`;
       const query = new URLSearchParams();
       if (trackTiming) query.set('review_active_seconds', String(activeSecs));
-      const baseVersion = typeof workspace.detail.current_version === 'number' && workspace.detail.current_version >= 1
-        ? workspace.detail.current_version
+      const rawBaseVersion = workspace.detail.current_version;
+      const baseVersion = typeof rawBaseVersion === 'number'
+        && Number.isSafeInteger(rawBaseVersion)
+        && rawBaseVersion >= 1
+        ? rawBaseVersion
         : null;
       if (baseVersion !== null) query.set('base_version', String(baseVersion));
       const qs = query.toString();
@@ -668,12 +671,15 @@ export function AdminWritingGradeBehavior() {
         if (canonical?.id !== essayId || !canonical.feedback?.feedback_json) {
           throw new Error('Phản hồi tải lại bài không hợp lệ.');
         }
-        const nextVersion = typeof canonical.current_version === 'number'
-          ? canonical.current_version
-          : typeof patchResult?.current_version === 'number'
-            ? patchResult.current_version
-            : canonical.feedback?.version;
-        return typeof nextVersion === 'number' && canonical.current_version !== nextVersion
+        const rawCanonicalVersion = canonical.current_version;
+        const rawPatchVersion = patchResult?.current_version;
+        const rawFeedbackVersion = canonical.feedback?.version;
+        const nextVersion = typeof rawCanonicalVersion === 'number' && Number.isSafeInteger(rawCanonicalVersion) && rawCanonicalVersion >= 1
+          ? rawCanonicalVersion
+          : typeof rawPatchVersion === 'number' && Number.isSafeInteger(rawPatchVersion) && rawPatchVersion >= 1
+            ? rawPatchVersion
+            : rawFeedbackVersion;
+        return typeof nextVersion === 'number' && Number.isSafeInteger(nextVersion) && nextVersion >= 1 && canonical.current_version !== nextVersion
           ? { ...canonical, current_version: nextVersion }
           : canonical;
       });
@@ -909,12 +915,17 @@ export function AdminWritingGradeBehavior() {
     await executeDownloadDocx();
   };
   const executeDeliver = async () => {
+    if (workspace?.staleConflict) return;
     try {
       const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
       updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
     } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
   };
   const deliver = () => {
+    if (workspace?.staleConflict) {
+      setMessage('warn', 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.');
+      return;
+    }
     if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
     if (!actions.canDeliver) return;
     setConfirmAction({ kind: 'deliver' });

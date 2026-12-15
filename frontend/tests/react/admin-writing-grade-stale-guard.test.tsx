@@ -84,12 +84,21 @@ afterEach(() => {
 });
 
 describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
-  it('sends base_version from detail.current_version and updates version across consecutive saves', async () => {
+  it('sends base_version from detail.current_version and updates version across consecutive saves (including PATCH current_version fallback)', async () => {
+    const canonicalNoTopVersion = sampleDetail(2, 'Saved v2', 'reviewed');
+    delete (canonicalNoTopVersion as Record<string, unknown>).current_version;
+    delete (canonicalNoTopVersion.feedback as Record<string, unknown>).version;
+
     get = vi.fn()
       .mockResolvedValueOnce(sampleDetail(1, 'Initial v1', 'graded'))
-      .mockResolvedValueOnce(sampleDetail(2, 'Saved v2', 'reviewed'))
+      .mockResolvedValueOnce(canonicalNoTopVersion)
       .mockResolvedValueOnce(sampleDetail(2, 'Saved again v2', 'reviewed'));
-    patch = vi.fn().mockResolvedValue({ essay_id: 'essay-stale-1', status: 'reviewed', is_manually_edited: true });
+    patch = vi.fn().mockResolvedValue({
+      essay_id: 'essay-stale-1',
+      status: 'reviewed',
+      is_manually_edited: true,
+      current_version: 2,
+    });
     post = vi.fn();
     Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
 
@@ -129,18 +138,20 @@ describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
     await screen.findByText('Tab A v1');
 
     makeEdit('Unsaved local edit');
+    const hrefBefore = window.location.href;
 
     // Attempt save-and-next -> must abort cleanly without navigating or calling mark-delivered
     fireEvent.click(screen.getByRole('button', { name: /Lưu & về queue/ }));
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(window.location.href).toBe(hrefBefore);
     expect(screen.getByText('Bài viết đã có bản nhận xét mới hơn ở tab khác.')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Lưu & duyệt \*/ })).toBeTruthy();
     expect(screen.getByText('Unsaved local edit')).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
 
-    // Clicking deliver while dirty after 409 stale_version MUST NOT call mark-delivered
+    // Clicking deliver while staleConflict (and dirty) after 409 stale_version MUST NOT call mark-delivered
     fireEvent.click(screen.getByRole('button', { name: '✓ Trả bài cho học viên' }));
-    expect(screen.getByText('Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.')).toBeTruthy();
+    expect(screen.getByText('Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.')).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
 
     // Clicking Sao chép while dirty -> save-before confirms -> 409 stale_version aborts before /render
@@ -201,5 +212,41 @@ describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
       await screen.findByText(`Save failed: ${msg}`);
       expect(screen.queryByRole('button', { name: 'Tải lại bài' })).toBeNull();
     }
+  });
+
+  it('blocks direct deliver on a clean reviewed essay after 409 stale_version until reloaded', async () => {
+    const staleErr = Object.assign(new Error('Bài viết đã có bản nhận xét mới hơn ở tab khác.'), {
+      status: 409,
+      detail: {
+        error_code: 'stale_version',
+        message: 'Bài viết đã có bản nhận xét mới hơn ở tab khác.',
+        current_version: 2,
+      },
+    });
+    get = vi.fn()
+      .mockResolvedValueOnce(sampleDetail(1, 'Clean reviewed v1', 'reviewed'))
+      .mockResolvedValueOnce(sampleDetail(2, 'Reloaded reviewed v2', 'reviewed'));
+    patch = vi.fn().mockRejectedValueOnce(staleErr);
+    post = vi.fn().mockResolvedValue({ status: 'delivered' });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Clean reviewed v1');
+
+    // Save without editing (dirty === false, status === 'reviewed') -> hits 409 stale_version
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('Bài viết đã có bản nhận xét mới hơn ở tab khác.')).toBeTruthy();
+
+    // Clicking "Trả bài cho học viên" while staleConflict is set MUST NOT open deliver confirm or call mark-delivered
+    fireEvent.click(screen.getByRole('button', { name: '✓ Trả bài cho học viên' }));
+    expect(screen.getByText('Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.')).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+
+    // Clean stale reload clears staleConflict without confirm dialog (dirty === false)
+    fireEvent.click(screen.getByRole('button', { name: 'Tải lại bài' }));
+    await screen.findByText('Reloaded reviewed v2');
+    expect(screen.queryByRole('button', { name: 'Tải lại bài' })).toBeNull();
   });
 });

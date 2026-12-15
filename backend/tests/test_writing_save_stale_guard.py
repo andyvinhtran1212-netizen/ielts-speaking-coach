@@ -33,10 +33,17 @@ def _valid_feedback_edits() -> dict:
     }
 
 
-def _fake_db(*, status: str = "graded", current_version: int | None = 2):
+def _fake_db(
+    *,
+    status: str = "graded",
+    current_version: object = 2,
+    current_feedback: dict | None = None,
+    is_manually_edited: bool = False,
+):
     fake = MagicMock()
     select_calls: list[str] = []
     tables_called: list[str] = []
+    essay_updates: list[dict] = []
 
     def _table(name: str):
         tables_called.append(name)
@@ -57,19 +64,27 @@ def _fake_db(*, status: str = "graded", current_version: int | None = 2):
                 )
                 return chain
 
+            def _update(payload: dict):
+                essay_updates.append(payload)
+                chain = MagicMock()
+                chain.eq.return_value.execute.return_value = MagicMock(
+                    data=[{"id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": is_manually_edited}]
+                )
+                return chain
+
             tbl.select.side_effect = _select
-            tbl.update.return_value.eq.return_value.execute.return_value = MagicMock(
-                data=[{"id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": True}]
-            )
+            tbl.update.side_effect = _update
         elif name == "writing_feedback_current":
+            stored = current_feedback or {**_valid_feedback_edits(), "overallBandScoreSummary": "Older."}
             tbl.select.return_value.eq.return_value.limit.return_value.execute.return_value = MagicMock(
-                data=[{"feedback_json": {**_valid_feedback_edits(), "overallBandScoreSummary": "Older."}}]
+                data=[{"feedback_json": stored}]
             )
         return tbl
 
     fake.table.side_effect = _table
     fake._select_calls = select_calls
     fake._tables_called = tables_called
+    fake._essay_updates = essay_updates
     return fake
 
 
@@ -116,19 +131,38 @@ def test_get_essay_review_meta_selects_current_version_including_fallback():
     assert all("current_version" in cols for cols in fallback_selects)
 
 
-def test_patch_feedback_base_version_match_succeeds():
-    fake = _fake_db(status="graded", current_version=2)
+def test_patch_feedback_base_version_match_succeeds_for_edited_and_unchanged():
+    # Edited -> upsert_composed_version returns new version (3) in response
+    fake_edit = _fake_db(status="graded", current_version=2)
     with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
-         patch("routers.admin_writing.supabase_admin", fake), \
+         patch("routers.admin_writing.supabase_admin", fake_edit), \
          patch("services.essay_service.upsert_composed_version", return_value=3) as mock_upsert, \
          patch("services.mock_review_workflow.sync_writing_band_for_essay"):
-        res = _client().patch(
+        res_edit = _client().patch(
             f"/admin/writing/essays/{_ESSAY_ID}/feedback?base_version=2",
             json=_valid_feedback_edits(),
             headers=_ADMIN_AUTH,
         )
-    assert res.status_code == 200, res.text
+    assert res_edit.status_code == 200, res_edit.text
+    assert res_edit.json()["current_version"] == 3
     mock_upsert.assert_called_once()
+    assert len(fake_edit._essay_updates) == 1
+
+    # Unchanged approval -> keeps current_version from review_meta (2) in response
+    fake_same = _fake_db(status="graded", current_version=2, current_feedback=_valid_feedback_edits())
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake_same), \
+         patch("services.essay_service.upsert_composed_version") as mock_upsert_same, \
+         patch("services.mock_review_workflow.sync_writing_band_for_essay"):
+        res_same = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback?base_version=2",
+            json=_valid_feedback_edits(),
+            headers=_ADMIN_AUTH,
+        )
+    assert res_same.status_code == 200, res_same.text
+    assert res_same.json()["current_version"] == 2
+    assert res_same.json()["is_manually_edited"] is False
+    mock_upsert_same.assert_not_called()
 
 
 def test_patch_feedback_stale_base_version_returns_409_without_upsert_or_status_change():
@@ -149,7 +183,23 @@ def test_patch_feedback_stale_base_version_returns_409_without_upsert_or_status_
     mock_upsert.assert_not_called()
     # Check happens BEFORE reading writing_feedback_current and BEFORE updating writing_essays
     assert "writing_feedback_current" not in fake._tables_called
-    assert fake.table.return_value.update.call_count == 0
+    assert fake._essay_updates == []
+
+    # Invalid stored metadata (bool/float/non-positive) normalizes current_version to None
+    for bad_cv in (True, 1.5, 0, "2"):
+        fake_bad = _fake_db(status="graded", current_version=bad_cv)
+        with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+             patch("routers.admin_writing.supabase_admin", fake_bad), \
+             patch("services.essay_service.upsert_composed_version") as mock_upsert_bad:
+            res_bad = _client().patch(
+                f"/admin/writing/essays/{_ESSAY_ID}/feedback?base_version=1",
+                json=_valid_feedback_edits(),
+                headers=_ADMIN_AUTH,
+            )
+        assert res_bad.status_code == 409
+        assert res_bad.json()["detail"]["current_version"] is None
+        mock_upsert_bad.assert_not_called()
+        assert fake_bad._essay_updates == []
 
 
 def test_patch_feedback_checks_status_before_base_version():
