@@ -1208,4 +1208,127 @@ describe('AdminEnrollments', () => {
     expect(verifySignal?.aborted).toBe(true);
     resolveDeferredVerify(origOrder1);
   });
+
+  it('reconciles unresolved lock on loadDetail confirmation and clears detailLoading when verify claims detailSeqRef ahead of in-flight loadDetail', async () => {
+    let failOrder1GetOnce = false;
+    let resolveInFlightLoadDetail!: (value: AdminOrderDetail) => void;
+    let holdNextOrder1LoadDetail = false;
+    let order1GetCalls = 0;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}`) {
+        order1GetCalls += 1;
+        if (failOrder1GetOnce) {
+          failOrder1GetOnce = false;
+          return Promise.reject({ status: 503, detail: 'Temporary read outage' });
+        }
+        if (holdNextOrder1LoadDetail) {
+          holdNextOrder1LoadDetail = false;
+          return new Promise<AdminOrderDetail>((resolve) => {
+            resolveInFlightLoadDetail = resolve;
+          });
+        }
+      }
+      return baseGetWith(path, undefined, opts);
+    });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    const rowBBtn = screen.getByRole('button', { name: 'AVER-EF34GH' });
+
+    // 1) request_info hits 503 (+ initial verify GET 503); user closes and switches to B.
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Loại vấn đề/i), { target: { value: 'not_found' } });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    failOrder1GetOnce = true;
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    await waitFor(() => {
+      expect(within(infoDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+    fireEvent.click(within(infoDialog).getAllByRole('button', { name: 'Đóng' })[0]);
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    // Server committed the request_info; returning to A lets loadDetail reconcile and clear the lock so Huỷ đơn opens cleanly.
+    const committedOrder1 = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'needs_info',
+        info_kind: 'not_found',
+        admin_message: 'Chưa thấy giao dịch trên sao kê.',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:10:00Z',
+            action: 'request_info',
+            from_status: 'transfer_reported',
+            to_status: 'needs_info',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: 'not_found',
+          },
+        ],
+      },
+    );
+    detailsById[ORDER_1_ID] = committedOrder1;
+    fireEvent.click(rowABtn);
+    expect(await screen.findByText('Chưa thấy giao dịch: Chưa thấy giao dịch trên sao kê.')).toBeTruthy();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Huỷ đơn' }));
+    const cancelDialog = screen.getByRole('dialog');
+    expect(within(cancelDialog).getByRole('heading', { name: 'Huỷ đơn AVER-AB12CD' })).toBeTruthy();
+    expect(within(cancelDialog).queryByRole('button', { name: 'Kiểm tra lại' })).toBeNull();
+    fireEvent.click(within(cancelDialog).getAllByRole('button', { name: 'Đóng' })[0]);
+
+    // 2) Verify completing ahead of an in-flight loadDetail clears detailLoading instead of leaving spinner stuck.
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    failOrder1GetOnce = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    await waitFor(() => {
+      expect(within(confirmDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+
+    // Switch A -> B -> A with A's loadDetail held in-flight (detailLoading === true), then click Kiểm tra lại while still loading.
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    holdNextOrder1LoadDetail = true;
+    fireEvent.click(rowABtn);
+    expect(await screen.findByText('Đang tải chi tiết đơn…')).toBeTruthy();
+    await waitFor(() => {
+      expect(typeof resolveInFlightLoadDetail).toBe('function');
+    });
+
+    // Verify GET runs next and returns settled detail, clearing detailLoading despite in-flight loadDetail returning superseded.
+    const callsBeforeVerify = order1GetCalls;
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => {
+      expect(order1GetCalls).toBe(callsBeforeVerify + 1);
+      expect(screen.queryByText('Đang tải chi tiết đơn…')).toBeNull();
+    });
+    expect(screen.getByRole('heading', { name: 'AVER-AB12CD' })).toBeTruthy();
+
+    // Older loadDetail resolves as superseded and spinner stays off.
+    resolveInFlightLoadDetail(origOrder1);
+    await waitFor(() => {
+      expect(screen.queryByText('Đang tải chi tiết đơn…')).toBeNull();
+    });
+  });
 });

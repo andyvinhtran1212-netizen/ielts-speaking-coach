@@ -307,6 +307,10 @@ export function AdminEnrollments() {
         if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
           return 'superseded';
         }
+        const pending = ambiguousTargetsByOrderRef.current.get(orderId);
+        if (pending && next.id === orderId && isOrderActionConfirmed(pending.submission, pending.order, next)) {
+          ambiguousTargetsByOrderRef.current.delete(orderId);
+        }
         setDetail(next);
         setDetailLoading(false);
         return 'ok';
@@ -497,6 +501,7 @@ export function AdminEnrollments() {
         detailSeqRef.current += 1;
         setDetail(fresh);
         setDetailError(null);
+        setDetailLoading(false);
       }
       if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
         ambiguousTargetsByOrderRef.current.delete(targetOrder.id);

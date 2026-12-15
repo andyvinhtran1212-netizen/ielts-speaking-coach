@@ -288,9 +288,7 @@ function findNewOrderEvents(previousEvents, freshEvents) {
 }
 
 function matchesActor(ev, actorId) {
-  if (!ev || ev.actor_kind !== 'admin') return false;
-  if (actorId) return ev.actor_id === actorId;
-  return true;
+  return Boolean(ev && ev.actor_kind === 'admin' && actorId && ev.actor_id === actorId);
 }
 
 export function isOrderActionConfirmed(submission, previous, fresh) {

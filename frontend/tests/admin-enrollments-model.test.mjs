@@ -279,4 +279,21 @@ test('canonical backend event labels, currency formatting, and 24h AAL2 step-up 
     ),
     true,
   );
+  // Missing actorId fails closed instead of matching any admin event.
+  assert.equal(
+    isOrderActionConfirmed(
+      { kind: 'confirm', actorId: null, receivedVnd: 2000000, note: 'OK' },
+      prevOrder,
+      {
+        ...prevOrder,
+        status: 'confirmed',
+        received_vnd: 2000000,
+        events: [
+          ...prevOrder.events,
+          { at: '2026-12-15T04:00:00Z', action: 'confirm', from_status: 'needs_info', to_status: 'confirmed', actor_kind: 'admin', actor_id: 'admin-1', note: 'OK' },
+        ],
+      },
+    ),
+    false,
+  );
 });
