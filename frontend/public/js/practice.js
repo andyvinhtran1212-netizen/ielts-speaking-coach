@@ -4246,6 +4246,7 @@
           questionId: questionId,
           blob: blob,
           priorResponseId: submitOpts.priorResponseId,
+          part: _sessionData && _sessionData.part != null ? _sessionData.part : null,
         })
       : _submitResponseTransport(sessionId, questionId, blob, submitOpts);
     var tracked = operation
@@ -5922,11 +5923,46 @@
         s.error = hadWork
           ? 'Lần ghi âm lại này chưa gửi được — bản ghi trước vẫn còn. Bạn có thể gửi lại bản mới.'
           : 'Chưa gửi được câu này. Bản ghi vẫn còn trên thiết bị — hãy gửi lại.';
+        _reportSpeakingUploadRetryKept(
+          'sheet',
+          typeof _sessionId !== 'undefined' ? _sessionId : null,
+          s && s.q ? s.q.id : null,
+          typeof _sessionData !== 'undefined' && _sessionData ? _sessionData.part : null,
+          typeof _sessionData !== 'undefined' && _sessionData ? _sessionData.mode : null,
+          err
+        );
         _roomExpired(err);
       })
       .then(function () {
         if (_playerActive && generation === _playerGeneration) _renderSheet();
       });
+  }
+
+  function _reportSpeakingUploadRetryKept(surface, sessionId, questionId, part, mode, err) {
+    try {
+      var seen = _reportSpeakingUploadRetryKept._seen
+        || (_reportSpeakingUploadRetryKept._seen = new Set());
+      var key = String(sessionId == null ? '' : sessionId) + ':'
+        + String(questionId == null ? '' : questionId);
+      if (seen.has(key)) return;
+      if (typeof window === 'undefined' || !window || !window.aver
+          || typeof window.aver.reportError !== 'function') {
+        return;
+      }
+      seen.add(key);
+      var detail = err && err.detail;
+      var status = err && typeof err.status === 'number' && isFinite(err.status)
+        ? err.status : null;
+      var code = (err && (err.code || (detail && detail.code))) || null;
+      window.aver.reportError('speaking upload kept for retry', {
+        type: 'speaking_upload_retry_kept',
+        surface: surface,
+        part: part != null ? part : null,
+        mode: mode != null ? mode : null,
+        status: status,
+        code: code,
+      });
+    } catch (_e) {}
   }
 
   function _sheetAudioTooShort(s, blob, hadWork, detail) {

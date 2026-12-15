@@ -314,7 +314,7 @@ describe('Part 2 nhiều đề vẫn có nội dung để làm', () => {
  * một lần nào (codex PR 942, vòng 4).
  */
 async function recordTake(startState, {
-  part = 1, seconds = 15, error = new Error('mạng đứt'), nextBlob, retryError,
+  part = 1, mode = 'test_part', aver, seconds = 15, error = new Error('mạng đứt'), nextBlob, retryError,
 } = {}) {
   const from = JS.indexOf('  async function _sheetToggleRec(');
   const to = JS.indexOf('  /**\n   * Xem lại một câu của phiếu');
@@ -340,6 +340,8 @@ async function recordTake(startState, {
       replaceRecordedBlob: (value) => { _recordedBlob = value; },
       setElapsed: (value) => { _elapsedSecs = value; } };
   `;
+  const winObj = { api: { get: async () => [] }, scrollTo() {} };
+  if (aver !== undefined) winObj.aver = aver;
   const api = new Function(
     '_sheet', '_renderSheet', 'startRecording', 'stopRecording',
     '_submitGradingEager', '_sessionId', 'console', 'window', '$', '_testMode',
@@ -347,8 +349,8 @@ async function recordTake(startState, {
     '_playerGeneration', '_playerActive', '_sessionData', '_elapsedSecs', '_recordedBlob', body)(
       _sheet, () => {}, async () => true, () => {},
       () => { calls += 1; const failure = calls > 1 ? retryError : error; return failure ? Promise.reject(failure) : Promise.resolve({ overall_band: 6 }); }, 'sess', console,
-      { api: { get: async () => [] }, scrollTo() {} }, () => null, null,
-      () => {}, (x) => x, 0, 1, true, { part }, seconds, blob);
+      winObj, () => null, null,
+      () => {}, (x) => x, 0, 1, true, { part, mode }, seconds, blob);
 
   await api.toggle(0);
   assert.equal(slot.state, 'recording', 'bấm nút xong ô phải đang ghi âm');
@@ -1121,5 +1123,80 @@ describe('chấm hỏng: một trạng thái riêng, không gộp vào đâu c�
   test('không có câu nào hỏng thì giữ nguyên câu cũ', () => {
     const n = render([S('saved', { band: 6 }), S('saved', { band: 7 })]);
     assert.match(n['sheet-submit-note'].textContent, /Đã lưu cả 2 câu\. Nộp để chốt bài\./);
+  });
+});
+
+describe('SPK-UPLOAD-RETRY-METRIC-1 — đếm bản ghi Speaking giữ lại để gửi lại trên phiếu', () => {
+  test('(a) lỗi mạng gọi reportError 1 lần với 6 khoá hợp lệ và status=null', async () => {
+    const reports = [];
+    const { slot } = await recordTake('idle', {
+      part: 1,
+      mode: 'test_part',
+      error: new Error('network down'),
+      aver: { reportError: (message, extra) => reports.push({ message, extra }) },
+    });
+    assert.equal(slot.state, 'retry');
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].message, 'speaking upload kept for retry');
+    assert.deepEqual(Object.keys(reports[0].extra).sort(), [
+      'code', 'mode', 'part', 'status', 'surface', 'type',
+    ]);
+    assert.deepEqual(reports[0].extra, {
+      type: 'speaking_upload_retry_kept',
+      surface: 'sheet',
+      part: 1,
+      mode: 'test_part',
+      status: null,
+      code: null,
+    });
+  });
+
+  test('(b) cùng câu lỗi 2 lần trong một lần tải trang chỉ gọi reportError 1 lần', async () => {
+    const reports = [];
+    const { slot, api } = await recordTake('idle', {
+      part: 3,
+      mode: 'practice',
+      seconds: 30,
+      error: Object.assign(new Error('timeout'), { status: 504 }),
+      retryError: Object.assign(new Error('timeout again'), { status: 504 }),
+      aver: { reportError: (message, extra) => reports.push({ message, extra }) },
+    });
+    assert.equal(slot.state, 'retry');
+    api.retry(0);
+    for (let k = 0; k < 8; k++) await Promise.resolve();
+    assert.equal(reports.length, 1);
+  });
+
+  test('(c) audio_too_short KHÔNG gọi reportError', async () => {
+    const reports = [];
+    const { slot } = await recordTake('idle', {
+      error: { status: 422, detail: { code: 'audio_too_short', duration_seconds: 5 } },
+      aver: { reportError: (message, extra) => reports.push({ message, extra }) },
+    });
+    assert.equal(slot.state, 'idle');
+    assert.equal(reports.length, 0);
+  });
+
+  test('(d) không có window.aver vẫn không ném lỗi và ô vẫn vào trạng thái retry', async () => {
+    const { slot, blob } = await recordTake('idle', {
+      error: new Error('offline'),
+      aver: undefined,
+    });
+    assert.equal(slot.state, 'retry');
+    assert.equal(slot.retryBlob, blob);
+  });
+
+  test('(f) phản hồi 410 vẫn báo với status=410 và code nếu có', async () => {
+    const reports = [];
+    const { slot } = await recordTake('idle', {
+      part: 1,
+      mode: 'test_part',
+      error: Object.assign(new Error('gone'), { status: 410, detail: { code: 'session_expired' } }),
+      aver: { reportError: (message, extra) => reports.push({ message, extra }) },
+    });
+    assert.equal(slot.state, 'retry');
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].extra.status, 410);
+    assert.equal(reports[0].extra.code, 'session_expired');
   });
 });
