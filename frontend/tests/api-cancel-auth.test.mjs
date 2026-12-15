@@ -161,4 +161,87 @@ test('401 and 403 cancel/switch during getSession() resolution suppress side eff
     );
     assert.deepEqual(trace, []);
   }
+
+  // 4. Direct await _sb.auth.getSession() (no extra async wrapper microtask) runs in the immediate
+  //    continuation and sees an account switch or abort occurring on getSession resolution for both 401 and 403.
+  function setupSameRealmSession(fetch, getSession) {
+    const trace = [];
+    const window = {
+      location: {
+        hostname: 'attention-fixture.invalid',
+        pathname: '/admin',
+        search: '',
+        set href(path) { trace.push(`href:${path}`); },
+        replace(path) { trace.push(`replace:${path}`); },
+      },
+      __AVER_SUPABASE_CLIENT__: { auth: { getSession } },
+      dispatchEvent(event) { trace.push(`event:${event.type}`); return true; },
+    };
+    const context = { window, fetch, console, CustomEvent };
+    vm.runInNewContext(`${source}\nthis.__vmPromise = Promise;`, context);
+    return { api: window.api, trace, VmPromise: context.__vmPromise };
+  }
+
+  for (const [status, body, expectedSideEffect] of [
+    [401, { detail: 'Token expired' }, 'href:/login'],
+    [403, { detail: 'Tài khoản chưa được kích hoạt' }, 'event:aver:account-inactive'],
+    [403, { detail: { code: 'mfa_required' } }, 'replace:/admin/mfa?next=%2Fadmin'],
+    [403, { detail: { error_code: 'account_deletion_pending' } }, 'replace:/account'],
+    [403, { detail: { code: 'step_up_required' } }, 'event:aver:admin-step-up-required'],
+  ]) {
+    // (a) Active owner executes assert + sideEffect before a microtask queued right after getSession resolves.
+    let getSessionCalls = 0;
+    let releaseSecond;
+    let VmPromiseRef;
+    const { api, trace, VmPromise } = setupSameRealmSession(
+      async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      () => {
+        getSessionCalls += 1;
+        if (getSessionCalls === 1) {
+          return VmPromiseRef.resolve({ data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } });
+        }
+        return new VmPromiseRef((resolve) => { releaseSecond = resolve; });
+      },
+    );
+    VmPromiseRef = VmPromise;
+    const pending = api.getWith('/admin/attention', undefined, {
+      rejectUnauthorized: true,
+      assertSessionOwner(owner) { trace.push(`assert:${getSessionCalls}:${owner}`); },
+    });
+    while (!releaseSecond) await Promise.resolve();
+    releaseSecond({ data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } });
+    VmPromise.resolve().then(() => { trace.push('after-resolve-microtask'); });
+    await assert.rejects(pending, { status });
+    const expected = status === 401
+      ? ['assert:1:learner-a', 'assert:2:learner-a', 'event:aver:session-expired', expectedSideEffect, 'after-resolve-microtask']
+      : ['assert:1:learner-a', 'assert:2:learner-a', expectedSideEffect, 'after-resolve-microtask'];
+    assert.deepEqual(trace, expected);
+
+    // (b) Live session owner switches A -> B right as getSession() resolves -> 0 side effects on 401 & 403.
+    let callsSwitch = 0;
+    let liveOwner = 'learner-a';
+    let VmSwitchPromiseRef;
+    const switched = setupSameRealmSession(
+      async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+      () => {
+        callsSwitch += 1;
+        const p = VmSwitchPromiseRef.resolve({ data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } });
+        if (callsSwitch === 2) {
+          p.then(() => { liveOwner = 'learner-b'; });
+        }
+        return p;
+      },
+    );
+    VmSwitchPromiseRef = switched.VmPromise;
+    await assert.rejects(
+      switched.api.getWith('/admin/attention', undefined, {
+        rejectUnauthorized: true,
+        assertSessionOwner(owner) {
+          if (owner !== liveOwner) throw new Error(`switched-on-resolve:${liveOwner}`);
+        },
+      }),
+      { message: 'switched-on-resolve:learner-b' },
+    );
+    assert.deepEqual(switched.trace, []);
+  }
 });

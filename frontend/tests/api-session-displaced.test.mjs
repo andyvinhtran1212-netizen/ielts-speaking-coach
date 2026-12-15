@@ -248,4 +248,90 @@ test('displaced 401 runs signal check + assertSessionOwner synchronously before 
     await assert.rejects(pending, { message: 'owner:learner-b' });
     assert.deepEqual([...nav.events, ...nav.replaced, ...nav.href], []);
   }
+
+  // 4. Direct await _sb.auth.getSession() (0 extra async wrapper microtask) runs abort/assert + _announceDisplaced
+  //    immediately in getSession()'s first continuation, and catches an account switch/abort on getSession resolution.
+  function setupSameRealmAsyncSession(getSession) {
+    const trace = [];
+    const nav = { replaced: [], href: [], events: [] };
+    const window = {
+      location: {
+        hostname: 'displaced-fixture.invalid', pathname: '/writing', search: '',
+        replace(value) { nav.replaced.push(value); trace.push(`replace:${value}`); },
+        set href(value) { nav.href.push(value); trace.push(`href:${value}`); },
+      },
+      __AVER_RUNTIME_CONFIG__: { apiBase: 'https://displaced-fixture.invalid' },
+      __AVER_SUPABASE_CLIENT__: { auth: { getSession } },
+      dispatchEvent(event) {
+        nav.events.push(event.type);
+        trace.push(`event:${event.type}`);
+        return true;
+      },
+    };
+    const fetch = async () => new Response(JSON.stringify({ detail: DISPLACED }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    });
+    const context = { window, fetch, console, CustomEvent: globalThis.CustomEvent };
+    vm.runInNewContext(`${source}\nthis.__vmPromise = Promise;`, context);
+    return { api: window.api, nav, trace, VmPromise: context.__vmPromise };
+  }
+
+  {
+    let getSessionCalls = 0;
+    let releaseSecond;
+    let VmPromiseRef;
+    const { api, trace, VmPromise } = setupSameRealmAsyncSession(() => {
+      getSessionCalls += 1;
+      if (getSessionCalls === 1) {
+        return VmPromiseRef.resolve({ data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } });
+      }
+      return new VmPromiseRef((resolve) => {
+        releaseSecond = resolve;
+      });
+    });
+    VmPromiseRef = VmPromise;
+    const pending = api.postWith('/api/vocabulary/bank/', { headword: 'pivotal' }, undefined, {
+      rejectUnauthorized: true,
+      assertSessionOwner(owner) { trace.push(`assert:${getSessionCalls}:${owner}`); },
+    });
+    while (!releaseSecond) await Promise.resolve();
+    releaseSecond({ data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } } });
+    VmPromise.resolve().then(() => { trace.push('after-resolve-microtask'); });
+    await assert.rejects(pending, { status: 401 });
+    assert.deepEqual(trace, [
+      'assert:1:learner-a',
+      'assert:2:learner-a',
+      'event:aver:session-displaced',
+      `replace:${DISPLACED_LOGIN_PATH}`,
+      'after-resolve-microtask',
+    ]);
+  }
+
+  {
+    let getSessionCalls = 0;
+    let activeReactOwner = 'learner-a';
+    let VmPromiseRef;
+    const { api, nav, VmPromise } = setupSameRealmAsyncSession(() => {
+      getSessionCalls += 1;
+      const p = VmPromiseRef.resolve({
+        data: { session: { access_token: 'tok-a', user: { id: 'learner-a' } } },
+      });
+      if (getSessionCalls === 2) {
+        p.then(() => { activeReactOwner = 'learner-b'; });
+      }
+      return p;
+    });
+    VmPromiseRef = VmPromise;
+    await assert.rejects(
+      api.postWith('/api/vocabulary/bank/', { headword: 'pivotal' }, undefined, {
+        rejectUnauthorized: true,
+        assertSessionOwner(owner) {
+          if (owner !== activeReactOwner) throw new Error(`react-owner:${activeReactOwner}`);
+        },
+      }),
+      { message: 'react-owner:learner-b' },
+    );
+    assert.deepEqual([...nav.events, ...nav.replaced, ...nav.href], []);
+  }
 });

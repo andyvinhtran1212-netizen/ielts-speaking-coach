@@ -230,8 +230,7 @@
     return pending;
   }
 
-  async function _readCurrentSessionOwner() {
-    var currentResult = _sb ? await _sb.auth.getSession() : null;
+  function _sessionOwnerFromResult(currentResult) {
     var currentSession = currentResult && currentResult.data && currentResult.data.session;
     return currentSession && currentSession.access_token && currentSession.user ? currentSession.user.id : null;
   }
@@ -355,9 +354,13 @@
         // Re-verify session ownership and abort state synchronously in the same
         // continuation right before emitting 401 side effects so a stale
         // response from an earlier account cannot displace/redirect the active one.
-        var currentOwner401 = await _readCurrentSessionOwner();
+        var currentResult401 = (_sb && _sb.auth && typeof _sb.auth.getSession === 'function')
+          ? await _sb.auth.getSession()
+          : null;
         _throwIfAborted(signal);
-        opts.assertSessionOwner(currentOwner401);
+        if (typeof opts.assertSessionOwner === 'function') {
+          opts.assertSessionOwner(_sessionOwnerFromResult(currentResult401));
+        }
       }
       if (displaced) {
         _announceDisplaced(displaced);
@@ -425,9 +428,13 @@
           && !(opts && (opts.keepalive || opts._stepUpResent));
         if (isMfa || isInactive || isDeletionPending || isStepUp) {
           if (opts && opts.assertSessionOwner) {
-            var currentOwner403 = await _readCurrentSessionOwner();
+            var currentResult403 = (_sb && _sb.auth && typeof _sb.auth.getSession === 'function')
+              ? await _sb.auth.getSession()
+              : null;
             _throwIfAborted(signal);
-            opts.assertSessionOwner(currentOwner403);
+            if (typeof opts.assertSessionOwner === 'function') {
+              opts.assertSessionOwner(_sessionOwnerFromResult(currentResult403));
+            }
           }
           if (isMfa) _toAdminMfa();
           else if (isInactive) _announceInactive();
