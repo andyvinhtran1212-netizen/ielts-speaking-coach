@@ -365,46 +365,81 @@ describe('AdminEnrollments', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
     expect(await within(dialog).findByText(/24 giờ/i)).toBeTruthy();
 
-    // api.js resolves null on 401 redirect: rejected instead of reaching success banner.
+    // api.js resolves null on 401 redirect: rejected instead of reaching success banner, and locks dialog.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
     expect(await within(dialog).findByText(/Phiên đăng nhập đã hết hạn/i)).toBeTruthy();
     expect(screen.queryByText('Đã xác nhận đơn AVER-AB12CD.')).toBeNull();
-
-    // 409 conflict refreshes canonical detail/list/counts immediately.
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
-    expect(await within(dialog).findByText(/Đơn đã được xử lý trước đó\./i)).toBeTruthy();
     await waitFor(() => {
-      expect((within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement).disabled).toBe(false);
+      expect(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }).textContent).toBe('Xác nhận kích hoạt');
     });
+    expect((within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Close and open a fresh dialog to test 409 conflict: refreshes canonical state and disables resubmit.
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog2 = screen.getByRole('dialog');
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(await within(dialog2).findByText(/Đơn đã được xử lý trước đó\./i)).toBeTruthy();
+    await waitFor(() => {
+      expect(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }).textContent).toBe('Xác nhận kích hoạt');
+    });
+    expect((within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement).disabled).toBe(true);
+    const postCountAfter409 = api.post.mock.calls.length;
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    expect(api.post).toHaveBeenCalledTimes(postCountAfter409);
+    fireEvent.click(within(dialog2).getAllByRole('button', { name: 'Đóng' })[0]);
     expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
   });
 
-  it('keeps row B detail isolated when user switches selection while row A mutation is in flight', async () => {
+  it('keeps row B detail and keyboard focus isolated when user switches selection while row A refresh is in flight', async () => {
     let resolveConfirm!: (value: unknown) => void;
+    let resolvePostActionDetail!: (value: AdminOrderDetail) => void;
+    let holdNextOrder1Detail = false;
     api.post.mockImplementationOnce(
       () => new Promise((resolve) => {
         resolveConfirm = resolve;
       }),
     );
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        return Promise.resolve({
+          items: [detailsById[ORDER_1_ID], detailsById[ORDER_2_ID]],
+          next_cursor: null,
+        });
+      }
+      if (holdNextOrder1Detail && path === `/admin/enrollment-orders/${ORDER_1_ID}`) {
+        holdNextOrder1Detail = false;
+        return new Promise<AdminOrderDetail>((resolve) => {
+          resolvePostActionDetail = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
 
     render(<AdminEnrollments />);
-    fireEvent.click(filterButton('Tất cả'));
-    const loadMore = await screen.findByRole('button', { name: 'Tải thêm' });
-    fireEvent.click(loadMore);
-    await screen.findByRole('button', { name: 'AVER-EF34GH' });
+    const rowBBtn = await screen.findByRole('button', { name: 'AVER-EF34GH' });
 
-    // Open confirm dialog on order 1, submit, and switch selection to order 2 while POST is pending.
+    // Open confirm dialog on order 1, submit, and switch selection + focus to row B during post-action refresh.
     fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
+    holdNextOrder1Detail = true;
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'AVER-EF34GH' }));
-    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
-
     resolveConfirm({ status: 'confirmed' });
+    await waitFor(() => {
+      expect(typeof resolvePostActionDetail).toBe('function');
+    });
+
+    rowBBtn.focus();
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(document.activeElement).toBe(rowBBtn);
+
+    resolvePostActionDetail(detailsById[ORDER_1_ID]);
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(document.activeElement).toBe(rowBBtn);
   });
 });

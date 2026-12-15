@@ -76,7 +76,7 @@ export function formatAdminDateTime(iso) {
 
 export function trimOrderSearch(raw) {
   return typeof raw === 'string'
-    ? raw.replace(/^[\s\uFEFF\u0085]+|[\s\uFEFF\u0085]+$/g, '')
+    ? raw.replace(/^[\p{White_Space}\u001C-\u001F]+|[\p{White_Space}\u001C-\u001F]+$/gu, '')
     : '';
 }
 

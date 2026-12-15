@@ -38,7 +38,8 @@ test('adminOrdersQuery builds status, late, q, cursor, and limit cleanly', () =>
   assert.equal(all.get('late'), null);
   assert.equal(all.get('q'), 'AVER-AB12CD');
 
-  assert.equal(trimOrderSearch('\uFEFF\u0085 hv@example.com \u0085'), 'hv@example.com');
+  assert.equal(trimOrderSearch('\u001C\u001F\u0085 hv@example.com \u0085\u001D'), 'hv@example.com');
+  assert.equal(trimOrderSearch('\uFEFFhv@example.com'), '\uFEFFhv@example.com');
   assert.equal(searchExceedsMaxCodePoints('😀'.repeat(254), 254), false);
   assert.equal(searchExceedsMaxCodePoints('😀'.repeat(255), 254), true);
 

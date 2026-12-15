@@ -111,6 +111,7 @@ export function AdminEnrollments() {
   const [dialogKind, setDialogKind] = useState<ActionDialogKind>(null);
   const [dialogOrder, setDialogOrder] = useState<AdminOrderDetail | null>(null);
   const [dialogBusy, setDialogBusy] = useState<boolean>(false);
+  const [dialogLockedAfterAmbiguousError, setDialogLockedAfterAmbiguousError] = useState<boolean>(false);
   const [dialogError, setDialogError] = useState<Banner | null>(null);
 
   const [confirmDraft, setConfirmDraft] = useState<ConfirmDraft>({
@@ -291,7 +292,8 @@ export function AdminEnrollments() {
       ]);
       if (!mountedRef.current) return;
       if (opts.preserveBanner) return;
-      if (countsOk && listOk && detailOk) {
+      const detailSuperseded = targetOrderId !== null && selectedIdRef.current !== targetOrderId;
+      if (countsOk && listOk && (detailOk || detailSuperseded)) {
         setPageBanner(successText ? { kind: 'success', text: successText } : null);
       }
     },
@@ -350,6 +352,7 @@ export function AdminEnrollments() {
   function openActionDialog(kind: Exclude<ActionDialogKind, null>) {
     if (!detail || dialogSubmittingRef.current) return;
     setDialogOrder(detail);
+    setDialogLockedAfterAmbiguousError(false);
     setDialogError(null);
     if (kind === 'confirm') {
       setConfirmDraft({ receivedVndRaw: '', note: '', allowExpired: false });
@@ -365,6 +368,7 @@ export function AdminEnrollments() {
     if (dialogSubmittingRef.current || dialogBusy) return;
     setDialogKind(null);
     setDialogOrder(null);
+    setDialogLockedAfterAmbiguousError(false);
     setDialogError(null);
   }
 
@@ -374,7 +378,7 @@ export function AdminEnrollments() {
     buildAndCall: (order: AdminOrderDetail) => Promise<boolean>,
     successMessage: (order: AdminOrderDetail) => string,
   ) {
-    if (!targetOrder || dialogSubmittingRef.current) return;
+    if (!targetOrder || dialogSubmittingRef.current || dialogLockedAfterAmbiguousError) return;
     dialogSubmittingRef.current = true;
     setDialogBusy(true);
     setDialogError(null);
@@ -383,9 +387,9 @@ export function AdminEnrollments() {
       if (!submitted || !mountedRef.current) return;
       setDialogKind(null);
       setDialogOrder(null);
-      const currentSelected = selectedIdRef.current;
-      await refreshWorkspace(currentSelected, successMessage(targetOrder));
-      if (mountedRef.current && currentSelected === targetOrder.id) {
+      setDialogLockedAfterAmbiguousError(false);
+      await refreshWorkspace(selectedIdRef.current, successMessage(targetOrder));
+      if (mountedRef.current && selectedIdRef.current === targetOrder.id) {
         detailHeadingRef.current?.focus();
       }
     } catch (caught) {
@@ -393,8 +397,9 @@ export function AdminEnrollments() {
       const { stepUp, text } = adminOrderErrorText(caught, actionLabel);
       setDialogError({ kind: 'error', text });
       // On ambiguous outcomes (409 transition conflict, 5xx, or network failure),
-      // keep the submit lock active until canonical server reconciliation completes.
+      // lock this dialog instance against blind resubmission and await canonical refresh.
       if (!stepUp && !isValidationHttpError(caught)) {
+        setDialogLockedAfterAmbiguousError(true);
         await refreshWorkspace(selectedIdRef.current, undefined, { preserveBanner: true });
       }
     } finally {
@@ -815,7 +820,7 @@ export function AdminEnrollments() {
               type="button"
               className="av-button av-button--primary"
               onClick={() => void handleConfirmSubmit()}
-              disabled={dialogBusy}
+              disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
               {dialogBusy ? 'Đang xác nhận…' : 'Xác nhận kích hoạt'}
             </button>
@@ -877,7 +882,7 @@ export function AdminEnrollments() {
               type="button"
               className="av-button av-button--primary"
               onClick={() => void handleRequestInfoSubmit()}
-              disabled={dialogBusy}
+              disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
               {dialogBusy ? 'Đang gửi…' : 'Gửi yêu cầu bổ sung'}
             </button>
@@ -948,7 +953,7 @@ export function AdminEnrollments() {
               type="button"
               className="av-button av-button--danger"
               onClick={() => void handleCancelSubmit()}
-              disabled={dialogBusy}
+              disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
               {dialogBusy ? 'Đang huỷ…' : 'Xác nhận huỷ đơn'}
             </button>
