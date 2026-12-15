@@ -2278,6 +2278,46 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
         from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
         sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
 
+    # WR-WORD-COUNT-RULE-1 (Codex P2): pre-existing pending essays whose stored
+    # word_count was inflated by standalone punctuation are held by the auto-grade
+    # gate (writing_meets_min_words recounts essay_text). Recount pending rows so
+    # the admin queue shows the accurate count and exposes "Bỏ qua", while keeping
+    # delivered/graded historical counts untouched.
+    pending_word_counts: dict[str, int] = {}
+    pending_lookup_ids: list[str] = []
+    for e in rows:
+        if e.get("status") != "pending" or not e.get("id"):
+            continue
+        eid_str = str(e["id"])
+        if isinstance(e.get("essay_text"), str):
+            pending_word_counts[eid_str] = _word_count(e["essay_text"])
+        else:
+            pending_lookup_ids.append(eid_str)
+    if pending_lookup_ids:
+        try:
+            pr = (
+                supabase_admin.table("writing_essays")
+                .select("id, essay_text")
+                .in_("id", pending_lookup_ids)
+                .execute()
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] pending word_count refresh lookup failed", exc_info=True)
+            raise HTTPException(
+                503,
+                "Không đọc được nội dung bài chờ chấm để xác minh số từ. Vui lòng thử lại.",
+            ) from exc
+        for prow in (pr.data or []):
+            peid = prow.get("id")
+            ptext = prow.get("essay_text")
+            if peid and isinstance(ptext, str):
+                pending_word_counts[str(peid)] = _word_count(ptext)
+        if any(eid not in pending_word_counts for eid in pending_lookup_ids):
+            raise HTTPException(
+                503,
+                "Không xác minh được đầy đủ số từ bài chờ chấm. Vui lòng tải lại.",
+            )
+
     has_unreviewed_mock = any(
         e.get("sitting_id") is not None and e.get("status") == "graded"
         for e in rows
@@ -2285,6 +2325,9 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
     hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
 
     for e in rows:
+        eid_str = str(e["id"])
+        if e.get("status") == "pending" and eid_str in pending_word_counts:
+            e["word_count"] = pending_word_counts[eid_str]
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
             e["student_full_name"] = stu.get("full_name")
@@ -2760,6 +2803,8 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     essay = dict(er.data[0])
     if essay.get("self_practice_committed") is False:
         raise HTTPException(404, "Essay not found")
+    if essay.get("status") == "pending" and isinstance(essay.get("essay_text"), str):
+        essay["word_count"] = _word_count(essay["essay_text"])
 
     # Legacy rows created before image snapshotting may borrow the source
     # prompt's current image. Once a snapshot exists it is immutable evidence:

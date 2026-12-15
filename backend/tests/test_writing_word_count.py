@@ -196,3 +196,244 @@ def test_undelivered_mock_writing_task_states_agrees_with_min_word_gate_on_stale
         "min_words": 250,
         "essay_id": "e-delivered-t2",
     }
+
+
+def test_admin_writing_queue_recounts_pending_stale_word_count_and_preserves_delivered(monkeypatch):
+    stale_pending_149 = " ".join(["word"] * 149 + ["-"])
+    stale_delivered_249 = " ".join(["word"] * 249 + ["-"])
+    essays_by_id = {
+        "e-pending-stale": {
+            "id": "e-pending-stale",
+            "student_id": "stu-1",
+            "sitting_id": "sit-1",
+            "task_type": "task1_academic",
+            "essay_text": stale_pending_149,
+            "word_count": 150,  # stale pre-change count that counted standalone "-"
+            "status": "pending",
+            "analysis_level": 3,
+            "selected_model": "gemini-2.5-pro",
+            "created_at": "2026-12-15T00:00:00Z",
+            "delivered_at": None,
+            "error_message": None,
+            "grading_skipped_at": None,
+            "grading_skipped_by": None,
+            "is_self_practice": False,
+            "self_practice_committed": True,
+        },
+        "e-delivered-hist": {
+            "id": "e-delivered-hist",
+            "student_id": "stu-1",
+            "sitting_id": "sit-1",
+            "task_type": "task2",
+            "essay_text": stale_delivered_249,
+            "word_count": 250,  # historical delivered count must stay preserved
+            "status": "delivered",
+            "analysis_level": 3,
+            "selected_model": "gemini-2.5-pro",
+            "created_at": "2026-12-14T00:00:00Z",
+            "delivered_at": "2026-12-14T02:00:00Z",
+            "error_message": None,
+            "grading_skipped_at": None,
+            "grading_skipped_by": None,
+            "is_self_practice": False,
+            "self_practice_committed": True,
+        },
+    }
+
+    class _FakeTableQuery:
+        def __init__(self, table_name: str):
+            self._table = table_name
+            self._in_ids: list[str] | None = None
+            self._eq_id: str | None = None
+            self._eq_status: str | None = None
+            self._update_payload: dict | None = None
+
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def update(self, payload: dict):
+            self._update_payload = payload
+            return self
+
+        def is_(self, *_args, **_kwargs):
+            return self
+
+        @property
+        def not_(self):
+            return self
+
+        def eq(self, col: str, val):
+            if col == "id":
+                self._eq_id = str(val)
+            elif col == "status":
+                self._eq_status = str(val)
+            return self
+
+        def in_(self, col: str, vals):
+            if col == "id":
+                self._in_ids = [str(v) for v in vals]
+            return self
+
+        def order(self, *_args, **_kwargs):
+            return self
+
+        def range(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def execute(self):
+            if self._table == "writing_essays":
+                if self._update_payload is not None and self._eq_id:
+                    essays_by_id[self._eq_id].update(self._update_payload)
+                    return type("Resp", (), {"data": [dict(essays_by_id[self._eq_id])]})()
+                rows = [dict(r) for r in essays_by_id.values()]
+                if self._eq_id is not None:
+                    rows = [r for r in rows if r["id"] == self._eq_id]
+                if self._in_ids is not None:
+                    wanted = set(self._in_ids)
+                    rows = [r for r in rows if r["id"] in wanted]
+                if self._eq_status is not None:
+                    rows = [r for r in rows if r["status"] == self._eq_status]
+                return type("Resp", (), {"data": rows})()
+            if self._table == "students":
+                return type(
+                    "Resp",
+                    (),
+                    {"data": [{"id": "stu-1", "full_name": "Nguyen Van A", "student_code": "HV-01", "target_band": 6.5}]},
+                )()
+            return type("Resp", (), {"data": []})()
+
+    class _FakeRpcQuery:
+        def execute(self):
+            # Snapshot from fn_admin_writing_queue_page omits essay_text and carries stored word_count.
+            snap_rows = []
+            for eid in ("e-pending-stale", "e-delivered-hist"):
+                raw = dict(essays_by_id[eid])
+                raw.pop("essay_text", None)
+                raw["student_full_name"] = "Nguyen Van A"
+                raw["student_code"] = "HV-01"
+                raw["deadline"] = None
+                snap_rows.append(raw)
+            return type(
+                "Resp",
+                (),
+                {
+                    "data": {
+                        "essay_ids": ["e-pending-stale", "e-delivered-hist"],
+                        "essay_rows": snap_rows,
+                        "total": 2,
+                    }
+                },
+            )()
+
+    class _FakeDB:
+        def table(self, name: str):
+            return _FakeTableQuery(name)
+
+        def rpc(self, name: str, _params: dict):
+            assert name == "fn_admin_writing_queue_page"
+            return _FakeRpcQuery()
+
+    fake_db = _FakeDB()
+    monkeypatch.setattr(essay_service, "supabase_admin", fake_db)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", fake_db)
+    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: False)
+    monkeypatch.setattr(essay_service, "attach_signed_image_urls", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(essay_service, "current_prompt_image_for_essay", lambda _eid: None)
+
+    # 1) Auto-grade holds the stale-count pending essay as short (< 150 canonical words).
+    claimed = mock_exam_service.claim_mock_writing_grading(["e-pending-stale"])
+    assert claimed == {"queued": [], "short": ["e-pending-stale"], "skipped": []}
+
+    # 2) Paginated queue RPC, legacy list_essays, and single-essay detail all expose
+    #    recounted word_count=149 (< 150) for pending while preserving 250 on delivered.
+    page = essay_service.list_essays_page(mock=True, limit=25, offset=0)
+    by_id_page = {row["id"]: row for row in page["items"]}
+    assert by_id_page["e-pending-stale"]["word_count"] == 149
+    assert "essay_text" not in by_id_page["e-pending-stale"]
+    assert by_id_page["e-delivered-hist"]["word_count"] == 250
+
+    legacy_rows = essay_service.list_essays(mock=True)
+    by_id_list = {row["id"]: row for row in legacy_rows}
+    assert by_id_list["e-pending-stale"]["word_count"] == 149
+    assert by_id_list["e-delivered-hist"]["word_count"] == 250
+
+    detail = essay_service.get_essay_with_feedback("e-pending-stale")
+    assert detail["word_count"] == 149
+
+    # 3) Admin skip action succeeds on the recounted short pending essay.
+    skipped = mock_exam_service.skip_mock_writing_grading("e-pending-stale", admin_id="admin-1")
+    assert skipped == {"ok": True, "essay_id": "e-pending-stale", "grading_skipped": True}
+
+
+@pytest.mark.parametrize("failure_mode", ["throw", "omit"])
+def test_admin_writing_queue_fails_closed_when_pending_recount_unavailable(monkeypatch, failure_mode):
+    from fastapi import HTTPException
+
+    class _FakeTableQuery:
+        def __init__(self, table_name: str):
+            self._table = table_name
+
+        def select(self, *_args, **_kwargs):
+            return self
+
+        def in_(self, *_args, **_kwargs):
+            return self
+
+        def execute(self):
+            if self._table == "writing_essays":
+                if failure_mode == "throw":
+                    raise RuntimeError("postgrest unavailable")
+                return type("Resp", (), {"data": []})()
+            return type("Resp", (), {"data": []})()
+
+    class _FakeDB:
+        def table(self, name: str):
+            return _FakeTableQuery(name)
+
+        def rpc(self, name: str, _params: dict):
+            assert name == "fn_admin_writing_queue_page"
+            snap_row = {
+                "id": "e-pending-stale",
+                "student_id": "stu-1",
+                "sitting_id": "sit-1",
+                "task_type": "task1_academic",
+                "word_count": 150,
+                "status": "pending",
+                "analysis_level": 3,
+                "selected_model": "gemini-2.5-pro",
+                "created_at": "2026-12-15T00:00:00Z",
+                "delivered_at": None,
+                "error_message": None,
+                "grading_skipped_at": None,
+                "is_self_practice": False,
+                "student_full_name": "Nguyen Van A",
+                "student_code": "HV-01",
+                "deadline": None,
+            }
+            return type(
+                "Rpc",
+                (),
+                {
+                    "execute": lambda _self: type(
+                        "Resp",
+                        (),
+                        {
+                            "data": {
+                                "essay_ids": ["e-pending-stale"],
+                                "essay_rows": [snap_row],
+                                "total": 1,
+                            }
+                        },
+                    )()
+                },
+            )()
+
+    monkeypatch.setattr(essay_service, "supabase_admin", _FakeDB())
+    monkeypatch.setattr(essay_service, "is_mock_blind_trial_active", lambda: False)
+
+    with pytest.raises(HTTPException) as exc_info:
+        essay_service.list_essays_page(mock=True, status="pending", limit=25, offset=0)
+    assert exc_info.value.status_code == 503
