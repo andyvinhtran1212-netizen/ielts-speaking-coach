@@ -331,6 +331,13 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     window.history.replaceState({}, '', url);
   };
 
+  const openProgressFromRoster = () => {
+    if (busy) return;
+    setProgressSort('activity_asc');
+    setProgressFilter('all');
+    selectTab('progress');
+  };
+
   const openSubmissions = useCallback((assignment: ClassAssignment) => {
     setMarkingAssignment(assignment);
     if (!requestedStudentId) setMarkingStudent(null);
@@ -658,6 +665,11 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
             <Field label="Tài khoản"><select value={account} onChange={(event) => setAccount(event.target.value)} disabled={busy}><option value="all">Tất cả</option><option value="activated">Đã kích hoạt</option><option value="unactivated">Chưa kích hoạt</option></select></Field>
             <span>{visibleMembers.length.toLocaleString('vi-VN')} / {members.length.toLocaleString('vi-VN')} học viên</span>
           </div>
+          <p className="acx-roster-progress-note">
+            <button type="button" className="acx-roster-progress-link" onClick={openProgressFromRoster} disabled={busy}>
+              Xem lần học gần nhất của cả 4 kỹ năng ở tab Tiến độ
+            </button>
+          </p>
           {!members.length ? <EmptyState title="Lớp chưa có học viên" text="Thêm hồ sơ học viên đã có để bắt đầu vận hành lớp." /> : !visibleMembers.length ? <EmptyState title="Không có học viên khớp bộ lọc" text="Thử đổi từ khoá hoặc trạng thái tài khoản." /> : (
             <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng sổ điểm danh, có thể cuộn ngang"><table className="acd-table acx-roster-table"><thead><tr><th>Học viên</th><th>Mã HV</th><th>Phiên nói</th><th>Hoạt động gần nhất</th><th>Chi phí AI</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>
               {visibleMembers.map((member) => <tr key={member.student_id}>
