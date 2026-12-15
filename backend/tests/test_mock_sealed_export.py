@@ -337,3 +337,348 @@ def test_run_one_omits_sealed_pdf_and_audio_from_zip(monkeypatch):
             item.get("sitting_id") == "sit-void" and item.get("reason") == "mock_exam_void"
             for item in manifest["left_out"]
         )
+
+
+def test_sealed_sitting_strips_writing_submission_and_scores_while_keeping_safe_metadata():
+    data = {
+        "mock_exam_sittings.user_id": [
+            {
+                "id": "sit-sealed",
+                "mock_exam_id": "mock-1",
+                "user_id": U1,
+                "status": "all_submitted",
+                "sealed": True,
+                "writing_submission": {
+                    "task1": {"text": "Secret Task 1 essay", "word_count": 170},
+                    "task2": {"text": "Secret Task 2 essay", "word_count": 265},
+                },
+                "final_bands": {"writing": 7.0},
+                "overall_band": 7.5,
+                "reading_attempt_id": "ra-1",
+                "writing_submitted_at": "2026-12-10T10:00:00+00:00",
+                "created_at": "2026-12-10T09:00:00+00:00",
+                "updated_at": "2026-12-10T10:00:00+00:00",
+            },
+            {
+                "id": "sit-pub",
+                "mock_exam_id": "mock-1",
+                "user_id": U1,
+                "status": "released",
+                "sealed": False,
+                "writing_submission": {"task1": {"text": "Published Task 1", "word_count": 160}},
+                "created_at": "2026-12-01T09:00:00+00:00",
+            },
+            {
+                "id": "sit-void",
+                "mock_exam_id": "mock-2",
+                "user_id": U1,
+                "status": "void",
+                "sealed": True,
+                "writing_submission": {"task1": {"text": "Void Task 1", "word_count": 120}},
+                "created_at": "2026-12-02T09:00:00+00:00",
+            },
+        ],
+    }
+
+    ex.withhold_sealed_mock(data, [])
+    by_id = {row["id"]: row for row in data["mock_exam_sittings.user_id"]}
+
+    sealed_row = by_id["sit-sealed"]
+    assert sealed_row["mock_exam_id"] == "mock-1"
+    assert sealed_row["user_id"] == U1
+    assert sealed_row["status"] == "all_submitted"
+    assert sealed_row["sealed"] is True
+    assert sealed_row["writing_submitted_at"] == "2026-12-10T10:00:00+00:00"
+    assert sealed_row["created_at"] == "2026-12-10T09:00:00+00:00"
+    assert sealed_row["updated_at"] == "2026-12-10T10:00:00+00:00"
+    assert "writing_submission" not in sealed_row
+    assert "final_bands" not in sealed_row
+    assert "overall_band" not in sealed_row
+
+    assert by_id["sit-pub"]["writing_submission"]["task1"]["text"] == "Published Task 1"
+    assert by_id["sit-void"]["writing_submission"]["task1"]["text"] == "Void Task 1"
+
+
+def test_forward_links_from_sealed_sitting_withhold_all_4_skills_even_without_backpointer(monkeypatch):
+    storage = _FakeStorage()
+    storage.objects[("audio-responses", f"{U1}/sess-fwd/q1.webm")] = b"fwd-audio"
+    storage.objects[("audio-responses", f"{U1}/sess-pub/q1.webm")] = b"pub-audio"
+
+    data = {
+        "mock_exam_sittings.user_id": [
+            {
+                "id": "sit-fwd-sealed",
+                "mock_exam_id": "mock-fwd",
+                "user_id": U1,
+                "status": "under_review",
+                "sealed": True,
+                "reading_attempt_id": "ra-fwd",
+                "listening_attempt_id": "la-fwd",
+                "essay_task1_id": "essay-fwd-1",
+                "essay_task2_id": "essay-fwd-2",
+                "speaking_session_ids": ["sess-fwd"],
+            },
+            {
+                "id": "sit-pub",
+                "mock_exam_id": "mock-pub",
+                "user_id": U1,
+                "status": "released",
+                "sealed": False,
+                "reading_attempt_id": "ra-pub",
+                "listening_attempt_id": "la-pub",
+                "essay_task1_id": "essay-pub-1",
+                "speaking_session_ids": ["sess-pub"],
+            },
+        ],
+        "reading_test_attempts.user_id": [
+            {"id": "ra-fwd", "sitting_id": None, "band": 8.0},
+            {"id": "ra-pub", "sitting_id": None, "band": 7.0},
+        ],
+        "listening_test_attempts.user_id": [
+            {"id": "la-fwd", "sitting_id": None, "band": 7.5},
+            {"id": "la-pub", "sitting_id": None, "band": 6.5},
+        ],
+        "writing_essays.student_id": [
+            {"id": "essay-fwd-1", "sitting_id": None, "body": "fwd 1"},
+            {"id": "essay-fwd-2", "sitting_id": None, "body": "fwd 2"},
+            {"id": "essay-pub-1", "sitting_id": None, "body": "pub 1"},
+        ],
+        "sessions.user_id": [
+            {"id": "sess-fwd", "user_id": U1, "sitting_id": None, "status": "completed"},
+            {"id": "sess-pub", "user_id": U1, "sitting_id": None, "status": "completed"},
+        ],
+        "responses.session_id": [
+            {"id": "resp-fwd", "session_id": "sess-fwd", "audio_storage_path": f"{U1}/sess-fwd/q1.webm"},
+            {"id": "resp-pub", "session_id": "sess-pub", "audio_storage_path": f"{U1}/sess-pub/q1.webm"},
+        ],
+    }
+
+    claim = ex.Claim(id="exp-fwd", user_id=U1, claim_token="tok-fwd", owner="w1")
+
+    async def fake_claim_next(_engine, _owner, _lease):
+        return claim
+
+    async def fake_collect_rows(_engine, _uid):
+        return data, []
+
+    async def fake_renew(_engine, _claim, _lease):
+        return True
+
+    async def fake_complete(_engine, _claim, _size, _days):
+        return SimpleNamespace(isoformat=lambda: "2026-12-22T00:00:00+00:00")
+
+    async def fake_send_letter(*_args, **_kwargs):
+        return None
+
+    async def fake_pdf(session_id):
+        return b"%PDF-" + session_id.encode()
+
+    monkeypatch.setattr(ex, "claim_next", fake_claim_next)
+    monkeypatch.setattr(ex, "collect_rows", fake_collect_rows)
+    monkeypatch.setattr(ex, "renew", fake_renew)
+    monkeypatch.setattr(ex, "complete", fake_complete)
+    monkeypatch.setattr(ex, "_send_ready_letter", fake_send_letter)
+
+    result = asyncio.run(ex.run_one(
+        engine=object(),
+        owner="w1",
+        storage=storage,
+        lease_seconds=300,
+        max_bytes=10_000_000,
+        link_days=7,
+        render_pdf=fake_pdf,
+    ))
+    assert result == "ready"
+    blob = storage.objects[(ex.EXPORT_BUCKET, claim.path)]
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        names = set(zf.namelist())
+        assert "speaking/sess-fwd.pdf" not in names
+        assert "speaking/sess-pub.pdf" in names
+        assert f"recordings/{U1}/sess-fwd/q1.webm" not in names
+        assert f"recordings/{U1}/sess-pub/q1.webm" in names
+        assert _ids(json.loads(zf.read("data/reading_test_attempts.user_id.json"))) == ["ra-pub"]
+        assert _ids(json.loads(zf.read("data/listening_test_attempts.user_id.json"))) == ["la-pub"]
+        assert _ids(json.loads(zf.read("data/writing_essays.student_id.json"))) == ["essay-pub-1"]
+        assert _ids(json.loads(zf.read("data/sessions.user_id.json"))) == ["sess-pub"]
+
+
+def test_user_feedback_vocab_recommendations_and_writing_drafts_origins_withheld_in_reverse_order():
+    # Intentionally place dependent child tables BEFORE parents to exercise fixed-point closure.
+    data = {
+        "core_writing_origins.student_id": [
+            {"id": "cwo-sealed", "assignment_id": "wa-sealed"},
+            {"id": "cwo-pub", "assignment_id": "wa-pub"},
+        ],
+        "writing_drafts.student_id": [
+            {"id": "wd-sealed", "assignment_id": "wa-sealed", "draft_text": "sealed draft"},
+            {"id": "wd-pub", "assignment_id": "wa-pub", "draft_text": "pub draft"},
+        ],
+        "vocab_unit_recommendations.user_id": [
+            {"id": "vur-spk-kind", "source_kind": "speaking_feedback", "source_id": "resp-sealed"},
+            {"id": "vur-spk-col", "source_kind": "speaking_feedback", "source_id": "other", "source_response_id": "resp-sealed"},
+            {"id": "vur-wrt-essay", "source_kind": "writing_feedback", "source_id": "essay-sealed"},
+            {"id": "vur-wrt-fb", "source_kind": "writing_feedback", "source_id": "wf-sealed"},
+            {"id": "vur-pub", "source_kind": "speaking_feedback", "source_id": "resp-pub", "source_response_id": "resp-pub"},
+            {"id": "vur-free", "source_kind": "manual", "source_id": "resp-free"},
+        ],
+        "user_feedback.created_by": [
+            {"id": "uf-sealed-r", "skill": "reading", "attempt_id": "ra-sealed"},
+            {"id": "uf-sealed-l", "skill": "listening", "attempt_id": "la-sealed"},
+            {"id": "uf-pub-r", "skill": "reading", "attempt_id": "ra-pub"},
+            {"id": "uf-free-r", "skill": "reading", "attempt_id": "ra-free"},
+        ],
+        "writing_assignments.student_id": [
+            {"id": "wa-sealed", "essay_id": "essay-sealed"},
+            {"id": "wa-pub", "essay_id": "essay-pub"},
+        ],
+        "writing_feedback.essay_id": [
+            {"id": "wf-sealed", "essay_id": "essay-sealed"},
+            {"id": "wf-pub", "essay_id": "essay-pub"},
+        ],
+        "writing_essays.student_id": [
+            {"id": "essay-sealed", "sitting_id": "sit-sealed"},
+            {"id": "essay-pub", "sitting_id": "sit-pub"},
+        ],
+        "responses.session_id": [
+            {"id": "resp-sealed", "session_id": "sess-sealed"},
+            {"id": "resp-pub", "session_id": "sess-pub"},
+            {"id": "resp-free", "session_id": "sess-free"},
+        ],
+        "sessions.user_id": [
+            {"id": "sess-sealed", "user_id": U1, "sitting_id": "sit-sealed"},
+            {"id": "sess-pub", "user_id": U1, "sitting_id": "sit-pub"},
+            {"id": "sess-free", "user_id": U1, "sitting_id": None},
+        ],
+        "reading_test_attempts.user_id": [
+            {"id": "ra-sealed", "sitting_id": "sit-sealed"},
+            {"id": "ra-pub", "sitting_id": "sit-pub"},
+            {"id": "ra-free", "sitting_id": None},
+        ],
+        "listening_test_attempts.user_id": [
+            {"id": "la-sealed", "sitting_id": "sit-sealed"},
+            {"id": "la-pub", "sitting_id": "sit-pub"},
+        ],
+        "mock_exam_sittings.user_id": [
+            {"id": "sit-sealed", "user_id": U1, "status": "graded", "sealed": True},
+            {"id": "sit-pub", "user_id": U1, "status": "released", "sealed": False},
+        ],
+    }
+
+    ex.withhold_sealed_mock(data, [])
+
+    assert _ids(data["core_writing_origins.student_id"]) == ["cwo-pub"]
+    assert _ids(data["writing_drafts.student_id"]) == ["wd-pub"]
+    assert _ids(data["vocab_unit_recommendations.user_id"]) == ["vur-pub", "vur-free"]
+    assert _ids(data["user_feedback.created_by"]) == ["uf-pub-r", "uf-free-r"]
+
+
+def test_sittings_skipped_keeps_confirmed_regular_practice_corrections_while_withholding_mock_and_orphans():
+    data = {
+        "reading_test_attempts.user_id": [
+            {"id": "ra-free", "sitting_id": None},
+            {"id": "ra-mock", "sitting_id": "sit-unknown"},
+        ],
+        "listening_test_attempts.user_id": [
+            {"id": "la-free", "sitting_id": None},
+        ],
+        "mock_item_attempts.learner_id": [
+            {"id": "mia-free-r", "reading_attempt_id": "ra-free"},
+            {"id": "mia-free-l", "listening_attempt_id": "la-free"},
+            {"id": "mia-mock-r", "reading_attempt_id": "ra-mock"},
+            {"id": "mia-missing-parent", "reading_attempt_id": "ra-missing"},
+        ],
+        "mock_post_test_captures.learner_id": [
+            {"id": "ptc-free-r", "reading_attempt_id": "ra-free"},
+            {"id": "ptc-mock-r", "reading_attempt_id": "ra-mock"},
+            {"id": "ptc-missing-parent", "listening_attempt_id": "la-missing"},
+        ],
+        "mock_correction_sessions.learner_id": [
+            {"id": "mcs-free", "item_attempt_id": "mia-free-r"},
+            {"id": "mcs-mock", "item_attempt_id": "mia-mock-r"},
+            {"id": "mcs-orphan", "item_attempt_id": "mia-nonexistent"},
+        ],
+        "mock_exam_reviews.sitting_id": [
+            {"id": "rev-1", "sitting_id": "sit-unknown"},
+        ],
+    }
+    skipped = [{"table": "mock_exam_sittings", "reason": "table_not_present"}]
+
+    ex.withhold_sealed_mock(data, skipped)
+
+    assert _ids(data["mock_item_attempts.learner_id"]) == ["mia-free-r", "mia-free-l"]
+    assert _ids(data["mock_post_test_captures.learner_id"]) == ["ptc-free-r"]
+    assert _ids(data["mock_correction_sessions.learner_id"]) == ["mcs-free"]
+    assert data["mock_exam_reviews.sitting_id"] == []
+
+
+def test_recording_exclusion_handles_mixed_case_session_uuid_and_both_path_and_url(monkeypatch):
+    from services import recording_audio
+
+    monkeypatch.setattr(recording_audio.settings, "SUPABASE_URL", "https://proj.supabase.co")
+    sess_lower = "11111111-1111-1111-1111-111111111111"
+    sess_upper = sess_lower.upper()
+    storage = _FakeStorage()
+    storage.objects[("audio-responses", f"{U1}/{sess_upper}/q1.webm")] = b"sealed-mixed-case-dir"
+    storage.objects[("audio-responses", f"{U1}/custom/from-storage-path.webm")] = b"sealed-storage-path"
+    storage.objects[("audio-responses", f"{U1}/legacy/from-audio-url.webm")] = b"sealed-audio-url"
+    storage.objects[("audio-responses", f"{U1}/sess-free/q1.webm")] = b"free-audio"
+
+    data = {
+        "mock_exam_sittings.user_id": [
+            {"id": "sit-sealed", "user_id": U1, "status": "graded", "sealed": True},
+        ],
+        "sessions.user_id": [
+            {"id": sess_lower, "user_id": U1, "sitting_id": "sit-sealed", "status": "completed"},
+            {"id": "sess-free", "user_id": U1, "sitting_id": None, "status": "completed"},
+        ],
+        "responses.session_id": [
+            {
+                "id": "resp-sealed-both",
+                "session_id": sess_lower,
+                "audio_storage_path": f"{U1}/custom/from-storage-path.webm",
+                "audio_url": f"https://proj.supabase.co/storage/v1/object/sign/audio-responses/{U1}/legacy/from-audio-url.webm?token=abc",
+            },
+            {
+                "id": "resp-free",
+                "session_id": "sess-free",
+                "audio_storage_path": f"{U1}/sess-free/q1.webm",
+            },
+        ],
+    }
+
+    left_out, withheld_sids, withheld_paths = ex._partition_sealed_mock(data, [])
+    assert sess_lower in withheld_sids
+    assert f"{U1}/custom/from-storage-path.webm" in withheld_paths
+    assert f"{U1}/legacy/from-audio-url.webm" in withheld_paths
+
+    audio, audio_skipped = asyncio.run(ex.collect_recordings(
+        engine=object(),
+        storage=storage,
+        user_id=U1,
+        responses=data["responses.session_id"],
+        excluded_session_ids=withheld_sids,
+        excluded_paths=withheld_paths,
+    ))
+    assert list(audio.keys()) == [f"{U1}/sess-free/q1.webm"]
+    assert audio_skipped == []
+    assert left_out == [{"part": "mock_exam", "sitting_id": "sit-sealed", "reason": "results_not_published"}]
+
+
+def test_kp_evidence_unverified_context_sitting_id_withheld_without_leaking_into_manifest():
+    bogus_context_sid = "caller-supplied-unverified-text-<script>"
+    data = {
+        "mock_exam_sittings.user_id": [
+            {"id": "sit-pub", "user_id": U1, "status": "released", "sealed": False},
+        ],
+        "kp_evidence.user_id": [
+            {"id": "kpe-bogus", "context": {"sitting_id": bogus_context_sid}},
+            {"id": "kpe-pub", "context": {"sitting_id": "sit-pub"}},
+            {"id": "kpe-regular", "context": {"quiz_session_id": "qs-1"}},
+        ],
+    }
+
+    left_out = ex.withhold_sealed_mock(data, [])
+    assert _ids(data["kp_evidence.user_id"]) == ["kpe-pub", "kpe-regular"]
+    serialized = json.dumps(left_out)
+    assert bogus_context_sid not in serialized
+    assert {"part": "kp_evidence", "reason": "unverified_context_sitting_id", "count": 1} in left_out
