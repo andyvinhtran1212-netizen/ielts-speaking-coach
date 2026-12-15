@@ -12,6 +12,8 @@ import {
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
+  searchExceedsMaxCodePoints,
+  trimOrderSearch,
   validateCancelDraft,
   validateConfirmDraft,
   validateRequestInfoDraft,
@@ -35,6 +37,10 @@ test('adminOrdersQuery builds status, late, q, cursor, and limit cleanly', () =>
   assert.equal(all.get('status'), null);
   assert.equal(all.get('late'), null);
   assert.equal(all.get('q'), 'AVER-AB12CD');
+
+  assert.equal(trimOrderSearch('\uFEFF\u0085 hv@example.com \u0085'), 'hv@example.com');
+  assert.equal(searchExceedsMaxCodePoints('😀'.repeat(254), 254), false);
+  assert.equal(searchExceedsMaxCodePoints('😀'.repeat(255), 254), true);
 
   assert.equal(
     ORDER_FILTER_TABS.some((tab) => tab.key === 'transfer_reported' && tab.countKey === 'transfer_reported'),

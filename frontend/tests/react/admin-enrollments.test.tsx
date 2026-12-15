@@ -373,7 +373,38 @@ describe('AdminEnrollments', () => {
     // 409 conflict refreshes canonical detail/list/counts immediately.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
     expect(await within(dialog).findByText(/Đơn đã được xử lý trước đó\./i)).toBeTruthy();
+    await waitFor(() => {
+      expect((within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement).disabled).toBe(false);
+    });
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
     expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+  });
+
+  it('keeps row B detail isolated when user switches selection while row A mutation is in flight', async () => {
+    let resolveConfirm!: (value: unknown) => void;
+    api.post.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    render(<AdminEnrollments />);
+    fireEvent.click(filterButton('Tất cả'));
+    const loadMore = await screen.findByRole('button', { name: 'Tải thêm' });
+    fireEvent.click(loadMore);
+    await screen.findByRole('button', { name: 'AVER-EF34GH' });
+
+    // Open confirm dialog on order 1, submit, and switch selection to order 2 while POST is pending.
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-EF34GH' }));
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+
+    resolveConfirm({ status: 'confirmed' });
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
   });
 });

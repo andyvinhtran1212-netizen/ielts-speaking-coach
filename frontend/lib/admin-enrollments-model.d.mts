@@ -80,6 +80,8 @@ export function orderStatusLabel(status: unknown): string;
 export function orderEventLabel(action: unknown, event?: Pick<AdminOrderEvent, 'from_status'> | null): string;
 export function formatAdminVnd(value: unknown): string;
 export function formatAdminDateTime(iso: unknown): string;
+export function trimOrderSearch(raw: unknown): string;
+export function searchExceedsMaxCodePoints(raw: unknown, maxLen?: number): boolean;
 export function adminOrdersQuery(filterKey: string, search: string, cursor?: string | null, limit?: number): URLSearchParams;
 export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;

@@ -74,12 +74,22 @@ export function formatAdminDateTime(iso) {
   });
 }
 
+export function trimOrderSearch(raw) {
+  return typeof raw === 'string'
+    ? raw.replace(/^[\s\uFEFF\u0085]+|[\s\uFEFF\u0085]+$/g, '')
+    : '';
+}
+
+export function searchExceedsMaxCodePoints(raw, maxLen = 254) {
+  return Array.from(trimOrderSearch(raw)).length > maxLen;
+}
+
 export function adminOrdersQuery(filterKey, search, cursor = null, limit = ORDERS_PAGE_SIZE) {
   const tab = ORDER_FILTER_TABS.find((t) => t.key === filterKey) || ORDER_FILTER_TABS[0];
   const params = new URLSearchParams({ limit: String(limit) });
   if (tab.late) params.set('late', 'true');
   else if (tab.status) params.set('status', tab.status);
-  const q = typeof search === 'string' ? search.trim() : '';
+  const q = trimOrderSearch(search);
   if (q) params.set('q', q);
   if (cursor) params.set('cursor', cursor);
   return params;

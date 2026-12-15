@@ -24,6 +24,8 @@ import {
   formatAdminVnd,
   orderEventLabel,
   orderStatusLabel,
+  searchExceedsMaxCodePoints,
+  trimOrderSearch,
   validateCancelDraft,
   validateConfirmDraft,
   validateRequestInfoDraft,
@@ -326,14 +328,14 @@ export function AdminEnrollments() {
 
   function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmed = searchInput.trim();
-    if (trimmed.length > MAX_SEARCH_LENGTH) {
+    const trimmed = trimOrderSearch(searchInput);
+    if (searchExceedsMaxCodePoints(trimmed, MAX_SEARCH_LENGTH)) {
       setSearchError(`Từ khoá tìm kiếm tối đa ${MAX_SEARCH_LENGTH} ký tự.`);
       return;
     }
     setSearchError(null);
     if (trimmed === appliedSearch) {
-      void refreshWorkspace(selectedId);
+      void refreshWorkspace(selectedIdRef.current);
       return;
     }
     setAppliedSearch(trimmed);
@@ -381,16 +383,19 @@ export function AdminEnrollments() {
       if (!submitted || !mountedRef.current) return;
       setDialogKind(null);
       setDialogOrder(null);
-      await refreshWorkspace(targetOrder.id, successMessage(targetOrder));
-      if (mountedRef.current) detailHeadingRef.current?.focus();
+      const currentSelected = selectedIdRef.current;
+      await refreshWorkspace(currentSelected, successMessage(targetOrder));
+      if (mountedRef.current && currentSelected === targetOrder.id) {
+        detailHeadingRef.current?.focus();
+      }
     } catch (caught) {
       if (!mountedRef.current) return;
       const { stepUp, text } = adminOrderErrorText(caught, actionLabel);
       setDialogError({ kind: 'error', text });
       // On ambiguous outcomes (409 transition conflict, 5xx, or network failure),
-      // reload canonical server truth so a committed write is visible before any retry.
+      // keep the submit lock active until canonical server reconciliation completes.
       if (!stepUp && !isValidationHttpError(caught)) {
-        void refreshWorkspace(targetOrder.id, undefined, { preserveBanner: true });
+        await refreshWorkspace(selectedIdRef.current, undefined, { preserveBanner: true });
       }
     } finally {
       dialogSubmittingRef.current = false;
@@ -453,7 +458,7 @@ export function AdminEnrollments() {
   const confirmHint =
     dialogOrder?.received_vnd != null
       ? `Để trống để giữ nguyên số tiền đã ghi nhận (${formatAdminVnd(dialogOrder.received_vnd)}); nếu học viên đã chuyển bù, hãy nhập tổng số tiền đã nhận.`
-      : `Để trống nếu không ghi số khác; mặc định hệ thống dùng học phí (${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}).`;
+      : 'Để trống nếu chưa ghi nhận số tiền riêng (hệ thống giữ trống trừ khi bạn nhập số tiền thực nhận).';
 
   return (
     <div className="eo-shell">
