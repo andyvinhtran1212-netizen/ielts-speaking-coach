@@ -386,4 +386,33 @@ describe('D-198 / READING-SKIM-TIMER-1', () => {
     expect(toggle.hasAttribute('disabled')).toBe(true);
     expect(document.activeElement).toBe(reopenBtn);
   });
+
+  it('returns focus to the skim switch when async allChecked auto-reopens while Mở lại bài is focused', async () => {
+    await renderSkimDetail({ slug: 'reopen-focus-allchecked', wordCount: 300, questionCount: 1 });
+    let resolveCheck!: (value: unknown) => void;
+    const deferredCheck = new Promise((resolve) => { resolveCheck = resolve; });
+    (window as unknown as { api: { post: ReturnType<typeof vi.fn> } }).api.post = vi.fn(() => deferredCheck);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+
+    const toggle = screen.getByRole('switch', { name: /Luyện có giờ/ });
+    fireEvent.click(toggle);
+    const q1 = screen.getByRole('textbox', { name: 'Câu 1' });
+    fireEvent.change(q1, { target: { value: 'main idea' } });
+    fireEvent.click(within(q1.closest('.rq-card')!).getByRole('button', { name: 'Kiểm tra' }));
+
+    act(() => { vi.advanceTimersByTime(60_000); });
+    const reopenBtn = screen.getByRole('button', { name: 'Mở lại bài' });
+    reopenBtn.focus();
+    expect(document.activeElement).toBe(reopenBtn);
+
+    await act(async () => {
+      resolveCheck({
+        results: [{ q_num: 1, correct: true, expected: 'main idea', explanation: 'Matches passage argument.', evidence: EVIDENCE_SOURCE }],
+      });
+      await deferredCheck;
+    });
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mở lại bài' })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('switch', { name: /Luyện có giờ/ }));
+  });
 });

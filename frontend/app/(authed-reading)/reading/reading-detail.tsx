@@ -591,6 +591,7 @@ function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library,
 
   useEffect(() => {
     if (!prevAllCheckedRef.current && allChecked && skimCollapsed) {
+      if (document.activeElement === skimReopenRef.current) skimFocusToggleOnReopenRef.current = true;
       setSkimCollapsed(false);
     }
     prevAllCheckedRef.current = allChecked;
