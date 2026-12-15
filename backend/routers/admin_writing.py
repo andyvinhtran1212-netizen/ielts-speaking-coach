@@ -39,6 +39,7 @@ from services.file_extract_service import (
     extract_text,
 )
 from services.storage_limits import aread_upload_capped
+from services.writing_word_count import writing_word_count
 from services.access_code_permissions import (
     get_student_access_code_permissions,
     has_writing_permission,
@@ -1581,7 +1582,7 @@ async def extract_essay_file(
 
     return {
         "extracted_text": text,
-        "word_count":     len(text.split()),
+        "word_count":     writing_word_count(text),
         "file_metadata":  {"filename": filename, "size_bytes": len(file_bytes)},
         "warnings":       warnings,
     }

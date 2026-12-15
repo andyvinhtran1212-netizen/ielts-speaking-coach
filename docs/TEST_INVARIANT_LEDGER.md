@@ -79,6 +79,14 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## WR-WORD-COUNT-RULE-1 (D-221) — 2026-12-15
+
+Unifies Writing word counting on `frontend/lib/writing-word-count.mjs` (`countWords`) and re-exports it from `frontend/lib/writing-draft-recovery.mjs`. Replaces the `readFileSync` `'import '` source-text check in `frontend/tests/writing-draft-recovery.test.mjs` with a runtime behavioral purity test (`TESTPOLICY-0057`).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/writing-draft-recovery.test.mjs` | Replaced `readFileSync('../lib/writing-draft-recovery.mjs')` substring check (`document`, `window`, `localStorage`, `sessionStorage`, `fetch(`, `setTimeout`, `Date.now`, `import `) with runtime execution of `countWords`, `isUsableCopy`, `verifyLocalCopy`, `decideRecovery`, and `applyChoice` while throwing traps guard `document`, `window`, `localStorage`, `sessionStorage`, `fetch`, `setTimeout`, and `Date.now`. | `frontend/tests/writing-draft-recovery.test.mjs` + `frontend/tests/writing-word-count.test.mjs` |
+
 ## K-REMOVE-OLD-HOME-STREAK (#2982, D-062 #2) — 2026-12-07
 
 Removes the old `"chuỗi ngày"` (`#hero-streak`) stat card from the `/home` hero (`HomeShell`, `HomeBehavior`, `frontend/public/js/home.js`, `frontend/public/css/home.css`) without touching `.home-pending-link` or `/progress` streak, and replaces the two broken source-text test checks with behavioral tests (`TESTPOLICY-0057`).
