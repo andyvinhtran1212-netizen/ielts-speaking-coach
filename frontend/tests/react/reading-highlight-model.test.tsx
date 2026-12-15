@@ -183,6 +183,39 @@ describe('reading-highlight-model (D-242)', () => {
     }
   });
 
+  it('excludes implicit live-region roles (status, alert, log, progressbar) even without aria-live', () => {
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<p>Prompt text <small role="status">Saving…</small> <span role="alert">Error</span> <span role="log">Log</span> <span role="progressbar">50%</span> tail word.</p>';
+    document.body.appendChild(root);
+    try {
+      const lenBefore = scopeTextLength(root);
+      const p = root.querySelector('p')!;
+      const tailText = p.lastChild as Text;
+      const tailStart = tailText.nodeValue!.indexOf('tail');
+      const r = document.createRange();
+      r.setStart(tailText, tailStart);
+      r.setEnd(tailText, tailStart + 'tail'.length);
+      const offsets = rangeToOffsets(root, r);
+      expect(offsets).not.toBeNull();
+
+      // Remove and mutate implicit live-region nodes -> len and rebuilt range stay invariant.
+      root.querySelector('[role="status"]')!.textContent = 'Not saved to the server.';
+      root.querySelector('[role="alert"]')!.remove();
+      expect(scopeTextLength(root)).toBe(lenBefore);
+
+      const rebuilt = buildScopeRanges(root, { len: lenBefore, spans: [offsets!] });
+      expect(rebuilt.valid).toBe(true);
+      expect(rebuilt.ranges.map((range) => range.toString())).toEqual(['tail']);
+
+      expect(nodeOffsetToCharOffset(root, root.querySelector('[role="status"]')!.firstChild, 1)).toBeNull();
+      expect(nodeOffsetToCharOffset(root, root.querySelector('[role="log"]')!.firstChild, 1)).toBeNull();
+      expect(nodeOffsetToCharOffset(root, root.querySelector('[role="progressbar"]')!.firstChild, 1)).toBeNull();
+    } finally {
+      root.remove();
+    }
+  });
+
   it('drops stale scope highlights when stored len differs from current DOM text length', () => {
     const root = document.createElement('div');
     root.innerHTML = '<p>Updated passage text edited by admin.</p>';

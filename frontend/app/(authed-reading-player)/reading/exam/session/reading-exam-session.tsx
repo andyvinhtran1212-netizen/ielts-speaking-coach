@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, createContext, type ComponentProps, type ComponentType, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useDialogFocus } from '@/lib/use-dialog-focus';
@@ -199,26 +199,27 @@ function useRenderedMarkdown(markdown: string, passage = false, scopeKey = '') {
   return source && rendered.scopeKey === scopeKey && rendered.source === source ? rendered.html : '';
 }
 
-function PassageView({
+const PassageView = memo(function PassageView({
   passage,
   html,
 }: {
   passage: Passage | null;
   html: string;
 }) {
+  const markup = useMemo(() => ({ __html: html }), [html]);
   if (!passage) return null;
   return (
     <>
       <p className="exam-passage__part">Reading Passage {passage.passage_order || 1}</p>
       <h1 className="exam-passage__title">{passage.title || 'Reading passage'}</h1>
       {html ? (
-        <div className="reading-next-passage-body" dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="reading-next-passage-body" dangerouslySetInnerHTML={markup} />
       ) : (
         <div className="reading-next-passage-body">{passage.body_markdown || ''}</div>
       )}
     </>
   );
-}
+});
 
 function InlineGap({ question, value, onChange }: {
   question: Question;
@@ -385,7 +386,7 @@ function QuestionCard({ question, answer, saveState, flagged, flagReady, current
         {question.payload?.image_url ? <img className="exam-diagram-image" src={question.payload.image_url} alt={`Question ${question.q_num} diagram`} /> : null}
         {!hasInlinePrompt ? <p className="exam-q__prompt">{question.prompt || ''}</p> : null}
         <QuestionControl question={question} value={answer} onChange={onAnswer} />
-        {saveState ? <small role="status">
+        {saveState ? <small role="status" aria-live="polite">
           {saveState === 'pending' ? 'Saving…' : saveState === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
         </small> : null}
       </div>
@@ -424,7 +425,7 @@ type QuestionRunProps = {
 
 function SaveHint({ state }: { state?: 'pending' | 'retrying' | 'failed' }) {
   if (!state) return null;
-  return <small className="reading-next-gap-save" role="status">
+  return <small className="reading-next-gap-save" role="status" aria-live="polite">
     {state === 'pending' ? 'Saving…' : state === 'retrying' ? 'Retrying save…' : 'Not saved to the server.'}
   </small>;
 }
@@ -849,6 +850,7 @@ export function ReadingExamSession() {
   const [highlightVersion, setHighlightVersion] = useState(0);
   const [mockFlushed, setMockFlushed] = useState(false);
   const [replacedAttemptId, setReplacedAttemptId] = useState<string | null>(null);
+  const [closedAttemptId, setClosedAttemptId] = useState<string | null>(null);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [remaining, setRemaining] = useState(0);
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -889,6 +891,7 @@ export function ReadingExamSession() {
   const highlightStoreRef = useRef<HighlightStore>({});
   const highlightLoadedAttemptRef = useRef<string | null>(null);
   const trackedHighlightAttemptRef = useRef<string | null>(null);
+  const closedAttemptIdRef = useRef<string | null>(null);
   const highlightRangesRef = useRef<Range[]>([]);
   const passageScopeRef = useRef<HTMLElement | null>(null);
   const questionScopeRef = useRef<HTMLElement | null>(null);
@@ -1064,6 +1067,10 @@ export function ReadingExamSession() {
     const nextAttemptId = normalized.inProgress ? normalized.inProgress.attempt_id : null;
     if (activeAttemptIdRef.current && activeAttemptIdRef.current !== nextAttemptId) {
       setReplacedAttemptId(activeAttemptIdRef.current);
+    }
+    if (nextAttemptId && nextAttemptId !== closedAttemptIdRef.current) {
+      closedAttemptIdRef.current = null;
+      setClosedAttemptId(null);
     }
     activeAttemptIdRef.current = nextAttemptId;
     serverAnswersGenerationRef.current += 1;
@@ -1279,6 +1286,10 @@ export function ReadingExamSession() {
       activeAttemptIdRef.current = nextAttempt.attempt_id;
       serverAnswersGenerationRef.current += 1;
       questionSaveSeqRef.current.clear();
+    }
+    if (closedAttemptIdRef.current && closedAttemptIdRef.current !== nextAttempt.attempt_id) {
+      closedAttemptIdRef.current = null;
+      setClosedAttemptId(null);
     }
     setAttempt(nextAttempt);
     setResumeAvailable(false);
@@ -1688,7 +1699,8 @@ export function ReadingExamSession() {
     }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
     if (!fresh || fresh.attempt_id !== attempt.attempt_id) {
-      setReplacedAttemptId(attempt.attempt_id);
+      closedAttemptIdRef.current = attempt.attempt_id;
+      setClosedAttemptId(attempt.attempt_id);
       return;
     }
     if (activeAttemptIdRef.current !== attempt.attempt_id) return;
@@ -1823,18 +1835,27 @@ export function ReadingExamSession() {
     if (next) jumpToQuestion(next.q_num);
   };
 
+  const isHighlightAttemptClosed = Boolean(
+    attempt?.attempt_id
+    && (closedAttemptId === attempt.attempt_id || closedAttemptIdRef.current === attempt.attempt_id),
+  );
+
   const persistHighlights = useCallback((nextStore: HighlightStore) => {
+    const attemptId = attempt?.attempt_id ?? null;
+    if (attemptId && (closedAttemptId === attemptId || closedAttemptIdRef.current === attemptId)) {
+      return;
+    }
     highlightStoreRef.current = nextStore;
-    if (attempt?.attempt_id && !params?.adminPreview) {
-      writeHighlightStore(safeHighlightStorage(), attempt.attempt_id, nextStore);
+    if (attemptId && !params?.adminPreview) {
+      writeHighlightStore(safeHighlightStorage(), attemptId, nextStore);
     }
     setHighlightVersion((v) => v + 1);
-  }, [attempt?.attempt_id, params?.adminPreview, safeHighlightStorage]);
+  }, [attempt?.attempt_id, closedAttemptId, params?.adminPreview, safeHighlightStorage]);
 
   // Hydrate persisted offset-only highlights for the active attempt (F5 / resume).
   useEffect(() => {
     const attemptId = attempt?.attempt_id ?? null;
-    if (!attemptId || params?.adminPreview) {
+    if (!attemptId || params?.adminPreview || closedAttemptId === attemptId) {
       if (highlightLoadedAttemptRef.current !== null) {
         highlightLoadedAttemptRef.current = null;
         highlightStoreRef.current = {};
@@ -1847,7 +1868,7 @@ export function ReadingExamSession() {
     highlightLoadedAttemptRef.current = attemptId;
     highlightStoreRef.current = readHighlightStore(safeHighlightStorage(), attemptId);
     setHighlightVersion((v) => v + 1);
-  }, [attempt?.attempt_id, params?.adminPreview, phase, safeHighlightStorage]);
+  }, [attempt?.attempt_id, closedAttemptId, params?.adminPreview, phase, safeHighlightStorage]);
 
   // D-242: single cleanup effect for `reading-hl:{attempt_id}` whenever leaving
   // `inprogress` to a submitted/replaced state (manual submit, auto-submit on timer expiry,
@@ -1873,13 +1894,6 @@ export function ReadingExamSession() {
       if (trackedHighlightAttemptRef.current === replacedAttemptId) {
         trackedHighlightAttemptRef.current = null;
       }
-      if (replacedAttemptId === currId) {
-        highlightRangesRef.current = [];
-        try { (CSS as any).highlights?.delete?.('reading-highlight'); } catch {}
-        setSelectionMenu(null);
-        setReplacedAttemptId(null);
-        return;
-      }
       setReplacedAttemptId(null);
     }
 
@@ -1902,6 +1916,7 @@ export function ReadingExamSession() {
       || submitOutcome === 'confirmed'
       || submitOutcome === 'expired_unsubmitted'
       || mockFlushed
+      || (closedAttemptId !== null && closedAttemptId === currId)
       || attemptStatus === 'submitted'
       || attempt?.submit_deadline_passed === true;
 
@@ -1919,14 +1934,14 @@ export function ReadingExamSession() {
     if (phase === 'inprogress' || phase === 'prestart') {
       trackedHighlightAttemptRef.current = currId;
     }
-  }, [attempt, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
+  }, [attempt, closedAttemptId, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
 
   // Rebuild CSS.highlights Ranges whenever passage, rendered HTML, or stored spans change.
   useEffect(() => {
     const registry = typeof CSS !== 'undefined' ? (CSS as any).highlights : null;
     const HighlightCtor = typeof window !== 'undefined' ? (window as any).Highlight : null;
     if (!registry || !HighlightCtor) return;
-    if (phase !== 'inprogress' || !currentPassageKey) {
+    if (phase !== 'inprogress' || !currentPassageKey || isHighlightAttemptClosed) {
       highlightRangesRef.current = [];
       registry.delete?.('reading-highlight');
       return;
@@ -1976,7 +1991,7 @@ export function ReadingExamSession() {
     } else {
       registry.delete?.('reading-highlight');
     }
-  }, [activePassageHtml, attempt?.attempt_id, currentPassageKey, highlightVersion, params?.adminPreview, phase, roomOn, safeHighlightStorage]);
+  }, [activePassageHtml, attempt?.attempt_id, currentPassageKey, highlightVersion, isHighlightAttemptClosed, params?.adminPreview, phase, roomOn, safeHighlightStorage]);
 
   useEffect(() => {
     pendingHighlightRef.current = null;
@@ -1989,7 +2004,7 @@ export function ReadingExamSession() {
 
   const offerHighlight = (event: ReactMouseEvent<HTMLElement>) => {
     const selection = window.getSelection();
-    if (!(CSS as any).highlights || !(window as any).Highlight || !selection || !currentPassageKey) {
+    if (isHighlightAttemptClosed || !(CSS as any).highlights || !(window as any).Highlight || !selection || !currentPassageKey) {
       pendingHighlightRef.current = null;
       setSelectionMenu(null);
       return;
@@ -2075,6 +2090,12 @@ export function ReadingExamSession() {
   };
 
   const applyHighlight = () => {
+    if (isHighlightAttemptClosed) {
+      window.getSelection()?.removeAllRanges();
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
     const pending = pendingHighlightRef.current;
     if (pending) {
       const scopeRoot = pending.scopeKind === 'p' ? passageScopeRef.current : questionScopeRef.current;
@@ -2096,6 +2117,12 @@ export function ReadingExamSession() {
   };
 
   const clearSingleHighlight = () => {
+    if (isHighlightAttemptClosed) {
+      window.getSelection()?.removeAllRanges();
+      pendingHighlightRef.current = null;
+      setSelectionMenu(null);
+      return;
+    }
     const target = selectionMenu?.clearTarget;
     if (target) {
       const existing = highlightStoreRef.current[target.scopeKey];
@@ -2119,7 +2146,7 @@ export function ReadingExamSession() {
     (CSS as any).highlights?.delete?.('reading-highlight');
     highlightRangesRef.current = [];
     pendingHighlightRef.current = null;
-    persistHighlights({});
+    if (!isHighlightAttemptClosed) persistHighlights({});
     setSelectionMenu(null);
   };
 

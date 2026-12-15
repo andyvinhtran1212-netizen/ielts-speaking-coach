@@ -474,4 +474,172 @@ describe('ReadingExamSession — persistent highlights (D-242 / READING-HIGHLIGH
     await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
     expect(activeHighlightTexts()).toEqual([]);
   });
+
+  it('keeps painted passage highlight and DOM text nodes intact across answer edits and timer ticks in both layouts', async () => {
+    // 1. Classic layout
+    installApi();
+    const classic = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+    const classicMain = document.querySelector('main.exam-split') as HTMLElement;
+    const classicPassage = document.querySelector('section.exam-passage') as HTMLElement;
+    const classicTextNode = findTextNodeContaining(classicPassage, 'Alpha');
+    selectPhrase(classicPassage, 'Alpha');
+    fireEvent.mouseUp(classicMain, { clientX: 80, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha']));
+
+    // Typing an answer AND waiting for a real timer tick (>1s) must NOT replace passage DOM nodes.
+    const classicInput = document.querySelector('#exam-questions input') as HTMLInputElement;
+    fireEvent.change(classicInput, { target: { value: 'typed answer' } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_150));
+    });
+    expect(classicTextNode.isConnected).toBe(true);
+    expect(activeHighlightTexts()).toEqual(['Alpha']);
+    classic.unmount();
+
+    // 2. Exam Room layout
+    sessionStorage.clear();
+    Object.assign(window, {
+      __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
+    });
+    installApi();
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+    const roomPassage = document.querySelector('.reading-room-palette') as HTMLElement;
+    const roomTextNode = findTextNodeContaining(roomPassage, 'Alpha');
+    selectPhrase(roomPassage, 'Alpha');
+    fireEvent.mouseUp(roomPassage, { clientX: 80, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha']));
+
+    const roomInput = document.querySelector('#exam-questions input') as HTMLInputElement;
+    fireEvent.change(roomInput, { target: { value: 'room answer' } });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_150));
+    });
+    expect(roomTextNode.isConnected).toBe(true);
+    expect(activeHighlightTexts()).toEqual(['Alpha']);
+  });
+
+  it('keeps question highlights intact when save status hints (Saving… / Not saved to the server.) mount and across Part 1 -> Part 2 -> Part 1', async () => {
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    let rejectPatch: ((err: Error) => void) | null = null;
+    const { patchWith } = installApi();
+    patchWith.mockImplementation(() => new Promise((_resolve, reject) => {
+      rejectPatch = reject;
+    }));
+
+    render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+    const main = document.querySelector('main.exam-split') as HTMLElement;
+    const questionEl = document.querySelector('#exam-questions') as HTMLElement;
+    const initialQuestionLen = scopeTextLength(questionEl);
+
+    selectPhrase(questionEl, 'alpha');
+    fireEvent.mouseUp(main, { clientX: 300, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['alpha']));
+
+    // Enter an answer -> mounts <small role="status" aria-live="polite">Saving…</small> while pending.
+    const input = document.querySelector('#exam-questions input') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'pending answer' } });
+    await waitFor(() => expect(questionEl.textContent).toContain('Saving…'));
+    expect(scopeTextLength(questionEl)).toBe(initialQuestionLen);
+
+    // Switch Part 1 -> Part 2 -> Part 1 while save is still pending -> highlight survives!
+    fireEvent.click(screen.getByRole('button', { name: /Part 2/i }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body')?.textContent).toContain('Second passage'));
+    fireEvent.click(screen.getByRole('button', { name: /Part 1/i }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['alpha']));
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+
+    // Fail the PATCH with terminal 422 -> mounts "Not saved to the server." -> len & highlight still intact!
+    await waitFor(() => expect(rejectPatch).not.toBeNull());
+    await act(async () => {
+      rejectPatch?.(Object.assign(new Error('Validation error'), { status: 422 }));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(document.querySelector('#exam-questions')?.textContent).toContain('Not saved to the server.'));
+    expect(scopeTextLength(document.querySelector('#exam-questions') as HTMLElement)).toBe(initialQuestionLen);
+
+    fireEvent.click(screen.getByRole('button', { name: /Part 2/i }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body')?.textContent).toContain('Second passage'));
+    fireEvent.click(screen.getByRole('button', { name: /Part 1/i }));
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['alpha']));
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+  });
+
+  it('clears and blocks recreating reading-hl:{oldId} when Exam Room reloadFromServer finds the attempt closed, while ordinary F5 still restores', async () => {
+    Object.assign(window, {
+      __AVER_RUNTIME_CONFIG__: { environment: 'production', examRoomSurfaces: ['reading'] },
+    });
+    const key = readingHighlightStorageKey('attempt-hl-1');
+    const test = makeTwoPassageTest();
+    let serverInProgress: ReturnType<typeof makeAttempt> | null = makeAttempt({ attempt_id: 'attempt-hl-1' });
+    const getWith = vi.fn(async (url: string) => {
+      if (url.includes('/boot')) return { test, in_progress: serverInProgress };
+      return {};
+    });
+    const postWith = vi.fn(async (url: string) => {
+      if (url.endsWith('/renderer-affinity')) return { renderer_affinity: 'next' };
+      return { attempt_id: 'attempt-hl-1' };
+    });
+    const patchWith = vi.fn(async (_url: string, body: { q_num: number }) => ({
+      attempt_id: 'attempt-hl-1',
+      q_num: body.q_num,
+    }));
+    Object.assign(window, { api: { get: vi.fn(), getWith, postWith, patchWith } });
+
+    const first = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+
+    const passagePane = document.querySelector('.reading-room-palette') as HTMLElement;
+    selectPhrase(passagePane, 'Alpha');
+    fireEvent.mouseUp(passagePane, { clientX: 80, clientY: 120 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Highlight' }));
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha']));
+    expect(sessionStorage.getItem(key)).not.toBeNull();
+
+    // Ordinary F5 remount while attempt is still open on server preserves & restores highlight.
+    first.unmount();
+    const second = render(<ReadingExamSession />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    await screen.findByLabelText('Reading passage');
+    await waitFor(() => expect(document.querySelector('.reading-next-passage-body em')).not.toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual(['Alpha']));
+
+    // Simulate another tab taking the write token & submitting the attempt on server.
+    const guardKey = Object.keys(localStorage).find((k) => k.includes('attempt-hl-1'));
+    expect(guardKey).toBeTruthy();
+    localStorage.setItem(guardKey!, 'other-tab-token');
+    serverInProgress = null;
+
+    // Wait for token-fallback poll (1s) to detect other tab and show "Use this tab".
+    const useTabBtn = await screen.findByRole('button', { name: 'Use this tab' }, { timeout: 2_500 });
+    fireEvent.click(useTabBtn);
+
+    // reloadFromServer sees in_progress: null -> clears storage AND live highlights.
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull());
+    await waitFor(() => expect(activeHighlightTexts()).toEqual([]));
+
+    // Subsequent text selection + mouseUp MUST NOT open toolbar or recreate reading-hl:{oldId}.
+    const stalePane = document.querySelector('.reading-room-palette') as HTMLElement;
+    selectPhrase(stalePane, 'Alpha');
+    fireEvent.mouseUp(stalePane, { clientX: 80, clientY: 120 });
+    expect(screen.queryByRole('toolbar', { name: 'Selected text tools' })).toBeNull();
+    expect(sessionStorage.getItem(key)).toBeNull();
+    second.unmount();
+  });
 });

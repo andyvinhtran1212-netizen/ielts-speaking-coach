@@ -6,6 +6,7 @@
 export const READING_HIGHLIGHT_STORAGE_PREFIX = 'reading-hl:';
 
 const EXCLUDED_TAGS = new Set(['SELECT', 'OPTION', 'INPUT', 'TEXTAREA', 'BUTTON']);
+const EXCLUDED_LIVE_ROLES = new Set(['status', 'alert', 'log', 'progressbar']);
 
 const NODE_TYPE_ELEMENT = 1;
 const NODE_TYPE_TEXT = 3;
@@ -29,7 +30,12 @@ export function isExcludedHighlightElement(node) {
   if (!node || node.nodeType !== NODE_TYPE_ELEMENT) return false;
   const tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
   if (EXCLUDED_TAGS.has(tag)) return true;
-  return typeof node.hasAttribute === 'function' && node.hasAttribute('aria-live');
+  if (typeof node.hasAttribute === 'function' && node.hasAttribute('aria-live')) return true;
+  if (typeof node.getAttribute === 'function') {
+    const role = String(node.getAttribute('role') || '').trim().toLowerCase();
+    if (EXCLUDED_LIVE_ROLES.has(role)) return true;
+  }
+  return false;
 }
 
 export function isInsideExcludedSubtree(node, root) {
