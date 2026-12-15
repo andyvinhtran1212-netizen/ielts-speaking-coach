@@ -145,15 +145,18 @@ function dictationShortcutHint(hasTiming: boolean, isMac: boolean): string {
 
 function replayDictationAudio(player: AudioPlayerElement | null, hasTiming: boolean): void {
   if (!player) return;
+  const safePlay = () => {
+    Promise.resolve(player.play?.()).catch(() => {});
+  };
   if (hasTiming) {
     player.reset?.();
-    void player.play?.();
+    safePlay();
     return;
   }
   const media = player.mediaElement;
   const isPaused = media ? media.paused : Boolean(player.paused ?? true);
   if (isPaused) {
-    void player.play?.();
+    safePlay();
   } else {
     player.pause?.();
   }
@@ -822,20 +825,20 @@ export function ListeningDictationSession() {
     onPrimaryShortcut: () => void,
   ) => {
     const isComposing = Boolean(event.nativeEvent?.isComposing || (event as any).isComposing);
+    if (isComposing) return;
     if (
-      !isComposing
-      && !event.repeat
-      && event.code === 'KeyR'
+      event.code === 'KeyR'
       && event.altKey
       && !event.ctrlKey
       && !event.metaKey
       && !event.shiftKey
     ) {
       event.preventDefault();
+      if (event.repeat) return;
       replayDictationAudio(audioRef.current, hasTiming);
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    if (!event.repeat && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault();
       onPrimaryShortcut();
     }

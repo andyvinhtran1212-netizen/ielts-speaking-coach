@@ -16,6 +16,7 @@ function makeGrade(sentenceIdx: number, expected: string, actual: string, ok: bo
   return {
     attempt_id: 'attempt-1',
     sentence_idx: sentenceIdx,
+    user_text: actual,
     score: ok ? 1 : 0,
     is_correct: ok,
     correct_words: ok ? 2 : 1,
@@ -99,6 +100,38 @@ beforeEach(() => {
         if (path.includes('/sentences/0')) {
           return makeGrade(0, 'Good morning.', body.user_transcript, true);
         }
+        if (path.includes('/sentences/1')) {
+          return makeGrade(1, 'Second line.', body.user_transcript, body.user_transcript === 'Second line.');
+        }
+        if (path.endsWith('/dictation/session')) {
+          const rows = (body.sentences || []).map((row: any, idx: number) => ({
+            sentence_idx: idx,
+            ...makeGrade(
+              idx,
+              idx === 0 ? 'Good morning.' : 'Second line.',
+              row.user_transcript,
+              idx === 0 ? row.user_transcript === 'Good morning.' : row.user_transcript === 'Second line.',
+            ),
+            listen_count: row.listen_count ?? 0,
+            time_seconds: row.time_seconds ?? 0,
+          }));
+          return {
+            session_id: '00000000-0000-4000-8000-000000000999',
+            attempt_id: 'attempt-1',
+            client_request_id: body.client_request_id,
+            test_id: 'test-1',
+            section_num: 1,
+            grading_version: 'legacy-whitespace-v1',
+            reference_sha256: null,
+            total_sentences: rows.length,
+            correct_count: rows.filter((r: any) => r.score >= 1).length,
+            accuracy: rows.reduce((s: number, r: any) => s + r.score, 0) / rows.length,
+            total_words: 4,
+            correct_words: 3,
+            results: rows,
+            error_trends: { op_counts: { miss: 0, wrong: 1, extra: 0 } },
+          };
+        }
         throw new Error(`Unexpected POST ${path}`);
       }),
     },
@@ -174,21 +207,24 @@ describe('D-189 DICT-REPLAY-KEY-1 Alt/Option+R dictation replay shortcut', () =>
     );
   });
 
-  it('ignores IME composing, auto-repeat, extra modifiers (Ctrl+Alt+R, Meta+Alt+R, Shift+Alt+R), and other keys', async () => {
+  it('ignores IME composing, auto-repeat (while preventing default), extra modifiers, and other keys', async () => {
     const { container } = render(<ListeningDictationSession />);
     const textarea = await screen.findByLabelText('Câu trả lời câu 1');
     const { player } = attachMockPlayer(container, true);
 
-    const ignoredEvents = [
+    const repeatEvent = createEvent.keyDown(textarea, { code: 'KeyR', key: 'r', altKey: true, repeat: true });
+    fireEvent(textarea, repeatEvent);
+    expect(repeatEvent.defaultPrevented).toBe(true);
+
+    const nonShortcutEvents = [
       createEvent.keyDown(textarea, { code: 'KeyR', key: 'r', altKey: true, isComposing: true }),
-      createEvent.keyDown(textarea, { code: 'KeyR', key: 'r', altKey: true, repeat: true }),
       createEvent.keyDown(textarea, { code: 'KeyR', key: 'r', altKey: true, ctrlKey: true }),
       createEvent.keyDown(textarea, { code: 'KeyR', key: 'r', altKey: true, metaKey: true }),
       createEvent.keyDown(textarea, { code: 'KeyR', key: 'r', altKey: true, shiftKey: true }),
       createEvent.keyDown(textarea, { code: 'KeyT', key: 't', altKey: true }),
     ];
 
-    for (const event of ignoredEvents) {
+    for (const event of nonShortcutEvents) {
       fireEvent(textarea, event);
       expect(event.defaultPrevented).toBe(false);
     }
@@ -196,6 +232,54 @@ describe('D-189 DICT-REPLAY-KEY-1 Alt/Option+R dictation replay shortcut', () =>
     expect(player.reset).not.toHaveBeenCalled();
     expect(player.play).not.toHaveBeenCalled();
     expect(player.pause).not.toHaveBeenCalled();
+  });
+
+  it('swallows AbortError from play() without unhandled rejections and supports Alt+R in retry-wrong mode', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const { container } = render(<ListeningDictationSession />);
+      const textarea1 = await screen.findByLabelText('Câu trả lời câu 1');
+      const { player } = attachMockPlayer(container, true);
+      player.play = vi.fn(() => Promise.reject(Object.assign(new Error('interrupted'), { name: 'AbortError' })));
+
+      fireEvent.keyDown(textarea1, { code: 'KeyR', key: 'r', altKey: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(player.reset).toHaveBeenCalledTimes(1);
+      expect(player.play).toHaveBeenCalledTimes(1);
+      expect(unhandled).toEqual([]);
+
+      fireEvent.change(textarea1, { target: { value: 'Good morning.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+      await screen.findByRole('button', { name: 'Câu tiếp theo →' });
+      fireEvent.click(screen.getByRole('button', { name: 'Câu tiếp theo →' }));
+
+      const textarea2 = await screen.findByLabelText('Câu trả lời câu 2');
+      fireEvent.change(textarea2, { target: { value: 'Second wrong' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra câu' }));
+      await screen.findByRole('button', { name: 'Xem tổng kết' });
+      fireEvent.click(screen.getByRole('button', { name: 'Xem tổng kết' }));
+      await screen.findByText('✓ Đã lưu & xác nhận');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Luyện lại 1 câu còn sai' }));
+      const retryTextarea = await screen.findByLabelText('Câu trả lời câu 2');
+      expect(retryTextarea.getAttribute('aria-keyshortcuts')).toBe('Alt+R Control+Enter Meta+Enter');
+      expect(retryTextarea.hasAttribute('aria-describedby')).toBe(false);
+      expect(container.querySelector('.dict-next-keyhint')?.textContent).toBe(
+        'Alt+R: nghe lại câu · Ctrl+Enter: kiểm tra / câu tiếp',
+      );
+
+      const retryPlayer = attachMockPlayer(container, true);
+      const retryEvent = createEvent.keyDown(retryTextarea, { code: 'KeyR', key: 'r', altKey: true });
+      fireEvent(retryTextarea, retryEvent);
+      expect(retryEvent.defaultPrevented).toBe(true);
+      expect(retryPlayer.order).toEqual(['reset', 'play']);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 
   it('preserves Ctrl+Enter and Meta+Enter submit/advance behavior', async () => {
