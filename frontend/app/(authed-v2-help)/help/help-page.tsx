@@ -38,7 +38,7 @@ function Answer({ item, open, onToggle }: { item: HelpItem; open: boolean; onTog
   );
 }
 
-export function HelpPage() {
+export function HelpPage({ fallbackEmail }: { fallbackEmail?: string } = {}) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [prefill, setPrefill] = useState<{ body: string; seq: number }>({ body: '', seq: 0 });
@@ -131,6 +131,7 @@ export function HelpPage() {
               prefillBody={prefill.body}
               prefillSignal={prefill.seq}
               errorPrefill={errorPrefill}
+              fallbackEmail={fallbackEmail}
             />
           </section>
           <section className={styles.asideBlock} aria-labelledby="h-contact">

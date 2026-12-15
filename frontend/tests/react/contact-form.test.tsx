@@ -213,3 +213,59 @@ it('keeps sent confirmation intact when ContactForm remounts with the same ?ref=
   expect(screen.getByText('Đã gửi.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Gửi' })).toBeNull();
 });
+
+it('CONTACT-FALLBACK-1: on 503 shows fallbackEmail with mailto (no body) and copy-content button, never on 422', async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  // 1) Configured site-info fallbackEmail is displayed on 503.
+  next = async () => { throw apiError(503, { message: 'service unavailable' }); };
+  render(<ContactForm fallbackEmail="support@averlearning.com" />);
+  fill({ 'Nội dung': 'Em cần hỗ trợ mở khoá học IELTS.' });
+  send();
+
+  await waitFor(() => expect(document.querySelector('[data-contact="fallback"]')).not.toBeNull());
+  expect(document.body.textContent).toContain('support@averlearning.com');
+  const mailLink = screen.getByRole('link', { name: 'Mở email' });
+  expect(mailLink.getAttribute('href')).toBe('mailto:support@averlearning.com');
+  expect(mailLink.getAttribute('href')).not.toContain('?');
+  expect(mailLink.getAttribute('href')).not.toContain('body=');
+
+  const copyBtn = screen.getByRole('button', { name: 'Chép nội dung' });
+  fireEvent.click(copyBtn);
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith('Em cần hỗ trợ mở khoá học IELTS.'));
+  expect(screen.getByRole('status').textContent).toBe('Đã chép nội dung.');
+
+  // 2) Empty/omitted fallbackEmail falls back to hello@averlearning.com.
+  cleanup();
+  next = async () => { throw apiError(503, {}); };
+  render(<ContactForm fallbackEmail="" />);
+  fill({ 'Nội dung': 'Em hỏi về lịch kiểm tra đầu vào.' });
+  send();
+
+  await waitFor(() => expect(document.querySelector('[data-contact="fallback"]')).not.toBeNull());
+  const defaultMailLink = screen.getByRole('link', { name: 'Mở email' });
+  expect(defaultMailLink.getAttribute('href')).toBe('mailto:hello@averlearning.com');
+  expect(document.body.textContent).toContain('hello@averlearning.com');
+
+  // 3) 422 (both field and form-level) must NOT show the fallback email block.
+  cleanup();
+  next = async () => { throw apiError(422, { field: 'email', message: 'Email chưa đúng.' }); };
+  render(<ContactForm fallbackEmail="support@averlearning.com" />);
+  fill();
+  send();
+  await waitFor(() => expect(screen.getAllByText('Email chưa đúng.').length).toBeGreaterThan(0));
+  expect(document.querySelector('[data-contact="fallback"]')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Mở email' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Chép nội dung' })).toBeNull();
+
+  next = async () => { throw apiError(422, { field: 'topic', message: 'Chủ đề không hợp lệ.' }); };
+  send();
+  await waitFor(() => expect(screen.getByText('Chủ đề không hợp lệ.')).toBeTruthy());
+  expect(document.querySelector('[data-contact="fallback"]')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Mở email' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Chép nội dung' })).toBeNull();
+});

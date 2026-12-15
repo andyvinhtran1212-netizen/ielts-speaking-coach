@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ContactForm } from '@/components/contact/contact-form';
 import { errorReportPrefill } from '@/lib/contact-model.mjs';
 
-export function ContactFormFromUrl() {
+export function ContactFormFromUrl({ fallbackEmail }: { fallbackEmail?: string } = {}) {
   const [errorPrefill, setErrorPrefill] = useState<{ body: string; topic: 'other' } | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
 
@@ -18,7 +18,7 @@ export function ContactFormFromUrl() {
 
   return (
     <div ref={hostRef}>
-      <ContactForm errorPrefill={errorPrefill} />
+      <ContactForm errorPrefill={errorPrefill} fallbackEmail={fallbackEmail} />
     </div>
   );
 }

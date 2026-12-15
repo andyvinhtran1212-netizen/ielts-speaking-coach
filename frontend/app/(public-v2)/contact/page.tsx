@@ -1,6 +1,10 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
+
+import { AVER_FALLBACK_CONTACT_EMAIL } from '@/lib/site-info-model.mjs';
 
 import { ContactFormFromUrl } from './contact-form-from-url';
+import { SiteContactForm } from './site-contact-form';
 
 import { CONTACT_CHANNELS, LEGAL_ROBOTS } from '../legal-content';
 import { LegalPage } from '../legal-page';
@@ -39,7 +43,9 @@ export default function ContactPage() {
       ) : (
         <p className={styles.hint}>Hỏi về thanh toán chuyển khoản: ghi rõ khoá và nội dung chuyển khoản trong tin nhắn.</p>
       )}
-      <ContactFormFromUrl />
+      <Suspense fallback={<ContactFormFromUrl fallbackEmail={AVER_FALLBACK_CONTACT_EMAIL} />}>
+        <SiteContactForm />
+      </Suspense>
       <p className={styles.hint}>
         Xem <a href="/privacy">Quyền riêng tư</a> về cách chúng tôi dùng thông tin bạn gửi.
       </p>

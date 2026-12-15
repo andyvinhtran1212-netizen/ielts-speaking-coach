@@ -90,6 +90,17 @@ export function contactErrorMessage(error) {
   return { message: serverText, field: null };
 }
 
+/**
+ * True when POST /api/contact failed with HTTP 503 (service/table unavailable),
+ * which enables the direct fallback email + copy actions in ContactForm.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+export function isContactServiceUnavailable(error) {
+  const e = /** @type {{ status?: unknown } | null} */ (error && typeof error === 'object' ? error : null);
+  return e?.status === 503;
+}
+
 // ERROR-REPORT-REF-PREFILL-1: match backend X-Request-ID ([A-Za-z0-9._:-]{1,128})
 // and keep `from` strictly a single-origin safe pathname (no query/hash tokens).
 const ERROR_REF_RE = /^[A-Za-z0-9._:-]{1,128}$/;

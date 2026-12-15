@@ -13,6 +13,8 @@
 
 const PLACEHOLDER = /XXX/;
 
+export const AVER_FALLBACK_CONTACT_EMAIL = 'hello@averlearning.com';
+
 /** @param {unknown} value @returns {string | null} */
 export function siteText(value) {
   if (typeof value !== 'string') return null;
@@ -78,4 +80,19 @@ export function contactRows(contact) {
   if (zalo) rows.push({ key: 'zalo', label: 'Zalo', value: zalo, href: /^https:\/\//.test(zalo) ? zalo : null });
   if (hours) rows.push({ key: 'reply_hours', label: 'Giờ trả lời', value: hours, href: null });
   return rows;
+}
+
+/**
+ * Pick the usable contact email from `getSiteInfo()` (or a raw email/contact
+ * value), falling back to `AVER_FALLBACK_CONTACT_EMAIL` when empty or placeholder.
+ * @param {unknown} siteInfoOrEmail
+ * @returns {string}
+ */
+export function resolveContactEmail(siteInfoOrEmail) {
+  if (typeof siteInfoOrEmail === 'string') {
+    return siteText(siteInfoOrEmail) ?? AVER_FALLBACK_CONTACT_EMAIL;
+  }
+  const obj = record(siteInfoOrEmail);
+  const contact = Object.prototype.hasOwnProperty.call(obj, 'contact') ? record(obj.contact) : obj;
+  return siteText(contact.email) ?? AVER_FALLBACK_CONTACT_EMAIL;
 }
