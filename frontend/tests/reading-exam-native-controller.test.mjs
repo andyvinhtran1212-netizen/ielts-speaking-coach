@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import {
   answersFromRows,
   claimReadingAttemptRenderer,
+  clockOffsetMs,
   consecutiveReadingQuestionRuns,
   createReadingSaveCoordinator,
   groupedReadingMcqChoiceCount,
+  hasUsableClockSample,
   isRetriableReadingSave,
   normalizeReadingBoot,
   READING_RENDERER_AFFINITY_PROTOCOL,
@@ -53,6 +55,7 @@ describe('native Reading exam controller', () => {
       },
       in_progress: {
         attempt_id: 'a1', started_at: '2026-08-11T00:00:00Z',
+        server_now: '2026-08-11T00:10:00Z',
         time_limit_minutes: 60,
         renderer_affinity: 'next',
         answers: [{ q_num: 2, user_answer: 'B' }],
@@ -62,6 +65,7 @@ describe('native Reading exam controller', () => {
     assert.deepEqual(normalized.test.questions.map((q) => q.q_num), [1, 2]);
     assert.deepEqual([...answersFromRows(normalized.inProgress.answers)], [[2, 'B']]);
     assert.equal(normalized.inProgress.renderer_affinity, 'next');
+    assert.equal(normalized.inProgress.server_now, '2026-08-11T00:10:00Z');
   });
 
   test('passes submit_deadline_passed through only when the server sent it (EXAMREAD-0067 FR-005)', () => {
@@ -108,6 +112,43 @@ describe('native Reading exam controller', () => {
     assert.equal(readingRemainingSeconds('2026-08-11T00:00:00Z', 60, Date.parse('2026-08-11T00:10:00Z')), 3000);
     assert.equal(readingRemainingSeconds('2026-08-11T00:00:00Z', 1, Date.parse('2026-08-11T00:02:00Z')), 0);
     assert.throws(() => readingRemainingSeconds('bad', 60), /invalid-reading-start-time/);
+  });
+
+  test('corrects devices ten minutes slow or 61 minutes fast using the request midpoint', () => {
+    const startedAt = '2026-08-11T00:00:00Z';
+    const serverNow = '2026-08-11T00:10:00Z';
+    for (const deviceSkew of [-10 * 60_000, 61 * 60_000]) {
+      const deviceMidpoint = Date.parse(serverNow) + deviceSkew;
+      const sentAt = deviceMidpoint - 1000;
+      const receivedAt = deviceMidpoint + 1000;
+      const offset = clockOffsetMs(serverNow, sentAt, receivedAt);
+      assert.equal(offset, -deviceSkew);
+      assert.equal(readingRemainingSeconds(startedAt, 60, receivedAt, offset), 2999);
+    }
+  });
+
+  test('keeps the last finite offset when the timestamp or round trip is invalid', () => {
+    const serverNow = '2026-08-11T00:10:00Z';
+    const now = Date.parse(serverNow);
+    for (const invalid of [undefined, '', 'garbage', '0', '2026', '2026-08-11']) {
+      assert.equal(hasUsableClockSample(invalid, now, now), false);
+      assert.equal(clockOffsetMs(invalid, now, now, 600_000), 600_000);
+      assert.equal(clockOffsetMs(invalid, now, now, NaN), 0);
+    }
+    for (const [sentAt, receivedAt] of [[now, now + 5001], [now, now - 1], [NaN, now], [now, Infinity]]) {
+      assert.equal(hasUsableClockSample(serverNow, sentAt, receivedAt), false);
+      assert.equal(clockOffsetMs(serverNow, sentAt, receivedAt, 600_000), 600_000);
+    }
+    assert.equal(hasUsableClockSample(serverNow, now, now + 5000), true);
+    assert.equal(readingRemainingSeconds(serverNow, 60, now, Infinity), 3600);
+  });
+
+  test('ignores offsets below two seconds and accepts samples on both thresholds', () => {
+    const serverNow = '2026-08-11T00:10:00Z';
+    const now = Date.parse(serverNow);
+    assert.equal(clockOffsetMs(serverNow, now - 1999, now - 1999, 600_000), 0);
+    assert.equal(clockOffsetMs(serverNow, now + 1999, now + 1999, 600_000), 0);
+    assert.equal(clockOffsetMs(serverNow, now - 4500, now + 500, 600_000), 2000);
   });
 
   test('groups consecutive question types and keeps authored word-limit instructions', () => {

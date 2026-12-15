@@ -109,6 +109,7 @@ export function normalizeReadingBoot(payload, fallbackTestId = null) {
       time_limit_minutes: positiveInteger(inProgress.time_limit_minutes, positiveInteger(test.time_limit_minutes, 60)),
       answers: Array.isArray(inProgress.answers) ? inProgress.answers : [],
       renderer_affinity: inProgress.renderer_affinity ?? null,
+      ...('server_now' in inProgress ? { server_now: inProgress.server_now } : {}),
       ...('attempt_purpose' in inProgress ? { attempt_purpose: inProgress.attempt_purpose } : {}),
       ...('mock_sitting_id' in inProgress ? { mock_sitting_id: inProgress.mock_sitting_id } : {}),
       ...('submit_deadline_passed' in inProgress ? { submit_deadline_passed: inProgress.submit_deadline_passed === true } : {}),
@@ -129,11 +130,38 @@ export function answersFromRows(rows) {
   return answers;
 }
 
-export function readingRemainingSeconds(startedAt, limitMinutes, now = Date.now()) {
+const ISO_SERVER_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function parseServerTimestampMs(serverNow) {
+  const trimmed = typeof serverNow === 'string' ? serverNow.trim() : '';
+  return ISO_SERVER_TIMESTAMP_RE.test(trimmed) ? Date.parse(trimmed) : NaN;
+}
+
+export function hasUsableClockSample(serverNow, sentAt, receivedAt) {
+  const serverMs = parseServerTimestampMs(serverNow);
+  return Number.isFinite(serverMs)
+    && Number.isFinite(sentAt)
+    && Number.isFinite(receivedAt)
+    && receivedAt >= sentAt
+    && receivedAt - sentAt <= 5000;
+}
+
+export function clockOffsetMs(serverNow, sentAt, receivedAt, prevOffset = 0) {
+  if (!hasUsableClockSample(serverNow, sentAt, receivedAt)) {
+    return Number.isFinite(prevOffset) ? prevOffset : 0;
+  }
+  const serverMs = parseServerTimestampMs(serverNow);
+  const midpoint = sentAt + (receivedAt - sentAt) / 2;
+  const raw = serverMs - midpoint;
+  return Math.abs(raw) < 2000 ? 0 : raw;
+}
+
+export function readingRemainingSeconds(startedAt, limitMinutes, now = Date.now(), offsetMs = 0) {
   const started = Date.parse(String(startedAt || ''));
   if (!Number.isFinite(started)) throw new Error('invalid-reading-start-time');
   const limit = positiveInteger(limitMinutes, 60) * 60;
-  return Math.max(0, limit - Math.max(0, Math.floor((now - started) / 1000)));
+  const serverNow = now + (Number.isFinite(offsetMs) ? offsetMs : 0);
+  return Math.max(0, limit - Math.max(0, Math.floor((serverNow - started) / 1000)));
 }
 
 /**

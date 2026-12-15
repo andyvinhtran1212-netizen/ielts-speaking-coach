@@ -8,8 +8,10 @@ import { anonymousReadingScope, coreOperationRequest } from '@/lib/core-operatio
 import {
   answersFromRows,
   claimReadingAttemptRenderer,
+  clockOffsetMs,
   createReadingSaveCoordinator,
   groupedReadingMcqChoiceCount,
+  hasUsableClockSample,
   normalizeReadingBoot,
   READING_RENDERER_AFFINITY_PROTOCOL,
   AUTO_SUBMIT_RETRY_LIMIT,
@@ -117,6 +119,7 @@ type Attempt = {
   attempt_id: string;
   started_at: string;
   time_limit_minutes: number;
+  server_now?: string;
   renderer_affinity?: 'legacy' | 'next' | null;
   attempt_purpose?: string | null;
   mock_sitting_id?: string | null;
@@ -813,6 +816,19 @@ export function ReadingExamSession() {
   const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number } | null>(null);
   const [previewFlags, setPreviewFlags] = useState<Set<number>>(() => new Set());
   const [remaining, setRemaining] = useState(0);
+  const clockOffsetMsRef = useRef(0);
+  const hasClockSampleRef = useRef(false);
+  const slowBootUnsampledRef = useRef(false);
+  const recordClockSample = useCallback((serverNow: string | undefined, sentAt: number, receivedAt: number, fromBoot = false) => {
+    clockOffsetMsRef.current = clockOffsetMs(serverNow, sentAt, receivedAt, clockOffsetMsRef.current);
+    if (hasUsableClockSample(serverNow, sentAt, receivedAt)) {
+      hasClockSampleRef.current = true;
+      slowBootUnsampledRef.current = false;
+    } else if (fromBoot && serverNow && Number.isFinite(sentAt) && Number.isFinite(receivedAt)
+        && receivedAt - sentAt > 5000 && !hasClockSampleRef.current) {
+      slowBootUnsampledRef.current = true;
+    }
+  }, []);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [displaySize, setDisplaySize] = useState('medium');
@@ -992,13 +1008,16 @@ export function ReadingExamSession() {
     const path = params.share
       ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
       : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
+    const sentAt = Date.now();
     const payload = await window.api.getWith<any>(
       path,
       params.share ? anonHeaders() : passwordHeaders(),
       params.share ? { noRedirect: true } : undefined,
     );
+    const receivedAt = Date.now();
     const normalized = normalizeReadingBoot(payload, params.testId) as { test: ReadingTest; inProgress: Attempt & { answers: any[] } | null };
     if (normalized.inProgress && !await claimAttempt(normalized.inProgress.attempt_id)) return;
+    recordClockSample(normalized.inProgress?.server_now, sentAt, receivedAt, true);
     setTest(normalized.test);
     setCurrentPart(Number(normalized.test.passages[0]?.passage_order || 1));
     setCurrentQuestion(Number(normalized.test.questions[0]?.q_num || 1));
@@ -1022,7 +1041,7 @@ export function ReadingExamSession() {
     serverAnswersRef.current = normalized.inProgress ? answersFromRows(normalized.inProgress.answers) : new Map();
     setPhase('prestart');
     return normalized;
-  }, [anonHeaders, claimAttempt, params, passwordHeaders]);
+  }, [anonHeaders, claimAttempt, params, passwordHeaders, recordClockSample]);
 
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
@@ -1231,7 +1250,7 @@ export function ReadingExamSession() {
     }
     setAttempt(nextAttempt);
     setResumeAvailable(false);
-    setRemaining(readingRemainingSeconds(nextAttempt.started_at, nextAttempt.time_limit_minutes));
+    setRemaining(readingRemainingSeconds(nextAttempt.started_at, nextAttempt.time_limit_minutes, Date.now(), clockOffsetMsRef.current));
     setPhase('inprogress');
   }, [params?.sittingId]);
 
@@ -1244,10 +1263,11 @@ export function ReadingExamSession() {
   const resume = useCallback(() => {
     if (!attempt) return;
     const run = async () => {
-      if (unverifiedAttemptRef.current) {
+      if (unverifiedAttemptRef.current || slowBootUnsampledRef.current) {
         // Read the canonical attempt first; an unreadable server throws into the "Unable to resume" screen below
         // (with Retry), so the learner never writes into an attempt the server may have closed. Answers come from
-        // the server's rows, never from the attempt held before.
+        // the server's rows, never from the attempt held before. Also refreshes an unsampled slow (>5s) initial boot.
+        slowBootUnsampledRef.current = false;
         const live = await boot() as { inProgress?: (Attempt & { answers: any[] }) | null } | undefined;
         if (!live) return;
         unverifiedAttemptRef.current = false;
@@ -1297,12 +1317,13 @@ export function ReadingExamSession() {
           accountId: null, method: 'POST', path, input: READING_RENDERER_AFFINITY_PROTOCOL, fresh: freshIntent,
           anonymousScope: anonymousReadingScope({ shareToken: params.share, capability: accessHeaders?.['X-Reading-Anon'], starting: true }),
           acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && typeof reply?.anon_id === 'string',
-        }, (headers: Record<string, string>) => window.api.postWith(
-          path,
-          READING_RENDERER_AFFINITY_PROTOCOL,
-          { ...accessHeaders, ...headers },
-          { noRedirect: true },
-        ));
+        }, async (headers: Record<string, string>) => {
+          const sentAt = Date.now();
+          const reply = await window.api.postWith<Attempt>(path, READING_RENDERER_AFFINITY_PROTOCOL, { ...accessHeaders, ...headers }, { noRedirect: true });
+          const receivedAt = Date.now();
+          recordClockSample(reply?.server_now, sentAt, receivedAt);
+          return reply;
+        });
         if (response?.anon_id) {
           try { localStorage.setItem(`reading-anon:${params.share}`, response.anon_id); } catch {}
         }
@@ -1312,11 +1333,13 @@ export function ReadingExamSession() {
         response = await coreOperationRequest({
           accountId: user?.id, method: 'POST', path, input: body, fresh: freshIntent,
           acknowledged: (reply: any) => typeof reply?.attempt_id === 'string' && !!reply.attempt_id,
-        }, (headers: Record<string, string>) => window.api.postWith(
-          path,
-          body,
-          { ...passwordHeaders(), ...headers },
-        ));
+        }, async (headers: Record<string, string>) => {
+          const sentAt = Date.now();
+          const reply = await window.api.postWith<Attempt>(path, body, { ...passwordHeaders(), ...headers });
+          const receivedAt = Date.now();
+          recordClockSample(reply?.server_now, sentAt, receivedAt);
+          return reply;
+        });
       }
       created = true;
       if (keepScreen) setPhase('loading');
@@ -1441,7 +1464,7 @@ export function ReadingExamSession() {
 
   // ---- EXAMREAD-0067 exam-room branch: every request below is the one the legacy branch sends. ----
   const pastGrace = useCallback(() => !!attempt
-    && Date.now() > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
+    && Date.now() + clockOffsetMsRef.current > Date.parse(attempt.started_at) + (attempt.time_limit_minutes + 5) * 60_000, [attempt]);
 
   /** FR-010: after an ambiguous reply the canonical attempt decides; a submitted one shows its stored result and is never POSTed again. */
   const recoverSubmitted = useCallback(async (): Promise<any | null> => {
@@ -1471,9 +1494,12 @@ export function ReadingExamSession() {
       const path = params.share
         ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
         : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
+      const sentAt = Date.now();
       const payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
-      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: { attempt_id: string; submit_deadline_passed?: boolean } | null }).inProgress;
+      const receivedAt = Date.now();
+      const live = (normalizeReadingBoot(payload, params.testId) as { inProgress: Attempt | null }).inProgress;
       if (live?.attempt_id !== attempt.attempt_id) return { state: 'not_in_progress' };
+      recordClockSample(live.server_now, sentAt, receivedAt);
       return { state: 'in_progress', deadlinePassed: typeof live.submit_deadline_passed === 'boolean' ? live.submit_deadline_passed : undefined };
     } catch {
       return { state: 'unknown' };
@@ -1607,9 +1633,13 @@ export function ReadingExamSession() {
     for (const qNum of pending.keys()) {
       answersToKeep[String(qNum)] = { value: answersRef.current.get(qNum) || '', baseValue: serverAnswersRef.current.get(qNum) || '' };
     }
-    const deadline = Date.parse(attempt.started_at) + attempt.time_limit_minutes * 60_000;
+    const serverDeadline = Date.parse(attempt.started_at) + attempt.time_limit_minutes * 60_000;
     return writeLocalCopy(deviceStorage(), {
-      ...copyScope, answers: answersToKeep, expiresAt: localCopyExpiry({ deadline: Number.isFinite(deadline) ? deadline : null }),
+      ...copyScope,
+      answers: answersToKeep,
+      expiresAt: localCopyExpiry({
+        deadline: Number.isFinite(serverDeadline) ? serverDeadline - clockOffsetMsRef.current : null,
+      }),
     });
   }, [attempt, copyScope, deviceStorage]);
 
@@ -1629,14 +1659,21 @@ export function ReadingExamSession() {
       : queryWithClassItem(`/api/reading/test/${encodeURIComponent(params.testId!)}/boot`, params.classItem, params.sittingId);
     // noRedirect: a 401 here must keep the learner in the room (sign-in recovery), never bounce to /login.
     let payload: any;
+    let receivedAt: number;
+    const sentAt = Date.now();
     try {
       payload = await window.api.getWith<any>(path, params.share ? anonHeaders() : passwordHeaders(), { noRedirect: true });
+      receivedAt = Date.now();
     } catch (caught: any) {
       if (caught?.status === 401) setSessionState('expired');
       throw caught;
     }
     const fresh = (normalizeReadingBoot(payload, params.testId) as { inProgress: (Attempt & { answers: any[] }) | null }).inProgress;
     if (!fresh || fresh.attempt_id !== attempt.attempt_id || activeAttemptIdRef.current !== attempt.attempt_id) return;
+    recordClockSample(fresh.server_now, sentAt, receivedAt);
+    if (!params?.mockEmbed) {
+      setRemaining(readingRemainingSeconds(fresh.started_at, fresh.time_limit_minutes, Date.now(), clockOffsetMsRef.current));
+    }
     const server = answersFromRows(fresh.answers);
     const unsaved = coordinatorRef.current?.snapshot?.() as Map<number, unknown> | undefined;
     // Queued answers stay queued (the coordinator is not re-seeded); one that another tab changed meanwhile loses to the server.
@@ -1702,7 +1739,7 @@ export function ReadingExamSession() {
   useEffect(() => {
     if (phase !== 'inprogress' || !attempt || params?.mockEmbed) return undefined;
     const tick = () => {
-      const next = readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes);
+      const next = readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes, Date.now(), clockOffsetMsRef.current);
       setRemaining(next);
       // A read-only tab waits: it submits only if it is promoted to writer after the time ran out.
       if (next === 0 && !autoSubmittedRef.current && writeAllowed) {
