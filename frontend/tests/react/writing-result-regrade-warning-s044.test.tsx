@@ -25,12 +25,11 @@ const stubRenderers = {
     'idea-development': 'ideaDevelopmentAnalysis',
     counterargument: 'counterargumentAnalysis',
     improved: 'improvedEssay',
-    'ai-content': 'aiContentAnalysis',
   },
   SECTION_RENDERERS: Object.fromEntries([
     'key-takeaways', 'overview', 'criteria', 'trajectory', 'mistakes', 'recurring',
     'lexical', 'sentence-structure', 'coherence', 'idea-development', 'counterargument',
-    'improved', 'ai-content',
+    'improved',
   ].map((key) => [key, () => ''])),
   hasAIContent: () => false,
   renderInstructorNote: () => '',

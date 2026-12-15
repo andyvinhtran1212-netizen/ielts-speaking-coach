@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
@@ -731,6 +732,19 @@ async def get_my_essay(
                 band_source = _band_source(essay_id, row)
                 for col in _FEEDBACK_INTERNAL_COLS:
                     row.pop(col, None)
+                fj = row.get("feedback_json")
+                if isinstance(fj, dict) and "aiContentAnalysis" in fj:
+                    stripped = dict(fj)
+                    stripped.pop("aiContentAnalysis", None)
+                    row["feedback_json"] = stripped
+                elif isinstance(fj, str):
+                    try:
+                        parsed_fj = json.loads(fj)
+                    except Exception:
+                        parsed_fj = None
+                    if isinstance(parsed_fj, dict) and "aiContentAnalysis" in parsed_fj:
+                        parsed_fj.pop("aiContentAnalysis", None)
+                        row["feedback_json"] = json.dumps(parsed_fj, ensure_ascii=False)
                 row["band_source"] = band_source
             feedback = row
         except Exception as e:
@@ -896,6 +910,7 @@ async def export_my_essay_docx(
         # U2 — honor the "Ẩn điểm" flag in the Word file too (was the leak:
         # the student could download and still see every score).
         hide_scores=bool(owner_result.data[0].get("hide_subbands")),
+        audience="student",
     )
     return StreamingResponse(
         io.BytesIO(docx_bytes),
