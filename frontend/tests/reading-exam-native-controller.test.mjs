@@ -130,7 +130,12 @@ describe('native Reading exam controller', () => {
   test('keeps the last finite offset when the timestamp or round trip is invalid', () => {
     const serverNow = '2026-08-11T00:10:00Z';
     const now = Date.parse(serverNow);
-    for (const invalid of [undefined, '', 'garbage', '0', '2026', '2026-08-11']) {
+    for (const invalid of [
+      undefined, '', 'garbage', '0', '2026', '2026-08-11',
+      '2026-02-30T00:00:00Z', '2026-13-01T00:00:00Z',
+      '2026-08-11T24:00:00Z', '2026-08-11T00:60:00Z', '2026-08-11T00:00:60Z',
+      '2026-08-11T00:00:00+24:00', '2026-08-11T00:00:00-00:60',
+    ]) {
       assert.equal(hasUsableClockSample(invalid, now, now), false);
       assert.equal(clockOffsetMs(invalid, now, now, 600_000), 600_000);
       assert.equal(clockOffsetMs(invalid, now, now, NaN), 0);
@@ -140,6 +145,7 @@ describe('native Reading exam controller', () => {
       assert.equal(clockOffsetMs(serverNow, sentAt, receivedAt, 600_000), 600_000);
     }
     assert.equal(hasUsableClockSample(serverNow, now, now + 5000), true);
+    assert.equal(hasUsableClockSample('2024-02-29T00:00:00.123456+07:00', now, now), true);
     assert.equal(readingRemainingSeconds(serverNow, 60, now, Infinity), 3600);
   });
 

@@ -130,11 +130,24 @@ export function answersFromRows(rows) {
   return answers;
 }
 
-const ISO_SERVER_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_SERVER_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
 
 function parseServerTimestampMs(serverNow) {
   const trimmed = typeof serverNow === 'string' ? serverNow.trim() : '';
-  return ISO_SERVER_TIMESTAMP_RE.test(trimmed) ? Date.parse(trimmed) : NaN;
+  const match = ISO_SERVER_TIMESTAMP_RE.exec(trimmed);
+  if (!match) return NaN;
+  const [, yearText, monthText, dayText, hour, minute, second, offsetHour = '00', offsetMinute = '00'] = match;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59
+      || Number(offsetHour) > 23 || Number(offsetMinute) > 59) return NaN;
+
+  const year = Number(yearText);
+  const month = Number(monthText) - 1;
+  const day = Number(dayText);
+  // Date.UTC treats years 0–99 as 1900–1999. Shift them by one Gregorian calendar cycle.
+  const calendarYear = year < 100 ? year + 400 : year;
+  const date = new Date(Date.UTC(calendarYear, month, day));
+  if (date.getUTCFullYear() !== calendarYear || date.getUTCMonth() !== month || date.getUTCDate() !== day) return NaN;
+  return Date.parse(trimmed);
 }
 
 export function hasUsableClockSample(serverNow, sentAt, receivedAt) {

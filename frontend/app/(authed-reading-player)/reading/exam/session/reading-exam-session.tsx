@@ -1017,7 +1017,7 @@ export function ReadingExamSession() {
     const receivedAt = Date.now();
     const normalized = normalizeReadingBoot(payload, params.testId) as { test: ReadingTest; inProgress: Attempt & { answers: any[] } | null };
     if (normalized.inProgress && !await claimAttempt(normalized.inProgress.attempt_id)) return;
-    recordClockSample(normalized.inProgress?.server_now, sentAt, receivedAt, true);
+    recordClockSample(normalized.inProgress?.server_now, sentAt, receivedAt, !params.mockEmbed && !params.adminPreview);
     setTest(normalized.test);
     setCurrentPart(Number(normalized.test.passages[0]?.passage_order || 1));
     setCurrentQuestion(Number(normalized.test.questions[0]?.q_num || 1));
@@ -1263,7 +1263,11 @@ export function ReadingExamSession() {
   const resume = useCallback(() => {
     if (!attempt) return;
     const run = async () => {
-      if (unverifiedAttemptRef.current || slowBootUnsampledRef.current) {
+      // The Exam Room tab guard already reloads the attempt before granting write access; if the guard is
+      // unsupported, onWriteRightChange reloads once before opening writes.
+      const needsClockRefresh = !guarded && !params?.mockEmbed && !params?.adminPreview && slowBootUnsampledRef.current;
+      if (!guarded) slowBootUnsampledRef.current = false;
+      if (unverifiedAttemptRef.current || needsClockRefresh) {
         // Read the canonical attempt first; an unreadable server throws into the "Unable to resume" screen below
         // (with Retry), so the learner never writes into an attempt the server may have closed. Answers come from
         // the server's rows, never from the attempt held before. Also refreshes an unsampled slow (>5s) initial boot.
@@ -1281,7 +1285,7 @@ export function ReadingExamSession() {
       setError('Không thể tiếp tục bài thi. Kiểm tra kết nối và thử lại.');
       setPhase('error');
     });
-  }, [attempt, boot, enterAttempt]);
+  }, [attempt, boot, enterAttempt, guarded, params?.adminPreview, params?.mockEmbed]);
 
   // FR-005: an attempt past its submit deadline can no longer be sent, so its device copy goes (once per attempt).
   const overdueClearedRef = useRef<string | null>(null);
@@ -1504,7 +1508,7 @@ export function ReadingExamSession() {
     } catch {
       return { state: 'unknown' };
     }
-  }, [anonHeaders, attempt, params, passwordHeaders]);
+  }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
 
   const submitRoom = useCallback(async (auto: boolean) => {
     // A tab that may not write must not submit its stale copy of the answers (it would overlay the writer's newer ones).
@@ -1653,6 +1657,7 @@ export function ReadingExamSession() {
 
   /** FR-015: the attempt is read again from the server once this tab holds the write right. */
   const reloadFromServer = useCallback(async () => {
+    slowBootUnsampledRef.current = false;
     if (!attempt || !params || params.adminPreview) return;
     const path = params.share
       ? `/api/reading/test/share/${encodeURIComponent(params.share)}/boot`
@@ -1686,7 +1691,7 @@ export function ReadingExamSession() {
     serverAnswersRef.current = server;
     answersRef.current = next;
     setAnswers(next);
-  }, [anonHeaders, attempt, params, passwordHeaders]);
+  }, [anonHeaders, attempt, params, passwordHeaders, recordClockSample]);
 
   // FR-014: after sign-in again, the device copy is compared with the server by value (planLocalCopyReplay).
   useEffect(() => {
@@ -1703,7 +1708,23 @@ export function ReadingExamSession() {
     if (plan.drop.length) removeAckedFromCopy(storage, { ...copyScope, entries: plan.drop });
   }, [attempt, copyScope, deviceStorage, params?.adminPreview, phase, roomOn, updateAnswer, writeAllowed]);
 
-  const onWriteRightChange = useCallback((next: boolean) => { canWriteRef.current = next; setCanWrite(next); }, []);
+  const writeRightSeqRef = useRef(0);
+  const onWriteRightChange = useCallback((next: boolean) => {
+    const seq = ++writeRightSeqRef.current;
+    if (next && slowBootUnsampledRef.current) {
+      slowBootUnsampledRef.current = false;
+      canWriteRef.current = false;
+      setCanWrite(false);
+      void reloadFromServer().catch(() => {}).finally(() => {
+        if (writeRightSeqRef.current !== seq) return;
+        canWriteRef.current = true;
+        setCanWrite(true);
+      });
+      return;
+    }
+    canWriteRef.current = next;
+    setCanWrite(next);
+  }, [reloadFromServer]);
 
   const chooseAsk = useCallback((item: ReadingAskItem, choice: 'use-local' | 'keep-saved') => {
     if (choice === 'use-local') updateAnswer(item.qNum, item.local);

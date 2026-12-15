@@ -24,7 +24,7 @@ const attempt = {
 
 function setup(boot: () => unknown, startReply: object = {}) {
   const api = {
-    getWith: vi.fn(async (url: string) => (url.endsWith('/boot') ? boot() : {})),
+    getWith: vi.fn(async (url: string) => (url.split('?')[0].endsWith('/boot') ? boot() : {})),
     postWith: vi.fn(async (url: string) => (url.endsWith('/renderer-affinity')
       ? { renderer_affinity: 'next' }
       : { attempt_id: attempt.attempt_id, ...startReply })),
@@ -33,6 +33,20 @@ function setup(boot: () => unknown, startReply: object = {}) {
   vi.stubGlobal('api', api);
   render(<ReadingExamSession />);
   return api;
+}
+
+function setupSlowBoot(attemptFields: Partial<typeof attempt> & { attempt_purpose?: string; mock_sitting_id?: string } = {}) {
+  const deviceTime = serverTime + 61 * minute;
+  vi.setSystemTime(deviceTime);
+  let boots = 0;
+  const api = setup(() => {
+    if (++boots === 1) vi.setSystemTime(deviceTime + 6000);
+    return {
+      test: paper,
+      in_progress: { ...attempt, ...attemptFields, server_now: new Date(serverTime + 6000).toISOString() },
+    };
+  });
+  return { api, bootCalls: () => boots };
 }
 
 beforeAll(() => {
@@ -100,21 +114,44 @@ it('ignores a skew under two seconds', async () => {
   expect((await screen.findByRole('timer')).textContent).toBe('49:59');
 });
 
-it('refreshes the clock sample on Continue when the initial boot was slower than five seconds', async () => {
-  const deviceSkew = 61 * minute;
-  const deviceTime = serverTime + deviceSkew;
-  vi.setSystemTime(deviceTime);
-  let boots = 0;
-  const api = setup(() => {
-    boots += 1;
-    if (boots === 1) {
-      vi.setSystemTime(deviceTime + 6000);
-      return { test: paper, in_progress: { ...attempt, server_now: new Date(serverTime + 6000).toISOString() } };
-    }
-    return { test: paper, in_progress: { ...attempt, server_now: new Date(serverTime + 6000).toISOString() } };
-  });
+it('refreshes the clock through the Exam Room tab guard after a slow initial boot', async () => {
+  const { api, bootCalls } = setupSlowBoot();
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-  expect((await screen.findByRole('timer')).textContent).toBe('49:54');
+  const answer = await screen.findByLabelText<HTMLInputElement>('Answer 1');
+  await waitFor(() => expect(answer.readOnly).toBe(false));
+  expect(answer.closest('fieldset')?.disabled).toBe(false);
+  expect(bootCalls()).toBe(2);
+  expect(screen.getByRole('timer').textContent).toBe('49:54');
+  expect(api.postWith.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false);
+});
+
+it('refreshes the clock before opening writes when the Exam Room tab guard is unsupported after a slow initial boot', async () => {
+  vi.stubGlobal('BroadcastChannel', undefined);
+  const { api, bootCalls } = setupSlowBoot();
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+  const answer = await screen.findByLabelText<HTMLInputElement>('Answer 1');
+  await waitFor(() => expect(answer.readOnly).toBe(false));
+  expect(answer.closest('fieldset')?.disabled).toBe(false);
+  expect(bootCalls()).toBe(2);
+  expect(screen.getByRole('timer').textContent).toBe('49:54');
+  expect(api.postWith.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false);
+});
+
+it('refreshes the clock on Resume test after a slow initial boot with Exam Room off', async () => {
+  vi.stubGlobal('__AVER_RUNTIME_CONFIG__', { environment: 'production', examRoomSurfaces: [] });
+  const { api, bootCalls } = setupSlowBoot();
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  await waitFor(() => expect(screen.getByRole('timer').textContent).toBe('49:54'));
+  expect(bootCalls()).toBe(2);
+  expect(api.postWith.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false);
+});
+
+it('resumes an embedded mock after a slow initial boot with only one boot read', async () => {
+  window.history.replaceState(null, '', '/reading/exam/session?test_id=test-1&mock_embed=1&sitting_id=sit-1');
+  const { api, bootCalls } = setupSlowBoot({ attempt_purpose: 'mock_delivery', mock_sitting_id: 'sit-1' });
+  const answer = await screen.findByLabelText<HTMLInputElement>('Answer 1');
+  expect(answer.readOnly).toBe(false);
+  expect(bootCalls()).toBe(1);
   expect(api.postWith.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false);
 });
 
