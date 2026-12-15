@@ -596,14 +596,14 @@ async function startFromTopic(opts: {
 
 // ── Từng Part ───────────────────────────────────────────────────────────────
 
-function selectPbpPart(part: number, st: State, api: any) {
+function selectPbpPart(part: number, st: State, api: any | null) {
   st.pbpPart = part;
   [1, 2, 3].forEach((p) => $('pbp-card-' + p)?.classList.toggle('selected', p === part));
   const section = $('pbp-topic-section') as HTMLElement | null;
   if (section) section.style.display = 'block';
   const label = $('pbp-part-label');
   if (label) label.textContent = 'Chủ đề cho Part ' + part;
-  loadTopicsInto('pbp-topic-select', part, api, st);
+  if (api) void loadTopicsInto('pbp-topic-select', part, api, st);
 }
 
 // ── Component ───────────────────────────────────────────────────────────────
@@ -872,6 +872,10 @@ export function SpeakingBehavior() {
         if (edited) {
           st.restoreMode(st.mainTab);
           loadMainTabData(st.mainTab, st, api);
+          if (requestedTab === 'partbpart' && st.mainTab === 'partbpart') {
+            stripPartQueryFromUrl();
+            requestedPart = null;
+          }
           if ($('topic-modal')?.classList.contains('open')) {
             st.restoreMode(`modal:${st.modalMode}:${st.modalPart}`);
             void loadTopicsInto('topic-select', st.modalPart, api, st);
@@ -953,8 +957,8 @@ export function SpeakingBehavior() {
         const result = await (window as any).getSupabase()?.auth.getSession();
         if (st.dead) return;
         const current = result?.error ? null : result?.data?.session?.user?.id;
-        if (current && current === accountRef.current) { edited = false; syncDraftIdentity(current); }
-        else { st.drafts.forEach(handle => handle.dispose()); st.drafts.clear(); }
+        if (current && current === accountRef.current && (!linkedAccount || linkedAccount === current)) { edited = false; syncDraftIdentity(current); }
+        else { requestedTab = null; requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); st.drafts.forEach(handle => handle.dispose()); st.drafts.clear(); }
       } catch { /* Concealed until a confirmed session is available. */ }
     };
     on(window, 'pageshow', resume);
@@ -1015,6 +1019,15 @@ export function SpeakingBehavior() {
         [1, 2, 3].forEach((q) => $('prac-tp-part-' + q)?.classList.toggle('selected', q === p));
         if (runtimeApi) void loadTopicsInto('prac-topic-select', p, runtimeApi, st);
         markEdit('practice', 'topicPart', 'topic');
+        st.saveDraft();
+      });
+      on($('pbp-card-' + p), 'click', () => {
+        requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
+        delete st.wantedTopics['pbp-topic-select'];
+        selectPbpPart(p, st, runtimeApi);
+        markEdit('partbpart', 'part', 'topic');
         st.saveDraft();
       });
     });
@@ -1151,9 +1164,6 @@ export function SpeakingBehavior() {
       });
 
       // ── Panel Luyện tập ─────────────────────────────────────────────────
-      [1, 2, 3].forEach((p) => {
-        on($('pbp-card-' + p), 'click', () => { requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); delete st.wantedTopics['pbp-topic-select']; selectPbpPart(p, st, api); markEdit('partbpart', 'part', 'topic'); st.saveDraft(); });
-      });
 
       on($('prac-custom-q-start'), 'click', (e: any) => startFromCustomQuestions({
         textareaId: 'prac-custom-q', errorId: 'prac-custom-q-error', btn: e.currentTarget,

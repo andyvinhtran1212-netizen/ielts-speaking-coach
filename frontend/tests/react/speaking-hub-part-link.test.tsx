@@ -162,6 +162,18 @@ it('clears requestedPart on account switch so a new account does not inherit Par
   expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
   expect(window.location.search).toBe('?view=all&tab=partbpart');
   expect(get).not.toHaveBeenCalledWith('/topics?part=3');
+  view.unmount();
+
+  // Simulated reload after account switch does not re-open Part 3
+  get.mockClear();
+  const reloadView = mount();
+  await ready();
+  expect(get).toHaveBeenCalledWith('/auth/me');
+  expect(el('tab-partbpart').classList.contains('active')).toBe(true);
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
+  expect(el('pbp-card-1').classList.contains('selected')).toBe(true);
+  expect(get).not.toHaveBeenCalledWith('/topics?part=3');
+  reloadView.unmount();
 });
 
 it('ignores part=3 when requested tab is practice (?view=all&tab=practice&part=3)', async () => {
@@ -178,16 +190,7 @@ it('ignores part=3 when requested tab is practice (?view=all&tab=practice&part=3
   expect(get).not.toHaveBeenCalledWith('/topics?part=3');
 });
 
-it('strips ?part=3 immediately when switching part manually before /auth/me settles and does not merge into Part 1 draft', async () => {
-  // Seed a Part 1 draft first
-  window.history.replaceState(null, '', '/speaking');
-  let view = mount();
-  await ready();
-  mode('partbpart');
-  edit('pbp-topic-custom', 'Part 1 saved');
-  view.unmount();
-
-  // Hold /auth/me pending when reopening ?view=all&tab=partbpart&part=3
+it('strips ?part=3 when typing before /auth/me resolves (edited path) so reload restores typed draft once without re-applying ?part=3', async () => {
   let resolveAuthMe!: (value: unknown) => void;
   get.mockImplementation(async (path: string) => {
     if (path === '/auth/me') {
@@ -198,12 +201,50 @@ it('strips ?part=3 immediately when switching part manually before /auth/me sett
     return [{ title: `Topic ${path}`, category: 'Public' }];
   });
 
+  window.history.replaceState({ s: 1 }, '', '/speaking?view=all&tab=partbpart&part=3');
+  const view = mount();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/auth/me'));
+
+  edit('pbp-topic-custom', 'Typed before auth');
+  await act(async () => {
+    resolveAuthMe({ id: 'A', email: 'a@example.com', permissions: ['all'] });
+  });
+
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
+  expect(window.location.search).toBe('?view=all&tab=partbpart');
+  expect(window.history.state).toEqual({ s: 1 });
+  view.unmount();
+
+  // Fresh reload reads ?view=all&tab=partbpart (no ?part=3) and executes fresh /auth/me
+  get.mockImplementation(async (path: string) => (path === '/auth/me' ? { id: 'A', permissions: ['all'] } : []));
+  const reloadView = mount();
+  await ready();
+  expect(get).toHaveBeenCalledWith('/auth/me');
+  expect(input('pbp-topic-custom').value).toBe('Typed before auth');
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
+  reloadView.unmount();
+});
+
+it('handles manual Part 2 click before runtimeApi is ready, strips ?part=3, and does not merge into Part 1 draft', async () => {
+  // Seed a Part 1 draft first
+  window.history.replaceState(null, '', '/speaking');
+  let view = mount();
+  await ready();
+  mode('partbpart');
+  edit('pbp-topic-custom', 'Part 1 saved');
+  view.unmount();
+
+  // Hold both runtimeApi readiness and /auth/me pending when reopening ?view=all&tab=partbpart&part=3
+  let releaseRuntime!: (ok: boolean) => void;
+  runtime.ready.mockReturnValue(new Promise<boolean>((resolve) => {
+    releaseRuntime = resolve;
+  }));
+
   const navState = { keep: 'manual' };
   window.history.replaceState(navState, '', '/speaking?view=all&tab=partbpart&part=3#tab-partbpart');
   view = mount();
-  await waitFor(() => expect(get).toHaveBeenCalledWith('/auth/me'));
 
-  // Type while permissionsReady is false, then click Part 2 before /auth/me resolves
+  // Type while runtimeApi is pending -> saves Part 3 draft cleanly, never merging part: 1
   edit('pbp-topic-custom', 'Part 3 typed early');
   const storedAfterType = JSON.parse(window.sessionStorage.getItem(LEARNER_DRAFT_KEY) || '{}');
   const partbpartRecord = (storedAfterType.drafts || []).find(
@@ -212,25 +253,32 @@ it('strips ?part=3 immediately when switching part manually before /auth/me sett
   );
   expect(partbpartRecord?.value).toMatchObject({ part: 3, customTopic: 'Part 3 typed early' });
 
+  // Click Part 2 BEFORE runtimeApi is ready
   click('pbp-card-2');
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
   expect(window.location.pathname + window.location.search + window.location.hash).toBe('/speaking?view=all&tab=partbpart#tab-partbpart');
   expect(window.history.state).toEqual(navState);
 
   await act(async () => {
-    resolveAuthMe({ id: 'A', email: 'a@example.com', permissions: ['all'] });
+    releaseRuntime(true);
   });
-  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
-  view.unmount();
-
-  // Simulated reload from stripped URL stays at default Part 1/Part 2 saved draft (never Part 3 from old query)
-  get.mockImplementation(async (path: string) => (path === '/auth/me' ? { id: 'A', permissions: ['all'] } : []));
-  view = mount();
   await ready();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=2'));
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
   expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
   view.unmount();
+
+  // Simulated reload from stripped URL gets fresh /auth/me and stays at Part 2 (not Part 3)
+  get.mockClear();
+  const reloadView = mount();
+  await ready();
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=2'));
+  expect(el('pbp-card-2').classList.contains('selected')).toBe(true);
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
+  reloadView.unmount();
 });
 
-it('keeps Part 3 precedence over a Part 1 draft across BFCache pagehide/pageshow for the same account', async () => {
+it('keeps Part 3 precedence across same-account BFCache pagehide/pageshow (even after edit) and clears on BFCache account change', async () => {
   window.history.replaceState(null, '', '/speaking');
   let view = mount();
   await ready();
@@ -245,12 +293,27 @@ it('keeps Part 3 precedence over a Part 1 draft across BFCache pagehide/pageshow
   expect(window.location.search).toBe('?view=all&tab=partbpart');
   expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
 
+  get.mockClear();
   await act(async () => {
     window.dispatchEvent(new Event('pagehide'));
     const show = new Event('pageshow') as PageTransitionEvent;
     Object.defineProperty(show, 'persisted', { value: true });
     window.dispatchEvent(show);
   });
-  await waitFor(() => expect(el('pbp-card-3').classList.contains('selected')).toBe(true));
+  await waitFor(() => expect(get).toHaveBeenCalledWith('/topics?part=3'));
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(true);
   expect(input('pbp-topic-custom').value).toBe('');
+
+  // BFCache return after session changed to another account clears linked Part 3
+  Object.defineProperty(window, 'getSupabase', {
+    configurable: true,
+    value: () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'B' } } } }) } }),
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    const show = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(show, 'persisted', { value: true });
+    window.dispatchEvent(show);
+  });
+  expect(el('pbp-card-3').classList.contains('selected')).toBe(false);
 });
