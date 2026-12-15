@@ -11,8 +11,9 @@ const runtime = vi.hoisted(() => ({
   initialAudioUrls: [] as any[],
   getSessionAudioUrls: null as any,
   audioInstances: [] as any[],
-  nextPlayPlans: [] as Array<'resolve' | 'reject' | 'onerror'>,
-  speakCalls: [] as Array<{ text: string; lang: string }>,
+  nextPlayPlans: [] as Array<'resolve' | 'reject' | 'onerror' | (() => Promise<void>)>,
+  nextAudioInit: [] as Array<(audio: any) => void>,
+  speakCalls: [] as Array<{ text: string; lang: string; utterance: any }>,
   cancelCalls: 0,
 }));
 
@@ -122,16 +123,40 @@ function makeSession(responseOverrides = {}, sessionOverrides = {}) {
 
 class MockAudio {
   src: string;
-  currentTime = 0;
+  private _currentTime = 0;
+  duration = Number.NaN;
   readyState = 4;
+  muted = false;
+  seeking = false;
   paused = true;
+  clampSeekTo: number | null = null;
+  asyncSeek = false;
   onended: null | (() => void) = null;
   onerror: null | (() => void) = null;
   ontimeupdate: null | (() => void) = null;
   listeners: Record<string, Array<() => void>> = {};
+
+  get currentTime() {
+    return this._currentTime;
+  }
+
+  set currentTime(val: number) {
+    if (this.clampSeekTo !== null) {
+      this._currentTime = Math.min(val, this.clampSeekTo);
+    } else {
+      this._currentTime = val;
+    }
+    if (this.asyncSeek) {
+      this.seeking = true;
+    }
+  }
+
   play = vi.fn(() => {
     this.paused = false;
     const plan = runtime.nextPlayPlans.shift() ?? 'resolve';
+    if (typeof plan === 'function') {
+      return plan();
+    }
     if (plan === 'reject') {
       this.paused = true;
       return Promise.reject(new Error('403 Forbidden'));
@@ -146,13 +171,26 @@ class MockAudio {
   pause = vi.fn(() => {
     this.paused = true;
   });
+  load = vi.fn();
   addEventListener = vi.fn((event: string, fn: () => void) => {
     if (!this.listeners[event]) this.listeners[event] = [];
     this.listeners[event].push(fn);
   });
+  removeEventListener = vi.fn((event: string, fn: () => void) => {
+    if (!this.listeners[event]) return;
+    this.listeners[event] = this.listeners[event].filter((item) => item !== fn);
+  });
+
+  emit(event: string) {
+    const fns = [...(this.listeners[event] || [])];
+    this.listeners[event] = [];
+    for (const fn of fns) fn();
+  }
 
   constructor(url: string) {
     this.src = url;
+    const init = runtime.nextAudioInit.shift();
+    if (init) init(this);
     runtime.audioInstances.push(this);
   }
 }
@@ -160,6 +198,7 @@ class MockAudio {
 class MockUtterance {
   text: string;
   lang = '';
+  onerror: null | ((event: { error: string }) => void) = null;
   constructor(text: string) {
     this.text = text;
   }
@@ -183,6 +222,7 @@ beforeEach(() => {
   });
   runtime.audioInstances = [];
   runtime.nextPlayPlans = [];
+  runtime.nextAudioInit = [];
   runtime.speakCalls = [];
   runtime.cancelCalls = 0;
 
@@ -201,7 +241,7 @@ beforeEach(() => {
         runtime.cancelCalls += 1;
       }),
       speak: vi.fn((utterance: any) => {
-        runtime.speakCalls.push({ text: String(utterance?.text || ''), lang: String(utterance?.lang || '') });
+        runtime.speakCalls.push({ text: String(utterance?.text || ''), lang: String(utterance?.lang || ''), utterance });
       }),
     },
   });
@@ -211,6 +251,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -224,14 +265,16 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
   it('renders both buttons, speaks sample via speechSynthesis, seeks segment, and stops at word end', async () => {
     await renderResult();
 
-    const playMineBtn = screen.getByRole('button', { name: '▶ Mình nói' });
+    const playMineBtn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
     const speakSampleBtn = screen.getByRole('button', { name: '▶ Nghe mẫu' });
+    expect(playMineBtn.textContent).toBe('▶ Mình nói');
+    expect(playMineBtn.getAttribute('aria-pressed')).toBe('false');
 
     await act(async () => {
       fireEvent.click(speakSampleBtn);
     });
     expect(runtime.cancelCalls).toBe(1);
-    expect(runtime.speakCalls).toEqual([{ text: 'schedule', lang: 'en-GB' }]);
+    expect(runtime.speakCalls.map(({ text, lang }) => ({ text, lang }))).toEqual([{ text: 'schedule', lang: 'en-GB' }]);
 
     await act(async () => {
       fireEvent.click(playMineBtn);
@@ -241,8 +284,10 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     expect(audio.src).toBe('https://cdn.test/q1-initial.webm');
     // 41.0 + 15_000_000 / 1e7 = 42.5s
     expect(audio.currentTime).toBe(42.5);
+    expect(audio.muted).toBe(false);
     expect(audio.play).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: '■ Dừng' })).toBeTruthy();
+    expect(playMineBtn.textContent).toBe('■ Dừng');
+    expect(playMineBtn.getAttribute('aria-pressed')).toBe('true');
 
     // Stops cleanly when playback reaches stopSeconds (42.5 + 0.4 = 42.9s).
     await act(async () => {
@@ -250,14 +295,15 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
       audio.ontimeupdate?.();
     });
     expect(audio.pause).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '▶ Mình nói' })).toBeTruthy();
+    expect(playMineBtn.textContent).toBe('▶ Mình nói');
+    expect(playMineBtn.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('re-fetches /audio-urls exactly once when expired audio fails, then succeeds on fresh URL', async () => {
     runtime.nextPlayPlans = ['reject', 'resolve'];
     await renderResult();
 
-    const playMineBtn = screen.getByRole('button', { name: '▶ Mình nói' });
+    const playMineBtn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
     await act(async () => {
       fireEvent.click(playMineBtn);
     });
@@ -269,21 +315,22 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     expect(retryAudio.src).toBe('https://cdn.test/q1-fresh.webm');
     expect(retryAudio.currentTime).toBe(42.5);
     expect(retryAudio.play).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: '■ Dừng' })).toBeTruthy();
+    expect(playMineBtn.textContent).toBe('■ Dừng');
   });
 
   it('stops retrying after 1 failed re-sign attempt and surfaces playback error toast', async () => {
     runtime.nextPlayPlans = ['onerror', 'reject'];
     await renderResult();
 
+    const playMineBtn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '▶ Mình nói' }));
+      fireEvent.click(playMineBtn);
     });
 
     await vi.waitFor(() => expect(runtime.audioInstances).toHaveLength(2));
     expect(runtime.getSessionAudioUrls).toHaveBeenCalledTimes(2);
     await screen.findByText('Không phát được audio. Hãy thử tải file về máy.');
-    expect(screen.getByRole('button', { name: '▶ Mình nói' })).toBeTruthy();
+    expect(playMineBtn.textContent).toBe('▶ Mình nói');
   });
 
   it('shows unavailable copy and disables Mình nói when question has no audio URL', async () => {
@@ -292,7 +339,7 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     await renderResult();
 
     expect(screen.getByText(UNAVAILABLE_COPY)).toBeTruthy();
-    const playMineBtn = screen.getByRole('button', { name: '▶ Mình nói' }) as HTMLButtonElement;
+    const playMineBtn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' }) as HTMLButtonElement;
     expect(playMineBtn.disabled).toBe(true);
 
     const speakSampleBtn = screen.getByRole('button', { name: '▶ Nghe mẫu' }) as HTMLButtonElement;
@@ -300,7 +347,7 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     await act(async () => {
       fireEvent.click(speakSampleBtn);
     });
-    expect(runtime.speakCalls).toEqual([{ text: 'schedule', lang: 'en-GB' }]);
+    expect(runtime.speakCalls.map(({ text, lang }) => ({ text, lang }))).toEqual([{ text: 'schedule', lang: 'en-GB' }]);
   });
 
   it('hides Mình nói when Offset is missing or legacy full-test cache is unverified, while keeping Nghe mẫu', async () => {
@@ -311,7 +358,7 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     });
     const first = render(<SessionResultBehavior />);
     await screen.findByText('schedule');
-    expect(screen.queryByRole('button', { name: '▶ Mình nói' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Nghe đoạn mình nói/i })).toBeNull();
     expect(screen.getByRole('button', { name: '▶ Nghe mẫu' })).toBeTruthy();
     first.unmount();
 
@@ -324,7 +371,7 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
     });
     render(<SessionResultBehavior />);
     await screen.findByText('schedule');
-    expect(screen.queryByRole('button', { name: '▶ Mình nói' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Nghe đoạn mình nói/i })).toBeNull();
     expect(screen.getByRole('button', { name: '▶ Nghe mẫu' })).toBeTruthy();
   });
 
@@ -339,12 +386,268 @@ describe('SessionResultBehavior — weak word playback (D-221)', () => {
 
     const card = screen.getByText('schedule').closest('.result-weak-word') as HTMLElement;
     await act(async () => {
-      fireEvent.click(within(card).getByRole('button', { name: '▶ Mình nói' }));
+      fireEvent.click(within(card).getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' }));
     });
     expect(runtime.audioInstances[0].currentTime).toBe(2.2);
 
     unmount();
     expect(runtime.audioInstances[0].pause).toHaveBeenCalled();
     expect(runtime.cancelCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it('isolates per-attempt cleanup on rapid A->B switch when clip A play() rejects late', async () => {
+    const twoWordPayload = {
+      NBest: [
+        {
+          PronScore: 60,
+          FluencyScore: 65,
+          AccuracyScore: 58,
+          CompletenessScore: 70,
+          Words: [
+            {
+              Word: 'schedule',
+              Offset: 10_000_000,
+              Duration: 4_000_000,
+              PronunciationAssessment: { AccuracyScore: 40, ErrorType: 'Mispronunciation' },
+              Phonemes: [{ Phoneme: 'sk', AccuracyScore: 38 }],
+            },
+            {
+              Word: 'thorough',
+              Offset: 30_000_000,
+              Duration: 4_000_000,
+              PronunciationAssessment: { AccuracyScore: 45, ErrorType: 'Mispronunciation' },
+              Phonemes: [{ Phoneme: 'th', AccuracyScore: 42 }],
+            },
+          ],
+        },
+      ],
+    };
+    runtime.session = makeSession({
+      pronunciation_sample_scope: 'full',
+      pronunciation_sample_start_s: 0,
+      pronunciation_payload: twoWordPayload,
+    });
+
+    let rejectClipA!: (err: Error) => void;
+    runtime.nextPlayPlans = [
+      () => new Promise<void>((_, reject) => { rejectClipA = reject; }),
+      'resolve',
+    ];
+
+    await renderResult();
+    vi.useFakeTimers();
+    try {
+      const btnA = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+      const btnB = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ thorough' });
+
+      await act(async () => {
+        fireEvent.click(btnA);
+      });
+      await act(async () => {
+        fireEvent.click(btnB);
+      });
+      expect(runtime.audioInstances).toHaveLength(2);
+      const audioB = runtime.audioInstances[1];
+      expect(audioB.currentTime).toBe(3.0);
+
+      // Schedule clip B's stop timer (stopSeconds = 3.4; remaining = 0.15s -> 150ms).
+      await act(async () => {
+        audioB.currentTime = 3.25;
+        audioB.ontimeupdate?.();
+      });
+
+      // Late rejection from superseded clip A must NOT cancel clip B's timer or show an error toast.
+      await act(async () => {
+        rejectClipA(new Error('late abort'));
+        await Promise.resolve();
+      });
+      expect(btnB.textContent).toBe('■ Dừng');
+      expect(audioB.pause).not.toHaveBeenCalled();
+
+      // Clip B advances to stopSeconds and its timer stops it cleanly on schedule.
+      await act(async () => {
+        audioB.currentTime = 3.42;
+        vi.advanceTimersByTime(160);
+      });
+      expect(audioB.pause).toHaveBeenCalledTimes(1);
+      expect(btnB.textContent).toBe('▶ Mình nói');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not prematurely stop stalled playback when segment timer fires before currentTime reaches stopSeconds', async () => {
+    await renderResult();
+    vi.useFakeTimers();
+    try {
+      const btn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      const audio = runtime.audioInstances[0];
+      // Window is 42.5..42.9; schedule timer at 42.75 (150ms remaining).
+      await act(async () => {
+        audio.currentTime = 42.75;
+        audio.ontimeupdate?.();
+      });
+
+      // Media clock stays stalled at 42.75 while wall clock advances 200ms -> must NOT pause yet.
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(audio.pause).not.toHaveBeenCalled();
+      expect(btn.textContent).toBe('■ Dừng');
+
+      // Once media resumes and crosses stopSeconds (42.9), ontimeupdate stops it cleanly.
+      await act(async () => {
+        audio.currentTime = 42.92;
+        audio.ontimeupdate?.();
+      });
+      expect(audio.pause).toHaveBeenCalledTimes(1);
+      expect(btn.textContent).toBe('▶ Mình nói');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defers audible play until loadedmetadata + seeked settle on startSeconds and aborts clamped/short seeks', async () => {
+    // 1. Delayed loadedmetadata + seeked: zero audible play at 0s until seek settles.
+    runtime.nextAudioInit.push((audio) => {
+      audio.readyState = 0;
+      audio.duration = 75;
+      audio.asyncSeek = true;
+    });
+    const first = render(<SessionResultBehavior />);
+    await screen.findByText('schedule');
+
+    const btn1 = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btn1);
+    });
+    const delayedAudio = runtime.audioInstances[0];
+    expect(delayedAudio.play).not.toHaveBeenCalled();
+    expect(delayedAudio.muted).toBe(true);
+
+    await act(async () => {
+      delayedAudio.readyState = 1;
+      delayedAudio.emit('loadedmetadata');
+    });
+    expect(delayedAudio.currentTime).toBe(42.5);
+    expect(delayedAudio.seeking).toBe(true);
+    expect(delayedAudio.play).not.toHaveBeenCalled();
+
+    await act(async () => {
+      delayedAudio.seeking = false;
+      delayedAudio.emit('seeked');
+    });
+    expect(delayedAudio.muted).toBe(false);
+    expect(delayedAudio.play).toHaveBeenCalledTimes(1);
+    expect(btn1.textContent).toBe('■ Dừng');
+    first.unmount();
+
+    // 2. Clamped seek (seek settles near 0s despite startSeconds = 42.5): aborts and shows error toast.
+    runtime.audioInstances = [];
+    runtime.nextAudioInit.push((audio) => {
+      audio.readyState = 0;
+      audio.duration = Number.NaN;
+      audio.asyncSeek = true;
+      audio.clampSeekTo = 0;
+    });
+    render(<SessionResultBehavior />);
+    await screen.findByText('schedule');
+
+    const btn2 = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' });
+    await act(async () => {
+      fireEvent.click(btn2);
+    });
+    const clampedAudio = runtime.audioInstances[0];
+    await act(async () => {
+      clampedAudio.readyState = 1;
+      clampedAudio.emit('loadedmetadata');
+      clampedAudio.seeking = false;
+      clampedAudio.emit('seeked');
+    });
+    expect(clampedAudio.play).not.toHaveBeenCalled();
+    await screen.findByText('Không thể phát đúng đoạn từ này từ bản ghi.');
+    expect(btn2.textContent).toBe('▶ Mình nói');
+  });
+
+  it('surfaces unavailable toast and card status when /audio-urls refresh omits questionId (with and without weak words)', async () => {
+    // (a) Question with NO weak words: clicking full-answer "▶ Nghe lại" must not vanish silently.
+    runtime.session = makeSession({
+      pronunciation_payload: {
+        NBest: [
+          {
+            PronScore: 95,
+            FluencyScore: 95,
+            AccuracyScore: 95,
+            CompletenessScore: 95,
+            Words: [
+              {
+                Word: 'great',
+                Offset: 1_000_000,
+                Duration: 2_000_000,
+                PronunciationAssessment: { AccuracyScore: 96, ErrorType: 'None' },
+                Phonemes: [{ Phoneme: 'g', AccuracyScore: 96 }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    let callsA = 0;
+    runtime.getSessionAudioUrls = vi.fn(async () => {
+      callsA += 1;
+      return callsA === 1 ? runtime.initialAudioUrls : [];
+    });
+    runtime.nextPlayPlans = ['reject'];
+
+    const first = render(<SessionResultBehavior />);
+    const fullPlayBtn = await screen.findByRole('button', { name: '▶ Nghe lại' });
+    await act(async () => {
+      fireEvent.click(fullPlayBtn);
+    });
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: '▶ Nghe lại' })).toBeNull());
+    // Both toast and persistent card status show unavailable copy.
+    expect(screen.getAllByText(UNAVAILABLE_COPY).length).toBeGreaterThanOrEqual(2);
+    first.unmount();
+
+    // (b) Question WITH timestamped weak words: clicking "▶ Mình nói" surfaces toast & disables button.
+    runtime.session = makeSession();
+    let callsB = 0;
+    runtime.getSessionAudioUrls = vi.fn(async () => {
+      callsB += 1;
+      return callsB === 1 ? runtime.initialAudioUrls : [];
+    });
+    runtime.nextPlayPlans = ['reject'];
+    render(<SessionResultBehavior />);
+    await screen.findByText('schedule');
+
+    const playMineBtn = screen.getByRole('button', { name: 'Nghe đoạn mình nói từ schedule' }) as HTMLButtonElement;
+    await act(async () => {
+      fireEvent.click(playMineBtn);
+    });
+    await vi.waitFor(() => expect(playMineBtn.disabled).toBe(true));
+    expect(screen.getAllByText(UNAVAILABLE_COPY).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('surfaces real speechSynthesis utterance errors while ignoring canceled/interrupted', async () => {
+    await renderResult();
+    const speakSampleBtn = screen.getByRole('button', { name: '▶ Nghe mẫu' });
+
+    await act(async () => {
+      fireEvent.click(speakSampleBtn);
+    });
+    const firstUtterance = runtime.speakCalls[0].utterance;
+    await act(async () => {
+      firstUtterance.onerror?.({ error: 'canceled' });
+    });
+    expect(screen.queryByText('Không phát được âm mẫu trên trình duyệt này.')).toBeNull();
+
+    await act(async () => {
+      firstUtterance.onerror?.({ error: 'synthesis-failed' });
+    });
+    await screen.findByText('Không phát được âm mẫu trên trình duyệt này.');
   });
 });

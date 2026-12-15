@@ -871,6 +871,7 @@ function PronunciationDrilldown({
                     {wordWindow ? (
                       <button
                         aria-describedby={wordLabelId}
+                        aria-label={wordText ? `Nghe đoạn mình nói từ ${wordText}` : 'Nghe đoạn mình nói'}
                         aria-pressed={isPlaying}
                         className="result-weak-word__btn"
                         disabled={!audioUrl}
@@ -1184,6 +1185,10 @@ function QuestionAccordion({
           <p role="status" className="px-5 py-2 text-sm av-text-muted">
             Tạm thời chưa tải được liên kết ghi âm. Hãy tải lại trang để thử lại; kết quả chấm vẫn được giữ nguyên.
           </p>
+        ) : hasOverride ? (
+          <p role="status" className="px-5 py-2 text-sm av-text-muted">
+            {WEAK_WORD_AUDIO_UNAVAILABLE_COPY}
+          </p>
         ) : null}
         <div className={`acc-body px-5 pb-5 space-y-3 ${isOpen ? 'open' : ''}`}>
           {card.cueBullets.length || card.cueReflection ? (
@@ -1248,7 +1253,7 @@ function ResultContent({
   const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playbackSeqRef = useRef(0);
-  const segmentTimerRef = useRef<number | null>(null);
+  const activeCleanupRef = useRef<(() => void) | null>(null);
   const blobUrls = useRef(new Set<string>());
   const actionControllers = useRef(new Set<AbortController>());
   const audioDownloads = useRef(new Set<string>());
@@ -1359,18 +1364,18 @@ function ResultContent({
 
   const stopActiveAudio = useCallback(() => {
     playbackSeqRef.current += 1;
-    if (segmentTimerRef.current !== null) {
-      window.clearTimeout(segmentTimerRef.current);
-      segmentTimerRef.current = null;
-    }
     const current = audioRef.current;
+    const cleanup = activeCleanupRef.current;
+    cleanup?.();
     if (current) {
       current.onended = null;
       current.onerror = null;
       current.ontimeupdate = null;
       current.pause();
       current.src = '';
-      audioRef.current = null;
+      if (audioRef.current === current) {
+        audioRef.current = null;
+      }
     }
   }, []);
 
@@ -1416,65 +1421,65 @@ function ResultContent({
       setActiveAudio(key);
 
       let failed = false;
-      const cleanupHandlers = () => {
-        if (segmentTimerRef.current !== null) {
-          window.clearTimeout(segmentTimerRef.current);
-          segmentTimerRef.current = null;
+      let cleaned = false;
+      let playStarted = false;
+      let localTimer: number | null = null;
+      let metadataHandler: (() => void) | null = null;
+      let seekedHandler: (() => void) | null = null;
+
+      const isActiveAttempt = () => (
+        !cleaned && !failed && audioRef.current === audio && playbackSeqRef.current === attemptId
+      );
+
+      const clearLocalTimer = () => {
+        if (localTimer !== null) {
+          window.clearTimeout(localTimer);
+          localTimer = null;
         }
+      };
+
+      const removeSeekListeners = () => {
+        if (typeof audio.removeEventListener === 'function') {
+          if (metadataHandler) audio.removeEventListener('loadedmetadata', metadataHandler);
+          if (seekedHandler) audio.removeEventListener('seeked', seekedHandler);
+        }
+        metadataHandler = null;
+        seekedHandler = null;
+      };
+
+      const cleanupHandlers = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearLocalTimer();
+        removeSeekListeners();
         audio.onended = null;
         audio.onerror = null;
         audio.ontimeupdate = null;
         if (audioRef.current === audio) {
           audioRef.current = null;
         }
+        if (activeCleanupRef.current === cleanupHandlers) {
+          activeCleanupRef.current = null;
+        }
       };
+      activeCleanupRef.current = cleanupHandlers;
 
       const stopAtSegmentEnd = () => {
-        if (audioRef.current !== audio) return;
+        if (!isActiveAttempt()) return;
         audio.pause();
         cleanupHandlers();
         if (alive.current) setActiveAudio('');
       };
 
-      if (segment) {
-        const applyStart = () => {
-          if (segment.startSeconds > 0 && Number.isFinite(segment.startSeconds)) {
-            try {
-              audio.currentTime = segment.startSeconds;
-            } catch (_) {
-              /* wait for loadedmetadata if browser rejects early seek */
-            }
-          }
-        };
-        applyStart();
-        if (audio.readyState < 1 && typeof audio.addEventListener === 'function') {
-          audio.addEventListener('loadedmetadata', () => {
-            if (audioRef.current !== audio || failed) return;
-            if (Math.abs((audio.currentTime || 0) - segment.startSeconds) > 0.05) {
-              applyStart();
-            }
-          }, { once: true });
-        }
-        audio.ontimeupdate = () => {
-          if (audioRef.current !== audio || failed) return;
-          const now = Number(audio.currentTime || 0);
-          if (now >= segment.stopSeconds) {
-            stopAtSegmentEnd();
-            return;
-          }
-          const remaining = segment.stopSeconds - now;
-          if (now >= segment.startSeconds && remaining > 0 && remaining <= 0.25 && segmentTimerRef.current === null) {
-            segmentTimerRef.current = window.setTimeout(() => {
-              segmentTimerRef.current = null;
-              stopAtSegmentEnd();
-            }, Math.ceil(remaining * 1000));
-          }
-        };
-      }
-
-      audio.onended = () => {
+      const abortSeekUnavailable = () => {
+        if (!isActiveAttempt()) return;
+        failed = true;
+        audio.pause();
         cleanupHandlers();
-        if (alive.current) setActiveAudio('');
+        if (alive.current) {
+          setActiveAudio('');
+          showToast('Không thể phát đúng đoạn từ này từ bản ghi.');
+        }
       };
 
       const handleFailure = () => {
@@ -1503,6 +1508,7 @@ function ResultContent({
             });
             if (!refreshedUrl) {
               setActiveAudio('');
+              showToast(WEAK_WORD_AUDIO_UNAVAILABLE_COPY);
               return;
             }
             startAttempt(refreshedUrl, false);
@@ -1517,15 +1523,111 @@ function ResultContent({
         })();
       };
 
-      audio.onerror = handleFailure;
-      try {
-        const playResult = audio.play();
-        if (playResult && typeof playResult.then === 'function') {
-          playResult.catch(handleFailure);
+      const beginAudiblePlay = () => {
+        if (!isActiveAttempt() || playStarted) return;
+        playStarted = true;
+        audio.muted = false;
+        try {
+          const playResult = audio.play();
+          if (playResult && typeof playResult.then === 'function') {
+            playResult.catch(handleFailure);
+          }
+        } catch (_) {
+          handleFailure();
         }
-      } catch (_) {
-        handleFailure();
+      };
+
+      audio.onended = () => {
+        if (!isActiveAttempt()) return;
+        cleanupHandlers();
+        if (alive.current) setActiveAudio('');
+      };
+      audio.onerror = handleFailure;
+
+      if (segment) {
+        audio.ontimeupdate = () => {
+          if (!isActiveAttempt()) return;
+          const now = Number(audio.currentTime || 0);
+          if (now >= segment.stopSeconds) {
+            stopAtSegmentEnd();
+            return;
+          }
+          const remaining = segment.stopSeconds - now;
+          if (now >= segment.startSeconds && remaining > 0 && remaining <= 0.25 && localTimer === null) {
+            localTimer = window.setTimeout(() => {
+              localTimer = null;
+              if (!isActiveAttempt()) return;
+              if (Number(audio.currentTime || 0) >= segment.stopSeconds) {
+                stopAtSegmentEnd();
+              }
+            }, Math.ceil(remaining * 1000));
+          }
+        };
+
+        if (segment.startSeconds > 0 && Number.isFinite(segment.startSeconds)) {
+          const minSettledStart = Math.max(0, segment.startSeconds - 0.1);
+          const hasOutOfRangeDuration = () => (
+            Number.isFinite(audio.duration) && audio.duration < segment.startSeconds
+          );
+          const verifySettledAndPlay = () => {
+            if (!isActiveAttempt()) return;
+            if (hasOutOfRangeDuration() || Number(audio.currentTime || 0) < minSettledStart) {
+              abortSeekUnavailable();
+              return;
+            }
+            beginAudiblePlay();
+          };
+          const seekAfterMetadata = () => {
+            if (!isActiveAttempt()) return;
+            if (hasOutOfRangeDuration()) {
+              abortSeekUnavailable();
+              return;
+            }
+            let seekThrew = false;
+            try {
+              audio.currentTime = segment.startSeconds;
+            } catch (_) {
+              seekThrew = true;
+            }
+            if (seekThrew) {
+              abortSeekUnavailable();
+              return;
+            }
+            if (audio.seeking && typeof audio.addEventListener === 'function') {
+              seekedHandler = () => {
+                seekedHandler = null;
+                verifySettledAndPlay();
+              };
+              audio.addEventListener('seeked', seekedHandler, { once: true });
+              return;
+            }
+            verifySettledAndPlay();
+          };
+
+          audio.muted = true;
+          if (audio.readyState >= 1) {
+            seekAfterMetadata();
+          } else if (typeof audio.addEventListener === 'function') {
+            metadataHandler = () => {
+              metadataHandler = null;
+              seekAfterMetadata();
+            };
+            audio.addEventListener('loadedmetadata', metadataHandler, { once: true });
+            if (typeof audio.load === 'function') {
+              try {
+                audio.load();
+              } catch (_) {
+                /* load() optional in synthetic mocks */
+              }
+            }
+          } else {
+            seekAfterMetadata();
+          }
+          return;
+        }
       }
+
+      beginAudiblePlay();
     };
 
     startAttempt(initialUrl, true);
@@ -1537,16 +1639,19 @@ function ResultContent({
     stopActiveAudio();
     setActiveAudio('');
     const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
-    if (!synth || typeof synth.speak !== 'function') {
+    if (!synth || typeof synth.speak !== 'function' || typeof SpeechSynthesisUtterance !== 'function') {
       showToast('Trình duyệt không hỗ trợ phát âm mẫu.');
       return;
     }
     try {
       synth.cancel?.();
-      const utterance = typeof SpeechSynthesisUtterance !== 'undefined'
-        ? new SpeechSynthesisUtterance(trimmed)
-        : ({ text: trimmed, lang: locale || 'en-US' } as SpeechSynthesisUtterance);
+      const utterance = new SpeechSynthesisUtterance(trimmed);
       utterance.lang = locale || 'en-US';
+      utterance.onerror = (event) => {
+        const err = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+        if (err === 'canceled' || err === 'interrupted') return;
+        if (alive.current) showToast('Không phát được âm mẫu trên trình duyệt này.');
+      };
       synth.speak(utterance);
     } catch (_) {
       showToast('Không phát được âm mẫu trên trình duyệt này.');

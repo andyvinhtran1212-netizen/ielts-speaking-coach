@@ -190,6 +190,31 @@ describe('speaking-weak-word-playback — timestamp & window calculation', () =>
       ),
       0,
     );
+    // Defensive duration_seconds guard: startSeconds >= duration_seconds returns null.
+    assert.equal(
+      resolveWeakWordWindow(
+        {
+          pronunciation_sample_scope: 'segment',
+          pronunciation_sample_start_s: 41,
+          duration_seconds: 40,
+          pronunciation_payload: rawPayload({ offset: 15_000_000, duration: 4_000_000 }),
+        },
+        { word_index: 1 },
+      ),
+      null,
+    );
+    assert.deepEqual(
+      resolveWeakWordWindow(
+        {
+          pronunciation_sample_scope: 'segment',
+          pronunciation_sample_start_s: 41,
+          duration_seconds: 50,
+          pronunciation_payload: rawPayload({ offset: 15_000_000, duration: 4_000_000 }),
+        },
+        { word_index: 1 },
+      ),
+      { startSeconds: 42.5, durationSeconds: 0.4, stopSeconds: 42.9 },
+    );
   });
 
   test('parsePronunciationPayload rejects malformed/non-object payloads', () => {

@@ -88,6 +88,10 @@ export function resolveWeakWordWindow(response, weakWord, options = {}) {
   if (offsetTicks == null) return null;
 
   const startSeconds = Number((baseStartS + offsetTicks / AZURE_TICKS_PER_SECOND).toFixed(4));
+  const responseDuration = finiteNonNegative(response.duration_seconds);
+  if (responseDuration !== null && responseDuration > 0 && startSeconds >= responseDuration) {
+    return null;
+  }
   const rawDuration = rawWord?.Duration;
   const durationSeconds = (
     typeof rawDuration === 'number' && Number.isFinite(rawDuration) && rawDuration > 0
