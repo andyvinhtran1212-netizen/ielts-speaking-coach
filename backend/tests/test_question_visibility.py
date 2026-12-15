@@ -101,7 +101,7 @@ def test_every_reader_of_the_questions_table_is_accounted_for():
         "routers/tts.py",            # đọc question_text để tạo audio/mpeg, không trả chữ về client
         "services/pdf_generator.py", # lọc khi phiên chưa hoàn thành
         "services/speaking_session_links.py",  # select("session_id") để đếm câu full-test — không lấy chữ
-        "routers/speaking_insights.py",  # select("id,question_text,listen_only") lọc qua redact_questions(..., reveal=should_reveal(session))
+        "routers/speaking_insights.py",  # select("id,session_id,question_text,listen_only") lọc qua redact_questions(..., reveal=should_reveal(session))
     }
     assert hits == known, (
         f"nơi đọc mới chưa được xét: {hits - known}; "

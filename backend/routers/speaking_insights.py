@@ -37,6 +37,7 @@ _SHORT_ANSWER_QUESTION_MAX_LEN = 160
 _SESSION_CHUNK_SIZE = 200
 _MARKS_PAGE_SIZE = 1000
 _MAX_MARKS_PAGES = 5
+_SHORT_ANSWER_MAX_PAGES = 100
 _DEFAULT_MARK_COLS = "user_id,session_id,weak_phonemes,recorded_at,class_assignment_item_id"
 _PACE_MARK_COLS = "user_id,session_id,part,words_per_minute,recorded_at,class_assignment_item_id"
 _SHORT_ANSWER_MARK_COLS = (
@@ -519,6 +520,38 @@ def _clean_question_text(raw_text: Any) -> str | None:
     return cleaned[:_SHORT_ANSWER_QUESTION_MAX_LEN]
 
 
+def _fetch_short_answer_marks(
+    user_id: str,
+    cutoff_iso: str,
+    thresholds: dict[int, float],
+) -> list[dict[str, Any]]:
+    parts = sorted(thresholds.keys())
+    max_threshold = max(thresholds.values())
+    rows: list[dict[str, Any]] = []
+    for page in range(_SHORT_ANSWER_MAX_PAGES):
+        start = page * _MARKS_PAGE_SIZE
+        end = start + _MARKS_PAGE_SIZE - 1
+        res = (
+            supabase_admin.table("speaking_progress_marks")
+            .select(_SHORT_ANSWER_MARK_COLS)
+            .eq("user_id", user_id)
+            .is_("class_assignment_item_id", "null")
+            .in_("part", parts)
+            .gt("duration_seconds", 0)
+            .lt("duration_seconds", max_threshold)
+            .gte("recorded_at", cutoff_iso)
+            .order("recorded_at", desc=True)
+            .order("response_id", desc=True)
+            .range(start, end)
+            .execute()
+        )
+        batch = list(getattr(res, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < _MARKS_PAGE_SIZE:
+            break
+    return rows
+
+
 def _fetch_short_answer_sessions(
     session_ids: list[str],
     *,
@@ -536,6 +569,8 @@ def _fetch_short_answer_sessions(
                 "status,content_purged_at,started_at,last_accessed_at"
             )
             .eq("user_id", user_id)
+            .is_("sitting_id", "null")
+            .is_("class_assignment_item_id", "null")
             .in_("id", chunk)
         )
         q = _apply_history_visibility_filter(q, window, now=now)
@@ -581,7 +616,7 @@ def _session_is_visible(
 def _fetch_responses_questions(response_ids: list[str]) -> list[dict[str, Any]]:
     res = (
         supabase_admin.table("responses")
-        .select("id,question_id")
+        .select("id,session_id,question_id")
         .in_("id", response_ids)
         .execute()
     )
@@ -591,7 +626,7 @@ def _fetch_responses_questions(response_ids: list[str]) -> list[dict[str, Any]]:
 def _fetch_questions_text(question_ids: list[str]) -> list[dict[str, Any]]:
     res = (
         supabase_admin.table("questions")
-        .select("id,question_text,listen_only")
+        .select("id,session_id,question_text,listen_only")
         .in_("id", question_ids)
         .execute()
     )
@@ -688,14 +723,13 @@ def _build_short_answer_items(
     question_rows: list[dict[str, Any]],
     session_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[ShortAnswerItem]:
-    question_id_by_response: dict[str, str] = {}
+    response_by_id: dict[str, dict[str, Any]] = {}
     for row in response_rows:
         if not isinstance(row, dict):
             continue
         rid = row.get("id")
-        qid = row.get("question_id")
-        if rid is not None and qid is not None:
-            question_id_by_response[str(rid)] = str(qid)
+        if rid is not None:
+            response_by_id[str(rid)] = row
 
     question_by_id: dict[str, dict[str, Any]] = {}
     for row in question_rows:
@@ -711,8 +745,25 @@ def _build_short_answer_items(
 
     for candidate in top_candidates:
         rid = candidate["response_id"]
-        qid = question_id_by_response.get(rid) if rid else None
+        resp_row = response_by_id.get(rid) if rid else None
+        if (
+            resp_row is not None
+            and resp_row.get("session_id") is not None
+            and str(resp_row.get("session_id")) != candidate["session_id"]
+        ):
+            resp_row = None
+        qid = (
+            str(resp_row.get("question_id"))
+            if resp_row is not None and resp_row.get("question_id") is not None
+            else None
+        )
         q_row = question_by_id.get(qid) if qid else None
+        if (
+            q_row is not None
+            and q_row.get("session_id") is not None
+            and str(q_row.get("session_id")) != candidate["session_id"]
+        ):
+            q_row = None
         if q_row is not None:
             visible_q = redact_questions(
                 [q_row],
@@ -776,7 +827,12 @@ async def get_short_answers(
 
     now = datetime.now(timezone.utc)
     try:
-        window = await run_in_threadpool(retention_policy.content_window, user_id)
+        window = await run_in_threadpool(
+            retention_policy.content_window,
+            user_id,
+            now,
+            strict=True,
+        )
     except Exception as exc:  # noqa: BLE001
         raise safe_error(
             exc,
@@ -794,7 +850,7 @@ async def get_short_answers(
 
     try:
         mark_rows = await run_in_threadpool(
-            _fetch_marks, user_id, cutoff_iso, _SHORT_ANSWER_MARK_COLS
+            _fetch_short_answer_marks, user_id, cutoff_iso, thresholds
         )
     except Exception as exc:  # noqa: BLE001
         raise safe_error(

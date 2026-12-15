@@ -34,6 +34,8 @@ class _FakeTable:
         self.in_calls: list[tuple[str, list]] = []
         self.is_calls: list[tuple[str, object]] = []
         self.or_calls: list[str] = []
+        self.order_calls: list[tuple[str, bool]] = []
+        self._range: tuple[int, int] | None = None
         self.select_cols: tuple[str, ...] = ()
 
     def select(self, *cols):
@@ -72,6 +74,30 @@ class _FakeTable:
         self._rows = [r for r in self._rows if (r.get(field) or "") >= value]
         return self
 
+    def gt(self, field: str, value):
+        def _ok(raw):
+            return (
+                not isinstance(raw, bool)
+                and isinstance(raw, (int, float))
+                and raw == raw
+                and raw > value
+            )
+
+        self._rows = [r for r in self._rows if _ok(r.get(field))]
+        return self
+
+    def lt(self, field: str, value):
+        def _ok(raw):
+            return (
+                not isinstance(raw, bool)
+                and isinstance(raw, (int, float))
+                and raw == raw
+                and raw < value
+            )
+
+        self._rows = [r for r in self._rows if _ok(r.get(field))]
+        return self
+
     def in_(self, field: str, vals):
         vals_list = list(vals)
         self.in_calls.append((field, vals_list))
@@ -80,17 +106,23 @@ class _FakeTable:
         return self
 
     def order(self, field: str, desc: bool = False):
-        self._rows.sort(key=lambda r: r.get(field) or "", reverse=desc)
+        self.order_calls.append((field, desc))
         return self
 
     def range(self, start: int, end: int):
-        self._rows = self._rows[start:end + 1]
+        self._range = (start, end)
         return self
 
     def execute(self):
         if self._fail_on == self.name:
             raise RuntimeError(f"boom on {self.name}")
-        return _Resp(self._rows)
+        rows = list(self._rows)
+        for field, desc in reversed(self.order_calls):
+            rows.sort(key=lambda r: (r.get(field) is not None, str(r.get(field) or "")), reverse=desc)
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
+        return _Resp(rows)
 
 
 class _FakeDB:
@@ -184,7 +216,7 @@ async def _call(
         def now(cls, tz=None):
             return now if tz is not None else now.replace(tzinfo=None)
 
-    def _window_fn(_uid):
+    def _window_fn(_uid, _now=None, *, strict: bool = False):
         if window_error is not None:
             raise window_error
         return window
@@ -551,3 +583,115 @@ async def test_content_window_failure_raises_503_via_safe_error():
         await _call(db, window_error=RuntimeError("retention backend down"))
     assert exc_info.value.status_code == 503
     assert db.tables_seen == []
+
+
+@pytest.mark.asyncio
+async def test_strict_content_window_propagates_flag_and_entitlement_failures_as_503():
+    from fastapi import HTTPException, Response
+    from services import entitlements as ent_mod
+    from services import runtime_flags as rf_mod
+
+    async def _auth(_hdr):
+        return {"id": "u-1"}
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _NOW if tz is not None else _NOW.replace(tzinfo=None)
+
+    # 1. runtime_flags.is_enabled_strict raises -> strict=True fails closed with 503 and 0 DB reads.
+    db_flag = _FakeDB(marks=[_mark("r-1", "s-1", 1, 10.0)], sessions=[_session("s-1")])
+    with patch.object(mod, "supabase_admin", db_flag), \
+         patch.object(mod, "get_supabase_user", side_effect=_auth), \
+         patch.object(mod, "datetime", _FixedDatetime), \
+         patch.object(rf_mod, "is_enabled_strict", side_effect=RuntimeError("flag lookup failed")):
+        with pytest.raises(HTTPException) as exc_info:
+            await mod.get_short_answers(Response(), authorization="Bearer test-token")
+    assert exc_info.value.status_code == 503
+    assert db_flag.tables_seen == []
+
+    # 2. entitlements.list_access raises while flag is enabled -> fails closed with 503 and 0 DB reads.
+    db_ent = _FakeDB(marks=[_mark("r-1", "s-1", 1, 10.0)], sessions=[_session("s-1")])
+    with patch.object(mod, "supabase_admin", db_ent), \
+         patch.object(mod, "get_supabase_user", side_effect=_auth), \
+         patch.object(mod, "datetime", _FixedDatetime), \
+         patch.object(rf_mod, "is_enabled_strict", return_value=True), \
+         patch.object(ent_mod, "list_access", side_effect=RuntimeError("entitlements down")):
+        with pytest.raises(HTTPException) as exc_info:
+            await mod.get_short_answers(Response(), authorization="Bearer test-token")
+    assert exc_info.value.status_code == 503
+    assert db_ent.tables_seen == []
+
+    # 3. entitlements.fetch_membership_course_ids raises -> fails closed with 503 and 0 DB reads.
+    db_mem = _FakeDB(marks=[_mark("r-1", "s-1", 1, 10.0)], sessions=[_session("s-1")])
+    with patch.object(mod, "supabase_admin", db_mem), \
+         patch.object(mod, "get_supabase_user", side_effect=_auth), \
+         patch.object(mod, "datetime", _FixedDatetime), \
+         patch.object(rf_mod, "is_enabled_strict", return_value=True), \
+         patch.object(ent_mod, "list_access", return_value=[]), \
+         patch.object(ent_mod, "fetch_membership_course_ids", side_effect=RuntimeError("memberships down")):
+        with pytest.raises(HTTPException) as exc_info:
+            await mod.get_short_answers(Response(), authorization="Bearer test-token")
+    assert exc_info.value.status_code == 503
+    assert db_mem.tables_seen == []
+
+
+@pytest.mark.asyncio
+async def test_short_answer_marks_pages_past_5_pages_deterministically_with_equal_timestamps(monkeypatch):
+    # 18 eligible marks sharing the exact same recorded_at across 6 pages (page_size=3),
+    # with the shortest answer ("r-00", 4.0s) sorted to the very last page by response_id desc.
+    monkeypatch.setattr(mod, "_MARKS_PAGE_SIZE", 3)
+    same_ts = _T1
+    marks = []
+    sessions = []
+    responses = []
+    questions = []
+    for idx in range(18):
+        rid = f"r-{idx:02d}"
+        sid = f"s-{idx:02d}"
+        qid = f"q-{idx:02d}"
+        dur = 4.0 if idx == 0 else 10.0 + idx
+        marks.append(_mark(rid, sid, 1, dur, recorded_at=same_ts))
+        sessions.append(_session(sid))
+        responses.append({"id": rid, "session_id": sid, "question_id": qid})
+        questions.append({"id": qid, "session_id": sid, "question_text": f"Prompt {idx}"})
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out, _ = await _call(db)
+    assert out.items[0].session_id == "s-00"
+    assert out.items[0].seconds == 4
+    mark_tables = [t for t in db.tables_seen if t.name == "speaking_progress_marks"]
+    # 18 rows at page size 3 -> 6 full pages + 1 empty final page = 7 queries (past old 5-page cap).
+    assert len(mark_tables) == 7
+    assert mark_tables[0].order_calls == [("recorded_at", True), ("response_id", True)]
+    # Session query applies SQL sitting_id & class_assignment_item_id null filters.
+    sess_tables = [t for t in db.tables_seen if t.name == "sessions"]
+    assert ("sitting_id", "null") in sess_tables[0].is_calls
+    assert ("class_assignment_item_id", "null") in sess_tables[0].is_calls
+
+
+@pytest.mark.asyncio
+async def test_mismatched_response_or_question_session_id_redacts_question_text():
+    marks = [
+        _mark("r-bad-resp", "s-1", 1, 8.0, recorded_at=_T1),
+        _mark("r-bad-q", "s-2", 1, 9.0, recorded_at=_T2),
+        _mark("r-good", "s-3", 1, 10.0, recorded_at=_T3),
+    ]
+    sessions = [_session("s-1"), _session("s-2"), _session("s-3")]
+    responses = [
+        {"id": "r-bad-resp", "session_id": "s-other", "question_id": "q-1"},
+        {"id": "r-bad-q", "session_id": "s-2", "question_id": "q-2"},
+        {"id": "r-good", "session_id": "s-3", "question_id": "q-3"},
+    ]
+    questions = [
+        {"id": "q-1", "session_id": "s-1", "question_text": "Leak via response"},
+        {"id": "q-2", "session_id": "s-other", "question_text": "Leak via question"},
+        {"id": "q-3", "session_id": "s-3", "question_text": "Valid question"},
+    ]
+
+    db = _FakeDB(marks=marks, sessions=sessions, responses=responses, questions=questions)
+    out, _ = await _call(db)
+    by_session = {item.session_id: item for item in out.items}
+    assert by_session["s-1"].question_text is None
+    assert by_session["s-2"].question_text is None
+    assert by_session["s-3"].question_text == "Valid question"
