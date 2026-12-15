@@ -283,6 +283,7 @@ function switchMainTab(tab: string, st: State, api: any | null, cleanups: Array<
   const discard = $('speaking-draft-discard') as HTMLButtonElement | null;
   if (discard) discard.disabled = tab === 'dashboard';
   if (api) loadMainTabData(tab, st, api);
+  else if (tab === 'partbpart') selectPbpPart(st.pbpPart, st, null);
 }
 
 // ── Chủ đề ──────────────────────────────────────────────────────────────────
@@ -609,17 +610,19 @@ function selectPbpPart(part: number, st: State, api: any | null) {
 // ── Component ───────────────────────────────────────────────────────────────
 
 export function SpeakingBehavior() {
-  const { status, user } = useAuth();
+  const { status, user, signOut } = useAuth();
   const account = status === 'signed-in' ? user?.id || null : null;
   const statusRef = useRef(status);
   statusRef.current = status;
   const accountRef = useRef(account);
   accountRef.current = account;
+  const hasProviderRef = useRef(typeof signOut === 'function');
+  hasProviderRef.current = typeof signOut === 'function';
   const syncDraftRef = useRef<((account: string | null) => void) | null>(null);
   useLayoutEffect(() => {
     if (syncDraftRef.current) syncDraftRef.current(account);
     else PREPARATION_FIELDS.forEach(id => { const input = $(id) as HTMLInputElement | null; if (input) input.value = ''; });
-  }, [account, status]);
+  }, [account, status, user]);
 
   // Cổng fail-closed (ADR-011): rời trang bằng replace() để nút Back không dựng
   // lại trang riêng tư từ lịch sử. Bản legacy tương ứng: `requireAuth()` đẩy về
@@ -646,6 +649,7 @@ export function SpeakingBehavior() {
     let edited = false;
     let initialConfirmation = true;
     let profileRead = 0;
+    let resumeSeq = 0;
     let requestedTab = readRequestedMainTab();
     let requestedPart = readRequestedPart();
     let activeLinkedPart: number | null = requestedPart;
@@ -806,14 +810,19 @@ export function SpeakingBehavior() {
       }
     };
     const syncDraftIdentity = (next: string | null) => {
+      resumeSeq++;
       const previous = st.accountId;
       if (!next && statusRef.current === 'signed-out') {
+        const priorSignedOut = previous || linkedAccount;
         initialConfirmation = false;
         requestedTab = null;
         requestedPart = null;
         activeLinkedPart = null;
         linkedAccount = null;
         stripPartQueryFromUrl();
+        st.drafts.forEach(handle => handle.dispose());
+        st.drafts.clear();
+        if (priorSignedOut && priorSignedOut !== previous) clearLearnerTabDraftAccount(priorSignedOut);
         if (!previous) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; }
       }
       if (previous === next) return;
@@ -826,31 +835,32 @@ export function SpeakingBehavior() {
       st.drafts.forEach(handle => handle.dispose()); st.drafts.clear();
       st.accountId = null;
       if (!keepFreshPreparation) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; }
-      if ((previous && previous !== next && (next !== null || statusRef.current === 'signed-out'))
+      const priorAccount = previous || linkedAccount;
+      if ((priorAccount && priorAccount !== next && (next !== null || statusRef.current === 'signed-out'))
           || (next && linkedAccount && linkedAccount !== next)) {
         requestedTab = null;
         requestedPart = null;
         activeLinkedPart = null;
         stripPartQueryFromUrl();
-        if (previous && previous !== next && (next || statusRef.current === 'signed-out')) clearLearnerTabDraftAccount(previous);
+        if (priorAccount && priorAccount !== next && (next || statusRef.current === 'signed-out')) {
+          clearLearnerTabDraftAccount(priorAccount);
+        }
       }
       if (next) linkedAccount = next;
       st.accountId = next;
       syncDraftControls();
       if (next) {
         ['panel', 'practice', 'partbpart', 'fulltest', ...['practice', 'test_part'].flatMap(mode => [1, 2, 3].map(part => `modal:${mode}:${part}`))].forEach(draft);
-        if (keepFreshPreparation) st.saveDraft();
-        else restoreDraft();
+        if (keepFreshPreparation) {
+          st.saveDraft();
+          if (runtimeApi) loadMainTabData(st.mainTab, st, runtimeApi);
+        } else restoreDraft();
         if (requestedTab && !keepFreshPreparation) {
           const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
           if (linkPart != null) st.pbpPart = linkPart;
           switchMainTab(requestedTab, st, runtimeApi, cleanups);
         }
         if (runtimeApi && st.permissionAccount !== next) void loadProfile(runtimeApi);
-      } else if (requestedTab && !keepFreshPreparation) {
-        const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
-        if (linkPart != null) st.pbpPart = linkPart;
-        switchMainTab(requestedTab, st, runtimeApi, cleanups);
       }
     };
     syncDraftRef.current = syncDraftIdentity;
@@ -954,24 +964,27 @@ export function SpeakingBehavior() {
     };
     on($('speaking-draft-discard'), 'click', discardPreparation);
     on($('speaking-modal-draft-discard'), 'click', discardPreparation);
-    const conceal = () => { initialConfirmation = false; pendingEdits.clear(); editedScopes.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
+    const conceal = () => { edited = false; initialConfirmation = false; pendingEdits.clear(); editedScopes.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
     on(window, 'pagehide', conceal);
     const resume = async (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       conceal();
+      if (hasProviderRef.current) return;
+      const read = ++resumeSeq;
+      await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+      if (st.dead || read !== resumeSeq || statusRef.current === 'initial-loading') return;
       try {
         const result = await (window as any).getSupabase()?.auth.getSession();
-        if (st.dead) return;
-        const current = result?.error ? null : result?.data?.session?.user?.id;
+        if (st.dead || read !== resumeSeq) return;
+        if (result?.error) return;
+        const current = result?.data?.session?.user?.id;
         if (current && current === accountRef.current && (!linkedAccount || linkedAccount === current)) {
-          edited = false;
           syncDraftIdentity(current);
-        } else if (current && accountRef.current === null && statusRef.current !== 'signed-out' && (!linkedAccount || linkedAccount === current)) {
-          edited = false;
         } else {
           requestedTab = null;
           requestedPart = null;
           activeLinkedPart = null;
+          linkedAccount = null;
           stripPartQueryFromUrl();
           st.drafts.forEach(handle => handle.dispose());
           st.drafts.clear();
@@ -1091,7 +1104,7 @@ export function SpeakingBehavior() {
       if (!api || st.dead) return;
       // A user may already have entered a mode while the legacy API global was
       // loading. Hydrate that active panel now instead of discarding the click.
-      loadMainTabData(st.mainTab, st, api);
+      if (st.accountId) loadMainTabData(st.mainTab, st, api);
 
       // ── Cue card: theo dõi độ dài, gộp phím trong 300ms ─────────────────
       const bindWatcher = (taId: string, warnId: string, getPart: () => number) => {
