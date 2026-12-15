@@ -593,6 +593,7 @@ async def update_feedback(
     essay_id: UUID,
     edits: dict,
     review_active_seconds: Annotated[Optional[int], Query(ge=0, le=86400)] = None,
+    base_version: Annotated[Optional[int], Query(ge=1)] = None,
     authorization: str | None = Header(None),
 ):
     """Persist admin edits over the AI feedback.
@@ -676,6 +677,18 @@ async def update_feedback(
                 f"Cannot save edits on essay with status {current_status!r}. "
                 f"Allowed states: graded, reviewed."
             ),
+        )
+
+    raw_version = review_meta.get("current_version")
+    current_version = None if isinstance(raw_version, bool) else raw_version
+    if base_version is not None and current_version != base_version:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "stale_version",
+                "message": "Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. Vui lòng tải lại bài trước khi lưu.",
+                "current_version": current_version,
+            },
         )
 
     blind_mode_active = bool(review_meta.get("blind_grading_active"))
