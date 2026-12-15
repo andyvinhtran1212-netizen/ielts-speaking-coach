@@ -274,8 +274,14 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
 
     (window as any).PracticeRecorder = { isStarting: () => true };
     (window as any).PracticeApp = {
-      goToRecording: () => events.push('recorder:part3'),
-      startP2SpeakingEarly: () => events.push('recorder:part2-early'),
+      goToRecording: () => {
+        (window as any).__averStopSpeakingVocabHintAudio?.('prep');
+        events.push('recorder:part3');
+      },
+      startP2SpeakingEarly: () => {
+        (window as any).__averStopSpeakingVocabHintAudio?.('p2');
+        events.push('recorder:part2-early');
+      },
     };
 
     fireEvent.click(within(container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
@@ -289,14 +295,39 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
     expect(events.slice(0, 2)).toEqual(['audio:pause-0', 'recorder:part3']);
     expect(container.querySelector('#state-prep details[data-speaking-vocab-hints]')).toBeNull();
 
-    // Switch to Part 2 prep (p2b), play hint audio, double-click early start while mic is pending.
+    // If Part 3 direct startRecording fails/is denied while inline recording stays closed, hints recover cleanly.
+    (window as any).PracticeRecorder = { isStarting: () => false };
+    act(() => {
+      (window as any).__averClearSpeakingVocabHintVeto?.('prep');
+      controller.updateView('recording', { errorVisible: true, error: 'Bạn đã từ chối quyền microphone.', substate: 'idle' });
+    });
+    expect(container.querySelector('#state-prep details[data-speaking-vocab-hints="T09"]')).not.toBeNull();
+
+    // Switch to Part 2 prep (p2b): read-only guard keeps Part 2 hints visible while prep time remains.
+    let readOnlyBlocked = true;
+    (window as any).PracticeApp.startP2SpeakingEarly = () => {
+      if (readOnlyBlocked) {
+        events.push('recorder:part2-readonly-skip');
+        return;
+      }
+      (window as any).__averStopSpeakingVocabHintAudio?.('p2');
+      events.push('recorder:part2-early');
+    };
     act(() => {
       controller.currentState = 'p2b';
       controller.updateView('frame', { sessionPart: 2, sessionMode: 'practice' });
+      controller.updateView('recording', { errorVisible: false, error: '', substate: 'idle' });
       controller.updateView('part2', { topic: 'Cities', prepTimer: '0:30', notesRevision: 1 });
     });
+    const earlyBtn = within(container.querySelector('#state-p2b') as HTMLElement).getByRole('button', { name: /Bắt đầu nói ngay/i });
+    fireEvent.click(earlyBtn);
+    expect(events.at(-1)).toBe('recorder:part2-readonly-skip');
+    expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]')).not.toBeNull();
+
+    // Now unblocked, play hint audio and double-click early start while mic permission is pending.
+    readOnlyBlocked = false;
+    (window as any).PracticeRecorder = { isStarting: () => true };
     const p2bDetails = container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]') as HTMLDetailsElement;
-    expect(p2bDetails).not.toBeNull();
     fireEvent.click(within(p2bDetails).getByRole('button', { name: 'Nghe phát âm Metropolis' }));
     const origPause1 = createdAudios[1].pause;
     createdAudios[1].pause = vi.fn(() => {
@@ -304,11 +335,17 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
       return origPause1();
     });
 
-    const earlyBtn = within(container.querySelector('#state-p2b') as HTMLElement).getByRole('button', { name: /Bắt đầu nói ngay/i });
     fireEvent.click(earlyBtn);
     fireEvent.click(earlyBtn);
-    expect(events.slice(2, 5)).toEqual(['audio:pause-1', 'recorder:part2-early', 'recorder:part2-early']);
+    expect(events.slice(3, 6)).toEqual(['audio:pause-1', 'recorder:part2-early', 'recorder:part2-early']);
     expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints]')).toBeNull();
+
+    // Owning start settles unsuccessfully with !isStarting() -> restores Part 2 hints.
+    (window as any).PracticeRecorder = { isStarting: () => false };
+    act(() => {
+      (window as any).__averClearSpeakingVocabHintVeto?.('p2');
+    });
+    expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints="T09"]')).not.toBeNull();
 
     // Fresh prep question (notesRevision: 2) + prep-expiry hook stops audio before starting recorder.
     act(() => {
@@ -327,7 +364,7 @@ describe('SPK-ADV-VOCAB-HINTS-1 — collapsible ADV vocab hints in self-practice
       (window as any).__averStopSpeakingVocabHintAudio('p2');
       events.push('recorder:part2-expiry');
     });
-    expect(events.slice(5, 7)).toEqual(['audio:pause-2', 'recorder:part2-expiry']);
+    expect(events.slice(6, 8)).toEqual(['audio:pause-2', 'recorder:part2-expiry']);
     expect(container.querySelector('#state-p2b details[data-speaking-vocab-hints]')).toBeNull();
 
     delete (window as any).PracticeApp;

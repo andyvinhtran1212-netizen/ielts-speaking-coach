@@ -72,13 +72,6 @@ type PracticeMethod =
   | 'trackGrammarResource';
 
 function callPractice(method: PracticeMethod, ...args: unknown[]) {
-  if (typeof window !== 'undefined') {
-    const stopHint = (window as any).__averStopSpeakingVocabHintAudio;
-    if (typeof stopHint === 'function') {
-      if (method === 'goToRecording' || method === 'startRecording') stopHint('prep');
-      else if (method === 'startP2SpeakingEarly') stopHint('p2');
-    }
-  }
   const app = (window as any).PracticeApp;
   if (!app || typeof app[method] !== 'function') return;
   app[method](...args);
@@ -807,10 +800,18 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
       if (phase === 'prep') setPrepRecordingRequested(true);
       if (phase === 'p2') setP2SpeakStarting(true);
     };
+    const clearHandler = (phase?: string) => {
+      if (phase === 'prep') setPrepRecordingRequested(false);
+      if (phase === 'p2') setP2SpeakStarting(false);
+    };
     (window as any).__averStopSpeakingVocabHintAudio = stopHandler;
+    (window as any).__averClearSpeakingVocabHintVeto = clearHandler;
     return () => {
       if ((window as any).__averStopSpeakingVocabHintAudio === stopHandler) {
         delete (window as any).__averStopSpeakingVocabHintAudio;
+      }
+      if ((window as any).__averClearSpeakingVocabHintVeto === clearHandler) {
+        delete (window as any).__averClearSpeakingVocabHintVeto;
       }
     };
   }, []);
@@ -818,10 +819,29 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
   useEffect(() => {
     const questionChanged = prevPrepQuestionKeyRef.current !== prepQuestionKey;
     prevPrepQuestionKeyRef.current = prepQuestionKey;
+    const isBlockedMic = currentMicState === 'denied'
+      || currentMicState === 'not_found'
+      || currentMicState === 'busy'
+      || currentMicState === 'unsupported';
+    const isRecorderStarting = Boolean((window as any).PracticeRecorder?.isStarting?.());
     if (activeState !== 'prep' || (questionChanged && view.prep.inlineRecordingVisible !== true)) {
       setPrepRecordingRequested(false);
+    } else if (
+      !isRecorderStarting
+      && view.recording.substate !== 'recording'
+      && view.prep.inlineRecordingVisible !== true
+      && (view.recording.errorVisible === true || isBlockedMic)
+    ) {
+      setPrepRecordingRequested(false);
     }
-  }, [activeState, prepQuestionKey, view.prep.inlineRecordingVisible]);
+  }, [
+    activeState,
+    currentMicState,
+    prepQuestionKey,
+    view.prep.inlineRecordingVisible,
+    view.recording.errorVisible,
+    view.recording.substate,
+  ]);
 
   useEffect(() => {
     const revisionChanged = prevP2NotesRevisionRef.current !== notesRevision;
