@@ -173,7 +173,8 @@ describe('K-D52-S076 AdminListeningDictation Vietnamese labels', () => {
     });
     render(<AdminListeningDictation />);
     const failedTable = await screen.findByRole('region', { name: 'Bảng phiên chép chính tả' });
-    expect(within(failedTable).getByText('⚠ Lookup failed')).toBeTruthy();
+    expect(within(failedTable).getByText('⚠ Không tra được')).toBeTruthy();
+    expect(within(failedTable).queryByText('⚠ Lookup failed')).toBeNull();
     expect(screen.getByText('Lookup học viên thất bại')).toBeTruthy();
   });
 });
