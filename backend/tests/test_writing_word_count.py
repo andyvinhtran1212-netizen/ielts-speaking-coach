@@ -158,3 +158,41 @@ def test_claim_and_skip_mock_writing_recount_stale_word_count(monkeypatch):
     assert skipped == {"ok": True, "essay_id": "e-stale", "grading_skipped": True}
     assert len(updates) == 1
     assert updates[0]["grading_skipped_by"] == "admin-1"
+
+
+def test_undelivered_mock_writing_task_states_agrees_with_min_word_gate_on_stale_count():
+    stale_149 = " ".join(["word"] * 149 + ["—"])
+    assert (
+        mock_exam_service.writing_meets_min_words(
+            {"task_type": "task1_academic", "essay_text": stale_149, "word_count": 150}
+        )
+        is False
+    )
+
+    sitting = {
+        "essay_task1_id": "e-stale-t1",
+        "essay_task2_id": "e-delivered-t2",
+        "writing_submission": {
+            "task1": {"text": stale_149, "word_count": 150},
+            "task2": {"text": " ".join(["word"] * 249 + ["—"]), "word_count": 250},
+        },
+    }
+    states = {
+        item["task"]: item
+        for item in mock_exam_service.writing_task_states(sitting, delivered={"e-delivered-t2"})
+    }
+    assert states["task1"] == {
+        "task": "task1",
+        "state": "too_short",
+        "word_count": 149,
+        "min_words": 150,
+        "essay_id": None,
+    }
+    # Already-delivered historical tasks keep their stored word_count untouched.
+    assert states["task2"] == {
+        "task": "task2",
+        "state": "delivered",
+        "word_count": 250,
+        "min_words": 250,
+        "essay_id": "e-delivered-t2",
+    }

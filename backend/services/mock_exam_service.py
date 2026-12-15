@@ -1885,17 +1885,24 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
     out = []
     for task in ("task1", "task2"):
         eid = ids[task]
+        is_delivered = bool(eid and str(eid) in delivered)
         blob = ws.get(task) or {}
-        wc = blob.get("word_count")
+        raw_text = blob.get("text")
+        has_text = isinstance(raw_text, str) and bool(raw_text.strip())
+        wc = (
+            _word_count(raw_text)
+            if (not is_delivered and has_text)
+            else blob.get("word_count")
+        )
         minimum = _WRITING_MIN_WORDS[task]
         # Did the student actually write anything? The essay id is NOT the test:
         # _promote_writing_essays is best-effort and returns without stamping one
         # (e.g. no students row), so text can sit on the sitting with no essay.
         # Calling that "missing" would tell the student they never submitted work
         # the row itself has captured (Codex review, PR #777).
-        wrote = bool(str(blob.get("text") or "").strip()) or bool(wc)
+        wrote = has_text or bool(wc)
 
-        if eid and str(eid) in delivered:
+        if is_delivered:
             state = "delivered"
         elif not wrote:
             state = "missing"
@@ -1911,7 +1918,7 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
             "min_words":  minimum,
             # only a readable essay gets an id — an unreadable one would be a
             # dead-end link (writing-result.html gates on 'delivered').
-            "essay_id":   str(eid) if (eid and str(eid) in delivered) else None,
+            "essay_id":   str(eid) if is_delivered else None,
         })
     return out
 
