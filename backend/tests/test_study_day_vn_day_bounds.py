@@ -96,6 +96,17 @@ def test_vn_day_bounds_preserves_full_datetime_lte_and_unset_inputs():
     assert short_lt is None
     assert short_lte == "2026-04-01T18:30:00-15:59"
 
+    # Naive basic ISO-8601, 9 ASCII fractional digits, and historical fixed +07:00 dates stay valid.
+    frac_gte, frac_lt, frac_lte = vn_day_bounds("20260401T120000", "20260401T120000.123456789Z")
+    assert frac_gte == "20260401T120000"
+    assert frac_lt is None
+    assert frac_lte == "20260401T120000.123456789Z"
+
+    ext_frac_gte, ext_frac_lt, ext_frac_lte = vn_day_bounds("2026-04-01T12:00:00.123456789+07:00", "1968-01-01")
+    assert ext_frac_gte == "2026-04-01T12:00:00.123456789+07:00"
+    assert ext_frac_lt == "1968-01-02T00:00:00+07:00"
+    assert ext_frac_lte is None
+
 
 @pytest.mark.parametrize(
     "bad_value",
@@ -117,6 +128,9 @@ def test_vn_day_bounds_preserves_full_datetime_lte_and_unset_inputs():
         "2026-04-01T10:00:00-00:60",
         "20260401T120000+1600",
         "20260401T120000+0060",
+        "20260401T120000.123456٧Z",
+        "2026-04-01T12:00:00.123456٧Z",
+        "٢٠٢٦-٠٤-٠١",
         "20260229T120000Z",
         "   ",
         "2026-04-01 ",

@@ -227,17 +227,38 @@ def test_date_range_preserves_full_datetime_and_rejects_invalid_with_400(monkeyp
     assert ("started_at", "20260430T120000Z") in rec_basic["lte"]
     assert "lt" not in rec_basic
 
-    for bad_from_val in ("2026/04/01", "2026-04-01T12:00:00+16:00", "2026-04-01T12:00:00+00:60"):
+    rec_frac = _patch(monkeypatch, data=[], count=0)
+    _call(date_from="20260401T120000.123456789Z", date_to="2026-04-30T12:00:00.123456789+07:00")
+    assert ("started_at", "20260401T120000.123456789Z") in rec_frac["gte"]
+    assert ("started_at", "2026-04-30T12:00:00.123456789+07:00") in rec_frac["lte"]
+
+    for bad_from_val in (
+        "2026/04/01",
+        "2026-04-01T12:00:00+16:00",
+        "2026-04-01T12:00:00+00:60",
+        "20260401T120000.123456٧Z",
+        "2026-04-01T12:00:00.123456٧Z",
+    ):
+        rec_bad = _patch(monkeypatch, data=[], count=0)
         with pytest.raises(HTTPException) as bad_from:
             _call(date_from=bad_from_val)
         assert bad_from.value.status_code == 400
         assert "date_from" in str(bad_from.value.detail)
+        assert rec_bad == {}
 
-    for bad_to_val in ("2026-02-29", "2026-04-01T12:00:00-16:00", "2026-04-01T12:00:00+00:60"):
+    for bad_to_val in (
+        "2026-02-29",
+        "2026-04-01T12:00:00-16:00",
+        "2026-04-01T12:00:00+00:60",
+        "20260401T120000.123456٧Z",
+        "2026-04-01T12:00:00.123456٧Z",
+    ):
+        rec_bad = _patch(monkeypatch, data=[], count=0)
         with pytest.raises(HTTPException) as bad_to:
             _call(date_to=bad_to_val)
         assert bad_to.value.status_code == 400
         assert "date_to" in str(bad_to.value.detail)
+        assert rec_bad == {}
 
 
 # ── Sort directions ──────────────────────────────────────────────────────────

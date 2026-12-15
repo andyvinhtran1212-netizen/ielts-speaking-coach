@@ -404,9 +404,13 @@ def test_session_list_date_filter_uses_vn_bounds_and_validates_inputs(monkeypatc
         ({"date_from": "bad-date"}, "date_from"),
         ({"date_from": "2026-04-01T12:00:00+16:00"}, "date_from"),
         ({"date_from": "2026-04-01T12:00:00+00:60"}, "date_from"),
+        ({"date_from": "20260401T120000.123456٧Z"}, "date_from"),
+        ({"date_from": "2026-04-01T12:00:00.123456٧Z"}, "date_from"),
         ({"date_to": "2026-02-29"}, "date_to"),
         ({"date_to": "2026-04-01T12:00:00-16:00"}, "date_to"),
         ({"date_to": "2026-04-01T12:00:00+00:60"}, "date_to"),
+        ({"date_to": "20260401T120000.123456٧Z"}, "date_to"),
+        ({"date_to": "2026-04-01T12:00:00.123456٧Z"}, "date_to"),
     ):
         try:
             asyncio.run(admin.admin_list_sessions(

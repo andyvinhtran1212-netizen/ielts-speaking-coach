@@ -143,15 +143,18 @@ def vn_next_midnight(now: Optional[datetime] = None) -> datetime:
     return datetime.combine(day, time.min, VN_TZ)
 
 
-_PURE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_PURE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
 _TZ_OFFSET_RE = r"(?:[Zz]|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)"
 _EXTENDED_DATETIME_RE = re.compile(
-    rf"^\d{{4}}-\d{{2}}-\d{{2}}[Tt ]\d{{2}}:\d{{2}}(?::\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$"
+    rf"^\d{{4}}-\d{{2}}-\d{{2}}[Tt ]\d{{2}}:\d{{2}}(?::\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$",
+    re.ASCII,
 )
 _BASIC_DATETIME_RE = re.compile(
-    rf"^\d{{8}}[Tt](\d{{4}})(\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$"
+    rf"^\d{{8}}[Tt](\d{{4}})(\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$",
+    re.ASCII,
 )
 _MAX_PG_TZ_OFFSET = timedelta(hours=15, minutes=59)
+_VN_FIXED_TZ = timezone(timedelta(hours=7))
 
 
 class VnDayBounds(NamedTuple):
@@ -181,7 +184,7 @@ def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[
         if "." in probe:
             head, tail = probe.split(".", 1)
             frac_end = 0
-            while frac_end < len(tail) and tail[frac_end].isdigit():
+            while frac_end < len(tail) and "0" <= tail[frac_end] <= "9":
                 frac_end += 1
             if frac_end > 6:
                 probe = f"{head}.{tail[:6]}{tail[frac_end:]}"
@@ -236,7 +239,7 @@ def vn_day_bounds(
             )
         pure_from, dt_from = _parse_filter_date_or_datetime(date_from, "date_from")
         if pure_from is not None:
-            gte_bound = datetime.combine(pure_from, time.min, VN_TZ).isoformat()
+            gte_bound = datetime.combine(pure_from, time.min, _VN_FIXED_TZ).isoformat()
         else:
             gte_bound = dt_from
 
@@ -255,7 +258,7 @@ def vn_day_bounds(
                     status_code=400,
                     detail="date_to vượt quá giới hạn ngày hợp lệ.",
                 ) from None
-            lt_bound = datetime.combine(next_day, time.min, VN_TZ).isoformat()
+            lt_bound = datetime.combine(next_day, time.min, _VN_FIXED_TZ).isoformat()
         else:
             lte_bound = dt_to
 
