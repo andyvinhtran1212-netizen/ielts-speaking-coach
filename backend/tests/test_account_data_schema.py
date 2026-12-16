@@ -179,3 +179,81 @@ def test_rollback_refuses_while_anything_is_stored(pg):
     pg(f"INSERT INTO storage.objects (bucket_id, name) VALUES ('account-exports', '{U1}/x/y.zip');")
     assert "account-exports still has objects" in _fails(pg, DOWN)
     assert _one(pg, "SELECT to_regclass('public.account_data_exports') IS NOT NULL") == "t"
+
+
+def test_rollback_handles_supabase_protect_delete_trigger_and_reapplies(pg):
+    """Managed Supabase PG17 installs storage.protect_delete() on storage.buckets,
+    raising SQLSTATE 42501 on direct SQL DELETE. Rollback must still enforce empty
+    tables/objects, drop tables + storage.objects policy, emit a NOTICE instead of
+    aborting on 42501, allow clean forward re-apply, and still fail closed on
+    unrelated errors.
+    """
+    pg(SQL)
+    pg("""
+        CREATE OR REPLACE FUNCTION storage.protect_delete()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+            IF COALESCE(current_setting('storage.allow_delete_query', true), 'false') <> 'true' THEN
+                RAISE EXCEPTION USING
+                    ERRCODE = '42501',
+                    MESSAGE = 'Direct deletion from storage tables is not allowed. Use the Storage API instead.';
+            END IF;
+            RETURN OLD;
+        END;
+        $$;
+        CREATE TRIGGER protect_bucket_delete
+            BEFORE DELETE ON storage.buckets
+            FOR EACH ROW EXECUTE FUNCTION storage.protect_delete();
+    """)
+
+    # Non-empty bucket still aborts rollback before touching tables.
+    pg(f"INSERT INTO storage.objects (bucket_id, name) VALUES ('account-exports', '{U1}/x/y.zip');")
+    assert "account-exports still has objects" in _fails(pg, DOWN)
+    assert _one(pg, "SELECT to_regclass('public.account_data_exports') IS NOT NULL") == "t"
+    pg("DELETE FROM storage.objects WHERE bucket_id = 'account-exports';")
+
+    # Empty tables + empty bucket: rollback succeeds, emits NOTICE, drops tables & policy.
+    res = pg(DOWN)
+    assert "Supabase Storage API" in res.stderr
+    assert _one(
+        pg,
+        "SELECT to_regclass('public.account_deletion_requests') IS NULL "
+        "AND to_regclass('public.account_data_exports') IS NULL "
+        "AND NOT EXISTS ("
+        "    SELECT 1 FROM pg_policy "
+        "     WHERE polrelid = 'storage.objects'::regclass "
+        "       AND polname = 'account_exports_backend_only'"
+        ")",
+    ) == "t"
+    # Empty bucket row remains private; other buckets untouched.
+    assert _one(pg, "SELECT public::text FROM storage.buckets WHERE id = 'account-exports'") == "false"
+    assert _one(pg, "SELECT file_size_limit FROM storage.buckets WHERE id = 'audio-responses'") == "52428800"
+
+    # Forward migration 500 re-applies cleanly (G1-3 T_reapply) with the leftover empty bucket row.
+    pg(SQL)
+    assert _one(
+        pg,
+        "SELECT to_regclass('public.account_deletion_requests') IS NOT NULL "
+        "AND to_regclass('public.account_data_exports') IS NOT NULL "
+        "AND EXISTS ("
+        "    SELECT 1 FROM pg_policy "
+        "     WHERE polrelid = 'storage.objects'::regclass "
+        "       AND polname = 'account_exports_backend_only'"
+        ")",
+    ) == "t"
+
+    # Unrelated errors during bucket deletion must NOT be swallowed.
+    pg("""
+        CREATE OR REPLACE FUNCTION storage.protect_delete()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+            RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'unexpected storage bucket error';
+        END;
+        $$;
+    """)
+    assert "unexpected storage bucket error" in _fails(pg, DOWN)
+    assert _one(pg, "SELECT to_regclass('public.account_deletion_requests') IS NOT NULL") == "t"
