@@ -36,6 +36,15 @@ import {
   updateMistakeEntry,
   validateMistakeEntry,
 } from '@/lib/admin-writing-grade-model.mjs';
+import { liveHref } from '@/lib/admin-todo-model.mjs';
+import {
+  buildLearnerWritingContextView,
+  learnerRefForDetail,
+  learnerWritingAttemptsPath,
+  learnerWritingProfileHref,
+  shouldShowLearnerWritingContext,
+  type LearnerWritingContextParsed,
+} from '@/lib/admin-writing-learner-context-model.mjs';
 import { normalizeWritingNavigation, writingNavigationHref, writingQueueSearch } from '@/lib/admin-writing-navigation-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -512,7 +521,170 @@ function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: Instru
   );
 }
 
-export function AdminWritingGradeBehavior() {
+type LearnerContextState =
+  | { phase: 'idle' }
+  | { phase: 'loading' }
+  | { phase: 'error'; message: string }
+  | { phase: 'ready'; data: Extract<LearnerWritingContextParsed, { ok: true }> };
+
+function LearnerWritingContextPanel({
+  detail,
+  resolveLiveHref = liveHref,
+}: {
+  detail: any;
+  resolveLiveHref?: (href: string | null) => string | null;
+}) {
+  const [state, setState] = useState<LearnerContextState>({ phase: 'idle' });
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
+  const autoOpenedRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const loadedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const reqEpochRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const visible = shouldShowLearnerWritingContext(detail);
+  const learnerRef = learnerRefForDetail(detail);
+  const attemptsPath = learnerWritingAttemptsPath(detail);
+  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref });
+
+  const fetchContext = useCallback(async (manualRetry = false) => {
+    if (!attemptsPath || inFlightRef.current || loadedRef.current) return;
+    if (!manualRetry && autoOpenedRef.current) return;
+    autoOpenedRef.current = true;
+    inFlightRef.current = true;
+    const reqId = ++reqEpochRef.current;
+    setState({ phase: 'loading' });
+    try {
+      const payload = await window.api.get<unknown>(attemptsPath);
+      if (!mountedRef.current || reqEpochRef.current !== reqId) return;
+      const parsed = buildLearnerWritingContextView(payload, {
+        currentEssayId: String(detail?.id ?? ''),
+        learnerRef,
+        resolveLiveHref,
+      });
+      inFlightRef.current = false;
+      if (!parsed.ok) {
+        setState({ phase: 'error', message: parsed.errorMessage });
+        return;
+      }
+      loadedRef.current = true;
+      setState({ phase: 'ready', data: parsed });
+    } catch (caught) {
+      if (!mountedRef.current || reqEpochRef.current !== reqId) return;
+      inFlightRef.current = false;
+      setState({ phase: 'error', message: `Chưa tải được bài trước: ${messageOf(caught)}` });
+    }
+  }, [attemptsPath, detail?.id, learnerRef, resolveLiveHref]);
+
+  if (!visible) return null;
+
+  const summaryNote =
+    state.phase === 'loading'
+      ? 'Đang tải…'
+      : state.phase === 'error'
+        ? 'Chưa tải được'
+        : state.phase === 'ready'
+          ? state.data.summaryText
+          : 'Mở để xem tối đa 3 bài gần nhất và lỗi lặp';
+
+  return (
+    <details
+      ref={detailsRef}
+      id="learner-writing-context"
+      className="learner-context-details"
+      onToggle={(event) => {
+        if (event.currentTarget.open) {
+          void fetchContext();
+        }
+      }}
+    >
+      <summary
+        className="learner-context-summary"
+        onClick={() => {
+          queueMicrotask(() => {
+            if (detailsRef.current?.open) {
+              void fetchContext();
+            }
+          });
+        }}
+      >
+        <span className="learner-context-title">Bài trước của học viên này</span>
+        <span className="learner-context-summary-note">{summaryNote}</span>
+      </summary>
+      <div className="learner-context-body">
+        {profileLink ? (
+          <div className="learner-context-head">
+            <a className="learner-context-profile-link" href={profileLink}>Mở hồ sơ học viên</a>
+          </div>
+        ) : null}
+        {state.phase === 'loading' ? (
+          <p className="learner-context-note" role="status">Đang tải bài trước…</p>
+        ) : state.phase === 'error' ? (
+          <div className="learner-context-error" role="alert">
+            <span>{state.message}</span>
+            <button className="btn" type="button" onClick={() => void fetchContext(true)}>Thử lại</button>
+          </div>
+        ) : state.phase === 'ready' ? (
+          <>
+            {state.data.isFirstEssay ? (
+              <p className="learner-context-empty">Đây là bài đầu tiên của học viên này.</p>
+            ) : (
+              <ul className="learner-context-list">
+                {state.data.priorEssays.map((row) => (
+                  <li key={row.id} className="learner-context-item">
+                    <span className="learner-context-date">{row.dateLabel}</span>
+                    <span className="learner-context-task">{row.taskLabel}</span>
+                    <span className="pill" data-state={row.state}>{row.stateLabel}</span>
+                    {row.bandText ? <strong className="learner-context-band">{row.bandText}</strong> : null}
+                    {row.openHref ? (
+                      <a
+                        className="learner-context-open-link"
+                        href={row.openHref}
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        Mở bài ↗
+                      </a>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {state.data.repeatedErrors.length > 0 ? (
+              <div className="learner-context-repeated">
+                <span className="learner-context-repeated-label">Lỗi lặp gần đây:</span>
+                <div className="learner-context-repeated-list">
+                  {state.data.repeatedErrors.map((err, idx) => (
+                    <span key={`${err.mistakeType}:${err.criterion ?? ''}:${idx}`} className="learner-context-repeated-chip">
+                      <span className="mistake-type-badge">{err.mistakeType}</span>
+                      {err.criterion ? <span className="mistake-criterion">{err.criterion}</span> : null}
+                      {err.count != null ? <span className="learner-context-error-count">×{err.count}</span> : null}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : state.data.repeatedErrorsFailed ? (
+              <p className="learner-context-note">Chưa đọc được lỗi lặp gần đây.</p>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
+export function AdminWritingGradeBehavior({
+  resolveLiveHref = liveHref,
+}: {
+  resolveLiveHref?: (href: string | null) => string | null;
+} = {}) {
   const admin = useAdminProfile();
   const params = useSearchParams();
   const essayId = params?.get('id') || params?.get('essay_id') || '';
@@ -1169,6 +1341,7 @@ export function AdminWritingGradeBehavior() {
 
       <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
       <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
+      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveLiveHref} />
 
       <div className="grade-body">
         {!blindActive ? (
