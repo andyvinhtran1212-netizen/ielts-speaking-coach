@@ -19,9 +19,18 @@ _BANK_UUID = UUID(_BANK_ID)
 
 
 class _FakeDbError(Exception):
-    def __init__(self, message: str, *, code: str | None = None):
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        details: str | None = None,
+    ):
+        rendered = message if not details else f"{message} | details={details}"
+        super().__init__(rendered)
+        self.message = message
         self.code = code
+        self.details = details
 
 
 class _GuardBuilder:
@@ -281,7 +290,28 @@ def test_delete_bank_tolerates_unapplied_506_course_lessons_but_fails_closed_oth
     assert exc_409.value.status_code == 409
     assert not any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in in_use_client.calls)
 
-    # (b) course_lessons timeout / network error -> fails closed with 503.
+    # (b) course_lessons missing-COLUMN errors (42703 / PGRST204) -> MUST fail closed with 503!
+    for col_err in (
+        _FakeDbError(
+            "Could not find the 'practice_bank_id' column of 'course_lessons' in the schema cache",
+            code="PGRST204",
+        ),
+        _FakeDbError(
+            'column course_lessons.practice_bank_id does not exist',
+            code="42703",
+        ),
+    ):
+        col_client = _GuardClient(
+            {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
+            table_errors={"course_lessons": col_err},
+        )
+        _patch(monkeypatch, col_client)
+        with pytest.raises(HTTPException) as exc_col:
+            asyncio.run(admin_quiz.delete_bank(_BANK_UUID, authorization="Bearer x"))
+        assert exc_col.value.status_code == 503
+        assert not any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in col_client.calls)
+
+    # (c) course_lessons timeout / network error -> fails closed with 503.
     timeout_client = _GuardClient(
         {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
         table_errors={"course_lessons": RuntimeError("postgrest read timeout on course_lessons")},
@@ -292,12 +322,28 @@ def test_delete_bank_tolerates_unapplied_506_course_lessons_but_fails_closed_oth
     assert exc_timeout.value.status_code == 503
     assert not any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in timeout_client.calls)
 
-    # (c) baseline quiz_sessions missing-relation error -> fails closed with 503.
+
+@pytest.mark.parametrize(
+    "baseline_table",
+    [
+        "quiz_sessions",
+        "quiz_attempts",
+        "quiz_word_stats",
+        "course_section_submissions",
+        "course_writing_submissions",
+        "course_pronunciation_submissions",
+        "course_writing_drafts",
+        "class_assignments",
+    ],
+)
+def test_delete_bank_returns_503_on_missing_relation_for_every_baseline_table(
+    monkeypatch, baseline_table
+):
     baseline_missing_client = _GuardClient(
         {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
         table_errors={
-            "quiz_sessions": _FakeDbError(
-                'relation "public.quiz_sessions" does not exist',
+            baseline_table: _FakeDbError(
+                f'relation "public.{baseline_table}" does not exist',
                 code="42P01",
             )
         },

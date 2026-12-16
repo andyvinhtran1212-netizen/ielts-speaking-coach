@@ -9,6 +9,7 @@ every name; tests patch ``routers.listening``, never this module (see __init__.p
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from typing import Any, Literal, Optional
 from fastapi import (
@@ -558,14 +559,52 @@ def _map_listening_hard_delete_db_conflict(exc: Exception) -> HTTPException | No
     return None
 
 
+_MISSING_HARD_DELETE_RPC_PATTERNS = (
+    re.compile(
+        r"could not find the function (?:[a-z0-9_]+\.)?fn_hard_delete_listening_test\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"function (?:[a-z0-9_]+\.)?fn_hard_delete_listening_test\s*\([^)]*\)\s*does not exist",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _primary_listening_db_error_code_and_message(exc: Exception) -> tuple[str, str]:
+    code = str(getattr(exc, "code", "") or "").strip().upper()
+    msg_attr = getattr(exc, "message", None)
+    first_arg = exc.args[0] if getattr(exc, "args", None) else None
+    if isinstance(first_arg, dict):
+        if not code:
+            code = str(first_arg.get("code") or "").strip().upper()
+        raw_msg = str(first_arg.get("message") or "")
+    elif isinstance(msg_attr, str) and msg_attr.strip():
+        raw_msg = msg_attr
+    else:
+        raw_msg = str(first_arg if first_arg is not None else exc)
+    primary_lines: list[str] = []
+    for line in raw_msg.splitlines():
+        if line.lstrip().upper().startswith(("DETAIL:", "HINT:", "CONTEXT:")):
+            break
+        primary_lines.append(line)
+    return code, " ".join(primary_lines).strip()
+
+
 def _is_missing_hard_delete_rpc_error(exc: Exception) -> bool:
-    code = str(getattr(exc, "code", "") or "")
-    text = str(exc)
-    if "fn_hard_delete_listening_test" not in text:
+    code, primary = _primary_listening_db_error_code_and_message(exc)
+    lowered = primary.lower()
+    if code:
+        if code == "PGRST202":
+            return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[0].search(primary))
+        if code == "42883":
+            return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[1].search(primary))
         return False
-    if code in {"PGRST202", "42883"}:
-        return True
-    return "Could not find the function" in text or "does not exist" in text
+    if "pgrst202" in lowered or "could not find the function" in lowered:
+        return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[0].search(primary))
+    if "42883" in lowered:
+        return bool(_MISSING_HARD_DELETE_RPC_PATTERNS[1].search(primary))
+    return False
 
 
 def _delete_listening_test_row_sync(test_id: str) -> bool:

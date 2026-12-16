@@ -759,7 +759,7 @@ def test_hard_delete_blocks_when_content_package_id_is_set(monkeypatch):
         ),
         (
             'ERROR: 23503: violates foreign key constraint "class_assignment_activities_test_id_fkey"',
-            "Lưu trữ toàn bundle",
+            "kỳ thi thử",
         ),
         (
             "ERROR: 40001: could not serialize access due to concurrent update",
@@ -983,8 +983,18 @@ def test_hard_delete_rpc_zero_row_false_raises_404_without_touching_storage_and_
 
     class _WrongFnMissingRpc:
         def execute(self):
-            err = RuntimeError("function public.fn_lock_mock_paper(text, uuid) does not exist")
+            # Simulate PostgREST / PostgreSQL 42883 raised INSIDE fn_hard_delete_listening_test
+            # where details/CONTEXT names fn_hard_delete_listening_test(uuid) as the outer frame!
+            err = RuntimeError(
+                {
+                    "code": "42883",
+                    "message": "function public.fn_lock_mock_paper(text, uuid) does not exist",
+                    "details": "PL/pgSQL function public.fn_hard_delete_listening_test(uuid) line 12 at PERFORM",
+                }
+            )
             err.code = "42883"  # type: ignore[attr-defined]
+            err.message = "function public.fn_lock_mock_paper(text, uuid) does not exist"  # type: ignore[attr-defined]
+            err.details = "PL/pgSQL function public.fn_hard_delete_listening_test(uuid) line 12 at PERFORM"  # type: ignore[attr-defined]
             raise err
 
     monkeypatch.setattr(fake2, "rpc", lambda fn, params=None: _WrongFnMissingRpc())
@@ -994,6 +1004,25 @@ def test_hard_delete_rpc_zero_row_false_raises_404_without_touching_storage_and_
         ))
     assert len(fake2.tables["listening_tests"]) == 1
     assert fake2.removed_storage == []
+    assert not any(ev[0] == "delete" for ev in fake2.events)
+
+    class _MultilineContext42883Rpc:
+        def execute(self):
+            err = RuntimeError(
+                "ERROR: function public.fn_lock_mock_paper(text, uuid) does not exist\n"
+                "CONTEXT: PL/pgSQL function public.fn_hard_delete_listening_test(uuid) line 12 at PERFORM"
+            )
+            err.code = "42883"  # type: ignore[attr-defined]
+            raise err
+
+    monkeypatch.setattr(fake2, "rpc", lambda fn, params=None: _MultilineContext42883Rpc())
+    with pytest.raises(RuntimeError, match="fn_lock_mock_paper"):
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t2["id"], authorization=authz2,
+        ))
+    assert len(fake2.tables["listening_tests"]) == 1
+    assert fake2.removed_storage == []
+    assert not any(ev[0] == "delete" for ev in fake2.events)
 
     class _Pg42883MissingRpc:
         def execute(self):

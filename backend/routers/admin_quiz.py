@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import json
 import asyncio
+import re
 from uuid import UUID
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
@@ -27,7 +28,6 @@ from starlette.concurrency import run_in_threadpool
 
 from database import supabase_admin
 from routers.admin import require_admin
-from services import study_day
 from services.async_pg_engine import create_asyncpg_engine
 from services.quiz_import import PublishState, import_quiz_file
 from models.grammar_quiz_revisions import (
@@ -324,6 +324,19 @@ _BANK_DELETE_USAGE_CHECKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] =
 # ONLY for `course_lessons` while still failing closed (503) on any other error
 # or on missing-relation errors for the 8 baseline tables.
 _OPTIONAL_BANK_DELETE_USAGE_TABLES: frozenset[str] = frozenset({"course_lessons"})
+_MISSING_OPTIONAL_TABLE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    tbl: (
+        re.compile(
+            rf"could not find the table ['\"](?:[a-z0-9_]+\.)?{re.escape(tbl)}['\"]",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            rf"relation ['\"](?:[a-z0-9_]+\.)?{re.escape(tbl)}['\"] does not exist",
+            re.IGNORECASE,
+        ),
+    )
+    for tbl in _OPTIONAL_BANK_DELETE_USAGE_TABLES
+}
 _BANK_DELETE_FK_MARKERS = (
     "quiz_bank_in_use",
     "class_assignment_content_locks_quiz_bank_id_fkey",
@@ -356,6 +369,43 @@ def _is_bank_in_use_db_error(exc: Exception) -> bool:
     return "23503" in text and "violates foreign key constraint" in text
 
 
+def _primary_quiz_db_error_code_and_message(exc: Exception) -> tuple[str, str]:
+    code = str(getattr(exc, "code", "") or "").strip().upper()
+    msg_attr = getattr(exc, "message", None)
+    first_arg = exc.args[0] if getattr(exc, "args", None) else None
+    if isinstance(first_arg, dict):
+        if not code:
+            code = str(first_arg.get("code") or "").strip().upper()
+        raw_msg = str(first_arg.get("message") or "")
+    elif isinstance(msg_attr, str) and msg_attr.strip():
+        raw_msg = msg_attr
+    else:
+        raw_msg = str(first_arg if first_arg is not None else exc)
+    primary_lines: list[str] = []
+    for line in raw_msg.splitlines():
+        if line.lstrip().upper().startswith(("DETAIL:", "HINT:", "CONTEXT:")):
+            break
+        primary_lines.append(line)
+    return code, " ".join(primary_lines).strip()
+
+
+def _is_missing_optional_table_error(exc: Exception, table: str) -> bool:
+    if table not in _OPTIONAL_BANK_DELETE_USAGE_TABLES:
+        return False
+    code, primary = _primary_quiz_db_error_code_and_message(exc)
+    lowered = primary.lower()
+    if (
+        code in {"42703", "PGRST204"}
+        or "column" in lowered
+        or "42703" in lowered
+        or "pgrst204" in lowered
+    ):
+        return False
+    if code and code not in {"42P01", "PGRST205"}:
+        return False
+    return any(p.search(primary) for p in _MISSING_OPTIONAL_TABLE_PATTERNS.get(table, ()))
+
+
 def _check_bank_unused(bank_id_str: str) -> None:
     """Fail closed with 409 if any learner/course/class table still references the bank,
     or 503 if any check query fails (N-1 precheck; migration 517 closes the concurrent race)."""
@@ -366,14 +416,7 @@ def _check_bank_unused(bank_id_str: str) -> None:
                 query = query.eq(col, bank_id_str if val == "{bank_id}" else val)
             used = (query.limit(1).execute().data) or []
         except Exception as exc:  # noqa: BLE001
-            if (
-                table in _OPTIONAL_BANK_DELETE_USAGE_TABLES
-                and (
-                    study_day.is_missing_relation_error(exc)
-                    or str(getattr(exc, "code", "") or "").upper() in {"42P01", "PGRST205"}
-                )
-                and table in str(exc).lower()
-            ):
+            if _is_missing_optional_table_error(exc, table):
                 continue
             logger.error(
                 "[admin-quiz] delete bank usage check failed on %s for %s: %s",

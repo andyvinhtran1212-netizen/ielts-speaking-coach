@@ -738,8 +738,7 @@ def test_fn_hard_delete_listening_test_with_migration_306_advisory_lock_never_de
         observer = await asyncpg.connect(DB)
         del_task = None
         try:
-            for conn in (conn2, conn3):
-                await conn.execute("SET ROLE service_role")
+            await conn2.execute("SET ROLE service_role")
             tx1 = conn1.transaction()
             await tx1.start()
             await conn1.execute(f"SELECT {s306}.fn_lock_mock_paper('listening', '{t_order}')")
@@ -760,25 +759,21 @@ def test_fn_hard_delete_listening_test_with_migration_306_advisory_lock_never_de
                 await asyncio.sleep(0.01)
             assert waited_advisory, "fn_hard_delete_listening_test did not block on advisory lock first"
 
+            # Prove in a single privileged conn3 transaction (while observer stays
+            # read-only on pg_stat_activity) that neither listening_tests nor the
+            # expired class_assignment_content_locks row was locked/deleted yet!
             tx3 = conn3.transaction()
             await tx3.start()
-            # Prove neither listening_tests nor the expired class_assignment_content_locks row was locked yet!
             got_test = await conn3.fetchval(
                 f"SELECT id::text FROM {s306}.listening_tests WHERE id = '{t_order}' FOR KEY SHARE NOWAIT"
             )
-            assert got_test == t_order
-            await tx3.rollback()
-
-            # Also verify via superuser observer that the expired lock row in class_assignment_content_locks
-            # has NOT been locked/deleted by trg_guard_listening_test_delete_references while conn2 waits!
-            tx_obs = observer.transaction()
-            await tx_obs.start()
-            got_lock_row = await observer.fetchval(
+            got_lock_row = await conn3.fetchval(
                 f"SELECT assignment_id::text FROM {s306}.class_assignment_content_locks "
                 f"WHERE assignment_id = '{a_order}' FOR UPDATE NOWAIT"
             )
+            assert got_test == t_order
             assert got_lock_row == a_order
-            await tx_obs.rollback()
+            await tx3.rollback()
 
             await tx1.rollback()
             deleted = await asyncio.wait_for(del_task, timeout=5)
