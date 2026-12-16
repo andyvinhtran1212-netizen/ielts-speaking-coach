@@ -39,11 +39,7 @@ BEGIN
         DELETE FROM storage.buckets WHERE id = 'account-exports';
     EXCEPTION
         WHEN insufficient_privilege THEN
-            bucket_delete_blocked := true;
-            RAISE NOTICE 'storage.buckets direct delete blocked (%); delete empty bucket account-exports via Supabase Storage API or Dashboard.', SQLERRM;
-        WHEN raise_exception THEN
-            IF SQLERRM ILIKE '%Direct deletion from storage tables is not allowed%'
-               OR SQLERRM ILIKE '%protect_delete%' THEN
+            IF SQLERRM ILIKE '%Direct deletion from storage tables is not allowed%' THEN
                 bucket_delete_blocked := true;
                 RAISE NOTICE 'storage.buckets direct delete blocked (%); delete empty bucket account-exports via Supabase Storage API or Dashboard.', SQLERRM;
             ELSE

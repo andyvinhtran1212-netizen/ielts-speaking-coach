@@ -200,12 +200,12 @@ def test_rollback_handles_supabase_protect_delete_trigger_and_reapplies(pg):
                     ERRCODE = '42501',
                     MESSAGE = 'Direct deletion from storage tables is not allowed. Use the Storage API instead.';
             END IF;
-            RETURN OLD;
+            RETURN NULL;
         END;
         $$;
-        CREATE TRIGGER protect_bucket_delete
+        CREATE TRIGGER protect_buckets_delete
             BEFORE DELETE ON storage.buckets
-            FOR EACH ROW EXECUTE FUNCTION storage.protect_delete();
+            FOR EACH STATEMENT EXECUTE FUNCTION storage.protect_delete();
     """)
 
     # Non-empty bucket still aborts rollback before touching tables.
@@ -244,7 +244,29 @@ def test_rollback_handles_supabase_protect_delete_trigger_and_reapplies(pg):
         ")",
     ) == "t"
 
-    # Unrelated errors during bucket deletion must NOT be swallowed.
+    # Unrelated 42501 (e.g. missing privilege / RLS) and 55000 errors must NOT be swallowed.
+    pg("""
+        CREATE OR REPLACE FUNCTION storage.protect_delete()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        AS $$
+        BEGIN
+            RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'permission denied for table buckets';
+        END;
+        $$;
+    """)
+    assert "permission denied for table buckets" in _fails(pg, DOWN)
+    assert _one(
+        pg,
+        "SELECT to_regclass('public.account_deletion_requests') IS NOT NULL "
+        "AND to_regclass('public.account_data_exports') IS NOT NULL "
+        "AND EXISTS ("
+        "    SELECT 1 FROM pg_policy "
+        "     WHERE polrelid = 'storage.objects'::regclass "
+        "       AND polname = 'account_exports_backend_only'"
+        ")",
+    ) == "t"
+
     pg("""
         CREATE OR REPLACE FUNCTION storage.protect_delete()
         RETURNS trigger
@@ -256,4 +278,13 @@ def test_rollback_handles_supabase_protect_delete_trigger_and_reapplies(pg):
         $$;
     """)
     assert "unexpected storage bucket error" in _fails(pg, DOWN)
-    assert _one(pg, "SELECT to_regclass('public.account_deletion_requests') IS NOT NULL") == "t"
+    assert _one(
+        pg,
+        "SELECT to_regclass('public.account_deletion_requests') IS NOT NULL "
+        "AND to_regclass('public.account_data_exports') IS NOT NULL "
+        "AND EXISTS ("
+        "    SELECT 1 FROM pg_policy "
+        "     WHERE polrelid = 'storage.objects'::regclass "
+        "       AND polname = 'account_exports_backend_only'"
+        ")",
+    ) == "t"
