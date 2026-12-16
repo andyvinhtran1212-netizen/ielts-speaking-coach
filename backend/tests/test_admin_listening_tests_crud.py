@@ -137,6 +137,7 @@ class _Query:
             keep = [r for r in rows if not self._match(r)]
             removed = [r for r in rows if self._match(r)]
             self.fake.tables[self.name] = keep
+            self.fake.events.append(("delete", self.name))
             return _Resp(removed)
         # select
         matched = [r for r in rows if self._match(r)]
@@ -161,6 +162,7 @@ class _FakeStorageBucket:
     def remove(self, paths):
         for p in paths:
             self.fake.removed_storage.append((self.name, p))
+            self.fake.events.append(("storage_remove", p))
         return {"data": [{"name": p} for p in paths]}
 
 
@@ -176,8 +178,12 @@ class _FakeAdmin:
             "listening_content":  [],
             "listening_exercises": [],
             "listening_test_attempts": [],
+            "dictation_attempts": [],
+            "listening_attempts": [],
+            "class_assignments": [],
         }
         self.removed_storage: list[tuple[str, str]] = []
+        self.events: list[tuple[str, str]] = []
         self.storage = _FakeStorage(self)
 
     def table(self, name):
@@ -549,21 +555,360 @@ def test_hard_delete_removes_test_row(monkeypatch):
 
 def test_hard_delete_cascade_counts_match_seed(monkeypatch):
     fake, authz = _patch(monkeypatch)
-    t = _seed_test(fake)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
     s1 = _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
     s2 = _seed_section(fake, t["id"], 2, audio_path=None)
     _seed_exercise(fake, s1["id"])
     _seed_exercise(fake, s1["id"])
     _seed_exercise(fake, s2["id"])
-    _seed_attempt(fake, t["id"])
-    _seed_attempt(fake, t["id"])
 
     out = _run(listening_router.admin_hard_delete_listening_test(
         test_id=t["id"], authorization=authz,
     ))
     assert out["cascade_count"]["content"]   == 2
     assert out["cascade_count"]["exercises"] == 3
-    assert out["cascade_count"]["attempts"]  == 2
+    assert out["cascade_count"]["attempts"]  == 0
+    delete_idx = fake.events.index(("delete", "listening_tests"))
+    storage_indices = [i for i, ev in enumerate(fake.events) if ev[0] == "storage_remove"]
+    assert len(storage_indices) == 2
+    assert all(delete_idx < idx for idx in storage_indices)
+
+
+def test_hard_delete_blocks_when_listening_test_attempts_exist(monkeypatch):
+    """(a) listening_test_attempts row -> 409; no DB delete, no storage.remove."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+    _seed_attempt(fake, t["id"])
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "Lưu trữ toàn bundle" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    assert not any(ev[0] == "delete" for ev in fake.events)
+
+
+def test_hard_delete_blocks_when_dictation_attempts_exist(monkeypatch):
+    """(b) dictation_attempts row -> 409; no DB delete, no storage.remove."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+    fake.tables["dictation_attempts"].append({
+        "id": str(uuid4()),
+        "test_id": t["id"],
+        "user_id": str(uuid4()),
+    })
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "Lưu trữ toàn bundle" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    assert not any(ev[0] == "delete" for ev in fake.events)
+
+
+def test_hard_delete_blocks_when_listening_attempts_exist_on_exercise(monkeypatch):
+    """(c) listening_attempts row on an exercise -> 409; no DB delete, no storage.remove."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    s1 = _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+    ex = _seed_exercise(fake, s1["id"])
+    fake.tables["listening_attempts"].append({
+        "id": str(uuid4()),
+        "exercise_id": ex["id"],
+        "user_id": str(uuid4()),
+    })
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "Lưu trữ toàn bundle" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    assert not any(ev[0] == "delete" for ev in fake.events)
+
+
+def test_hard_delete_returns_503_when_attempt_check_fails(monkeypatch):
+    """(d) Attempt read failure -> 503 fail-closed; no DB delete, no storage.remove."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+
+    orig_execute = _Query.execute
+
+    def _failing_execute(self):
+        if self.name == "dictation_attempts" and self._mode == "select":
+            raise RuntimeError("db read timeout")
+        return orig_execute(self)
+
+    monkeypatch.setattr(_Query, "execute", _failing_execute)
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 503
+    assert excinfo.value.detail == "Không kiểm được lượt làm liên quan; chưa xoá đề."
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    assert not any(ev[0] == "delete" for ev in fake.events)
+
+
+def test_hard_delete_blocks_active_assignment_before_attempt_or_package_checks(monkeypatch):
+    """(f) Active assignment check returns 409 before package or attempt checks."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(
+        fake,
+        content_package_id=str(uuid4()),
+        full_audio_storage_path="cam/full.mp3",
+    )
+    monkeypatch.setattr(
+        listening_router,
+        "active_exam_assignment_references",
+        lambda *_a: [{"id": "assign-1", "title": "Lớp tuần 4"}],
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "Lớp tuần 4" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    assert not any(ev[0] == "delete" for ev in fake.events)
+
+
+def test_hard_delete_blocks_when_content_package_id_is_set(monkeypatch):
+    """(g) Package-owned test (content_package_id != None) -> 409; no DB delete, no storage.remove."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(
+        fake,
+        content_package_id=str(uuid4()),
+        full_audio_storage_path="cam/full.mp3",
+    )
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "gói nội dung" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    assert not any(ev[0] == "delete" for ev in fake.events)
+
+
+@pytest.mark.parametrize(
+    ("db_message", "expected_snippet"),
+    [
+        (
+            'ERROR: 23503: violates foreign key constraint "listening_test_attempts_test_id_fkey"',
+            "Lưu trữ toàn bundle",
+        ),
+        (
+            'ERROR: 23503: violates foreign key constraint "listening_attempts_exercise_id_fkey"',
+            "Lưu trữ toàn bundle",
+        ),
+        (
+            "ERROR: 23503: listening_test_active_assignment",
+            "Đề đang được giao trong bài còn nhận nộp",
+        ),
+        (
+            'ERROR: 23503: violates foreign key constraint "class_assignment_content_locks_listening_test_id_fkey"',
+            "Đề đang được giao trong bài còn nhận nộp",
+        ),
+        (
+            "ERROR: 40001: could not serialize access due to concurrent update",
+            "Lưu trữ toàn bundle",
+        ),
+        (
+            "ERROR: 55000: listening_package_child_immutable",
+            "gói nội dung",
+        ),
+        (
+            'mock_paper_policy:{"reason": "history_preservation", "current_revision": 1, "dependencies": []}',
+            "Lưu trữ toàn bundle",
+        ),
+        (
+            'mock_paper_policy:{"reason": "protected_dependency", "current_revision": 1, "dependencies": [{"type": "class_assignment", "id": "ca-1"}]}',
+            "Đề đang được giao trong bài còn nhận nộp",
+        ),
+        (
+            'mock_paper_policy:{"reason": "protected_dependency", "current_revision": 1, "dependencies": [{"type": "mock_exam", "id": "me-1"}]}',
+            "kỳ thi thử",
+        ),
+    ],
+)
+def test_hard_delete_maps_concurrent_migration_517_db_conflict_to_409_without_touching_storage(
+    monkeypatch, db_message, expected_snippet,
+):
+    """Migration 517 atomic DB conflict on DELETE maps to 409 and never calls storage.remove."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(
+        fake,
+        full_audio_storage_path="cam/full.mp3",
+        assembled_audio_storage_path="cam/assembled.mp3",
+    )
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+
+    orig_execute = _Query.execute
+
+    def _conflict_delete(self):
+        if self.name == "listening_tests" and self._mode == "delete":
+            raise RuntimeError(db_message)
+        return orig_execute(self)
+
+    monkeypatch.setattr(_Query, "execute", _conflict_delete)
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert expected_snippet in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+
+
+def test_hard_delete_does_not_remove_storage_if_db_delete_raises_unexpected_error(monkeypatch):
+    """(h) If DB delete raises an unexpected error, storage.remove is NOT called."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(
+        fake,
+        full_audio_storage_path="cam/full.mp3",
+        assembled_audio_storage_path="cam/assembled.mp3",
+    )
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+
+    orig_execute = _Query.execute
+
+    def _failing_delete(self):
+        if self.name == "listening_tests" and self._mode == "delete":
+            raise RuntimeError("db connection reset during delete")
+        return orig_execute(self)
+
+    monkeypatch.setattr(_Query, "execute", _failing_delete)
+
+    with pytest.raises(RuntimeError, match="db connection reset during delete"):
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+def test_hard_delete_blocks_scheduled_future_published_assignment(monkeypatch):
+    """A published Listening assignment scheduled for tomorrow (publish_at > now) blocks hard-delete with 409."""
+    from datetime import datetime, timedelta, timezone
+
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    now = datetime.now(timezone.utc)
+    fake.tables["class_assignments"].append(
+        {
+            "id": "sched-1",
+            "title": "Bài giao sáng mai",
+            "skill": "listening",
+            "content_id": t["id"],
+            "status": "published",
+            "publish_at": (now + timedelta(days=1)).isoformat(),
+            "due_at": (now + timedelta(days=7)).isoformat(),
+        }
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "Bài giao sáng mai" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+
+def test_hard_delete_detects_exercise_attempt_beyond_first_page(monkeypatch):
+    """Paging over listening_exercises detects an attempt on an exercise past page 1."""
+    fake, authz = _patch(monkeypatch)
+    monkeypatch.setattr(listening_router, "_HARD_DELETE_EXERCISE_PAGE_SIZE", 2)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    sec = _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+    ex_ids = [f"ex-{idx:03d}" for idx in range(5)]
+    for ex_id in ex_ids:
+        fake.tables["listening_exercises"].append(
+            {"id": ex_id, "content_id": sec["id"]}
+        )
+    # Seed an attempt ONLY on the 5th exercise (page 3 when page_size=2).
+    fake.tables["listening_attempts"].append(
+        {"id": str(uuid4()), "exercise_id": ex_ids[-1]}
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert excinfo.value.status_code == 409
+    assert "Lưu trữ toàn bundle" in excinfo.value.detail
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+
+def test_hard_delete_maps_assignment_lookup_and_policy_verification_unavailable_to_503(monkeypatch):
+    """Assignment lookup errors and mig 306 verification_unavailable policy errors return 503 with DB & audio intact."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+
+    def _fail_gives(*_a):
+        raise RuntimeError("postgrest timeout on class_assignments")
+
+    monkeypatch.setattr(listening_router, "active_exam_assignment_references", _fail_gives)
+    with pytest.raises(HTTPException) as exc_lookup:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert exc_lookup.value.status_code == 503
+    assert len(fake.tables["listening_tests"]) == 1
+    assert fake.removed_storage == []
+
+    # Now restore assignment lookup and trigger mig 306 top-level AND nested verification_unavailable during DELETE.
+    monkeypatch.setattr(listening_router, "active_exam_assignment_references", lambda *_a: [])
+    orig_execute = _Query.execute
+
+    for payload in (
+        'mock_paper_policy:{"reason": "verification_unavailable", "dependencies": []}',
+        'mock_paper_policy:{"operation": "delete", "reason": "protected_dependency", "dependencies": [{"type": "mock_exam", "id": "me-1", "reason": "verification_unavailable"}]}',
+    ):
+        def _policy_503_delete(self, payload=payload):
+            if self.name == "listening_tests" and self._mode == "delete":
+                raise RuntimeError(payload)
+            return orig_execute(self)
+
+        monkeypatch.setattr(_Query, "execute", _policy_503_delete)
+        with pytest.raises(HTTPException) as exc_pol:
+            _run(listening_router.admin_hard_delete_listening_test(
+                test_id=t["id"], authorization=authz,
+            ))
+        assert exc_pol.value.status_code == 503
+        assert len(fake.tables["listening_tests"]) == 1
+        assert fake.removed_storage == []
+
 
 
 def test_hard_delete_cleans_up_storage_paths(monkeypatch):
@@ -631,6 +976,7 @@ def test_hard_delete_requires_admin_auth(monkeypatch):
     # Nothing was deleted.
     assert len(fake.tables["listening_tests"]) == 1
     assert fake.removed_storage == []
+
 
 
 def test_soft_delete_then_reimport_same_test_id_is_allowed(monkeypatch):
