@@ -132,30 +132,54 @@ def test_delete_bank_returns_409_without_deleting_when_referenced(monkeypatch, t
 
 
 @pytest.mark.parametrize(
-    "db_err",
+    ("db_err", "expected_detail"),
     [
-        _FakeDbError(
-            'update or delete on table "quiz_banks" violates foreign key constraint "quiz_sessions_bank_id_fkey"',
-            code="23503",
+        (
+            _FakeDbError(
+                'update or delete on table "quiz_banks" violates foreign key constraint "quiz_sessions_bank_id_fkey"',
+                code="23503",
+            ),
+            admin_quiz._BANK_DELETE_CONFLICT_DETAIL,
         ),
-        _FakeDbError(
-            'ERROR: 23503: quiz_bank_in_use — quiz_banks row is referenced by class_assignments (skill=course)'
+        (
+            _FakeDbError(
+                'ERROR: 23503: quiz_bank_in_use — quiz_banks row is referenced by class_assignments (skill=course)'
+            ),
+            admin_quiz._BANK_DELETE_CONFLICT_DETAIL,
         ),
-        _FakeDbError(
-            'violates foreign key constraint "course_lessons_practice_bank_id_fkey" on table "course_lessons"'
+        (
+            _FakeDbError(
+                'violates foreign key constraint "course_lessons_practice_bank_id_fkey" on table "course_lessons"'
+            ),
+            admin_quiz._BANK_DELETE_CONFLICT_DETAIL,
         ),
-        _FakeDbError(
-            'violates foreign key constraint "class_assignment_content_locks_quiz_bank_id_fkey" on table "class_assignment_content_locks"'
+        (
+            _FakeDbError(
+                'violates foreign key constraint "class_assignment_content_locks_quiz_bank_id_fkey" on table "class_assignment_content_locks"'
+            ),
+            admin_quiz._BANK_DELETE_CONFLICT_DETAIL,
         ),
-        _FakeDbError(
-            "could not serialize access due to concurrent update",
-            code="40001",
+        (
+            _FakeDbError(
+                "could not serialize access due to concurrent update",
+                code="40001",
+            ),
+            admin_quiz._BANK_DELETE_CONCURRENT_RETRY_DETAIL,
+        ),
+        (
+            _FakeDbError(
+                "deadlock detected",
+                code="40P01",
+            ),
+            admin_quiz._BANK_DELETE_CONCURRENT_RETRY_DETAIL,
         ),
     ],
 )
-def test_delete_bank_maps_concurrent_migration_517_db_conflict_to_409(monkeypatch, db_err):
+def test_delete_bank_maps_concurrent_migration_517_db_conflict_to_409(
+    monkeypatch, db_err, expected_detail
+):
     """When prechecks saw 0 rows at t=1 and a learner/teacher inserted usage at t=2,
-    migration 517 raises 23503 / quiz_bank_in_use on DELETE; route must return 409 (not 500)."""
+    migration 517 raises 23503 / 40001 / 40P01 on DELETE; route must return 409 (not 500)."""
     client = _GuardClient(
         {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
         delete_error=db_err,
@@ -166,10 +190,7 @@ def test_delete_bank_maps_concurrent_migration_517_db_conflict_to_409(monkeypatc
         asyncio.run(admin_quiz.delete_bank(_BANK_UUID, authorization="Bearer x"))
 
     assert exc_info.value.status_code == 409
-    assert exc_info.value.detail == (
-        "Bank đã có học viên làm hoặc đang được dùng trong khoá/lớp; không thể xoá. "
-        "Dùng nút Ẩn để ngừng hiển thị."
-    )
+    assert exc_info.value.detail == expected_detail
 
 
 def test_delete_bank_allows_empty_bank_and_ignores_non_course_assignments(monkeypatch):

@@ -358,18 +358,22 @@ def test_catalog_triggers_functions_and_lock_table_invariants(migrated):
         f"AND t.tgname = 'trg_guard_listening_test_delete_references' "
         f"AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A')"
     ) == "1"
-    for fn_name in (
-        "fn_guard_class_assignment_content_target",
-        "fn_guard_listening_test_delete_references",
+    for fn_sig, svc_exec in (
+        ("fn_guard_class_assignment_content_target()", "f"),
+        ("fn_guard_listening_test_delete_references()", "f"),
+        ("fn_hard_delete_listening_test(uuid)", "t"),
     ):
         assert psql(
             f"SELECT p.prosecdef AND 'search_path=pg_catalog, pg_temp' = ANY(p.proconfig) "
-            f"FROM pg_proc p WHERE p.oid = '{migrated}.{fn_name}()'::regprocedure"
+            f"FROM pg_proc p WHERE p.oid = '{migrated}.{fn_sig}'::regprocedure"
         ) == "t"
-        for role in ("anon", "authenticated", "service_role"):
+        for role in ("anon", "authenticated"):
             assert psql(
-                f"SELECT has_function_privilege('{role}', '{migrated}.{fn_name}()'::regprocedure, 'EXECUTE')"
+                f"SELECT has_function_privilege('{role}', '{migrated}.{fn_sig}'::regprocedure, 'EXECUTE')"
             ) == "f"
+        assert psql(
+            f"SELECT has_function_privilege('service_role', '{migrated}.{fn_sig}'::regprocedure, 'EXECUTE')"
+        ) == svc_exec
     assert psql(
         f"SELECT relrowsecurity FROM pg_class WHERE oid = '{migrated}.class_assignment_content_locks'::regclass"
     ) == "t"
@@ -504,12 +508,17 @@ def test_unused_listening_test_with_closed_or_naturally_expired_assignment_delet
             VALUES ('{cohort}', 'listening', '{test}', 'archived');
         INSERT INTO {migrated}.class_assignments (cohort_id, skill, content_id, status, due_at)
             VALUES ('{cohort}', 'listening', '{test}', 'published', now() - interval '1 hour');
-        -- Insert an assignment that expires 60ms later without any further UPDATE on class_assignments.
+        -- Insert an assignment that expires 250ms later without any further UPDATE on class_assignments.
         INSERT INTO {migrated}.class_assignments (id, cohort_id, skill, content_id, status, due_at)
-            VALUES ('{expiring_assign}', '{cohort}', 'listening', '{test}', 'published', clock_timestamp() + interval '60 milliseconds');
+            VALUES ('{expiring_assign}', '{cohort}', 'listening', '{test}', 'published', clock_timestamp() + interval '250 milliseconds');
     """)
     assert _count(migrated, "class_assignment_content_locks", f"assignment_id = '{expiring_assign}'") == 1
-    psql("SELECT pg_sleep(0.1)")
+    psql("SELECT pg_sleep(0.35)")
+    assert _count(
+        migrated,
+        "class_assignment_content_locks",
+        f"assignment_id = '{expiring_assign}' AND listening_due_at < clock_timestamp()",
+    ) == 1
 
     state, msg = _exec_error(f"DELETE FROM {migrated}.listening_tests WHERE id = '{test}'")
     assert state is None, msg
@@ -577,11 +586,16 @@ def test_concurrency_races_on_listening_tests(migrated, isolation):
         INSERT INTO {migrated}.listening_tests (id) VALUES ('{t1}'), ('{t2}'), ('{t3}'), ('{t4}'), ('{t5}');
         INSERT INTO {migrated}.listening_content (id, test_id) VALUES ('{c2}', '{t2}');
         INSERT INTO {migrated}.listening_exercises (id, content_id) VALUES ('{e2}', '{c2}');
-        -- Seed an assignment on t5 that expires 60ms later so a stale lock row exists on t5.
+        -- Seed an assignment on t5 that expires 250ms later so an expired lock row exists on t5.
         INSERT INTO {migrated}.class_assignments (id, cohort_id, skill, content_id, status, due_at)
-            VALUES ('{a5}', '{cohort}', 'listening', '{t5}', 'published', clock_timestamp() + interval '60 milliseconds');
+            VALUES ('{a5}', '{cohort}', 'listening', '{t5}', 'published', clock_timestamp() + interval '250 milliseconds');
     """)
-    psql("SELECT pg_sleep(0.1)")
+    psql("SELECT pg_sleep(0.35)")
+    assert _count(
+        migrated,
+        "class_assignment_content_locks",
+        f"assignment_id = '{a5}' AND listening_due_at < clock_timestamp()",
+    ) == 1
 
     # 1. Learner starts listening_test_attempts while admin hard-deletes test -> rejected.
     s1, _ = _race(
@@ -640,6 +654,86 @@ def test_concurrency_races_on_listening_tests(migrated, isolation):
         "class_assignment_content_locks",
         f"assignment_id = '{a5}' AND listening_due_at > clock_timestamp()",
     ) == 1
+
+
+def test_fn_hard_delete_listening_test_with_migration_306_advisory_lock_never_deadlocks(pg_factory):
+    """With mig 306's BEFORE paper advisory lock triggers active on class_assignments,
+    listening_test_attempts, and listening_tests, fn_hard_delete_listening_test
+    acquires Advisory Lock -> Tuple Lock in the same order as writers (0 40P01 deadlocks)
+    and returns FOUND (TRUE once, FALSE when already absent)."""
+    s306 = pg_factory()
+    psql(f"""
+        CREATE FUNCTION {s306}.fn_lock_mock_paper(p_skill text, p_id uuid)
+        RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+        BEGIN
+            IF p_id IS NOT NULL THEN
+                PERFORM pg_catalog.pg_advisory_xact_lock(
+                    pg_catalog.hashtextextended('mock-paper:' || p_skill || ':' || p_id::text, 0)
+                );
+            END IF;
+        END $$;
+
+        CREATE FUNCTION {s306}.stub306_lock_ref() RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+        BEGIN
+            IF TG_OP <> 'DELETE' AND NEW.skill = 'listening' AND NEW.content_id IS NOT NULL THEN
+                PERFORM {s306}.fn_lock_mock_paper('listening', NEW.content_id);
+            END IF;
+            IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+            RETURN NEW;
+        END $$;
+
+        CREATE FUNCTION {s306}.stub306_lock_attempt() RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+        BEGIN
+            PERFORM {s306}.fn_lock_mock_paper('listening', NEW.test_id);
+            RETURN NEW;
+        END $$;
+
+        CREATE FUNCTION {s306}.stub306_lock_paper_delete() RETURNS trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+        BEGIN
+            PERFORM {s306}.fn_lock_mock_paper('listening', OLD.id);
+            RETURN OLD;
+        END $$;
+
+        CREATE TRIGGER stub306_ref_lock BEFORE INSERT OR UPDATE OR DELETE
+            ON {s306}.class_assignments FOR EACH ROW EXECUTE FUNCTION {s306}.stub306_lock_ref();
+        CREATE TRIGGER stub306_attempt_lock BEFORE INSERT OR UPDATE
+            ON {s306}.listening_test_attempts FOR EACH ROW EXECUTE FUNCTION {s306}.stub306_lock_attempt();
+        CREATE TRIGGER stub306_policy_lock BEFORE DELETE
+            ON {s306}.listening_tests FOR EACH ROW EXECUTE FUNCTION {s306}.stub306_lock_paper_delete();
+    """)
+    psql(_localise(SQL, s306))
+
+    user, cohort, t1, t2, t3 = (str(uuid4()) for _ in range(5))
+    psql(f"""
+        INSERT INTO {s306}.users (id) VALUES ('{user}');
+        INSERT INTO {s306}.cohorts (id) VALUES ('{cohort}');
+        INSERT INTO {s306}.listening_tests (id) VALUES ('{t1}'), ('{t2}'), ('{t3}');
+    """)
+
+    # 1. Assignment writer holds Advisory Lock + FK Share Lock -> fn_hard_delete_listening_test blocks on advisory lock, then fails 23503 (0 40P01).
+    s1, _ = _race(
+        f"INSERT INTO {s306}.class_assignments (cohort_id, skill, content_id, status) VALUES ('{cohort}', 'listening', '{t1}', 'published')",
+        f"SELECT {s306}.fn_hard_delete_listening_test('{t1}')",
+    )
+    assert s1 == "23503"
+    assert _count(s306, "listening_tests", f"id = '{t1}'") == 1
+
+    # 2. Reverse: fn_hard_delete_listening_test holds Advisory Lock + Tuple Delete Lock -> attempt writer blocks on advisory lock, then fails 23503 (0 40P01).
+    s2, _ = _race(
+        f"SELECT {s306}.fn_hard_delete_listening_test('{t2}')",
+        f"INSERT INTO {s306}.listening_test_attempts (user_id, test_id) VALUES ('{user}', '{t2}')",
+    )
+    assert s2 == "23503"
+    assert _count(s306, "listening_tests", f"id = '{t2}'") == 0
+    assert _count(s306, "listening_test_attempts", f"test_id = '{t2}'") == 0
+
+    # 3. Direct RPC RETURN FOUND: TRUE when deleted, FALSE when already absent or NULL.
+    assert psql(f"SET ROLE service_role; SELECT {s306}.fn_hard_delete_listening_test('{t3}')").splitlines()[-1] == "t"
+    assert psql(f"SET ROLE service_role; SELECT {s306}.fn_hard_delete_listening_test('{t3}')").splitlines()[-1] == "f"
+    assert psql(f"SET ROLE service_role; SELECT {s306}.fn_hard_delete_listening_test(NULL)").splitlines()[-1] == "f"
 
 
 def test_preflight_orphan_index_ownership_and_rollback_reapply(pg_factory):

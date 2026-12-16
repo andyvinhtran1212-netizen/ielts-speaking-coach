@@ -444,10 +444,41 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.fn_hard_delete_listening_test(p_test_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    IF p_test_id IS NULL THEN
+        RETURN FALSE;
+    END IF;
+
+    -- Acquire migration 306's paper transaction advisory lock BEFORE
+    -- ExecDelete locks the listening_tests tuple so hard-delete uses the exact
+    -- same Advisory Lock -> Tuple Lock order as 306's BEFORE INSERT/UPDATE
+    -- triggers on class_assignments and listening_test_attempts (preventing
+    -- AB-BA 40P01 deadlocks).
+    IF pg_catalog.to_regprocedure('public.fn_lock_mock_paper(text,uuid)') IS NOT NULL THEN
+        PERFORM public.fn_lock_mock_paper('listening', p_test_id);
+    END IF;
+
+    DELETE FROM public.listening_tests
+     WHERE id = p_test_id;
+
+    RETURN FOUND;
+END;
+$$;
+
 REVOKE ALL ON FUNCTION public.fn_guard_class_assignment_content_target()
     FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.fn_guard_listening_test_delete_references()
     FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.fn_hard_delete_listening_test(uuid)
+    FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.fn_hard_delete_listening_test(uuid)
+    TO service_role;
 
 DROP TRIGGER IF EXISTS trg_guard_quiz_bank_delete_references ON public.quiz_banks;
 DROP FUNCTION IF EXISTS public.fn_guard_quiz_bank_delete_references();
@@ -622,10 +653,11 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
-    -- Verify SECURITY DEFINER, pinned search_path, and zero API-role EXECUTE on both functions.
+    -- Verify SECURITY DEFINER, pinned search_path, and role EXECUTE privileges on all 517 functions.
     FOREACH v_fn_name IN ARRAY ARRAY[
         'public.fn_guard_class_assignment_content_target()',
-        'public.fn_guard_listening_test_delete_references()'
+        'public.fn_guard_listening_test_delete_references()',
+        'public.fn_hard_delete_listening_test(uuid)'
     ] LOOP
         v_fn_oid := pg_catalog.to_regprocedure(v_fn_name);
         IF v_fn_oid IS NULL OR NOT EXISTS (
@@ -654,7 +686,7 @@ BEGIN
                       DETAIL = v_fn_name;
         END IF;
 
-        FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+        FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated'] LOOP
             IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_role)
                AND pg_catalog.has_function_privilege(v_role, v_fn_oid, 'EXECUTE') THEN
                 RAISE EXCEPTION 'migration_517_function_role_execute_exposed'
@@ -662,6 +694,20 @@ BEGIN
                           DETAIL = pg_catalog.format('%s exposed to %s', v_fn_name, v_role);
             END IF;
         END LOOP;
+
+        IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role') THEN
+            IF v_fn_name = 'public.fn_hard_delete_listening_test(uuid)' THEN
+                IF NOT pg_catalog.has_function_privilege('service_role', v_fn_oid, 'EXECUTE') THEN
+                    RAISE EXCEPTION 'migration_517_rpc_service_role_execute_missing'
+                        USING ERRCODE = '55000',
+                              DETAIL = v_fn_name;
+                END IF;
+            ELSIF pg_catalog.has_function_privilege('service_role', v_fn_oid, 'EXECUTE') THEN
+                RAISE EXCEPTION 'migration_517_function_role_execute_exposed'
+                    USING ERRCODE = '55000',
+                          DETAIL = pg_catalog.format('%s exposed to service_role', v_fn_name);
+            END IF;
+        END IF;
     END LOOP;
 END;
 $postconditions$;

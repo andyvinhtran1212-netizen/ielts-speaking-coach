@@ -18,6 +18,7 @@ DROP TRIGGER IF EXISTS trg_guard_listening_test_delete_references ON public.list
 DROP FUNCTION IF EXISTS public.fn_guard_class_assignment_content_target();
 DROP FUNCTION IF EXISTS public.fn_guard_quiz_bank_delete_references();
 DROP FUNCTION IF EXISTS public.fn_guard_listening_test_delete_references();
+DROP FUNCTION IF EXISTS public.fn_hard_delete_listening_test(uuid);
 
 DROP TABLE IF EXISTS public.class_assignment_content_locks;
 
@@ -139,16 +140,24 @@ BEGIN
     END IF;
     IF pg_catalog.to_regprocedure('public.fn_guard_class_assignment_content_target()') IS NOT NULL
        OR pg_catalog.to_regprocedure('public.fn_guard_quiz_bank_delete_references()') IS NOT NULL
-       OR pg_catalog.to_regprocedure('public.fn_guard_listening_test_delete_references()') IS NOT NULL THEN
+       OR pg_catalog.to_regprocedure('public.fn_guard_listening_test_delete_references()') IS NOT NULL
+       OR pg_catalog.to_regprocedure('public.fn_hard_delete_listening_test(uuid)') IS NOT NULL THEN
         RAISE EXCEPTION 'rollback_517_functions_remain' USING ERRCODE = '55000';
     END IF;
     IF EXISTS (
-        SELECT 1 FROM pg_catalog.pg_trigger t
-         WHERE t.tgname IN (
+        SELECT 1
+          FROM pg_catalog.pg_trigger t
+         WHERE t.tgrelid IN (
+             pg_catalog.to_regclass('public.class_assignments'),
+             pg_catalog.to_regclass('public.quiz_banks'),
+             pg_catalog.to_regclass('public.listening_tests')
+         )
+           AND t.tgname IN (
              'trg_guard_class_assignment_content_target',
              'trg_guard_quiz_bank_delete_references',
              'trg_guard_listening_test_delete_references'
-         ) AND NOT t.tgisinternal
+         )
+           AND NOT t.tgisinternal
     ) THEN
         RAISE EXCEPTION 'rollback_517_triggers_remain' USING ERRCODE = '55000';
     END IF;

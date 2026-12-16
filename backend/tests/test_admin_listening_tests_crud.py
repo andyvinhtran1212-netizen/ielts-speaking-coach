@@ -171,6 +171,26 @@ class _FakeStorage:
     def from_(self, name): return _FakeStorageBucket(self.fake, name)
 
 
+class _FakeRpcCall:
+    def __init__(self, fake: "_FakeAdmin", fn_name: str, params: dict):
+        self.fake = fake
+        self.fn_name = fn_name
+        self.params = params
+
+    def execute(self):
+        if self.fn_name == "fn_hard_delete_listening_test":
+            res = (
+                self.fake.table("listening_tests")
+                .delete()
+                .eq("id", self.params.get("p_test_id"))
+                .execute()
+            )
+            return _Resp(bool(res.data))
+        raise RuntimeError(
+            f"Could not find the function public.{self.fn_name} in the schema cache (PGRST202)"
+        )
+
+
 class _FakeAdmin:
     def __init__(self):
         self.tables: dict[str, list[dict]] = {
@@ -188,6 +208,9 @@ class _FakeAdmin:
 
     def table(self, name):
         return _Query(self, name)
+
+    def rpc(self, fn_name, params=None):
+        return _FakeRpcCall(self, fn_name, dict(params or {}))
 
 
 def _patch(monkeypatch):
@@ -735,8 +758,16 @@ def test_hard_delete_blocks_when_content_package_id_is_set(monkeypatch):
             "Đề đang được giao trong bài còn nhận nộp",
         ),
         (
+            'ERROR: 23503: violates foreign key constraint "class_assignment_activities_test_id_fkey"',
+            "Đề đang được giao trong bài còn nhận nộp",
+        ),
+        (
             "ERROR: 40001: could not serialize access due to concurrent update",
-            "Lưu trữ toàn bundle",
+            "xung đột với cập nhật đồng thời",
+        ),
+        (
+            "ERROR: 40P01: deadlock detected",
+            "xung đột với cập nhật đồng thời",
         ),
         (
             "ERROR: 55000: listening_package_child_immutable",
@@ -908,6 +939,41 @@ def test_hard_delete_maps_assignment_lookup_and_policy_verification_unavailable_
         assert exc_pol.value.status_code == 503
         assert len(fake.tables["listening_tests"]) == 1
         assert fake.removed_storage == []
+
+
+def test_hard_delete_rpc_zero_row_false_raises_404_without_touching_storage_and_n1_fallback_works(monkeypatch):
+    """When fn_hard_delete_listening_test returns False (lost concurrent delete), raise 404
+    with 0 storage.remove calls; when RPC is not yet migrated (PGRST202), fall back cleanly."""
+    fake, authz = _patch(monkeypatch)
+    t = _seed_test(fake, full_audio_storage_path="cam/full.mp3")
+    _seed_section(fake, t["id"], 1, audio_path="cam/s1.mp3")
+
+    class _FalseRpc:
+        def execute(self):
+            return _Resp(False)
+
+    monkeypatch.setattr(fake, "rpc", lambda fn, params=None: _FalseRpc())
+    with pytest.raises(HTTPException) as exc_lost:
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t["id"], authorization=authz,
+        ))
+    assert exc_lost.value.status_code == 404
+    assert fake.removed_storage == []
+
+    # N-1 fallback when fn_hard_delete_listening_test is not yet in schema cache (PGRST202).
+    class _MissingRpc:
+        def execute(self):
+            err = RuntimeError("Could not find the function public.fn_hard_delete_listening_test(p_test_id) in the schema cache")
+            err.code = "PGRST202"  # type: ignore[attr-defined]
+            raise err
+
+    monkeypatch.setattr(fake, "rpc", lambda fn, params=None: _MissingRpc())
+    out = _run(listening_router.admin_hard_delete_listening_test(
+        test_id=t["id"], authorization=authz,
+    ))
+    assert out["deleted"] is True
+    assert fake.tables["listening_tests"] == []
+    assert {p for (_b, p) in fake.removed_storage} == {"cam/full.mp3", "cam/s1.mp3"}
 
 
 

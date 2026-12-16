@@ -303,6 +303,9 @@ _BANK_DELETE_CONFLICT_DETAIL = (
     "Bank đã có học viên làm hoặc đang được dùng trong khoá/lớp; không thể xoá. "
     "Dùng nút Ẩn để ngừng hiển thị."
 )
+_BANK_DELETE_CONCURRENT_RETRY_DETAIL = (
+    "Thao tác xoá bank xung đột với cập nhật đồng thời; chưa xoá bank. Vui lòng thử lại."
+)
 _BANK_DELETE_CHECK_ERROR_DETAIL = "Không kiểm được dữ liệu liên quan; chưa xoá bank."
 _BANK_DELETE_USAGE_CHECKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("quiz_sessions", (("bank_id", "{bank_id}"),)),
@@ -329,14 +332,20 @@ _BANK_DELETE_FK_MARKERS = (
 )
 
 
+def _is_bank_concurrent_tx_conflict(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    if code in {"40001", "40P01"}:
+        return True
+    return "could not serialize access" in text or "deadlock detected" in text
+
+
 def _is_bank_in_use_db_error(exc: Exception) -> bool:
     code = str(getattr(exc, "code", "") or "")
     text = str(exc)
-    if code in {"23503", "40001"}:
+    if code == "23503":
         return True
     if any(marker in text for marker in _BANK_DELETE_FK_MARKERS):
-        return True
-    if "could not serialize access" in text:
         return True
     return "23503" in text and "violates foreign key constraint" in text
 
@@ -389,6 +398,8 @@ def _delete_bank_sync(bank_id: UUID) -> dict[str, object]:
                 "Bank Advanced Vocabulary là nội dung bất biến; hãy bỏ xuất bản "
                 "để ngăn giao bài mới.",
             ) from exc
+        if _is_bank_concurrent_tx_conflict(exc):
+            raise HTTPException(409, _BANK_DELETE_CONCURRENT_RETRY_DETAIL) from exc
         if _is_bank_in_use_db_error(exc):
             raise HTTPException(409, _BANK_DELETE_CONFLICT_DETAIL) from exc
         logger.error("[admin-quiz] delete bank failed: %s", exc, exc_info=True)

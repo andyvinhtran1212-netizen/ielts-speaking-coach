@@ -497,6 +497,9 @@ _LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL = (
 _LISTENING_HARD_DELETE_MOCK_DEPENDENCY_DETAIL = (
     "Đề đang được gắn với kỳ thi thử hoặc bài giao; dùng Lưu trữ toàn bundle thay vì xoá vĩnh viễn."
 )
+_LISTENING_HARD_DELETE_CONCURRENT_RETRY_DETAIL = (
+    "Thao tác xoá đề xung đột với cập nhật đồng thời; chưa xoá đề. Vui lòng thử lại."
+)
 _LISTENING_HARD_DELETE_CHECK_ERROR_DETAIL = (
     "Không kiểm được lượt làm liên quan; chưa xoá đề."
 )
@@ -538,15 +541,67 @@ def _map_listening_hard_delete_db_conflict(exc: Exception) -> HTTPException | No
     if (
         "listening_test_active_assignment" in text
         or "class_assignment_content_locks_listening_test_id_fkey" in text
+        or "class_assignment_activities" in text
     ):
         return HTTPException(409, _LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL)
-    if code in {"23503", "40001"} or any(marker in text for marker in _LISTENING_HARD_DELETE_ATTEMPT_FK_MARKERS):
-        return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
-    if "could not serialize access" in text:
+    if (
+        code in {"40001", "40P01"}
+        or "could not serialize access" in text
+        or "deadlock detected" in text
+    ):
+        return HTTPException(409, _LISTENING_HARD_DELETE_CONCURRENT_RETRY_DETAIL)
+    if code == "23503" or any(marker in text for marker in _LISTENING_HARD_DELETE_ATTEMPT_FK_MARKERS):
         return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
     if "23503" in text and "violates foreign key constraint" in text:
         return HTTPException(409, _LISTENING_HARD_DELETE_ATTEMPT_CONFLICT_DETAIL)
     return None
+
+
+def _is_missing_hard_delete_rpc_error(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc)
+    if "fn_hard_delete_listening_test" not in text:
+        return False
+    if code in {"PGRST202", "42883"}:
+        return True
+    return "Could not find the function" in text or "does not exist" in text
+
+
+def _delete_listening_test_row_sync(test_id: str) -> bool:
+    """Delete via migration 517's advisory-lock-ordered RPC, falling back to
+    direct table delete ONLY when 517's RPC is not yet applied (N-1 rollout)."""
+    try:
+        rpc_res = (
+            supabase_admin.rpc(
+                "fn_hard_delete_listening_test",
+                {"p_test_id": test_id},
+            ).execute()
+        )
+    except Exception as exc:
+        if not _is_missing_hard_delete_rpc_error(exc):
+            raise
+        del_res = (
+            supabase_admin.table("listening_tests")
+            .delete()
+            .eq("id", test_id)
+            .execute()
+        )
+        if isinstance(del_res.data, list):
+            return len(del_res.data) > 0
+        return bool(del_res.data)
+
+    payload = rpc_res.data
+    if isinstance(payload, list) and len(payload) == 1:
+        item = payload[0]
+        if isinstance(item, dict) and "fn_hard_delete_listening_test" in item:
+            payload = item["fn_hard_delete_listening_test"]
+        else:
+            payload = item
+    if payload is True:
+        return True
+    if payload is False:
+        return False
+    raise RuntimeError("unexpected fn_hard_delete_listening_test RPC payload")
 
 
 def _fetch_listening_test_for_hard_delete_sync(test_id: str) -> dict[str, Any]:
@@ -703,15 +758,12 @@ def _hard_delete_listening_test_sync(
         if p
     ]
 
-    # Delete DB rows BEFORE touching storage so a failed or trigger/FK-blocked
-    # delete (migration 517 / 306 / 295) never leaves the test without its audio files.
+    # Delete DB rows BEFORE touching storage (via fn_hard_delete_listening_test
+    # so migration 306's advisory lock is acquired before the tuple lock). If 0
+    # rows were deleted (e.g. concurrent delete already removed the row), raise
+    # 404 without touching storage.
     try:
-        (
-            supabase_admin.table("listening_tests")
-            .delete()
-            .eq("id", test_id)
-            .execute()
-        )
+        deleted = _delete_listening_test_row_sync(test_id)
     except HTTPException:
         raise
     except Exception as exc:
@@ -719,6 +771,9 @@ def _hard_delete_listening_test_sync(
         if conflict is not None:
             raise conflict from exc
         raise
+
+    if not deleted:
+        raise HTTPException(404, "Test bundle not found")
 
     storage_removed = 0
     storage_failed: list[str] = []
