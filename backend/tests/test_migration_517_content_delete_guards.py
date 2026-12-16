@@ -658,9 +658,11 @@ def test_concurrency_races_on_listening_tests(migrated, isolation):
 
 def test_fn_hard_delete_listening_test_with_migration_306_advisory_lock_never_deadlocks(pg_factory):
     """With mig 306's BEFORE paper advisory lock triggers active on class_assignments,
-    listening_test_attempts, and listening_tests, fn_hard_delete_listening_test
-    acquires Advisory Lock -> Tuple Lock in the same order as writers (0 40P01 deadlocks)
-    and returns FOUND (TRUE once, FALSE when already absent)."""
+    listening_test_attempts, and listening_tests (using the production trigger name
+    trg_mock_paper_policy so trg_guard_listening_test_delete_references fires FIRST),
+    fn_hard_delete_listening_test acquires Advisory Lock -> Tuple Lock BEFORE
+    DELETE FROM listening_tests (and its BEFORE DELETE triggers) even start,
+    preventing AB-BA 40P01 deadlocks and returning FOUND."""
     s306 = pg_factory()
     psql(f"""
         CREATE FUNCTION {s306}.fn_lock_mock_paper(p_skill text, p_id uuid)
@@ -701,17 +703,96 @@ def test_fn_hard_delete_listening_test_with_migration_306_advisory_lock_never_de
             ON {s306}.class_assignments FOR EACH ROW EXECUTE FUNCTION {s306}.stub306_lock_ref();
         CREATE TRIGGER stub306_attempt_lock BEFORE INSERT OR UPDATE
             ON {s306}.listening_test_attempts FOR EACH ROW EXECUTE FUNCTION {s306}.stub306_lock_attempt();
-        CREATE TRIGGER stub306_policy_lock BEFORE DELETE
+        -- Name matches 306 (`trg_mock_paper_policy` > `trg_guard_listening_test_delete_references`)
+        -- so BEFORE DELETE trigger firing order matches production.
+        CREATE TRIGGER trg_mock_paper_policy BEFORE DELETE
             ON {s306}.listening_tests FOR EACH ROW EXECUTE FUNCTION {s306}.stub306_lock_paper_delete();
     """)
     psql(_localise(SQL, s306))
 
-    user, cohort, t1, t2, t3 = (str(uuid4()) for _ in range(5))
+    user, cohort, t1, t2, t3, t_order, a_order, t_ext, a_ext = (str(uuid4()) for _ in range(9))
     psql(f"""
         INSERT INTO {s306}.users (id) VALUES ('{user}');
         INSERT INTO {s306}.cohorts (id) VALUES ('{cohort}');
-        INSERT INTO {s306}.listening_tests (id) VALUES ('{t1}'), ('{t2}'), ('{t3}');
+        INSERT INTO {s306}.listening_tests (id)
+            VALUES ('{t1}'), ('{t2}'), ('{t3}'), ('{t_order}'), ('{t_ext}');
+        INSERT INTO {s306}.class_assignments (id, cohort_id, skill, content_id, status, due_at)
+            VALUES ('{a_order}', '{cohort}', 'listening', '{t_order}', 'published', clock_timestamp() + interval '250 milliseconds'),
+                   ('{a_ext}', '{cohort}', 'listening', '{t_ext}', 'published', clock_timestamp() + interval '250 milliseconds');
     """)
+    psql("SELECT pg_sleep(0.35)")
+    assert _count(
+        s306,
+        "class_assignment_content_locks",
+        f"assignment_id IN ('{a_order}', '{a_ext}') AND listening_due_at < clock_timestamp()",
+    ) == 2
+
+    # 0. Direct 3-connection lock-order proof (fails if early fn_lock_mock_paper is removed from RPC!):
+    #    conn1 holds ONLY fn_lock_mock_paper('listening', t_order); conn2 runs fn_hard_delete_listening_test(t_order)
+    #    and blocks on the advisory lock BEFORE ExecDelete or BEFORE DELETE trigger trg_guard_listening_test_delete_references
+    #    can lock either class_assignment_content_locks or listening_tests. conn3 proves BOTH tuples remain unlocked (NOWAIT)!
+    async def prove_advisory_before_tuple_locks():
+        conn1 = await asyncpg.connect(DB)
+        conn2 = await asyncpg.connect(DB)
+        conn3 = await asyncpg.connect(DB)
+        observer = await asyncpg.connect(DB)
+        del_task = None
+        try:
+            for conn in (conn2, conn3):
+                await conn.execute("SET ROLE service_role")
+            tx1 = conn1.transaction()
+            await tx1.start()
+            await conn1.execute(f"SELECT {s306}.fn_lock_mock_paper('listening', '{t_order}')")
+
+            del_task = asyncio.create_task(
+                conn2.fetchval(f"SELECT {s306}.fn_hard_delete_listening_test('{t_order}')")
+            )
+            waited_advisory = False
+            for _ in range(250):
+                await observer.execute("SELECT pg_stat_clear_snapshot()")
+                if await observer.fetchval(
+                    "SELECT wait_event_type = 'Lock' AND wait_event = 'advisory' "
+                    "FROM pg_stat_activity WHERE pid = $1",
+                    conn2.get_server_pid(),
+                ):
+                    waited_advisory = True
+                    break
+                await asyncio.sleep(0.01)
+            assert waited_advisory, "fn_hard_delete_listening_test did not block on advisory lock first"
+
+            tx3 = conn3.transaction()
+            await tx3.start()
+            # Prove neither listening_tests nor the expired class_assignment_content_locks row was locked yet!
+            got_test = await conn3.fetchval(
+                f"SELECT id::text FROM {s306}.listening_tests WHERE id = '{t_order}' FOR KEY SHARE NOWAIT"
+            )
+            assert got_test == t_order
+            await tx3.rollback()
+
+            # Also verify via superuser observer that the expired lock row in class_assignment_content_locks
+            # has NOT been locked/deleted by trg_guard_listening_test_delete_references while conn2 waits!
+            tx_obs = observer.transaction()
+            await tx_obs.start()
+            got_lock_row = await observer.fetchval(
+                f"SELECT assignment_id::text FROM {s306}.class_assignment_content_locks "
+                f"WHERE assignment_id = '{a_order}' FOR UPDATE NOWAIT"
+            )
+            assert got_lock_row == a_order
+            await tx_obs.rollback()
+
+            await tx1.rollback()
+            deleted = await asyncio.wait_for(del_task, timeout=5)
+            assert deleted is True
+        finally:
+            if del_task is not None and not del_task.done():
+                del_task.cancel()
+            await observer.close()
+            await conn3.close()
+            await conn2.close()
+            await conn1.close()
+
+    asyncio.run(prove_advisory_before_tuple_locks())
+    assert _count(s306, "listening_tests", f"id = '{t_order}'") == 0
 
     # 1. Assignment writer holds Advisory Lock + FK Share Lock -> fn_hard_delete_listening_test blocks on advisory lock, then fails 23503 (0 40P01).
     s1, _ = _race(
@@ -730,7 +811,16 @@ def test_fn_hard_delete_listening_test_with_migration_306_advisory_lock_never_de
     assert _count(s306, "listening_tests", f"id = '{t2}'") == 0
     assert _count(s306, "listening_test_attempts", f"test_id = '{t2}'") == 0
 
-    # 3. Direct RPC RETURN FOUND: TRUE when deleted, FALSE when already absent or NULL.
+    # 3. Expired-assignment deadline extension (trg_mock_paper_reference -> trg_guard_class_assignment_content_target)
+    #    vs fn_hard_delete_listening_test (trg_guard_listening_test_delete_references -> trg_mock_paper_policy) -> 23503, 0 40P01!
+    s_ext, _ = _race(
+        f"UPDATE {s306}.class_assignments SET due_at = clock_timestamp() + interval '7 days' WHERE id = '{a_ext}'",
+        f"SELECT {s306}.fn_hard_delete_listening_test('{t_ext}')",
+    )
+    assert s_ext == "23503"
+    assert _count(s306, "listening_tests", f"id = '{t_ext}'") == 1
+
+    # 4. Direct RPC RETURN FOUND: TRUE when deleted, FALSE when already absent or NULL.
     assert psql(f"SET ROLE service_role; SELECT {s306}.fn_hard_delete_listening_test('{t3}')").splitlines()[-1] == "t"
     assert psql(f"SET ROLE service_role; SELECT {s306}.fn_hard_delete_listening_test('{t3}')").splitlines()[-1] == "f"
     assert psql(f"SET ROLE service_role; SELECT {s306}.fn_hard_delete_listening_test(NULL)").splitlines()[-1] == "f"

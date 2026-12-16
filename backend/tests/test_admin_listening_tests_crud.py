@@ -759,7 +759,7 @@ def test_hard_delete_blocks_when_content_package_id_is_set(monkeypatch):
         ),
         (
             'ERROR: 23503: violates foreign key constraint "class_assignment_activities_test_id_fkey"',
-            "Đề đang được giao trong bài còn nhận nộp",
+            "Lưu trữ toàn bundle",
         ),
         (
             "ERROR: 40001: could not serialize access due to concurrent update",
@@ -974,6 +974,40 @@ def test_hard_delete_rpc_zero_row_false_raises_404_without_touching_storage_and_
     assert out["deleted"] is True
     assert fake.tables["listening_tests"] == []
     assert {p for (_b, p) in fake.removed_storage} == {"cam/full.mp3", "cam/s1.mp3"}
+
+    # PostgreSQL 42883 missing fn_hard_delete_listening_test also falls back cleanly,
+    # whereas a 42883 / PGRST202 for a DIFFERENT function inside the RPC re-raises without touching storage.
+    fake2, authz2 = _patch(monkeypatch)
+    t2 = _seed_test(fake2, full_audio_storage_path="cam/full2.mp3")
+    _seed_section(fake2, t2["id"], 1, audio_path="cam/s2.mp3")
+
+    class _WrongFnMissingRpc:
+        def execute(self):
+            err = RuntimeError("function public.fn_lock_mock_paper(text, uuid) does not exist")
+            err.code = "42883"  # type: ignore[attr-defined]
+            raise err
+
+    monkeypatch.setattr(fake2, "rpc", lambda fn, params=None: _WrongFnMissingRpc())
+    with pytest.raises(RuntimeError, match="fn_lock_mock_paper"):
+        _run(listening_router.admin_hard_delete_listening_test(
+            test_id=t2["id"], authorization=authz2,
+        ))
+    assert len(fake2.tables["listening_tests"]) == 1
+    assert fake2.removed_storage == []
+
+    class _Pg42883MissingRpc:
+        def execute(self):
+            err = RuntimeError("function public.fn_hard_delete_listening_test(uuid) does not exist")
+            err.code = "42883"  # type: ignore[attr-defined]
+            raise err
+
+    monkeypatch.setattr(fake2, "rpc", lambda fn, params=None: _Pg42883MissingRpc())
+    out2 = _run(listening_router.admin_hard_delete_listening_test(
+        test_id=t2["id"], authorization=authz2,
+    ))
+    assert out2["deleted"] is True
+    assert fake2.tables["listening_tests"] == []
+    assert {p for (_b, p) in fake2.removed_storage} == {"cam/full2.mp3", "cam/s2.mp3"}
 
 
 

@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from database import supabase_admin
 from routers.admin import require_admin
+from services import study_day
 from services.async_pg_engine import create_asyncpg_engine
 from services.quiz_import import PublishState, import_quiz_file
 from models.grammar_quiz_revisions import (
@@ -318,6 +319,11 @@ _BANK_DELETE_USAGE_CHECKS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] =
     ("course_lessons", (("practice_bank_id", "{bank_id}"),)),
     ("class_assignments", (("skill", "course"), ("content_id", "{bank_id}"))),
 )
+# Migration 506 (`course_lessons`, pending_feature `course_lessons`) is not yet
+# applied on Production (`04-DB-AND-FLAGS.md`); tolerate missing-relation errors
+# ONLY for `course_lessons` while still failing closed (503) on any other error
+# or on missing-relation errors for the 8 baseline tables.
+_OPTIONAL_BANK_DELETE_USAGE_TABLES: frozenset[str] = frozenset({"course_lessons"})
 _BANK_DELETE_FK_MARKERS = (
     "quiz_bank_in_use",
     "class_assignment_content_locks_quiz_bank_id_fkey",
@@ -360,6 +366,15 @@ def _check_bank_unused(bank_id_str: str) -> None:
                 query = query.eq(col, bank_id_str if val == "{bank_id}" else val)
             used = (query.limit(1).execute().data) or []
         except Exception as exc:  # noqa: BLE001
+            if (
+                table in _OPTIONAL_BANK_DELETE_USAGE_TABLES
+                and (
+                    study_day.is_missing_relation_error(exc)
+                    or str(getattr(exc, "code", "") or "").upper() in {"42P01", "PGRST205"}
+                )
+                and table in str(exc).lower()
+            ):
+                continue
             logger.error(
                 "[admin-quiz] delete bank usage check failed on %s for %s: %s",
                 table, bank_id_str, exc, exc_info=True,

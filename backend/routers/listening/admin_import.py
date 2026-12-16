@@ -538,10 +538,11 @@ def _map_listening_hard_delete_db_conflict(exc: Exception) -> HTTPException | No
     text = str(exc)
     if "listening_package_child_immutable" in text:
         return HTTPException(409, _LISTENING_HARD_DELETE_PACKAGE_CONFLICT_DETAIL)
+    if "class_assignment_activities" in text:
+        return HTTPException(409, _LISTENING_HARD_DELETE_MOCK_DEPENDENCY_DETAIL)
     if (
         "listening_test_active_assignment" in text
         or "class_assignment_content_locks_listening_test_id_fkey" in text
-        or "class_assignment_activities" in text
     ):
         return HTTPException(409, _LISTENING_HARD_DELETE_ACTIVE_ASSIGNMENT_FALLBACK_DETAIL)
     if (

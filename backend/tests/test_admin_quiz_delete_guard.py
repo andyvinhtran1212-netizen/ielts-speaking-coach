@@ -59,6 +59,8 @@ class _GuardBuilder:
         )
         if self._parent.on_execute is not None:
             self._parent.on_execute(self._table, self._op)
+        if self._table in self._parent.table_errors:
+            raise self._parent.table_errors[self._table]
         if self._table in self._parent.fail_tables:
             raise RuntimeError(f"db error on {self._table}")
         if self._op == "delete":
@@ -79,11 +81,13 @@ class _GuardClient:
         tables: dict[str, list[dict]],
         *,
         fail_tables: set[str] | None = None,
+        table_errors: dict[str, Exception] | None = None,
         on_execute=None,
         delete_error: Exception | None = None,
     ):
         self.tables = tables
         self.fail_tables = fail_tables or set()
+        self.table_errors = table_errors or {}
         self.on_execute = on_execute
         self.delete_error = delete_error
         self.calls: list[dict] = []
@@ -237,6 +241,75 @@ def test_delete_bank_returns_503_fail_closed_when_usage_check_fails(monkeypatch,
     assert exc_info.value.status_code == 503
     assert exc_info.value.detail == "Không kiểm được dữ liệu liên quan; chưa xoá bank."
     assert not any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in client.calls)
+
+
+def test_delete_bank_tolerates_unapplied_506_course_lessons_but_fails_closed_otherwise(monkeypatch):
+    """M1-R2: When migration 506 (`course_lessons`) is not yet applied on Production,
+    missing-relation on `course_lessons` skips cleanly while non-missing errors on
+    `course_lessons` and missing-relation errors on baseline tables still return 503."""
+    # (a) course_lessons missing relation (PGRST205 / 42P01) -> unused bank deletes (200).
+    ok_client = _GuardClient(
+        {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
+        table_errors={
+            "course_lessons": _FakeDbError(
+                "Could not find the table 'public.course_lessons' in the schema cache (PGRST205)",
+                code="PGRST205",
+            )
+        },
+    )
+    _patch(monkeypatch, ok_client)
+    res = asyncio.run(admin_quiz.delete_bank(_BANK_UUID, authorization="Bearer x"))
+    assert res == {"id": _BANK_ID, "deleted": True}
+    assert any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in ok_client.calls)
+
+    # Subsequent checks after skipped course_lessons still enforce 409 (e.g. class_assignments).
+    in_use_client = _GuardClient(
+        {
+            "quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}],
+            "class_assignments": [{"id": "ca-1", "skill": "course", "content_id": _BANK_ID}],
+        },
+        table_errors={
+            "course_lessons": _FakeDbError(
+                'relation "public.course_lessons" does not exist',
+                code="42P01",
+            )
+        },
+    )
+    _patch(monkeypatch, in_use_client)
+    with pytest.raises(HTTPException) as exc_409:
+        asyncio.run(admin_quiz.delete_bank(_BANK_UUID, authorization="Bearer x"))
+    assert exc_409.value.status_code == 409
+    assert not any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in in_use_client.calls)
+
+    # (b) course_lessons timeout / network error -> fails closed with 503.
+    timeout_client = _GuardClient(
+        {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
+        table_errors={"course_lessons": RuntimeError("postgrest read timeout on course_lessons")},
+    )
+    _patch(monkeypatch, timeout_client)
+    with pytest.raises(HTTPException) as exc_timeout:
+        asyncio.run(admin_quiz.delete_bank(_BANK_UUID, authorization="Bearer x"))
+    assert exc_timeout.value.status_code == 503
+    assert not any(c["table"] == "quiz_banks" and c["op"] == "delete" for c in timeout_client.calls)
+
+    # (c) baseline quiz_sessions missing-relation error -> fails closed with 503.
+    baseline_missing_client = _GuardClient(
+        {"quiz_banks": [{"id": _BANK_ID, "meta": {}, "grammar_canonical_code": None}]},
+        table_errors={
+            "quiz_sessions": _FakeDbError(
+                'relation "public.quiz_sessions" does not exist',
+                code="42P01",
+            )
+        },
+    )
+    _patch(monkeypatch, baseline_missing_client)
+    with pytest.raises(HTTPException) as exc_base:
+        asyncio.run(admin_quiz.delete_bank(_BANK_UUID, authorization="Bearer x"))
+    assert exc_base.value.status_code == 503
+    assert not any(
+        c["table"] == "quiz_banks" and c["op"] == "delete"
+        for c in baseline_missing_client.calls
+    )
 
 
 def test_delete_bank_preserves_404_and_grammar_409_and_offloads_to_thread(monkeypatch):
