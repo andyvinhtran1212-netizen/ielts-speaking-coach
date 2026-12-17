@@ -110,6 +110,84 @@ describe('progress model (FR-077)', () => {
     assert.equal(writingRow(null), null);
   });
 
+  test('Writing (PROGRESS-WRITING-TASK-LABEL-1): aggregates latest band per Task 1 / Task 2 group', () => {
+    // Both groups present with Task 1 submitted AFTER Task 2: Task 1 no longer hides Task 2.
+    assert.deepEqual(
+      writingRow({
+        essays: [
+          { id: 't1-new', status: 'delivered', task_type: 'task1_academic', overall_band_score: 5.0, created_at: '2026-12-12T10:00:00Z' },
+          { id: 't2-prev', status: 'delivered', task_type: 'task2', overall_band_score: 6.5, created_at: '2026-12-05T10:00:00Z' },
+        ],
+      }),
+      { done: '2 bài đã nộp', result: 'Task 2 Band 6.5 · Task 1 Band 5.0' },
+    );
+
+    // Single task group: Task 2 only and Task 1 (task1_general) only.
+    assert.deepEqual(
+      writingRow({
+        essays: [{ id: 't2-only', status: 'delivered', task_type: 'task2', overall_band_score: 6.0, created_at: '2026-12-10T08:00:00Z' }],
+      }),
+      { done: '1 bài đã nộp', result: 'Band 6.0 (Task 2)' },
+    );
+    assert.deepEqual(
+      writingRow({
+        essays: [{ id: 't1g-only', status: 'delivered', task_type: 'task1_general', overall_band_score: 5.5, created_at: '2026-12-10T08:00:00Z' }],
+      }),
+      { done: '1 bài đã nộp', result: 'Band 5.5 (Task 1)' },
+    );
+
+    // Longest combined copy with pending essays ("· N bài đang chấm") + draft ignored.
+    assert.deepEqual(
+      writingRow({
+        essays: [
+          { id: 'd0', status: 'draft', task_type: 'task2' },
+          { id: 'p1', status: 'submitted', task_type: 'task2', created_at: '2026-12-14T09:00:00Z' },
+          { id: 'p2', status: 'reviewed', task_type: 'task1_general', created_at: '2026-12-13T09:00:00Z' },
+          { id: 't1', status: 'delivered', task_type: 'task1_general', overall_band_score: 5.0, created_at: '2026-12-12T09:00:00Z' },
+          { id: 't2', status: 'delivered', task_type: 'task2', overall_band_score: 6.5, created_at: '2026-12-11T09:00:00Z' },
+        ],
+      }),
+      { done: '4 bài đã nộp', result: 'Task 2 Band 6.5 · Task 1 Band 5.0 · 2 bài đang chấm' },
+    );
+
+    // Reversing order of essays within the same group still picks the newest created_at
+    // (including across task1_academic and task1_general inside Task 1).
+    const olderT2 = { id: 't2-old', status: 'delivered', task_type: 'task2', overall_band_score: 5.5, created_at: '2026-12-01T10:00:00Z' };
+    const newerT2 = { id: 't2-new', status: 'delivered', task_type: 'task2', overall_band_score: 6.5, created_at: '2026-12-10T10:00:00Z' };
+    const olderT1 = { id: 't1-old', status: 'delivered', task_type: 'task1_academic', overall_band_score: 5.0, created_at: '2026-12-02T10:00:00Z' };
+    const newerT1 = { id: 't1-new', status: 'delivered', task_type: 'task1_general', overall_band_score: 6.0, created_at: '2026-12-11T10:00:00Z' };
+    assert.deepEqual(
+      writingRow({ essays: [newerT2, olderT2] }),
+      { done: '2 bài đã nộp', result: 'Band 6.5 (Task 2)' },
+    );
+    assert.deepEqual(
+      writingRow({ essays: [olderT2, newerT2] }),
+      { done: '2 bài đã nộp', result: 'Band 6.5 (Task 2)' },
+    );
+    assert.deepEqual(
+      writingRow({ essays: [olderT2, olderT1, newerT2, newerT1] }),
+      { done: '4 bài đã nộp', result: 'Task 2 Band 6.5 · Task 1 Band 6.0' },
+    );
+
+    // Missing/unknown task_type falls back to legacy single-band copy without hiding newer untyped essays,
+    // and delivered rows without a band (e.g. sealed mock essays) fall back to "Chưa có band".
+    assert.deepEqual(
+      writingRow({
+        essays: [
+          { id: 'u-new', status: 'delivered', overall_band_score: 7.0, created_at: '2026-12-15T10:00:00Z' },
+          olderT2,
+        ],
+      }),
+      { done: '2 bài đã nộp', result: 'Band 7.0' },
+    );
+    assert.deepEqual(
+      writingRow({
+        essays: [{ id: 'sealed', status: 'delivered', task_type: 'task2', overall_band_score: null }],
+      }),
+      { done: '1 bài đã nộp', result: 'Chưa có band' },
+    );
+  });
+
   test('Listening (skill-hub full+mini) and vocabulary: band only when history carries one, else "Đúng a trên b câu"', () => {
     // Updated from /api/listening/overview to /api/student/skill-hub?skill=listening (PROG-LISTENING-ROW-1)
     // so full + mini Listening tests are counted consistently with the Reading row.
