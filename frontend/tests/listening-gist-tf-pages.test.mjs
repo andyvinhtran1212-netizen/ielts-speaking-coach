@@ -4,9 +4,9 @@
  * Sprint 11.4 — pin the 4 new Listening pages (DEBT-LISTENING-MODULE 4/5):
  *
  *   - frontend/pages/listening-gist.html              (user)
- *   - frontend/js/listening-gist.js                   (user)
+ *   - frontend/js/listening-gist.js                   (user, retired LEGACYJS-0075 W5a)
  *   - frontend/pages/listening-tf.html                (user)
- *   - frontend/js/listening-tf.js                     (user)
+ *   - frontend/js/listening-tf.js                     (user, retired LEGACYJS-0075 W5a)
  *   - frontend/pages/admin/listening/gist.html        (admin authoring)
  *   - frontend/pages/admin/listening/tf.html          (admin authoring)
  *
@@ -16,6 +16,9 @@
  *
  * LEGACYJS-0075 W1: the admin Gist/TF scripts were deleted; their Vietnamese
  * answer-label pin moved to admin-listening-true-false-next-behavior.test.mjs.
+ * LEGACYJS-0075 W5a: the user Gist/TF scripts were deleted; their Next behavior
+ * pins live in listening-standalone-next-behavior.test.mjs and
+ * verify-listening-standalone-flow.mjs.
  */
 
 import { describe, it } from 'node:test';
@@ -28,9 +31,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const USER_GIST_HTML  = read('pages', 'listening-gist.html');
-const USER_GIST_JS    = read('js',    'listening-gist.js');
 const USER_TF_HTML    = read('pages', 'listening-tf.html');
-const USER_TF_JS      = read('js',    'listening-tf.js');
 const ADMIN_GIST_HTML = read('pages', 'admin/listening/gist.html');
 const ADMIN_TF_HTML   = read('pages', 'admin/listening/tf.html');
 
@@ -51,34 +52,6 @@ describe('Sprint 11.4 — user Gist page contract', () => {
     assert.match(USER_GIST_HTML, /id="feedback-block"/);
     assert.match(USER_GIST_HTML, /id="keyword-row"/);
   });
-
-  it('POSTs /api/listening/attempts with mode=gist', () => {
-    assert.match(USER_GIST_JS, /\/api\/listening\/attempts/);
-    assert.match(USER_GIST_JS, /mode:\s*['"]gist['"]/);
-    assert.match(USER_GIST_JS, /user_transcript/);
-  });
-
-  it('reads ?content_id + fetches user GET /api/listening/exercises', () => {
-    assert.match(USER_GIST_JS, /URLSearchParams\(\s*window\.location\.search\s*\)/);
-    assert.match(USER_GIST_JS, /\/api\/listening\/exercises\?content_id=/);
-    assert.match(USER_GIST_JS, /exercise_type=gist/);
-  });
-
-  it('displays AI vs keyword-fallback indicator in score pill', () => {
-    // The Gist grader returns ai_used boolean — the pill must surface
-    // the keyword-fallback state so users understand a lower score
-    // isn't necessarily a worse answer.
-    assert.match(USER_GIST_JS, /ai_used/);
-    assert.match(USER_GIST_JS, /keyword/);
-  });
-
-  it('escapes feedback + keyword text before innerHTML', () => {
-    assert.match(USER_GIST_JS, /function escapeHtml/);
-  });
-
-  it('uses the canonical Supabase project ref', () => {
-    assert.match(USER_GIST_JS, /huwsmtubwulikhlmcirx\.supabase\.co/);
-  });
 });
 
 
@@ -95,36 +68,6 @@ describe('Sprint 11.4 — user T/F page contract', () => {
     assert.match(USER_TF_HTML, /id="statements-list"/);
     assert.match(USER_TF_HTML, /id="btn-submit"/);
     assert.match(USER_TF_HTML, /id="btn-reset"/);
-  });
-
-  it('POSTs /api/listening/attempts with mode=true_false + answers[]', () => {
-    assert.match(USER_TF_JS, /mode:\s*['"]true_false['"]/);
-    assert.match(USER_TF_JS, /answers:\s*STATE\.answers/);
-  });
-
-  it('renders 3 radio options per statement — T / F / NG', () => {
-    // The radio markup is built in JS, so we check the value strings.
-    assert.match(USER_TF_JS, /value="T"/);
-    assert.match(USER_TF_JS, /value="F"/);
-    assert.match(USER_TF_JS, /value="NG"/);
-  });
-
-  it('strips server-side answer field client-side (security)', () => {
-    // The user must NOT see the canonical answer in the DOM — only
-    // text + idx are kept. A regression that exposed `answer` to the
-    // client would let the user inspect the correct answer.
-    assert.match(USER_TF_JS, /STATE\.statements\s*=\s*stmts\.slice\(\)/);
-    // The map MUST NOT include the answer field.
-    assert.match(USER_TF_JS, /\.map\(\(s\) =>\s*\(\{\s*idx:\s*s\.idx,\s*text:\s*s\.text\s*\}\)/);
-  });
-
-  it('per-statement result paint after submit (is-correct / is-incorrect)', () => {
-    assert.match(USER_TF_JS, /is-correct/);
-    assert.match(USER_TF_JS, /is-incorrect/);
-  });
-
-  it('rejects submit when not all answers selected', () => {
-    assert.match(USER_TF_JS, /some\(\(a\) =>\s*!a\)/);
   });
 });
 

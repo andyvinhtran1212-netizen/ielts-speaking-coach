@@ -5,9 +5,10 @@ Pure functions for grading a Cambridge IELTS full-test attempt
 
   * ``dictation_gap_fill`` / ``dictation_short_answer`` — string match
     against the canonical answer + Andy's marking-guide alternatives.
-    Case-insensitive, trim, collapse internal whitespace. UK and US
-    spelling variants are accepted via the variant map. Contractions
-    are NOT accepted (matching Andy's marking guide rule).
+    Case-insensitive, trim, collapse internal whitespace, and normalise
+    curly apostrophes (``’`` / ``‘``) to ``'``. UK and US spelling variants
+    are accepted via the variant map. Contractions are never expanded, so
+    unauthored contractions do not match expanded forms.
   * ``mcq_3option`` / ``mcq_letter_label`` — single-letter match
     (case-insensitive, trimmed).
 
@@ -36,23 +37,11 @@ from services.mock_response_policy import (
 # ── Answer normalisation ───────────────────────────────────────────────────
 
 
-# Contractions Andy's marking guide explicitly REJECTS even when the
-# expanded form would match. Stripping them at compare time keeps
-# false-positives at zero.
-_CONTRACTION_PATTERNS = [
-    re.compile(r"\bdon't\b", re.IGNORECASE),
-    re.compile(r"\bdoesn't\b", re.IGNORECASE),
-    re.compile(r"\bdidn't\b", re.IGNORECASE),
-    re.compile(r"\bcan't\b", re.IGNORECASE),
-    re.compile(r"\bcouldn't\b", re.IGNORECASE),
-    re.compile(r"\bwon't\b", re.IGNORECASE),
-    re.compile(r"\bwouldn't\b", re.IGNORECASE),
-    re.compile(r"\bisn't\b", re.IGNORECASE),
-    re.compile(r"\baren't\b", re.IGNORECASE),
-    re.compile(r"\bI'm\b", re.IGNORECASE),
-    re.compile(r"\b(you|we|they)'re\b", re.IGNORECASE),
-    re.compile(r"\b(it|he|she)'s\b", re.IGNORECASE),
-]
+# Straighten smart/curly single apostrophes (iOS/macOS smart punctuation and
+# authored keys such as "St. Mary’s") before normalization so contractions and
+# possessives compare identically without collapsing distinct contractions.
+def _normalize_apostrophes(s: str) -> str:
+    return s.replace("\u2019", "'").replace("\u2018", "'")
 
 
 # UK ↔ US spelling pairs from Andy's marking guide. Both members of the
@@ -84,15 +73,6 @@ for uk, us in _SPELLING_PAIRS:
     _SPELLING_NORMAL[us.lower()] = uk.lower()                                # canonicalise to UK
 
 
-def _strip_contractions(text: str) -> str:
-    for pat in _CONTRACTION_PATTERNS:
-        if pat.search(text):
-            # Sentinel — return an obviously-non-matching string so
-            # the contraction always fails the equality test.
-            return "__contraction_present__"
-    return text
-
-
 def _canonical_spelling(token: str) -> str:
     return _SPELLING_NORMAL.get(token.lower(), token.lower())
 
@@ -109,8 +89,9 @@ def _strip_diacritics(s: str) -> str:
 def normalize_answer(raw: str | None) -> str:
     """Normalise a user-typed answer for comparison.
 
-    Steps: trim → strip diacritics → drop surrounding punctuation → collapse
-    internal whitespace → lowercase → canonicalise UK/US spelling per token.
+    Steps: trim → normalise curly apostrophes (’/‘ → ') → strip diacritics →
+    drop surrounding punctuation → collapse internal whitespace → lowercase →
+    canonicalise UK/US spelling per token.
     Returns ``""`` for empty/None input.
 
     Diacritic strip (Sprint 20.13c, Interactive HTML Standards §5.3): the
@@ -124,11 +105,9 @@ def normalize_answer(raw: str | None) -> str:
     s = str(raw).strip()
     if not s:
         return ""
-    s = _strip_contractions(s)
-    if s == "__contraction_present__":
-        return s
+    s = _normalize_apostrophes(s)
     s = _strip_diacritics(s)
-    # Strip surrounding punctuation but preserve hyphens inside words.
+    # Strip surrounding punctuation but preserve hyphens and apostrophes inside words.
     s = re.sub(r"^[^\w]+|[^\w]+$", "", s)
     s = re.sub(r"\s+", " ", s).lower()
     tokens = [_canonical_spelling(t) for t in s.split(" ")]

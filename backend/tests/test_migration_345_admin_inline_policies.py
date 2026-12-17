@@ -210,18 +210,39 @@ def test_forward_policy_and_readme_record_345():
 # Step 0 of the job, pinned: nobody reads these tables with a user JWT.
 
 def _tracked(prefix: str) -> list[Path]:
-    out = subprocess.run(["git", "ls-files", prefix], cwd=REPO, capture_output=True, text=True, check=True)
-    return [REPO / line for line in out.stdout.splitlines()
-            if line.endswith((".js", ".mjs", ".ts", ".tsx", ".jsx", ".html"))]
+    out = subprocess.run(["git", "ls-files", "-z", prefix], cwd=REPO, capture_output=True, text=False, check=True)
+    return [
+        REPO / line
+        for part in out.stdout.split(b"\x00")
+        if part
+        for line in (part.decode("utf-8", errors="surrogateescape"),)
+        if line.endswith((".js", ".mjs", ".ts", ".tsx", ".jsx", ".html"))
+    ]
+
+
+def _frontend_postgrest_hits(files: list[Path]) -> list[str]:
+    pattern = re.compile(r"""\.from\(\s*['"`](%s)['"`]|/rest/v1/(%s)\b""" % (("|".join(TABLES),) * 2))
+    return [f"{path.relative_to(REPO)}:{m.group(0)}" for path in files if path.is_file()
+            for m in pattern.finditer(path.read_text(encoding="utf-8", errors="ignore"))]
 
 
 def test_step0_frontend_makes_no_postgrest_call_on_these_tables():
     files = _tracked("frontend")
     assert len(files) > 100
-    pattern = re.compile(r"""\.from\(\s*['"`](%s)['"`]|/rest/v1/(%s)\b""" % (("|".join(TABLES),) * 2))
-    hits = [f"{path.relative_to(REPO)}:{m.group(0)}" for path in files if path.is_file()
-            for m in pattern.finditer(path.read_text(encoding="utf-8", errors="ignore"))]
-    assert hits == []
+    assert _frontend_postgrest_hits(files) == []
+
+
+def test_step0_tracked_includes_quoted_non_ascii_and_tab_paths(tmp_path: Path, monkeypatch):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    quoted_rel = "frontend/lib/bảng\tnháp.ts"
+    target = tmp_path / quoted_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("export const leak = () => supabase.from('access_codes');\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--", quoted_rel], cwd=tmp_path, check=True)
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    files = _tracked("frontend")
+    assert files == [target]
+    assert _frontend_postgrest_hits(files) == [f"{quoted_rel}:.from('access_codes'"]
 
 
 def test_step0_jwt_scoped_backend_clients_read_only_published_vocabulary_exercises():

@@ -11,6 +11,7 @@ import {
   normalizeListeningStandaloneResult,
 } from '@/lib/listening-standalone-exercise-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Mode = 'gist' | 'true_false' | 'mcq';
 type Phase = 'loading' | 'ready' | 'missing-content' | 'empty' | 'error';
@@ -19,7 +20,7 @@ type AudioElement = HTMLElement;
 const MODE_COPY = {
   gist: {
     eyebrow: 'LUYỆN NGHE CHỦ ĐÍCH', title: 'Nghe ý chính',
-    subtitle: 'Nghe đoạn audio rồi viết tóm tắt ý chính bằng tiếng Anh. AI chấm dựa trên nội dung và từ khóa cần có.',
+    subtitle: 'Nghe đoạn audio rồi viết tóm tắt ý chính bằng tiếng Anh. AI chấm dựa trên nội dung và từ khoá cần có.',
     empty: 'Bài này chưa có dạng Nghe ý chính.',
   },
   true_false: {
@@ -89,6 +90,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
   const [phase, setPhase] = useState<Phase>('loading');
   const [bundle, setBundle] = useState<any>(null);
   const [loadMessage, setLoadMessage] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -115,6 +117,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
     let disposed = false;
     setPhase('loading');
     setLoadMessage('');
+    setCambridgeBlocked(false);
     setBundle(null);
     setResult(null);
     setSubmitError('');
@@ -149,6 +152,11 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
         const status = statusOf(error);
         if (status === 401) {
           window.location.replace('/login');
+          return;
+        }
+        if (isCambridgeCohortDeniedError(error)) {
+          setCambridgeBlocked(true);
+          setPhase('error');
           return;
         }
         setLoadMessage(status === 404
@@ -234,7 +242,9 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
     {phase === 'loading' ? <section className="lse-state" role="status">Đang tải bài luyện…</section> : null}
     {phase === 'missing-content' ? <section className="lse-state" role="status"><strong>Chưa chọn bài nghe.</strong><span>Hãy mở dạng luyện từ Kho bài nghe.</span><a href="/listening/browse">Mở Kho bài nghe</a></section> : null}
     {phase === 'empty' ? <section className="lse-state" role="status"><strong>{copy.empty}</strong><span>Quản trị viên cần xuất bản nội dung bài tập trước.</span><a href="/listening/browse">Chọn bài khác</a></section> : null}
-    {phase === 'error' ? <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài nghe. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section> : null}
+    {phase === 'error' ? (cambridgeBlocked
+      ? <CambridgeCohortNotice skill="listening" backHref="/listening/browse" backLabel="Quay lại Kho bài nghe" />
+      : <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài nghe. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section>) : null}
 
     {phase === 'ready' && bundle ? <>
       <section className="lse-player" aria-label="Audio bài luyện">
@@ -255,8 +265,9 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
       <div className="lse-actions">
         <button type="button" className="lse-primary" disabled={busy || !!result} onClick={submit}>{busy ? 'Đang chấm…' : 'Kiểm tra'}</button>
         {result ? <button type="button" className="lse-secondary" onClick={reset}>Thử lại</button> : null}
+        {result ? <a className="lse-secondary" href="/listening/browse">Chọn bài khác</a> : null}
         {result && mode !== 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{Math.round(result.score * 100)}% · {result.correct}/{result.total}</strong> : null}
-        {result && mode === 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{result.score} / 100{result.aiUsed ? '' : ' · keyword fallback'}</strong> : null}
+        {result && mode === 'gist' ? <strong className={result.isCorrect ? 'is-perfect' : ''}>{result.score} / 100{result.aiUsed ? '' : ' · chấm theo từ khoá'}</strong> : null}
       </div>
 
       {result && mode === 'gist' ? <section className="lse-feedback" aria-label="Phản hồi chấm ý chính">
@@ -264,7 +275,7 @@ function AccountWorkspace({ accountKey, contentId, mode }: {
         <p>{result.feedback}</p>
         <div>{result.keywordMatches.length
           ? result.keywordMatches.map((keyword: string) => <em key={keyword}>{keyword}</em>)
-          : <small>Không trúng từ khóa nào.</small>}</div>
+          : <small>Không trúng từ khoá nào.</small>}</div>
       </section> : null}
     </> : null}
   </main></div>;

@@ -15,6 +15,7 @@ exempted with a reason.
 
 from __future__ import annotations
 
+from tests._route_inventory import is_api_route, iter_app_routes
 import pytest
 from fastapi.routing import APIRoute
 
@@ -34,8 +35,8 @@ def _calls(dependant):
 
 
 def _route_methods():
-    for route in main.app.routes:
-        if not isinstance(route, APIRoute):
+    for route in iter_app_routes(main.app):
+        if not is_api_route(route):
             continue
         gated = any(call is require_active_learner for call in _calls(route.dependant))
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):

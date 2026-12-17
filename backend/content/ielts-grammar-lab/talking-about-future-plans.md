@@ -2,9 +2,7 @@
 title: Talking About Future Plans — Diễn đạt kế hoạch tương lai trong IELTS
 slug: talking-about-future-plans
 category: ielts-grammar-lab
-summary: 'Tiếng Anh có nhiều cách diễn đạt tương lai, mỗi cách mang sắc thái khác nhau: "will" cho quyết định tức thì hay dự đoán, "be going to" cho kế hoạch đã có sẵn, Present Continuous cho sắp xếp cụ thể, và các cấu trúc như "hope/plan/intend to" cho ý định và mong muốn. Bài này làm rõ từng cấu trúc với ví dụ IELTS Speaking thực tế.
-
-  '
+summary: 'Bốn nhóm cách nói về tương lai trong Speaking: will cho quyết định ngay và dự đoán, be going to cho dự định có sẵn, Present Continuous cho việc đã sắp xếp, hope, plan, intend, would like to cho ý định và mong muốn.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -31,7 +29,7 @@ compare_with:
 - talking-about-past-experiences
 order: 12
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -53,268 +51,265 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: talking-about-future-plans.will.decisions-and-predictions
-    location: '## PHẦN 1: WILL + V — Quyết định, dự đoán, lời hứa'
+    location: '## Will + V: quyết định, dự đoán, lời hứa'
     type: section
   - id: talking-about-future-plans.be-going-to.prior-intention
-    location: '## PHẦN 2: BE GOING TO + V — Kế hoạch đã có, dự đoán hiển nhiên'
+    location: '## Be going to + V: dự định có sẵn, dự đoán có dấu hiệu'
     type: section
   - id: talking-about-future-plans.present-continuous.arrangements
-    location: '## PHẦN 3: PRESENT CONTINUOUS — Sắp xếp cụ thể đã định'
+    location: '## Present Continuous: việc đã sắp xếp'
     type: ielts-application
+learning_blocks:
+  - id: future-plans-fig-intention
+    type: figure
+    figure: sentence-anatomy
+    title: Hai khung nói về mong muốn
+    caption_vi: hope đi với to + V, hoặc với một mệnh đề có chủ ngữ riêng
+    alt_vi: Hai câu được tách thành từng phần. I hope to study abroad dùng hope cộng to cộng động từ nguyên mẫu. I hope I'll pass the exam dùng hope cộng một mệnh đề có chủ ngữ I và động từ will pass.
+    lang: en
+    rows:
+      - formula: hope / plan / intend + to + V nguyên mẫu
+        parts:
+          - text: I
+            role: S
+          - text: hope
+            role: V
+          - text: to study
+            role: O
+            label_vi: to + V
+          - text: abroad
+            role: A
+      - formula: hope + (that) + mệnh đề
+        parts:
+          - text: I
+            role: S
+          - text: hope
+            role: V
+          - text: "(that) I'll pass the exam"
+            role: O
+            label_vi: mệnh đề có chủ ngữ
+  - id: future-plans-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hình thức hay gặp
+    alt_vi: Ba cặp câu sai và đúng. I will going to study sửa thành I'm going to study. I going to travel next year sửa thành I'm going to travel next year. I hope I will to pass sửa thành I hope I'll pass.
+    lang: en
+    pairs:
+      - wrong:
+          error: "I will going to"
+          after: "study."
+        right:
+          fix: "I'm going to"
+          after: "study."
+        reason_vi: Chọn một trong hai, will hoặc be going to, không ghép cả hai.
+      - wrong:
+          error: "I going to"
+          after: "travel next year."
+        right:
+          fix: "I'm going to"
+          after: "travel next year."
+        reason_vi: Be going to cần am, is hoặc are.
+      - wrong:
+          before: "I hope"
+          error: "I will to pass."
+        right:
+          before: "I hope"
+          fix: "I'll pass."
+        reason_vi: Sau will là động từ nguyên mẫu không có to.
+  - id: future-plans-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Quyết định ngay lúc nói
+    prompt: "That's a hard one. Hmm... ___ go with travelling, I think."
+    options:
+      - text: I will to
+        feedback: Sai. Sau will không có to.
+      - text: I'll
+        feedback: Đúng. Bạn vừa nghĩ và chọn ngay lúc nói, nên dùng will.
+      - text: I'm going
+        feedback: Sai. Thiếu to; khung đủ là am going to + V.
+    correct_index: 1
+    kp_anchor: talking-about-future-plans.will.decisions-and-predictions
+  - id: future-plans-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Dự định đã có
+    prompt: "I've already looked at a few programmes. After I graduate, I ___ apply for a master's in Australia."
+    options:
+      - text: going to
+        feedback: Sai. Thiếu am.
+      - text: will going to
+        feedback: Sai. Không ghép will với be going to.
+      - text: am going to
+        feedback: Đúng. Đã tìm hiểu từ trước nên đây là dự định có sẵn.
+    correct_index: 2
+    kp_anchor: talking-about-future-plans.be-going-to.prior-intention
+  - id: future-plans-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Việc đã sắp xếp
+    prompt: "I can't meet tomorrow afternoon. I ___ my supervisor at 2."
+    options:
+      - text: am seeing
+        feedback: Đúng. Lịch hẹn đã đặt với người khác, có giờ cụ thể, nên dùng Present Continuous.
+      - text: will seeing
+        feedback: Sai. Will đi với động từ nguyên mẫu, hoặc will be + V-ing, không đi trực tiếp với V-ing.
+      - text: am see
+        feedback: Sai. Sau am cần V-ing.
+    correct_index: 0
+    kp_anchor: talking-about-future-plans.present-continuous.arrangements
 ---
 
 <!-- anchor: talking-about-future-plans.overview -->
 ## Tóm tắt
 
-Bốn cách nói về tương lai — khác nhau về ý định giao tiếp và loại kế hoạch:
+Đọc bài này khi bạn gặp câu hỏi về kế hoạch như *What are your plans after you graduate?* mà câu nào cũng dùng *will*. Tiếng Anh chọn cách nói theo loại kế hoạch: quyết định ngay hay dự đoán dùng **will**, dự định có sẵn dùng **be going to**, việc đã hẹn dùng **Present Continuous**, mong muốn dùng **hope to, would like to**.
 
-| Cấu trúc | Nghĩa | Căn cứ/ngữ cảnh cần biết | Ví dụ |
-|---------|-------|--------------|-------|
-| **will + V** | Quyết định ngay lúc nói / Dự đoán | Ý định/thông báo/dự đoán trong ngữ cảnh | I'll probably move abroad. |
-| **be going to + V** | Kế hoạch đã có sẵn / Dự đoán có bằng chứng | Ý định có trước hoặc bằng chứng hiện tại | I'm going to apply next year. |
-| **Present Continuous** | Sắp xếp cụ thể đã được định | Đã sắp xếp; không bảo đảm việc sẽ xảy ra | I'm starting work on Monday. |
-| **hope/plan/intend to** | Ý định, mong muốn, dự định | Mong muốn/dự định; không phải thang xác suất | I hope to study abroad. |
-
----
-
-## Tại sao quan trọng
-
-Trong IELTS Speaking, câu hỏi về tương lai rất phổ biến:
-
-- Part 1: "What do you plan to do after you finish studying?"
-- Part 1: "Do you think your hometown will change in the future?"
-- Part 2: "Describe something you would like to do in the future."
-- Part 3: "How do you think education will change in the next 20 years?"
-
-Dùng "will" cho mọi tình huống là lỗi phổ biến. Biết phân biệt và phối hợp các cấu trúc tương lai thể hiện **Grammatical Range** — một trong bốn tiêu chí IELTS Speaking.
-
----
+| Cấu trúc | Nghĩa | Ví dụ |
+|---------|-------|-------|
+| will + V | Quyết định ngay, dự đoán | *I'll probably move abroad one day.* |
+| be going to + V | Dự định đã có | *I'm going to apply next year.* |
+| Present Continuous | Việc đã sắp xếp | *I'm starting work on Monday.* |
+| hope / plan / intend to + V | Ý định, mong muốn | *I hope to study abroad.* |
 
 <!-- anchor: talking-about-future-plans.will.decisions-and-predictions -->
-## PHẦN 1: WILL + V — Quyết định, dự đoán, lời hứa
+## Will + V: quyết định, dự đoán, lời hứa
 
-### 1a. Quyết định tức thì (spontaneous decision)
+### Quyết định ngay lúc nói
 
-"Will" dùng khi bạn quyết định ngay tại thời điểm nói — không phải kế hoạch có sẵn từ trước.
+Trong phòng thi bạn suy nghĩ và chọn ngay khi nghe câu hỏi, nên will xuất hiện tự nhiên:
 
-- "That question is interesting — **I'll think** about it more carefully."
-- "Hmm, **I'll go with** travel — it's probably the most transformative experience."
-- "**I'll try** to answer that from a personal perspective."
+- *Hmm, **I'll go with** travelling. It's probably the most eye-opening experience.*
+- ***I'll try** to answer that from a personal point of view.*
 
-> **Lưu ý:** Trong IELTS Speaking, bạn không cần chuẩn bị trước câu trả lời — vì vậy "will" xuất hiện tự nhiên khi bạn đang suy nghĩ và quyết định ngay.
-
-### 1b. Dự đoán (prediction)
-
-"Will" diễn đạt dự đoán về tương lai — thường đi kèm trạng từ như probably, certainly, definitely.
+### Dự đoán
 
 ```
-will + probably / certainly / definitely + V
-won't + V (dự đoán tiêu cực)
+will + probably / definitely + V
+probably + won't + V
 ```
 
-- "I think remote work **will become** the norm within the next decade."
-- "Technology **will probably change** education dramatically in the coming years."
-- "Cities **will certainly** face more pressure as the population grows."
-- "I don't think traditional shopping malls **will survive** much longer."
-- "Young people **will need** to adapt constantly as the job market evolves."
+- *I think remote work **will become** more common over the next decade.*
+- *Technology **will probably change** the way we study.*
+- *I don't think traditional shopping malls **will survive** much longer.*
 
-### 1c. Lời hứa, đề nghị, lời mời
+Lưu ý vị trí: *will **probably** go*, nhưng ***probably** won't go*.
 
-- "**I'll** try my best to explain this clearly."
-- "**I'll** give you a personal example to illustrate my point."
+### Lời hứa, đề nghị
 
----
+- ***I'll give** you an example from my own experience.*
 
 <!-- anchor: talking-about-future-plans.be-going-to.prior-intention -->
-## PHẦN 2: BE GOING TO + V — Kế hoạch đã có, dự đoán hiển nhiên
-
-### 2a. Kế hoạch đã có từ trước (prior intention)
-
-"Be going to" dùng cho kế hoạch **đã quyết định trước thời điểm nói** — bạn đã có ý định rõ ràng.
+## Be going to + V: dự định có sẵn, dự đoán có dấu hiệu
 
 ```
-am/is/are + going to + V (base form)
+am / is / are + going to + V nguyên mẫu
 ```
 
-- "**I'm going to apply** for a master's degree next year — I've already researched the programmes."
-- "**I'm going to start** my own business once I have enough experience."
-- "**I'm going to move** to a bigger city after graduation."
-- "She **is going to study** medicine — she's wanted to be a doctor since childhood."
+### Dự định đã quyết từ trước lúc nói
 
-### 2b. Dự đoán dựa trên bằng chứng hiện tại
+- ***I'm going to apply** for a master's degree next year. I've already looked at a few programmes.*
+- ***I'm going to move** to a bigger city after graduation.*
+- *She **is going to study** medicine. She's wanted to be a doctor since she was little.*
 
-Khi bạn thấy có bằng chứng rõ ràng chứng tỏ điều gì đó sắp xảy ra:
+### Dự đoán dựa vào dấu hiệu hiện tại
 
-- "Based on current trends, the environment **is going to** face even more serious challenges."
-- "With so much investment in AI, the job market **is going to** change significantly."
-- "If governments don't act now, the problem **is going to** get much worse."
-
----
+- *With so much investment in AI, the job market **is going to** change a lot.*
+- *If nothing is done, traffic in my city **is going to** get much worse.*
 
 <!-- anchor: talking-about-future-plans.present-continuous.arrangements -->
-## PHẦN 3: PRESENT CONTINUOUS — Sắp xếp cụ thể đã định
-
-Present Continuous dùng cho kế hoạch **đã được sắp xếp cụ thể** — có ngày giờ, địa điểm hoặc sự xác nhận từ người khác.
+## Present Continuous: việc đã sắp xếp
 
 ```
-am/is/are + V-ing
+am / is / are + V-ing (+ mốc thời gian)
 ```
 
-- "**I'm starting** a new job next month." (đã confirm với nhà tuyển dụng)
-- "**I'm meeting** my supervisor on Friday to discuss my research proposal."
-- "**I'm travelling** to Japan in the summer — I've already booked the flights."
-- "**We're moving** to a new apartment in June."
+Dùng khi kế hoạch đã được sắp xếp cụ thể: có ngày giờ, đã đặt vé, đã hẹn với người khác.
 
-> **So sánh be going to vs Present Continuous:**
->
-> - "I'**m going to** look for a new job." (ý định, chưa có cụ thể)
-> - "I'**m starting** a new job on Monday." (đã sắp xếp cụ thể)
+- ***I'm starting** a new job next month.* (đã nhận việc)
+- ***I'm meeting** my supervisor on Friday.*
+- ***We're moving** to a new apartment in June.*
 
----
+So sánh: *I'**m going to** look for a new job* (mới là dự định) và *I'**m starting** a new job on Monday* (đã sắp xếp xong).
 
-## PHẦN 4: HOPE / PLAN / INTEND / WOULD LIKE TO — Ý định và mong muốn
+## Hope, plan, intend, would like to: ý định và mong muốn
 
-Đây là nhóm cấu trúc diễn đạt **ý định, mong muốn, hoặc dự định** — thường dùng khi bạn chưa hoàn toàn chắc chắn.
+Nhóm này nói về điều bạn muốn hoặc định làm, khi kế hoạch chưa chắc chắn:
 
-### hope to + V (mong đợi, không chắc hoàn toàn)
+- **hope to + V** (mong là sẽ được): *I **hope to** study abroad in the next few years.* / *I'**m hoping to** find a job with a good work-life balance.*
+- **plan to + V** (đã có kế hoạch): *I'**m planning to** work for a couple of years before doing a master's.*
+- **intend to + V** (ý định rõ, hơi trang trọng): *I **intend to** keep practising English after this course.*
+- **would like to / would love to + V** (mong muốn): *I'**d love to** live abroad for a year or two.*
 
-- "**I hope to** study abroad in the next two or three years."
-- "**I hope to** become a specialist in environmental law."
-- "**I'm hoping to** find a position in a company that values work-life balance."
+<!-- learning-block: future-plans-fig-intention -->
 
-### plan to + V (có kế hoạch cụ thể hơn)
+Câu trả lời nghe tự nhiên hơn khi có mức độ chắc chắn phù hợp: *I think I'll probably..., I'm fairly sure I'm going to..., I'm not entirely sure, but...*
 
-- "**I plan to** pursue a postgraduate degree after working for a few years."
-- "**I'm planning to** set up my own practice once I qualify."
-- "The government **plans to** invest more in renewable energy infrastructure."
+## Lỗi người Việt hay gặp
 
-### intend to + V (quyết tâm, mục đích rõ)
+### Lỗi 1: Ghép will với be going to
 
-- "**I intend to** keep developing my English even after I finish this course."
-- "**I intend to** build a career in public health — it's something I feel strongly about."
+- **Sai:** *I will going to study abroad.*
+- **Đúng:** *I'**m going to** study abroad.* / *I **will** study abroad.*
+- **Vì sao:** "Sẽ" được dịch hai lần. Chỉ chọn một khung.
 
-### would like to / would love to + V (mong muốn, ước nguyện)
+### Lỗi 2: Thiếu be trong be going to
 
-- "**I would like to** travel more extensively before settling down."
-- "**I'd love to** live abroad for a year or two — just to experience a different culture."
-- "**I would like to** eventually work in a role where I can make a real social impact."
+- **Sai:** *I going to travel next year.*
+- **Đúng:** *I'**m going to** travel next year.*
+- **Vì sao:** Khung đủ là am/is/are + going to + V.
 
-### expect (+ object) to + V (dự kiến, có cơ sở để tin)
+### Lỗi 3: Thêm to sau will, hoặc trộn hai khung của hope
 
-- "**I expect** the situation **to** improve once new policies are implemented."
-- "Economists **expect** inflation **to** fall next year."
+- **Sai:** *I hope I will to pass.*
+- **Đúng:** *I hope **to** pass.* / *I hope **I'll** pass.*
+- **Vì sao:** Hope + to + V khi chủ ngữ là chính bạn; hope + mệnh đề thì sau will là V nguyên mẫu, không có to.
 
----
+<!-- learning-block: future-plans-fig-errors -->
 
-## PHẦN 5: THÊM ĐỘ TỰ NHIÊN — Hedging future plans
+### Lỗi 4: Dùng will cho mọi kế hoạch
 
-Câu trả lời về tương lai nghe tự nhiên hơn khi có **mức độ chắc chắn phù hợp** thay vì cam đoan tuyệt đối:
+- **Kém tự nhiên:** *"What are you doing this weekend?" "I will visit my grandparents."* (khi đã hẹn từ trước)
+- **Đúng:** *I'**m visiting** my grandparents.* / *I'**m going to visit** my grandparents.*
+- **Vì sao:** Câu với will không sai, nhưng với việc đã hẹn, người nghe chờ Present Continuous hoặc be going to.
 
-```
-I'm fairly certain that I'll...
-I think I'll probably...
-It's quite likely that I'll...
-I'm not sure exactly, but I think...
-That's a tough question — I suppose I'll...
-```
+## Dùng trong IELTS
 
-- "**I think I'll probably** stay in my current field, but I'd like to explore some new areas."
-- "**I'm fairly certain** I'm going to continue studying — I really enjoy learning."
-- "**I'm not entirely sure**, but I'd say I'm **most likely going to** pursue further qualifications."
-- "**It's quite likely that** I'll move back to my hometown at some point, though not in the immediate future."
+### Speaking Part 1 · kế hoạch cá nhân
 
----
+*"What are your plans after you finish your studies?"*
 
-## Mẫu câu trả lời Speaking
+- *Well, **I'm planning to** work for a couple of years first. **I'd like to** get some practical experience before doing a master's. **I'm actually going to** start applying for jobs quite soon. In the long run, **I hope to** manage my own team, though I think that **will probably** take a while.*
 
-### Part 1: "What are your plans after you finish your studies?"
+Câu trả lời trên dùng bốn khung khác nhau mà vẫn nghe tự nhiên.
 
-> "Well, **I'm planning to** work for a couple of years first before going back to study. **I'd like to** gain some practical experience in my field before committing to a master's degree. **I'm actually going to** start applying for graduate positions quite soon — I've already done some research into which companies I want to target. In the longer term, **I hope to** eventually manage my own team, though **I think** that **will probably** take five or six years to achieve."
+### Speaking Part 3 · dự đoán xã hội
 
-### Part 3: "Do you think the way people work will change in the future?"
+*"Do you think the way people work will change in the future?"*
 
-> "Yes, **I think** it **will change** dramatically. **Remote work will probably** become the default for most knowledge workers — the pandemic showed that it's perfectly possible. **I think** AI **is going to** take over many routine tasks, which **will mean** people **will need to** focus on more creative and interpersonal skills. **I expect** this transition **to** happen gradually, but **I wouldn't be surprised** if the traditional nine-to-five office job **becomes** quite rare within the next generation."
+- *Yes, I think it **will change** quite a lot. Remote work **will probably** become normal for office jobs. AI **is going to** take over many routine tasks, so people **will need** more creative skills. I wouldn't be surprised if the nine-to-five office job became much less common.*
 
----
+## Tự kiểm tra
 
-## Lỗi thường gặp
+<!-- learning-block: future-plans-check-1 -->
 
-### Lưu ý 1: will hay going to cho kế hoạch
+<!-- learning-block: future-plans-check-2 -->
 
-- ✅ “I **will apply** for university next year.” *(có thể là thông báo/cam kết; không tự chứng minh quyết định ngay lúc nói)*
-- ✅ "**I'm going to apply** for university next year." (kế hoạch đã có)
+<!-- learning-block: future-plans-check-3 -->
 
-### Lưu ý 2: Lựa chọn will và going to khi dự đoán
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-- "Technology **is going to change** how we communicate" có thể diễn đạt dự đoán, thường gắn với cơ sở hiện tại hoặc góc nhìn của người nói.
-- "Technology **will change** how we communicate" có thể nêu dự đoán/nhận định chung.
-- Cả hai đúng ngữ pháp; không tự kết luận going to sai chỉ vì câu không viết ra bằng chứng.
+*Next year I will going to study in Japan, and I hope I will to find a part-time job there.*
 
-### Lỗi 1: Trộn will với be going to
-
-- ❌ "I will going to study."
-- ✅ "I **am going to** study." / "I **will** study."
-- ❌ "I will studying tomorrow evening." → ✅ "I **will be studying**..."
-- ✅ "I **will be studying** tomorrow evening." *(will + be + V-ing là Future Continuous hợp lệ)*
-
-### Lỗi 2: Quên chia "be" trong "be going to"
-
-- ❌ "I going to travel next year."
-- ✅ "**I'm** going to travel next year."
-
-### Lỗi 3: Thừa to sau will hoặc thiếu be trước V-ing
-
-- ❌ "I hope I will to pass." / "I hope I'll to pass."
-- ✅ "I hope **to** pass." / "I hope **I'll** pass."
-- "hope to" + V (base) / "hope" + that + clause (với will)
-
----
-
-## Bài tập luyện
-
-### Chọn cấu trúc phù hợp
-
-1. (Spontaneous decision) "This question is very interesting — ___ give you a personal example."
-2. (Prior plan, not yet confirmed) "After I graduate, ___ look for a job overseas."
-3. (Arranged, confirmed) “I can’t meet tomorrow — I ___ my supervisor at 2pm.”
-4. (Hope/wish, not certain) "I ___ travel the world someday."
-5. (Prediction, general) "I think AI ___ change most industries within the next decade."
-
-### Gợi ý đáp án
-
-1. **I'll** give you a personal example.
-2. **I'm going to** look for a job overseas.
-3. **am seeing** → “I can’t meet tomorrow — I’m seeing my supervisor at 2pm.”
-4. Điền **hope to** hoặc **would love to** → "I hope to travel the world someday" / "I would love to travel the world someday."
-5. AI **will** change most industries. / AI **is going to** change... (cả hai đều đúng)
-
----
+Đáp án: *Next year I'**m going to** study in Japan, and I hope **I'll find** (hoặc I hope **to find**) a part-time job there.* Không ghép will với be going to; sau will không có to.
 
 ## Tóm tắt nhanh
 
-```
-WILL + V:
-  → Quyết định ngay lúc nói: "I'll go with..."
-  → Dự đoán chung: "Cities will grow..."
-  → Probably/certainly/definitely: "I'll probably..."
-
-BE GOING TO + V:
-  → Kế hoạch đã quyết định trước: "I'm going to apply..."
-  → Dự đoán có bằng chứng: "It's going to rain." (thấy mây đen)
-
-PRESENT CONTINUOUS:
-  → Sắp xếp đã định sẵn: "I'm starting on Monday."
-
-HOPE/PLAN/INTEND/WOULD LIKE TO:
-  → Ý định và mong muốn:
-    hope to = muốn nhưng không chắc
-    plan to = có kế hoạch cụ thể hơn
-    intend to = quyết tâm
-    would like to = mong muốn lịch sự
-    expect to = dự kiến có cơ sở
-
-CHIẾN LƯỢC IELTS SPEAKING:
-  → Kết hợp ít nhất 2 cấu trúc tương lai khác nhau
-  → Thêm hedging (probably, fairly certain, I think) để nghe tự nhiên
-  → Tránh "will" cho tất cả mọi thứ
-```
+- will + V: quyết định ngay lúc nói, dự đoán theo ý kiến, lời hứa.
+- be going to + V: dự định đã có, dự đoán có dấu hiệu.
+- Present Continuous: việc đã hẹn, đã đặt, có thời gian cụ thể.
+- hope / plan / intend / would like to + V: ý định và mong muốn chưa chắc chắn.
+- Không ghép will với going to; không thêm to sau will.

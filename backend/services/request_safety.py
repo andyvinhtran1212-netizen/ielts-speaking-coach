@@ -33,8 +33,11 @@ ceiling still holds.
 """
 from collections import deque
 from functools import lru_cache
+import hashlib
+import hmac
 import ipaddress
 import logging
+import re
 import time
 
 from starlette.exceptions import HTTPException
@@ -132,12 +135,47 @@ def request_client_ip(request):
                           request.client.host if request.client else None)
 
 
+# Free-trial write routes (0047 FR-035, SA N11/N18). Bound by (method, path)
+# whatever the Content-Type: FastAPI would otherwise parse an unbounded body
+# before the handler can refuse it. Chunked bodies without Content-Length are
+# cut by the byte counter in bounded_receive.
+_SERVER_TOKEN_HEADER = b'x-aver-server-token'
+_SERVER_TOKEN_MIN_LENGTH = 32
+
+
+def _is_trusted_server_call(raw_headers):
+    """H92: True only when the configured server-to-server secret is set (at
+    least 32 characters) and one X-Aver-Server-Token header matches it. The
+    compare is constant-time on bytes; nothing about the token is logged. A
+    missing, short or empty secret never opens this path."""
+    secret = (settings.AVER_SERVER_TO_SERVER_TOKEN or '').encode('utf-8')
+    if len(secret) < _SERVER_TOKEN_MIN_LENGTH:
+        return False
+    matched = False
+    for name, value in raw_headers:
+        if name == _SERVER_TOKEN_HEADER and hmac.compare_digest(value, secret):
+            matched = True
+    return matched
+
+
+_PREVIEW_PATH = re.compile(r'/api/courses/[^/]+/preview/[^/]+')
+
+TRIAL_BODY_LIMITS = {
+    ('POST', '/api/trial/speaking/answers'): 3 * 1024 * 1024,
+    ('POST', '/api/trial/writing/submissions'): 64 * 1024,
+    ('POST', '/api/trial/activate'): 4 * 1024,
+}
+
+
 class RequestSafetyMiddleware:
     def __init__(self, app, *, upload_limit=64 * 1024 * 1024,
                  log_limit=64 * 1024, log_per_minute=600,
                  analytics_limit=16 * 1024, analytics_per_minute=300,
                  log_per_client_per_minute=60, analytics_per_client_per_minute=120,
                  max_tracked_clients=10_000,
+                 contact_limit=32 * 1024, contact_per_minute=300,
+                 contact_per_client_per_minute=20,
+                 preview_per_minute=3000, preview_per_client_per_minute=60,
                  fulltest_upload_limit=68 * 1024 * 1024):
         self.app = app
         self.upload_limit = upload_limit
@@ -151,11 +189,20 @@ class RequestSafetyMiddleware:
         self.analytics_per_minute = analytics_per_minute
         self.log_per_client_per_minute = log_per_client_per_minute
         self.analytics_per_client_per_minute = analytics_per_client_per_minute
+        self.contact_limit = contact_limit
+        self.contact_per_minute = contact_per_minute
+        self.contact_per_client_per_minute = contact_per_client_per_minute
         self.max_tracked_clients = max_tracked_clients
         self._log_times = deque()
         self._analytics_times = deque()
         self._log_clients = {}
         self._analytics_clients = {}
+        self._contact_times = deque()
+        self._contact_clients = {}
+        self.preview_per_minute = preview_per_minute
+        self.preview_per_client_per_minute = preview_per_client_per_minute
+        self._preview_times = deque()
+        self._preview_clients = {}
 
     @staticmethod
     def _client_key(scope):
@@ -186,8 +233,15 @@ class RequestSafetyMiddleware:
         is_log = scope.get('method') == 'POST' and scope.get('path', '').rstrip('/') == '/api/error-logs'
         is_analytics = (scope.get('method') == 'POST'
                         and scope.get('path', '').rstrip('/') == '/api/analytics/events')
+        is_contact = (scope.get('method') == 'POST'
+                      and scope.get('path', '').rstrip('/') == '/api/contact')
+        # COURSELESSON-0064 FR-049: the public preview lesson, 60 a minute per (hashed) client address.
+        is_preview = (scope.get('method') == 'GET'
+                      and _PREVIEW_PATH.fullmatch(scope.get('path', '').rstrip('/')) is not None)
         multipart = headers.get(b'content-type', b'').lower().startswith(b'multipart/form-data')
-        if not is_log and not is_analytics and not multipart:
+        trial_limit = TRIAL_BODY_LIMITS.get(
+            (scope.get('method'), scope.get('path', '').rstrip('/')))
+        if trial_limit is None and not is_log and not is_analytics and not is_contact and not is_preview and not multipart:
             return await self.app(scope, receive, send)
 
         now = time.monotonic()
@@ -200,12 +254,29 @@ class RequestSafetyMiddleware:
             times.append(now)
             return False
 
-        if is_log or is_analytics:
+        if is_preview:
+            # The client address is hashed before it becomes a key, so the address itself is never kept.
+            # H92: a call carrying the server-to-server secret skips the per-address budget only; the
+            # ceiling shared by all callers still counts it.
+            trusted = _is_trusted_server_call(scope.get('headers', []))
+            key = hashlib.sha256(b'preview|' + self._client_key(scope).encode('utf-8', 'replace')).hexdigest()[:32]
+            if ((not trusted
+                 and rate_limited(self._client_times(self._preview_clients, key, now), self.preview_per_client_per_minute))
+                    or rate_limited(self._preview_times, self.preview_per_minute)):
+                return await JSONResponse(
+                    {'detail': {'error_code': 'preview_rate_limited', 'retry_after_s': 60,
+                                'message': 'Bạn xem bài thử nhanh quá, thử lại sau một phút nhé.'}}, 429,
+                    headers={'Retry-After': '60'})(scope, receive, send)
+        if is_log or is_analytics or is_contact:
             key = self._client_key(scope)
             if is_log:
                 clients, client_budget = self._log_clients, self.log_per_client_per_minute
                 worker, worker_budget = self._log_times, self.log_per_minute
                 detail = 'Logging rate limit reached'
+            elif is_contact:
+                clients, client_budget = self._contact_clients, self.contact_per_client_per_minute
+                worker, worker_budget = self._contact_times, self.contact_per_minute
+                detail = 'Contact rate limit reached'
             else:
                 clients, client_budget = self._analytics_clients, self.analytics_per_client_per_minute
                 worker, worker_budget = self._analytics_times, self.analytics_per_minute
@@ -216,7 +287,10 @@ class RequestSafetyMiddleware:
                     or rate_limited(worker, worker_budget)):
                 return await JSONResponse({'detail': detail}, 429,
                                           headers={'Retry-After': '60'})(scope, receive, send)
-        limit = self.log_limit if is_log else self.analytics_limit if is_analytics else self.upload_limit
+        limit = (self.log_limit if is_log else self.analytics_limit if is_analytics
+                 else self.contact_limit if is_contact else self.upload_limit)
+        if trial_limit is not None:
+            limit = trial_limit
         if (multipart and scope.get('method') == 'POST'
                 and scope.get('path', '').rstrip('/') == '/admin/listening/import-fulltest/commit'):
             limit = self.fulltest_upload_limit

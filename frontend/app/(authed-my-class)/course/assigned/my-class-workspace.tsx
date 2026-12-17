@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { ExerciseBookLearnerEntry } from '@/components/exercise-book/exercise-book-entry';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { openClassAssignment, opensWithoutRequest } from '@/lib/class-assignment-open';
 import {
@@ -19,6 +20,10 @@ import {
   writingReviewCopy,
 } from '@/lib/my-class-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
+const PRACTICE_HREF = liveHref({ href: '/speaking', today: null });
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
 type Assignment = {
   itemId: string;
@@ -157,7 +162,7 @@ function TaskCard({
   const state = row.submittedAt && !needsCourseAction
     ? 'done' : row.isMissing ? 'missing' : 'todo';
   const courseStateLabel: Record<string, string> = {
-    start: 'Cần hoàn thành', continue: 'Chưa hoàn tất', retake: 'Chưa đạt · cần revision',
+    start: 'Cần hoàn thành', continue: 'Chưa hoàn tất', retake: 'Chưa đạt · cần ôn lại',
     retry_full: 'Chưa đạt · làm lại toàn bộ',
   };
   const writing = writingReviewCopy(row);
@@ -193,7 +198,7 @@ function TaskCard({
         )}
         {row.isMissing && (!action || action.kind === 'closed') && (
           <p className="mc-item-next-step">
-            Hạn nộp đã đóng. Liên hệ giảng viên nếu bạn cần được mở lại bài.
+            Hạn nộp đã đóng. Liên hệ giáo viên nếu bạn cần được mở lại bài.
           </p>
         )}
       </div>
@@ -276,7 +281,7 @@ function Lessons({ lessons }: { lessons: Lesson[] | null }) {
   if (!lessons.length) return null;
   return (
     <section className="mc-group mc-lessons-panel">
-      <div className="mc-lessons-head"><p className="mc-kicker">Từ giảng viên</p><h2>Buổi học</h2></div>
+      <div className="mc-lessons-head"><p className="mc-kicker">Từ giáo viên</p><h2>Buổi học</h2></div>
       <div className="mc-list">
         {lessons.map((lesson) => (
           <article className="mc-lesson" key={lesson.id}>
@@ -389,7 +394,8 @@ function ReadyView({
             <p className="mc-item-sub">{assignmentSubtitle(due.row)}</p>
           </div>
           <div className="mc-due-now__clock">
-            <div className={`mc-countdown${left < 3600000 ? ' is-urgent' : ''}`} role="timer" aria-live="polite">
+            {/* Keep role="timer" without continuous screen-reader announcements on tick (MYCLASS-TIMER-A11Y-1). */}
+            <div className={`mc-countdown${left < 3600000 ? ' is-urgent' : ''}`} role="timer" aria-live="off">
               {remainingLabel(left)}
             </div>
             <div className="mc-countdown-label">{dueLabel(due.row.assignment.dueAt)}</div>
@@ -414,7 +420,7 @@ function ReadyView({
           {assignments == null ? (
             <div className="mc-empty" role="alert">Chưa đọc được danh sách bài tập. Không có trạng thái “đã hết bài” nào được suy diễn.</div>
           ) : assignments.length === 0 ? (
-            <div className="mc-empty">Chưa có bài tập nào. Khi giảng viên giao bài, bài sẽ hiện ở đây.</div>
+            <div className="mc-empty">Chưa có bài tập nào. Khi giáo viên giao bài, bài sẽ hiện ở đây.</div>
           ) : (
             <>
               <TaskGroup title="Quá hạn chưa nộp" rows={missing} startingItem={startingItem} onStart={onStart} />
@@ -550,14 +556,14 @@ export function MyClassWorkspace() {
   const startAssignment = useCallback(async (row: Assignment) => {
     if (!accountKey || startingItemRef.current) return;
     if (opensWithoutRequest(row)) {
-      void openClassAssignment(row, { router, isCurrent: () => true });
+      void openClassAssignment(row, { router, isCurrent: () => true, from: 'my-class' });
       return;
     }
     const owner = accountKey;
     startingItemRef.current = row.itemId;
     setStartingItem(row.itemId);
     try {
-      await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner });
+      await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner, from: 'my-class' });
     } catch (caught) {
       if (accountRef.current !== owner) return;
       const message = caught instanceof Error ? caught.message : String(caught);
@@ -588,7 +594,14 @@ export function MyClassWorkspace() {
             <p className="mc-eyebrow">LỚP HỌC</p><h1>Không gian lớp học của bạn</h1>
             <p className="mc-lead">Bài tập, deadline và nội dung từng buổi sẽ được gom về một nơi.</p>
           </header>
-          <div className="mc-empty">Bạn chưa được xếp vào lớp nào. Khi giảng viên thêm bạn vào lớp, bài tập và nội dung buổi học sẽ hiện ở đây.</div>
+          <div className="mc-empty">
+            <p>Bạn chưa được xếp vào lớp nào. Khi giáo viên thêm bạn vào lớp, bài tập và nội dung buổi học sẽ hiện ở đây.</p>
+            <div className="mc-empty__actions">
+              {PRACTICE_HREF ? <a className="av-button av-button-primary" href={PRACTICE_HREF}>Luyện tập</a> : null}
+              {LIBRARY_HREF ? <a className="av-button av-button-secondary" href={LIBRARY_HREF}>Thư viện</a> : null}
+              {ACTIVATE_HREF ? <a className="av-button av-button-secondary" href={ACTIVATE_HREF}>Nhập mã kích hoạt</a> : null}
+            </div>
+          </div>
         </section>
       </main>
     );

@@ -1,14 +1,8 @@
 ---
-title: Do vs. Make — Phân biệt "làm" trong tiếng Anh
+title: Do vs. Make — Khi nào dùng do, khi nào dùng make?
 slug: do-vs-make
 category: error-clinic
-summary: '"Do" và "make" đều có nghĩa là "làm" trong tiếng Việt, nhưng tiếng Anh dùng
-  chúng hoàn toàn khác nhau. "Do" gắn với hoạt động, công việc, nhiệm vụ; còn "make"
-  gắn với tạo ra thứ gì đó, đưa ra quyết định, hoặc gây ra kết quả. Đây là một trong
-  những lỗi collocations phổ biến nhất của người học tiếng Anh nói chung và người
-  Việt nói riêng.
-
-  '
+summary: 'Do và make đều dịch là "làm". Do thường đi với hoạt động, công việc, nhiệm vụ; make thường đi với thứ được tạo ra, quyết định, lời nói và kết quả. Bài có logic chọn nhanh, bảng cụm từ hay dùng và năm lỗi người Việt hay mắc.'
 level: beginner
 tags:
 - error-clinic
@@ -28,7 +22,7 @@ related_pages:
 compare_with: []
 order: 6
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -49,263 +43,249 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: do-vs-make.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: do-vs-make.ung-dung-trong-ielts
-    location: '## Ứng dụng trong IELTS'
+    location: '## Dùng trong IELTS'
     type: section
   - id: do-vs-make.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: do-vs-make-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi do, make gặp nhiều nhất
+    alt_vi: Ba cặp câu sai và đúng. I need to make my homework sửa thành I need to do my homework. She did a decision sửa thành She made a decision. The team made research sửa thành The team did research.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I need to"
+          error: "make"
+          after: "my homework."
+        right:
+          before: "I need to"
+          fix: "do"
+          after: "my homework."
+        reason_vi: Bài tập là nhiệm vụ phải làm, đi với do.
+      - wrong:
+          before: "She"
+          error: "did"
+          after: "a decision to quit."
+        right:
+          before: "She"
+          fix: "made"
+          after: "a decision to quit."
+        reason_vi: Quyết định là thứ được đưa ra, đi với make.
+      - wrong:
+          before: "The team"
+          error: "made"
+          after: "research on young drivers."
+        right:
+          before: "The team"
+          fix: "did"
+          after: "research on young drivers."
+        reason_vi: Nghiên cứu là một hoạt động, đi với do.
+  - id: do-vs-make-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Mắc lỗi
+    prompt: She ___ a lot of mistakes in her first draft.
+    options:
+      - text: did
+        feedback: Chưa đúng. Mistake đi với make, không đi với do.
+      - text: made
+        feedback: Đúng. Make a mistake là cụm cố định.
+    correct_index: 1
+    kp_anchor: do-vs-make.loi-thuong-gap
+  - id: do-vs-make-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Việc nhà
+    prompt: I need to ___ the laundry before it rains.
+    options:
+      - text: do
+        feedback: Đúng. Việc nhà như the laundry, the dishes, housework đi với do.
+      - text: make
+        feedback: Chưa đúng. Giặt giũ là việc phải làm, không phải thứ được tạo ra, nên dùng do.
+    correct_index: 0
+    kp_anchor: do-vs-make.tom-tat
+  - id: do-vs-make-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Câu nào đúng
+    prompt: Chọn câu dùng do và make đúng.
+    options:
+      - text: Companies make a lot of research before they do important decisions.
+        feedback: Chưa đúng. Hai động từ bị đảo; research đi với do, còn decision đi với make.
+      - text: Companies do a lot of research before they make important decisions.
+        feedback: Đúng. Do research (hoạt động), make decisions (đưa ra quyết định).
+      - text: Companies do a lot of research before they do important decisions.
+        feedback: Chưa đúng. Do research đúng, nhưng decision phải đi với make.
+    correct_index: 1
+    kp_anchor: do-vs-make.ung-dung-trong-ielts
 ---
 
 <!-- anchor: do-vs-make.tom-tat -->
 ## Tóm tắt
 
-Người học thường dịch thẳng từ tiếng Việt: "làm bài tập" = "make homework". Sai. Quy tắc không phải là dịch nghĩa — mà là học thuộc **collocation** (từ thường đi kèm nhau).
-
-Tuy nhiên, có một logic chung giúp bạn đoán đúng trong nhiều trường hợp:
+Đọc bài này khi bạn hay dịch "làm" thành make cho mọi trường hợp, như "làm bài tập" thành *make homework*. Chọn do hay make là chuyện **collocation** (từ hay đi cùng nhau), nên cần học theo cụm. Dù vậy, một logic chung giúp bạn đoán đúng phần lớn trường hợp:
 
 | | **DO** | **MAKE** |
 |--|--------|----------|
-| **Logic** | Thực hiện hoạt động / nhiệm vụ / công việc | Tạo ra thứ gì đó / gây ra kết quả / đưa ra quyết định |
-| **Câu hỏi thử** | Bạn đang *làm gì*? (activity/task) | Bạn đang *tạo ra gì*? (product/outcome) |
+| Logic | thực hiện hoạt động, công việc, nhiệm vụ | tạo ra thứ gì đó, đưa ra quyết định, gây ra kết quả |
+| Câu hỏi thử | Bạn đang *làm việc gì*? | Bạn đang *tạo ra cái gì*? |
 
-## Tại sao quan trọng
+## Do dùng khi nào
 
-Sai **do/make** là lỗi collocation, không phải lỗi ngữ pháp — nhưng bị trừ điểm **Lexical Resource** trong IELTS. Ảnh hưởng đến Lexical Resource được xét theo độ chính xác và sự lặp trên toàn bài, không tự trừ ngay cho một kết hợp từ. Người bản ngữ không dùng cách đó.
+### Hoạt động chung chung
 
----
+Khi nói tới một việc mà không gọi tên cụ thể:
 
-## DO — dùng khi nào?
+- *What are you **doing**?*
+- *I have a lot **to do** today.*
 
-### 1. Hoạt động và nhiệm vụ tổng quát
+### Việc hằng ngày và nhiệm vụ
 
-Khi nói đến một **hoạt động** mà không chỉ rõ tên cụ thể:
+- **do** homework, housework, the dishes, the laundry, the shopping
+- **do** exercise, sport, yoga
+- **do** a course, a degree, a test, an exam
 
-- What are you **doing**? (Bạn đang làm gì?)
-- She's **doing** something important.
-- I have a lot **to do** today.
+Lưu ý: *do an exam* là đi thi. *Take an exam* cũng rất phổ biến. Người soạn đề thì dùng *set an exam*.
 
-### 2. Công việc, nhiệm vụ hàng ngày
-
-- **do** homework / housework / the dishes / the laundry / the shopping
-- **do** your hair / your nails / your makeup
-- **do** exercise / sport / yoga
-- **do** a course / a degree / a test / an exam
-
-> **Lưu ý:** "do an exam" = tham gia kỳ thi (the process); "make an exam" = biên soạn đề thi (rất hiếm gặp). Người học thường sai ở điểm này.
-
-### 3. Công việc nghề nghiệp / kinh doanh
+### Công việc và nghề nghiệp
 
 - **do** business (with someone)
 - **do** research
-- **do** an interview (for a job)
-- **do** someone a favour
+- **do** someone a favour (giúp ai một việc)
 
----
+## Make dùng khi nào
 
-## MAKE — dùng khi nào?
+### Tạo ra thứ gì đó
 
-### 1. Tạo ra / sản xuất thứ gì đó
+- **make** a cake, coffee, dinner
+- **make** a film, a noise, a mess
+- **make** money, a profit, a loss
 
-- **make** a cake / coffee / dinner / a sandwich
-- **make** a film / a song / a noise / a mess
-- **make** a profit / a loss / money
+### Đưa ra quyết định, ý kiến, lời đề nghị
 
-### 2. Đưa ra quyết định / ý kiến / lời đề xuất
+- **make** a decision, a choice
+- **make** a suggestion, a complaint, a promise
+- **make** a comment, a point
 
-- **make** a decision / a choice
-- **make** a suggestion / a recommendation / a complaint
-- **make** a promise / a comment / a point
+### Gây ra kết quả hoặc thay đổi
 
-### 3. Gây ra kết quả / thay đổi trạng thái
+- **make** a difference, progress, an effort
+- **make** a mistake
+- **make** someone happy, angry, nervous
 
-- **make** a difference (tạo ra sự khác biệt)
-- **make** progress (tiến bộ)
-- **make** an effort (cố gắng)
-- **make** a mistake / an error
-- **make** an impression (tạo ấn tượng)
-- **make** someone happy / sad / angry
+### Liên lạc và phát biểu
 
-### 4. Liên lạc / giao tiếp
+- **make** a phone call, a speech, an announcement
+- **make** a request, an offer
 
-- **make** a phone call / a speech / an announcement
-- **make** a request / an offer
+## Bảng collocation thông dụng
 
----
+| Do | Nghĩa | Make | Nghĩa |
+|----|-------|------|-------|
+| do homework | làm bài tập | make a decision | đưa ra quyết định |
+| do the dishes | rửa bát | make a mistake | mắc lỗi |
+| do research | nghiên cứu | make progress | tiến bộ |
+| do your best | cố hết sức | make an effort | cố gắng |
+| do business | kinh doanh | make money | kiếm tiền |
+| do harm, do damage | gây hại | make a difference | tạo khác biệt |
+| do well, do badly | làm tốt, làm kém | make friends | kết bạn |
+| do someone a favour | giúp ai | make sense | hợp lý, dễ hiểu |
 
-## Bảng collocations thông dụng
-
-### DO — danh sách phổ biến
-
-| Cụm từ | Nghĩa |
-|--------|-------|
-| do homework | làm bài tập về nhà |
-| do the dishes | rửa bát |
-| do the laundry | giặt quần áo |
-| do exercise | tập thể dục |
-| do research | nghiên cứu |
-| do a course | học một khóa |
-| do an exam | thi/làm bài kiểm tra |
-| do business | kinh doanh |
-| do someone a favour | giúp đỡ ai |
-| do your best | cố gắng hết sức |
-| do damage | gây thiệt hại |
-| do harm | gây hại |
-| do well / badly | làm tốt / kém |
-| do without | sống thiếu / không cần |
-
-### MAKE — danh sách phổ biến
-
-| Cụm từ | Nghĩa |
-|--------|-------|
-| make a decision | đưa ra quyết định |
-| make a mistake | mắc lỗi |
-| make progress | tiến bộ |
-| make an effort | cố gắng |
-| make a difference | tạo ra sự khác biệt |
-| make money | kiếm tiền |
-| make a profit | tạo lợi nhuận |
-| make a suggestion | đề xuất |
-| make a complaint | phàn nàn |
-| make a promise | hứa |
-| make a phone call | gọi điện |
-| make a speech | phát biểu |
-| make noise | tạo tiếng ồn |
-| make a mess | làm bừa bộn |
-| make friends | kết bạn |
-| make sense | có ý nghĩa / hợp lý |
-| make sure | chắc chắn rằng |
-| make an impression | tạo ấn tượng |
-| make an exception | tạo ngoại lệ |
-| make a point | nêu ra một luận điểm |
-
----
+Cụm cố định khác với make: *make sure* (đảm bảo), *make an impression* (tạo ấn tượng), *make an exception* (cho ngoại lệ).
 
 <!-- anchor: do-vs-make.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: "make homework" (lỗi kinh điển)
+### Lỗi 1: make homework
 
-- ❌ I need to **make** my homework before dinner.
-- ✅ I need to **do** my homework before dinner.
+- **Sai:** *I need to make my homework before dinner.*
+- **Đúng:** *I need to **do** my homework before dinner.*
+- **Vì sao:** Bài tập là nhiệm vụ cần thực hiện, không phải thứ bạn tạo ra.
 
-**Tại sao sai:** Homework là một nhiệm vụ cần thực hiện, không phải thứ bạn tạo ra. Dùng **do**.
+### Lỗi 2: do a decision, do a mistake
 
-### Lỗi 2: "do a decision" / "do a mistake"
+- **Sai:** *She did a decision to quit her job.* / *He did a serious mistake.*
+- **Đúng:** *She **made** a decision to quit her job.* / *He **made** a serious mistake.*
+- **Vì sao:** Decision và mistake là kết quả được "tạo ra", nên đi với make.
 
-- ❌ She **did** a decision to quit her job.
-- ✅ She **made** a decision to quit her job.
-- ❌ He **did** a serious mistake.
-- ✅ He **made** a serious mistake.
+### Lỗi 3: make research, make exercise
 
-**Tại sao sai:** Decision và mistake là outcomes/results — những thứ được "tạo ra". Dùng **make**.
+- **Sai:** *The team made research on consumer behaviour.* / *I try to make exercise every morning.*
+- **Đúng:** *The team **did** research on consumer behaviour.* / *I try to **do** exercise every morning.*
+- **Vì sao:** Research và exercise là hoạt động, nên đi với do.
 
-### Lỗi 3: "make research" / "make exercise"
+### Lỗi 4: do a noise, do a mess
 
-- ❌ The team **made** research on consumer behaviour.
-- ✅ The team **did** research on consumer behaviour.
-- ❌ I try to **make** exercise every morning.
-- ✅ I try to **do** exercise every morning.
+- **Sai:** *Please don't do so much noise.* / *My brother always does a mess in the kitchen.*
+- **Đúng:** *Please don't **make** so much noise.* / *My brother always **makes** a mess in the kitchen.*
+- **Vì sao:** Tiếng ồn và sự bừa bộn là thứ được tạo ra.
 
-**Tại sao sai:** Research và exercise là activities/tasks. Dùng **do**.
+### Lỗi 5: do progress, do an effort
 
-### Lỗi 4: "do a noise" / "do a mess"
+- **Sai:** *Students need to do more progress.* / *She did a great effort to finish on time.*
+- **Đúng:** *Students need to **make** more progress.* / *She **made** a great effort to finish on time.*
+- **Vì sao:** Progress và effort là cụm cố định với make.
 
-- ❌ Please don't **do** so much noise.
-- ✅ Please don't **make** so much noise.
-- ❌ My brother always **does** a mess in the kitchen.
-- ✅ My brother always **makes** a mess in the kitchen.
-
-### Lỗi 5: "do progress" / "do an effort"
-
-- ❌ Students need to **do** more progress.
-- ✅ Students need to **make** more progress.
-- ❌ She **did** a great effort to finish on time.
-- ✅ She **made** a great effort to finish on time.
-
----
+<!-- learning-block: do-vs-make-fig-errors -->
 
 <!-- anchor: do-vs-make.ung-dung-trong-ielts -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Speaking — dùng tự nhiên trong Part 1 và 3:
+Chọn sai do hay make là lỗi chọn từ, nằm trong tiêu chí Lexical Resource. Một lỗi lẻ không quyết định điểm, nhưng lặp lại nhiều lần sẽ làm bài kém chính xác.
 
-**Part 1 (Câu hỏi về thói quen):**
+### Speaking Part 1
 
-- "I usually **do** exercise in the morning — mainly jogging or yoga."
-- "After school I'd **do** my homework first, then help with the cooking."
-- "**Making** friends in a new city is never easy, but joining clubs helps."
+- *I usually **do** some exercise in the morning, mainly jogging.*
+- *After school I'd **do** my homework first, then help with the cooking.*
+- ***Making** friends in a new city isn't easy, but joining a club helps.*
 
-**Part 3 (Thảo luận ý kiến):**
+### Speaking Part 3
 
-- "Governments need to **make** more effort to invest in education."
-- "Companies **do** a lot of research before **making** major decisions."
-- "**Making** a significant difference requires more than just **doing** small tasks."
+- *Governments need to **make** more effort to improve rural schools.*
+- *Companies **do** a lot of research before they **make** major decisions.*
 
-### Writing Task 2 — lập luận:
+### Writing Task 2
 
-- Individuals can **do** their part by changing daily habits.
-- Corporations must **make** more responsible decisions regarding environmental impact.
-- Education systems should **do** more to prepare students for real-world challenges.
-- **Making** progress on climate change requires both policy and individual action.
+- *Individuals can **do** their part by changing small daily habits.*
+- *Schools should **do** more to prepare students for working life.*
+- ***Making** progress on climate change requires both policy and individual action.*
 
----
+## Tự kiểm tra
 
-## Bài tập luyện
+<!-- learning-block: do-vs-make-check-1 -->
 
-### Điền DO hoặc MAKE
+<!-- learning-block: do-vs-make-check-2 -->
 
-1. Could you ___ me a favour and help with these boxes?
-2. She ___ a lot of mistakes in her first draft.
-3. I need to ___ the laundry before it rains.
-4. The committee will ___ a decision by Friday.
-5. He always tries to ___ his best in exams.
-6. We should ___ more research before publishing.
-7. The new policy will ___ a real difference.
-8. Don't ___ so much noise — people are sleeping.
-9. Can you ___ an effort to arrive on time?
-10. The students had to ___ a presentation in English.
+<!-- learning-block: do-vs-make-check-3 -->
 
-### Sửa lỗi
+**Câu 4. Sửa lỗi do, make trong ba câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. I want to make exercise more regularly.
-2. The government did a big mistake by raising taxes.
-3. She is doing a phone call right now.
-4. We need to do a decision about the budget.
-5. He made research for three years before publishing.
+1. *I want to make exercise more regularly.*
+2. *The government did a big mistake by raising taxes.*
+3. *She is doing a phone call right now.*
 
-### Đáp án
-
-**Điền DO/MAKE:**
-
-1. do | 2. made | 3. do | 4. make | 5. do | 6. do | 7. make | 8. make | 9. make | 10. do / make (a presentation; give cũng thông dụng)
-
-**Sửa lỗi:**
-
-1. I want to **do** exercise more regularly.
-2. The government **made** a big mistake by raising taxes.
-3. She is **making** a phone call right now.
-4. We need to **make** a decision about the budget.
-5. He **did** research for three years before publishing.
-
----
+Đáp án: 1. *I want to **do** exercise more regularly.* 2. *The government **made** a big mistake by raising taxes.* 3. *She is **making** a phone call right now.* Exercise là hoạt động (do); mistake và phone call đi với make.
 
 <!-- anchor: do-vs-make.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
 | DO | MAKE |
 |----|------|
-| homework, housework, dishes | a decision, a mistake, a choice |
+| homework, housework, the dishes | a decision, a mistake, a choice |
 | exercise, sport, yoga | progress, an effort, a difference |
 | research, a course, an exam | money, a profit, a loss |
 | business, someone a favour | a phone call, a speech, a noise |
 | your best, well, badly | friends, sense, an impression |
-| damage, harm | a promise, a suggestion |
 
-**Mẹo nhớ nhanh:**
-
-- **DO** = thực hiện hoạt động, nhiệm vụ
-- **MAKE** = tạo ra kết quả, đưa ra quyết định, gây ra trạng thái
-- Khi không chắc: tra collocation dictionary — **đừng dịch từ tiếng Việt**.
+- **Do** là thực hiện hoạt động, nhiệm vụ.
+- **Make** là tạo ra kết quả, đưa ra quyết định, gây ra trạng thái.
+- Khi không chắc, tra từ điển collocation thay vì dịch từ tiếng Việt.

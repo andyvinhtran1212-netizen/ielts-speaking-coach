@@ -39,7 +39,7 @@ def test_kokoro_uses_new_clean_key_and_retains_existing_plain_keys():
 
 
 @pytest.mark.parametrize('renderer', ['operator', 'bundle'])
-def test_each_kokoro_renderer_receives_plain_speech_before_phonemization(renderer):
+def test_each_kokoro_renderer_receives_plain_speech_before_phonemization(renderer, monkeypatch):
     class Captured(Exception):
         pass
 
@@ -48,8 +48,14 @@ def test_each_kokoro_renderer_receives_plain_speech_before_phonemization(rendere
         calls.append((text, voice))
         raise Captured
 
-    with patch.dict(sys.modules, {'kokoro': SimpleNamespace(KPipeline=object)}), \
-         patch.object(tts, '_kokoro_pipeline', return_value=capture), \
+    # Restore only the ``kokoro`` key. ``patch.dict(sys.modules, ...)`` restores
+    # a snapshot of the whole dict on exit, which also drops every module first
+    # imported inside the block (the renderers import numpy lazily). numpy 2.x
+    # cannot be initialised twice in one process, so the next test to import
+    # numpy failed with "cannot load module more than once per process"
+    # (flaky on shard 4/4 once numpy 2 landed in H40).
+    monkeypatch.setitem(sys.modules, 'kokoro', SimpleNamespace(KPipeline=object))
+    with patch.object(tts, '_kokoro_pipeline', return_value=capture), \
          patch.object(builder, '_PIPELINES', {'b': capture}), \
          pytest.raises(Captured):
         if renderer == 'operator':

@@ -6,7 +6,10 @@ import { GuideArticle, GuideMissing } from '@/app/(public-library)/library/writi
 import type { GuideDetail, GuideList } from '@/app/(public-library)/library/writing-guides/guides-data';
 import { GuideGroups, GuidesError, GuidesSkeleton, Intro } from '@/app/(public-library)/library/writing-guides/guides-list';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  delete process.env.AVER_PUBLIC_COMMERCE;
+});
 
 const item = (slug: string, title: string, groups: string[]) => ({
   slug,
@@ -55,7 +58,11 @@ describe('Kiến thức Writing list (FR-020)', () => {
 
   it('shows the empty state when no group has a guide', () => {
     render(<GuideGroups data={{ total: 0, groups: LIST.groups.map((g) => ({ ...g, items: [] })) }} />);
-    expect(screen.getByTestId('guides-empty').textContent).toContain('Chưa có bài kiến thức nào');
+    const empty = screen.getByTestId('guides-empty');
+    expect(empty.textContent).toContain('Chưa có bài kiến thức nào');
+    expect(empty.textContent).not.toContain('bài mẫu Writing');
+    expect(within(empty).getByRole('link', { name: 'Đọc ngữ pháp' }).getAttribute('href')).toBe('/grammar');
+    expect(within(empty).getByRole('link', { name: 'Về Thư viện' }).getAttribute('href')).toBe('/library');
     expect(screen.queryByRole('navigation', { name: 'Các nhóm bài' })).toBeNull();
   });
 
@@ -136,7 +143,13 @@ describe('Kiến thức Writing guide (FR-021–FR-023)', () => {
     expect(body.textContent).not.toContain('Mở đề này');
   });
 
-  it('one course link, placed before prev/next within the first group', () => {
+  it('hides the course link when AVER_PUBLIC_COMMERCE is off and places it before prev/next when on', () => {
+    delete process.env.AVER_PUBLIC_COMMERCE;
+    const offView = render(<GuideArticle guide={GUIDE} sampleLive />);
+    expect(offView.container.querySelectorAll('[data-course-link]')).toHaveLength(0);
+    offView.unmount();
+
+    process.env.AVER_PUBLIC_COMMERCE = '1';
     const { container } = render(<GuideArticle guide={GUIDE} sampleLive />);
     expect(container.querySelectorAll('[data-course-link]')).toHaveLength(1);
     const pager = screen.getByRole('navigation', { name: 'Bài trong cùng nhóm' });

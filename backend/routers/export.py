@@ -7,6 +7,7 @@ GET /sessions/{session_id}/export/pdf
   → Returns PDF as attachment
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -41,7 +42,7 @@ async def export_session_pdf(
     try:
         s_res = (
             supabase_admin.table("sessions")
-            .select("id, started_at")
+            .select("id, started_at, sitting_id")
             .eq("id", session_id)
             .eq("user_id", user_id)
             .limit(1)
@@ -53,6 +54,12 @@ async def export_session_pdf(
 
     if not s_res.data:
         raise HTTPException(404, "Session không tồn tại hoặc không có quyền truy cập")
+
+    sitting_id = s_res.data[0].get("sitting_id")
+    if sitting_id:
+        from services import mock_exam_service
+        if await asyncio.to_thread(mock_exam_service.is_sealed, sitting_id):
+            raise HTTPException(409, "Kết quả thi thử chưa công bố.")
 
     # ── Generate PDF ───────────────────────────────────────────────────────────
     logger.info("[export] generating PDF for session=%s user=%s", session_id, user_id)

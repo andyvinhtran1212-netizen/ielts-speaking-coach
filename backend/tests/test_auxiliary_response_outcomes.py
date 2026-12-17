@@ -2,7 +2,7 @@
 import json
 
 import anthropic
-import httpx
+import httpx2 as httpx  # anthropic>=1 is built on httpx2
 import pytest
 
 from services import ai_usage_logger as ledger

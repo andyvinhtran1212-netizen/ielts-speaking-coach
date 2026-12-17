@@ -9,6 +9,7 @@ const auth = vi.hoisted(() => ({
 vi.mock('client-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.value }));
 
+import * as learnerSections from '@/components/ui/shell/learner-sections';
 import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
 
 const CODE = 'AVER-ABC234';
@@ -89,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   delete (window as any).api;
   Object.defineProperty(window, 'location', { configurable: true, value: original });
 });
@@ -311,8 +313,20 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
     expect(screen.getByText(/40 lượt · cộng vào số lượt bạn đang có; Writing và Speaking dùng chung/)).toBeTruthy();
     expect(screen.getByText('Chuyển từ kỳ trước: 7 lượt, dùng đến 30/12/2026')).toBeTruthy();
     expect(screen.getByText(/Đã kích hoạt\. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course');
+    // Intentional D-150 contract update: "Bắt đầu học" now includes `?product=<slug>`.
+    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course?product=writing-6');
     expect(screen.getByRole('link', { name: 'Xem đơn đăng ký của tôi' }).getAttribute('href')).toBe('/account/orders');
+  });
+
+  it('D-150: encodes product slug in "Bắt đầu học" href and falls back to /course when slug is missing', async () => {
+    current = confirmed({ product: { slug: 'khoa a/6', title: 'Khoá Writing for IELTS', short_title: 'Writing' } });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course?product=khoa%20a%2F6');
+    cleanup();
+
+    current = confirmed({ product: { slug: null, title: 'Khoá Writing for IELTS', short_title: 'Writing' } });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course');
   });
 
   it('carry_balance=0: no carry line and no "50%"', async () => {
@@ -346,12 +360,48 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
     expect(screen.queryByRole('button', { name: 'Tôi đã chuyển cho đơn này' })).toBeNull();
   });
 
+  it('D-150: expired order links "Tạo đơn mới" to /courses/<slug>/enroll when AVER_PUBLIC_COMMERCE is enabled', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    current = order({ status: 'expired' });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Tạo đơn mới' }).getAttribute('href')).toBe('/courses/writing-6/enroll');
+  });
+
   it('cancelled by admin: says so with the admin note verbatim, never the learner sentence', async () => {
     current = order({ status: 'cancelled', cancel_reason: 'admin', cancel_note: 'Không thấy khoản chuyển sau hạn bổ sung.', cancelled_at: '2026-11-27T05:00:00Z' });
     await mount();
     expect(screen.getByText(/Admin đã huỷ đơn này lúc 12:00, ngày 27\/11\/2026/)).toBeTruthy();
     expect(screen.getByText('Không thấy khoản chuyển sau hạn bổ sung.')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Bạn đã bấm/);
+  });
+});
+
+describe('/enroll/[orderCode] support CTA (S-057)', () => {
+  it.each([
+    'awaiting_transfer',
+    'transfer_reported',
+    'needs_info',
+    'confirmed',
+    'expired',
+    'cancelled',
+  ] as const)('renders "Hỏi về đơn này" pointing to /contact in status %s', async (status) => {
+    current = order({ status, transfer: status === 'confirmed' ? null : order().transfer });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/contact');
+  });
+
+  it('hides "Hỏi về đơn này" when liveHref("/contact") returns null', async () => {
+    const originalLiveHref = learnerSections.liveHref;
+    const spy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((link) => (
+      link.href === '/contact' ? null : originalLiveHref(link)
+    ));
+    try {
+      await mount();
+      expect(spy).toHaveBeenCalledWith({ href: '/contact', today: null });
+      expect(screen.queryByRole('link', { name: 'Hỏi về đơn này' })).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

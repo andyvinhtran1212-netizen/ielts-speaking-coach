@@ -84,6 +84,8 @@ async function fixture(browser, options = {}) {
       if (url.pathname === '/js/runtime-config.js') return route.fulfill({ contentType: 'application/javascript',
         body: 'window.__AVER_RUNTIME_CONFIG__=Object.freeze(' + JSON.stringify({ apiBase: API,
           writingAdmissionEnabled: state.enabled, coreOperationCorrelationEnabled: false,
+          // WF_EXAM_ROOM=writing: same scenarios on the exam-room branch (EXAMWRITE-0068).
+          ...(process.env.WF_EXAM_ROOM ? { environment: 'test', examRoomSurfaces: process.env.WF_EXAM_ROOM.split(',').map(x => x.trim()).filter(Boolean) } : {}),
           supabaseUrl: 'https://writingfixture.supabase.co', supabaseAnonKey: 'fixture-only' }) + ');' });
       // Only the static Writing page/assets may reach this local server. No API proxy.
       if (method === 'GET' && (url.pathname === '/writing/dashboard'
@@ -215,7 +217,12 @@ async function fixture(browser, options = {}) {
     await page.locator('#submit-modal').waitFor({ state: 'hidden' });
   };
   const editor = () => page.locator('#modal-essay-textarea').waitFor({ state: 'visible' });
-  return { context, page, state, ready, notice, editor, secondReady, releaseSecond };
+  // After an automatic submit the legacy modal closes. The exam-room branch (WF_EXAM_ROOM)
+  // keeps its outcome panel "Bài của bạn đã được lưu và nộp." on screen instead (EXAMWRITE-0068 ui-states).
+  const settled = () => process.env.WF_EXAM_ROOM
+    ? page.getByText('Bài của bạn đã được lưu và nộp.').first().waitFor()
+    : page.locator('#submit-modal').waitFor({ state: 'hidden' });
+  return { context, page, state, ready, notice, editor, settled, secondReady, releaseSecond };
 }
 
 const browser = await launch();
@@ -318,11 +325,23 @@ try {
     assert.deepEqual(f.state.secondDrafts, [], 'old textarea must not become second-assignment draft');
     assert.equal(f.state.draft, DRAFT);
   });
+  if (process.env.WF_EXAM_ROOM) {
+    await scenario('exam room: opening a second assignment while a room is open is refused and keeps the first essay', { second: true }, async f => {
+      await f.ready(); await f.page.locator(button).click(); await f.editor();
+      await f.page.locator('#modal-essay-textarea').fill(DRAFT);
+      await f.page.evaluate(id => document.querySelector('.assignment-card[data-assignment-id="' + id + '"] .btn-start-assignment').click(), SECOND);
+      await f.page.locator('#writing-submit-notice').filter({ hasText: 'đang viết một bài khác' }).waitFor();
+      assert.equal(await f.page.locator('#modal-essay-textarea').inputValue(), DRAFT);
+      f.releaseSecond();
+      await f.page.waitForTimeout(200);
+      assert.deepEqual(f.state.secondDrafts, []);
+    });
+  }
   await scenario('expired canonical timer submits loaded draft, not the previous empty textarea', { expired: true, initialDraft: DRAFT }, async f => {
     await f.ready();
     const submitted = f.page.waitForResponse(response => new URL(response.url()).pathname === PATH + '/submit');
     await f.page.locator(button).click(); await submitted;
-    await f.page.locator('#submit-modal').waitFor({ state: 'hidden' });
+    await f.settled();
     assert.equal(f.state.submissions.length, 1);
     assert.equal(f.state.submissions[0].essay_text, DRAFT);
   });
@@ -330,10 +349,10 @@ try {
     await scenario('expired start command is fenced without a background job' + (loseFence ? ' and lost ACK recovers via GET' : ''),
       { expireCommand: true, loseFence }, async f => {
         await f.ready(); await f.page.locator(button).click();
-        await f.notice(loseFence ? 'Chưa xác nhận' : 'đã hết hạn và được khóa');
+        await f.notice(loseFence ? 'Chưa xác nhận' : 'đã hết hạn và được khoá');
         const saved = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));
         assert.equal(saved.state, loseFence ? 'pending' : 'fenced');
-        await f.page.reload(); await f.notice('đã hết hạn và được khóa');
+        await f.page.reload(); await f.notice('đã hết hạn và được khoá');
         assert.equal(f.state.prepares.length, 1); assert.equal(f.state.executes.length, 1);
         assert.equal(f.state.reconciles.length, 1); assert.equal(f.state.reads, 1);
         const recovered = JSON.parse(await f.page.evaluate(key => sessionStorage.getItem(key), KEY));

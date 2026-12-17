@@ -17,7 +17,8 @@ const PROGRAMME_LIBRARY = read(
 );
 const LISTENING_CSS = read('public', 'css', 'listening.css');
 const HARD_NAV_GATE = read('tests', 'legacy-module-routes-need-hard-nav.test.mjs');
-const LEGACY = read('public', 'js', 'listening-landing.js');
+// LEGACYJS-0075 W5b: listening-landing.js is deleted; overview failure fallback
+// is verified in listening-library-loading-navigation.test.tsx + verify-listening-landing-flow.mjs.
 const PARITY_WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
 describe('/listening — native React behavior', () => {
@@ -61,11 +62,14 @@ describe('/listening — native React behavior', () => {
       '/listening/tests',
       '/listening/mini-test',
       '/listening/skills',
-      '/listening/practice',
     ]) {
       assert.doesNotMatch(BEHAVIOR, new RegExp(`href=["']${href.replaceAll('/', '\\/')}["']`));
       assert.match(PROGRAMME_LIBRARY, new RegExp(`href: ["']${href.replaceAll('/', '\\/')}["']`));
     }
+    // /listening/practice exclusion on BEHAVIOR retired under K-D52-S095;
+    // free-practice links (/listening/practice, /listening/browse?mode=dictation)
+    // are verified in rendered DOM tests (listening-landing-library-cards-s095.test.tsx).
+    assert.match(PROGRAMME_LIBRARY, /href: ["']\/listening\/practice["']/);
     for (const href of [
       '/listening/browse',
       '/listening/analytics',
@@ -123,10 +127,5 @@ describe('/listening — native React behavior', () => {
 
   test('runs its browser-backed flow unconditionally in the parity gate', () => {
     assert.match(PARITY_WORKFLOW, /node tooling\/verify-listening-landing-flow\.mjs/);
-  });
-
-  test('keeps the rollback fallback generic too', () => {
-    assert.match(LEGACY, /Không tải được số lượng bài\. Danh sách bên dưới vẫn mở được\./);
-    assert.doesNotMatch(LEGACY, /e && e\.message/);
   });
 });

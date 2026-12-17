@@ -694,6 +694,9 @@ def _classify(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+EDUCATOR_CALIBRATION_NOTE = "Bài này giúp giáo viên xếp lớp, không phải điểm IELTS."
+
+
 def _build_reports(session: dict[str, Any], responses: list[dict[str, Any]], content: dict[str, Any]) -> tuple[dict, dict, str]:
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in responses:
@@ -763,6 +766,7 @@ def _build_reports(session: dict[str, Any], responses: list[dict[str, Any]], con
     }
     educator = {
         **learner,
+        "calibration_note": EDUCATOR_CALIBRATION_NOTE,
         "attribute_evidence": states,
         "objective_items": len(responses),
         "correct_items": sum(1 for row in responses if row.get("is_correct")),
@@ -854,6 +858,7 @@ def educator_report(session_id: str) -> dict[str, Any]:
         raise HTTPException(404, "Không tìm thấy phiên Grammar Check-up")
     return {
         **rows[0]["educator_report"],
+        "calibration_note": EDUCATOR_CALIBRATION_NOTE,
         "session_id": session_id,
         "created_at": rows[0].get("created_at"),
         "assigned": bool(sessions[0].get("class_assignment_item_id")),

@@ -39,6 +39,7 @@ import {
   type EnrollOrder,
 } from '@/lib/enroll-order-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { courseEnrollHref, courseHubHref } from '@/lib/public-commerce.mjs';
 
 import styles from './enroll-order.module.css';
 
@@ -209,6 +210,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   }, [path, read, show]);
 
   const cancelOpen = confirmCancel && screen === 'transfer';
+  const contactHref = resolve('/contact');
 
   if (load.kind === 'loading') {
     return <div className={styles.page}><PageState kind="loading" title="Đang tải đơn đăng ký…" /></div>;
@@ -253,6 +255,12 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       {screen === 'unlocked' ? <UnlockedScreen order={order} email={email} carry={carry} /> : null}
       {screen === 'closed' ? (
         <ClosedScreen order={order} busy={busy} onReport={() => void act('report-transfer', {})} />
+      ) : null}
+      {contactHref ? (
+        <section className={styles.block} aria-label="Hỗ trợ đơn đăng ký">
+          <p className={styles.note}>Cần trao đổi về đơn {order.code}? Ghi kèm mã đơn khi gửi câu hỏi.</p>
+          <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button>
+        </section>
       ) : null}
 
       <ConfirmDialog
@@ -503,7 +511,8 @@ function WaitingScreen({ order, email, busy, pollStopped, onCheck, onSupplement 
 
 function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: string | null; carry: ReturnType<typeof carryFor> }) {
   const until = dateText(order.entitlementExpiresAt);
-  const start = resolve('/course') ?? resolve('/home') ?? '/home';
+  const courseBase = resolve('/course');
+  const start = order.slug && courseBase ? courseHubHref(order.slug) : (courseBase ?? resolve('/home') ?? '/home');
   const carried = carryText(carry);
   return (
     <>
@@ -545,7 +554,8 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
 }
 
 function ClosedScreen({ order, busy, onReport }: { order: EnrollOrder; busy: string | null; onReport: () => void }) {
-  const renew = order.slug ? resolve(`/courses/${encodeURIComponent(order.slug)}/enroll`) : null;
+  const enrollHref = courseEnrollHref(order.slug);
+  const renew = enrollHref ? resolve(enrollHref) : null;
   if (order.status === 'expired') {
     const hours = holdHours(order);
     const late = whenText(order.lateTransferReportedAt);

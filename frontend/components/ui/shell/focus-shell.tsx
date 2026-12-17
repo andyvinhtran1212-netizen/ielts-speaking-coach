@@ -111,6 +111,24 @@ export function FocusShell({
     });
   }, [demo]);
 
+  // The bottom strip is sticky and the window scrolls, so a heading scrolled to the bottom of the window
+  // (scrollIntoView block:end, an anchor) would stop under the strip. Its height depends on how many rows
+  // the content wraps to, so the stylesheet cannot know it: publish it as a variable that
+  // `scroll-padding-bottom` on <html> reads (focus-shell.module.css). H115.
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const hasBottom = Boolean(bottom);
+  useEffect(() => {
+    const el = bottomRef.current;
+    if (demo || !hasBottom || !el) return undefined;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty('--av2-focus-bottom-h', `${el.offsetHeight}px`);
+    publish();
+    if (typeof ResizeObserver === 'undefined') return () => root.style.removeProperty('--av2-focus-bottom-h');
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    return () => { observer.disconnect(); root.style.removeProperty('--av2-focus-bottom-h'); };
+  }, [demo, hasBottom]);
+
   const [flushing, setFlushing] = useState(false);
   const leaveLockedRef = useRef(leaveLocked);
   leaveLockedRef.current = leaveLocked;
@@ -157,7 +175,7 @@ export function FocusShell({
       lang={mode === 'exam' ? 'en' : undefined}
     >
       {demo ? null : <a href="#focus-content" className={styles.skip}>{words.skip}</a>}
-      <header className={styles.bar}>
+      <header className={styles.bar} data-two-buttons={mode === 'exam' && onAbandon && !leaveLocked ? '' : undefined}>
         <div className={styles.start}>
           <button type="button" className={styles.exit} aria-haspopup="dialog" onClick={requestExit}>
             <span aria-hidden="true">‹</span>{words.exit}
@@ -178,7 +196,7 @@ export function FocusShell({
       {demo
         ? <div className={styles.content}>{children}</div>
         : <main id="focus-content" tabIndex={-1} className={styles.content}>{children}</main>}
-      {bottom ? <div className={styles.bottom}>{bottom}</div> : null}
+      {bottom ? <div ref={bottomRef} className={styles.bottom}>{bottom}</div> : null}
       <LeaveConfirm open={asking} mode={mode} copy={copy} busy={beforeLeave ? flushing : undefined} onStay={() => setAsking(false)} onLeave={leave} />
     </div>
   );

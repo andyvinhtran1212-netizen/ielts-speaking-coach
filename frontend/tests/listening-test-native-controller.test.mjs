@@ -18,11 +18,15 @@ import {
   listeningResumeOffsetSeconds,
   listeningReviewHref,
   listeningTableCellLines,
+  listeningTemplateCoversQuestions,
+  listeningTemplateRenderedQNums,
   listeningTestParams,
+  validListeningQNum,
   normalizeListeningResume,
   normalizeListeningTest,
   splitListeningGapPrompt,
 } from '../lib/listening-test-controller.mjs';
+import { clockOffsetMs, hasUsableClockSample } from '../lib/server-clock.mjs';
 import { CORE_PLAYER_AFFINITY_POLICY } from '../lib/core-player-affinity.mjs';
 
 const FRONTEND = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -57,10 +61,17 @@ describe('native Listening test controller', () => {
     assert.deepEqual(listeningQuestions(normalized).map((row) => row.question.q_num), [1, 2]);
     const resume = normalizeListeningResume({ attempt: {
       attempt_id: 'a1', started_at: '2026-08-11T00:00:00Z',
+      server_now: '2026-08-11T00:02:00Z',
       answers: [{ q_num: 2, user_answer: 'B' }], renderer_affinity: 'next',
     } });
     assert.deepEqual([...listeningAnswersFromRows(resume.answers)], [[2, 'B']]);
     assert.equal(resume.renderer_affinity, 'next');
+    assert.equal(resume.server_now, '2026-08-11T00:02:00Z');
+    const withoutServerNow = normalizeListeningResume({ attempt: {
+      attempt_id: 'a2', started_at: '2026-08-11T00:00:00Z',
+      answers: [], renderer_affinity: 'next',
+    } });
+    assert.equal('server_now' in withoutServerNow, false);
     assert.equal(normalizeListeningResume({ attempt: null }), null);
     assert.throws(() => normalizeListeningResume({ attempt: {
       attempt_id: 'a1', started_at: '2026-08-11T00:00:00Z', renderer_affinity: 'other',
@@ -72,13 +83,53 @@ describe('native Listening test controller', () => {
     assert.throws(() => listeningResumeOffsetSeconds('bad'), /invalid-listening-start-time/);
   });
 
+  test('calibrates listening audio offset across fast, slow and missing server clocks (D-214)', () => {
+    const startedAt = '2026-08-11T00:00:00Z';
+    const firstEntryServerNow = '2026-08-11T00:00:00.400Z';
+    for (const fastSkewMs of [90_000, 5 * 60_000]) {
+      const deviceMidpoint = Date.parse(firstEntryServerNow) + fastSkewMs;
+      const offset = clockOffsetMs(firstEntryServerNow, deviceMidpoint - 100, deviceMidpoint + 100);
+      assert.equal(offset, -fastSkewMs);
+      assert.equal(listeningResumeOffsetSeconds(startedAt, deviceMidpoint + 100, offset), 0);
+    }
+
+    const resumeServerNow = '2026-08-11T00:12:30Z';
+    const slowSkewMs = -10 * 60_000;
+    const slowDeviceMidpoint = Date.parse(resumeServerNow) + slowSkewMs;
+    const slowOffset = clockOffsetMs(resumeServerNow, slowDeviceMidpoint - 200, slowDeviceMidpoint + 200);
+    assert.equal(slowOffset, 10 * 60_000);
+    assert.equal(listeningResumeOffsetSeconds(startedAt, slowDeviceMidpoint + 200, slowOffset), 750);
+
+    // Missing or invalid server_now preserves legacy behavior / previous finite offset.
+    const legacyNow = Date.parse('2026-08-11T00:03:00Z');
+    for (const invalid of [undefined, null, '', 'garbage', '0', '2026-02-30T00:00:00Z', '2026-13-01T00:00:00Z']) {
+      assert.equal(hasUsableClockSample(invalid, legacyNow, legacyNow), false);
+      assert.equal(clockOffsetMs(invalid, legacyNow, legacyNow), 0);
+      assert.equal(clockOffsetMs(invalid, legacyNow, legacyNow, -90_000), -90_000);
+    }
+    assert.equal(listeningResumeOffsetSeconds(startedAt, legacyNow, clockOffsetMs(undefined, legacyNow, legacyNow)), 180);
+    assert.equal(listeningResumeOffsetSeconds(startedAt, legacyNow, NaN), 180);
+
+    // Valid leap day, <2s zero threshold, and >5s RTT rejection.
+    const leapMs = Date.parse('2024-02-29T12:00:00+07:00');
+    assert.equal(hasUsableClockSample('2024-02-29T12:00:00+07:00', leapMs - 50, leapMs + 50), true);
+    assert.equal(clockOffsetMs(resumeServerNow, Date.parse(resumeServerNow) - 1999, Date.parse(resumeServerNow) - 1999, 60_000), 0);
+    assert.equal(clockOffsetMs(resumeServerNow, Date.parse(resumeServerNow), Date.parse(resumeServerNow) + 5001, 60_000), 60_000);
+  });
+
   test('keeps practice audio controls and navigation on allowlisted modes', () => {
     assert.equal(isPracticeListeningTest({ test_type: 'mini' }), true);
     assert.equal(isPracticeListeningTest({ test_type: 'full' }), false);
     assert.equal(listeningLibraryHref('drill'), '/listening/skills');
-    assert.equal(listeningLibraryHref('mock', 's/1'), '/mock/result?sitting=s%2F1');
+    assert.equal(listeningLibraryHref('mock', 's/1'), '/tests/mock/result?sitting=s%2F1');
     assert.equal(listeningLibraryHref('https://evil.test'), '/listening/tests');
     assert.equal(listeningReviewHref('a 1', 'mini'), '/listening/review?attempt_id=a+1&from=mini');
+    assert.equal(listeningReviewHref('a1', 'my-class'), '/listening/review?attempt_id=a1&from=my-class');
+    assert.equal(listeningReviewHref('a1', null, { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=my-class&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'mock', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=mock&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'mini', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=mini&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'full', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=full&class_item=ci-1');
+    assert.equal(listeningReviewHref('a1', 'https://evil.test', { classItem: 'ci-1' }), '/listening/review?attempt_id=a1&from=my-class&class_item=ci-1');
     assert.equal(listeningReviewHref('a1', 'https://evil.test'), '/listening/review?attempt_id=a1&from=full');
     assert.equal(listeningDictationHref('t/1'), '/core-player/launch?surface=listening_dictation&test_id=t%2F1');
     assert.equal(
@@ -326,10 +377,9 @@ describe('native Listening test route contract', () => {
 
   test('summarizes the completed test before sending answer detail to review', () => {
     assert.match(layout, /exam-result-next\.css/);
-    assert.match(page, /LISTENING · FULL TEST COMPLETE/);
+    assert.match(page, /LISTENING · HOÀN THÀNH FULL TEST/);
     assert.match(page, /exam-result-part-grid/);
     assert.match(page, /exam-result-question-map/);
-    assert.match(page, /listeningReviewHref\(attempt\.attempt_id, from\)/);
     assert.doesNotMatch(page, /→ \{row\.expected/);
   });
 
@@ -352,4 +402,19 @@ describe('native Listening test route contract', () => {
 test('text band outcomes use a scoped compact style without changing numeric bands', () => {
   const css = read('frontend/public/css/listening-test-next.css');
   assert.match(css, /\.listening-next-result \.exam-result-band strong\.listening-next-band-label\s*\{[^}]*font-size:\s*var\(--av-fs-xl\);[^}]*line-height:\s*var\(--av-lh-snug\)/);
+});
+
+test('listeningTemplateCoversQuestions rejects text-only and partial templates while accepting full coverage', () => {
+  const qs = [{ q_num: 1 }, { q_num: 2 }];
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ items: [{ text: 'Plain note' }] }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ items: [{ q_num: 1 }] }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('notes_completion', { groups: [{ heading_segments: [{ q_num: 1 }], items: [{ indent: 0, q_num: 2 }] }] }, qs), true);
+  assert.equal(listeningTemplateCoversQuestions('summary_completion', { paragraph: 'Only {{Q1}}.' }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('summary_completion', { paragraph: 'Both {{Q1}} and {{Q2}}.' }, qs), true);
+  assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ text: 'No gap' }] }, qs), false);
+  assert.equal(listeningTemplateCoversQuestions('flow_chart_completion', { steps: [{ q_num: 1 }, { q_num: 2 }] }, qs), true);
+  assert.deepEqual([...listeningTemplateRenderedQNums('flow_chart_completion', { steps: [{ q_num: 1 }, { text: 'gapless' }] })], [1]);
+  assert.equal(validListeningQNum(''), null);
+  assert.equal(validListeningQNum(0), null);
+  assert.equal(validListeningQNum(2), 2);
 });

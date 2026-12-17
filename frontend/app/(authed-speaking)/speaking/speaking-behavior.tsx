@@ -27,10 +27,12 @@ import type { AuthMeWire } from '@/lib/auth-api';
 import { readAuthMeShared } from './read-auth-me-shared';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { isSpeakingApiReady } from '@/lib/speaking-api-readiness.mjs';
 import { createSpeakingStartController, clearSpeakingStartIntents } from '@/lib/speaking-start-intent.mjs';
 import { coreOperationHeaders } from '@/lib/core-operation-intent.mjs';
+import { speakingRateLimitNotice } from '@/lib/speaking-error-notice.mjs';
 import { createLearnerTabDrafts, clearLearnerTabDraftAccount, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
 import {
   CUE_CARD_HINT_DEFAULT_HTML, CUE_CARD_HINT_PART2_HTML,
@@ -94,7 +96,7 @@ function draftNotice(status: string, restored = false) {
     const notice = $(id);
     if (!notice) continue;
     notice.textContent = status === 'unavailable'
-      ? 'Nháp chưa được lưu trong tab này. Bạn vẫn có thể luyện tập; hãy giữ trang mở để tránh mất nội dung.'
+      ? 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.'
       : status === 'topic-unavailable' ? 'Chủ đề đã lưu hiện không có trong danh sách. Hãy chọn hoặc nhập chủ đề để tiếp tục.'
       : restored ? 'Đã khôi phục nháp trong tab này.' : status === 'saved' ? 'Nháp đã được lưu trong tab này.'
         : status === 'discarded' ? 'Đã bỏ nháp của mode hiện tại.' : '';
@@ -134,7 +136,7 @@ function resetPreparation(st: State) {
 // ── Quyền ────────────────────────────────────────────────────────────────────
 
 /**
- * Khoá tab + thẻ mode theo quyền, và CHÈN biểu ngữ khoá vào panel.
+ * Khoá panel + thẻ mode theo quyền, và CHÈN biểu ngữ khoá vào panel.
  *
  * Biểu ngữ là phòng-thủ-nhiều-lớp: chặn bằng giao diện (mờ + không bấm được)
  * có thể đi vòng, nên panel vẫn phải tự nói rõ khi người dùng lọt vào.
@@ -142,15 +144,7 @@ function resetPreparation(st: State) {
 function applyPermissions(st: State) {
   TAB_DEFS.forEach((def: any) => {
     const allowed = hasPermission(st.perms, def.scope);
-    const btn = $('mtab-' + def.tab) as HTMLButtonElement | null;
     const panel = $('tab-' + def.tab);
-
-    if (btn) {
-      btn.disabled = !allowed;
-      btn.title = allowed ? '' : 'Tài khoản không có quyền truy cập ' + def.label;
-      btn.style.opacity = allowed ? '' : '0.4';
-      btn.style.cursor = allowed ? '' : 'not-allowed';
-    }
 
     if (panel && !allowed && !panel.querySelector('.perm-locked-banner')) {
       const banner = document.createElement('div');
@@ -158,7 +152,8 @@ function applyPermissions(st: State) {
       banner.style.cssText = 'margin:32px auto;max-width:400px;text-align:center;padding:28px 20px;border-radius:16px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
       banner.innerHTML = '<div style="font-size:2rem;margin-bottom:8px;">🔒</div>'
         + '<p style="font-weight:700;margin-bottom:6px;">' + def.label + ' không khả dụng</p>'
-        + '<p style="font-size:13px;color:var(--av-text-muted);">Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.</p>';
+        + '<p style="font-size:13px;color:var(--av-text-muted);margin-bottom:10px;">Gói truy cập của bạn không bao gồm tính năng này. Liên hệ admin để nâng cấp.</p>'
+        + '<p style="font-size:13px;margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
       panel.insertAdjacentElement('afterbegin', banner);
     }
   });
@@ -169,7 +164,28 @@ function applyPermissions(st: State) {
   const lock = (sel: string) => document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
     el.style.pointerEvents = 'none';
     el.style.opacity = '0.4';
+    el.setAttribute('aria-disabled', 'true');
   });
+  const anyLocked = !hasPermission(st.perms, 'practice_single')
+    || !hasPermission(st.perms, 'practice_part')
+    || !hasPermission(st.perms, 'practice_full');
+  const modesSection = document.querySelector('.speaking-modes');
+  const existingDashBanner = modesSection?.querySelector('.perm-locked-dashboard-banner');
+  if (modesSection) {
+    if (anyLocked && !existingDashBanner) {
+      const banner = document.createElement('div');
+      banner.className = 'perm-locked-dashboard-banner';
+      banner.setAttribute('role', 'status');
+      banner.style.cssText = 'margin:0 0 16px;padding:14px 16px;border-radius:12px;background:rgba(248,113,113,0.08);border:1px solid rgba(248,113,113,0.25);';
+      banner.innerHTML = '<p style="font-weight:700;margin:0 0 4px;">Một số chế độ Speaking chưa mở trong gói hiện tại</p>'
+        + '<p style="font-size:13px;color:var(--av-text-muted);margin:0;"><a href="/account" style="color:var(--av-primary);text-decoration:underline;">Khoá học và lượt AI</a> · <a href="/help" style="color:var(--av-primary);text-decoration:underline;">Trợ giúp</a></p>';
+      const grid = modesSection.querySelector('.modes-grid');
+      if (grid) modesSection.insertBefore(banner, grid);
+      else modesSection.appendChild(banner);
+    } else if (!anyLocked && existingDashBanner) {
+      existingDashBanner.remove();
+    }
+  }
   if (!hasPermission(st.perms, 'practice_single')) lock('.mode-card[data-mode="practice"]');
   if (!hasPermission(st.perms, 'practice_part')) lock('.mode-card[data-mode="partbpart"]');
   if (!hasPermission(st.perms, 'practice_full')) lock('.mode-card[data-mode="fulltest"], .btn-fulltest');
@@ -181,58 +197,13 @@ function applyVocabBankFlag() {
   if (c) c.innerHTML = '';
 }
 
-/** Hiện tab Exercises khi d1 HOẶC d3 bật. Mặc-định-từ-chối: thiếu/false/lỗi ⇒ ẩn. */
-function applyExercisesFlag(d1: unknown, d3: unknown) {
-  const c = $('exercises-link-container');
-  if (!c) return;
-  c.innerHTML = (d1 === true || d3 === true)
-    ? '<a href="/exercises" class="main-tab-btn" style="text-decoration:none;">'
-      + '<span class="main-tab-label">🎯 Exercises</span>'
-      + '<span class="main-tab-sub">Bài tập từ vựng ngắn</span>'
-      + '</a>'
-    : '';
-}
-
-/** So sánh `=== true` để một giá trị truthy-nhưng-không-phải-true không lọt qua. */
-function applyFlashcardsFlag(enabled: unknown, api: any, st: State) {
-  const c = $('flashcards-link-container');
-  if (!c) return;
-  if (enabled !== true) { c.innerHTML = ''; return; }
-  c.innerHTML =
-    '<a href="/vocabulary/flashcards" class="main-tab-btn" style="text-decoration:none;">'
-    + '<span class="main-tab-label">📚 Flashcards</span>'
-    + '<span class="main-tab-sub" id="flashcards-tab-sub">Ôn từ vựng theo lịch tự động</span>'
-    + '</a>';
-  refreshFlashcardsBadge(api, st);
-}
-
-/** Không có thẻ đến hạn thì GIỮ chữ tĩnh — fetch hỏng không được để lại huy hiệu cũ. */
-function setFlashcardsBadgeCount(count: unknown) {
-  const n = Number(count || 0);
-  if (n <= 0) return;
-  const sub = $('flashcards-tab-sub');
-  if (!sub) return;
-  sub.textContent = '🔥 ' + n + ' thẻ đến hạn';
-  (sub as HTMLElement).style.color = 'var(--av-accent)';
-}
-
-async function refreshFlashcardsBadge(api: any, st: State) {
-  try {
-    const body = await api.get('/api/flashcards/due/count');
-    if (st.dead) return;
-    setFlashcardsBadgeCount(body && body.count);
-  } catch {
-    // Im lặng — huy hiệu thuần thông tin.
-  }
-}
-
 /**
  * Lời chào + uỷ quyền pill cho `<aver-chrome>.setUser()`.
  *
  * Gọi từ trang là CÓ CHỦ Ý: nó chặn trước lần tự-fetch của component để
  * ngữ cảnh quyền từ `/auth/me` thắng.
  */
-function renderUser(user: any, api: any, st: State) {
+function renderUser(user: any, st: State) {
   const { display, short } = greetingName(user);
   const chrome = document.querySelector('aver-chrome') as any;
   if (chrome && typeof chrome.setUser === 'function') {
@@ -245,8 +216,6 @@ function renderUser(user: any, api: any, st: State) {
   if (perms) st.perms = perms;
   applyPermissions(st);
   applyVocabBankFlag();
-  applyExercisesFlag(user?.d1_enabled, user?.d3_enabled);
-  applyFlashcardsFlag(user?.flashcard_enabled, api, st);
 }
 
 // ── Cue card ────────────────────────────────────────────────────────────────
@@ -273,12 +242,38 @@ function evaluateCueCardWarning(textareaId: string, warningId: string, partNum: 
 
 // ── Điều hướng panel ────────────────────────────────────────────────────────
 
+const URL_MAIN_TABS = new Set(['practice', 'partbpart', 'fulltest']);
+
+function readRequestedMainTab(): string | null {
+  if (typeof window === 'undefined') return null;
+  const queryTab = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase() || '';
+  if (URL_MAIN_TABS.has(queryTab)) return queryTab;
+  const hashTab = window.location.hash.replace(/^#tab-/, '').trim().toLowerCase();
+  return URL_MAIN_TABS.has(hashTab) ? hashTab : null;
+}
+
+function readRequestedPart(): number | null {
+  if (typeof window === 'undefined') return null;
+  if (readRequestedMainTab() !== 'partbpart') return null;
+  const raw = new URLSearchParams(window.location.search).get('part')?.trim() || '';
+  return /^[123]$/.test(raw) ? Number(raw) : null;
+}
+
+function stripPartQueryFromUrl() {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('part')) return;
+  url.searchParams.delete('part');
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
 function loadMainTabData(tab: string, st: State, api: any) {
   if (tab === 'practice') loadTopicsInto('prac-topic-select', st.pracTopicPart, api, st);
   if (tab === 'partbpart') selectPbpPart(st.pbpPart, st, api);
 }
 
 function switchMainTab(tab: string, st: State, api: any | null, cleanups: Array<() => void>) {
+  if (tab !== 'fulltest') window.dispatchEvent(new CustomEvent('aver:mic-check-cancel'));
   if (st.mainTab !== tab) st.restoreMode?.(tab);
   st.mainTab = tab;
   ['dashboard', 'practice', 'partbpart', 'fulltest'].forEach((t) => {
@@ -287,7 +282,8 @@ function switchMainTab(tab: string, st: State, api: any | null, cleanups: Array<
   });
   const discard = $('speaking-draft-discard') as HTMLButtonElement | null;
   if (discard) discard.disabled = tab === 'dashboard';
-  if (api) loadMainTabData(tab, st, api);
+  if (api && st.accountId) loadMainTabData(tab, st, api);
+  else if (tab === 'partbpart') selectPbpPart(st.pbpPart, st, null);
 }
 
 // ── Chủ đề ──────────────────────────────────────────────────────────────────
@@ -389,7 +385,33 @@ function getStarter(st: State, api: any) {
 
 function showStartError(errEl: HTMLElement | null, error: any, st: State, slot: string) {
   if (!errEl || st.dead) return;
-  errEl.textContent = 'Lỗi: ' + (error?.message || 'Không thể tạo buổi luyện.');
+  if (typeof errEl.setAttribute === 'function') errEl.setAttribute('role', 'alert');
+  const rateLimit = speakingRateLimitNotice(error);
+  if (rateLimit) {
+    errEl.textContent = '';
+    const messageEl = document.createElement('span');
+    messageEl.textContent = rateLimit.message + ' ';
+    errEl.appendChild(messageEl);
+    rateLimit.links.forEach((link, index) => {
+      if (index > 0) {
+        const sep = document.createElement('span');
+        sep.textContent = ' · ';
+        errEl.appendChild(sep);
+      }
+      const anchor = document.createElement('a');
+      anchor.href = link.href;
+      anchor.textContent = link.label;
+      if (anchor.style) {
+        anchor.style.color = 'var(--av-primary)';
+        anchor.style.textDecoration = 'underline';
+      }
+      errEl.appendChild(anchor);
+    });
+    return;
+  }
+  const startErrorMessage = learnerErrorMessage(error, 'Không thể tạo buổi luyện.');
+  if (startErrorMessage === null) return;
+  errEl.textContent = 'Lỗi: ' + startErrorMessage;
   if (!error?.canDiscardStart || !st.starter) return;
   const button = document.createElement('button');
   button.type = 'button';
@@ -575,30 +597,32 @@ async function startFromTopic(opts: {
 
 // ── Từng Part ───────────────────────────────────────────────────────────────
 
-function selectPbpPart(part: number, st: State, api: any) {
+function selectPbpPart(part: number, st: State, api: any | null) {
   st.pbpPart = part;
   [1, 2, 3].forEach((p) => $('pbp-card-' + p)?.classList.toggle('selected', p === part));
   const section = $('pbp-topic-section') as HTMLElement | null;
   if (section) section.style.display = 'block';
   const label = $('pbp-part-label');
   if (label) label.textContent = 'Chủ đề cho Part ' + part;
-  loadTopicsInto('pbp-topic-select', part, api, st);
+  if (api) void loadTopicsInto('pbp-topic-select', part, api, st);
 }
 
 // ── Component ───────────────────────────────────────────────────────────────
 
 export function SpeakingBehavior() {
-  const { status, user } = useAuth();
+  const { status, user, signOut } = useAuth();
   const account = status === 'signed-in' ? user?.id || null : null;
   const statusRef = useRef(status);
   statusRef.current = status;
   const accountRef = useRef(account);
   accountRef.current = account;
+  const hasProviderRef = useRef(typeof signOut === 'function');
+  hasProviderRef.current = typeof signOut === 'function';
   const syncDraftRef = useRef<((account: string | null) => void) | null>(null);
   useLayoutEffect(() => {
     if (syncDraftRef.current) syncDraftRef.current(account);
     else PREPARATION_FIELDS.forEach(id => { const input = $(id) as HTMLInputElement | null; if (input) input.value = ''; });
-  }, [account, status]);
+  }, [account, status, user]);
 
   // Cổng fail-closed (ADR-011): rời trang bằng replace() để nút Back không dựng
   // lại trang riêng tư từ lịch sử. Bản legacy tương ứng: `requireAuth()` đẩy về
@@ -625,7 +649,21 @@ export function SpeakingBehavior() {
     let edited = false;
     let initialConfirmation = true;
     let profileRead = 0;
+    let resumeSeq = 0;
+    let requestedTab = readRequestedMainTab();
+    let requestedPart = readRequestedPart();
+    let activeLinkedPart: number | null = requestedPart;
+    let linkedAccount: string | null = accountRef.current;
     const pendingEdits = new Map<string, { base: any; patch: Record<string, any> }>();
+    const editedScopes = new Set<string>();
+    const currentDraftScope = () => (
+      $('topic-modal')?.classList.contains('open')
+        ? `modal:${st.modalMode}:${st.modalPart}`
+        : st.mainTab
+    );
+    const hasScopeEdit = (scope: string) => (
+      scope === 'dashboard' ? editedScopes.size > 0 : editedScopes.has(scope)
+    );
     const syncDraftControls = () => {
       const modalOpen = Boolean($('topic-modal')?.classList.contains('open'));
       // A freshly opened page has nothing to report or discard: show the bar
@@ -660,6 +698,7 @@ export function SpeakingBehavior() {
       return { topics: ['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic'].map(val) };
     };
     const markEdit = (scope: string, ...keys: string[]) => {
+      editedScopes.add(scope);
       if (st.permissionsReady) return;
       const value = preparation(scope);
       const pending = pendingEdits.get(scope) ?? { base: value, patch: {} };
@@ -675,7 +714,10 @@ export function SpeakingBehavior() {
         // old values become visible only through the permission-gated restore.
         const saved = handle?.read();
         const pending = pendingEdits.get(scope);
-        value = { ...(saved?.restored ? saved.value : pending?.base ?? value) };
+        const targetPart = pending?.patch?.part ?? pending?.base?.part ?? st.pbpPart;
+        const mergeSaved = Boolean(saved?.restored)
+          && (scope !== 'partbpart' || saved?.value?.part === targetPart);
+        value = { ...(mergeSaved ? saved!.value : pending?.base ?? value) };
         if (Array.isArray(value.topics)) value.topics = [...value.topics];
         for (const [key, text] of Object.entries(pending?.patch ?? {})) {
           if (key.startsWith('topics:')) value.topics[Number(key.slice(7))] = text;
@@ -688,14 +730,23 @@ export function SpeakingBehavior() {
       if (st.dead) return;
       edited = true;
       syncDraftControls();
-      if (!st.accountId) { draftNotice('unavailable'); return; }
       const modalOpen = Boolean($('topic-modal')?.classList.contains('open'));
+      const activeScope = currentDraftScope();
+      if (!st.accountId) {
+        if (hasScopeEdit(activeScope)) draftNotice('unavailable');
+        else draftNotice('empty');
+        return;
+      }
       const panel = draft('panel')?.save({ panel: st.mainTab, modalOpen, part: st.modalPart, mode: st.modalMode });
       const scopes = new Set(st.permissionsReady ? [] : pendingEdits.keys());
-      const scope = modalOpen ? `modal:${st.modalMode}:${st.modalPart}` : st.mainTab;
-      if (scope !== 'dashboard') scopes.add(scope);
+      if (activeScope !== 'dashboard') scopes.add(activeScope);
       const saved = [...scopes].map(savePreparation);
-      draftNotice(panel?.status === 'unavailable' || saved.some(result => result?.status === 'unavailable') ? 'unavailable' : 'saved');
+      if (panel?.status === 'unavailable' || saved.some(result => result?.status === 'unavailable')) {
+        if (hasScopeEdit(activeScope)) draftNotice('unavailable');
+        else draftNotice('empty');
+      } else {
+        draftNotice('saved');
+      }
     };
     st.restoreMode = (scope: string) => {
       if (!st.accountId || !st.permissionsReady || st.permissionAccount !== st.accountId || st.dead) return;
@@ -712,7 +763,11 @@ export function SpeakingBehavior() {
           set('prac-custom-q', v.questions); set('prac-topic-custom', v.customTopic);
           st.wantedTopics['prac-topic-select'] = v.topic;
           applyCueCardCopy('prac-custom-q', v.part); evaluateCueCardWarning('prac-custom-q', 'prac-custom-q-length-warning', v.part);
-        } else if (scope === 'partbpart') { st.pbpPart = v.part; set('pbp-topic-custom', v.customTopic); st.wantedTopics['pbp-topic-select'] = v.topic; }
+        } else if (scope === 'partbpart') {
+          const targetPart = requestedPart ?? activeLinkedPart;
+          if (targetPart != null && v.part !== targetPart) return;
+          st.pbpPart = v.part; set('pbp-topic-custom', v.customTopic); st.wantedTopics['pbp-topic-select'] = v.topic;
+        }
         else if (scope === 'fulltest') ['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic'].forEach((id, i) => set(id, v.topics[i]));
         else if (scope.startsWith('modal:')) {
           set('myq-input', v.questions); set('topic-custom-input', v.customTopic);
@@ -724,6 +779,18 @@ export function SpeakingBehavior() {
     };
     const restoreDraft = () => {
       if (edited || !st.accountId || !st.permissionsReady || st.permissionAccount !== st.accountId || st.dead) return;
+      if (requestedTab) {
+        st.restoreMode(requestedTab);
+        const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+        if (linkPart != null) st.pbpPart = linkPart;
+        switchMainTab(requestedTab, st, runtimeApi, cleanups);
+        syncDraftControls();
+        if (requestedTab === 'partbpart' && runtimeApi) {
+          stripPartQueryFromUrl();
+          requestedPart = null;
+        }
+        return;
+      }
       const panel = draft('panel')?.read();
       // Nothing to restore is not an unsaved edit. Unqualified browsers report
       // `unavailable` on every read; the notice belongs to `st.saveDraft`.
@@ -743,10 +810,20 @@ export function SpeakingBehavior() {
       }
     };
     const syncDraftIdentity = (next: string | null) => {
+      resumeSeq++;
       const previous = st.accountId;
       if (!next && statusRef.current === 'signed-out') {
+        const priorSignedOut = previous || linkedAccount;
         initialConfirmation = false;
-        if (!previous) { pendingEdits.clear(); resetPreparation(st); edited = false; const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; }
+        requestedTab = null;
+        requestedPart = null;
+        activeLinkedPart = null;
+        linkedAccount = null;
+        stripPartQueryFromUrl();
+        st.drafts.forEach(handle => handle.dispose());
+        st.drafts.clear();
+        if (priorSignedOut && priorSignedOut !== previous) clearLearnerTabDraftAccount(priorSignedOut);
+        if (!previous) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; }
       }
       if (previous === next) return;
       // Initial mount already cleared browser-filled values before wiring any
@@ -757,14 +834,32 @@ export function SpeakingBehavior() {
       profileRead++; st.permissionsReady = false; st.permissionAccount = null;
       st.drafts.forEach(handle => handle.dispose()); st.drafts.clear();
       st.accountId = null;
-      if (!keepFreshPreparation) { pendingEdits.clear(); resetPreparation(st); edited = false; }
-      if (previous && previous !== next && (next || statusRef.current === 'signed-out')) clearLearnerTabDraftAccount(previous);
+      if (!keepFreshPreparation) { pendingEdits.clear(); editedScopes.clear(); resetPreparation(st); edited = false; }
+      const priorAccount = previous || linkedAccount;
+      if ((priorAccount && priorAccount !== next && (next !== null || statusRef.current === 'signed-out'))
+          || (next && linkedAccount && linkedAccount !== next)) {
+        requestedTab = null;
+        requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
+        if (priorAccount && priorAccount !== next && (next || statusRef.current === 'signed-out')) {
+          clearLearnerTabDraftAccount(priorAccount);
+        }
+      }
+      if (next) linkedAccount = next;
       st.accountId = next;
       syncDraftControls();
       if (next) {
         ['panel', 'practice', 'partbpart', 'fulltest', ...['practice', 'test_part'].flatMap(mode => [1, 2, 3].map(part => `modal:${mode}:${part}`))].forEach(draft);
-        if (keepFreshPreparation) st.saveDraft();
-        else restoreDraft();
+        if (keepFreshPreparation) {
+          st.saveDraft();
+          if (runtimeApi) loadMainTabData(st.mainTab, st, runtimeApi);
+        } else restoreDraft();
+        if (requestedTab && !keepFreshPreparation) {
+          const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+          if (linkPart != null) st.pbpPart = linkPart;
+          switchMainTab(requestedTab, st, runtimeApi, cleanups);
+        }
         if (runtimeApi && st.permissionAccount !== next) void loadProfile(runtimeApi);
       }
     };
@@ -772,6 +867,11 @@ export function SpeakingBehavior() {
     // Clear browser-filled values before any optional draft reads.
     resetPreparation(st);
     syncDraftIdentity(accountRef.current);
+    if (requestedTab) {
+      const linkPart = requestedTab === 'partbpart' ? (requestedPart ?? activeLinkedPart) : null;
+      if (linkPart != null) st.pbpPart = linkPart;
+      switchMainTab(requestedTab, st, runtimeApi, cleanups);
+    }
     const loadProfile = async (api: any) => {
       const account = st.accountId;
       if (!account) return;
@@ -782,12 +882,16 @@ export function SpeakingBehavior() {
         const profile = await readAuthMeShared<AuthMeWire>(api);
         if (st.dead || read !== profileRead || st.accountId !== account
             || profile?.id !== account || profile.id !== accountRef.current) return;
-        renderUser(profile, api, st);
+        renderUser(profile, st);
         st.permissionAccount = profile.id;
         st.permissionsReady = Array.isArray(profile.permissions);
         if (edited) {
           st.restoreMode(st.mainTab);
           loadMainTabData(st.mainTab, st, api);
+          if (requestedTab === 'partbpart' && st.mainTab === 'partbpart') {
+            stripPartQueryFromUrl();
+            requestedPart = null;
+          }
           if ($('topic-modal')?.classList.contains('open')) {
             st.restoreMode(`modal:${st.modalMode}:${st.modalPart}`);
             void loadTopicsInto('topic-select', st.modalPart, api, st);
@@ -797,7 +901,7 @@ export function SpeakingBehavior() {
       } catch {
         if (!st.dead && read === profileRead && st.accountId === account) {
           st.permissionsReady = false;
-          if (edited) draftNotice('unavailable');
+          if (edited && hasScopeEdit(currentDraftScope())) draftNotice('unavailable');
         }
       }
     };
@@ -851,8 +955,8 @@ export function SpeakingBehavior() {
         st.pracPart = 1; st.pracTopicPart = 1;
         [1, 2, 3].forEach(p => { $('prac-part-' + p)?.classList.toggle('selected', p === 1); $('prac-tp-part-' + p)?.classList.toggle('selected', p === 1); });
         applyCueCardCopy('prac-custom-q', 1); evaluateCueCardWarning('prac-custom-q', 'prac-custom-q-length-warning', 1);
-        if (runtimeApi) void loadTopicsInto('prac-topic-select', 1, runtimeApi, st);
-      } else if (scope === 'partbpart') { clear(['pbp-topic-custom', 'pbp-topic-select']); delete st.wantedTopics['pbp-topic-select']; st.pbpPart = 1; if (runtimeApi) selectPbpPart(1, st, runtimeApi); }
+        if (runtimeApi && st.accountId) void loadTopicsInto('prac-topic-select', 1, runtimeApi, st);
+      } else if (scope === 'partbpart') { requestedPart = null; activeLinkedPart = null; stripPartQueryFromUrl(); clear(['pbp-topic-custom', 'pbp-topic-select']); delete st.wantedTopics['pbp-topic-select']; st.pbpPart = 1; selectPbpPart(1, st, st.accountId ? runtimeApi : null); }
       else if (scope === 'fulltest') clear(['ft-p1-topic-1', 'ft-p1-topic-2', 'ft-p1-topic-3', 'ft-p2-topic']);
       edited = true;
       draft('panel')?.save({ panel: st.mainTab, modalOpen, part: st.modalPart, mode: st.modalMode });
@@ -860,17 +964,35 @@ export function SpeakingBehavior() {
     };
     on($('speaking-draft-discard'), 'click', discardPreparation);
     on($('speaking-modal-draft-discard'), 'click', discardPreparation);
-    const conceal = () => { initialConfirmation = false; pendingEdits.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
+    const conceal = () => { resumeSeq++; edited = false; initialConfirmation = false; pendingEdits.clear(); editedScopes.clear(); profileRead++; st.permissionsReady = false; st.permissionAccount = null; st.accountId = null; resetPreparation(st); const bar = $('speaking-draft-controls'); if (bar) bar.hidden = true; };
     on(window, 'pagehide', conceal);
     const resume = async (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       conceal();
+      if (hasProviderRef.current) return;
+      const read = ++resumeSeq;
+      await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+      if (st.dead || read !== resumeSeq || statusRef.current === 'initial-loading') return;
       try {
         const result = await (window as any).getSupabase()?.auth.getSession();
-        if (st.dead) return;
-        const current = result?.error ? null : result?.data?.session?.user?.id;
-        if (current && current === accountRef.current) { edited = false; syncDraftIdentity(current); }
-        else { st.drafts.forEach(handle => handle.dispose()); st.drafts.clear(); }
+        if (st.dead || read !== resumeSeq) return;
+        if (result?.error) return;
+        const current = result?.data?.session?.user?.id;
+        if (current && current === accountRef.current && (!linkedAccount || linkedAccount === current)) {
+          syncDraftIdentity(current);
+        } else {
+          const priorAccount = accountRef.current || linkedAccount;
+          requestedTab = null;
+          requestedPart = null;
+          activeLinkedPart = null;
+          linkedAccount = null;
+          stripPartQueryFromUrl();
+          st.drafts.forEach(handle => handle.dispose());
+          st.drafts.clear();
+          if (priorAccount && priorAccount !== current) {
+            clearLearnerTabDraftAccount(priorAccount);
+          }
+        }
       } catch { /* Concealed until a confirmed session is available. */ }
     };
     on(window, 'pageshow', resume);
@@ -881,6 +1003,10 @@ export function SpeakingBehavior() {
     document.querySelectorAll<HTMLElement>('.mode-card[data-mode]').forEach((card) => {
       on(card, 'click', (e: Event) => {
         e.preventDefault();
+        requestedTab = null;
+        requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
         switchMainTab(card.dataset.mode || 'dashboard', st, runtimeApi, cleanups);
         st.saveDraft();
       });
@@ -889,12 +1015,20 @@ export function SpeakingBehavior() {
       const back = e.target?.closest?.('[data-action="back-to-dashboard"]');
       if (back && back.closest('#tab-practice, #tab-partbpart, #tab-fulltest')) {
         e.preventDefault();
+        requestedTab = null;
+        requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
         switchMainTab('dashboard', st, runtimeApi, cleanups);
         st.saveDraft();
       }
     });
     on($('dash-empty-start'), 'click', (e: Event) => {
       e.preventDefault();
+      requestedTab = null;
+      requestedPart = null;
+      activeLinkedPart = null;
+      stripPartQueryFromUrl();
       switchMainTab('practice', st, runtimeApi, cleanups);
       st.saveDraft();
     });
@@ -917,8 +1051,17 @@ export function SpeakingBehavior() {
         st.pracTopicPart = p;
         delete st.wantedTopics['prac-topic-select'];
         [1, 2, 3].forEach((q) => $('prac-tp-part-' + q)?.classList.toggle('selected', q === p));
-        if (runtimeApi) void loadTopicsInto('prac-topic-select', p, runtimeApi, st);
+        if (runtimeApi) { if (st.accountId) void loadTopicsInto('prac-topic-select', p, runtimeApi, st); }
         markEdit('practice', 'topicPart', 'topic');
+        st.saveDraft();
+      });
+      on($('pbp-card-' + p), 'click', () => {
+        requestedPart = null;
+        activeLinkedPart = null;
+        stripPartQueryFromUrl();
+        delete st.wantedTopics['pbp-topic-select'];
+        selectPbpPart(p, st, st.accountId ? runtimeApi : null);
+        markEdit('partbpart', 'part', 'topic');
         st.saveDraft();
       });
     });
@@ -965,7 +1108,7 @@ export function SpeakingBehavior() {
       if (!api || st.dead) return;
       // A user may already have entered a mode while the legacy API global was
       // loading. Hydrate that active panel now instead of discarding the click.
-      loadMainTabData(st.mainTab, st, api);
+      if (st.accountId) loadMainTabData(st.mainTab, st, api);
 
       // ── Cue card: theo dõi độ dài, gộp phím trong 300ms ─────────────────
       const bindWatcher = (taId: string, warnId: string, getPart: () => number) => {
@@ -1055,9 +1198,6 @@ export function SpeakingBehavior() {
       });
 
       // ── Panel Luyện tập ─────────────────────────────────────────────────
-      [1, 2, 3].forEach((p) => {
-        on($('pbp-card-' + p), 'click', () => { delete st.wantedTopics['pbp-topic-select']; selectPbpPart(p, st, api); markEdit('partbpart', 'part', 'topic'); st.saveDraft(); });
-      });
 
       on($('prac-custom-q-start'), 'click', (e: any) => startFromCustomQuestions({
         textareaId: 'prac-custom-q', errorId: 'prac-custom-q-error', btn: e.currentTarget,
@@ -1081,6 +1221,7 @@ export function SpeakingBehavior() {
 
       // ── Full Test ───────────────────────────────────────────────────────
       on($('ft-start'), 'click', async (e: any) => {
+        if (e?.currentTarget?.closest?.('[data-fulltest-blocked="true"]')) return;
         const errEl = $('ft-error');
         if (errEl) errEl.textContent = '';
         const btn = e.currentTarget as HTMLButtonElement;
@@ -1105,20 +1246,20 @@ export function SpeakingBehavior() {
         } catch (err: any) {
           if (st.dead) return;
           showStartError(errEl, err, st, 'full');
-          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Full Test';
+          btn.disabled = false; btn.textContent = '🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)';
         }
       });
 
       // ── Hai nút còn lại của bản legacy ──────────────────────────────────
       // `switchMainTab('practice')` ở trạng thái rỗng của dashboard, và
-      // `openTopicModal(1, 'practice')` ở CTA của khu ngữ pháp. Cả hai vốn là
-      // handler nội tuyến không có id; vỏ nay gắn id cho chúng.
+      // `openTopicModal(1, 'practice')` ở nút chọn chủ đề trong ô lịch sử rỗng.
+      // Cả hai vốn là handler nội tuyến không có id; vỏ nay gắn id rõ nghĩa.
       //
       // KHÔNG port `startPractice()`: quét toàn bộ markup legacy thì KHÔNG nút
       // nào gọi nó (0 handler). Bản đầu của tệp này tự nghĩ ra một móc
       // `[data-start-part]` cho nó — tức là dựng giao diện chưa từng tồn tại.
       // Đã bỏ. Nếu sau này có đường gọi thật thì thêm cùng với nút thật.
-      on($('grammar-cta-start'), 'click', () => openTopicModal(1, 'practice', st, api));
+      on($('history-empty-start'), 'click', () => openTopicModal(1, 'practice', st, api));
       // ── Quyền + lời chào — SAU KHI đã gắn listener ──────────────────────
       // THỨ TỰ QUAN TRỌNG. Bản đầu `await api.get('/auth/me')` TRƯỚC khi gắn
       // listener, nên trong suốt vòng đi-về đó mọi cú bấm rơi vào hư không —

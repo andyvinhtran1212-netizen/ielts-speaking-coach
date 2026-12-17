@@ -98,6 +98,17 @@ describe('getWithTimeout', () => {
     assert.ok(cleared, 'timer must be cleared on success');
   });
 
+  test('requestOptions (noRedirect) travel with the abort signal; default sends only the signal', async () => {
+    const seen = [];
+    const api = { get: () => { throw new Error('getWith expected'); }, getWith: (_p, _h, o) => { seen.push(o); return Promise.resolve({}); } };
+    const common = { timeoutMs: 1000, AbortCtor: FakeAbortController, setTimer: () => 'id', clearTimer: () => {} };
+    await getWithTimeout(api, '/a', common);
+    await getWithTimeout(api, '/b', { ...common, requestOptions: { noRedirect: true } });
+    assert.deepEqual(Object.keys(seen[0]), ['signal']);
+    assert.equal(seen[1].noRedirect, true);
+    assert.ok(seen[1].signal);
+  });
+
   test('a stalled request is aborted and rejects with a tagged, clear error', async () => {
     let fire = null;
     const api = {

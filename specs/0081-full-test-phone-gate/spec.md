@@ -1,14 +1,14 @@
 ---
 id: PHONEGATE-0081
 title: Full tests open only on screens at least the configured width, while mini tests, practice and course tests stay available on phones
-status: draft
+status: approved
 risk: medium
 owner: product
 ---
 
 # Full tests open only on screens at least the configured width, while mini tests, practice and course tests stay available on phones
 
-Status: **draft** — soạn ngày 18/11/2026 cho nhiệm vụ `G11-T03` (đợt A, thương mại hoá 2026-11), từ `docs/proposals/commercialization-2026-11/GOI-11-bo-sung-quyet-dinh-20261117.md` và `00-QUY-UOC-CHUNG.md` mục 2 (bản trên `staging` sau PR #2331). Chưa dòng mã nào chạy theo spec này; mọi hợp đồng kỹ thuật là đề xuất đã kiểm trên giấy (BAN-GIAO mục 7). Chỉ anh Andy duyệt; khi duyệt, câu trả lời ghi vào `approval-decision.md` cùng thư mục, nguyên văn kèm thời điểm, và `status` đổi sang `approved`. Số spec lấy từ sổ cấp số ở `01-KE-HOACH-TONG.md` mục 6; phần này không có migration.
+Status: **approved** (anh Andy, 02/12/2026 14:09 giờ VN; nguyên văn trong [`approval-decision.md`](approval-decision.md)). Trước đó là **draft** — soạn ngày 18/11/2026 cho nhiệm vụ `G11-T03` (đợt A, thương mại hoá 2026-11), từ `docs/proposals/commercialization-2026-11/GOI-11-bo-sung-quyet-dinh-20261117.md` và `00-QUY-UOC-CHUNG.md` mục 2 (bản trên `staging` sau PR #2331). Chưa dòng mã nào chạy theo spec này; mọi hợp đồng kỹ thuật là đề xuất đã kiểm trên giấy (BAN-GIAO mục 7). Chỉ anh Andy duyệt; khi duyệt, câu trả lời ghi vào `approval-decision.md` cùng thư mục, nguyên văn kèm thời điểm, và `status` đổi sang `approved`. Số spec lấy từ sổ cấp số ở `01-KE-HOACH-TONG.md` mục 6; phần này không có migration.
 
 ## Tóm tắt (tiếng Việt)
 

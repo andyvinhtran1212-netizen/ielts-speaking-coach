@@ -21,7 +21,7 @@ const MESSAGES = Object.freeze({
 /** Parent pages a redirect may land on, by pathname (no trailing slash). */
 export const PARENT_LABELS = Object.freeze({
   '/speaking': 'trang Speaking',
-  '/full-test': 'trang Thi thử',
+  '/tests': 'trang Thi thử',
   '/writing/dashboard': 'trang Writing',
   '/grammar': 'Grammar Wiki',
   '/listening': 'trang Listening',
@@ -34,6 +34,8 @@ export const PARENT_LABELS = Object.freeze({
   '/admin/mock-tests': 'trung tâm Mock Test',
   // G02-T12: admin parents.
   '/admin/reading/content': 'trang nội dung Reading',
+  '/admin/listening': 'trang nội dung Listening',
+  '/admin/listening/audit': 'trang audit chất lượng Listening',
   '/admin/classes': 'trang Lớp',
   '/admin/writing/queue': 'hàng chờ chấm Writing',
   '/admin/writing/instructor-queue': 'hàng chờ của giảng viên',

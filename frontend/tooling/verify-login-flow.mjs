@@ -226,7 +226,7 @@ try {
   }));
   throw new Error(`Activation dialog did not open: ${JSON.stringify(state)}; js=${inactive.errors.join('|')}`, { cause: error });
 }
-const codeInput = inactive.page.getByLabel('Access Code');
+const codeInput = inactive.page.getByLabel('Mã kích hoạt');
 await codeInput.focus();
 // BL-13: Đăng xuất is the dialog's last control (the way out for a wrong account).
 await inactive.page.keyboard.press('Shift+Tab');
@@ -300,7 +300,7 @@ for (const refusal of [
   await refused.page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
   const dialog = refused.page.getByRole('dialog', { name: 'Kích hoạt tài khoản' });
   await dialog.waitFor();
-  const refusedInput = refused.page.getByLabel('Access Code');
+  const refusedInput = refused.page.getByLabel('Mã kích hoạt');
   await refusedInput.fill(' ielts-test-001 ');
   const answered = refused.page.waitForResponse((response) => response.request().method() === 'POST'
     && new URL(response.url()).pathname === '/auth/activate');

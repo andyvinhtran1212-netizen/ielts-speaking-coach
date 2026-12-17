@@ -91,6 +91,9 @@ function connectSources(env) {
   return [...new Set(sources)];
 }
 
+// The one YouTube frame origin (privacy-enhanced mode); never www.youtube.com.
+export const YOUTUBE_FRAME_SOURCE = 'https://www.youtube-nocookie.com';
+
 /** The full policy string for the build described by `env`. */
 export function buildContentSecurityPolicy(env = process.env) {
   const vercelEnv = env.VERCEL_ENV || '';
@@ -110,7 +113,9 @@ export function buildContentSecurityPolicy(env = process.env) {
     ['img-src', ["'self'", 'data:', 'blob:', 'https:']],
     ['media-src', ["'self'", 'blob:', 'https:']],
     ['connect-src', connectSources(env)],
-    ...(toolbar ? [['frame-src', ["'self'", ...VERCEL_TOOLBAR_SOURCES.frame]]] : []),
+    // COURSELESSON-0064 T19a: lesson pages frame privacy-enhanced YouTube.
+    // Frame only; script-src is unchanged (the IFrame API stays per-route).
+    ['frame-src', ["'self'", YOUTUBE_FRAME_SOURCE, ...extra('frame')]],
     ['form-action', ["'self'"]],
   ];
   return directives.map(([name, sources]) => `${name} ${sources.join(' ')}`).join('; ');
@@ -176,7 +181,7 @@ export function nonceHostAllowed(hostname) {
 // Next requires a literal matcher in proxy.ts. The route inventory tests keep
 // this runtime guard aligned with that matcher and every AuthedShell layout.
 export function nonceRouteAllowed(pathname) {
-  return /^\/(?:account|admin|advanced-vocabulary|course|course-exercises|enroll|exam|exercises|full-test|full-test-result|grammar-checkup|grammar-lessons|help|home|instructor|listening|mock|mock-exam|onboarding|practice|profile|progress|quiz|reading|result|speaking|start|writing)(?:\/|$)/.test(pathname)
+  return /^\/(?:account|admin|course|enroll|exercises|help|home|instructor|listening|mock-exam|onboarding|practice|profile|progress|quiz|reading|result|speaking|start|tests|writing)(?:\/|$)/.test(pathname)
     || /^\/vocabulary\/.+/.test(pathname);
 }
 
@@ -251,7 +256,6 @@ export const YOUTUBE_SCRIPT_SOURCES = Object.freeze([
   'https://www.youtube.com/iframe_api',
   'https://www.youtube.com/s/player/',
 ]);
-export const YOUTUBE_FRAME_SOURCE = 'https://www.youtube-nocookie.com';
 
 /** The baseline policy plus the YouTube script and frame sources. */
 export function youtubeEmbedPolicy(policy) {

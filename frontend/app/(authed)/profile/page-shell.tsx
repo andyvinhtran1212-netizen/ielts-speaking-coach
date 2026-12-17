@@ -127,7 +127,7 @@ export function ProfileShell() {
           {/* Weekly goal slider */}
           <div>
             <label className="field-label" htmlFor="inp-weekly-goal">
-              Mục tiêu luyện tập — <span id="goal-display" className="pf-goal__value">5</span> sessions/tuần
+              Mục tiêu luyện tập — <span id="goal-display" className="pf-goal__value">5</span> buổi/tuần
             </label>
             <input id="inp-weekly-goal" type="range" min={1} max={14} defaultValue={5} className="goal-slider" />
             <div className="pf-goal__scale flex justify-between text-xs mt-1">

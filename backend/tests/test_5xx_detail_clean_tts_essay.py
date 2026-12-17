@@ -57,9 +57,10 @@ def _tts_provider(mp):
     mp.setattr(tts, "get_supabase_user", user)
     mp.setattr(tts, "require_speaking_entitlement", lambda _u, _s: None)
     mp.setattr(tts, "_count_tts_today", lambda _u: 0)
+    mp.setattr(tts, "_resolve_db_question_text", lambda _u, _q, _s: "Hello")
     mp.setattr(tts.settings, "OPENAI_API_KEY", "sk-test")
     mp.setattr(tts, "synthesize_mp3", synth)
-    return asyncio.run(tts.text_to_speech(tts.TTSRequest(text="Hello"),
+    return asyncio.run(tts.text_to_speech(tts.TTSRequest(question_id=_ID, text="Hello"),
                                           authorization="Bearer x"))
 
 

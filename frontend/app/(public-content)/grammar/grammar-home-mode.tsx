@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
+import { grammarLoginHref, grammarMode, grammarModeHref } from '@/lib/grammar-navigation-context.mjs';
 import { articleUrl } from './grammar-cards';
 import s from './grammar-learning.module.css';
 
@@ -42,6 +42,15 @@ export function normalizeWeakAreas(items: unknown): DashboardArticle[] {
 
 export const GROUPS_SECTION_ID = 'groups-section';
 const GROUPS_SECTION_HASH = `#${GROUPS_SECTION_ID}`;
+export const WEAK_AREAS_SECTION_ID = 'diem-can-cung-co';
+const WEAK_AREAS_SECTION_HASH = `#${WEAK_AREAS_SECTION_ID}`;
+
+function scrollIntoViewRespectingMotion(el: Element | null) {
+  if (!el || typeof el.scrollIntoView !== 'function') return;
+  const reducedMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+}
 
 export function GrammarModeSwitcher({ reference, learning }: { reference: ReactNode; learning: ReactNode }) {
   const params = useSearchParams();
@@ -80,10 +89,34 @@ export function GrammarModeSwitcher({ reference, learning }: { reference: ReactN
   }, [mode]);
 
   useEffect(() => {
+    if (mode !== 'reference') return;
+    const revealWeakAreas = () => {
+      setMode('learning', WEAK_AREAS_SECTION_HASH);
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest(`a[href="${WEAK_AREAS_SECTION_HASH}"]`)) return;
+      event.preventDefault();
+      revealWeakAreas();
+    };
+    const onHashChange = () => {
+      if (window.location.hash === WEAK_AREAS_SECTION_HASH) revealWeakAreas();
+    };
+    onHashChange();
+    document.addEventListener('click', onClick);
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      document.removeEventListener('click', onClick);
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [mode]);
+
+  useEffect(() => {
     if (mode !== 'reference' || !pendingGroupsScroll.current) return;
     const frame = window.requestAnimationFrame(() => {
       pendingGroupsScroll.current = false;
-      document.getElementById(GROUPS_SECTION_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      scrollIntoViewRespectingMotion(document.getElementById(GROUPS_SECTION_ID));
     });
     return () => window.cancelAnimationFrame(frame);
   }, [mode]);
@@ -112,11 +145,23 @@ export function GrammarModeSwitcher({ reference, learning }: { reference: ReactN
   );
 }
 
-function ArticleList({ title, items, empty }: { title: string; items?: DashboardArticle[]; empty: string }) {
+function ArticleList({
+  id,
+  title,
+  items,
+  empty,
+  limit = 4,
+}: {
+  id?: string;
+  title: string;
+  items?: DashboardArticle[];
+  empty: string;
+  limit?: number;
+}) {
   return (
-    <section className={`gw-learning-card ${s.card}`}>
+    <section id={id} className={`gw-learning-card ${s.card}`}>
       <h3 className={s.cardTitle}>{title}</h3>
-      {items?.length ? <ul>{items.slice(0, 4).map((item) => (
+      {items?.length ? <ul>{items.slice(0, limit).map((item) => (
         <li key={item.slug}><Link href={articleUrl(item.category, item.slug, 'learning')}>{item.title}<span>→</span></Link></li>
       ))}</ul> : <p className={s.cardEmpty}>{empty}</p>}
     </section>
@@ -124,9 +169,44 @@ function ArticleList({ title, items, empty }: { title: string; items?: Dashboard
 }
 
 export function GrammarLearningDashboard() {
+  const params = useSearchParams();
+  const mode = grammarMode(params || undefined);
   const [state, setState] = useState<'loading' | 'guest' | 'ready' | 'error'>('loading');
   const [dashboard, setDashboard] = useState<Dashboard>({});
   const [roadmap, setRoadmap] = useState<Roadmap>({});
+  const pendingWeakAreasScroll = useRef(false);
+  const [hashTick, setHashTick] = useState(0);
+
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash === WEAK_AREAS_SECTION_HASH) {
+        pendingWeakAreasScroll.current = true;
+        setHashTick((n) => n + 1);
+      } else {
+        pendingWeakAreasScroll.current = false;
+      }
+    };
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode !== 'learning' || state !== 'ready' || !pendingWeakAreasScroll.current) return;
+    if (window.location.hash !== WEAK_AREAS_SECTION_HASH) {
+      pendingWeakAreasScroll.current = false;
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (window.location.hash !== WEAK_AREAS_SECTION_HASH) {
+        pendingWeakAreasScroll.current = false;
+        return;
+      }
+      pendingWeakAreasScroll.current = false;
+      scrollIntoViewRespectingMotion(document.getElementById(WEAK_AREAS_SECTION_ID));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [mode, state, hashTick]);
 
   useEffect(() => {
     let disposed = false;
@@ -146,13 +226,16 @@ export function GrammarLearningDashboard() {
   }, []);
 
   if (state === 'loading') return <div className={s.loading} role="status" aria-label="Đang tải lộ trình" />;
-  if (state === 'guest') return (
-    <div className={`gw-personal-empty ${s.callout}`}>
-      <span className={`gw-personal-orbit ${s.orbit}`} aria-hidden="true">◎</span>
-      <div><h3 className={s.calloutTitle}>Mở lộ trình cá nhân</h3><p className={s.calloutText}>Đăng nhập để tiếp tục bài vừa đọc, xem bài đã lưu và ưu tiên đúng điểm ngữ pháp còn yếu.</p></div>
-      <Link href="/login" className={s.calloutAction}>Đăng nhập →</Link>
-    </div>
-  );
+  if (state === 'guest') {
+    const loginHref = grammarLoginHref(grammarModeHref({ mode: 'learning' }));
+    return (
+      <div className={`gw-personal-empty ${s.callout}`}>
+        <span className={`gw-personal-orbit ${s.orbit}`} aria-hidden="true">◎</span>
+        <div><h3 className={s.calloutTitle}>Mở lộ trình cá nhân</h3><p className={s.calloutText}>Đăng nhập để tiếp tục bài vừa đọc, xem bài đã lưu và ưu tiên đúng điểm ngữ pháp còn yếu.</p></div>
+        <Link href={loginHref} className={s.calloutAction}>Đăng nhập →</Link>
+      </div>
+    );
+  }
   if (state === 'error') return <p className={`gw-state-card ${s.state}`} role="alert">Không tải được dữ liệu cá nhân. Nội dung Grammar Wiki vẫn có thể tra cứu bình thường.</p>;
 
   const nextNodes = roadmap.mode === 'personal' ? roadmap.nodes || [] : [];
@@ -160,13 +243,13 @@ export function GrammarLearningDashboard() {
     <div className="gw-learning-dashboard">
       <section className={`gw-next-step ${s.callout}`}>
         <div><span className={`gw-lab-eyebrow ${s.eyebrow}`}>Bước tiếp theo</span><h3 className={s.calloutTitle}>{nextNodes[0]?.title || 'Làm một bài kiểm tra để dựng lộ trình'}</h3>
-          <p className={s.calloutText}>{nextNodes[0] ? (nextNodes[0].is_weak ? 'Điểm yếu được phát hiện từ kết quả luyện tập.' : 'Nền tảng cần củng cố trước điểm yếu tiếp theo.') : 'Hệ thống chỉ cá nhân hóa khi có evidence thật từ bài luyện.'}</p></div>
+          <p className={s.calloutText}>{nextNodes[0] ? (nextNodes[0].is_weak ? 'Điểm yếu được phát hiện từ kết quả luyện tập.' : 'Nền tảng cần củng cố trước điểm yếu tiếp theo.') : 'Hệ thống chỉ cá nhân hóa khi có dữ liệu thực tế từ bài luyện.'}</p></div>
         <Link className={s.calloutAction} href={nextNodes[0] ? articleUrl(nextNodes[0].category, nextNodes[0].slug, 'learning') : '/grammar/exercises'}>{nextNodes[0] ? 'Học tiếp →' : 'Chọn bài luyện →'}</Link>
       </section>
       <div className={`gw-learning-grid ${s.grid}`}>
         <ArticleList title="Vừa xem" items={dashboard.recently_viewed} empty="Chưa có lịch sử đọc." />
         <ArticleList title="Đã lưu" items={dashboard.saved_articles} empty="Lưu bài để quay lại nhanh." />
-        <ArticleList title="Điểm cần củng cố" items={normalizeWeakAreas(dashboard.weak_areas)} empty="Chưa có lỗi lặp lại đủ để kết luận." />
+        <ArticleList id={WEAK_AREAS_SECTION_ID} title="Điểm cần củng cố" items={normalizeWeakAreas(dashboard.weak_areas)} limit={5} empty="Chưa có lỗi lặp lại đủ để kết luận." />
       </div>
     </div>
   );

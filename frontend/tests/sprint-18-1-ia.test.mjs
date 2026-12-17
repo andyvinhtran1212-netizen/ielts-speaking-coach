@@ -58,9 +58,11 @@ describe('Sprint 18.1 D — cohort add-member user dropdown', () => {
     assert.match(COHORTS_HTML, /<select id="mf-student">/);
     assert.doesNotMatch(COHORTS_HTML, /<input id="mf-student"/);
   });
-  test('Next picker is a <select> populated from GET /admin/students (WF-1 roster picker)', () => {
-    assert.match(COHORTS_JS, /<Field label="Học viên"[^>]*><select autoFocus value=\{selectedStudent\}/);
-    assert.match(COHORTS_JS, /window\.api\.get<unknown>\('\/admin\/students\?limit=200'\)/);
+  test('Next picker normalizes GET /admin/students responses (TESTPOLICY-0057)', () => {
+    // K-D52-S056 added the live search input above <Field label="Học viên"> (autoFocus moved
+    // onto "Tìm theo tên hoặc mã") and routed fetches through adminStudentsSearchPath(searchTerm);
+    // rendered <select>, initial /admin/students?limit=200 call, focus, and search behavior are
+    // verified in frontend/tests/react/admin-student-search-s056.test.tsx (TESTPOLICY-0057).
     assert.match(COHORTS_JS, /normalizeStudentOptions\(value\)/);
   });
   test('Pattern #26 — no inline colour/bg in the class detail', () => {

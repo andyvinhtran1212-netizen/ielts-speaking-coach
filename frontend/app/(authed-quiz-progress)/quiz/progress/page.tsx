@@ -10,20 +10,35 @@ import {
   QuizProgressBehavior,
   QuizProgressLoading,
 } from './quiz-progress-behavior';
+import { quizProgressChromeTab } from '@/lib/quiz-progress-copy.mjs';
 
 export const metadata: Metadata = {
   title: 'Thống kê luyện tập',
   robots: { index: false, follow: false },
 };
 
-export default function QuizProgressPage() {
+async function QuizProgressBody({ searchParams }: {
+  searchParams?: Promise<{ skill_area?: string | string[] }>;
+}) {
+  const query = searchParams ? await searchParams : {};
+  const rawSkill = Array.isArray(query.skill_area)
+    ? (query.skill_area[0] ?? '')
+    : (query.skill_area ?? '');
   return (
     <>
       {/* @ts-ignore — Aver chrome là Web Component dùng chung với legacy. */}
-      <aver-chrome active="vocabulary" />
-      <Suspense fallback={<QuizProgressLoading />}>
-        <QuizProgressBehavior />
-      </Suspense>
+      <aver-chrome active={quizProgressChromeTab(rawSkill)} />
+      <QuizProgressBehavior />
     </>
+  );
+}
+
+export default function QuizProgressPage({ searchParams }: {
+  searchParams?: Promise<{ skill_area?: string | string[] }>;
+}) {
+  return (
+    <Suspense fallback={<><aver-chrome /><QuizProgressLoading /></>}>
+      <QuizProgressBody searchParams={searchParams} />
+    </Suspense>
   );
 }

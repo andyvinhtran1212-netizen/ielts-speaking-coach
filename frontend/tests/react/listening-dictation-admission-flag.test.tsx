@@ -152,7 +152,8 @@ it('a genuine created:false concurrent legacy admission is retained after explic
   render(<ListeningDictationSession />); await screen.findByLabelText('Câu trả lời câu 1');
   expect(startCalls()).toHaveLength(1); expect(startCalls()[0].body.grading_version).toBe('lexical-v2');
   expect(rendererCalls()).toHaveLength(1);
-  expect(screen.getByText(/Chấm cũ v1/)).toBeTruthy();
+  expect(screen.getByText('Điểm đã lưu được giữ nguyên')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\bv1\b|\bv2\b/i);
   expect(calls.some((call) => call.path.includes('/sentences/') || call.path.endsWith('/dictation/session'))).toBe(false);
 });
 
@@ -162,7 +163,8 @@ it('capabilities 404 allows the pre-versioning legacy response with no created f
   render(<ListeningDictationSession />); await screen.findByLabelText('Câu trả lời câu 1');
   expect(startCalls()).toHaveLength(1); expect(startCalls()[0].body.grading_version).toBe('legacy-whitespace-v1');
   expect(rendererCalls()).toHaveLength(1);
-  expect(screen.getByText(/Chấm cũ v1/)).toBeTruthy();
+  expect(screen.getByText('Điểm đã lưu được giữ nguyên')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\bv1\b|\bv2\b/i);
 });
 
 it('owned history flags the original sparse index using its stored FK and section despite conflicting URL/source/display ID', async () => {

@@ -19,6 +19,7 @@ import {
 } from '@/lib/admin-writing-prompts-model.mjs';
 
 import { WRITING_COURSES, promptCourses, promptContentTags, tagsWithCourses, promptCourseFilter, promptTagsEqual } from '@/lib/writing-prompt-courses.mjs';
+import { embedSkillHref } from '@/lib/admin-content-skill-model.mjs';
 
 import type { AnalysisDraft, Difficulty, PromptAction, PromptDraft, TaskType, WritingPrompt } from './admin-writing-prompts-types';
 
@@ -90,7 +91,7 @@ function actionCopy(action: PromptAction | null) {
     : { title: 'Dành riêng cho kỳ thi?', description: 'Đề sẽ biến mất khỏi ngân hàng tự luyện của học viên nhưng vẫn hoạt động trong Mock Exam.', button: 'Chuyển sang đề thi', danger: false };
 }
 
-export function AdminWritingPrompts() {
+export function AdminWritingPrompts({ embedded = false, secondaryCreate = false }: { embedded?: boolean; secondaryCreate?: boolean } = {}) {
   const profile = useAdminProfile();
   const router = useRouter();
   const params = useSearchParams();
@@ -126,8 +127,9 @@ export function AdminWritingPrompts() {
   useEffect(() => () => { if (localImagePreview) URL.revokeObjectURL(localImagePreview); }, [localImagePreview]);
 
   const navigate = useCallback((next: Partial<Filters>) => {
-    router.replace(promptsPageHref({ ...filters, ...next }), { scroll: false });
-  }, [filters, router]);
+    const target = promptsPageHref({ ...filters, ...next });
+    router.replace(embedded ? embedSkillHref('writing', target) : target, { scroll: false });
+  }, [embedded, filters, router]);
 
   const readAll = useCallback(async () => {
     const base = { taskType: filters.taskType, difficulty: filters.difficulty };
@@ -343,17 +345,22 @@ export function AdminWritingPrompts() {
   } : { active: 0, archived: 0, exam: 0, review: 0 };
   const copy = actionCopy(confirming);
 
-  return <main className="awp-shell">
-    <header className="awp-header">
-      <div><p className="acd-eyebrow">Writing · Quản lý nội dung</p><h1>Kho đề Writing</h1><p>Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài.</p></div>
-      <div className="awp-header__actions"><a className="adm-btn-secondary" href="/admin/writing">← Không gian Writing</a><button className="adm-btn-primary" type="button" onClick={() => openEditor(null)}>Tạo đề</button></div>
-    </header>
+  const Shell = embedded ? 'div' : 'main';
+  return <Shell className="awp-shell">
+    {!embedded ? (
+      <header className="awp-header">
+        <div><p className="acd-eyebrow">Writing · Quản lý nội dung</p><h1>Kho đề Writing</h1><p>Phân bổ đề cho Course 1–5, tái sử dụng cho các lớp sau và duyệt dữ kiện hình trước khi chấm bài.</p></div>
+        <div className="awp-header__actions"><a className="adm-btn-secondary" href="/admin/writing">← Không gian Writing</a><button className="adm-btn-primary" type="button" onClick={() => openEditor(null)}>Tạo đề</button></div>
+      </header>
+    ) : (
+      <div className="awp-header__actions"><button className={secondaryCreate ? 'adm-btn-secondary' : 'adm-btn-primary'} type="button" onClick={() => openEditor(null)}>Tạo đề lẻ</button></div>
+    )}
 
     <section className="awp-overview" aria-label="Tổng quan kho đề theo bộ lọc máy chủ">
       <div><span>Đang hoạt động</span><strong>{counts.active}</strong><small>Trong bộ lọc máy chủ</small></div>
       <div><span>Đã lưu trữ</span><strong>{counts.archived}</strong><small>Có thể khôi phục</small></div>
       <div><span>Chỉ dùng cho thi</span><strong>{counts.exam}</strong><small>Không hiện khi tự luyện</small></div>
-      <div><span>Cần xử lý answer key</span><strong>{counts.review}</strong><small>Sẵn sàng hoặc lỗi</small></div>
+      <div><span>Cần duyệt đáp án</span><strong>{counts.review}</strong><small>Sẵn sàng hoặc lỗi</small></div>
     </section>
 
     <section className="awp-course-library" aria-labelledby="awp-course-title">
@@ -370,10 +377,10 @@ export function AdminWritingPrompts() {
     <StatusBanner banner={banner} />
     {listError && <div className="awp-stale" role="alert"><div><strong>{current ? 'Dữ liệu đang xem có thể đã cũ' : 'Không tải được kho đề'}</strong><span>{listError}</span></div><button className="adm-btn-secondary" type="button" onClick={() => void load(true)} disabled={loading}>{loading ? 'Đang thử lại…' : 'Thử lại'}</button></div>}
     {current?.malformed ? <div className="awp-warning" role="status"><strong>⚠ {current.malformed} bản ghi không hợp lệ đã bị loại</strong><span>Không dùng dữ liệu sai định dạng để đưa ra quyết định vận hành.</span></div> : null}
-    {current?.capped ? <div className="awp-warning" role="status"><strong>Đã chạm giới hạn 500 bản ghi</strong><span>Tìm kiếm phía client chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.</span></div> : null}
+    {current?.capped ? <div className="awp-warning" role="status"><strong>Đã chạm giới hạn 500 bản ghi</strong><span>Tìm kiếm trên trình duyệt chỉ áp dụng trên tập đang tải; hãy thu hẹp Task hoặc độ khó.</span></div> : null}
 
     <section className="awp-controls" aria-label="Bộ lọc kho đề">
-      <div className="awp-tabs" role="group" aria-label="Vòng đời prompt">
+      <div className="awp-tabs" role="group" aria-label="Trạng thái đề">
         <button className={filters.lifecycle === 'active' ? 'is-active' : ''} type="button" onClick={() => navigate({ lifecycle: 'active' })}>Đang hoạt động <span>{counts.active}</span></button>
         <button className={filters.lifecycle === 'archived' ? 'is-active' : ''} type="button" onClick={() => navigate({ lifecycle: 'archived' })}>Đã lưu trữ <span>{counts.archived}</span></button>
       </div>
@@ -381,7 +388,7 @@ export function AdminWritingPrompts() {
         <label><span>Task</span><select value={filters.taskType} onChange={(event) => navigate({ taskType: event.target.value })}><option value="">Tất cả task</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option><option value="task2">Task 2</option></select></label>
         <label><span>Độ khó</span><select value={filters.difficulty} onChange={(event) => navigate({ difficulty: event.target.value })}><option value="">Tất cả mức</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option></select></label>
         <label><span>Phạm vi</span><select value={filters.visibility} onChange={(event) => navigate({ visibility: event.target.value as Filters['visibility'] })}><option value="all">Tất cả</option><option value="student">Thư viện học viên</option><option value="exam">Chỉ kỳ thi</option></select></label>
-        <form onSubmit={(event) => { event.preventDefault(); navigate({ q: searchDraft }); }}><label htmlFor="awp-search">Tìm trong tập đang tải</label><div><input id="awp-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Tiêu đề, nội dung hoặc tag…"/><button className="adm-btn-secondary" type="submit">Tìm</button></div></form>
+        <form onSubmit={(event) => { event.preventDefault(); navigate({ q: searchDraft }); }}><label htmlFor="awp-search">Tìm trong tập đang tải</label><div><input id="awp-search" value={searchDraft} onChange={(event) => setSearchDraft(event.target.value)} placeholder="Tiêu đề, nội dung hoặc thẻ…"/><button className="adm-btn-secondary" type="submit">Tìm</button></div></form>
       </div>
     </section>
 
@@ -401,7 +408,7 @@ export function AdminWritingPrompts() {
 
     <Dialog open={editor !== null} title={editor === 'new' ? 'Tạo đề mới' : 'Sửa đề'} description="Nội dung đề và hình nguồn. Đáp án được duyệt ở không gian riêng." onClose={() => !busy && setEditor(null)} busy={busy} panelClassName="awp-dialog-wide" actions={<><button className="adm-btn-secondary" type="button" onClick={() => setEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void savePrompt()} disabled={busy}>{busy ? 'Đang lưu…' : pendingCreate.current ? 'Thử đối chiếu lại' : 'Lưu đề'}</button></>}>
       <div className="awp-form"><fieldset className="awp-course-editor" disabled={busy}><legend>Phân bổ khóa học</legend><p>Chọn một hoặc nhiều khóa để tái sử dụng đề cho các lớp sau. Bỏ chọn tất cả để đưa về Chưa phân bổ.</p><div>{WRITING_COURSES.map((course) => <label key={course}><input type="checkbox" checked={draft.courses.includes(course)} onChange={(event) => setDraft((current) => ({ ...current, courses: event.target.checked ? [...current.courses, course] : current.courses.filter((value) => value !== course) }))}/><span>Course {course}</span></label>)}</div></fieldset><Field label="Tiêu đề"><input value={draft.title} maxLength={200} onChange={(event) => setDraft({ ...draft, title: event.target.value })}/></Field><div className="awp-form-grid"><Field label="Loại bài"><select value={draft.taskType} onChange={(event) => { const taskType = event.target.value as TaskType; setDraft({ ...draft, taskType }); if (taskType !== 'task1_academic') { setImageFile(null); setRemoveImage(true); } }}><option value="task2">Task 2</option><option value="task1_academic">Task 1 Academic</option><option value="task1_general">Task 1 General</option></select></Field><Field label="Độ khó"><select value={draft.difficulty} onChange={(event) => setDraft({ ...draft, difficulty: event.target.value as PromptDraft['difficulty'] })}><option value="">Chưa phân loại</option><option value="beginner">Cơ bản</option><option value="intermediate">Trung cấp</option><option value="advanced">Nâng cao</option></select></Field></div><Field label="Đề bài" hint={`${draft.promptText.length}/5000`}><textarea rows={8} maxLength={5000} value={draft.promptText} onChange={(event) => setDraft({ ...draft, promptText: event.target.value })}/></Field><Field label="Thẻ nội dung" hint="Phân cách bằng dấu phẩy; tối đa 20 thẻ."><input value={draft.tags} onChange={(event) => setDraft({ ...draft, tags: event.target.value })}/></Field>
-        {draft.taskType === 'task1_academic' ? <section className="awp-image-field"><div><strong>Hình Task 1 Academic</strong><span id="awp-image-help">PNG, JPG hoặc WebP · tối đa 5 MB. File chỉ upload khi bạn bấm Lưu.</span></div>{!removeImage && (localImagePreview || draft.imageUrl) ? <div className="awp-image-preview">{localImagePreview ? <img src={localImagePreview} alt="Xem trước hình mới"/> : <img src={draft.imageUrl} alt="Hình hiện tại"/>}<div><strong>{imageFile?.name || 'Hình đang sử dụng'}</strong>{imageFile && <span>{(imageFile.size / 1024 / 1024).toFixed(2)} MB</span>}<button className="adm-btn-secondary" type="button" onClick={() => { setImageFile(null); setRemoveImage(true); if (imageInputRef.current) imageInputRef.current.value = ''; }}>Bỏ hình</button></div></div> : !removeImage && draft.imagePublicId ? <p className="awp-card__image-failed" role="status">⚠ Không tải được hình hiện tại. Ảnh vẫn được giữ khi lưu; chọn ảnh khác để thay.</p> : null}<label className={`awp-upload${imageDragActive ? ' is-dragging' : ''}`} onDragEnter={(event) => { event.preventDefault(); if (!busy) setImageDragActive(true); }} onDragOver={(event) => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setImageDragActive(true); } }} onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setImageDragActive(false); }} onDrop={(event) => { if (busy) { event.preventDefault(); return; } dropImage(event); }}><span className="awp-upload__icon" aria-hidden="true">↑</span><strong>{localImagePreview || (!removeImage && draft.imageUrl) ? 'Kéo thả ảnh khác để thay' : 'Kéo thả ảnh vào đây'}</strong><span>hoặc bấm để chọn từ máy</span><input ref={imageInputRef} className="awp-upload__input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="awp-image-help" disabled={busy} onChange={(event) => selectImage(event.target.files?.[0] || null)}/></label></section> : null}
+        {draft.taskType === 'task1_academic' ? <section className="awp-image-field"><div><strong>Hình Task 1 Academic</strong><span id="awp-image-help">PNG, JPG hoặc WebP · tối đa 5 MB. Tệp chỉ tải lên khi bạn bấm Lưu.</span></div>{!removeImage && (localImagePreview || draft.imageUrl) ? <div className="awp-image-preview">{localImagePreview ? <img src={localImagePreview} alt="Xem trước hình mới"/> : <img src={draft.imageUrl} alt="Hình hiện tại"/>}<div><strong>{imageFile?.name || 'Hình đang sử dụng'}</strong>{imageFile && <span>{(imageFile.size / 1024 / 1024).toFixed(2)} MB</span>}<button className="adm-btn-secondary" type="button" onClick={() => { setImageFile(null); setRemoveImage(true); if (imageInputRef.current) imageInputRef.current.value = ''; }}>Bỏ hình</button></div></div> : !removeImage && draft.imagePublicId ? <p className="awp-card__image-failed" role="status">⚠ Không tải được hình hiện tại. Ảnh vẫn được giữ khi lưu; chọn ảnh khác để thay.</p> : null}<label className={`awp-upload${imageDragActive ? ' is-dragging' : ''}`} onDragEnter={(event) => { event.preventDefault(); if (!busy) setImageDragActive(true); }} onDragOver={(event) => { event.preventDefault(); if (!busy) { event.dataTransfer.dropEffect = 'copy'; setImageDragActive(true); } }} onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setImageDragActive(false); }} onDrop={(event) => { if (busy) { event.preventDefault(); return; } dropImage(event); }}><span className="awp-upload__icon" aria-hidden="true">↑</span><strong>{localImagePreview || (!removeImage && draft.imageUrl) ? 'Kéo thả ảnh khác để thay' : 'Kéo thả ảnh vào đây'}</strong><span>hoặc bấm để chọn từ máy</span><input ref={imageInputRef} className="awp-upload__input" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="awp-image-help" disabled={busy} onChange={(event) => selectImage(event.target.files?.[0] || null)}/></label></section> : null}
         {formError && <div className="acd-form-error" role="alert">{formError}</div>}
       </div>
     </Dialog>
@@ -411,5 +418,5 @@ export function AdminWritingPrompts() {
     </Dialog>
 
     <Dialog open={confirming !== null} title={copy.title} description={copy.description} onClose={() => !busy && setConfirming(null)} busy={busy} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirming(null)} disabled={busy}>Hủy</button><button className={copy.danger ? 'adm-btn-danger' : 'adm-btn-primary'} type="button" onClick={() => void runAction()} disabled={busy}>{busy ? 'Đang đối chiếu…' : copy.button}</button></>}/>
-  </main>;
+  </Shell>;
 }

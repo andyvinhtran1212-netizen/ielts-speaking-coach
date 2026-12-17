@@ -8,8 +8,9 @@
 // TRƯỚC route đầu tiên của Phase 3, không phải sau route thứ mười.
 //
 // `server-only`: module này không được lọt vào bundle client. Nó không giữ bí
-// mật nào (chỉ gọi GET công khai, không cookie/Authorization — ADR-004) nhưng
-// ranh giới đó chính là hợp đồng (B25).
+// mật nào của người dùng (chỉ gọi GET công khai, không cookie/Authorization —
+// ADR-004) nhưng ranh giới đó chính là hợp đồng (B25). Ngoại lệ duy nhất là
+// `serverToServerHeaders` (H92), đọc `AVER_SERVER_TO_SERVER_TOKEN` của máy chủ.
 import 'server-only';
 
 import { cacheLife, cacheTag } from 'next/cache';
@@ -30,6 +31,22 @@ export const API_BASE =
     : process.env.VERCEL_ENV
       ? 'https://ielts-speaking-coach-staging.up.railway.app'
       : 'http://localhost:8000');
+
+const PREVIEW_API_PATH = /^\/api\/courses\/[^/]+\/preview\/[^/]+$/;
+
+/**
+ * COURSELESSON-0064 FR-049 (H92): the header that tells the backend "this
+ * preview read comes from the Next server", so it does not spend the per-IP
+ * budget that all visitors share through the egress address. Only the preview
+ * API path gets it, only when `AVER_SERVER_TO_SERVER_TOKEN` is set (no
+ * NEXT_PUBLIC_ prefix; this module is `server-only`), and the value is never
+ * logged. Without the variable nothing is sent and the old limit applies.
+ */
+export function serverToServerHeaders(path: string): Record<string, string> {
+  const token = process.env.AVER_SERVER_TO_SERVER_TOKEN;
+  const pathname = path.split('?')[0].replace(/\/+$/, '');
+  return token && PREVIEW_API_PATH.test(pathname) ? { 'X-Aver-Server-Token': token } : {};
+}
 
 /** Ngân sách abort của ADR-008 — một request treo không được giữ cả trang. */
 export const ABORT_MS = 5000;
@@ -77,8 +94,12 @@ async function getCachedPublicJson<T>(path: string): Promise<T | null> {
 }
 
 async function readPublicJson<T>(path: string, cache?: RequestCache): Promise<T | null> {
+  const headers = serverToServerHeaders(path);
   const res = await fetch(`${API_BASE}${path}`, {
     cache,
+    headers,
+    // A read that carries the secret never follows a redirect, so the header cannot reach another origin.
+    ...(Object.keys(headers).length ? { redirect: 'manual' as const } : {}),
     signal: AbortSignal.timeout(ABORT_MS),
   });
   if (res.status === 404) return null;

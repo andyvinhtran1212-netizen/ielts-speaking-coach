@@ -17,14 +17,15 @@
 //   code `/my-class` uses (FR-022), so there is no second URL builder.
 //
 // `home.css` stays loaded under this tree (the layout is a server component and
-// cannot read the flag): the G03 components set their own colours and link
-// decoration, so its global `a` and `box-sizing` rules do not leak in.
+// cannot read the flag): `LearnerFrame` owns the v2 shell and `av2-root av2-body`
+// + `av2FontClass` scope every colour, margin and link rule against `home.css`.
 import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
+import { LearnerFrame } from '@/components/learner/learner-frame';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
@@ -35,11 +36,14 @@ import { assignmentAction, normalizeClassAssignment } from '@/lib/my-class-model
 import {
   assignedRows,
   creditRows,
+  emptyDay,
   goalCopy,
+  hasAssignedWork,
   hasClassCredits,
   headingCopy,
   lessonActionCopy,
   minutesCopy,
+  noCourseLead,
   normalizeToday,
   orderStatusCopy,
   resumeKindCopy,
@@ -48,6 +52,7 @@ import {
 } from '@/lib/today-v2-model.mjs';
 import { getBrowserJson, postBrowserJsonAt } from '@/lib/browser-api';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { av2FontClass } from '@/styles/av2/fonts';
 
 import styles from './today-v2.module.css';
 
@@ -60,8 +65,13 @@ type Phase =
 
 const LIBRARY = liveHref({ href: '/library', today: null });
 const COURSES = liveHref({ href: '/courses', today: null });
+const COURSE = liveHref({ href: '/course', today: null });
+const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
+const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
+const GRAMMAR = liveHref({ href: '/grammar', today: null });
+const GRAMMAR_ERRORS = GRAMMAR ? `${GRAMMAR}?mode=learning#diem-can-cung-co` : null;
 const ASSIGNED = liveHref({ href: '/course/assigned', today: '/my-class' });
 
 function enrollHref(code: string): string | null {
@@ -113,8 +123,8 @@ function Assigned({ today, opening, onOpen }: {
   if (today.degraded.has('assigned')) {
     return <Section title="Bài được giao, hạn hôm nay và ngày mai"><BlockError title="Bài được giao" /></Section>;
   }
+  if (!hasAssignedWork(today)) return null;
   const rows = assignedRows(today.assigned.map(normalizeClassAssignment));
-  if (!rows.length && !today.dueLater && !today.mockExams.length) return null;
   return (
     <Section title="Bài được giao, hạn hôm nay và ngày mai">
       {rows.length ? (
@@ -164,6 +174,13 @@ function Assigned({ today, opening, onOpen }: {
         <p className={styles.meta}>
           Còn {today.dueLater} bài hạn sau ngày mai, không tính vào việc hôm nay.
           {ASSIGNED ? <> <a className={styles.link} href={ASSIGNED}>Xem bài được giao</a></> : null}
+        </p>
+      ) : null}
+      {today.overdueOld > 0 ? (
+        <p className={styles.meta}>
+          {ASSIGNED
+            ? <a className={styles.link} href={ASSIGNED}>Bài quá hạn cũ: {today.overdueOld}</a>
+            : `Bài quá hạn cũ: ${today.overdueOld}`}
         </p>
       ) : null}
     </Section>
@@ -252,7 +269,7 @@ function RepeatError({ today }: { today: Today }) {
       <p className={styles.meta}>Gặp ở {error.count} trên {error.of} bài gần đây.</p>
       <div className={styles.actions}>
         {error.reviewHref ? <Button href={error.reviewHref} variant="secondary" size="sm">Ôn 10 phút</Button> : null}
-        {PROGRESS ? <a className={styles.link} href={PROGRESS}>Xem cả {error.totalErrors} lỗi</a> : null}
+        {GRAMMAR_ERRORS ? <a className={styles.link} href={GRAMMAR_ERRORS}>Xem cả {error.totalErrors} lỗi</a> : null}
       </div>
     </Section>
   );
@@ -285,18 +302,40 @@ function Banner({ today }: { today: Today }) {
   return null;
 }
 
+function EmptyDay({ today }: { today: Today }) {
+  if (!emptyDay(today)) return null;
+  if (!PRACTICE && !ASSIGNED && !LIBRARY) return null;
+  return (
+    <Section title="Chưa có bài nào được giao">
+      <p className={styles.meta}>Trong lúc chờ, bạn vẫn luyện tập được.</p>
+      <div className={styles.actions}>
+        {PRACTICE ? (
+          <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
+        ) : null}
+        {ASSIGNED ? <Button href={ASSIGNED} variant="secondary">Bài được giao</Button> : null}
+        {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
+      </div>
+    </Section>
+  );
+}
+
 function NoCourse({ today }: { today: Today }) {
+  const lead = noCourseLead({
+    courses: Boolean(COURSES),
+    activate: Boolean(ACTIVATE),
+    practice: Boolean(PRACTICE),
+    library: Boolean(LIBRARY),
+  });
   return (
     <Section title="Bạn chưa có khoá học">
       {today.trialTodayLeft !== null ? (
         <p className={styles.meta}>Chấm thử hôm nay còn {today.trialTodayLeft} bài.</p>
       ) : null}
-      <p className={styles.meta}>
-        Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.
-      </p>
+      {lead ? <p className={styles.meta}>{lead}</p> : null}
       <div className={styles.actions}>
         {COURSES ? <Button href={COURSES} variant="primary">Xem các khoá</Button> : null}
         {ACTIVATE ? <Button href={ACTIVATE} variant="secondary">Nhập mã kích hoạt của lớp</Button> : null}
+        {PRACTICE ? <Button href={PRACTICE} variant={COURSES ? 'secondary' : 'primary'}>Luyện tập</Button> : null}
         {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
@@ -337,6 +376,24 @@ function OrderPending({ today }: { today: Today }) {
 }
 
 // ── page ──────────────────────────────────────────────────────────────────────
+
+function CompletedCourse({ course }: { course: NonNullable<Today['completedCourse']> }) {
+  const courseHref = liveHref({ href: course.href, today: COURSE }) ?? COURSE;
+  return (
+    <section className={styles.block} aria-label="Hoàn thành khoá học">
+      <p className={styles.completedLine}>
+        Đã học xong <strong>{course.courseName}</strong>.
+      </p>
+      {(TESTS || courseHref) ? (
+        <p className={styles.completedLinks}>
+          {TESTS ? <a className={styles.link} href={TESTS}>Thi thử</a> : null}
+          {TESTS && courseHref ? <span aria-hidden="true"> · </span> : null}
+          {courseHref ? <a className={styles.link} href={courseHref}>Về Lộ trình</a> : null}
+        </p>
+      ) : null}
+    </section>
+  );
+}
 
 export function TodayV2({ accountId }: { accountId: string }) {
   const router = useRouter();
@@ -448,7 +505,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Banner today={t} />
             {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
+            {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
+            <EmptyDay today={t} />
             <NewResults today={t} onRendered={markSeen} />
             <RepeatError today={t} />
             <Resume today={t} />
@@ -470,8 +529,10 @@ export function TodayV2({ accountId }: { accountId: string }) {
   }
 
   return (
-    <div className={`av2-root ${styles.page}`}>
-      <main className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</main>
+    <div className={`av2-root av2-body ${av2FontClass} ${styles.page}`}>
+      <LearnerFrame>
+        <div className={styles.main} aria-busy={!owned && phase.kind !== 'error' ? true : undefined}>{body}</div>
+      </LearnerFrame>
     </div>
   );
 }

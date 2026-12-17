@@ -470,6 +470,8 @@ def _try_haiku(vocab_row: dict) -> dict | None:
     if not settings.ANTHROPIC_API_KEY:
         logger.debug("[d1_question_generator] Haiku skipped — no ANTHROPIC_API_KEY")
         return None
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("d1_question_generation")
 
     headword = (vocab_row.get("headword") or "").strip()
     model = settings.D1_QUESTION_MODEL or _DEFAULT_HAIKU_MODEL
@@ -531,6 +533,8 @@ def _try_gemini(vocab_row: dict) -> dict | None:
     """Fallback path — Gemini 2.5 Flash (same model as d1_content_gen.py).
 
     Sprint 10.7 — same retry wrap as the Haiku path."""
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("d1_question_generation")
     try:
         import google.generativeai as genai  # noqa: WPS433 — lazy import
     except Exception:

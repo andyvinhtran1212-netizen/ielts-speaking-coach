@@ -2,13 +2,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const nav = vi.hoisted(() => ({ search: '', push: vi.fn() }));
+const nav = vi.hoisted(() => ({ search: '', push: vi.fn(), notifyLive: false }));
 vi.mock('next/navigation', () => ({
   usePathname: () => '/admin/learners',
   useSearchParams: () => new URLSearchParams(nav.search),
   useRouter: () => ({ push: nav.push }),
 }));
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
+vi.mock('@/lib/route-registry.mjs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/route-registry.mjs')>();
+  return {
+    ...actual,
+    routeFor: (path: string) => (path === '/admin/notifications' && nav.notifyLive
+      ? { path, status: 'live' }
+      : actual.routeFor(path)),
+  };
+});
 
 import { AdminLearners } from '@/app/(authed-admin)/(learners)/admin/learners/admin-learners';
 
@@ -33,6 +42,7 @@ const api = { getWith: vi.fn(), post: vi.fn(), postWith: vi.fn(), upload: vi.fn(
 
 beforeEach(() => {
   nav.search = '';
+  nav.notifyLive = false;
   nav.push.mockReset();
   api.getWith.mockReset().mockImplementation((path: string) => {
     if (path.startsWith('/admin/cohorts')) return Promise.resolve({ cohorts: [{ id: C, name: 'Tue–Thu 19:30', is_active: true }] });
@@ -152,13 +162,14 @@ describe('AdminLearners', () => {
     expect(screen.getByText(/Already exists/)).toBeTruthy();
   });
 
-  it('hands the reminder over with refs only', async () => {
+  it('hides reminder actions in the bulk bar and quick drawer until /admin/notifications is live (K-D52-S027)', async () => {
     render(<AdminLearners />);
     await screen.findByText('Người u-1');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Người u-1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi nhắc đăng ký lại…' }));
-    expect(nav.push).toHaveBeenCalledWith('/admin/notifications?from=learners&template=renewal&ids=u-1');
-    expect(window.sessionStorage.getItem('av-notify-from-learners')).toBe('[{"ref":"u-1","name":"Người u-1"}]');
+    const bar = screen.getByRole('toolbar', { name: 'Thao tác với người đã chọn' });
+    expect(within(bar).queryByRole('button', { name: 'Gửi nhắc đăng ký lại…' })).toBeNull();
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('av-notify-from-learners')).toBeNull();
   });
 
   it('opens "Xem nhanh" with the shared block, closes with Esc and gives focus back', async () => {
@@ -171,6 +182,7 @@ describe('AdminLearners', () => {
     await within(drawer).findByText(/Cần chú ý: Không hoạt động 9 ngày/);
     expect(within(drawer).getByText(/Writing: 6 · 6\.5/)).toBeTruthy();
     expect(within(drawer).getByRole('link', { name: 'Mở hồ sơ' }).getAttribute('href')).toBe('/admin/learners/u-1');
+    expect(within(drawer).queryByRole('link', { name: 'Gửi nhắc' })).toBeNull();
     expect(api.getWith).toHaveBeenCalledWith('/admin/learners/u-1/summary', undefined, undefined);
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -217,5 +229,205 @@ describe('AdminLearners', () => {
     await screen.findByText('Trang 1 trên 3');
     fireEvent.click(screen.getByRole('button', { name: 'Sau ›' }));
     expect(nav.push).toHaveBeenCalledWith('/admin/learners?page=2');
+  });
+
+  it('keeps selection across pages, reloads without clearing, clears on filter change, and exports CSV for all selected pages', async () => {
+    const p1Rows = [
+      row('u-1', { name: 'Trang1 A', last_active_at: '2026-11-23T23:30:00Z' }),
+      row('u-2', { name: 'Trang1 B', last_active_at: null }),
+    ];
+    const p2Rows = [
+      row('u-26', { name: 'Trang2 C', last_active_at: '2026-11-20T10:00:00Z' }),
+    ];
+    let failPage2Once = false;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/cohorts')) return Promise.resolve({ cohorts: [{ id: C, name: 'Tue–Thu 19:30', is_active: true }] });
+      if (path.includes('page=2')) {
+        if (failPage2Once) {
+          failPage2Once = false;
+          return Promise.reject(new Error('Mất kết nối tạm thời'));
+        }
+        return Promise.resolve(page({ items: p2Rows, total: 30, page: 2 }));
+      }
+      return Promise.resolve(page({ items: p1Rows, total: 30, page: 1 }));
+    });
+
+    const capturedBlobs: Blob[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn((blob: Blob) => { capturedBlobs.push(blob); return 'blob:csv'; }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      const view = render(<AdminLearners />);
+      await screen.findByText('Trang1 A');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Trang1 A' }));
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 1 người');
+      expect(screen.getByRole('toolbar').textContent).not.toContain('ở trang khác');
+
+      // Move to page 2 -> selection kept and off-page count shown.
+      nav.search = 'page=2';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Trang2 C');
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 1 người (1 người ở trang khác)');
+
+      // Select one on page 2 as well -> 2 selected, 1 off-page.
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Trang2 C' }));
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 2 người (1 người ở trang khác)');
+
+      // Export CSV contains both page-1 and page-2 selected learners with VN dd/mm/yyyy dates.
+      fireEvent.click(screen.getByRole('button', { name: 'Xuất danh sách (CSV)' }));
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(capturedBlobs).toHaveLength(1);
+      const csvBuf = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(capturedBlobs[0]);
+      });
+      const csvText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvBuf);
+      expect(csvText.startsWith('\uFEFF')).toBe(true);
+      const csvLines = csvText.replace(/^\uFEFF/, '').trim().split('\r\n');
+      expect(csvLines).toHaveLength(3); // 1 header + 2 selected rows
+      expect(csvLines[1]).toContain('Trang1 A');
+      expect(csvLines[1]).toContain('24/11/2026');
+      expect(csvLines[2]).toContain('Trang2 C');
+      expect(csvLines[2]).toContain('20/11/2026');
+
+      // Reload after an error preserves selection ("Tải lại" does not wipe selection).
+      failPage2Once = true;
+      nav.search = 'page=2&ignored=1';
+      // Stay on same filterKey (page=2) -> use a failed load via Tải lại when triggered:
+      nav.search = 'page=2';
+      // Simulate page 1 -> fail page 2 -> click Tải lại
+      nav.search = 'page=1';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Trang1 A');
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 2 người (1 người ở trang khác)');
+
+      nav.search = 'page=2';
+      view.rerender(<AdminLearners />);
+      await screen.findByText(/Mất kết nối tạm thời/);
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 2 người');
+      fireEvent.click(screen.getByRole('button', { name: 'Tải lại' }));
+      await screen.findByText('Trang2 C');
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 2 người (1 người ở trang khác)');
+
+      // Filter change clears selection.
+      nav.search = 'attention=late_streak';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Trang1 A');
+      expect(screen.queryByRole('toolbar')).toBeNull();
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: origCreateObjectURL });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: origRevokeObjectURL });
+      clickSpy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('disables Gán and Gửi nhắc with "Tối đa 500 người mỗi lần" when selecting > 500 learners', async () => {
+    nav.notifyLive = true;
+    const bulkRows = Array.from({ length: 501 }, (_v, idx) => row(`u-${idx + 1}`, { name: `HV ${idx + 1}` }));
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/cohorts')) return Promise.resolve({ cohorts: [{ id: C, name: 'Tue–Thu 19:30', is_active: true }] });
+      return Promise.resolve(page({ items: bulkRows, total: 501, page: 1, page_size: 501 }));
+    });
+
+    render(<AdminLearners />);
+    await screen.findByText('HV 1');
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả trên trang' }));
+    const bar = screen.getByRole('toolbar', { name: 'Thao tác với người đã chọn' });
+    await waitFor(() => expect(within(bar).getByRole('option', { name: 'Tue–Thu 19:30' })).toBeTruthy());
+    fireEvent.change(within(bar).getByRole('combobox', { name: 'Lớp cần gán' }), { target: { value: C } });
+
+    expect(bar.textContent).toContain('Đã chọn 501 người');
+    expect(within(bar).getByText('Tối đa 500 người mỗi lần')).toBeTruthy();
+    expect((within(bar).getByRole('button', { name: 'Gán' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(bar).getByRole('button', { name: 'Gửi nhắc đăng ký lại…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(bar).getByRole('button', { name: 'Xuất danh sách (CSV)' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('refreshes selected row snapshots when revisiting a page or reloading so CSV exports up-to-date data', async () => {
+    let page1Visit = 0;
+    api.getWith.mockImplementation((path: string) => {
+      if (path.startsWith('/admin/cohorts')) return Promise.resolve({ cohorts: [{ id: C, name: 'Tue–Thu 19:30', is_active: true }] });
+      if (path.includes('page=2')) {
+        return Promise.resolve(page({
+          items: [row('u-26', { name: 'Trang2 C', last_active_at: '2026-11-20T10:00:00Z' })],
+          total: 30,
+          page: 2,
+        }));
+      }
+      page1Visit += 1;
+      const updated = page1Visit >= 2;
+      return Promise.resolve(page({
+        items: [row('u-1', {
+          name: 'Trang1 A',
+          cohorts: updated ? [{ id: C, name: 'Lớp Mới Nâng Cấp' }] : [{ id: C, name: 'Lớp Cũ' }],
+          credits_left: updated ? 9 : 2,
+          last_active_at: updated ? '2026-12-01T10:00:00Z' : '2026-11-10T10:00:00Z',
+        })],
+        total: 30,
+        page: 1,
+      }));
+    });
+
+    const capturedBlobs: Blob[] = [];
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn((blob: Blob) => { capturedBlobs.push(blob); return 'blob:csv-sync'; }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      const view = render(<AdminLearners />);
+      await screen.findByText('Lớp Cũ');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Trang1 A' }));
+
+      // Go to page 2 and select another learner so off-page row stays preserved.
+      nav.search = 'page=2';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Trang2 C');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn Trang2 C' }));
+
+      // Return to page 1 where API now returns updated cohort, credits, and last_active_at for u-1.
+      nav.search = 'page=1';
+      view.rerender(<AdminLearners />);
+      await screen.findByText('Lớp Mới Nâng Cấp');
+      expect(screen.getByRole('toolbar').textContent).toContain('Đã chọn 2 người (1 người ở trang khác)');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Xuất danh sách (CSV)' }));
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(capturedBlobs).toHaveLength(1);
+      const csvBuf = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(capturedBlobs[0]);
+      });
+      const csvText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvBuf);
+      const csvLines = csvText.replace(/^\uFEFF/, '').trim().split('\r\n');
+      expect(csvLines).toHaveLength(3);
+      expect(csvLines[1]).toContain('Lớp Mới Nâng Cấp');
+      expect(csvLines[1]).toContain(',9,01/12/2026,');
+      expect(csvLines[1]).not.toContain('Lớp Cũ');
+      expect(csvLines[2]).toContain('Trang2 C');
+      expect(csvLines[2]).toContain('20/11/2026');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: origCreateObjectURL });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: origRevokeObjectURL });
+      clickSpy.mockRestore();
+    }
   });
 });

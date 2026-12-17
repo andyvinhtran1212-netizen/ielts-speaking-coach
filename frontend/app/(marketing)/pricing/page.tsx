@@ -1,11 +1,13 @@
 import { redirect } from 'next/navigation';
 
+import { coursesHref } from '@/lib/public-commerce.mjs';
+
 /**
- * Pricing is intentionally closed before launch. Keep this decision at the
- * server boundary so visitors never receive or briefly paint the unreleased
- * pricing UI. The legacy HTML remains the rollback/source artifact for the
- * eventual launch, but it is not the canonical route owner anymore.
+ * Pricing is a server redirect so visitors never receive the unreleased
+ * pricing UI (PUBLICSITE-0059 FR-029, G05-T16): with the build flag
+ * AVER_PUBLIC_COMMERCE on it goes to the course catalogue, otherwise it stays
+ * closed and goes to the homepage. Both are temporary (307).
  */
 export default function PricingPage() {
-  redirect('/');
+  redirect(coursesHref(undefined, { fallback: '/' }) ?? '/');
 }

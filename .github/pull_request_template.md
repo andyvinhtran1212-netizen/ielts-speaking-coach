@@ -49,6 +49,10 @@ Amendment class: <!-- major | minor | patch -->
 - [ ] Database changes, if any, were applied and verified on staging before production.
 - [ ] Inline review comments are resolved.
 
+## Tests
+
+- [ ] New or changed tests assert behaviour, not source text (AGENTS.md › Testing / verification expectations › New tests).
+
 ## Risk and rollback
 
 Describe the affected flows, persisted data, migration ordering and rollback path.

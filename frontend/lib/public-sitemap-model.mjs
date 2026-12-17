@@ -1,4 +1,6 @@
 import { routeFor } from './route-registry.mjs';
+import { normalizeVocabularyCategories } from './vocabulary-model.mjs';
+import { entryHref } from './vocabulary-suggest.mjs';
 
 const SITE_ORIGIN = 'https://www.averlearning.com';
 
@@ -20,6 +22,17 @@ export const LIBRARY_PUBLIC_PATHS = Object.freeze([
   { path: '/library/writing-samples', changeFrequency: 'weekly', priority: 0.8 },
   { path: '/library/writing-guides', changeFrequency: 'weekly', priority: 0.7 },
   { path: '/library/speaking', changeFrequency: 'weekly', priority: 0.7 },
+]);
+
+// PUBLICSITE-0059 FR-019/029 (G05-T16). `/courses*` joins only when the build
+// flag is on (the pages answer 404 otherwise); the legal pages join only when
+// they are indexable (placeholder text stays out, see LEGAL_ROBOTS).
+export const COURSES_PUBLIC_PATH = { path: '/courses', changeFrequency: 'weekly', priority: 0.9 };
+export const LEGAL_PUBLIC_PATHS = Object.freeze([
+  { path: '/terms', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/privacy', changeFrequency: 'yearly', priority: 0.3 },
+  { path: '/contact', changeFrequency: 'yearly', priority: 0.4 },
+  { path: '/about', changeFrequency: 'yearly', priority: 0.4 },
 ]);
 
 const WRITING_SAMPLE_PAGE = '/library/writing-samples/';
@@ -49,6 +62,46 @@ function cleanSegment(value) {
   return segment && !segment.includes('/') ? segment : '';
 }
 
+/**
+ * Next 16.4.6 emits `<loc>${item.url}</loc>` without XML escaping in
+ * `next/dist/build/webpack/loaders/metadata/resolve-route-data.js`, so query
+ * strings containing `&` (`/vocabulary?cat=...&slug=...`) produce invalid XML
+ * unless escaped here. Remove once Next escapes `<loc>` natively.
+ * @param {string} url
+ */
+export function xmlEscapeUrl(url) {
+  return String(url).replace(/[&<>"']/g, (ch) => (
+    ch === '&' ? '&amp;'
+      : ch === '<' ? '&lt;'
+        : ch === '>' ? '&gt;'
+          : ch === '"' ? '&quot;'
+            : '&apos;'
+  ));
+}
+
+function vocabularyCategoryList(vocabulary) {
+  if (!Array.isArray(vocabulary)) return [];
+  try {
+    return normalizeVocabularyCategories(vocabulary);
+  } catch {
+    // Skip malformed/duplicate entries so one bad record does not drop all vocabulary URLs.
+    return vocabulary.flatMap((rawCategory) => {
+      if (!rawCategory || typeof rawCategory !== 'object') return [];
+      const categorySlug = cleanSegment(rawCategory.slug);
+      if (!categorySlug || !Array.isArray(rawCategory.articles)) return [];
+      const articles = [];
+      for (const rawArticle of rawCategory.articles) {
+        if (!rawArticle || typeof rawArticle !== 'object') continue;
+        const slug = cleanSegment(rawArticle.slug);
+        const category = cleanSegment(rawArticle.category ?? categorySlug);
+        if (!slug || !category) continue;
+        articles.push({ category, slug });
+      }
+      return articles.length ? [{ slug: categorySlug, articles }] : [];
+    });
+  }
+}
+
 function lastModified(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -69,10 +122,22 @@ function timestamp(value) {
  * (`[{slug, updated_at}]`; null when it could not be read → no sample URL).
  *
  * @param {unknown} home
- * @param {{ writingSamples?: unknown, isLive?: (path: string) => boolean }} [library]
+ * `commerce` (default off) adds `/courses` and one URL per entry of `courses`
+ * (`GET /api/courses` items; null/unreadable → none); `legalIndexable`
+ * (default off) adds the four legal pages.
+ *
+ * @param {{ writingSamples?: unknown, isLive?: (path: string) => boolean, commerce?: boolean, courses?: unknown, vocabulary?: unknown, legalIndexable?: boolean }} [library]
  */
-export function buildPublicSitemap(home, { writingSamples = null, isLive = isLiveRoute } = {}) {
-  const statics = [...STATIC_PUBLIC_PATHS, ...LIBRARY_PUBLIC_PATHS.filter(({ path }) => isLive(path))];
+export function buildPublicSitemap(
+  home,
+  { writingSamples = null, isLive = isLiveRoute, commerce = false, courses = null, vocabulary = null, legalIndexable = false } = {},
+) {
+  const statics = [
+    ...STATIC_PUBLIC_PATHS,
+    ...LIBRARY_PUBLIC_PATHS.filter(({ path }) => isLive(path)),
+    ...(commerce ? [COURSES_PUBLIC_PATH] : []),
+    ...(legalIndexable ? LEGAL_PUBLIC_PATHS : []),
+  ];
   const entries = statics.map(({ path, ...metadata }) => ({
     url: new URL(path, SITE_ORIGIN).toString(),
     ...metadata,
@@ -119,5 +184,31 @@ export function buildPublicSitemap(home, { writingSamples = null, isLive = isLiv
     });
   }
 
-  return entries;
+  // Course detail pages (FR-019), only with the commerce flag on.
+  const items = commerce && Array.isArray(courses) ? courses : [];
+  for (const course of items) {
+    const slug = cleanSegment(course?.slug);
+    if (!slug) continue;
+    const url = new URL(`/courses/${encodeURIComponent(slug)}`, SITE_ORIGIN).toString();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    entries.push({ url, changeFrequency: 'weekly', priority: 0.8 });
+  }
+
+  // Vocabulary entries (SEO-VOCAB-SITEMAP-1): `/vocabulary?cat=<cat>&slug=<slug>`.
+  for (const category of vocabularyCategoryList(vocabulary)) {
+    const categorySlug = cleanSegment(category?.slug);
+    if (!categorySlug || !Array.isArray(category?.articles)) continue;
+    for (const word of category.articles) {
+      const categoryName = cleanSegment(word?.category);
+      const slug = cleanSegment(word?.slug);
+      if (!categoryName || !slug) continue;
+      const url = new URL(entryHref({ category: categoryName, slug }), SITE_ORIGIN).toString();
+      if (seen.has(url)) continue;
+      seen.add(url);
+      entries.push({ url, changeFrequency: 'monthly', priority: 0.5 });
+    }
+  }
+
+  return entries.map((entry) => ({ ...entry, url: xmlEscapeUrl(entry.url) }));
 }

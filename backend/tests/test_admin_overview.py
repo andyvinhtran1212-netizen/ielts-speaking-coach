@@ -55,6 +55,9 @@ SESSIONS_COLUMNS = frozenset({
     "full_test_attempt_id", "renderer_affinity", "resume_expires_at",
 })
 _TABLE_COLUMNS = {"sessions": SESSIONS_COLUMNS}
+# Columns that no longer exist: PostgREST answers 42703 for them (migration 055
+# dropped user_vocabulary.mastery_status; mastery is derived from flashcard_reviews).
+_DROPPED_COLUMNS = {"user_vocabulary": frozenset({"mastery_status"})}
 
 
 def _undefined_column(table, column):
@@ -120,6 +123,9 @@ class _TableQuery:
         return self
 
     def or_(self, expression):
+        if expression == "is_self_practice.is.false,self_practice_committed.is.true":
+            self.filters.append(("self_practice_committed", "ne", False))
+            return self
         if expression.startswith(("programme_id.eq.blackeye", "test_id.is.null,")):
             self.blackeye_filters = getattr(self, "blackeye_filters", []) + [expression]
             return self
@@ -165,6 +171,12 @@ class _TableQuery:
             for column in used:
                 if column not in known:
                     raise _undefined_column(self.table_name, column)
+        dropped = _DROPPED_COLUMNS.get(self.table_name, frozenset())
+        for column in [c for c in getattr(self, "selected", []) if c != "*"] + [
+            field for field, _op, _value in self.filters
+        ]:
+            if column in dropped:
+                raise _undefined_column(self.table_name, column)
         rows = self.fake.tables.get(self.table_name, [])
         from blackeye_query_double import matches_blackeye_filter
         for expression in getattr(self, "blackeye_filters", []):
@@ -192,7 +204,18 @@ class _TableQuery:
 
     def _matches(self, row):
         for field, op, value in self.filters:
-            row_val = row.get(field)
+            if "." in field:
+                # Embedded-resource filter (`user_vocabulary.is_archived` on
+                # flashcard_reviews, `!inner` join through vocabulary_id).
+                sub_table, column = field.split(".", 1)
+                parent = next(
+                    (r for r in self.fake.tables.get(sub_table, [])
+                     if r.get("id") == row.get("vocabulary_id")),
+                    None,
+                )
+                row_val = None if parent is None else parent.get(column)
+            else:
+                row_val = row.get(field)
             if op == "eq" and row_val != value:
                 return False
             if op == "ne" and row_val == value:
@@ -227,6 +250,7 @@ class _FakeSupabase:
             "dictation_sessions": [],
             "listening_content":  [],
             "user_vocabulary":    [],
+            "flashcard_reviews":  [],
             "grammar_recommendations": [],
             "error_logs":    [],
             "access_codes":  [],
@@ -306,6 +330,63 @@ class TestEmpty:
         assert body["access_codes"]["active"] == 0
         assert body["recent_activity"] == []
         assert "generated_at" in body
+
+
+# ── Vocab learning count (migration 055 dropped mastery_status) ──────
+
+
+class TestVocabLearning:
+    def _seed(self, fake_db):
+        fake_db.tables["user_vocabulary"] = [
+            {"id": "v-new", "is_archived": False},        # no review yet → learning
+            {"id": "v-mastered", "is_archived": False},   # meets the rule → mastered
+            {"id": "v-archived", "is_archived": True},    # archived, never counted
+            {"id": "v-lapsed", "is_archived": False},     # lapse_count 1 → learning
+            {"id": "v-short", "is_archived": False},      # interval 20 → learning
+        ]
+        fake_db.tables["flashcard_reviews"] = [
+            {"id": "r1", "vocabulary_id": "v-mastered",
+             "interval_days": 21, "lapse_count": 0, "review_count": 3},
+            {"id": "r2", "vocabulary_id": "v-archived",
+             "interval_days": 40, "lapse_count": 0, "review_count": 9},
+            {"id": "r3", "vocabulary_id": "v-lapsed",
+             "interval_days": 30, "lapse_count": 1, "review_count": 5},
+            {"id": "r4", "vocabulary_id": "v-short",
+             "interval_days": 20, "lapse_count": 0, "review_count": 4},
+        ]
+
+    def test_learning_count_is_active_words_minus_mastered(self, client, fake_db):
+        self._seed(fake_db)
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["skills"]["vocab"]["words_total"] == 5
+        # 4 non-archived words, 1 of them mastered.
+        assert body["skills"]["vocab"]["due_review_today"] == 3
+        assert "vocab_learning" not in body["partial_failures"]
+
+    def test_never_filters_the_dropped_mastery_status_column(self, client, fake_db):
+        # The fake answers 42703 for user_vocabulary.mastery_status exactly like
+        # PostgREST after migration 055; the old query turned that into a
+        # partial failure and a 0 on the admin tile.
+        self._seed(fake_db)
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == []
+
+    def test_dropped_column_guard_rejects_the_old_query(self, fake_db):
+        with pytest.raises(APIError) as excinfo:
+            fake_db.table("user_vocabulary").select(
+                "id", count="exact", head=True
+            ).eq("mastery_status", "learning").execute()
+        assert excinfo.value.code == "42703"
+
+    def test_failed_mastered_count_reports_the_block_once(self, client, fake_db):
+        self._seed(fake_db)
+        fake_db.failing["flashcard_reviews"] = APIError({
+            "message": "canceling statement due to statement timeout",
+            "code": "57014", "hint": None, "details": None,
+        })
+        body = client.get("/admin/overview", headers=_ADMIN_AUTH).json()
+        assert body["partial_failures"] == ["vocab_learning"]
+        assert body["skills"]["vocab"]["due_review_today"] == 0
 
 
 # ── Cache-Control header ─────────────────────────────────────────────

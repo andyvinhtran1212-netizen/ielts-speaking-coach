@@ -64,5 +64,8 @@ Mọi dòng ở trạng thái `PENDING`: spec đang ở `draft`, chưa có dòng
 
 ## Release evidence
 
-- Staging SHA and checks: ghi SHA merge của từng PR, kết quả CI, ảnh 10 trang ngẫu nhiên sau T018; tách rõ: đã ở staging · đã lên production · người dùng đã nghiệm thu.
-- Production verification: chỉ xem sau khi anh Andy cho phép, không ghi gì; script nhập không chạy trên production trong spec này.
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T009–T017, T020 đã merge; T018 nhập dữ liệu staging còn mở):
+  - Vitest `0059/0061/0062/0063` (`9/9` files gồm `library-frame.test.tsx`, `grammar-home-*`): `104/104` passed (`0` failed).
+  - Backend pytest (`tests/*abandon*`, `tests/*library*`, `tests/*learner_starter*`): `354 passed, 33 skipped` (`33` skip trong `test_library_schema.py` do `TEST_PG_URL not configured`).
+- Staging SHA and checks: PENDING (chờ áp migration 400/401, nhập lô T018 và nghiệm thu `NT` trên staging).
+- Production verification: PENDING (chỉ xem sau khi anh Andy cho phép, không ghi gì; script nhập không chạy trên production trong spec này).

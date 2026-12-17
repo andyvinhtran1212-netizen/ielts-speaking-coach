@@ -94,13 +94,51 @@ describe('/account/orders', () => {
     }
   });
 
-  it('empty: the message, no table, and no link to a page that is not live', async () => {
+  it('empty: the message, no table, no link to a page that is not live, and /account primary CTA with secondary Library/Help', async () => {
     pages.first = { items: [], next_cursor: null };
     await mount();
-    expect(screen.getByRole('heading', { name: 'Bạn chưa đăng ký khoá nào.' })).toBeTruthy();
+    const heading = screen.getByRole('heading', { name: 'Chưa có đơn đăng ký nào.' });
+    expect(heading).toBeTruthy();
+    expect(screen.getByText('Khoá mở bằng mã kích hoạt, qua lớp hoặc do trung tâm cấp không tạo đơn, nên không hiện ở trang này.')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Xem các khoá online' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
+    const accountLink = screen.getByRole('link', { name: 'Xem khoá của tôi' });
+    const libraryLink = screen.getByRole('link', { name: 'Đọc Thư viện' });
+    expect(accountLink.getAttribute('href')).toBe('/account');
+    expect(accountLink.className).toMatch(/primary/);
+    expect(libraryLink.getAttribute('href')).toBe('/library');
+    expect(libraryLink.className).not.toMatch(/primary/);
+    expect(screen.getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+    const emptySection = heading.closest('section')!;
+    const primaryLinks = within(emptySection).getAllByRole('link').filter((link) => /primary/.test(link.className));
+    expect(primaryLinks).toHaveLength(1);
+    expect(primaryLinks[0]).toBe(accountLink);
+  });
+
+  it('empty with AVER_PUBLIC_COMMERCE=1: "Xem các khoá online" is secondary and "Xem khoá của tôi" stays the sole primary link', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    vi.resetModules();
+    try {
+      const { OrdersPage: CommerceOrdersPage } = await import('@/app/(authed-v2-orders)/account/orders/orders-page');
+      pages.first = { items: [], next_cursor: null };
+      render(<CommerceOrdersPage />);
+      await settle();
+      const heading = screen.getByRole('heading', { name: 'Chưa có đơn đăng ký nào.' });
+      const accountLink = screen.getByRole('link', { name: 'Xem khoá của tôi' });
+      const coursesLink = screen.getByRole('link', { name: 'Xem các khoá online' });
+      const libraryLink = screen.getByRole('link', { name: 'Đọc Thư viện' });
+      expect(accountLink.className).toMatch(/primary/);
+      expect(coursesLink.getAttribute('href')).toBe('/courses');
+      expect(coursesLink.className).toMatch(/secondary/);
+      expect(libraryLink.className).toMatch(/secondary/);
+      const emptySection = heading.closest('section')!;
+      const primaryLinks = within(emptySection).getAllByRole('link').filter((link) => /primary/.test(link.className));
+      expect(primaryLinks).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it('"Xem thêm" reads the next page with the cursor and appends; a failed page says so and keeps the rows', async () => {
@@ -125,7 +163,7 @@ describe('/account/orders', () => {
     pages.first = { items: [order()], next_cursor: null };
     await mount();
     expect(screen.getByText('Chưa tải được đơn đăng ký')).toBeTruthy();
-    expect(screen.queryByText('Bạn chưa đăng ký khoá nào.')).toBeNull();
+    expect(screen.queryByText('Chưa có đơn đăng ký nào.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     await settle();
     expect(screen.getByRole('table')).toBeTruthy();

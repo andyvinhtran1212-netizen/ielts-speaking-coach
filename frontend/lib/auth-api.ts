@@ -31,8 +31,14 @@ export async function getCurrentUser(
   signal?: AbortSignal,
   options?: { noRedirect?: boolean },
 ): Promise<AuthMeWire> {
-  const normalized = normalizeAuthMe(await getBrowserJson('/auth/me', undefined, signal, options));
-  if (!normalized) throw new Error('Backend trả dữ liệu /auth/me không đúng định dạng.');
+  const raw = await getBrowserJson('/auth/me', undefined, signal, options);
+  const normalized = normalizeAuthMe(raw);
+  if (!normalized) {
+    // api.js resolves to null when it already handled a 401 redirect / displaced notice.
+    const err = new Error('Backend trả dữ liệu /auth/me không đúng định dạng.') as Error & { status?: number };
+    if (raw === null) err.status = 401;
+    throw err;
+  }
   return normalized as AuthMeWire;
 }
 

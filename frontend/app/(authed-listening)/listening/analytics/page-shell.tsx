@@ -13,9 +13,9 @@ export function ListeningAnalyticsShell({ children }: { children: ReactNode }) {
         <div>
           <p className="analytics-eyebrow">Tiến độ luyện nghe</p>
           <h1>Biết điểm yếu để luyện đúng bài</h1>
-          <p>Đọc xu hướng, xem mức hoàn thành và bắt đầu ngay với dạng bài đang kéo điểm xuống.</p>
+          <p>Đọc xu hướng, xem mức hoàn thành và luyện thêm loại bài đang có điểm thấp nhất.</p>
         </div>
-        <Link href="/listening/ielts">Luyện ngay <span aria-hidden="true">→</span></Link>
+        <Link href="/listening">Luyện ngay <span aria-hidden="true">→</span></Link>
       </section>
       {children}
     </main>

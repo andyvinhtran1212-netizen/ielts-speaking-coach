@@ -166,6 +166,7 @@ div.wex-stage__done { display: grid; gap: var(--av-space-1); margin: var(--av-sp
 .wex-evidence__relation { color: var(--wex-text-secondary); font-size: var(--av-fs-sm); }
 .wex-code { padding: 1px var(--av-space-1); border-radius: var(--av-radius-sm); background: var(--wex-sunken); color: var(--wex-text); font-family: var(--av-font-mono); font-size: .9em; overflow-wrap: anywhere; }
 .wex-list { padding-left: calc(var(--av-space-4) + var(--av-space-1)); line-height: var(--av-lh-relaxed); }
+.wex-vocab-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av-space-2); margin-bottom: var(--av-space-2); }
 
 .wex-stage--full { padding-bottom: var(--av-space-6); }
 .wex-stage--full details { margin-top: var(--av-space-3); border-top: 1px solid var(--wex-border); background: var(--wex-surface); }

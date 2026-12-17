@@ -226,6 +226,7 @@
   color: var(--av-primary);
 }
 .lt-card-cta.secondary:hover { background: color-mix(in srgb, var(--av-primary) 10%, transparent); }
+.lt-card-cta--review { grid-column: 1 / -1; }
 .lt-filter-empty {
   grid-column: 1 / -1;
   margin: 0;

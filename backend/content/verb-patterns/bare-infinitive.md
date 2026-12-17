@@ -1,10 +1,8 @@
 ---
-title: Bare Infinitive (Động từ nguyên thể không có "to")
+title: Bare Infinitive — Động từ nguyên mẫu không to
 slug: bare-infinitive
 category: verb-patterns
-summary: 'Bare infinitive là động từ nguyên thể được dùng mà không có "to" phía trước. Nó xuất hiện sau modal verbs (can, will, should...), sau let/make/help, và trong một số cấu trúc đặc biệt. Lỗi phổ biến nhất của người học là thêm "to" không cần thiết vào sau các trường hợp này.
-
-  '
+summary: 'V nguyên mẫu không to đứng sau modal (can, should, must), sau make, let, help + tân ngữ, sau động từ tri giác như see, hear, và sau had better, would rather, why not. Lỗi hay gặp nhất là thêm to theo thói quen. Bài này chỉ ra các chỗ đó và chỗ to xuất hiện trở lại ở câu bị động.'
 level: intermediate
 tags:
 - verb-patterns
@@ -25,7 +23,7 @@ compare_with:
 - infinitive
 order: 3
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -49,351 +47,271 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: bare-infinitive.cau-truc
-    location: '## Cấu trúc'
+    location: '## Hình thức: động từ không thêm gì'
     type: structure
   - id: bare-infinitive.cach-dung-pho-bien
-    location: '## Cách dùng phổ biến'
+    location: '## Năm chỗ dùng V nguyên mẫu'
     type: section
   - id: bare-infinitive.dau-hieu-nhan-biet
-    location: '## Dấu hiệu nhận biết'
+    location: '## Nhận ra nhanh'
     type: section
   - id: bare-infinitive.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: bare-infinitive.so-sanh-voi
-    location: '## So sánh với'
+    location: '## So sánh với to V'
     type: compare-with
+learning_blocks:
+  - id: bare-infinitive-fig-perception
+    type: figure
+    figure: sentence-anatomy
+    title: Thấy cả việc hay thấy giữa chừng
+    caption_vi: V nguyên mẫu cho thấy bạn chứng kiến trọn hành động; V-ing cho thấy bạn bắt gặp lúc hành động đang diễn ra
+    alt_vi: Hai câu được tách thành từng phần. Câu một, I saw him cross the street, động từ sau tân ngữ là cross nguyên mẫu, nghĩa là thấy anh ấy qua hết đường. Câu hai, I saw him crossing the street, động từ là crossing, nghĩa là thấy anh ấy đang qua đường.
+    lang: en
+    rows:
+      - formula: see + người + V nguyên mẫu
+        parts:
+          - text: I
+            role: S
+          - text: saw
+            role: V
+          - text: him
+            role: O
+          - text: cross
+            role: bare-V
+            label_vi: trọn hành động
+          - text: the street
+            role: O
+      - formula: see + người + V-ing
+        parts:
+          - text: I
+            role: S
+          - text: saw
+            role: V
+          - text: him
+            role: O
+          - text: crossing
+            role: V-ing
+            label_vi: đang diễn ra
+          - text: the street
+            role: O
+  - id: bare-infinitive-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi thêm hoặc bỏ to
+    alt_vi: Ba cặp câu sai và đúng. Một, You should to study more sửa thành You should study more. Hai, She made him to apologise sửa thành She made him apologise. Ba, We were made work overtime sửa thành We were made to work overtime.
+    lang: en
+    pairs:
+      - wrong: {before: "You should", error: "to study", after: "more."}
+        right: {before: "You should", fix: "study", after: "more."}
+        reason_vi: Sau modal dùng V nguyên mẫu, không có to.
+      - wrong: {before: "She made him", error: "to apologise.", after: ""}
+        right: {before: "She made him", fix: "apologise.", after: ""}
+        reason_vi: Make + người + V nguyên mẫu ở câu chủ động.
+      - wrong: {before: "We were made", error: "work", after: "overtime."}
+        right: {before: "We were made", fix: "to work", after: "overtime."}
+        reason_vi: Sang bị động, make cần to.
+  - id: bare-infinitive-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sau had better
+    prompt: It's freezing outside. You had better ___ a jacket.
+    options:
+      - text: take
+        feedback: "Đúng. Had better đi với V nguyên mẫu, giống modal."
+      - text: to take
+        feedback: "Chưa đúng. Had better không đi với to."
+      - text: taking
+        feedback: "Chưa đúng. Sau had better không dùng V-ing."
+    correct_index: 0
+    kp_anchor: bare-infinitive.cach-dung-pho-bien
+  - id: bare-infinitive-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau động từ tri giác
+    prompt: I heard someone ___ on the door, so I went to open it.
+    options:
+      - text: knock
+        feedback: "Đúng. Hear + người + V nguyên mẫu: bạn nghe trọn tiếng gõ cửa."
+      - text: to knock
+        feedback: "Chưa đúng. Ở câu chủ động, hear + tân ngữ không đi với to."
+      - text: knocks
+        feedback: "Chưa đúng. Động từ sau tân ngữ không chia theo chủ ngữ hay thì."
+    correct_index: 0
+    kp_anchor: bare-infinitive.cach-dung-pho-bien
+  - id: bare-infinitive-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Make ở câu bị động
+    prompt: He was made ___ the whole form again.
+    options:
+      - text: fill in
+        feedback: "Chưa đúng. Chủ động là made him fill in, nhưng sang bị động phải có to."
+      - text: to fill in
+        feedback: "Đúng. Be made + to V."
+      - text: filling in
+        feedback: "Chưa đúng. Be made không đi với V-ing."
+    correct_index: 1
+    kp_anchor: bare-infinitive.loi-thuong-gap
 ---
 
 <!-- anchor: bare-infinitive.tom-tat -->
 ## Tóm tắt
 
-**Bare infinitive** là động từ nguyên thể **không có "to"** — xuất hiện sau modal verbs (can, will, should, must...), sau let/make, và trong một số cấu trúc cố định; khác với to-infinitive ở chỗ "to" bị bỏ đi hoàn toàn.
-
-## Tại sao quan trọng
-
-Bare infinitive là nền tảng của hầu hết câu tiếng Anh hàng ngày:
-
-- Modal verbs đều đi với bare infinitive: *You **should go**. She **can speak** French.*
-- Bỏ "to" đúng chỗ là dấu hiệu của người dùng tiếng Anh tự nhiên
-- Thêm "to" sai sau modal verbs là lỗi rất lộ rõ trong Writing và Speaking
-
-Người học Việt Nam hay mắc lỗi ở đây vì hay dịch word-for-word và cảm thấy "thiếu gì đó" khi không có "to".
+Đọc bài này khi bạn hay viết *should to go* hoặc *made me to do*. V nguyên mẫu không to là dạng gốc của động từ (go, be, study). Nó đứng sau modal, sau make, let, help + tân ngữ, sau động từ tri giác, và sau vài cụm cố định. Thói quen thêm to là lỗi dễ thấy nhất.
 
 <!-- anchor: bare-infinitive.cau-truc -->
-## Cấu trúc
+## Hình thức: động từ không thêm gì
 
-**Bare infinitive** = động từ ở dạng nguyên thể (base form), **không có "to"**.
-
-| To-infinitive | Bare infinitive |
-|--------------|-----------------|
-| **to** go | go |
-| **to** study | study |
-| **to** be | be |
-| **to** have | have |
-
-> **Quy tắc đơn giản:** Nếu trước động từ đã có modal verb (can, will, should, must, may, might...) — bỏ "to". Dùng bare infinitive.
-
-## Cấu trúc
+V nguyên mẫu không to giữ nguyên dạng gốc: không to, không -s, không -ed, không -ing, dù chủ ngữ là gì.
 
 ```
-Modal verb + bare infinitive (base verb — không thêm -s, -ed, -ing)
+She can speak French.            (không phải can speaks, can to speak)
+You should not ignore this.      (phủ định: not đứng trước V)
+Can you help me?                 (câu hỏi: đảo modal lên trước)
 ```
 
-**Phủ định:**
-```
-Modal verb + not + bare infinitive
-```
-
-**Câu hỏi:**
-```
-Modal verb + subject + bare infinitive?
-```
-
-- She **can speak** French fluently.
-- You **should not ignore** this problem.
-- **Can** you **help** me?
+Sau modal, động từ đầu tiên luôn ở dạng gốc, kể cả khi đó là *be* hoặc *have*: *She may **be** working late.* / *They must **have** left.*
 
 <!-- anchor: bare-infinitive.cach-dung-pho-bien -->
-## Cách dùng phổ biến
+## Năm chỗ dùng V nguyên mẫu
 
-### 1. Bare infinitive sau Modal Verbs
+### Sau modal
 
-**Tất cả modal verbs đều đi với bare infinitive**, không có ngoại lệ:
+*can, could, will, would, shall, should, may, might, must* đều đi với V nguyên mẫu.
 
-```
-can / could / will / would / shall / should / may / might / must + bare infinitive
-```
+- *You **should practise** speaking every day.*
+- *It **might rain** this afternoon.*
 
-| Modal verb | Ví dụ |
-|-----------|-------|
-| can | She **can swim** very well. |
-| could | He **could speak** three languages. |
-| will | I **will help** you tomorrow. |
-| would | I **would love** to visit Tokyo. |
-| shall | **Shall** we **start**? |
-| should | You **should study** more regularly. |
-| may | It **may rain** later today. |
-| might | She **might join** us for dinner. |
-| must | You **must submit** the form by Friday. |
+Nghĩa của từng modal nằm ở bài [Modal Verbs](/grammar/verb-patterns/modal-verbs). Ba cụm *ought to, have to, need to* có sẵn to trong cụm, nên động từ sau to vẫn ở dạng gốc: *You **ought to call** her.*
 
-- ❌ SAI: She can **to swim** very well.
-- ✅ ĐÚNG: She can **swim** very well.
-- ❌ SAI: You should **to study** more.
-- ✅ ĐÚNG: You should **study** more.
+### Sau make, let, help + tân ngữ
 
-**Cũng áp dụng với:**
+- *The film **made** me **cry**.*
+- ***Let** me **know** when you arrive.*
+- *This app **helps** me **remember** new words.* (help dùng được cả *help me to remember*)
 
-- had better: You **had better leave** now.
-- would rather: I **would rather stay** at home.
-- used to: I **used to play** football every weekend.
-- need (khi dùng như modal): You **need not worry** about it. *(trang trọng)*
-- dare (khi dùng như modal): **Dare** he **say** that to her face?
+Chi tiết từng động từ và khác biệt nghĩa ở bài [Causative Verbs](/grammar/verb-patterns/causative-verbs).
 
-### 2. Bare infinitive sau "let" và "make"
+### Sau động từ tri giác + tân ngữ
 
-```
-let + object + bare infinitive (= cho phép / để ai làm gì)
-make + object + bare infinitive (= khiến ai làm gì — bắt buộc)
-```
+*see, hear, watch, feel, notice* + tân ngữ + V nguyên mẫu khi bạn chứng kiến trọn hành động. Dùng V-ing khi bạn chỉ bắt gặp lúc hành động đang diễn ra.
 
-**Let:**
+- *I **saw** him **cross** the street.* (thấy anh ấy qua hết đường)
+- *I **saw** him **crossing** the street.* (thấy anh ấy đang qua đường)
+- *We **watched** the sun **set** over the sea.*
 
-- My parents **let me stay** out until midnight.
-- She **let him borrow** her car.
-- **Let** me **know** if you need anything.
-- Don't **let** this **happen** again.
+<!-- learning-block: bare-infinitive-fig-perception -->
 
-**Make (nghĩa cưỡng bức / gây ra):**
+### Sau had better và would rather
 
-- The teacher **made us repeat** the exercise.
-- The film **made me cry**.
-- Long queues **make** people **feel** frustrated.
-- What **made** you **change** your mind?
+- *You **had better leave** now, or you'll miss the bus.*
+- *I **would rather stay** at home tonight.*
 
-> **Chú ý quan trọng:** Khi dùng ở dạng **bị động**, "make" đổi sang **to-infinitive**:
->
-> - Active: They **made** us **work** overtime. *(bare infinitive)*
-> - Passive: We **were made to work** overtime. *(to-infinitive)*
+Phủ định: *had better **not** go*, *would rather **not** say*.
 
-### 3. Bare infinitive sau "help"
+### Sau why và why not
 
-"Help" có thể đi với cả **bare infinitive** lẫn **to-infinitive** — cả hai đều đúng, bare infinitive tự nhiên hơn trong văn nói:
+Dùng để gợi ý hoặc hỏi lại một cách nhẹ nhàng trong văn nói.
 
-```
-help + object + (to) bare infinitive
-```
-
-- Exercise **helps (to) reduce** stress.
-- Can you **help** me **(to) find** the right answer?
-- This guide will **help** you **(to) improve** your writing.
-
-### 4. Bare infinitive sau "why (not)"
-
-Dùng để gợi ý hoặc đặt câu hỏi tu từ:
-
-```
-Why + bare infinitive? (= tại sao lại làm vậy?)
-Why not + bare infinitive? (= tại sao không...?)
-```
-
-- **Why worry** about things you can't control?
-- **Why not try** a different approach?
-- **Why wait** until tomorrow?
-- **Why not ask** for help?
-
-### 5. Bare infinitive trong cấu trúc cảm nhận (Perception Verbs)
-
-Sau các động từ chỉ giác quan (see, hear, watch, feel, notice, observe) + object, dùng **bare infinitive** (diễn tả hành động hoàn chỉnh) hoặc **-ing** (diễn tả hành động đang diễn ra):
-
-```
-see / hear / watch / feel / notice + object + bare infinitive (hành động hoàn chỉnh)
-see / hear / watch / feel / notice + object + V-ing (hành động đang xảy ra)
-```
-
-- I **saw him cross** the street. *(thấy anh ta đã qua đường — hoàn chỉnh)*
-- I **saw him crossing** the street. *(thấy anh ta đang qua đường)*
-- She **heard someone knock** on the door.
-- We **watched the sun set** over the mountains.
-- I **felt my heart beat** faster.
+- ***Why not try** a different approach?*
+- ***Why wait** until the last minute?*
 
 <!-- anchor: bare-infinitive.dau-hieu-nhan-biet -->
-## Dấu hiệu nhận biết
+## Nhận ra nhanh
 
-| Dùng bare infinitive khi... | Ví dụ |
-|-----------------------------|-------|
-| Sau modal verbs (can/could/will/would/shall/should/may/might/must) | You **should practise** daily. |
-| Sau let + object | Let me **know**. |
-| Sau make + object (active voice) | She made me **wait**. |
-| Sau had better / would rather | You'd better **leave** now. |
-| Sau used to | I used to **play** tennis. |
-| Sau why / why not | Why **not try**? |
-| Sau perception verbs + object | I saw her **leave**. |
+| Nhìn thấy trước động từ | Dùng | Ví dụ |
+|-------------------------|------|-------|
+| can, will, should, must… | V nguyên mẫu | *You must **submit** it by Friday.* |
+| make, let + người | V nguyên mẫu | *She let me **borrow** her notes.* |
+| see, hear, watch + người | V nguyên mẫu hoặc V-ing | *I heard her **sing**.* |
+| had better, would rather | V nguyên mẫu | *I'd rather **walk**.* |
+| be made, be seen (bị động) | to V (hoặc V-ing với tri giác) | *He was seen **to leave** early.* / *be seen **leaving*** |
 
-## Ví dụ
-
-### Ví dụ giao tiếp tự nhiên
-
-- A: Should I bring anything to the party?
-- B: You **should bring** something to drink. And **let** me **know** if you can't make it.
-
-- A: How do I deal with stress?
-- B: You **could try** meditation. Or **why not join** a yoga class? Exercise **can really help** clear your mind.
-
-### Ví dụ IELTS
-
-**(Speaking Part 1)** "I **can speak** two languages — Vietnamese and English. I **used to study** French as well, but I haven't practised it in years. I **should probably** start again."
-
-**(Speaking Part 2)** "This person really **made me believe** in myself. She **would always encourage** me and **let me make** my own decisions, which I think is the best way to learn."
-
-**(Writing Task 2)** "Governments **must take** immediate steps to address climate change. They **should invest** in renewable energy and **may need to introduce** stricter regulations. Citizens **can also contribute** by making more sustainable choices."
-
-<!-- anchor: bare-infinitive.loi-thuong-gap -->
-## Lỗi thường gặp
-
-### Lỗi 1: Thêm "to" sau modal verbs
-
-- ❌ SAI: You should **to study** more.
-- ✅ ĐÚNG: You should **study** more.
-- ❌ SAI: She can **to speak** French.
-- ✅ ĐÚNG: She can **speak** French.
-- ❌ SAI: I will **to help** you.
-- ✅ ĐÚNG: I will **help** you.
-- **TẠI SAO:** Modal verbs đã là auxiliary (trợ động từ), sau chúng luôn dùng bare infinitive — không bao giờ thêm "to".
-
-### Lỗi 2: Thêm "to" sau "let" hoặc "make"
-
-- ❌ SAI: Let me **to know** when you arrive.
-- ✅ ĐÚNG: Let me **know** when you arrive.
-- ❌ SAI: She made him **to apologise**.
-- ✅ ĐÚNG: She made him **apologise**.
-- **TẠI SAO:** "let + obj + bare infinitive" và "make + obj + bare infinitive" là cấu trúc cố định.
-
-### Lỗi 3: Nhầm "make" (active) và "be made" (passive)
-
-- ❌ SAI: We were made **work** overtime.
-- ✅ ĐÚNG: We were made **to work** overtime.
-- **TẠI SAO:** Ở dạng bị động, "make" đổi thành "be made + **to**-infinitive".
-
-### Lỗi 4: Dùng bare infinitive sau động từ thường
-
-- ❌ SAI: I enjoy **swim** every morning.
-- ✅ ĐÚNG: I enjoy **swimming** every morning.
-- ❌ SAI: She decided **go** by train.
-- ✅ ĐÚNG: She decided **to go** by train.
-- **TẠI SAO:** Bare infinitive không được dùng tự do sau mọi động từ từ vựng. Ngoài modal, make/let/help và một số động từ tri giác cho phép dạng này theo mẫu riêng; enjoy cần V-ing, decide cần to-infinitive.
-
-### Lỗi 5: Nhầm "used to" (bare infinitive) và "be used to" (gerund)
-
-- "I **used to play** tennis." → used to + bare infinitive (thói quen trong quá khứ)
-- "I **am used to playing** tennis." → be used to + gerund (quen với việc gì)
-- **TẠI SAO:** Hai cấu trúc này nhìn giống nhau nhưng nghĩa và cách dùng hoàn toàn khác.
+Dòng cuối là điểm dễ quên: khi make hoặc see chuyển sang bị động, to xuất hiện trở lại.
 
 <!-- anchor: bare-infinitive.so-sanh-voi -->
-## So sánh với
+## So sánh với to V
 
-### Bare Infinitive vs. To-Infinitive
+| | V nguyên mẫu | to V |
+|--|--------------|------|
+| Sau modal | *can **swim*** | không dùng |
+| Sau make, let (chủ động) | *made me **wait*** | không dùng |
+| Sau make (bị động) | không dùng | *was made **to wait*** |
+| Sau want, hope, decide | không dùng | *want **to go*** |
+| Chỉ mục đích | không dùng | *I study **to improve**.* |
 
-| | Bare infinitive | To-infinitive |
-|--|-----------------|--------------|
-| **Hình thức** | base verb (không có to) | to + base verb |
-| **Sau modal verbs** | ✅ Luôn dùng | ❌ Không dùng |
-| **Sau let/make** | ✅ Active voice | ✅ Passive voice (make) |
-| **Sau want/hope/plan** | ❌ Không dùng | ✅ Luôn dùng |
-| **Mục đích** | ❌ Không dùng | ✅ I study **to improve**. |
-| **Sau giới từ** | ❌ Không dùng | ❌ Không dùng (dùng gerund) |
+Các dạng và cách dùng của to V nằm ở bài [To-Infinitive](/grammar/verb-patterns/infinitive). Động từ nào đi với to V, động từ nào đi với V-ing thì xem [Gerund vs. Infinitive](/grammar/verb-patterns/gerund-vs-infinitive).
 
-## Lưu ý cho người học Việt Nam
+*Used to* trong *I used to play football* cũng có V gốc sau to, nhưng đó là một cấu trúc riêng: xem [Used to / Be used to / Get used to](/grammar/verb-patterns/used-to-be-used-to-get-used-to).
 
-Trong tiếng Việt, "có thể đi", "nên học", "phải làm" đều dùng động từ trực tiếp sau modal. Tiếng Anh cũng tương tự — sau modal verbs dùng bare infinitive, không thêm "to":
+<!-- anchor: bare-infinitive.loi-thuong-gap -->
+## Lỗi người Việt hay gặp
 
-- "Bạn **nên học**" → You **should study** (không phải "should to study")
-- "Cô ấy **có thể nói**" → She **can speak** (không phải "can to speak")
+### Lỗi 1: Thêm to sau modal
 
-**Mẹo nhớ nhanh:**
+- **Sai:** *You should to study more.* / *She can to speak French.*
+- **Đúng:** *You should **study** more.* / *She can **speak** French.*
+- **Vì sao:** Tiếng Việt "nên học", "có thể nói" không có từ nào ứng với to, nhưng người học hay mang to sang theo mẫu *want to, need to*. Các modal như can, should, must không đi với to.
 
-- Nhìn thấy can/could/will/would/shall/should/may/might/must? → Bare infinitive ngay sau đó
-- Nhìn thấy "let someone" hoặc "make someone"? → Bare infinitive
-- Nhìn thấy "had better" / "would rather"? → Bare infinitive
+### Lỗi 2: Thêm to sau make hoặc let
 
-## Ứng dụng trong IELTS
+- **Sai:** *Let me to explain.* / *She made him to apologise.*
+- **Đúng:** *Let me **explain**.* / *She made him **apologise**.*
+- **Vì sao:** Make và let + tân ngữ đi với V nguyên mẫu ở câu chủ động.
 
-### IELTS Speaking — Mẫu câu hữu ích
+### Lỗi 3: Quên to ở câu bị động
 
-**Dùng modal verbs (rất cần thiết trong Speaking):**
+- **Sai:** *We were made work overtime.*
+- **Đúng:** *We were made **to work** overtime.*
+- **Vì sao:** Bị động của make cần to (*be made to V*); bị động của động từ tri giác cũng dùng *be seen to V* (hoặc *be seen V-ing* khi đang diễn ra).
 
-- "I **can** definitely **see** the advantages of that approach."
-- "Governments **should invest** more in education."
-- "This problem **might get** worse if we don't act."
-- "You **could say** that technology has both positive and negative effects."
+### Lỗi 4: Chia động từ sau modal
 
-**Hedging / Softening opinions (Band 7+ technique):**
+- **Sai:** *He can speaks three languages.* / *She will goes with us.*
+- **Đúng:** *He can **speak** three languages.* / *She will **go** with us.*
+- **Vì sao:** Modal đã đứng ở vị trí chia động từ, nên động từ sau nó giữ dạng gốc, không thêm -s.
 
-- "It **may be** that social media has more drawbacks than benefits."
-- "There **could be** a number of reasons for this trend."
-- "This **might not be** the best solution."
+### Lỗi 5: Dùng V nguyên mẫu sau động từ thường
 
-### IELTS Writing — Bare Infinitive trong câu học thuật
+- **Sai:** *I enjoy swim.* / *She decided go by train.*
+- **Đúng:** *I enjoy **swimming**.* / *She decided **to go** by train.*
+- **Vì sao:** Các động từ thường như *enjoy* hay *decide* cần V-ing hoặc to V, không dùng V nguyên mẫu.
 
-**Đề xuất / Khuyến nghị:**
+<!-- learning-block: bare-infinitive-fig-errors -->
 
-- "Authorities **should implement** stricter regulations."
-- "Citizens **must take** responsibility for their own choices."
+## Dùng trong IELTS
 
-**Khả năng / Dự đoán:**
+### Writing Task 2 · đề xuất và dự đoán
 
-- "This trend **may continue** in the coming decades."
-- "The situation **could worsen** without immediate action."
+- *Governments **should invest** more in public transport.*
+- *Without action, the problem **could become** much worse.*
+- *Schools **must teach** children how to manage money.*
 
-## Bài tập luyện
+### Speaking Part 2 · kể về một người
 
-### Điền đúng: Bare infinitive hay To-infinitive?
+- *My grandmother never **made** me **feel** stupid, and she always **let** me **make** my own mistakes.*
+- *I still remember **watching** her **cook** for the whole family.*
 
-1. You must _____ (submit) the form before Friday.
-2. She decided _____ (study) abroad.
-3. Let him _____ (explain) his point of view.
-4. I would rather _____ (stay) home tonight.
-5. They made her _____ (redo) the entire report.
-6. She was made _____ (wait) for two hours.
-7. Why not _____ (try) a different method?
-8. He hopes _____ (get) a promotion this year.
+### Speaking Part 3 · gợi ý giải pháp
 
-### Sửa lỗi
+- *If people find public transport too slow, **why not improve** the bus lanes first?*
+- *I **would rather see** the money spent on schools than on new roads.*
 
-1. You should to practise every day.
-2. Let me to explain the situation.
-3. She can to speak three languages.
-4. He was made wait outside.
-5. I used to playing football at school.
+## Tự kiểm tra
 
-### Đáp án
+<!-- learning-block: bare-infinitive-check-1 -->
 
-**Điền đúng:**
+<!-- learning-block: bare-infinitive-check-2 -->
 
-1. **submit** (sau must → bare infinitive)
-2. **to study** (sau decided → to-infinitive)
-3. **explain** (sau let + obj → bare infinitive)
-4. **stay** (sau would rather → bare infinitive)
-5. **redo** (sau made + obj → bare infinitive, active)
-6. **to wait** (sau was made → passive → to-infinitive)
-7. **try** (sau why not → bare infinitive)
-8. **to get** (sau hopes → to-infinitive)
+<!-- learning-block: bare-infinitive-check-3 -->
 
-**Sửa lỗi:**
+**Câu 4. Dịch sang tiếng Anh, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. You should **practise** every day.
-2. Let me **explain** the situation.
-3. She can **speak** three languages.
-4. He was made **to wait** outside.
-5. I used to **play** football at school.
+*Cô giáo bắt chúng tôi đọc to đoạn văn, rồi cho chúng tôi về sớm.*
 
-## Tóm tắt nhanh
-1. Bare infinitive = **động từ nguyên thể không có "to"**
-2. Sau **modal verbs** (can/could/will/would/shall/should/may/might/must) → **bare infinitive**
-3. Sau **let + object** và **make + object** (active) → **bare infinitive**
-4. "make + object" dạng **passive** → **to-infinitive**: was made **to wait**
-5. **had better / would rather / used to** → bare infinitive
-6. Sau **perception verbs + object** (see, hear, watch...) → bare infinitive (hoàn chỉnh) hoặc -ing (đang diễn ra)
-7. Đừng bao giờ viết "should **to** go", "can **to** speak" — bỏ "to" đi
-
-> Bare infinitive cũng được một số động từ từ vựng cho phép: “make/let somebody do”, “help somebody (to) do”, “see somebody do”. Sau modal, động từ ngay sau có dạng nguyên mẫu: “may **be** working”, “must **have** left”; working/left là bổ ngữ của be/have.
+Đáp án: *The teacher **made** us **read** the paragraph aloud, then **let** us **go** home early.* Cả hai động từ sau made và let đều không có to.

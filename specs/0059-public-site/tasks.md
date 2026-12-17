@@ -2,14 +2,14 @@
 
 Mỗi task một PR vào `staging`, sau khi spec `approved`, lớp `feature`, `Spec: PUBLICSITE-0059`. G05-T01 là chính PR spec này (chung với ENROLL-0060). Mã task giữ mã nhiệm vụ của gói; nội dung chép nguyên văn từ gói mục 6.
 
-- [ ] T02 (G05-T02) Lớp dữ liệu thương mại phía frontend và dữ liệu giả. `depends: spec approved`
-- [ ] T23 (G05-T23) Khối liên hệ chung và `GET /api/public/site-info`. `depends: T02`
-- [ ] T03 (G05-T03) Trang chủ công khai mới. `depends: T02`
-- [ ] T04 (G05-T04) Danh mục `/courses`. `depends: T02`
-- [ ] T05 (G05-T05) Trang một khoá `/courses/[slug]`. `depends: T02`
-- [ ] T06 (G05-T06) `/terms`, `/privacy`, `/about`. `depends: T02`
-- [ ] T15 (G05-T15) Bộ trang lỗi. `depends: T03..T06`
-- [ ] T16 (G05-T16) SEO và `/pricing`. `depends: T04, T05`
+- [x] T02 (G05-T02) Lớp dữ liệu thương mại phía frontend và dữ liệu giả. `depends: spec approved`
+- [x] T23 (G05-T23) Khối liên hệ chung và `GET /api/public/site-info`. `depends: T02`
+- [x] T03 (G05-T03) Trang chủ công khai mới. `depends: T02`
+- [x] T04 (G05-T04) Danh mục `/courses`. `depends: T02`
+- [x] T05 (G05-T05) Trang một khoá `/courses/[slug]`. `depends: T02`
+- [x] T06 (G05-T06) `/terms`, `/privacy`, `/about`. `depends: T02`
+- [x] T15 (G05-T15) Bộ trang lỗi. `depends: T03..T06`
+- [x] T16 (G05-T16) SEO và `/pricing`. `depends: T04, T05`
 - [ ] T21 (G05-T21) Lối vào chấm thử trên trang công khai. `depends: T03; TRIALCAP-0080 public-config`
 
 ## Chi tiết từ gói

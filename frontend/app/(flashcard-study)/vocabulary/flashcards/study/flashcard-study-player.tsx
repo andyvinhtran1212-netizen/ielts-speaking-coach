@@ -7,15 +7,17 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
+  flashcardReturnHref,
+  flashcardSourceCopy,
   nextIntervalLabel,
   normalizePersonalStack,
   normalizePublicStack,
   normalizeReviewReceipt,
   parseFlashcardStack,
-  flashcardReturnHref,
 } from '@/lib/flashcard-study-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { SRS_RATINGS, SRS_RATING_LABELS } from '@/lib/learning-labels.mjs';
 
 // EXAMDRILL-0073: the room (and the "Bản in" tokens it needs) loads only when the
 // 'drill' flag is on, so the page with the flag off loads exactly what it did.
@@ -27,10 +29,8 @@ type Rating = 'again' | 'hard' | 'good' | 'easy';
 type PublicMark = 'review' | 'known';
 type PendingRating = { rating: Rating; clientId: string };
 
-const RATINGS: Rating[] = ['again', 'hard', 'good', 'easy'];
-const RATING_LABEL: Record<Rating, string> = {
-  again: 'Quên', hard: 'Khó', good: 'Tốt', easy: 'Dễ',
-};
+const RATINGS: Rating[] = SRS_RATINGS;
+const RATING_LABEL: Record<Rating, string> = SRS_RATING_LABELS;
 const SOURCE_LABEL: Record<string, string> = {
   used_well: 'Dùng tốt',
   needs_review: 'Cần ôn',
@@ -469,9 +469,33 @@ export function FlashcardStudyPlayer() {
     setPhase(cards.length ? 'active' : 'empty');
   };
 
+  const renderSourceModal = (targetCard: { context?: string; sourceType?: string }) => {
+    const sourceCopy = flashcardSourceCopy(targetCard.sourceType);
+    return (
+      <div className="av-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSourceOpen(false); }}>
+        <section ref={sourceDialogRef} className="av-modal" role="dialog" aria-modal="true" aria-labelledby="fcs-source-title" aria-describedby="fcs-source-note" tabIndex={-1}>
+          <header className="av-modal-header">
+            <div>
+              <p className="fcs-eyebrow">Ngữ cảnh cá nhân</p>
+              <h2 className="av-modal-title" id="fcs-source-title">{sourceCopy.title}</h2>
+            </div>
+          </header>
+          <div className="av-modal-body">
+            <blockquote className="fcs-source-quote">{targetCard.context}</blockquote>
+            <p className="fcs-source-note" id="fcs-source-note">{sourceCopy.note}</p>
+          </div>
+          <footer className="av-modal-footer">
+            <button ref={sourceCloseRef} type="button" className="av-button av-button-primary" onClick={() => setSourceOpen(false)}>Đóng</button>
+          </footer>
+        </section>
+      </div>
+    );
+  };
+
   if (drill === null && phase !== 'error') {
     return <main className="fcs-width fcs-main"><StateCard role="status"><span className="fcs-spinner" /><p>Đang chuẩn bị bộ thẻ…</p></StateCard></main>;
   }
+  const returnHref = flashcardReturnHref(stack?.raw || '');
   if (drill) {
     const loading = phase === 'loading' || Boolean(stack && renderOwner !== accountKey);
     const sourceCard = cards[index] || null;
@@ -493,7 +517,7 @@ export function FlashcardStudyPlayer() {
         previousMark={publicMode && sourceCard ? readMarks(publicStorageKey)[sourceCard.slug] || null : null}
         breakdown={breakdown}
         publicBreakdown={publicBreakdown}
-        returnHref={flashcardReturnHref(stack?.raw || '')}
+        returnHref={returnHref}
         ownerKey={accountKey || 'guest'}
         attemptKey={`flashcard:${stack?.raw || ''}`}
         session={publicMode ? 'active' : session}
@@ -506,15 +530,7 @@ export function FlashcardStudyPlayer() {
         flush={async () => ({ unsaved: pendingRating ? 1 : 0 })}
         // The old av-modal draws in the page's own styles: portalled out of
         // LegacyRoomRoot so base.css does not restyle it (serif title).
-        sourceDialog={sourceOpen && sourceCard ? createPortal(
-          <div className="av-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSourceOpen(false); }}>
-            <section ref={sourceDialogRef} className="av-modal" role="dialog" aria-modal="true" aria-labelledby="fcs-source-title" aria-describedby="fcs-source-note" tabIndex={-1}>
-              <header className="av-modal-header"><div><p className="fcs-eyebrow">Ngữ cảnh cá nhân</p><h2 className="av-modal-title" id="fcs-source-title">Câu gốc của bạn</h2></div></header>
-              <div className="av-modal-body"><blockquote className="fcs-source-quote">{sourceCard.context}</blockquote><p className="fcs-source-note" id="fcs-source-note">Đây là câu chép lại từ bài nói và có thể còn lỗi ngữ pháp.</p></div>
-              <footer className="av-modal-footer"><button ref={sourceCloseRef} type="button" className="av-button av-button-primary" onClick={() => setSourceOpen(false)}>Đóng</button></footer>
-            </section>
-          </div>
-        , document.body) : null}
+        sourceDialog={sourceOpen && sourceCard ? createPortal(renderSourceModal(sourceCard), document.body) : null}
       />
       </Suspense>
     );
@@ -530,7 +546,7 @@ export function FlashcardStudyPlayer() {
     );
   }
   if (phase === 'empty') {
-    return <main className="fcs-width fcs-main"><StateCard><span className="fcs-state__icon">0</span><h2>Chưa có thẻ để học</h2><p>Bộ thẻ này đang trống hoặc chưa có thẻ đến hạn.</p><a href="/vocabulary/flashcards">Chọn stack khác</a></StateCard></main>;
+    return <main className="fcs-width fcs-main"><StateCard><span className="fcs-state__icon">0</span><h2>Chưa có thẻ để học</h2><p>Bộ thẻ này đang trống hoặc chưa có thẻ đến hạn.</p><a href={returnHref}>Chọn bộ khác</a></StateCard></main>;
   }
   if (phase === 'summary') {
     return (
@@ -554,7 +570,7 @@ export function FlashcardStudyPlayer() {
           )}
           <div className="fcs-summary__actions">
             <button type="button" className="av-button av-button-primary" onClick={restart}>Học lại</button>
-            <a className="av-button av-button-secondary" href={flashcardReturnHref(stack.raw)}>Chọn bộ khác</a>
+            <a className="av-button av-button-secondary" href={returnHref}>Chọn bộ khác</a>
           </div>
         </section>
       </main>
@@ -653,25 +669,7 @@ export function FlashcardStudyPlayer() {
       )}
       <p className="fcs-shortcuts">Space để lật thẻ · Phím số để đánh giá</p>
 
-      {sourceOpen && (
-        <div className="av-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSourceOpen(false); }}>
-          <section ref={sourceDialogRef} className="av-modal" role="dialog" aria-modal="true" aria-labelledby="fcs-source-title" aria-describedby="fcs-source-note" tabIndex={-1}>
-            <header className="av-modal-header">
-              <div>
-                <p className="fcs-eyebrow">Ngữ cảnh cá nhân</p>
-                <h2 className="av-modal-title" id="fcs-source-title">Câu gốc của bạn</h2>
-              </div>
-            </header>
-            <div className="av-modal-body">
-              <blockquote className="fcs-source-quote">{card.context}</blockquote>
-              <p className="fcs-source-note" id="fcs-source-note">Đây là câu chép lại từ bài nói và có thể còn lỗi ngữ pháp.</p>
-            </div>
-            <footer className="av-modal-footer">
-              <button ref={sourceCloseRef} type="button" className="av-button av-button-primary" onClick={() => setSourceOpen(false)}>Đóng</button>
-            </footer>
-          </section>
-        </div>
-      )}
+      {sourceOpen && renderSourceModal(card)}
     </main>
   );
 }

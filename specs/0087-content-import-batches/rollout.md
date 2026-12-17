@@ -2,7 +2,8 @@
 
 ## Preconditions
 
-- Spec `approved` trên `staging`. Số migration 449, 450 chưa bị file hay PR khác dùng (kiểm ngay trước khi viết); ghi số vào sổ số migration của repo (`backend/migrations/register.tsv` khi G01-T06 đã merge).
+- Spec `CONTENTBATCH-0087` và `CONTENTCODES-0107` được anh Andy duyệt trên `staging`; hoàn tất migration việc 4 (`CONTENTCODES-0107`) trước khi chuyển toàn bộ script sang `item_id = code` (trong giai đoạn chuyển tiếp, script Thư viện đã có `source_key`/`source_id` ghi lô qua `entity_uuid` hoặc mã nguồn theo `plan.md`).
+- Số migration 449, 450 thuộc dải `G09` (`440–459`, `MIGNUM-0058`), chưa bị file hay PR khác dùng; ghi vào `backend/migrations/register.tsv` trong PR cài đặt `G09-T36`.
 - G03 (khung, bảng, modal), G10 (`(authed-admin)`) và các gói ghi ở mục 1 "Phụ thuộc" đã merge trước nhiệm vụ cần chúng.
 
 ## Staging

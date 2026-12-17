@@ -194,6 +194,8 @@ class ListeningTestListItem(BaseModel):
     user_best_score: int | None = None
     user_attempt_count: int = 0
     user_submitted_attempt_count: int = 0
+    user_has_resumable_attempt: bool = False
+    user_latest_attempt_id: str | None = None
 
 
 class ListeningTestListResponse(BaseModel):
@@ -289,6 +291,7 @@ class ListeningAttemptReviewResponse(BaseModel):
 
     attempt_id: str | None = None
     test_id: str | None = None
+    form_id: str | None = None
     title: str | None = None
     status: str | None = None
     score: int | None = None

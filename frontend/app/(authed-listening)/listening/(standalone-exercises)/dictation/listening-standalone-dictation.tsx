@@ -11,6 +11,8 @@ import {
   summarizeStandaloneDictation,
 } from '@/lib/listening-standalone-dictation-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { listeningAccentLabel } from '@/lib/listening-accent-labels';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Phase = 'loading' | 'missing-content' | 'empty' | 'ready' | 'complete' | 'error';
 type AudioElement = HTMLElement & { pause?: () => void; reset?: () => void };
@@ -64,6 +66,7 @@ function AccountDictation({ accountKey, contentId }: {
   const [phase, setPhase] = useState<Phase>('loading');
   const [bundle, setBundle] = useState<any>(null);
   const [loadMessage, setLoadMessage] = useState('');
+  const [cambridgeBlocked, setCambridgeBlocked] = useState(false);
   const [segmentIndex, setSegmentIndex] = useState(0);
   const [results, setResults] = useState<any[]>([]);
   const [answer, setAnswer] = useState('');
@@ -93,6 +96,7 @@ function AccountDictation({ accountKey, contentId }: {
     setPhase('loading');
     setBundle(null);
     setLoadMessage('');
+    setCambridgeBlocked(false);
     setSubmitError('');
     (async () => {
       const ready = await whenGlobalReady(
@@ -129,6 +133,11 @@ function AccountDictation({ accountKey, contentId }: {
           window.location.replace('/login');
           return;
         }
+        if (isCambridgeCohortDeniedError(error)) {
+          setCambridgeBlocked(true);
+          setPhase('error');
+          return;
+        }
         setLoadMessage(status === 404
           ? 'Bài nghe không tồn tại hoặc chưa được công khai.'
           : 'Không tải được bài chép chính tả. Vui lòng thử lại.');
@@ -152,7 +161,7 @@ function AccountDictation({ accountKey, contentId }: {
   const segment = bundle?.exercise.segments[segmentIndex] || null;
   const currentResult = results[segmentIndex] || null;
   const metadata = useMemo(() => bundle ? [
-    bundle.content.accent?.replace('_', ' '),
+    listeningAccentLabel(bundle.content.accent),
     bundle.content.cefr,
     bundle.content.section ? `Section ${bundle.content.section}` : '',
     ...bundle.content.topics,
@@ -236,17 +245,19 @@ function AccountDictation({ accountKey, contentId }: {
       <p className="lse-eyebrow"><a href="/listening/browse">← Kho bài nghe</a><span>LUYỆN NGHE TỪNG CÂU</span></p>
       <h1>Chép chính tả<span aria-hidden="true"> · </span><strong>{bundle?.content.title || '…'}</strong></h1>
       <p>Nghe từng đoạn ngắn, gõ lại câu bạn nghe được rồi đối chiếu sau khi nộp. Đáp án không được tải xuống trước lượt làm.</p>
-      <p>Chấm cũ v1 · lượt làm thêm không thay điểm chính thức đã lưu.</p>
+      <p>Lần đầu tính điểm chính thức · lượt làm thêm không thay điểm đã lưu.</p>
       {bundle ? <FeedbackBridge hostRef={headerRef} contentId={bundle.content.id} /> : null}
     </header>
 
     {phase === 'loading' ? <section className="lse-state" role="status">Đang tải bài chép chính tả…</section> : null}
     {phase === 'missing-content' ? <section className="lse-state" role="status"><strong>Chưa chọn bài nghe.</strong><span>Hãy mở dạng Chép chính tả từ Kho bài nghe.</span><a href="/listening/browse">Mở Kho bài nghe</a></section> : null}
     {phase === 'empty' ? <section className="lse-state" role="status"><strong>Bài này chưa được phân câu.</strong><span>Quản trị viên cần chia transcript thành các đoạn có thời gian trước khi xuất bản.</span><a href="/listening/browse">Chọn bài khác</a></section> : null}
-    {phase === 'error' ? <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài chép chính tả. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section> : null}
+    {phase === 'error' ? (cambridgeBlocked
+      ? <CambridgeCohortNotice skill="listening" backHref="/listening/browse" backLabel="Quay lại Kho bài nghe" />
+      : <section className="lse-state is-error" role="alert"><strong>{loadMessage || 'Không tải được bài chép chính tả. Vui lòng thử lại.'}</strong><a href="/listening/browse">Quay lại Kho bài nghe</a></section>) : null}
 
     {phase === 'ready' && bundle && segment ? <>
-      {metadata.length ? <div className="lse-dictation-meta" aria-label="Thông tin bài nghe">{metadata.map((item: string) => <span key={item}>{item}</span>)}</div> : null}
+      {metadata.length ? <div className="lse-dictation-meta" aria-label="Thông tin bài nghe">{metadata.map((item: string, index: number) => <span key={`${index}-${item}`}>{item}</span>)}</div> : null}
       <section className="lse-dictation-progress" aria-label="Tiến độ từng câu">
         <div><span>CÂU ĐANG LÀM</span><strong>{segmentIndex + 1} / {bundle.exercise.segments.length}</strong></div>
         <ol>{bundle.exercise.segments.map((item: any, index: number) => {

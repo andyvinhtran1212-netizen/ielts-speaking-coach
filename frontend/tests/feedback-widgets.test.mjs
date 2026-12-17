@@ -16,8 +16,7 @@ const read = (...rel) => readFileSync(join(__dirname, '..', ...rel), 'utf8');
 
 const WIDGETS = read('js', 'feedback-widgets.js');
 const CSS = read('css', 'feedback.css');
-const RD_JS = read('js', 'reading-review.js');
-const LS_JS = read('js', 'listening-review.js');
+// LEGACYJS-0075 W5c+W6: listening-review.js and reading-review.js retired.
 const RD_HTML = read('pages', 'reading-review.html');
 const LS_HTML = read('pages', 'listening-review.html');
 const RD_LAYOUT = read('app', '(reading-review)', 'layout.tsx');
@@ -87,31 +86,20 @@ describe('Feedback report modal — category chips per skill + a11y', () => {
 });
 
 
-describe('Feedback wiring — reading-review', () => {
-  it('mounts survey (hasAudio:false) + per-card flag, passing the anon token', () => {
-    assert.match(RD_JS, /AverFeedback\.mountSurvey\(review,\s*\{[\s\S]*?skill:\s*'reading'[\s\S]*?hasAudio:\s*false/);
-    assert.match(RD_JS, /anonId:\s*anonId/);                   // reading share-link anon
-    assert.match(RD_JS, /AverFeedback\.attachCardFlag\(\{[\s\S]*?skill:\s*'reading'/);
-    assert.match(RD_JS, /qNum:\s*Number\(c\.dataset\.q\)/);
-  });
-});
+// LEGACYJS-0075 W6: reading-review.js retired; AverFeedback.mountSurvey (hasAudio:false)
+// and attachCardFlag (with anonId) parity on ReadingReviewWorkspace live in
+// tests/react/reading-w6-behavior.test.tsx.
 
 
-describe('Feedback wiring — listening-review', () => {
-  it('mounts survey (hasAudio:true, anon null) + per-card flag', () => {
-    assert.match(LS_JS, /AverFeedback\.mountSurvey\(host,\s*\{[\s\S]*?skill:\s*'listening'[\s\S]*?hasAudio:\s*true/);
-    assert.match(LS_JS, /AverFeedback\.attachCardFlag\(\{[\s\S]*?skill:\s*'listening'[\s\S]*?anonId:\s*null/);
-  });
-});
+// LEGACYJS-0075 W5c: listening-review.js retired; AverFeedback.mountSurvey and
+// attachCardFlag parity on ListeningReviewWorkspace live in
+// tests/react/listening-w5c-behavior.test.tsx.
 
 
 describe('Feedback HTML link tags', () => {
-  it('both review pages link feedback.css + feedback-widgets.js (before the page JS)', () => {
+  it('both review pages link feedback.css', () => {
     assert.match(RD_HTML, /href="\/css\/feedback\.css"/);
     assert.match(LS_HTML, /href="\/css\/feedback\.css"/);
-    // widgets script must come BEFORE the review script (defer runs in order → AverFeedback ready)
-    assert.ok(RD_HTML.indexOf('feedback-widgets.js') < RD_HTML.indexOf('reading-review.js'));
-    assert.ok(LS_HTML.indexOf('feedback-widgets.js') < LS_HTML.indexOf('listening-review.js'));
   });
 });
 
@@ -150,21 +138,12 @@ describe('Feedback CSS — real aver tokens, light+dark, a11y', () => {
 // ── 2026-07-17 — flag mở rộng cho practice L1/L2 + listening exercise lẻ ────
 
 describe('Practice/exercise flag — mounts + anchors', () => {
-  it('reading-questions component flags per question with passage_slug anchor', () => {
-    const RQ = read('js', 'components', 'reading-questions.js');
-    assert.match(RQ, /window\.AverFeedback\.attachCardFlag\(\{/);
-    assert.match(RQ, /passageSlug:\s*session\.slug/);
-    assert.match(RQ, /label:\s*'Báo lỗi câu này'/);
-  });
+  // LEGACYJS-0075 W6: components/reading-questions.js retired; Next ReadingDetail
+  // attaches AverFeedback.attachCardFlag per question (`reading-detail-next-behavior.test.mjs`).
 
-  for (const page of ['listening-mcq', 'listening-tf', 'listening-gist', 'listening-dictation']) {
-    it(`${page}.js mounts a page-level flag with content_id anchor`, () => {
-      const js = read('js', `${page}.js`);
-      assert.match(js, /window\.AverFeedback\.attachCardFlag\(\{/);
-      assert.match(js, /contentId:\s*contentId/);
-      assert.match(js, /label:\s*'Báo lỗi bài này'/);
-    });
-  }
+  // LEGACYJS-0075 W5a: standalone listening-mcq/tf/gist/dictation scripts are
+  // retired; their Next pages' AverFeedback.attachCardFlag(contentId) behavior
+  // is tested in tests/react/listening-standalone-feedback-flag.test.tsx.
 
   for (const page of ['listening-mcq', 'listening-tf', 'listening-gist',
                       'listening-dictation', 'reading-skill-exercise',

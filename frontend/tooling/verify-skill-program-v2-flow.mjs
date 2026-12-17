@@ -1,0 +1,275 @@
+// Browser-backed contract for SkillProgramV2 (/listening/ielts/80-days):
+// verifies real compiled av2 CSS tokens & responsive @media cascade at
+// mobile (375px) and desktop (1280px) across light/dark themes, primary button
+// contrast tokens, .av2-root shell containment, single-flight /auth/me, and
+// stage filter URL round-trip without JSDOM CSS hacks.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { chromium } from 'playwright';
+
+const BASE = process.argv[2] || 'http://localhost:3011';
+const LOCAL_BACKEND = 'http://localhost:8000';
+const NATIVE_FIXTURE_BACKEND = 'http://127.0.0.1:3999';
+const PRODUCTION_BACKEND = 'https://ielts-speaking-coach-production.up.railway.app';
+const ALLOWED_API_ORIGINS = new Set(
+  [LOCAL_BACKEND, NATIVE_FIXTURE_BACKEND, PRODUCTION_BACKEND, process.env.AVER_API_BASE]
+    .filter(Boolean)
+    .map((origin) => {
+      try { return new URL(origin).origin; } catch { return ''; }
+    })
+    .filter(Boolean),
+);
+const USER_ID = '00000000-0000-0000-0000-000000000801';
+
+const supabaseStub = `
+window.__AVER_SUPABASE_CLIENT__ = { auth: {
+  getSession: async function () {
+    return { data: { session: { access_token: 'skill-program-v2-fixture', user: { id: '${USER_ID}', email: 'skill-program@example.test', user_metadata: { display_name: 'Minh Anh' } } } }, error: null };
+  },
+  onAuthStateChange: function () { return { data: { subscription: { unsubscribe: function () {} } } }; },
+  signOut: async function () { return { error: null }; }
+} };`;
+
+const EXPECTED_COLORS = {
+  light: {
+    accent: 'rgb(26, 53, 97)',
+    onAccent: 'rgb(255, 255, 255)',
+  },
+  dark: {
+    accent: 'rgb(163, 184, 223)',
+    onAccent: 'rgb(28, 26, 22)',
+  },
+};
+
+function make80DaysPayload() {
+  const days = [];
+  for (let d = 1; d <= 80; d += 1) {
+    const group = d <= 50 ? 'short_practice' : d <= 60 ? 'teaching' : d <= 70 ? 'vocabulary' : 'mock';
+    days.push({
+      day: d,
+      lesson_id: `lesson-${d}`,
+      title: d === 54 ? 'Student services building' : d === 38 ? 'Lost property office' : `Day ${d} lesson`,
+      group,
+      form_count: group === 'vocabulary' ? 0 : 2,
+      completed_form_count: d <= 53 && d !== 38 ? 2 : d === 38 ? 1 : 0,
+      in_progress_form_count: d === 54 ? 1 : 0,
+      source_position_count: 10,
+      source_only_count: 0,
+      href: `/listening/ielts/80-days/${d}`,
+    });
+  }
+  return {
+    groups: [
+      { id: 'short_practice', title: 'Short', days: days.filter((x) => x.group === 'short_practice') },
+      { id: 'teaching', title: 'Skill', days: days.filter((x) => x.group === 'teaching') },
+      { id: 'vocabulary', title: 'Vocab', days: days.filter((x) => x.group === 'vocabulary') },
+      { id: 'mock', title: 'Mock', days: days.filter((x) => x.group === 'mock') },
+    ],
+    partial_data: false,
+  };
+}
+
+async function launch() {
+  try {
+    return await chromium.launch();
+  } catch (error) {
+    const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    if (process.platform !== 'darwin' || !existsSync(chrome)) throw error;
+    return chromium.launch({ executablePath: chrome });
+  }
+}
+
+const browser = await launch();
+try {
+  const payload = make80DaysPayload();
+
+  for (const theme of ['light', 'dark']) {
+    for (const width of [375, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      await context.addInitScript({ content: supabaseStub });
+      await context.addInitScript((selectedTheme) => {
+        localStorage.setItem('av-theme', selectedTheme);
+      }, theme);
+
+      let authMeRequests = 0;
+      const pageErrors = [];
+      const consoleErrors = [];
+      const failedRequests = [];
+      const seenUrls = [];
+
+      await context.route('**/*', async (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        seenUrls.push(`${request.method()} ${url.origin}${url.pathname}`);
+
+        if (url.origin === BASE) {
+          return route.continue();
+        }
+
+        if (/fonts\.(googleapis|gstatic)\.com/.test(url.hostname)) {
+          return route.abort();
+        }
+
+        if (!ALLOWED_API_ORIGINS.has(url.origin)) {
+          return route.abort();
+        }
+
+        const headers = {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET,POST,OPTIONS',
+          'access-control-allow-headers': 'authorization,content-type,x-request-id',
+        };
+        if (request.method() === 'OPTIONS') {
+          return route.fulfill({ status: 204, headers, body: '' });
+        }
+
+        if (url.pathname === '/auth/check-active') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers,
+            body: JSON.stringify({ is_active: true }),
+          });
+        }
+
+        if (url.pathname === '/auth/me') {
+          authMeRequests += 1;
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers,
+            body: JSON.stringify({
+              id: USER_ID,
+              email: 'skill-program@example.test',
+              display_name: 'Minh Anh',
+              avatar_url: null,
+              role: 'student',
+              is_active: true,
+              onboarding_completed: true,
+              target_band: 7.5,
+              exam_date: null,
+              self_level: 'intermediate',
+              preferred_topics: [],
+              permissions: [],
+              vocab_bank_enabled: false,
+              d1_enabled: false,
+              d3_enabled: false,
+              flashcard_enabled: false,
+              vocab_curated_enabled: false,
+              learner_v2_enabled: true,
+            }),
+          });
+        }
+
+        if (url.pathname === '/api/listening/source-collections/80-days') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            headers,
+            body: JSON.stringify(payload),
+          });
+        }
+
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          headers,
+          body: '{}',
+        });
+      });
+
+      const page = await context.newPage();
+      page.on('pageerror', (err) => pageErrors.push(String(err)));
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('requestfailed', (req) => {
+        if (!/fonts\.(googleapis|gstatic)\.com/.test(req.url())) {
+          failedRequests.push(`${req.url()}: ${req.failure()?.errorText}`);
+        }
+      });
+
+      await page.goto(`${BASE}/listening/ielts/80-days`, { waitUntil: 'domcontentloaded' });
+      const day54Card = page.locator('a[data-status="today"]', { hasText: 'Day 54' });
+      try {
+        await day54Card.waitFor({ timeout: 12000 });
+      } catch (err) {
+        console.error('URL:', page.url());
+        console.error('BODY:', (await page.locator('body').innerText()).slice(0, 1200));
+        console.error('SEEN:', seenUrls.filter((u) => !u.includes('/_next/')));
+        console.error('ERRORS:', pageErrors);
+        console.error('CONSOLE_ERRORS:', consoleErrors);
+        console.error('FAILED:', failedRequests);
+        throw err;
+      }
+
+      assert.equal(pageErrors.length, 0, `${theme}/${width} pageErrors: ${pageErrors.join('; ')}`);
+      assert.equal(failedRequests.length, 0, `${theme}/${width} failedRequests: ${failedRequests.join('; ')}`);
+      assert.equal(authMeRequests, 1, `${theme}/${width} expected single /auth/me call, got ${authMeRequests}`);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme, `${theme}/${width} data-theme`);
+      assert.equal(await page.locator('aver-chrome').count(), 0, `${theme}/${width} no legacy aver-chrome`);
+
+      const shellStats = await page.evaluate(() => {
+        const root = document.querySelector('.av2-root');
+        const header = document.querySelector('header');
+        const nav = document.querySelector('nav');
+        return {
+          hasRoot: Boolean(root),
+          headerInside: Boolean(root && header && root.contains(header)),
+          navInside: Boolean(root && nav && root.contains(nav)),
+          overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        };
+      });
+      assert.equal(shellStats.hasRoot, true, `${theme}/${width} .av2-root present`);
+      assert.equal(shellStats.headerInside, true, `${theme}/${width} <header> inside .av2-root`);
+      assert.equal(shellStats.navInside, true, `${theme}/${width} <nav> inside .av2-root`);
+      assert.equal(shellStats.overflow, false, `${theme}/${width} no horizontal overflow`);
+
+      const expected = EXPECTED_COLORS[theme];
+      const ctaStyles = await page.locator('a', { hasText: 'Làm tiếp Day 54' }).evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { color: cs.color, backgroundColor: cs.backgroundColor };
+      });
+      assert.equal(ctaStyles.color, expected.onAccent, `${theme}/${width} primaryBtn foreground`);
+      assert.equal(ctaStyles.backgroundColor, expected.accent, `${theme}/${width} primaryBtn background`);
+
+      const cardStyles = await day54Card.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          flexDirection: cs.flexDirection,
+          borderTopWidth: cs.borderTopWidth,
+          borderTopStyle: cs.borderTopStyle,
+          borderTopColor: cs.borderTopColor,
+          borderLeftWidth: cs.borderLeftWidth,
+          borderLeftStyle: cs.borderLeftStyle,
+          borderLeftColor: cs.borderLeftColor,
+        };
+      });
+
+      if (width <= 760) {
+        assert.equal(cardStyles.flexDirection, 'row', `${theme}/${width} mobile dayCard flexDirection`);
+        assert.equal(cardStyles.borderTopWidth, '0px', `${theme}/${width} mobile dayCard borderTopWidth`);
+        assert.equal(cardStyles.borderLeftWidth, '4px', `${theme}/${width} mobile dayCard borderLeftWidth`);
+        assert.equal(cardStyles.borderLeftStyle, 'solid', `${theme}/${width} mobile dayCard borderLeftStyle`);
+        assert.equal(cardStyles.borderLeftColor, expected.accent, `${theme}/${width} mobile dayCard borderLeftColor`);
+      } else {
+        assert.equal(cardStyles.flexDirection, 'column', `${theme}/${width} desktop dayCard flexDirection`);
+        assert.equal(cardStyles.borderTopWidth, '4px', `${theme}/${width} desktop dayCard borderTopWidth`);
+        assert.equal(cardStyles.borderTopStyle, 'solid', `${theme}/${width} desktop dayCard borderTopStyle`);
+        assert.equal(cardStyles.borderTopColor, expected.accent, `${theme}/${width} desktop dayCard borderTopColor`);
+
+        const vocabTab = page.getByRole('button', { name: 'Từ vựng' });
+        await vocabTab.click();
+        assert.equal(await vocabTab.getAttribute('aria-pressed'), 'true', `${theme}/${width} vocab stage pressed`);
+        assert.match(page.url(), /\?group=vocabulary/, `${theme}/${width} URL synced to ?group=vocabulary`);
+        await page.locator('a[aria-label*="Day 61"]').waitFor({ timeout: 5000 });
+        assert.equal(await day54Card.count(), 0, `${theme}/${width} Day 54 filtered out under Từ vựng`);
+      }
+
+      console.log(`PASS skill-program-v2 ${theme} ${width}px`);
+      await context.close();
+    }
+  }
+} finally {
+  await browser.close();
+}

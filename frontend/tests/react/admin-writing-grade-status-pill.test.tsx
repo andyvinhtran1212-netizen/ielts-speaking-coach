@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { AdminWritingGradeBehavior } from '@/app/(authed-admin-writing-grade)/admin/writing/grade/writing-grade-behavior';
 
@@ -27,12 +27,18 @@ const pill = () => document.querySelector('#status-pill');
 const deliverButton = () => screen.getByRole('button', { name: '✓ Trả bài cho học viên' });
 const revokeButton = () => screen.queryByRole('button', { name: '↩ Thu hồi bài' });
 
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
 beforeEach(() => {
   const runtime = { window: {} as { WritingRenderers?: unknown } };
   runInNewContext(readFileSync(resolve(process.cwd(), 'public/js/writing-renderers.js'), 'utf8'), runtime);
   Object.defineProperty(window, 'WritingRenderers', { configurable: true, value: runtime.window.WritingRenderers });
   Object.defineProperty(window, 'showToast', { configurable: true, value: vi.fn() });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  vi.spyOn(window, 'confirm').mockImplementation(() => { throw new Error('window.confirm must not be called'); });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -86,6 +92,7 @@ it('W-GRADE-STALE-STATUS moves the pill graded → reviewed → delivered → re
   expect(revokeButton()).toBeNull();
 
   fireEvent.click(deliverButton());
+  fireEvent.click(screen.getByRole('button', { name: 'Trả bài' }));
   expect(post).toHaveBeenLastCalledWith('/admin/writing/essays/essay-1/mark-delivered', { method: 'google_docs_paste', hide_subbands: false });
   expect(pill()?.textContent).toBe('reviewed');
   await act(async () => { deliver.release({ essay_id: 'essay-1', status: 'delivered', method: 'google_docs_paste', hide_subbands: false }); });
@@ -95,6 +102,7 @@ it('W-GRADE-STALE-STATUS moves the pill graded → reviewed → delivered → re
   expect(revokeButton()).not.toBeNull();
 
   fireEvent.click(revokeButton()!);
+  fireEvent.click(screen.getByRole('button', { name: 'Thu hồi bài' }));
   expect(post).toHaveBeenLastCalledWith('/admin/writing/essays/essay-1/revoke-delivery', {});
   expect(pill()?.textContent).toBe('delivered');
   await act(async () => { revoke.release({ essay_id: 'essay-1', status: 'reviewed' }); });
@@ -115,8 +123,10 @@ it('W-GRADE-STALE-STATUS re-delivers a revoked essay and shows delivered again',
   render(<StrictMode><AdminWritingGradeBehavior /></StrictMode>);
 
   fireEvent.click(await screen.findByRole('button', { name: '↩ Thu hồi bài' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Thu hồi bài' }));
   await waitFor(() => expect(pill()?.textContent).toBe('reviewed'));
   fireEvent.click(deliverButton());
+  fireEvent.click(screen.getByRole('button', { name: 'Trả bài' }));
   await waitFor(() => expect(pill()?.textContent).toBe('delivered'));
   expect(revokeButton()).not.toBeNull();
   expect(get).toHaveBeenCalledTimes(1);
@@ -129,6 +139,7 @@ it('W-GRADE-STALE-STATUS keeps the backend status when a write fails', async () 
   render(<StrictMode><AdminWritingGradeBehavior /></StrictMode>);
 
   fireEvent.click(await screen.findByRole('button', { name: '✓ Trả bài cho học viên' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Trả bài' }));
   expect((await screen.findByRole('alert')).textContent).toBe('Trả bài thất bại: Cannot mark delivered');
   expect(pill()?.textContent).toBe('reviewed');
   expect(revokeButton()).toBeNull();

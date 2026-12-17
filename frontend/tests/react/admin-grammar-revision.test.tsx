@@ -422,7 +422,7 @@ describe('existing general-import ownership', () => {
     fireEvent.change(genericFile, { target: { files: [file(candidate.code)] } });
     await screen.findByText(/Dùng phần Xem trước và xác nhận/);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Lưu vào hệ thống' }).disabled).toBe(true);
-    expect(screen.queryByText(/Bank sẵn sàng được lưu/)).toBeNull();
+    expect(screen.queryByText(/Ngân hàng sẵn sàng được lưu/)).toBeNull();
     await waitFor(() => expect((screen.getByLabelText('Nguồn Markdown Grammar') as HTMLTextAreaElement).value).toBe(source(candidate.code)));
     expect((screen.getByLabelText('Nguồn Grammar đã duyệt') as HTMLSelectElement).value).toBe(candidate.code);
     const currentBank = (await screen.findByText('Bank hiện hành')).closest('p')!;
@@ -435,9 +435,10 @@ describe('existing general-import ownership', () => {
     await screen.findByRole('option', { name: /Synthetic topic/ });
     fireEvent.change(screen.getByLabelText('Chủ đề (topic)'), { target: { value: row.read.topic_id } });
     fireEvent.change(screen.getByText('File Markdown').closest('label')!.querySelector('input')!, { target: { files: [file()] } });
-    await screen.findByText('Dry-run hợp lệ. Bank sẵn sàng được lưu.');
+    // S076-VOCAB-ADMIN-DOD-1 localized Quiz import dry-run and save banner copy.
+    await screen.findByText('Chạy thử hợp lệ. Ngân hàng sẵn sàng được lưu.');
     fireEvent.click(screen.getByRole('button', { name: 'Lưu vào hệ thống' }));
-    await screen.findByText(/Đã lưu bank/);
+    await screen.findByText(/Đã lưu ngân hàng/);
     expect(upload).toHaveBeenCalledTimes(2); expect(post).not.toHaveBeenCalled();
   });
 });

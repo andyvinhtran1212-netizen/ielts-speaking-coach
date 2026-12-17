@@ -444,3 +444,35 @@ def test_fixture_isolation_smoke():
     b = deepcopy(a)
     b["overallBandScore"] = 1.0
     assert a["overallBandScore"] == 6.0
+
+
+def test_render_essay_to_docx_audience_hides_ai_content_for_student_only():
+    payload = _l1_feedback()
+    feedback = WritingFeedback(**payload)
+
+    def _docx_text(**kwargs) -> str:
+        raw, _ = render_essay_to_docx(
+            feedback=feedback,
+            essay_text="My essay.",
+            prompt_text="QA prompt.",
+            task_type="task2",
+            student_name="QA Export",
+            student_code="QA_EXPORT",
+            **kwargs,
+        )
+        doc = Document(io.BytesIO(raw))
+        return "\n".join(
+            [p.text for p in doc.paragraphs]
+            + [c.text for t in doc.tables for r in t.rows for c in r.cells]
+        )
+
+    student_text = _docx_text(audience="student")
+    assert "AI Content Analysis" not in student_text
+    assert "Likelihood AI-generated:" not in student_text
+    assert "Bài tự nhiên" not in student_text
+
+    for staff_kwargs in ({}, {"audience": "admin"}, {"audience": "teacher"}):
+        staff_text = _docx_text(**staff_kwargs)
+        assert "AI Content Analysis" in staff_text
+        assert "Likelihood AI-generated:" in staff_text
+        assert "Bài tự nhiên" in staff_text

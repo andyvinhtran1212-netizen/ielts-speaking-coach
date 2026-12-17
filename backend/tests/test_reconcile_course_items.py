@@ -767,8 +767,9 @@ def test_no_caller_unpacks_the_shape_tuple_by_index():
             out = out.replace(d, "")
         return out
 
-    for name, src in (("quiz_service", _code_only(qs)),
-                      ("admin_class_assignments", _code_only(adm))):
+    for name, src in [*((sub.__name__, _code_only(sub)) for sub in qs._SUBMODULES),
+                      ("quiz_service", _code_only(qs)),
+                      ("admin_class_assignments", _code_only(adm))]:
         bad = re.findall(r"_course_bank_shape\([^)]*\)\[\d\]", src)
         assert not bad, f"{name}: bóc tuple theo chỉ số, mất cờ đọc-được: {bad}"
 

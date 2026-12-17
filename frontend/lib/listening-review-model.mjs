@@ -47,18 +47,28 @@ export function listeningReviewParams(search) {
   const requestedOrigin = text(query.get('from'));
   const from = ORIGINS.has(requestedOrigin) ? requestedOrigin : 'full';
   const sittingId = from === 'mock' ? (text(query.get('sitting')) || null) : null;
-  return Object.freeze({ attemptId, adminTestId, from, sittingId });
+  const classItem = text(query.get('class_item')) || null;
+  return Object.freeze({ attemptId, adminTestId, from, sittingId, classItem });
+}
+
+/**
+ * Return the explicit allowlisted `from` query parameter, or null when omitted/invalid,
+ * so review next-step lookups can probe across catalogs while keeping `back` fallback.
+ */
+export function listeningReviewRequestedOrigin(search) {
+  const requestedOrigin = text(new URLSearchParams(search || '').get('from'));
+  return ORIGINS.has(requestedOrigin) ? requestedOrigin : null;
 }
 
 export function listeningReviewBackTarget(params) {
   if (params?.from === 'mini') return { href: '/listening/mini-test', label: '← Mini tests' };
-  if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kĩ năng' };
+  if (params?.from === 'drill') return { href: '/listening/skills', label: '← Luyện kỹ năng' };
   if (params?.from === 'practice') return { href: '/listening/practice', label: '← Luyện nhanh' };
   if (params?.from === 'my-class') return { href: '/course/assigned', label: '← Lớp học của tôi' };
   if (params?.from === 'admin') return { href: '/admin/classes', label: '← Quản lý lớp' };
   if (params?.from === 'mock' && params?.sittingId) {
     return {
-      href: `/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
+      href: `/tests/mock/result?sitting=${encodeURIComponent(params.sittingId)}`,
       label: '← Kết quả thi thử',
     };
   }
@@ -243,6 +253,7 @@ export function normalizeListeningReview(payload) {
 
   return Object.freeze({
     attemptId: payload.attempt_id == null ? null : text(payload.attempt_id),
+    classAssignmentItemId: text(payload.class_assignment_item_id || payload.class_task?.item_id) || null,
     status: 'submitted',
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Listening',
@@ -337,4 +348,342 @@ export function listeningReviewClipClock(raw) {
   const tenths = Math.max(0, Math.round((Number(raw) || 0) * 10));
   const seconds = Math.floor(tenths / 10);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${tenths % 10}`;
+}
+
+const LISTENING_SKILL_PRACTICE_HREFS = {
+  K1: '/listening/skills?skill=form',
+  K3: '/listening/practice#trap',
+  K4: '/listening/practice#trap',
+  K8: '/listening/skills?skill=map',
+};
+
+/**
+ * Map a Listening K1-K8 weakness code to an exact matching practice route,
+ * or null when no dedicated exercise matches (keep rendered as plain chip).
+ */
+export function listeningSkillPracticeHref(code) {
+  const key = String(code ?? '').trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(LISTENING_SKILL_PRACTICE_HREFS, key)
+    ? LISTENING_SKILL_PRACTICE_HREFS[key]
+    : null;
+}
+
+/** Primary CTA route for the "Kỹ năng cần luyện" panel based on matched skills. */
+export function listeningSkillsPrimaryHref(skills) {
+  for (const skill of Array.isArray(skills) ? skills : []) {
+    const href = listeningSkillPracticeHref(skill?.code);
+    if (href) return href;
+  }
+  return '/listening/skills';
+}
+
+const TRAP_SKILL_COPY = {
+  K4: 'Luyện bẫy nói rồi sửa →',
+  K3: 'Luyện bẫy chuyển ý & đảo cực →',
+};
+
+const K4_TRAP_MECHANISM_RE = /\b(?:missed[_\s-]?)?(?:self|number)[_\s-]?correction\b/i;
+const K3_TRAP_MECHANISM_RE = /\bpolarity[_\s-]?flip\b/i;
+
+/**
+ * Match a Listening review question's "Bẫy" section to `/listening/practice#trap`
+ * when a matching trap drill exists (K4 self-correction / number-correction,
+ * K3 signpost / polarity flip), or null when the trap must remain plain text.
+ * @param {any} item
+ * @returns {{ href: string; label: string } | null}
+ */
+export function listeningTrapPracticeLink(item) {
+  if (!item || typeof item !== 'object') return null;
+  const solution = item.solution && typeof item.solution === 'object' ? item.solution : {};
+  const webObj = item.web_explanation_object && typeof item.web_explanation_object === 'object'
+    ? item.web_explanation_object
+    : {};
+  const explanation = webObj.explanation && typeof webObj.explanation === 'object' ? webObj.explanation : {};
+  const trapText = text(solution.trap) || text(explanation.trap);
+  if (!trapText || /^không có bẫy\b/i.test(trapText)) return null;
+
+  const mechSources = [
+    solution.trap_mechanisms,
+    item.trap_mechanisms,
+    webObj.error_subtypes,
+    webObj.trap_mechanisms,
+    explanation.trap_mechanisms,
+  ]
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .map((value) => String(value ?? ''))
+    .join('\n');
+
+  if (K4_TRAP_MECHANISM_RE.test(mechSources) || K4_TRAP_MECHANISM_RE.test(trapText)) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K4, label: TRAP_SKILL_COPY.K4 };
+  }
+  if (K3_TRAP_MECHANISM_RE.test(mechSources) || K3_TRAP_MECHANISM_RE.test(trapText)) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K3, label: TRAP_SKILL_COPY.K3 };
+  }
+
+  const explicitTrapCodes = trapText.match(/K[1-8]/gi) || [];
+  const candidateCodes = explicitTrapCodes.length
+    ? explicitTrapCodes.map((c) => c.toUpperCase())
+    : (String(solution.skills || '').match(/K[1-8]/gi) || []).map((c) => c.toUpperCase());
+
+  if (candidateCodes.includes('K4')) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K4, label: TRAP_SKILL_COPY.K4 };
+  }
+  if (candidateCodes.includes('K3')) {
+    return { href: LISTENING_SKILL_PRACTICE_HREFS.K3, label: TRAP_SKILL_COPY.K3 };
+  }
+  return null;
+}
+
+/**
+ * Return matched summary copy and skills-panel eyebrow for the three non-zero
+ * `(incorrect, unanswered)` branches in Listening review, or null when neither exists.
+ * @param {{ incorrect?: number; unanswered?: number } | null | undefined} totals
+ * @returns {{ summary: string; skillsEyebrow: string } | null}
+ */
+export function listeningReviewWrongScopeCopy(totals) {
+  const incorrect = Number(totals?.incorrect) || 0;
+  const unanswered = Number(totals?.unanswered) || 0;
+  if (incorrect > 0 && unanswered > 0) {
+    return {
+      summary: 'Bắt đầu từ các câu sai và câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI VÀ BỎ TRỐNG',
+    };
+  }
+  if (incorrect > 0) {
+    return {
+      summary: 'Bắt đầu từ các câu sai, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI',
+    };
+  }
+  if (unanswered > 0) {
+    return {
+      summary: 'Bắt đầu từ các câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU BỎ TRỐNG',
+    };
+  }
+  return null;
+}
+
+const NEAR_MISS_UK_US_PAIRS = [
+  ['colour', 'color'],
+  ['colours', 'colors'],
+  ['favourite', 'favorite'],
+  ['favour', 'favor'],
+  ['centre', 'center'],
+  ['theatre', 'theater'],
+  ['metre', 'meter'],
+  ['travelling', 'traveling'],
+  ['recognise', 'recognize'],
+  ['organise', 'organize'],
+  ['organisation', 'organization'],
+  ['realise', 'realize'],
+  ['analyse', 'analyze'],
+  ['practise', 'practice'],
+  ['defence', 'defense'],
+  ['licence', 'license'],
+  ['grey', 'gray'],
+  ['aluminium', 'aluminum'],
+];
+const NEAR_MISS_SPELLING_NORMAL = Object.fromEntries(
+  NEAR_MISS_UK_US_PAIRS.flatMap(([uk, us]) => [[uk, uk], [us, uk]]),
+);
+
+const NON_FILL_IN_QUESTION_TYPE_RE = /(?:mcq|choice|matching|map_label|plan_label|keep_change)/i;
+const NAME_SPELLING_CODE_RE = /(?:^|[^a-z0-9])(?:l12[-_]?name[-_]?spelling|name[-_]?spelling)(?:$|[^a-z0-9])/i;
+const CAPITALIZED_WORD_RE = /(?:^|[\s(\["'\u2018\u2019-])\p{Lu}/u;
+
+function normalizeGraderAnswer(raw) {
+  let s = String(raw ?? '').trim();
+  if (!s) return '';
+  s = s.replace(/\u2019|\u2018/g, "'");
+  s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  s = s.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '');
+  s = s.replace(/\s+/g, ' ').toLowerCase();
+  if (!s) return '';
+  return s.split(' ')
+    .map((token) => NEAR_MISS_SPELLING_NORMAL[token] || token)
+    .join(' ');
+}
+
+function expandExpectedCandidates(expected) {
+  const inputs = Array.isArray(expected) ? expected : [expected];
+  const out = [];
+  for (const raw of inputs) {
+    const value = text(raw);
+    if (!value) continue;
+    const parts = /\s\/\s/.test(value)
+      ? value.split(/\s+\/\s+/).map((part) => part.trim()).filter(Boolean)
+      : [value];
+    for (const part of parts) {
+      const groups = [...part.matchAll(/\([^()]+\)/g)];
+      if (!groups.length || groups.length > 4) {
+        out.push(part);
+        continue;
+      }
+      for (let mask = 0; mask < (1 << groups.length); mask += 1) {
+        let piece = '';
+        let cursor = 0;
+        for (let idx = 0; idx < groups.length; idx += 1) {
+          const group = groups[idx];
+          piece += part.slice(cursor, group.index);
+          if (mask & (1 << idx)) {
+            piece += group[0].slice(1, -1);
+          } else {
+            const beforeAlnum = /[\p{L}\p{N}]/u.test(part.slice(group.index - 1, group.index));
+            const afterAlnum = /[\p{L}\p{N}]/u.test(part.slice(group.index + group[0].length, group.index + group[0].length + 1));
+            piece += beforeAlnum && afterAlnum ? '' : ' ';
+          }
+          cursor = group.index + group[0].length;
+        }
+        piece += part.slice(cursor);
+        const collapsed = piece.replace(/\s+/g, ' ').trim();
+        if (collapsed) out.push(collapsed);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
+function isOneCharDoubleLetter(shorter, longer) {
+  if (longer.length !== shorter.length + 1) return false;
+  for (let i = 0; i < longer.length - 1; i += 1) {
+    if (longer[i] === longer[i + 1] && (longer.slice(0, i) + longer.slice(i + 1)) === shorter) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAdjacentSwap(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length - 1; i += 1) {
+    if (a[i] !== b[i]) {
+      return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+    }
+  }
+  return false;
+}
+
+function singleWordNearMissKind(userWord, expectedWord) {
+  if (!/^[a-z]{4,}$/.test(userWord) || !/^[a-z]{4,}$/.test(expectedWord)) return null;
+  if (userWord === expectedWord) return null;
+  if ((userWord === `${expectedWord}s` && !expectedWord.endsWith('s'))
+      || (expectedWord === `${userWord}s` && !userWord.endsWith('s'))) {
+    return 'plural_s';
+  }
+  if (isOneCharDoubleLetter(userWord, expectedWord) || isOneCharDoubleLetter(expectedWord, userWord)) {
+    return 'double_letter';
+  }
+  if (isAdjacentSwap(userWord, expectedWord)) {
+    return 'swap';
+  }
+  return null;
+}
+
+function hasExcludedNameSpellingCode(item, options) {
+  const webObj = item?.web_explanation_object && typeof item.web_explanation_object === 'object'
+    ? item.web_explanation_object
+    : {};
+  const solution = item?.solution && typeof item.solution === 'object' ? item.solution : {};
+  const sources = [
+    options?.errorSubtypes,
+    options?.codes,
+    options?.trapMechanisms,
+    item?.error_subtypes,
+    item?.trap_mechanisms,
+    solution.error_subtypes,
+    solution.trap_mechanisms,
+    webObj.error_subtypes,
+    webObj.trap_mechanisms,
+    webObj.remediation?.candidate_error_subtypes,
+    webObj.explanation?.trap_mechanisms,
+    webObj.explanation?.error_subtypes,
+  ].flatMap((value) => (Array.isArray(value) ? value : [value]));
+  return sources.some((entry) => NAME_SPELLING_CODE_RE.test(String(entry ?? '')));
+}
+
+function isExcludedQuestionShape(item, options) {
+  const questionType = text(options?.questionType ?? item?.question_type);
+  const context = options?.questionContext ?? item?.question_context;
+  const templateKind = text(context?.template_kind);
+  if (NON_FILL_IN_QUESTION_TYPE_RE.test(questionType) || NON_FILL_IN_QUESTION_TYPE_RE.test(templateKind)) {
+    return true;
+  }
+  if (item?.unordered_answer_group) return true;
+  const contextOptions = context?.options;
+  if (Array.isArray(contextOptions) && contextOptions.length > 0) return true;
+  if (contextOptions && typeof contextOptions === 'object' && !Array.isArray(contextOptions)
+      && Object.keys(contextOptions).length > 0) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detect whether an incorrect fill-in-the-blank Listening response differs from an
+ * expected answer by one of three single-word spelling near-misses:
+ * missing/extra trailing 's' (`plural_s`), doubled/single letter (`double_letter`),
+ * or adjacent letter transposition (`swap`). Returns `null` for non-fill-in items,
+ * short (<4 letter) words, numbers/dates, proper nouns, or `L12-NAME_SPELLING`.
+ *
+ * @param {unknown} userAnswer
+ * @param {unknown} expected
+ * @param {{ item?: any; questionType?: string; questionContext?: any; errorSubtypes?: unknown; codes?: unknown; trapMechanisms?: unknown }} [options]
+ * @returns {'plural_s' | 'double_letter' | 'swap' | null}
+ */
+export function nearMissSpelling(userAnswer, expected, options = {}) {
+  const item = options?.item;
+  if (item) {
+    if (item.self_check === true || item.correct === true) return null;
+    if (listeningReviewAnswerState(item) !== 'incorrect') return null;
+  }
+  if (isExcludedQuestionShape(item, options) || hasExcludedNameSpellingCode(item, options)) {
+    return null;
+  }
+  const rawUser = text(userAnswer);
+  if (!rawUser || /\d/.test(rawUser)) return null;
+  const normUser = normalizeGraderAnswer(rawUser);
+  if (!normUser) return null;
+  const userWords = normUser.split(' ');
+
+  const candidates = expandExpectedCandidates(expected);
+  for (const rawCandidate of candidates) {
+    if (/\d/.test(rawCandidate) || CAPITALIZED_WORD_RE.test(rawCandidate)) continue;
+    const normExpected = normalizeGraderAnswer(rawCandidate);
+    if (!normExpected) continue;
+    const expectedWords = normExpected.split(' ');
+    if (userWords.length !== expectedWords.length) continue;
+
+    let diffIndex = -1;
+    let multipleDiffs = false;
+    for (let i = 0; i < userWords.length; i += 1) {
+      if (userWords[i] !== expectedWords[i]) {
+        if (diffIndex !== -1) {
+          multipleDiffs = true;
+          break;
+        }
+        diffIndex = i;
+      }
+    }
+    if (multipleDiffs || diffIndex === -1) continue;
+
+    const kind = singleWordNearMissKind(userWords[diffIndex], expectedWords[diffIndex]);
+    if (kind) return kind;
+  }
+  return null;
+}
+
+/**
+ * Evaluate `nearMissSpelling` for a normalized Listening review item without
+ * changing canonical grades, totals, or answer state.
+ *
+ * @param {any} item
+ * @returns {'plural_s' | 'double_letter' | 'swap' | null}
+ */
+export function listeningReviewNearMiss(item) {
+  if (!item || typeof item !== 'object') return null;
+  const expectedList = [item.expected, ...(Array.isArray(item.alternatives) ? item.alternatives : [])]
+    .filter((value) => text(value));
+  if (!expectedList.length) return null;
+  return nearMissSpelling(item.user_answer, expectedList, { item });
 }

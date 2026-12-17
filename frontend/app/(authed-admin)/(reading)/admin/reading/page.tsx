@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
 import { AdminAccessGate } from '@/components/admin-access-gate';
+import { ContentSkillPage } from '@/components/admin/content/content-skill-page';
 
 export const metadata: Metadata = {
-  title: 'Reading operations · Admin',
+  title: 'Reading workspace · Quản trị',
   description: 'Điều phối nội dung, lượt làm bài và phản hồi của Reading.',
   robots: { index: false, follow: false },
 };
@@ -11,10 +13,10 @@ export const metadata: Metadata = {
 const workspaces = [
   {
     number: '01',
-    eyebrow: 'Content library',
+    eyebrow: 'Kho nội dung',
     title: 'Passages & answer keys',
-    description: 'Soạn passage, cấu trúc câu hỏi và đáp án trước khi nội dung được phát hành đến thư viện Reading.',
-    detail: 'Passages · Questions · Publish',
+    description: 'Soạn bài đọc, cấu trúc câu hỏi và đáp án trước khi nội dung được phát hành đến thư viện Reading.',
+    detail: 'Bài đọc · Câu hỏi · Xuất bản',
     href: '/admin/reading/content',
     status: 'NATIVE',
     statusClass: 'is-live',
@@ -22,10 +24,10 @@ const workspaces = [
   },
   {
     number: '02',
-    eyebrow: 'Learning evidence',
-    title: 'Attempt analytics',
+    eyebrow: 'Bằng chứng học tập',
+    title: 'Phân tích lượt làm bài',
     description: 'Đối chiếu lượt nộp, band, hiệu suất từng kỹ năng và thời gian làm bài trên dữ liệu đã lưu.',
-    detail: 'Attempts · Band · Skill breakdown',
+    detail: 'Lượt làm bài · Band · Phân tích kỹ năng',
     href: '/admin/dashboard/reading-attempts',
     status: 'NATIVE',
     statusClass: 'is-live',
@@ -33,10 +35,10 @@ const workspaces = [
   },
   {
     number: '03',
-    eyebrow: 'Learner signals',
-    title: 'Reading feedback',
-    description: 'Lọc báo lỗi và đánh giá từ người học để xác minh nội dung trước khi chỉnh passage hoặc answer key.',
-    detail: 'Reports · Ratings · Resolution',
+    eyebrow: 'Tín hiệu người học',
+    title: 'Phản hồi từ người học',
+    description: 'Lọc báo lỗi và đánh giá từ người học để xác minh nội dung trước khi chỉnh bài đọc hoặc đáp án.',
+    detail: 'Báo lỗi · Đánh giá · Xử lý',
     href: '/admin/feedback?skill=reading',
     status: 'NATIVE',
     statusClass: 'is-live',
@@ -45,13 +47,24 @@ const workspaces = [
 ] as const;
 
 export default function AdminReadingPage() {
+  if (process.env.ADMIN_FRAME_V2 === '1') {
+    return (
+      <aver-admin-chrome active="reading">
+        <AdminAccessGate>
+          <Suspense fallback={<div className="adm-access-state adm-access-state--loading" role="status">Đang mở nội dung Reading…</div>}>
+            <ContentSkillPage skill="reading" />
+          </Suspense>
+        </AdminAccessGate>
+      </aver-admin-chrome>
+    );
+  }
   return (
     <aver-admin-chrome active="reading">
       <AdminAccessGate>
         <main className="rdh-shell">
           <header className="rdh-hero">
             <div className="rdh-hero__copy">
-              <p className="rdh-eyebrow">Reading · Operations</p>
+              <p className="rdh-eyebrow">Reading · Vận hành</p>
               <h1>Reading workspace</h1>
               <p className="rdh-subtitle">
                 Một điểm vào để chuẩn bị nội dung, kiểm chứng kết quả và xử lý tín hiệu
@@ -65,15 +78,15 @@ export default function AdminReadingPage() {
 
           <section className="rdh-flow" aria-labelledby="reading-flow-title">
             <div className="rdh-flow__intro">
-              <span className="adm-status-pill is-live">QUALITY LOOP</span>
+              <span className="adm-status-pill is-live">VÒNG CHẤT LƯỢNG</span>
               <div>
                 <h2 id="reading-flow-title">Từ nội dung đến bằng chứng</h2>
-                <p>Đi theo đúng luồng để mỗi chỉnh sửa đều bắt đầu từ passage thật và dữ liệu thật.</p>
+                <p>Đi theo đúng luồng để mỗi chỉnh sửa đều bắt đầu từ bài đọc thật và dữ liệu thật.</p>
               </div>
             </div>
             <ol className="rdh-flow__steps" aria-label="Quy trình vận hành Reading">
-              <li><span>1</span><strong>Chuẩn bị nội dung</strong><small>passage, câu hỏi và đáp án</small></li>
-              <li><span>2</span><strong>Đọc kết quả</strong><small>attempt, band và kỹ năng</small></li>
+              <li><span>1</span><strong>Chuẩn bị nội dung</strong><small>bài đọc, câu hỏi và đáp án</small></li>
+              <li><span>2</span><strong>Đọc kết quả</strong><small>lượt làm, band và kỹ năng</small></li>
               <li><span>3</span><strong>Xử lý phản hồi</strong><small>xác minh rồi mới chỉnh sửa</small></li>
             </ol>
           </section>
@@ -84,7 +97,7 @@ export default function AdminReadingPage() {
                 <p className="rdh-eyebrow">Công cụ vận hành</p>
                 <h2 id="reading-workspaces-title">Bạn cần xử lý phần nào?</h2>
               </div>
-              <p>Content, Analytics và Feedback đều chạy native; trang HTML cũ chỉ còn là mốc rollback trực tiếp.</p>
+              <p>Content, Analytics và Feedback đều chạy native; trang HTML cũ chỉ còn là mốc khôi phục trực tiếp.</p>
             </div>
             <div className="rdh-grid">
               {workspaces.map((item) => (

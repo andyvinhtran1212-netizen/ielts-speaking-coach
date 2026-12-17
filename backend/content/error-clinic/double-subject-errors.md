@@ -2,12 +2,7 @@
 title: Double Subject Errors — Lỗi lặp chủ ngữ
 slug: double-subject-errors
 category: error-clinic
-summary: 'Trong văn viết trung tính, tránh lặp danh từ và đại từ cho cùng chủ ngữ
-  của một mệnh đề, như "My father he works hard." Phân biệt lỗi này với header
-  giới thiệu chủ đề ngoài mệnh đề, như "My father, he works hard", có thể tự nhiên
-  trong hội thoại khi ngữ cảnh và ngắt giọng phù hợp.
-
-  '
+summary: 'Lỗi lặp chủ ngữ là dùng cả danh từ lẫn đại từ cho cùng một chủ ngữ, như "My father he works hard". Bài giải thích vì sao người Việt hay mắc, cách phân biệt với lối nói nêu chủ đề trong hội thoại, ba cách sửa và các lỗi hay gặp khi thêm thông tin.'
 level: beginner
 tags:
 - error-clinic
@@ -33,7 +28,7 @@ compare_with:
 - wrong-pronoun-reference
 order: 18
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -59,183 +54,227 @@ anchors:
     location: '## Cách sửa nhanh'
     type: section
   - id: double-subject-errors.loi-thuong-gap-khi-them-thong-tin
-    location: '## Lỗi thường gặp khi thêm thông tin'
+    location: '### Lỗi 4: Lặp chủ ngữ khi thêm thông tin'
     type: pitfall
   - id: double-subject-errors.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: double-subject-errors-fig-translate
+    type: figure
+    figure: role-translation
+    title: Một chủ ngữ cho một mệnh đề
+    caption_vi: tiếng Việt có thể nêu chủ đề rồi nhắc lại bằng đại từ; câu viết tiếng Anh chỉ giữ một chủ ngữ
+    alt_vi: Câu tiếng Việt Ba tôi, ông ấy làm việc rất chăm chỉ được đặt cạnh câu tiếng Anh My father works very hard. Ba tôi và ông ấy cùng ứng với một chủ ngữ My father; làm việc ứng với works; rất chăm chỉ ứng với very hard.
+    lang: en
+    rows:
+      - role: S
+        en: My father
+        vi: Ba tôi, ông ấy
+      - role: V
+        en: works
+        vi: làm việc
+      - role: A
+        en: very hard
+        vi: rất chăm chỉ
+  - id: double-subject-errors-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba câu lặp chủ ngữ hay gặp
+    alt_vi: Ba cặp câu sai và đúng. My mother she is a teacher sửa thành My mother is a teacher. Technology it has changed our lives sửa thành Technology has changed our lives. My brother he works in Hanoi sửa thành My brother works in Hanoi.
+    lang: en
+    pairs:
+      - wrong:
+          before: "My mother"
+          error: "she"
+          after: "is a teacher."
+        right:
+          fix: "My mother"
+          after: "is a teacher."
+        reason_vi: My mother đã là chủ ngữ, bỏ she.
+      - wrong:
+          before: "Technology"
+          error: "it"
+          after: "has changed our lives."
+        right:
+          fix: "Technology"
+          after: "has changed our lives."
+        reason_vi: Technology đã là chủ ngữ, bỏ it.
+      - wrong:
+          before: "My brother"
+          error: "he"
+          after: "works in Hanoi."
+        right:
+          fix: "My brother"
+          after: "works in Hanoi."
+        reason_vi: My brother đã là chủ ngữ, bỏ he.
+  - id: double-subject-errors-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Câu viết gọn
+    prompt: Câu nào đúng trong một bài viết?
+    options:
+      - text: My hometown it is famous for its seafood.
+        feedback: Chưa đúng. My hometown và it cùng chỉ một chủ ngữ; chỉ giữ một.
+      - text: My hometown is famous for its seafood.
+        feedback: Đúng. Mệnh đề chỉ có một chủ ngữ là My hometown.
+      - text: My hometown, it famous for its seafood.
+        feedback: Chưa đúng. Câu vừa lặp chủ ngữ vừa thiếu động từ is.
+    correct_index: 1
+    kp_anchor: double-subject-errors.cach-sua-nhanh
+  - id: double-subject-errors-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Thêm thông tin về chủ ngữ
+    prompt: Viết lại câu "My best friend, he lives in Hanoi, he loves photography." thành một câu viết đúng.
+    options:
+      - text: My best friend, who lives in Hanoi, loves photography.
+        feedback: Đúng. Mệnh đề quan hệ who lives in Hanoi thêm thông tin mà không lặp chủ ngữ.
+      - text: My best friend, he lives in Hanoi and loves photography.
+        feedback: Chưa đúng. Vẫn còn he lặp lại chủ ngữ My best friend.
+      - text: My best friend lives in Hanoi, he loves photography.
+        feedback: Chưa đúng. Hai mệnh đề độc lập nối chỉ bằng dấu phẩy; cần and hoặc tách câu.
+    correct_index: 0
+    kp_anchor: double-subject-errors.loi-thuong-gap-khi-them-thong-tin
+  - id: double-subject-errors-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Nhận ra nguyên nhân
+    prompt: Vì sao người Việt hay viết "This problem it needs to be solved"?
+    options:
+      - text: Vì dịch thẳng lối nói "Vấn đề này, nó cần được giải quyết".
+        feedback: Đúng. Tiếng Việt hay nêu chủ đề rồi nhắc lại bằng đại từ; câu viết tiếng Anh chỉ cần một chủ ngữ.
+      - text: Vì tiếng Anh bắt buộc có đại từ sau danh từ chủ ngữ.
+        feedback: Chưa đúng. Tiếng Anh không có quy tắc này; danh từ tự làm chủ ngữ được.
+    correct_index: 0
+    kp_anchor: double-subject-errors.tai-sao-nguoi-viet-mac-loi-nay
 ---
 
 <!-- anchor: double-subject-errors.tom-tat -->
 ## Tóm tắt
 
-Các ví dụ cần sửa dưới đây là câu văn viết trung tính, không có chủ ý giới thiệu chủ đề bằng ngắt giọng.
+Đọc bài này khi bạn hay viết một danh từ rồi thêm *he, she, it, they* cho cùng chủ ngữ đó. Trong câu viết, mỗi mệnh đề chỉ có **một chủ ngữ**: giữ danh từ hoặc giữ đại từ, không giữ cả hai.
 
-| ❌ Lặp subject trong văn viết trung tính | ✅ Câu viết gọn |
-|--------------------|-----------------|
-| "My father he works very hard." | "My father works very hard." / "He works very hard." |
-| "This problem it needs to be solved." | "This problem needs to be solved." / "It needs to be solved." |
-| "The government they should invest more." | "The government should invest more." / "They should invest more." |
-| "My country it is very beautiful." | "My country is very beautiful." / "It is very beautiful." |
-
----
+| Sai trong câu viết | Đúng |
+|--------------------|------|
+| *My father he works very hard.* | *My father works very hard.* / *He works very hard.* |
+| *This problem it needs to be solved.* | *This problem needs to be solved.* |
+| *The government they should invest more.* | *The government should invest more.* |
 
 <!-- anchor: double-subject-errors.tai-sao-nguoi-viet-mac-loi-nay -->
 ## Tại sao người Việt mắc lỗi này?
 
-Trong tiếng Việt, cách nói nhấn mạnh chủ đề thường dùng cấu trúc:
+Tiếng Việt hay nêu chủ đề trước rồi nhắc lại bằng đại từ để nhấn mạnh: "Ba tôi, ông ấy làm việc rất chăm chỉ", "Vấn đề này, nó cần được giải quyết". Dịch thẳng cấu trúc "danh từ + đại từ + động từ" sang tiếng Anh sẽ tạo ra lỗi lặp chủ ngữ.
 
-> "Ba tôi, ông ấy làm việc rất chăm chỉ."
-> "Vấn đề này, nó cần phải được giải quyết."
+<!-- learning-block: double-subject-errors-fig-translate -->
 
-Khi dịch thẳng cấu trúc "danh từ + đại từ + động từ" vào một mệnh đề văn viết trung tính, người học có thể tạo ra lỗi double subject:
+Trong hội thoại thân mật, người bản ngữ đôi khi cũng nói *My father, he works very hard*, với một quãng ngắt sau *My father*. Đây là cách nêu chủ đề (header) của văn nói. Trong bài viết và khi muốn nói chuẩn, hãy dùng *My father works very hard*.
 
-> ❌ "My father he works very hard." ← cần sửa trong câu viết trung tính
+## Lỗi người Việt hay gặp
 
-Trong câu viết này, chọn **My father** hoặc **he** làm chủ ngữ. Trong hội thoại, **My father, he works very hard** có thể gồm header **My father** ở ngoài mệnh đề và chủ ngữ **he** ở trong mệnh đề. Dấu phẩy có thể ghi lại ngắt giọng; riêng dấu phẩy không đủ để xác định ý định của người nói.
+### Lỗi 1: Danh từ + he, she, it, they
 
-Nguồn: [Cambridge — Headers and tails](https://dictionary.cambridge.org/grammar/british-grammar/headers-and-tails). Cấu trúc này thường gặp trong nói và hiếm trong viết; không nên tự chấm sai mọi câu có danh từ rồi đại từ cùng chỉ một người/vật.
+- **Sai:** *My mother she is a teacher.* / *The students they were very excited.*
+- **Đúng:** *My mother is a teacher.* / *The students were very excited.*
+- **Vì sao:** Danh từ đã làm chủ ngữ. Thêm đại từ là có hai chủ ngữ cho một động từ.
 
----
+### Lỗi 2: Danh từ tập thể + they
 
-## CÁC TRƯỜNG HỢP PHỔ BIẾN
+- **Sai:** *My family they are very supportive.* / *The team they won the match.*
+- **Đúng:** *My family is very supportive.* / *The team won the match.*
+- **Vì sao:** Chọn một trong hai: *My family is...* hoặc *They are...* khi đã nhắc gia đình ở câu trước.
 
-Các bảng sau luyện cách biên tập **văn viết trung tính**. Khi nghe một phát ngôn, cần xét ngữ cảnh, ngắt giọng và cách tổ chức chủ đề trước khi kết luận có lỗi.
+### Lỗi 3: Cụm danh từ dài + it
 
-### Trường hợp 1: Danh từ + he/she/it/they
+- **Kém tự nhiên:** *The rapid increase in the number of cars, it has led to serious air pollution.*
+- **Đúng:** *The rapid increase in the number of cars has led to serious air pollution.*
+- **Vì sao:** Chủ ngữ dài làm người viết tưởng cần "nhắc lại" bằng *it*. Kiểu nêu chủ đề có dấu phẩy này chỉ gặp trong văn nói thân mật; trong bài viết, cả cụm là một chủ ngữ, nên đi thẳng tới động từ.
 
-| ❌ Sai | ✅ Đúng (dùng danh từ) | ✅ Đúng (dùng đại từ) |
-|--------|----------------------|---------------------|
-| "My mother she is a teacher." | "My mother is a teacher." | "She is a teacher." |
-| "The teacher he explained everything clearly." | "The teacher explained everything clearly." | "He explained everything clearly." |
-| "Technology it has changed our lives." | "Technology has changed our lives." | "It has changed our lives." |
-| "The students they were very excited." | "The students were very excited." | "They were very excited." |
-| "My city it is quite crowded." | "My city is quite crowded." | "It is quite crowded." |
+<!-- anchor: double-subject-errors.loi-thuong-gap-khi-them-thong-tin -->
+### Lỗi 4: Lặp chủ ngữ khi thêm thông tin
 
-### Trường hợp 2: Đại từ + đại từ khác (hiếm gặp hơn)
+- **Sai:** *My best friend, he lives in Hanoi, he loves photography.*
+- **Đúng:** *My best friend, **who lives in Hanoi**, loves photography.*
+- **Vì sao:** Câu sai vừa lặp chủ ngữ vừa nối hai mệnh đề bằng dấu phẩy. Dùng mệnh đề quan hệ để thêm thông tin.
 
-| ❌ Sai | ✅ Đúng |
-|--------|---------|
-| "It, this is a problem." | "This is a problem." |
-| "They, these people need help." | "These people need help." / "They need help." |
+Thêm hai ví dụ cùng kiểu:
 
-### Trường hợp 3: Danh từ tập thể + they
+- **Sai:** *The main problem, it is the lack of funding, it affects everything.*
+- **Đúng:** *The main problem, **which is a lack of funding**, affects everything.*
+- **Sai:** *People in big cities, they often face high costs, they also deal with pollution.*
+- **Đúng:** *People in big cities often face high costs **and** pollution.*
 
-| ❌ Sai | ✅ Đúng |
-|--------|---------|
-| "The government they are responsible." | "The government is responsible." / "They are responsible." |
-| "My family they are very supportive." | "My family is very supportive." / "They are very supportive." |
-| "The team they won the match." | "The team won the match." / "They won the match." |
-
----
+<!-- learning-block: double-subject-errors-fig-errors -->
 
 ## Phân biệt appositive và header
 
-**Appositive** là danh từ/cụm danh từ bổ sung thông tin cho một danh từ. **Header** giới thiệu chủ đề ngoài mệnh đề, rồi mệnh đề có thể dùng đại từ nhắc lại chủ đề ấy.
+**Appositive** (đồng vị ngữ) là cụm danh từ đứng giữa hai dấu phẩy để giải thích thêm cho chủ ngữ. Câu vẫn chỉ có một chủ ngữ:
 
-**Appositive (đúng):**
-> "My father, **a retired engineer**, works very hard." ← danh từ bổ nghĩa, không phải đại từ
+- *My father, **a retired engineer**, works very hard.* Đúng.
 
-**Header trong hội thoại (có thể phù hợp):**
-> "My father, **he** works very hard." ← **My father** là chủ đề; **he** là chủ ngữ của mệnh đề theo sau
+**Header** là chủ đề nêu ra trước, rồi đại từ làm chủ ngữ thật của mệnh đề. Chỉ gặp trong văn nói thân mật:
 
-**Cách phân biệt:** Trong ví dụ appositive, **a retired engineer** giải thích **my father**. Trong ví dụ header, **he works very hard** là mệnh đề hoàn chỉnh. Không dùng quy tắc “có đại từ là sai”; với văn viết trung tính, mặc định chọn **My father works very hard**.
+- *My father, **he** works very hard.* Dùng được khi nói chuyện, không dùng trong bài viết.
 
----
-
-## Ảnh hưởng trong Speaking và Writing
-
-### Speaking:
-Cần phân biệt lỗi mất kiểm soát cấu trúc với header có chức năng giao tiếp. Header có thể tự nhiên trong hội thoại; không có quy tắc trừ band tự động chỉ vì một phát ngôn có danh từ và đại từ cùng chỉ chủ đề.
-
-- “My hometown, it is a small city near the coast” có thể là header + mệnh đề trong hội thoại, với ngắt giọng; mặc định văn viết gọn dùng câu dưới.
-- ✅ "My hometown is a small city near the coast."
-- ✅ "It's a small city near the coast." *(nếu đã nhắc hometown trước đó)*
-
-### Writing:
-Trong IELTS Writing với văn phong trung tính/học thuật, ưu tiên câu gọn. Ví dụ biên tập dưới đây tránh cách tổ chức chủ đề của hội thoại; nhãn cần sửa áp dụng cho mục tiêu văn viết này:
-
-- ❌ "The rapid increase in urbanisation, it has led to serious environmental problems."
-- ✅ "The rapid increase in urbanisation has led to serious environmental problems."
-- ✅ "Rapid urbanisation has led to serious environmental problems."
-
----
+Cách nhận: phần giữa hai dấu phẩy là **danh từ** giải thích thì là appositive; sau dấu phẩy là **đại từ + động từ** thì là header.
 
 <!-- anchor: double-subject-errors.cach-sua-nhanh -->
 ## Cách sửa nhanh
 
-Khi cần biên tập một câu lặp chủ ngữ trong văn viết trung tính, có **3 cách sửa**. Không bắt buộc áp dụng các cách này cho mọi header trong hội thoại.
-
 ### Cách 1: Giữ danh từ, bỏ đại từ
-> ❌ "My sister she studies medicine."
-> ✅ "My sister studies medicine."
 
-### Cách 2: Giữ đại từ, bỏ danh từ (nếu ngữ cảnh đã rõ)
-> ✅ "She studies medicine."
+- **Sai:** *My sister she studies medicine.*
+- **Đúng:** *My sister studies medicine.*
+
+### Cách 2: Giữ đại từ, bỏ danh từ
+
+Chỉ dùng khi câu trước đã nói rõ người hay vật đó: *I have an older sister. **She** studies medicine.*
 
 ### Cách 3: Đổi cấu trúc câu
-> ✅ "As for my sister, she is studying medicine." *(dùng "as for" để giới thiệu topic, rồi dùng pronoun)*
-> ✅ "My sister, who studies medicine, ..." *(dùng relative clause)*
 
----
+- *As for my sister, she is studying medicine.* (dùng *as for* để nêu chủ đề, rồi mới dùng đại từ)
+- *My sister, **who** studies medicine, wants to work abroad.* (dùng mệnh đề quan hệ)
 
-<!-- anchor: double-subject-errors.loi-thuong-gap-khi-them-thong-tin -->
-## Lỗi thường gặp khi thêm thông tin
+## Dùng trong IELTS
 
-Khi người học thêm thông tin, câu viết có thể vừa lặp chủ ngữ vừa nối các mệnh đề độc lập bằng dấu phẩy. Các bản biên tập dưới đây xử lý cả cấu trúc mệnh đề và liên kết ý:
+### Speaking Part 1
 
-| ❌ Sai | ✅ Đúng |
-|--------|---------|
-| "My best friend, he lives in Hanoi, he loves photography." | "My best friend, who lives in Hanoi, loves photography." |
-| "The main problem, it is the lack of funding, it affects everything." | "The main problem, which is a lack of funding, affects everything." |
-| "People in big cities, they often face high costs, they also deal with pollution." | "People in big cities often face high costs and pollution." |
+Khi bắt đầu trả lời về quê hương hay gia đình, nhiều bạn nói *My hometown, it is...*. Nói thẳng sẽ gọn và rõ hơn:
 
----
+- *My hometown is a small city near the coast.*
+- *It's a small city near the coast.* (khi câu hỏi đã nhắc *your hometown*)
 
-## Bài tập luyện
+### Writing Task 2
 
-### Biên tập thành văn viết trung tính:
+Văn học thuật cần câu gọn. Soát kỹ câu có chủ ngữ dài:
 
-Giữ thông tin chính, dùng một chủ ngữ trong mỗi mệnh đề và tránh nối hai mệnh đề độc lập chỉ bằng dấu phẩy. Đây là bài luyện văn viết; không kết luận mọi phát ngôn có header đều sai.
+- **Kém tự nhiên:** *Young people today, they prefer online communication.* (kiểu nêu chủ đề của văn nói; bài viết dùng dạng chuẩn)
+- **Đúng:** *Young people today prefer online communication.*
+- *Rapid urbanisation has led to serious environmental problems.*
 
-1. "My brother he is studying at university in Ho Chi Minh City."
-2. "This issue it requires immediate attention from the government."
-3. "Young people today they prefer using technology for communication."
-4. "My country it has a rich cultural heritage."
-5. "The environment it is one of the most important topics in the world right now."
-6. "The teacher, she explained the grammar rules very clearly, she also gave us exercises."
+## Tự kiểm tra
 
-### Đáp án:
+<!-- learning-block: double-subject-errors-check-1 -->
 
-1. "My brother **is** studying at university in Ho Chi Minh City." *(bỏ "he")*
-2. "This issue requires immediate attention from the government." *(bỏ "it")*
-3. "Young people today prefer using technology for communication." *(bỏ "they")*
-4. "My country has a rich cultural heritage." *(bỏ "it")*
-5. "The environment is one of the most important topics in the world right now." *(bỏ "it")*
-6. "The teacher explained the grammar rules very clearly and also gave us exercises." *(giữ cả hai hành động, nối hai vị ngữ bằng and)*
+<!-- learning-block: double-subject-errors-check-2 -->
 
----
+<!-- learning-block: double-subject-errors-check-3 -->
+
+**Câu 4. Sửa ba câu sau thành câu viết đúng, viết ra giấy trước rồi mới đọc đáp án.**
+
+1. *My brother he is studying at a university in Ho Chi Minh City.*
+2. *This issue it requires immediate attention from the government.*
+3. *The teacher, she explained the rules clearly, she also gave us exercises.*
+
+Đáp án: 1. *My brother is studying at a university in Ho Chi Minh City.* 2. *This issue requires immediate attention from the government.* 3. *The teacher explained the rules clearly and also gave us exercises.* Câu 3 giữ cả hai hành động, nối hai vị ngữ bằng *and*.
 
 <!-- anchor: double-subject-errors.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-```
-VĂN VIẾT TRUNG TÍNH: tránh danh từ + đại từ lặp cùng chủ ngữ trong mệnh đề.
-
-VÍ DỤ LỖI:
-❌ "My father he works hard."
-❌ "Technology it has changed lives."
-❌ "The government they should act."
-
-3 CÁCH SỬA:
-1. Giữ danh từ, bỏ đại từ:
-   ✅ "My father works hard."
-2. Giữ đại từ (nếu ngữ cảnh rõ):
-   ✅ "He works hard."
-3. Đổi cấu trúc:
-   ✅ "My father, who works very hard, ..."
-
-HỘI THOẠI: "My father, he works hard" có thể là header + mệnh đề.
-Xét ngữ cảnh và ngắt giọng; không tự coi header là lỗi.
-Mặc định khi viết câu trung tính: "My father works hard."
-```
+- Mỗi mệnh đề chỉ một chủ ngữ: *My father works hard*, không phải *My father he works hard*.
+- Chủ ngữ dài vẫn là một chủ ngữ; đừng thêm *it* sau dấu phẩy.
+- Ba cách sửa: bỏ đại từ, bỏ danh từ (khi ngữ cảnh rõ), hoặc dùng *as for* hay mệnh đề quan hệ.
+- Appositive (danh từ giữa hai dấu phẩy) là đúng; header (*My father, he...*) chỉ dùng trong văn nói thân mật.

@@ -79,6 +79,8 @@
   --av2-account-menu-w: 288px;
   --av2-sidebar-row: 36px;
   --av2-sidebar-row-phone: 44px;
+  /* FocusShell sets this on <html> to its bottom strip height (px). */
+  --av2-focus-bottom-h: 0px;
 
   /* Stacking. */
   --av2-z-sticky: 10;

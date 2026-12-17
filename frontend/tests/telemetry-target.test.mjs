@@ -154,10 +154,12 @@ test('Web Vitals: the root layout gates the server API base with the same rule',
   assert.equal(vitalsBase(PROD.apiBase, 'development'), null);
 });
 
-test('landing page_view uses the same rule before posting', () => {
-  const landing = read('app/(marketing)/landing-behavior.tsx');
-  const guard = landing.indexOf('if (!allowsTelemetryTarget(apiBase, {');
-  const post = landing.indexOf("fetch(apiBase + '/api/analytics/events'");
-  assert.ok(guard !== -1 && post !== -1 && guard < post, 'guard must precede the page_view fetch');
-  assert.match(landing.slice(guard, post), /environment: rc\?\.environment,\s+hostname: location\.hostname,/);
+test('landing page_view goes through the shared beacon, which carries the same rule', () => {
+  // G05-T03: the home page has no page_view code of its own. Its layout mounts
+  // the shared beacon, and analytics-beacon.js holds the ES5 copy of the guard
+  // (checked above), so the landing cannot post to production from a local build.
+  const layout = read('app/(marketing)/layout.tsx');
+  assert.match(layout, /<NextPageViewBeacon \/>/);
+  assert.doesNotMatch(layout, /\/api\/analytics\/events/, 'no second page_view poster on the landing');
+  assert.match(BEACON, /if \(!allowsTarget\(window\.api\.base\)\) return;/);
 });

@@ -53,9 +53,12 @@ test('only remaining executable consumers opt in to the Lucide global', () => {
 });
 
 test('the public landing is native SVG and does not opt back into the UMD bundle', () => {
+  // G05-T03: the home page draws its icons with components/ui Icon and its one
+  // illustration (Hình 1) as inline SVG; the six Lucide skill icons left with
+  // the retired landing.
   assert.doesNotMatch(read('app', '(marketing)', 'layout.tsx'), /lucide\.min\.js/);
-  assert.doesNotMatch(read('app', '(marketing)', 'page.tsx'), /data-lucide/);
-  for (const icon of ['mic', 'pencil-line', 'book-marked', 'headphones', 'library', 'book-open']) {
-    assert.match(read('app', '(marketing)', 'page.tsx'), new RegExp(`lucide-\\$\\{name\\}|name="${icon}"`));
+  for (const file of ['page.tsx', 'home-faq.tsx']) {
+    assert.doesNotMatch(read('app', '(marketing)', file), /data-lucide|window\.lucide/, file);
   }
+  assert.match(read('app', '(marketing)', 'page.tsx'), /<svg[\s\S]*?role="img"/, 'Hình 1 is an inline SVG with a text alternative');
 });

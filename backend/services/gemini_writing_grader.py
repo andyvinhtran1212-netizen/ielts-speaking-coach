@@ -31,8 +31,10 @@ from typing import Optional
 import httpx
 import google.generativeai as genai
 from google.generativeai.types import GenerationConfig
+from pydantic import ValidationError
 
 from config import settings
+from services.writing_word_count import writing_word_count
 from models.writing_feedback import (
     GeneratedWritingFeedback,
     GraderConfig,
@@ -40,6 +42,7 @@ from models.writing_feedback import (
     GradingTier,
     Pass2Refinement,
     Pass3Rewrites,
+    WordToUpgradeItem,
     WritingFeedback,
     WritingFeedbackDeep,
 )
@@ -293,6 +296,9 @@ class GeminiWritingGrader:
         # singleton and a cached tier would lock all subsequent calls.
         loader = get_prompt_loader()
         tier = config.grading_tier
+
+        from services.rate_limit import enforce_ai_kill_switch
+        enforce_ai_kill_switch("writing_grading", work_saved=True)
 
         if tier == GradingTier.STANDARD:
             result = await self._grade_standard(config, loader)
@@ -850,11 +856,11 @@ class GeminiWritingGrader:
         # Bug-2 fix — authoritative body word count. The model is told to USE
         # this number for the Rule 2 word-count caps and NOT to count words
         # itself (LLMs tokenize → under-count → unfair Task Response/Achievement
-        # penalty). Fallback to a local split() count if a direct caller omits it.
+        # penalty). Fallback to writing_word_count() if a direct caller omits it.
         wc = (
             config.word_count
             if config.word_count is not None
-            else len((config.essay_text or "").split())
+            else writing_word_count(config.essay_text)
         )
         parts.append(
             f"## Số từ (đã đếm chính xác)\n{wc} từ.\n"
@@ -986,7 +992,7 @@ class GeminiWritingGrader:
         Sprint 19.3.5 — `image` (bytes, mime_type) is sent as a multimodal
         inline Part alongside the text when present (Task 1 Academic chart).
         The legacy google.generativeai SDK accepts a `[text, {mime_type,
-        data}]` contents list (verified on 0.8.3).
+        data}]` contents list (verified on 0.8.6).
 
         Robustness: when `parse_schema` is set, the response is VALIDATED against
         it inside the retry loop (parse → discard). A parse failure (truncated /
@@ -1471,8 +1477,20 @@ class GeminiWritingGrader:
         parsed = self._parse_response(text, schema=schema)
         if source_essay is None:
             return text, {}
-        report = validate_writing_grounding(parsed, source_essay, task_type=task_type,
+        ss = getattr(parsed, "sentenceStructureAnalysis", None)
+        examples_proxy = isinstance(ss, dict) and "examples" in ss and "sentenceUpgrades" not in ss
+        target = parsed.model_copy(deep=True) if examples_proxy else parsed
+        if examples_proxy:
+            target.sentenceStructureAnalysis["sentenceUpgrades"] = target.sentenceStructureAnalysis.pop("examples")
+        report = validate_writing_grounding(target, source_essay, task_type=task_type,
                                             prompt_text=prompt_text)
+        if examples_proxy:
+            kept_examples = target.sentenceStructureAnalysis.pop("sentenceUpgrades", [])
+            if kept_examples:
+                target.sentenceStructureAnalysis["examples"] = kept_examples
+            elif not target.sentenceStructureAnalysis:
+                target.sentenceStructureAnalysis = None
+            parsed = target
         if report.dropped:
             logger.warning("[grader] dropped %d ungrounded item(s): %s",
                            len(report.dropped), ", ".join(report.dropped))
@@ -1578,7 +1596,15 @@ class GeminiWritingGrader:
         try:
             data, _ = json.JSONDecoder(strict=False).raw_decode(response_text, first)
         except json.JSONDecodeError as e:
-            raise InvalidJSONError(f"JSON parse failed: {e}") from e
+            json_slice = response_text[first:]
+            cleaned = self._strip_trailing_json_commas(json_slice)
+            if cleaned != json_slice:
+                try:
+                    data, _ = json.JSONDecoder(strict=False).raw_decode(cleaned, 0)
+                except json.JSONDecodeError as e2:
+                    raise InvalidJSONError(f"JSON parse failed: {e2}") from e2
+            else:
+                raise InvalidJSONError(f"JSON parse failed: {e}") from e
 
         self._coerce_wrapped_list_shapes(data)
 
@@ -1616,25 +1642,156 @@ class GeminiWritingGrader:
         }
 
     @staticmethod
-    def _coerce_wrapped_list_shapes(data: dict) -> None:
-        """Tolerate the common LLM mistake of emitting a wrapped-list dict field
-        as a bare list. `sentenceStructureAnalysis` ({sentenceUpgrades: [...]})
-        and `lexicalAnalysis` ({wordsToUpgrade: [...]}) are dict-typed in
-        WritingFeedback; Gemini sometimes drops the wrapper and returns the
-        inner list directly, which fails validation and sinks the whole grading.
-        Wrap a bare list back into its canonical key in-place. No-op for the
-        correct dict shape, for None, or for the Phase-1.5c structured shape.
+    def _strip_trailing_json_commas(text: str) -> str:
+        """Remove trailing commas after a value and before `}`/`]` outside strings."""
+        out: list[str] = []
+        in_string = False
+        escaped = False
+        prev_sig: str | None = None
+        n = len(text)
+        for i, ch in enumerate(text):
+            if in_string:
+                out.append(ch)
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                    prev_sig = '"'
+                continue
+            if ch == '"':
+                in_string = True
+                out.append(ch)
+                continue
+            if ch == "," and prev_sig not in (None, "{", "[", ","):
+                j = i + 1
+                while j < n and text[j] in " \t\r\n":
+                    j += 1
+                if j < n and text[j] in "}]":
+                    continue
+            out.append(ch)
+            if ch not in " \t\r\n":
+                prev_sig = ch
+        return "".join(out)
 
-        Surfaced when sentenceStructureAnalysis turned on at L3 (Sprint W-L3),
-        but the fragility was always present at L4/L5 — this hardens both.
+    @staticmethod
+    def _valid_lexical_items(raw: object) -> list[dict]:
+        """Validate lexical upgrade dicts against WordToUpgradeItem, dropping blank or invalid rows."""
+        if not isinstance(raw, list):
+            return []
+        valid: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                validated = WordToUpgradeItem.model_validate(item)
+            except ValidationError:
+                continue
+            if not validated.original.strip() or not validated.context.strip():
+                continue
+            suggestions = [s for s in validated.suggestions if s.strip()]
+            if not suggestions:
+                continue
+            dumped = validated.model_dump()
+            dumped["suggestions"] = suggestions
+            valid.append(dumped)
+        return valid
+
+    @staticmethod
+    def _valid_sentence_upgrade_rows(raw: object, *, require_both: bool = True) -> list[dict]:
+        """Retain sentence upgrade/example dicts with valid non-blank string fields."""
+        if not isinstance(raw, list):
+            return []
+        valid: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            cleaned = {
+                key: val
+                for key in ("original", "rewritten", "improved", "upgraded", "explanation", "technique")
+                if isinstance((val := item.get(key)), str) and val.strip()
+            }
+            if "rewritten" not in cleaned and "improved" not in cleaned and "upgraded" in cleaned:
+                cleaned["rewritten"] = cleaned["upgraded"]
+            has_rewrite = "rewritten" in cleaned or "improved" in cleaned or "upgraded" in cleaned
+            if ("original" in cleaned and has_rewrite) if require_both else ("original" in cleaned or has_rewrite):
+                valid.append(cleaned)
+        return valid
+
+    @staticmethod
+    def _valid_common_issues(raw: object) -> list[dict]:
+        """Retain Phase-1.5c common_issues entries with valid pattern/count/examples types."""
+        if not isinstance(raw, list):
+            return []
+        valid: list[dict] = []
+        for issue in raw:
+            if not isinstance(issue, dict):
+                continue
+            pattern = issue.get("pattern")
+            if not isinstance(pattern, str) or not pattern.strip():
+                continue
+            cleaned: dict = {"pattern": pattern}
+            count = issue.get("count")
+            if isinstance(count, (int, float)) and not isinstance(count, bool):
+                cleaned["count"] = count
+            examples = issue.get("examples")
+            if isinstance(examples, list):
+                valid_examples = [e for e in examples if isinstance(e, str) and e.strip()]
+                if valid_examples:
+                    cleaned["examples"] = valid_examples
+            valid.append(cleaned)
+        return valid
+
+    @classmethod
+    def _coerce_wrapped_list_shapes(cls, data: dict) -> None:
+        """Normalize wrapped-list sections and drop unusable shapes before validation.
+
+        Matches every downstream consumer (`WordToUpgradeItem`, `writing_render.py`
+        `sentenceUpgrades`/`examples`, `writing_word_exporter.py` Phase-1.5c fields,
+        `writing_feedback_grounding.py`, `writing_feedback_consistency.py`) so invalid
+        rows/scalars are filtered cleanly without rejecting valid grading passes or
+        masking missing L3–L5 sections from `validate_level_coverage`.
         """
-        for field, inner_key in (
-            ("sentenceStructureAnalysis", "sentenceUpgrades"),
-            ("lexicalAnalysis", "wordsToUpgrade"),
-        ):
-            val = data.get(field)
-            if isinstance(val, list):
-                data[field] = {inner_key: val}
+        if "lexicalAnalysis" in data:
+            lex = data["lexicalAnalysis"]
+            raw_words = lex if isinstance(lex, list) else lex.get("wordsToUpgrade") if isinstance(lex, dict) else None
+            words = cls._valid_lexical_items(raw_words)
+            data["lexicalAnalysis"] = {"wordsToUpgrade": words} if words else None
+
+        if "sentenceStructureAnalysis" in data:
+            ss = data["sentenceStructureAnalysis"]
+            if isinstance(ss, list):
+                upgrades = cls._valid_sentence_upgrade_rows(ss)
+                data["sentenceStructureAnalysis"] = {"sentenceUpgrades": upgrades} if upgrades else None
+            elif isinstance(ss, dict):
+                cleaned: dict = {}
+                for list_key, require_both in (("sentenceUpgrades", True), ("examples", False)):
+                    rows = cls._valid_sentence_upgrade_rows(ss.get(list_key), require_both=require_both)
+                    if rows:
+                        cleaned[list_key] = rows
+                for str_key in ("summary", "complexity_indicator", "current_essay_observation"):
+                    val = ss.get(str_key)
+                    if isinstance(val, str) and val.strip():
+                        cleaned[str_key] = val
+                common_raw = ss.get("common_issues")
+                common = cls._valid_common_issues(common_raw)
+                if common:
+                    cleaned["common_issues"] = common
+                focus = ss.get("focus_theme")
+                if isinstance(focus, dict):
+                    focus_clean = {
+                        fk: fv
+                        for fk in ("title", "why", "this_week_practice")
+                        if isinstance((fv := focus.get(fk)), str) and fv.strip()
+                    }
+                    if focus_clean:
+                        cleaned["focus_theme"] = focus_clean
+                if cleaned and isinstance(common_raw, list) and len(common_raw) == 0 and "common_issues" not in cleaned:
+                    cleaned["common_issues"] = []
+                data["sentenceStructureAnalysis"] = cleaned if cleaned else None
+            else:
+                data["sentenceStructureAnalysis"] = None
 
     @staticmethod
     def _run_cost(served_cost: Optional[float], attempts: list) -> Optional[float]:

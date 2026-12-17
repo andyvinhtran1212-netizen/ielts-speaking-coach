@@ -5,7 +5,7 @@
  * (không đổi một dòng logic nào). Bản Next chạy CHÍNH mã này, không chép lại.
  *
  * KHÔNG tự gọi `initSupabase`: bản legacy gọi ngay trước `mount()`, bản Next để
- * `AuthedShell` lo — cùng khuôn `/js/full-test.js`, `/js/vocab-practice.js`.
+ * `AuthedShell` lo — cùng khuôn `/js/vocab-practice.js`.
  */
   var $ = function (id) { return document.getElementById(id); };
   function showState(name) {
@@ -78,7 +78,7 @@
   async function boot() {
     var sittingId = new URLSearchParams(location.search).get('sitting');
     if (!sittingId) { $('state-error').textContent = 'Thiếu mã lượt thi.'; showState('error'); return; }
-    $('back-link').href = '/mock/result?sitting=' + encodeURIComponent(sittingId);
+    $('back-link').href = '/tests/mock/result?sitting=' + encodeURIComponent(sittingId);
     try {
       var data = await window.api.get('/api/mock-exams/sittings/' + encodeURIComponent(sittingId) + '/result');
       var spk = (data.per_skill_notes || {}).speaking;

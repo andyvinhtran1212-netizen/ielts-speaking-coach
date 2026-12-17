@@ -31,10 +31,10 @@ export function ReadingMiniTestShell({
 
         {/* Library switcher: Vocab ↔ Skill ↔ Full Test ↔ Mini Test. Changed /pages/reading-vocab.html → /reading/vocab */}
         <nav className="rv-libnav" aria-label="Reading libraries">
-          <Link className="rv-libnav__link" href="/reading/vocab">Vocab Reading</Link>
-          <Link className="rv-libnav__link" href="/reading/skill">Skill Practice</Link>
-          <Link className="rv-libnav__link" href="/reading/test">Full Tests</Link>
-          <a className="rv-libnav__link is-active" aria-current="page">Mini Tests</a>
+          <Link className="rv-libnav__link" href="/reading/vocab">Đọc theo từ vựng</Link>
+          <Link className="rv-libnav__link" href="/reading/skill">Luyện theo dạng</Link>
+          <Link className="rv-libnav__link" href="/reading/test">Đề đầy đủ</Link>
+          <a className="rv-libnav__link is-active" aria-current="page">Đề ngắn</a>
         </nav>
 
         {children}

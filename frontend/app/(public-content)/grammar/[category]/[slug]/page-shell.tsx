@@ -17,11 +17,15 @@ import '@/styles/av2/tokens.css';
 import '@/styles/av2/base.css';
 
 import type { GrammarArticleWire } from '@/lib/grammar-api';
+import { grammarArticleBreadcrumbs, splitArticleTitle } from '@/lib/grammar-breadcrumb.mjs';
 import { grammarArticleHref, grammarReturnHref } from '@/lib/grammar-navigation-context.mjs';
 import { CourseLinkLine } from '@/components/library/course-link-line';
 import { ReadingBlock, ReadingLayout, type ReadingTocItem } from '@/components/library/reading-layout';
+import { coursesHref } from '@/lib/public-commerce.mjs';
 import { BackLink, Breadcrumb, Notice } from '@/components/ui';
 import { av2FontClass } from '@/styles/av2/fonts';
+
+import { categoryLabel } from '../../subpage-frame';
 
 import prose from '../../article-prose.module.css';
 import styles from './article.module.css';
@@ -42,12 +46,7 @@ const LEVEL_LABELS: Record<string, string> = {
 };
 
 /** "Passive Voice — Câu bị động" → main + second line; a title without " — " stays one line. */
-export function splitTitle(title: string): { main: string; sub: string | null } {
-  const at = title.indexOf(' — ');
-  if (at <= 0) return { main: title, sub: null };
-  const sub = title.slice(at + 3).trim();
-  return { main: title.slice(0, at).trim(), sub: sub || null };
-}
+export const splitTitle = splitArticleTitle;
 
 /** Minutes from `word_count`; null (line hidden) when the count is missing. */
 export function readingMinutes(wordCount: number | null | undefined): number | null {
@@ -62,19 +61,39 @@ export function formatUpdated(value: string | null | undefined): string | null {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : value;
 }
 
-/** Top-level sections of the article, numbered from 1 (tờ GrammarWikiBai: mục lục theo H2). */
+function isSummarySection(item: TOCItem): boolean {
+  const normalized = (item.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return item.id === 'tom-tat' || normalized === 'tóm tắt';
+}
+
+/** Top-level sections of the article, numbered from 1 while leaving `Tóm tắt` unnumbered. */
 export function articleToc(items: readonly TOCItem[] | null | undefined): ReadingTocItem[] {
   const list = (items || []).filter((item) => item.id && item.name);
   if (list.length === 0) return [];
   const top = Math.min(...list.map((item) => item.depth || 0));
+  let sectionNumber = 0;
   return list
     .filter((item) => (item.depth || 0) === top)
-    .map((item, i) => ({ id: item.id, label: item.name, n: String(i + 1) }));
+    .map((item) => {
+      if (isSummarySection(item)) return { id: item.id, label: item.name };
+      sectionNumber += 1;
+      return { id: item.id, label: item.name, n: String(sectionNumber) };
+    });
 }
 
-function categoryLabel(category: string): string {
-  const words = (category || '').replace(/-/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : '';
+function relevanceNote(
+  speaking: string | null | undefined,
+  writing: string | null | undefined,
+): string | null {
+  const sp = (speaking || '').toLowerCase();
+  const wr = (writing || '').toLowerCase();
+  if (wr === 'high' && sp === 'high') return 'dùng nhiều trong Writing và Speaking';
+  if (wr === 'high') return 'dùng nhiều trong Writing';
+  if (sp === 'high') return 'dùng nhiều trong Speaking';
+  if (wr === 'medium' && sp === 'medium') return 'hữu ích cho Writing và Speaking';
+  if (wr === 'medium') return 'hữu ích cho Writing';
+  if (sp === 'medium') return 'hữu ích cho Speaking';
+  return null;
 }
 
 function compareLabel(otherSlug: string): string {
@@ -91,15 +110,26 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
   const level = article.level ? LEVEL_LABELS[article.level.toLowerCase()] || article.level : null;
   const category = categoryLabel(article.category);
   const categoryHref = `/grammar?category=${encodeURIComponent(article.category)}`;
+  const breadcrumbs = grammarArticleBreadcrumbs({
+    category: article.category,
+    slug: article.slug,
+    title: article.title,
+    categoryText: category,
+  });
 
   const meta = [
+    article.group_number && article.group_article_number
+      ? `Bài ${article.group_number}.${article.group_article_number} trong nhóm ${article.group_number}`
+      : null,
     isUpdating ? 'Đang cập nhật' : null,
     level ? `Trình độ ${level}` : null,
     minutes ? `đọc khoảng ${minutes} phút` : null,
+    relevanceNote(article.speaking_relevance, article.writing_relevance),
     updated ? `cập nhật ${updated}` : null,
   ].filter(Boolean) as string[];
   if (meta.length) meta[0] = meta[0].charAt(0).toUpperCase() + meta[0].slice(1);
 
+  const prerequisites = article.prerequisite_articles || [];
   const nextArticles = (article.next_articles || []).slice(0, 3);
   const related = article.related_pages || [];
   const compareWith = article.compare_with || [];
@@ -114,6 +144,19 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
         {sub ? <span className={styles.subtitle}>{sub}</span> : null}
       </h1>
       <p id="article-meta" className={styles.meta}>{meta.join(' · ')}</p>
+      {prerequisites.length ? (
+        <p id="article-prerequisites" className={styles.prereqs}>
+          Nên đọc trước:{' '}
+          {prerequisites.map((p, index) => (
+            <span key={`${p.category}/${p.slug}`}>
+              {index > 0 ? ', ' : null}
+              <a href={grammarArticleHref(p.category, p.slug, source)} title={p.title}>
+                {splitTitle(p.title).main}
+              </a>
+            </span>
+          ))}
+        </p>
+      ) : null}
       {/* "Lưu bài" for a signed-in reader, the sign-in line for a guest (decided in the browser). */}
       <div id="article-save" className={styles.save}>
         <SaveControl slug={article.slug} />
@@ -122,30 +165,18 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
   );
 
   return (
-    <>
-      {/* The legacy layout's top bar stays until T014 PR (c). */}
-      {/* @ts-ignore custom element registered by the public-content layout */}
-      <aver-chrome active="grammar" />
+    <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
+      <div className={styles.inner}>
+        <div id="breadcrumb">
+          <Breadcrumb items={breadcrumbs} />
+        </div>
+        {returnHref ? (
+          <p className={styles.back}>
+            <BackLink parentLabel="Học & luyện" href={returnHref} />
+          </p>
+        ) : null}
 
-      <div className={`av2-root ${av2FontClass} ${styles.page}`} data-grammar-article="">
-        <div className={styles.inner}>
-          <div id="breadcrumb">
-            <Breadcrumb
-              items={[
-                { label: 'Thư viện', href: '/library' },
-                { label: 'Grammar Wiki', href: '/grammar' },
-                { label: category, href: categoryHref },
-                { label: main },
-              ]}
-            />
-          </div>
-          {returnHref ? (
-            <p className={styles.back}>
-              <BackLink parentLabel="Học & luyện" href={returnHref} />
-            </p>
-          ) : null}
-
-          <main id="article-container" tabIndex={-1} className={styles.main}>
+        <div id="article-container" tabIndex={-1} className={styles.main}>
             <ReadingLayout
               toc={toc}
               header={header}
@@ -222,7 +253,7 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
               ) : null}
 
               <ReadingBlock>
-                <CourseLinkLine href="/" linkLabel="Xem các khoá học">
+                <CourseLinkLine href={coursesHref()} linkLabel="Xem các khoá học">
                   Đọc Grammar Wiki luôn miễn phí. Muốn có bài tập theo thứ tự và bài viết được chấm, cần một khoá học:
                 </CourseLinkLine>
               </ReadingBlock>
@@ -246,9 +277,8 @@ export function ArticleShell({ article, source = '' }: { article: GrammarArticle
                 </ReadingBlock>
               ) : null}
             </ReadingLayout>
-          </main>
+          </div>
         </div>
       </div>
-    </>
   );
 }

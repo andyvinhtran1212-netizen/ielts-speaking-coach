@@ -29,7 +29,9 @@ const codeOnly = (s) => s
   .replace(/\/\/[^\n]*/g, '');
 
 const READING = codeOnly(read('reading-exam.js'));
-const LISTENING = codeOnly(read('listening-test-player.js'));
+// LEGACYJS-0075 K-52f: listening-test-player.js retired; Listening class_item
+// and sitting_id forwarding on Next /listening/test/session is covered in
+// tests/react/listening-player-parity.test.tsx.
 
 describe('reading-exam.js forwards the class item', () => {
   test('it reads class_item off the URL', () => {
@@ -55,31 +57,6 @@ describe('reading-exam.js forwards the class item', () => {
   });
 });
 
-describe('listening-test-player.js forwards the class item', () => {
-  test('every caller uses the defined URL helper', () => {
-    assert.doesNotMatch(
-      LISTENING,
-      /\bclassItemFromUrl\(/,
-      'an unqualified helper typo leaves the Legacy player stuck on loading',
-    );
-  });
-
-  test('it reads class_item off the URL', () => {
-    assert.match(LISTENING, /get\('class_item'\)/);
-  });
-
-  test('the attempt POST carries it', () => {
-    assert.match(
-      LISTENING,
-      /\/attempts`[\s\S]{0,160}?class_item=\$\{encodeURIComponent\(/,
-    );
-  });
-
-  test('free practice sends no empty parameter', () => {
-    assert.match(LISTENING, /classItem\s*\?[\s\S]{0,120}?:\s*''/);
-  });
-});
-
 describe('the RESUME lookup is scoped to the homework too', () => {
   // Resuming is the one path that skips attempt creation, and creation is
   // where the link is stamped. Unscoped, a student opening their homework is
@@ -93,26 +70,6 @@ describe('the RESUME lookup is scoped to the homework too', () => {
       'boot doubles as the resume lookup — it is what the page actually calls',
     );
   });
-
-  test('listening in-progress carries the class item', () => {
-    // The query string is assembled BEFORE the call here, so match the two
-    // halves in the order they actually appear: class_item enters `qs`, and
-    // `qs` is what the in-progress URL appends.
-    assert.match(
-      LISTENING,
-      /class_item=\$\{encodeURIComponent\(classItem\)\}[\s\S]{0,400}?attempts\/in-progress`/,
-    );
-    assert.match(LISTENING, /attempts\/in-progress`\s*\+\s*\(qs \?/);
-  });
-
-  test('listening keeps the mock-sitting scope alongside it', () => {
-    // sitting_id guards a separate, already-shipped invariant (PR #834): a
-    // sealed exam attempt must never be resumed outside the runner. The new
-    // parameter is additive.
-    assert.match(LISTENING, /sitting_id=\$\{encodeURIComponent\(sid\)\}/);
-    assert.match(LISTENING, /filter\(Boolean\)\.join\('&'\)/,
-      'both scopes must be able to apply at once');
-  });
 });
 
 // ── Bài tập theo buổi: mắt xích cuối tới trang làm bài ───────────────────────
@@ -123,11 +80,11 @@ describe('mở bài tập theo buổi', () => {
   test('nhận bank_id thì đi thẳng tới trang bài tập', () => {
     // Không có phiên nào phải dựng trước — chính bài giao vừa được xác nhận ở
     // lệnh /start là thứ cho phép trang kia đọc được bank ấy.
-    assert.match(MC, /if \(r && r\.bank_id\)[\s\S]{0,200}?\/course-exercises\?bank=/);
+    assert.match(MC, /if \(r && r\.bank_id\)[\s\S]{0,200}?\/course\/exercises\?bank=/);
   });
 
   test('bank_id được mã hoá vào URL', () => {
-    assert.match(MC, /course-exercises\?bank=' \+ encodeURIComponent\(r\.bank_id\)/);
+    assert.match(MC, /course\/exercises\?bank=' \+ encodeURIComponent\(r\.bank_id\)/);
   });
 
   test('nhánh này đứng TRƯỚC nhánh dựng phiên Speaking', () => {

@@ -1,0 +1,18 @@
+/* COURSELESSON-0064 video-player. The "not ready" block keeps the dark 16:9 area
+   of VideoFrame (HocTap §3); only var(--av2-*), no hex. */
+.unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--av2-space-5);
+  aspect-ratio: 16 / 9;
+  padding: var(--av2-space-7);
+  box-sizing: border-box;
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  background: var(--av2-ink);
+  color: var(--av2-surface);
+  text-align: center;
+}
+.head.head { margin: 0; font-size: var(--av2-fs-15); font-weight: var(--av2-fw-strong); }
+.body.body { margin: 0; max-width: 40ch; font-size: var(--av2-fs-14); }

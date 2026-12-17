@@ -568,6 +568,20 @@ async def import_reading_test_bundle(
         parsed = build_parsed_reading_test_from_prose(
             test_text, sol_text, published=published,
         )
+    except ValueError as exc:
+        ref = new_ref()
+        logger.warning("prose-bundle validation rejected ref=%s: %s", ref, exc)
+        return {
+            "parsed_data":       None,
+            "validation_errors": [{
+                "field":   "test_id",
+                "message": "Thiếu mã đề (Test ID) hợp lệ trong file đề Reading.",
+                "ref":     ref,
+            }],
+            "dry_run":           dry_run,
+            "committed_id":      None,
+            "action":            None,
+        }
     except Exception:                                            # noqa: BLE001
         ref = new_ref()
         logger.error("prose-bundle parse failed ref=%s", ref, exc_info=True)
@@ -677,6 +691,28 @@ async def _import_l3_full_test(text: str, dry_run: bool, admin: dict) -> dict:
     return await _commit_l3_parsed(parse_reading_test(text), dry_run, admin)
 
 
+def _lookup_existing_l3_time_limit(test_id: str) -> int | None:
+    """Best-effort read of existing reading_tests.time_limit_minutes for dry-run
+    preview parity when re-importing with omitted duration."""
+    try:
+        res = (
+            supabase_admin.table("reading_tests")
+            .select("time_limit_minutes")
+            .eq("test_id", test_id)
+            .limit(1)
+            .execute()
+        )
+        rows = getattr(res, "data", None)
+        if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+            return None
+        limit = rows[0].get("time_limit_minutes")
+        if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+            return limit
+    except Exception:
+        return None
+    return None
+
+
 async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str | None = None) -> dict:
     """Commit a pre-parsed ParsedReadingTest. Shared by the strict-YAML import
     (_import_l3_full_test) and the reading-rich-test-solution prose-bundle
@@ -691,6 +727,17 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         "action":            None,
     }
     if dry_run or errors:
+        if (
+            dry_run
+            and not errors
+            and parsed.test_id
+            and not getattr(parsed, "time_limit_minutes_explicit", False)
+        ):
+            existing_limit = await asyncio.to_thread(
+                _lookup_existing_l3_time_limit, parsed.test_id
+            )
+            if existing_limit is not None:
+                result["parsed_data"]["time_limit_minutes"] = existing_limit
         return result
 
     plan = build_reading_test_payloads(parsed)
@@ -713,16 +760,27 @@ async def _commit_l3_parsed(parsed, dry_run: bool, admin: dict, test_type: str |
         # 1) Upsert reading_tests row by test_id (TEXT UNIQUE — mig 086).
         test_existing = (
             supabase_admin.table("reading_tests")
-            .select("id")
+            .select("id,time_limit_minutes")
             .eq("test_id", parsed.test_id)
             .limit(1)
             .execute()
         )
         if test_existing.data:
-            supabase_admin.table("reading_tests").update(plan["test_row"]).eq(
+            existing_row = test_existing.data[0]
+            update_payload = dict(plan["test_row"])
+            # Preserve existing DB time_limit_minutes when re-importing with
+            # omitted duration so active attempts and historical reviews keep
+            # their original time limit.
+            if not getattr(parsed, "time_limit_minutes_explicit", False):
+                existing_limit = existing_row.get("time_limit_minutes")
+                if existing_limit is not None or "time_limit_minutes" not in existing_row:
+                    update_payload.pop("time_limit_minutes", None)
+                if isinstance(existing_limit, int) and not isinstance(existing_limit, bool) and existing_limit > 0:
+                    result["parsed_data"]["time_limit_minutes"] = existing_limit
+            supabase_admin.table("reading_tests").update(update_payload).eq(
                 "test_id", parsed.test_id
             ).execute()
-            test_uuid = test_existing.data[0]["id"]
+            test_uuid = existing_row["id"]
             result["action"] = "updated"
         else:
             test_payload = dict(plan["test_row"])

@@ -57,21 +57,31 @@ def test_exception_storm_bounds_and_retains_tasks_then_recovers(
     limit = getattr(main, "_UNHANDLED_ERROR_LOG_MAX_IN_FLIGHT", 4)
     window_s = getattr(main, "_UNHANDLED_ERROR_LOG_WINDOW_S", 60.0)
     release = threading.Event()
+    rows_lock = threading.Lock()
     rows = []
+    loop = None
+    all_in_flight = None
 
     def blocked_insert(payload):
-        rows.append(payload)
-        assert release.wait(10), "test did not release the blocked insert"
+        with rows_lock:
+            rows.append(payload)
+            if len(rows) == limit:
+                loop.call_soon_threadsafe(all_in_flight.set)
+        assert release.wait(20), "test did not release the blocked insert"
 
     monkeypatch.setattr(main, "_insert_error_log_safely", blocked_insert)
 
     async def run():
+        nonlocal loop, all_in_flight
+        loop = asyncio.get_running_loop()
+        all_in_flight = asyncio.Event()
         before = asyncio.all_tasks()
         try:
             responses = await asyncio.wait_for(
-                asyncio.gather(*(_handle(i) for i in range(limit + 6))), timeout=5)
+                asyncio.gather(*(_handle(i) for i in range(limit + 6))), timeout=15)
             for i, response in enumerate(responses):
                 _assert_response(response, i)
+            await asyncio.wait_for(all_in_flight.wait(), timeout=15)
             scheduled = asyncio.all_tasks() - before
             assert len(scheduled) == limit, "unhandled inserts exceeded the in-flight cap"
             assert main._unhandled_error_log_tasks == scheduled
@@ -100,7 +110,7 @@ def test_exception_storm_bounds_and_retains_tasks_then_recovers(
         assert main._unhandled_error_log_tasks == set()
         assert len(rows) == limit
         _assert_response(await _handle(99), 99)
-        await asyncio.gather(*main._unhandled_error_log_tasks)
+        await asyncio.gather(*list(main._unhandled_error_log_tasks))
         await asyncio.sleep(0)
         assert main._unhandled_error_log_tasks == set()
         assert len(rows) == limit + 1

@@ -26,3 +26,11 @@ export function examResultNextStepTitle({ incorrect, unanswered }, fallback) {
   if (unanswered) return `Review ${plural(unanswered, 'unanswered question', 'unanswered questions')}`;
   return fallback;
 }
+
+/** Vietnamese summary sentence for the "Làm gì tiếp" block on result screens. */
+export function examResultNextStepSummaryVi({ incorrect, unanswered }, fallback) {
+  if (incorrect && unanswered) return `Xem lại ${incorrect} câu sai và ${unanswered} câu chưa làm.`;
+  if (incorrect) return `Xem lại ${incorrect} câu sai.`;
+  if (unanswered) return `Xem lại ${unanswered} câu chưa làm.`;
+  return fallback;
+}

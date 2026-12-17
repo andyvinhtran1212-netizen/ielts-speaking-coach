@@ -226,7 +226,7 @@ def _listening_rows(sb, attempts: List[Dict[str, Any]], scored_question_count) -
         if test_type not in ("full", "mini"):
             continue  # drills are practice, not a full or mini test
         scored = scored_question_count(a.get("grading_details") or [])
-        href = f"/listening/review?{urlencode({'attempt_id': str(a['id'])})}"
+        href = student_today.review_href("listening", a["id"], test_type)
         title = test.get("title") or _KIND_TITLES["listening"]
         if test_type == "full":
             band = _band(a.get("band_estimate")) if scored == 40 else None
@@ -245,7 +245,7 @@ def reading_results(sb, user_id: str, before) -> List[Dict[str, Any]]:
 
 
 def _reading_rows(sb, attempts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    tests = _tests_by_id(sb, "reading_tests", "id, title, test_type, total_questions",
+    tests = _tests_by_id(sb, "reading_tests", "id, title, test_type, total_questions, module",
                          sorted({str(a["test_id"]) for a in attempts if a.get("test_id")}))
     out = []
     for a in attempts:
@@ -258,11 +258,18 @@ def _reading_rows(sb, attempts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if test_type not in ("full", "mini"):
             continue
         total = _int(test.get("total_questions"))
-        href = f"/reading/review?{urlencode({'attempt_id': str(a['id'])})}"
+        href = student_today.review_href("reading", a["id"], test_type)
         title = test.get("title") or _KIND_TITLES["reading"]
         if test_type == "full":
             band = _band(a.get("band_estimate")) if total == 40 else None
-            out.append(_result("reading_full", str(a["id"]), title, ts, href, band=band))
+            if band is None and test.get("module") == "general_training":
+                correct = _int(a.get("score"))
+                ok = bool(total) and total > 0 and correct is not None
+                out.append(_result("reading_full", str(a["id"]), title, ts, href,
+                                   band=None, correct=correct if ok else None,
+                                   total=total if ok else None))
+            else:
+                out.append(_result("reading_full", str(a["id"]), title, ts, href, band=band))
         else:
             correct = _int(a.get("score"))
             ok = bool(total) and total > 0 and correct is not None

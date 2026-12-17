@@ -16,15 +16,20 @@ export type TodayNextLesson = {
   courseName: string | null; stageNo: number | null; lessonNo: number | null; lessonCount: number | null;
   title: string; videoSeconds: number | null; practiceItems: number | null; resumeSeconds: number | null; href: string;
 };
+export type TodayCompletedCourse = {
+  courseCode: string | null; courseName: string; lessonCount: number | null; href: string;
+};
 export type TodayMockExam = { title: string; href: string; state: string; closesAt: string | null };
 export type Today = {
   name: string;
   state: TodayState;
   banner: TodayBanner | null;
   nextLesson: TodayNextLesson | null;
+  completedCourse: TodayCompletedCourse | null;
   assigned: unknown[];
   dueSoon: number;
   dueLater: number;
+  overdueOld: number;
   resume: TodayResume[];
   credits: TodayCredits | null;
   orders: TodayOrder[];
@@ -54,3 +59,11 @@ export function resumeKindCopy(kind: string): string;
 export function assignedRows<R extends { isMissing?: boolean; assignment?: { dueAt?: string | null } }>(
   rows: Array<R | null>, now?: number,
 ): Array<{ row: R; overdue: boolean }>;
+export function noCourseLead(routes: {
+  courses: boolean;
+  activate: boolean;
+  practice: boolean;
+  library: boolean;
+}): string | null;
+export function hasAssignedWork(today: Today | null | undefined): boolean;
+export function emptyDay(today: Today | null | undefined): boolean;

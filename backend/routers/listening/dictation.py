@@ -20,6 +20,7 @@ from fastapi import (
 )
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
+from services.maintenance_guard import ablock_new_work
 from services import listening_blackeye as blackeye
 from starlette.concurrency import run_in_threadpool
 from config import settings
@@ -44,6 +45,7 @@ from services.class_assignment_service import (
     TaskMismatchError,
     validate_class_item_for_test,
 )
+from services import cambridge_access_gate
 from services.pg_search import ilike_or_filter
 from services.dictation_trends import classify_trends
 from models.listening_dictation import (
@@ -170,6 +172,12 @@ async def get_listening_test_dictation(
     if blackeye.is_blackeye(test):
         raise HTTPException(422, "Black Eye dictation requires separate release.")
     _assert_listening_exam_content_allowed(test, _user.get("id"), class_item, allow_public=False)
+    await run_in_threadpool(
+        cambridge_access_gate.require_active_cohort_for_cambridge,
+        supabase_admin,
+        test,
+        _user.get("id"),
+    )
 
     config = None
     done = {}
@@ -320,6 +328,7 @@ def _published_test_for_dictation(test_id: str, user_id=None, class_item: str | 
     if blackeye.is_blackeye(res.data[0]):
         raise HTTPException(422, "Black Eye dictation requires separate release.")
     _assert_listening_exam_content_allowed(res.data[0], user_id, class_item, allow_public=False)
+    cambridge_access_gate.require_active_cohort_for_cambridge(supabase_admin, res.data[0], user_id)
     if class_item:
         _class_drill_dictation_config(user_id, class_item, test_id)
     return res.data[0]
@@ -343,6 +352,10 @@ class DictationAttemptAnswerRequest(BaseModel):
     time_seconds:    int | None = Field(default=None, ge=0)
     grading_version: Literal["legacy-whitespace-v1", "lexical-v2"] | None = None
     reference_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class DictationPracticeRequest(BaseModel):
+    user_transcript: str = Field(default="", max_length=10_000)
 
 
 class DictationAttemptRendererAffinityRequest(BaseModel):
@@ -612,6 +625,7 @@ async def start_dictation_attempt(
     if previous and is_resume_active(previous):
         bind_owned_attempt(previous)
         return {**_dictation_attempt_response(previous), "created": False}
+    await ablock_new_work()  # FR-016: the resume branch above already returned; from here the attempt is NEW
     requested_version = body.grading_version if body else None
     if requested_version == LEXICAL_POLICY_VERSION and not settings.DICTATION_LEXICAL_V2_ENABLED:
         raise HTTPException(503, {"error_code": "dictation_new_policy_disabled",
@@ -786,6 +800,61 @@ async def grade_and_save_dictation_attempt_sentence(
             raise HTTPException(409, "Lượt làm bài đã thay đổi; hãy tải lại tiến độ.")
         raise HTTPException(500, "Không lưu được tiến độ câu này.")
     return {**grade, **row}
+
+
+@user_router.post(
+    "/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}/practice",
+    response_model=DictationGrade,
+    response_model_exclude_unset=True,
+    responses=_DICTATION_POLICY_ERRORS,
+)
+async def practice_dictation_attempt_sentence(
+    attempt_id: uuid.UUID,
+    sentence_idx: int,
+    body: DictationPracticeRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Re-grade one wrong sentence on a completed attempt without writing DB state."""
+    if sentence_idx < 0:
+        raise HTTPException(422, "sentence_idx phải từ 0 trở lên.")
+    user = await _require_auth(authorization)
+    attempt = await run_in_threadpool(
+        _dictation_attempt_or_404, str(attempt_id), user["id"], require_in_progress=False,
+    )
+    if attempt.get("status") != "completed":
+        raise HTTPException(
+            409,
+            "Chỉ có thể luyện lại sau khi đã hoàn tất lượt chép chính tả.",
+            headers={"Cache-Control": "private, no-store"},
+        )
+    if class_item := attempt.get("class_assignment_item_id"):
+        await run_in_threadpool(
+            _validate_class_dictation_section,
+            user["id"],
+            class_item,
+            attempt["test_id"],
+            attempt["section_num"],
+        )
+    await run_in_threadpool(
+        _published_test_for_dictation,
+        attempt["test_id"],
+        user.get("id"),
+        attempt.get("class_assignment_item_id"),
+    )
+    units = attempt.get("units_snapshot") or []
+    if not units:
+        raise HTTPException(409, "Lượt làm bài thiếu snapshot nội dung; vui lòng bắt đầu lại.")
+    if sentence_idx >= len(units):
+        raise HTTPException(422, f"sentence_idx {sentence_idx} ngoài phạm vi.")
+    contract = _dictation_policy(frozen_contract, attempt)
+    return _dictation_policy(
+        grade_frozen_sentence,
+        attempt,
+        sentence_idx,
+        body.user_transcript,
+        grading_version=contract["grading_version"],
+        acknowledged_reference_sha256=contract["reference_sha256"],
+    )
 
 
 def _dictation_session_by_request(user_id: str, request_id: uuid.UUID) -> dict | None:

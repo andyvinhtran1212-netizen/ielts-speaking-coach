@@ -62,7 +62,7 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
     const request = ++assignmentRequestRef.current;
     const normalized = normalizeAssignments(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(exam.id)}/assignments`));
     if (request !== assignmentRequestRef.current) return false;
-    if (!normalized) throw new Error('Danh sách assignment sai contract.');
+    if (!normalized) throw new Error('Danh sách phân công test lại không đúng định dạng.');
     setAssignments(normalized as Assignment[]);
     setAssignmentError(null);
     return true;
@@ -75,7 +75,7 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
       try {
         const normalized = normalizeAssignments(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(exam.id)}/assignments`));
         if (!dead && request === assignmentRequestRef.current) {
-          if (!normalized) throw new Error('Danh sách assignment sai contract.');
+          if (!normalized) throw new Error('Danh sách phân công test lại không đúng định dạng.');
           setAssignments(normalized as Assignment[]);
           setAssignmentError(null);
         }
@@ -99,7 +99,7 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
     try {
       const rows = normalizeRetestSummary(await window.api.get<unknown>(`/admin/mock-exams/${encodeURIComponent(value)}/retest-summary`));
       if (request !== candidateRequestRef.current) return;
-      if (!rows) throw new Error('Danh sách học viên test lại sai contract.');
+      if (!rows) throw new Error('Danh sách học viên test lại không đúng định dạng.');
       const merged = mergeRetestCandidates(rows as Candidate[], servable) as Candidate[];
       setCandidates(merged);
       setPicked(Object.fromEntries(merged.map((row) => [row.userId, row.skills])));
@@ -115,7 +115,7 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
     setLoadingAssignments(true);
     setAssignmentError(null);
     try {
-      if (!await loadAssignments()) throw new Error('Yêu cầu tải assignment đã lỗi thời.');
+      if (!await loadAssignments()) throw new Error('Yêu cầu tải danh sách phân công đã lỗi thời.');
     } catch (caught) {
       setAssignmentError(messageOf(caught));
     } finally {
@@ -163,12 +163,12 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
   };
 
   const unassign = async (row: Assignment) => {
-    if (!window.confirm(`Gỡ assignment test lại của ${row.studentName}? Lượt đang làm có thể bị void theo luật backend.`)) return;
+    if (!window.confirm(`Gỡ phân công test lại của ${row.studentName}? Lượt đang làm có thể bị hủy theo quy định máy chủ.`)) return;
     setBusy(true);
     setError(null);
     try {
       await window.api.delete<unknown>(`/admin/mock-exams/${encodeURIComponent(exam.id)}/assignments/${encodeURIComponent(row.userId)}`);
-      if (!await loadAssignments()) throw new Error('Không xác nhận được trạng thái sau khi gỡ assignment.');
+      if (!await loadAssignments()) throw new Error('Không xác nhận được trạng thái sau khi gỡ phân công.');
       await onChanged();
     } catch (caught) {
       setError(messageOf(caught));
@@ -180,7 +180,7 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
   return (
     <div className="mex-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <section ref={dialogRef} className="mex-dialog" role="dialog" aria-modal="true" aria-labelledby="mex-assign-title" tabIndex={-1}>
-        <div className="mex-dialog-head"><div><p className="mex-kicker">Retake assignment</p><h2 id="mex-assign-title">Gán test lại · {exam.code}</h2></div><button ref={closeRef} className="adm-btn-secondary" type="button" onClick={onClose} disabled={busy}>Đóng</button></div>
+        <div className="mex-dialog-head"><div><p className="mex-kicker">Gán lượt test lại</p><h2 id="mex-assign-title">Gán test lại · {exam.code}</h2></div><button ref={closeRef} className="adm-btn-secondary" type="button" onClick={onClose} disabled={busy}>Đóng</button></div>
         {error && <div className="mex-alert is-error" role="alert">{error}</div>}
         {warning && <div className="mex-alert is-warning" role="alert">{warning}</div>}
         <div className="mex-dialog-grid">
@@ -198,7 +198,7 @@ export function RetakeAssignmentDialog({ exam, exams, cohorts, onClose, onChange
           )}
         </div>
         <div className="mex-dialog-actions"><button className="adm-btn-primary" type="button" onClick={() => void assign()} disabled={busy || loadingAssignments || Boolean(assignmentError) || loadingCandidates || !sourceId}>{busy ? 'Đang ghi…' : 'Gán assignment đã chọn'}</button></div>
-        <div className="mex-current"><h3>Assignment hiện tại</h3>{loadingAssignments ? <p role="status">Đang tải assignment…</p> : assignmentError ? <div className="mex-alert is-error" role="alert"><span>Không đọc được assignment hiện tại: {assignmentError}</span><button className="adm-btn-secondary" type="button" onClick={() => void retryAssignments()} disabled={busy}>Thử lại</button></div> : !assignments.length ? <p>Chưa gán học viên nào.</p> : <ul>{assignments.map((row) => <li key={row.userId}><span><strong>{row.studentName}</strong><small>{row.skills.join(', ')}{row.openUntil ? ` · hạn ${formatVietnamDateTime(row.openUntil)} (giờ VN)` : ''}</small></span><button className="adm-btn-secondary" type="button" onClick={() => void unassign(row)} disabled={busy}>Gỡ</button></li>)}</ul>}</div>
+        <div className="mex-current"><h3>Assignment hiện tại</h3>{loadingAssignments ? <p role="status">Đang tải danh sách phân công…</p> : assignmentError ? <div className="mex-alert is-error" role="alert"><span>Không đọc được assignment hiện tại: {assignmentError}</span><button className="adm-btn-secondary" type="button" onClick={() => void retryAssignments()} disabled={busy}>Thử lại</button></div> : !assignments.length ? <p>Chưa gán học viên nào.</p> : <ul>{assignments.map((row) => <li key={row.userId}><span><strong>{row.studentName}</strong><small>{row.skills.join(', ')}{row.openUntil ? ` · hạn ${formatVietnamDateTime(row.openUntil)} (giờ VN)` : ''}</small></span><button className="adm-btn-secondary" type="button" onClick={() => void unassign(row)} disabled={busy}>Gỡ</button></li>)}</ul>}</div>
       </section>
     </div>
   );

@@ -17,9 +17,26 @@ class Query:
     def __init__(self, db, table):
         self.db, self.table, self.filters = db, table, []
         self.action, self.payload = "select", None
+        self.predicates, self._negate = [], False
 
     def select(self, *_args, **_kwargs): return self
     def eq(self, key, value): self.filters.append((key, value)); return self
+
+    @property
+    def not_(self):
+        self._negate = True
+        return self
+
+    def is_(self, key, value):
+        # LISTENLEASE-0105: `write_guard_at IS [NOT] NULL` (the column is absent
+        # from these rows, so it reads as NULL: nothing is guarded).
+        assert value == "null"
+        negate, self._negate = self._negate, False
+        self.predicates.append(lambda row: (row.get(key) is None) != negate)
+        return self
+    def gt(self, key, value):
+        self.predicates.append(lambda row: row.get(key) is not None and str(row.get(key)) > str(value))
+        return self
     def limit(self, _value): return self
     def order(self, *_args, **_kwargs): return self
     def update(self, payload): self.action, self.payload = "update", payload; return self
@@ -36,7 +53,9 @@ class Query:
                 raise self.db.insert_error
             self.db.rows.append(copy.deepcopy(self.payload))
             return SimpleNamespace(data=[copy.deepcopy(self.payload)])
-        matches = [row for row in self.db.rows if all(row.get(key) == value for key, value in self.filters)]
+        matches = [row for row in self.db.rows
+                   if all(row.get(key) == value for key, value in self.filters)
+                   and all(predicate(row) for predicate in self.predicates)]
         if self.action == "update":
             if self.db.update_error:
                 raise self.db.update_error

@@ -22,6 +22,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -36,6 +37,7 @@ import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
 import { clearForeignLocalCopies, clearOwnerLocalCopies } from '@/lib/exam-room/local-copy.mjs';
 import { getCurrentActiveStatus } from '@/lib/auth-api';
 import { setAuthMeAccount } from '@/lib/auth/auth-me-single-flight.mjs';
+import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '@/lib/auth/learner-v2-hint.mjs';
 import {
   activationDecision,
   isInactiveOpenPath,
@@ -140,7 +142,10 @@ export function AuthProvider({
   // ENROLL-0060 G05-T20: set once a displaced sign-out has started.
   const displacedRef = useRef(false);
   const userRef = useRef<AuthUser | null>(null);
-  useEffect(() => { userRef.current = user; }, [user]);
+  // Layout effect, not a passive one: the displaced handler reads this ref, and a
+  // passive effect can lag the commit that already shows the signed-in user, so an
+  // event landing in between would record a null email (flaky session-displaced test).
+  useLayoutEffect(() => { userRef.current = user; }, [user]);
   // W-03 — the account whose activation this provider already settled (active
   // or fail-open). Token refreshes for it never re-enter initial-loading.
   const activationSettledRef = useRef<string | null>(null);
@@ -173,6 +178,7 @@ export function AuthProvider({
     // nothing: the copy is what FR-015 restores after signing in again.
     if (nextAccount) {
       lastSignedInAccountRef.current = nextAccount;
+      clearForeignLearnerV2Hints(nextAccount);
       try { clearForeignLocalCopies(window.localStorage, nextAccount); } catch { /* auth must proceed */ }
     }
     if (session && session.user) {
@@ -212,6 +218,7 @@ export function AuthProvider({
       setUser(signedIn);
       setStatus('signed-in');
     } else {
+      clearLearnerV2Hints();
       setUser(null);
       // The chrome logout redirects to its canonical '/' itself. Pages react to
       // 'signed-out' with a fail-closed replace('/login') that would run after

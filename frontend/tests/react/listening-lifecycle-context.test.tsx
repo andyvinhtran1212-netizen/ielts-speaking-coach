@@ -64,8 +64,13 @@ it.each(['from=ielts&filter=completed', 'from=general&from=general&filter=new'])
 it('result preserves the filter on read-only rerenders and does not create a link to a historical lesson', async () => {
   const view = render(<ProgrammeResult attemptId="attempt-1" />); await screen.findByRole('heading', { name: 'Canonical result' });
   expect(screen.getByRole('link', { name: /Thư viện chương trình/ }).getAttribute('href')).toBe('/listening/general?filter=in_progress');
+  expect(screen.getByRole('region', { name: 'Làm gì tiếp' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: /Chọn bài khác/ }).getAttribute('href')).toBe('/listening/general?filter=in_progress');
+  expect(screen.getByRole('link', { name: 'Luyện theo dạng câu hỏi' }).getAttribute('href')).toBe('/listening/skills');
+  expect(screen.getByRole('link', { name: 'Về trang Luyện nghe' }).getAttribute('href')).toBe('/listening');
   route.params = new URLSearchParams('from=general&filter=completed'); view.rerender(<ProgrammeResult attemptId="attempt-1" />);
   expect(screen.getByRole('link', { name: /Thư viện chương trình/ }).getAttribute('href')).toBe('/listening/general?filter=completed');
+  expect(screen.getByRole('link', { name: /Chọn bài khác/ }).getAttribute('href')).toBe('/listening/general?filter=completed');
   expect(window.api.getWith).toHaveBeenCalledTimes(1); expect(window.api.postWith).not.toHaveBeenCalled(); expect(window.api.patchWith).not.toHaveBeenCalled();
   expect(screen.queryByRole('link', { name: /Bài học/ })).toBeNull();
 });

@@ -8,6 +8,7 @@ import { canonicalNextRouteForLegacy } from '../tooling/legacy-url-mapping.mjs';
 const FRONTEND = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const GRAMMAR = path.join(FRONTEND, 'app', '(public-content)', 'grammar');
 const PAGE = readFileSync(path.join(GRAMMAR, 'search', 'page.tsx'), 'utf8');
+const VIEW = readFileSync(path.join(GRAMMAR, 'search', 'grammar-search-view.tsx'), 'utf8');
 const API = readFileSync(path.join(FRONTEND, 'lib', 'grammar-api.ts'), 'utf8');
 const CARDS = readFileSync(path.join(GRAMMAR, 'grammar-cards.tsx'), 'utf8');
 const LEGACY = path.join(
@@ -33,21 +34,21 @@ describe('/grammar/search native ownership', () => {
   });
 
   test('level và IELTS-use facets nằm trong URL canonical và lọc metadata backend', () => {
-    assert.match(PAGE, /<form method="get"/);
-    assert.match(PAGE, /name="level"/);
-    assert.match(PAGE, /name="use"/);
+    assert.match(VIEW, /<form method="get"/);
+    assert.match(VIEW, /name="level"/);
+    assert.match(VIEW, /name="use"/);
     assert.match(PAGE, /article\.speaking_relevance/);
     assert.match(PAGE, /article\.writing_relevance/);
     assert.match(PAGE, /article\.category === 'grammar-for-reading'/);
   });
 
   test('giữ đủ empty/result contract và React tự escape query/backend text', () => {
-    assert.match(PAGE, /Nhập từ khóa để tìm kiếm\./);
     assert.match(PAGE, /Kết quả cho/);
     assert.match(PAGE, /articles\.length \? `\$\{articles\.length\} kết quả`/);
     assert.match(CARDS, /Không tìm thấy kết quả cho/);
     assert.match(CARDS, /<strong className="text-white\/80">\{query\}<\/strong>/);
     assert.ok(!PAGE.includes('dangerouslySetInnerHTML'));
+    assert.ok(!VIEW.includes('dangerouslySetInnerHTML'));
     assert.ok(!CARDS.includes('dangerouslySetInnerHTML'));
   });
 

@@ -104,14 +104,14 @@ def test_negative_limit_fails_closed(monkeypatch):
 # ── Day boundary helpers ──────────────────────────────────────────────────────
 
 
-def test_reset_at_is_next_utc_midnight(monkeypatch):
+def test_reset_at_is_next_vn_midnight(monkeypatch):
     _stub_counter(monkeypatch, 3)
     with pytest.raises(HTTPException) as exc:
         rate_limit.enforce_exercise_rate_limit("u-1", "D3", daily_limit=3)
     reset = exc.value.detail["reset_at"]
-    # ISO format ends with +00:00 (UTC) and the time is 00:00:00.
+    # ISO format ends with +07:00 (Asia/Ho_Chi_Minh) and the time is 00:00:00.
     assert "T00:00:00" in reset
-    assert reset.endswith("+00:00")
+    assert reset.endswith("+07:00")
 
 
 def test_count_lookup_failure_does_not_raise(monkeypatch):

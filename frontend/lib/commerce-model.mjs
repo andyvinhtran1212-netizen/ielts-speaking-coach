@@ -243,3 +243,33 @@ export function enrollErrorView(error) {
   }
   return { code: code || 'unavailable', message: ENROLL_RETRY, final: false, newKey: false };
 }
+
+/**
+ * Describe which AI-graded skills a course's AI credits cover without claiming
+ * shared Writing+Speaking pools on single-skill or 0-credit courses (D-101).
+ *
+ * @param {unknown} features
+ * @param {unknown} aiCredits
+ * @returns {string}
+ */
+export function creditScopeText(features, aiCredits) {
+  const credits = typeof aiCredits === 'number' && Number.isFinite(aiCredits) && aiCredits > 0
+    ? Math.round(aiCredits)
+    : 0;
+  if (credits === 0) {
+    return 'Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.';
+  }
+  const normalized = Array.isArray(features)
+    ? features
+      .filter((value) => typeof value === 'string')
+      .map((value) => value.trim().toLowerCase())
+    : [];
+  const hasWriting = normalized.includes('writing');
+  const hasSpeaking = normalized.includes('speaking');
+  if (hasWriting && hasSpeaking) {
+    return 'Writing và Speaking của khoá này dùng chung lượt';
+  }
+  if (hasWriting) return 'chỉ dùng cho Writing';
+  if (hasSpeaking) return 'chỉ dùng cho Speaking';
+  return '';
+}

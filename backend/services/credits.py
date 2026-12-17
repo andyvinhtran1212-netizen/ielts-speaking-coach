@@ -801,6 +801,91 @@ def release_for_resource(resource_type: str, resource_id: str, reason: str) -> O
                                  "p_reason": reason})
 
 
+def release_for_resource_verified(resource_type: str, resource_id: str, reason: str) -> str:
+    """Release an open hold and distinguish ``'no_hold'`` from ``'failed'``.
+
+    ``release_for_resource`` intentionally returns ``None`` both on RPC errors
+    and when ``credit_metering`` is off (FR-018). Cleanup callers that retain
+    tombstones for retry must not confuse metering-off with failure, and must
+    still release any open hold left behind if metering was toggled off mid-flight.
+    """
+    if reason not in _RELEASE_REASONS:
+        raise ValueError(f"unknown release reason {reason!r}")
+    rid = str(resource_id)
+    status = release_for_resource(resource_type, rid, reason)
+    if status is not None:
+        return status
+    try:
+        metering_active = _metering_on_or_unknown()
+    except Exception:  # noqa: BLE001
+        return "failed"
+    if metering_active:
+        return "failed"
+    try:
+        open_rows = (
+            supabase_admin.table("credit_reservations")
+            .select("id")
+            .eq("resource_type", resource_type)
+            .eq("resource_id", rid)
+            .eq("status", "open")
+            .limit(1)
+            .execute()
+        ).data or []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[credits] open-hold lookup failed resource=%s:%s: %s", resource_type, rid, exc)
+        return "failed"
+    if not open_rows:
+        return "no_hold"
+    try:
+        rpc_status = _unwrap(
+            supabase_admin.rpc(
+                "fn_credit_release_for_resource",
+                {"p_resource_type": resource_type, "p_resource_id": rid, "p_reason": reason},
+            ).execute().data
+        ).get("status")
+        return str(rpc_status) if rpc_status else "failed"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[credits] direct release failed resource=%s:%s: %s", resource_type, rid, exc)
+        return "failed"
+
+
+def fetch_writing_credit_source(essay_id: str) -> Optional[str]:
+    """Where the credit for a Writing essay came from: ``'class'`` or ``'online'``.
+
+    Read-only and never raises. The source is not stored on the essay, so it is
+    derived from the hold on it: the newest committed ``credit_reservations`` row
+    (else the newest open one) -> its entitlement -> the product kind. The kind
+    rule is the one ``reserve`` uses (class/repractice -> 'class', else 'online').
+    ``None`` when metering is off, the essay holds nothing (a legacy code), or
+    any read fails (e.g. migration 384 not applied yet)."""
+    if not _metering_on_or_unknown():
+        return None
+    try:
+        rows = (
+            supabase_admin.table("credit_reservations")
+            .select("status, entitlement_id, created_at")
+            .eq("resource_type", "writing_essay").eq("resource_id", str(essay_id))
+            .in_("status", ["committed", "open"])
+            .order("created_at", desc=True).limit(10).execute().data or []
+        )
+        row = next((r for r in rows if r.get("status") == "committed"), None) or (rows[0] if rows else None)
+        if not row or not row.get("entitlement_id"):
+            return None
+        entitlement = _first(
+            supabase_admin.table("entitlements").select("product_id")
+            .eq("id", str(row["entitlement_id"])).limit(1).execute()
+        )
+        if not entitlement or not entitlement.get("product_id"):
+            return None
+        product = ent.fetch_products([entitlement["product_id"]]).get(str(entitlement["product_id"]))
+        if not product or not product.get("kind"):
+            return None
+        return "class" if product["kind"] in _CLASS_KINDS else "online"
+    except Exception as exc:
+        logger.warning("[credits] writing credit_source essay=%s failed: %s", essay_id, exc)
+        return None
+
+
 def deliver_writing_essay_instant(essay_id: str) -> Optional[str]:
     """``fn_deliver_writing_essay_instant``: graded + ``ai_instant`` →
     delivered. Never raises."""

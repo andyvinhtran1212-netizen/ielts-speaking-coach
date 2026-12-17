@@ -18,11 +18,36 @@
 // Tách thành module riêng (và là `.mjs`) để `node --test` kiểm được HÀNH VI
 // thật — vòng review trước đã chỉ ra chốt chặn bằng regex trên mã nguồn là yếu.
 
+function sleepWithSignal(customSleep, stepMs, signal) {
+  if (!customSleep) {
+    return new Promise((resolve) => {
+      if (signal?.aborted) { resolve(); return; }
+      const onAbort = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, stepMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+  if (!signal) return customSleep(stepMs);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve();
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(customSleep(stepMs)).then(
+      () => { signal.removeEventListener('abort', onAbort); resolve(); },
+      (err) => { signal.removeEventListener('abort', onAbort); reject(err); },
+    );
+  });
+}
+
 /**
  * @param {() => boolean} ready   điều kiện sẵn sàng
  * @param {string} what           tên global, dùng khi báo lỗi
  * @param {{timeoutMs?: number, stepMs?: number, now?: () => number,
- *          sleep?: (ms: number) => Promise<void>, report?: (m: string) => void}} [opts]
+ *          sleep?: (ms: number) => Promise<void>, report?: (m: string) => void,
+ *          signal?: AbortSignal}} [opts]
  * @returns {Promise<boolean>}
  */
 export async function whenGlobalReady(ready, what, opts = {}) {
@@ -30,16 +55,20 @@ export async function whenGlobalReady(ready, what, opts = {}) {
     timeoutMs = 10000,
     stepMs = 50,
     now = () => Date.now(),
-    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    sleep: customSleep,
     report,
+    signal,
   } = opts;
 
+  if (signal?.aborted) return false;
   if (ready()) return true;
   const started = now();
   while (now() - started < timeoutMs) {
-    await sleep(stepMs);
+    await sleepWithSignal(customSleep, stepMs, signal);
+    if (signal?.aborted) return false;
     if (ready()) return true;
   }
+  if (signal?.aborted) return false;
 
   const msg = `[when-global-ready] ${what} không xuất hiện sau ${timeoutMs}ms`;
   if (report) { report(msg); return false; }

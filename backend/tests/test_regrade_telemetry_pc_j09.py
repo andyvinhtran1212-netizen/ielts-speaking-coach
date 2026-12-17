@@ -128,7 +128,7 @@ def _claude(response=None, side_effect=None):
     from services.grading_providers.claude import ClaudeHaikuProvider
 
     client = MagicMock()
-    client.beta.prompt_caching.messages.create = AsyncMock(return_value=response, side_effect=side_effect)
+    client.messages.create = AsyncMock(return_value=response, side_effect=side_effect)
     return ClaudeHaikuProvider(client=client)
 
 

@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
+import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
 import { Dialog } from '@/components/admin-directory-ui';
 import { QuickSearchButton } from '@/components/staff-quick-search';
 import { ThemeToggleButton } from '@/components/theme-toggle-button';
+import type { RepeatErrorsPayload } from '@/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-detail-types';
+import { normalizeScopedRepeatErrorsPayload } from '@/lib/admin-class-detail-model.mjs';
 import { getAuthorizationIdentity } from '@/lib/auth-api';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -31,9 +34,11 @@ import {
   normalizeInstructorStudents,
   normalizeInstructorSummary,
   queueRowIdentity,
+  resolveInstructorTab,
+  syncInstructorTabSearch,
 } from '@/lib/instructor-dashboard-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
-import { clearPersistedAuthSession, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
 
 import { InstructorInactiveState, useInstructorInactiveGuard } from './instructor-inactive';
 
@@ -51,6 +56,38 @@ type DataState = {
 const EMPTY_DATA: DataState = {
   cohorts: [], students: [], prompts: [], codes: [], assignments: [], queue: [],
 };
+
+const TASK_LABELS: Record<string, string> = {
+  task2: 'Task 2',
+  task_2: 'Task 2',
+  task1_academic: 'Task 1 (Academic)',
+  task1_general: 'Task 1 (General)',
+  task1: 'Task 1',
+  task_1: 'Task 1',
+};
+
+const QUEUE_STATUS_LABELS: Record<string, string> = {
+  queued: 'Chờ nhận',
+  pending: 'Chờ nhận',
+  claimed: 'Đang chấm',
+};
+
+const ESSAY_STATUS_LABELS: Record<string, string> = {
+  pending: 'Chờ chấm',
+  submitted: 'Chờ chấm',
+  grading: 'Đang chấm',
+  graded: 'Đang duyệt',
+  reviewed: 'Đang duyệt',
+  delivered: 'Đã trả bài',
+  failed: 'Chưa chấm được',
+  flagged: 'Bị đánh dấu',
+};
+
+function displayLabel(labels: Record<string, string>, raw: unknown, fallback = '—') {
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  if (!key || key === '—') return fallback;
+  return labels[key] ?? key;
+}
 
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định.');
@@ -82,6 +119,7 @@ export function InstructorDashboard() {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'denied' | 'error'>('loading');
   const [asInstructor, setAsInstructor] = useState<string | null>(null);
   const [data, setData] = useState<DataState>(EMPTY_DATA);
+  const [classRepeatErrors, setClassRepeatErrors] = useState<Array<RepeatErrorsPayload & { cohort_name: string }>>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -92,6 +130,8 @@ export function InstructorDashboard() {
   const [confirmMessage, setConfirmMessage] = useState<string | null>(null);
   const confirmResolve = useRef<((ok: boolean) => void) | null>(null);
   const sequence = useRef(0);
+  const repeatErrorsSequence = useRef(0);
+  const repeatErrorsAbort = useRef<AbortController | null>(null);
   const drawerSequence = useRef(0);
   // PC-J114: `pending` is state read from this render's closure, so two events
   // before the next render both pass it. This ref locks synchronously.
@@ -108,9 +148,47 @@ export function InstructorDashboard() {
   // FR-014: an inactive 403 after load replaces the workspace (typed text is kept).
   const { inactive, drafts, deny, reset: resetInactive } = useInstructorInactiveGuard(mainRef);
 
+  useEffect(() => {
+    const syncFromLocation = () => {
+      setTab(resolveInstructorTab(window.location.search));
+    };
+    syncFromLocation();
+    window.addEventListener('popstate', syncFromLocation);
+    return () => window.removeEventListener('popstate', syncFromLocation);
+  }, []);
+
+  const selectTab = useCallback((nextTab: Tab) => {
+    setTab(nextTab);
+    const nextSearch = syncInstructorTabSearch(window.location.search, nextTab);
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (currentUrl !== nextUrl) {
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
+  }, []);
+
   const requestPath = useCallback((path: string, target = asInstructor) => (
     instructorApiPath(path, target)
   ), [asInstructor]);
+
+  const loadClassRepeatErrors = useCallback(async (target: string | null, ownerId = accountRef.current) => {
+    repeatErrorsAbort.current?.abort();
+    const controller = new AbortController();
+    repeatErrorsAbort.current = controller;
+    const requestId = ++repeatErrorsSequence.current;
+    try {
+      const value = await fetchTimedApiGet(
+        instructorApiPath('/instructor/repeat-errors', target),
+        controller.signal,
+      );
+      if (requestId !== repeatErrorsSequence.current || ownerId !== accountRef.current || controller.signal.aborted) return;
+      setClassRepeatErrors(normalizeScopedRepeatErrorsPayload(value) as Array<RepeatErrorsPayload & { cohort_name: string }>);
+    } catch {
+      if (requestId === repeatErrorsSequence.current && ownerId === accountRef.current && !controller.signal.aborted) {
+        setClassRepeatErrors([]);
+      }
+    }
+  }, []);
 
   const loadAll = useCallback(async (
     target: string | null,
@@ -184,6 +262,7 @@ export function InstructorDashboard() {
     resetInactive();
     setPhase('loading');
     setData(EMPTY_DATA);
+    setClassRepeatErrors([]);
     setBanner(null);
     setPending(null);
     submittingRef.current = false;
@@ -204,7 +283,10 @@ export function InstructorDashboard() {
         const requested = readImpersonation();
         const effective = normalizedProfile.role === 'admin' ? requested : null;
         setAsInstructor(effective);
-        await loadAll(effective, requestId, user.id);
+        const loaded = await loadAll(effective, requestId, user.id);
+        if (loaded && requestId === sequence.current) {
+          void loadClassRepeatErrors(effective, user.id);
+        }
       } catch (caught) {
         if (requestId === sequence.current && !deny(caught)) {
           setLoadError(messageOf(caught));
@@ -212,8 +294,13 @@ export function InstructorDashboard() {
         }
       }
     })();
-    return () => { sequence.current += 1; drawerSequence.current += 1; };
-  }, [status, user?.id, loadAll, deny, resetInactive]);
+    return () => {
+      sequence.current += 1;
+      repeatErrorsSequence.current += 1;
+      repeatErrorsAbort.current?.abort();
+      drawerSequence.current += 1;
+    };
+  }, [status, user?.id, loadAll, loadClassRepeatErrors, deny, resetInactive]);
 
   const cohortNames = useMemo(() => new Map(data.cohorts.map((cohort) => [cohort.id, cohort.name])), [data.cohorts]);
   const matrix = useMemo(() => buildInstructorMatrix(data.students, data.prompts, data.assignments), [data]);
@@ -222,7 +309,10 @@ export function InstructorDashboard() {
     const ownerId = accountRef.current;
     setPending('refresh');
     await loadAll(asInstructor, undefined, ownerId);
-    if (ownerId === accountRef.current) setPending(null);
+    if (ownerId === accountRef.current) {
+      void loadClassRepeatErrors(asInstructor, ownerId);
+      setPending(null);
+    }
   };
 
   const mutate = async (key: string, action: () => Promise<unknown>, success: string | ((result: unknown) => NonNullable<Banner>)) => {
@@ -470,6 +560,7 @@ export function InstructorDashboard() {
     await rememberSignedOutSession(client); // U-07: /login must not boot this session
     try { await client?.auth?.signOut?.(); } catch { /* redirect still clears page state */ }
     clearPersistedAuthSession(); // a failed revoke leaves the session persisted
+    clearWritingLocalDrafts();
     window.location.replace('/');
   };
 
@@ -495,7 +586,7 @@ export function InstructorDashboard() {
 
       <nav className="ins-tabs" aria-label="Không gian giảng viên">
         {([['roster', 'Học viên'], ['classes', 'Lớp & Mã'], ['assign', 'Giao bài'], ['grade', 'Chấm bài']] as const).map(([key, label]) => (
-          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => setTab(key)}>{label}</button>
+          <button type="button" key={key} className={tab === key ? 'is-active' : ''} onClick={() => selectTab(key)}>{label}</button>
         ))}
       </nav>
 
@@ -513,7 +604,7 @@ export function InstructorDashboard() {
         </section>}
 
         {tab === 'classes' && <section aria-labelledby="classes-title">
-          <div className="ins-heading"><div><p>Quản lý roster</p><h1 id="classes-title">Lớp & Mã ghi danh</h1></div></div>
+          <div className="ins-heading"><div><p>Quản lý danh sách</p><h1 id="classes-title">Lớp & Mã ghi danh</h1></div></div>
           <div className="ins-grid">
             <article className="ins-card"><h2>Lớp của tôi</h2><form className="ins-form-row" onSubmit={createCohort}><label><span>Tên lớp mới</span><input name="name" required placeholder="VD: Lớp IELTS tối T2-4" /></label><button type="submit" disabled={!!pending}>{pending === 'cohort' ? 'Đang tạo…' : 'Tạo lớp'}</button></form>
               <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Lớp</th><th>Ngày tạo</th></tr></thead><tbody>{data.cohorts.length ? data.cohorts.map((cohort) => <tr key={cohort.id}><td>{cohort.name}</td><td>{formatDate(cohort.createdAt)}</td></tr>) : <EmptyRow columns={2}>Chưa có lớp.</EmptyRow>}</tbody></table></div>
@@ -522,26 +613,40 @@ export function InstructorDashboard() {
               <div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Mã</th><th>Trạng thái</th><th>Lớp</th></tr></thead><tbody>{data.codes.length ? data.codes.map((code) => <tr key={code.id}><td><code className="ins-code">{code.code}</code></td><td><StatusPill tone={code.isUsed ? 'success' : 'neutral'}>{code.isUsed ? 'Đã dùng' : 'Chưa dùng'}</StatusPill></td><td>{cohortLabel(code.cohortId, code.cohortHidden, cohortNames)}</td></tr>) : <EmptyRow columns={3}>Chưa có mã.</EmptyRow>}</tbody></table></div>
             </article>
           </div>
+          {classRepeatErrors.map((entry) => (
+            <ClassRepeatErrorsBlock
+              key={entry.cohort_id}
+              payload={entry}
+              classLabel={entry.cohort_name}
+              className="ins-card acx-repeat-errors"
+              idPrefix={`ins-repeat-${entry.cohort_id}`}
+              profileAction={{
+                kind: 'button',
+                canOpenStudent: (student) => data.students.some((row) => row.id === student.student_id),
+                onOpenStudent: (studentId) => void openStudent(studentId),
+              }}
+            />
+          ))}
         </section>}
 
         {tab === 'assign' && <section aria-labelledby="assign-title">
-          <div className="ins-heading"><div><p>Writing workflow</p><h1 id="assign-title">Giao bài</h1></div></div>
+          <div className="ins-heading"><div><p>Quy trình bài viết</p><h1 id="assign-title">Giao bài</h1></div></div>
           <div className="ins-grid">
-            <article className="ins-card"><h2>Giao một đề bài</h2>{!data.prompts.length && <p className="ins-empty">Tạo đề bài nhanh trước khi giao.</p>}<form className="ins-form" onSubmit={createAssignment} noValidate><label><span>Đề bài</span><select name="prompt_id" required><option value="">Chọn đề bài</option>{data.prompts.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}</select></label><label><span>Tên bài (học viên sẽ thấy)</span><input name="name" maxLength={200} placeholder="VD: Buổi 5 — Task 2" /></label><fieldset><legend>Giao cho</legend><label className="ins-radio"><input type="radio" name="target" value="cohort" checked={assignmentTarget === 'cohort'} onChange={() => setAssignmentTarget('cohort')} /> Cả lớp</label><label className="ins-radio"><input type="radio" name="target" value="student" checked={assignmentTarget === 'student'} onChange={() => setAssignmentTarget('student')} /> Học viên lẻ</label></fieldset>{assignmentTarget === 'cohort' ? <label><span>Lớp</span><select name="cohort_id"><option value="">Chọn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label> : <label><span>Học viên lẻ</span><select name="student_id"><option value="">Chọn học viên</option>{data.students.map((student) => <option key={student.id} value={student.id}>{student.fullName} ({student.studentCode})</option>)}</select></label>}<label><span>Hạn nộp (giờ Việt Nam)</span><input name="deadline" type="datetime-local" /></label><label><span>Độ sâu phản hồi</span><select name="analysis_level" defaultValue="3">{[1,2,3,4,5].map((level) => <option key={level} value={level}>L{level}</option>)}</select></label><label><span>AI chấm nháp trước khi bạn chấm</span><select name="grading_tier" defaultValue="standard"><option value="standard">Standard — 1 lượt AI</option><option value="deep">Deep — 3 lượt AI</option></select></label><p className="ins-note">Bài giao từ trang này luôn vào mục Chấm bài để bạn chấm và trả. Học viên thấy trạng thái “Giảng viên đang review bài” và chỉ thấy band khi bạn trả bài.</p><button type="submit" disabled={!!pending}>{pending === 'assignment' ? 'Đang giao…' : 'Giao bài'}</button></form></article>
+            <article className="ins-card"><h2>Giao một đề bài</h2>{!data.prompts.length && <p className="ins-empty">Tạo đề bài nhanh trước khi giao.</p>}<form className="ins-form" onSubmit={createAssignment} noValidate><label><span>Đề bài</span><select name="prompt_id" required><option value="">Chọn đề bài</option>{data.prompts.map((prompt) => <option key={prompt.id} value={prompt.id}>{prompt.title}</option>)}</select></label><label><span>Tên bài (học viên sẽ thấy)</span><input name="name" maxLength={200} placeholder="VD: Buổi 5 — Task 2" /></label><fieldset><legend>Giao cho</legend><label className="ins-radio"><input type="radio" name="target" value="cohort" checked={assignmentTarget === 'cohort'} onChange={() => setAssignmentTarget('cohort')} /> Cả lớp</label><label className="ins-radio"><input type="radio" name="target" value="student" checked={assignmentTarget === 'student'} onChange={() => setAssignmentTarget('student')} /> Học viên lẻ</label></fieldset>{assignmentTarget === 'cohort' ? <label><span>Lớp</span><select name="cohort_id"><option value="">Chọn lớp</option>{data.cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label> : <label><span>Học viên lẻ</span><select name="student_id"><option value="">Chọn học viên</option>{data.students.map((student) => <option key={student.id} value={student.id}>{student.fullName} ({student.studentCode})</option>)}</select></label>}<label><span>Hạn nộp (giờ Việt Nam)</span><input name="deadline" type="datetime-local" /></label><label><span>Độ sâu phản hồi</span><select name="analysis_level" defaultValue="3">{[1,2,3,4,5].map((level) => <option key={level} value={level}>L{level}</option>)}</select></label><label><span>AI chấm nháp trước khi bạn chấm</span><select name="grading_tier" defaultValue="standard"><option value="standard">Tiêu chuẩn — 1 lượt AI</option><option value="deep">Chuyên sâu — 3 lượt AI</option></select></label><p className="ins-note">Bài giao từ trang này luôn vào mục Chấm bài để bạn chấm và trả. Học viên thấy trạng thái “Giáo viên đang review bài” và chỉ thấy band khi bạn trả bài.</p><button type="submit" disabled={!!pending}>{pending === 'assignment' ? 'Đang giao…' : 'Giao bài'}</button></form></article>
             <article className="ins-card"><h2>Tạo đề bài nhanh</h2><form className="ins-form" onSubmit={createPrompt}><label><span>Tiêu đề</span><input name="title" required placeholder="VD: Task 2 — Technology" /></label><label><span>Dạng</span><select name="task_type" defaultValue="task2"><option value="task2">Task 2</option><option value="task1_academic">Task 1 (Academic)</option><option value="task1_general">Task 1 (General)</option></select></label><label><span>Đề bài</span><textarea name="prompt_text" rows={7} required /></label><button type="submit" disabled={!!pending}>{pending === 'prompt' ? 'Đang tạo…' : 'Tạo đề bài'}</button></form></article>
           </div>
-          <article className="ins-card"><h2>Ma trận nộp bài</h2><div className="ins-table-wrap"><table className="ins-table"><thead>{matrix.columns.length ? <tr><th>Học viên</th>{matrix.columns.map((column: any) => <th key={column.id}>{column.title}</th>)}</tr> : null}</thead><tbody>{matrix.columns.length ? matrix.rows.map((row: any) => <tr key={row.student.id}><td>{row.student.fullName}</td>{row.cells.map((cell: any, index: number) => { const status = assignmentTone(cell); const deadline = matrixDeadlineLabel(cell); return <td key={matrix.columns[index].id}><StatusPill tone={status.tone}>{status.label}</StatusPill>{deadline && <small className="ins-cell-deadline">{deadline}</small>}</td>; })}</tr>) : <EmptyRow columns={1}>Chưa giao bài nào.</EmptyRow>}</tbody></table></div><p className="ins-note">Trạng thái lấy từ assignment canonical; “Trễ” chỉ áp dụng khi chưa nộp và deadline đã qua.</p></article>
+          <article className="ins-card"><h2>Ma trận nộp bài</h2><div className="ins-table-wrap"><table className="ins-table"><thead>{matrix.columns.length ? <tr><th>Học viên</th>{matrix.columns.map((column: any) => <th key={column.id}>{column.title}</th>)}</tr> : null}</thead><tbody>{matrix.columns.length ? matrix.rows.map((row: any) => <tr key={row.student.id}><td>{row.student.fullName}</td>{row.cells.map((cell: any, index: number) => { const status = assignmentTone(cell); const deadline = matrixDeadlineLabel(cell); return <td key={matrix.columns[index].id}><StatusPill tone={status.tone}>{status.label}</StatusPill>{deadline && <small className="ins-cell-deadline">{deadline}</small>}</td>; })}</tr>) : <EmptyRow columns={1}>Chưa giao bài nào.</EmptyRow>}</tbody></table></div><p className="ins-note">Trạng thái lấy từ dữ liệu bài giao; “Trễ” chỉ áp dụng khi chưa nộp và đã quá hạn.</p></article>
         </section>}
 
         {tab === 'grade' && <section aria-labelledby="grade-title">
-          <div className="ins-heading"><div><p>Owner-scoped queue</p><h1 id="grade-title">Hàng chờ chấm</h1></div><strong>{data.queue.length}</strong></div>
-          <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Dạng</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{data.queue.length ? data.queue.map((item) => <tr key={item.reviewId}><td>{item.studentEmail || item.essayId}<small className="ins-cell-meta">{queueRowIdentity(item)}</small></td><td>{item.taskType || '—'}</td><td><StatusPill tone={item.status === 'claimed' ? 'warning' : 'neutral'}>{item.status}</StatusPill></td><td><button type="button" onClick={() => void claimAndGrade(item)} disabled={!!pending}>{pending === `review:${item.reviewId}` ? 'Đang xác nhận…' : item.status === 'claimed' ? 'Chấm tiếp' : 'Nhận chấm'}</button></td></tr>) : <EmptyRow columns={4}>Không có bài chờ chấm.</EmptyRow>}</tbody></table></div>
+          <div className="ins-heading"><div><p>Hàng chờ phụ trách</p><h1 id="grade-title">Hàng chờ chấm</h1></div><strong>{data.queue.length}</strong></div>
+          <div className="ins-card ins-table-wrap"><table className="ins-table"><thead><tr><th>Học viên</th><th>Dạng</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>{data.queue.length ? data.queue.map((item) => <tr key={item.reviewId}><td>{item.studentEmail || item.essayId}<small className="ins-cell-meta">{queueRowIdentity(item)}</small></td><td>{displayLabel(TASK_LABELS, item.taskType)}</td><td><StatusPill tone={item.status === 'claimed' ? 'warning' : 'neutral'}>{displayLabel(QUEUE_STATUS_LABELS, item.status)}</StatusPill></td><td><button type="button" onClick={() => void claimAndGrade(item)} disabled={!!pending}>{pending === `review:${item.reviewId}` ? 'Đang xác nhận…' : item.status === 'claimed' ? 'Chấm tiếp' : 'Nhận chấm'}</button></td></tr>) : <EmptyRow columns={4}>Không có bài chờ chấm.</EmptyRow>}</tbody></table></div>
         </section>}
       </main>
 
       <Dialog open={confirmMessage !== null} title={ASSIGNMENT_COPY.confirmTitle} description={confirmMessage} onClose={() => answerConfirm(false)} actions={<><button className="av-button av-button-secondary" type="button" onClick={() => answerConfirm(false)}>{ASSIGNMENT_COPY.confirmCancel}</button><button className="av-button av-button-primary" type="button" onClick={() => answerConfirm(true)}>{ASSIGNMENT_COPY.confirmAccept}</button></>} />
 
-      {drawerStudentId && <><button type="button" className="ins-drawer-backdrop" aria-label="Đóng hồ sơ học viên" onClick={closeDrawer} /><aside className="ins-drawer" aria-label="Hồ sơ học viên" aria-live="polite"><button type="button" className="ins-drawer__close" onClick={closeDrawer} aria-label="Đóng">×</button>{drawerError && <div className="ins-banner is-danger" role="alert">{drawerError}</div>}{!drawerError && !drawerSummary && <p className="ins-empty">Đang tải hồ sơ…</p>}{drawerSummary && <><p className="ins-kicker">Hồ sơ học viên</p><h2>{drawerSummary.student.fullName}</h2><p className="ins-note">{drawerSummary.student.studentCode}{drawerSummary.student.targetBand ? ` · Mục tiêu ${drawerSummary.student.targetBand}` : ''}</p><dl className="ins-stats"><div><dt>Tổng bài</dt><dd>{drawerSummary.stats.totalEssays}</dd></div><div><dt>Đã chấm</dt><dd>{drawerSummary.stats.gradedCount}</dd></div><div><dt>Gắn cờ</dt><dd>{drawerSummary.stats.flaggedCount}</dd></div><div><dt>Band TB 5 bài</dt><dd>{drawerSummary.stats.averageBandLast5 ?? '—'}</dd></div></dl><h3>Bài gần đây</h3><div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Dạng</th><th>Trạng thái</th></tr></thead><tbody>{drawerSummary.recentEssays.length ? drawerSummary.recentEssays.map((essay: any) => <tr key={essay.id}><td>{essay.taskType}</td><td>{essay.status}</td></tr>) : <EmptyRow columns={2}>Chưa có bài.</EmptyRow>}</tbody></table></div></>}</aside></>}
+      {drawerStudentId && <><button type="button" className="ins-drawer-backdrop" aria-label="Đóng hồ sơ học viên" onClick={closeDrawer} /><aside className="ins-drawer" aria-label="Hồ sơ học viên" aria-live="polite"><button type="button" className="ins-drawer__close" onClick={closeDrawer} aria-label="Đóng">×</button>{drawerError && <div className="ins-banner is-danger" role="alert">{drawerError}</div>}{!drawerError && !drawerSummary && <p className="ins-empty">Đang tải hồ sơ…</p>}{drawerSummary && <><p className="ins-kicker">Hồ sơ học viên</p><h2>{drawerSummary.student.fullName}</h2><p className="ins-note">{drawerSummary.student.studentCode}{drawerSummary.student.targetBand ? ` · Mục tiêu ${drawerSummary.student.targetBand}` : ''}</p><dl className="ins-stats"><div><dt>Tổng bài</dt><dd>{drawerSummary.stats.totalEssays}</dd></div><div><dt>Đã chấm</dt><dd>{drawerSummary.stats.gradedCount}</dd></div><div><dt>Gắn cờ</dt><dd>{drawerSummary.stats.flaggedCount}</dd></div><div><dt>Band TB 5 bài</dt><dd>{drawerSummary.stats.averageBandLast5 ?? '—'}</dd></div></dl><h3>Bài gần đây</h3><div className="ins-table-wrap"><table className="ins-table"><thead><tr><th>Dạng</th><th>Trạng thái</th></tr></thead><tbody>{drawerSummary.recentEssays.length ? drawerSummary.recentEssays.map((essay: any) => <tr key={essay.id}><td>{displayLabel(TASK_LABELS, essay.taskType)}</td><td>{displayLabel(ESSAY_STATUS_LABELS, essay.status)}</td></tr>) : <EmptyRow columns={2}>Chưa có bài.</EmptyRow>}</tbody></table></div></>}</aside></>}
     </>
   );
 }

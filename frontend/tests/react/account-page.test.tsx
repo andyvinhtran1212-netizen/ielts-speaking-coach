@@ -119,7 +119,10 @@ describe('/account', () => {
     await mount();
     const block = screen.getByRole('region', { name: 'Lượt chấm AI còn lại' });
     expect(block.textContent).toContain('17 lượt');
-    expect(block.textContent).toContain('Dùng chung cho Writing và Speaking.');
+    expect(block.textContent).toContain(
+      'Lượt đến từ từng khoá học, và mỗi khoá có thể chỉ dùng cho một số kỹ năng. Xem chi tiết ở trang của từng khoá.',
+    );
+    expect(block.textContent).not.toContain('Dùng chung cho Writing và Speaking.');
     expect(block.textContent).toContain('Từ khoá online11 lượt');
     expect(block.textContent).toContain('Từ khoá của lớp6 lượt');
     expect(screen.getByText('Chưa có lượt nào được cộng hay dùng.')).toBeTruthy();
@@ -133,6 +136,9 @@ describe('/account', () => {
     expect(within(classes).getByText('Mã do admin cấp')).toBeTruthy();
     expect(screen.queryByText('Đăng ký lại')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+    expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
   });
 
   it('kind=null rows (class membership, legacy class code) land in "Khoá của lớp", not dropped', async () => {
@@ -147,6 +153,9 @@ describe('/account', () => {
     expect(within(classes).getByText('Lớp mã cũ')).toBeTruthy();
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+    expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
   });
 
   it('carry_balance 7 prints the carried line, 0 prints nothing', async () => {
@@ -177,6 +186,9 @@ describe('/account', () => {
     state.cls = { has_class: true, classes: [{ id: 'k1', name: 'Lớp IELTS tối 2-4-6', course: { code: 'I6', name: 'IELTS 6.5' } }] };
     await mount();
     expect(screen.getByText('Thông tin khoá online sẽ có khi bạn đăng ký.')).toBeTruthy();
+    const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+    expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
     const classes = screen.getByRole('region', { name: 'Khoá của lớp' });
     expect(within(classes).getByText('Lớp IELTS tối 2-4-6')).toBeTruthy();
     expect(within(classes).getByText('IELTS 6.5')).toBeTruthy();

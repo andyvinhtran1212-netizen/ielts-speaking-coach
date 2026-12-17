@@ -4,12 +4,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import { PracticeReadingText, type PracticeSupport, type PracticeEvidence, type EvidenceSelection } from './practice-reading-text';
-import { readingSkillReturnHref } from '@/lib/reading-skill-context.mjs';
+import { readingSkillReturnHref, readingSkillSearch } from '@/lib/reading-skill-context.mjs';
 
-import { readingVocabReturnHref } from '@/lib/reading-vocab-context.mjs';
+import { readingVocabReturnHref, readingVocabSearch } from '@/lib/reading-vocab-context.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { clearLearnerTabDraftAccount, createLearnerTabDrafts, type TabDraft } from '@/lib/learner-tab-drafts.mjs';
+import { fetchNextReadingPractice, type NextReadingPracticeLink } from '@/lib/next-library-item.mjs';
 import {
   answerForQuestion,
   normalizeReadingCheck,
@@ -18,7 +19,9 @@ import {
   validReadingSlug,
 } from '@/lib/reading-detail-model.mjs';
 import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
+import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Library = 'vocab' | 'skill';
 type Option = { label: string; text: string };
@@ -54,7 +57,12 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; detail: NonNullable<Detail> }
   | { status: 'empty' }
-  | { status: 'error'; denied?: boolean };
+  | { status: 'error'; denied?: boolean; cambridgeDenied?: boolean };
+type NextPracticeState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; item: NextReadingPracticeLink | null }
+  | { status: 'error' };
 
 const DIFFICULTY_LABEL: Record<string, string> = {
   foundation: 'Foundation', intermediate: 'Intermediate', advanced: 'Advanced',
@@ -74,13 +82,19 @@ function messageFor(library: Library, kind: 'empty' | 'error') {
     : 'Không tải được bài luyện. Hãy thử lại.';
 }
 
+function navigationEntryType(): string | undefined {
+  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') return undefined;
+  const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  return entry?.type;
+}
+
 function statusOf(caught: unknown) {
   return caught && typeof caught === 'object' && 'status' in caught
     ? Number((caught as { status?: unknown }).status)
     : 0;
 }
 
-export function ReadingDetail({ library, slug }: { library: Library; slug: string }) {
+export function ReadingDetail({ library, slug, embedded = false }: { library: Library; slug: string; embedded?: boolean }) {
   const { status, user } = useAuth();
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
   const [returnState, setReturnState] = useState<'active' | 'checking'>('active');
@@ -92,6 +106,37 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
   const currentAccount = useRef(accountKey);
   currentAccount.current = returnState === 'active' ? accountKey : null;
   const previousAccount = useRef(accountKey);
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const [confirmedAccount, setConfirmedAccount] = useState<string | null>(accountKey);
+  const [signedOutSinceConfirm, setSignedOutSinceConfirm] = useState(false);
+  const [accountSwitchScope, setAccountSwitchScope] = useState<string | null>(null);
+  const [returnScope, setReturnScope] = useState<string | null>(null);
+  if (status === 'signed-out' && confirmedAccount && !signedOutSinceConfirm) {
+    setSignedOutSinceConfirm(true);
+  }
+  if (status !== 'initial-loading' && accountKey !== confirmedAccount) {
+    if (confirmedAccount && accountKey) {
+      setAccountSwitchScope(`${accountKey}|${library}|${slug}`);
+    }
+    if (accountKey) {
+      setConfirmedAccount(accountKey);
+      setSignedOutSinceConfirm(false);
+    }
+  } else if (status === 'signed-in' && accountKey && signedOutSinceConfirm) {
+    setAccountSwitchScope(`${accountKey}|${library}|${slug}`);
+    setSignedOutSinceConfirm(false);
+  }
+  const currentWorkspaceScope = `${accountKey}|${library}|${slug}`;
+  const warnUnsavedOnMount = Boolean(
+    accountKey
+    && (
+      returnScope === `${currentWorkspaceScope}|${returnGeneration}`
+      || accountSwitchScope === currentWorkspaceScope
+    ),
+  );
   useLayoutEffect(() => {
     // A checking→active transition can be batched; always reconcile the
     // synchronous pagehide concealment after the fresh workspace is mounted.
@@ -110,7 +155,10 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
   useEffect(() => {
     if (library !== 'vocab') return undefined;
     let disposed = false;
+    let resumeController: AbortController | null = null;
     const conceal = () => {
+      resumeController?.abort();
+      resumeController = null;
       returnEpoch.current += 1;
       currentAccount.current = null;
       if (workspaceRef.current) workspaceRef.current.hidden = true;
@@ -120,14 +168,19 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
       if (!event.persisted) return;
       conceal();
       const epoch = returnEpoch.current;
+      const controller = new AbortController();
+      resumeController = controller;
       void (async () => {
         try {
-          const ready = await whenGlobalReady(() => typeof window.getSupabase === 'function', 'Reading return account');
-          if (!ready || disposed || epoch !== returnEpoch.current) return;
+          const ready = await whenGlobalReady(() => typeof window.getSupabase === 'function', 'Reading return account', {
+            signal: controller.signal,
+          });
+          if (!ready || disposed || controller.signal.aborted || epoch !== returnEpoch.current) return;
           const client = window.getSupabase() as { auth?: { getSession(): Promise<{ data?: { session?: { user?: { id?: string } } | null } }> } } | null;
           const account = (await client?.auth?.getSession())?.data?.session?.user?.id;
-          if (disposed || epoch !== returnEpoch.current) return;
+          if (disposed || controller.signal.aborted || epoch !== returnEpoch.current) return;
           if (account && account === authAccount.current) {
+            setReturnScope(`${account}|${libraryRef.current}|${slugRef.current}|${epoch}`);
             setReturnGeneration(epoch);
             setReturnState('active');
           }
@@ -139,6 +192,8 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
     window.addEventListener('pageshow', resume);
     return () => {
       disposed = true;
+      resumeController?.abort();
+      resumeController = null;
       returnEpoch.current += 1;
       window.removeEventListener('pagehide', conceal);
       window.removeEventListener('pageshow', resume);
@@ -149,26 +204,40 @@ export function ReadingDetail({ library, slug }: { library: Library; slug: strin
   }, [status]);
   return (
     <>
-      {returnState === 'checking' && <ReadingDetailState kind="loading" message="Đang xác nhận tài khoản…" />}
+      {returnState === 'checking' && <ReadingDetailState embedded={embedded} kind="loading" message="Đang xác nhận tài khoản…" />}
       <div hidden={returnState === 'checking'} ref={workspaceRef}>
         {returnState === 'active' && <ReadingDetailWorkspace
           accountKey={accountKey}
+          embedded={embedded}
           getAccountId={() => currentAccount.current}
           key={`${accountKey || status}|${library}|${slug}|${returnGeneration}`}
           library={library}
           slug={slug}
+          warnUnsavedOnMount={warnUnsavedOnMount}
         />}
       </div>
     </>
   );
 }
 
-function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug }: {
+function readingReturnDestination(library: Library, params?: URLSearchParams | null) {
+  const source = params || undefined;
+  return {
+    backHref: library === 'vocab' ? readingVocabReturnHref(source) : readingSkillReturnHref(source),
+    backLabel: library === 'vocab' ? 'Trở về thư viện Vocab Reading' : 'Trở về thư viện Luyện theo dạng',
+  };
+}
+
+function ReadingDetailWorkspace({ accountKey, embedded, getAccountId, library, slug, warnUnsavedOnMount }: {
   accountKey: string | null;
+  embedded: boolean;
   getAccountId(): string | null;
   library: Library;
   slug: string;
+  warnUnsavedOnMount: boolean;
 }) {
+  const params = useSearchParams();
+  const { backHref, backLabel } = readingReturnDestination(library, params);
   const [state, setState] = useState<LoadState>(() => validReadingSlug(slug)
     ? { status: 'loading' }
     : { status: 'empty' });
@@ -202,7 +271,9 @@ function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug }: {
         setState(detail ? { status: 'ready', detail } : { status: 'error' });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
-        setState(statusOf(caught) === 404 ? { status: 'empty' } : { status: 'error', denied: statusOf(caught) === 403 });
+        setState(statusOf(caught) === 404
+          ? { status: 'empty' }
+          : { status: 'error', denied: statusOf(caught) === 403, cambridgeDenied: isCambridgeCohortDeniedError(caught) });
       }
     })();
     return () => {
@@ -212,39 +283,66 @@ function ReadingDetailWorkspace({ accountKey, getAccountId, library, slug }: {
   }, [accountKey, library, slug]);
 
   if (state.status === 'loading') {
-    return <ReadingDetailState kind="loading" message="Đang mở không gian đọc…" />;
+    return <ReadingDetailState embedded={embedded} kind="loading" message="Đang mở không gian đọc…" />;
   }
   if (state.status === 'empty') {
-    return <ReadingDetailState kind="empty" message={messageFor(library, 'empty')} />;
+    return <ReadingDetailState embedded={embedded} kind="empty" message={messageFor(library, 'empty')} backHref={backHref} backLabel={backLabel} />;
   }
   if (state.status === 'error') {
-    return <ReadingDetailState kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} />;
+    if (state.cambridgeDenied) {
+      const ShellTag = embedded ? 'div' : 'main';
+      return (
+        <div className="shell">
+          <ShellTag className="rv-shell rv-detail-shell">
+            <CambridgeCohortNotice skill="reading" backHref={backHref} backLabel={backLabel} />
+          </ShellTag>
+        </div>
+      );
+    }
+    return <ReadingDetailState embedded={embedded} kind="error" message={state.denied ? 'Bạn không có quyền mở bài đọc này.' : messageFor(library, 'error')} backHref={backHref} backLabel={backLabel} />;
   }
   const version = JSON.stringify([state.detail.id, state.detail.slug, state.detail.bodyMarkdown, state.detail.translationVi, state.detail.questions.map(({ qNum, type, prompt, options }) => ({ qNum, type, prompt, options }))]);
-  return <ReadingWorkspace accountKey={accountKey} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} />;
+  return <ReadingWorkspace accountKey={accountKey} embedded={embedded} getAccountId={getAccountId} detail={state.detail} key={version} library={library} version={version} warnUnsavedOnMount={warnUnsavedOnMount} />;
 }
 
-function ReadingDetailState({ kind, message }: { kind: 'loading' | 'empty' | 'error'; message: string }) {
+function ReadingDetailState({
+  embedded,
+  kind,
+  message,
+  backHref = '/reading/vocab',
+  backLabel = 'Trở về thư viện Vocab Reading',
+}: {
+  embedded: boolean;
+  kind: 'loading' | 'empty' | 'error';
+  message: string;
+  backHref?: string;
+  backLabel?: string;
+}) {
+  const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
-      <main className="rv-shell rv-detail-shell">
+      <ShellTag className="rv-shell rv-detail-shell">
         <div className={kind === 'error' ? 'rv-error' : 'rv-empty'} role={kind === 'error' ? 'alert' : 'status'}>
           {message}
           {kind === 'error' && <p><button className="rq-check" onClick={() => window.location.reload()} type="button">Thử lại</button></p>}
-          {kind !== 'loading' && <p><a href="/reading">Trở về thư viện Reading</a></p>}
+          {kind !== 'loading' && <p><a href={backHref}>{backLabel}</a></p>}
         </div>
-      </main>
+      </ShellTag>
     </div>
   );
 }
 
-function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }: {
+function ReadingWorkspace({ accountKey, embedded, getAccountId, detail, library, version, warnUnsavedOnMount }: {
   accountKey: string | null;
+  embedded: boolean;
   getAccountId(): string | null;
   detail: NonNullable<Detail>;
   library: Library;
   version: string;
+  warnUnsavedOnMount: boolean;
 }) {
+  const warnUnsavedRef = useRef(warnUnsavedOnMount);
+  warnUnsavedRef.current = warnUnsavedOnMount;
   const params = useSearchParams();
   const articleRef = useRef<HTMLElement>(null);
   const [progress, setProgress] = useState(0);
@@ -254,6 +352,12 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
   const [contextLinks, setContextLinks] = useState<ContextLink[]>([]);
   const [draftReady, setDraftReady] = useState(library !== 'vocab');
   const [draftNotice, setDraftNotice] = useState<'restored' | 'unsaved' | 'discarded' | null>(null);
+  const [discardFocusGeneration, setDiscardFocusGeneration] = useState(0);
+  const [retryGeneration, setRetryGeneration] = useState(0);
+  const questionsAsideRef = useRef<HTMLElement>(null);
+  const draftStatusRef = useRef<HTMLParagraphElement>(null);
+  const [nextState, setNextState] = useState<NextPracticeState>({ status: 'idle' });
+  const [nextRetryCount, setNextRetryCount] = useState(0);
   const draft = useRef<TabDraft<ReadingDraft> | null>(null);
   const unchecked = useRef<Record<string, string>>({});
   const currentAnswers = useRef<Record<number, string>>({});
@@ -262,7 +366,9 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
   const accountGetter = useRef(getAccountId);
   accountGetter.current = getAccountId;
   const isCurrent = () => active.current && accountGetter.current() === accountKey;
-  const correct = Object.values(results).filter((result) => result.correct).length;
+  const correct = detail.questions.filter((question) => results[question.qNum]?.correct).length;
+  const checkedCount = detail.questions.filter((question) => Boolean(results[question.qNum])).length;
+  const allChecked = detail.questions.length > 0 && checkedCount === detail.questions.length;
 
   useLayoutEffect(() => {
     active.current = true;
@@ -285,7 +391,18 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
     unchecked.current = { ...values };
     currentAnswers.current = { ...values };
     setAnswers({ ...values });
-    setDraftNotice(restored.status === 'unavailable' ? 'unsaved' : restored.restored ? 'restored' : null);
+    const navType = navigationEntryType();
+    const shouldWarnUnsavedOnMount = restored.status === 'unavailable' && (
+      warnUnsavedRef.current
+      || restored.reason !== 'persistence-unavailable'
+      || navType === 'reload'
+      || navType === 'back_forward'
+    );
+    setDraftNotice(
+      restored.status === 'unavailable'
+        ? (shouldWarnUnsavedOnMount ? 'unsaved' : null)
+        : restored.restored ? 'restored' : null,
+    );
     setDraftReady(true);
     return () => {
       active.current = false;
@@ -295,7 +412,11 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
   }, [accountKey, detail, library, version]);
 
   const persist = () => {
-    if (draft.current?.save({ answers: unchecked.current }).status === 'unavailable') setDraftNotice('unsaved');
+    const saved = draft.current?.save({ answers: unchecked.current });
+    if (saved?.status === 'unavailable') setDraftNotice('unsaved');
+    else if (saved?.status === 'ready') {
+      setDraftNotice((current) => (current === 'discarded' ? null : current));
+    }
   };
   const changeAnswer = (number: number, value: string) => {
     if (!isCurrent() || !draftReady || currentResults.current[number]) return;
@@ -321,8 +442,46 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
     unchecked.current = {};
     currentAnswers.current = Object.fromEntries(Object.entries(currentAnswers.current).filter(([number]) => currentResults.current[Number(number)]));
     setAnswers(currentAnswers.current);
-    setDraftNotice(discarded?.status === 'unavailable' ? 'unsaved' : 'discarded');
+    const nextNotice = discarded?.status === 'unavailable' ? 'unsaved' : 'discarded';
+    setDraftNotice(nextNotice);
+    if (nextNotice === 'discarded') {
+      setDiscardFocusGeneration((generation) => generation + 1);
+    }
   };
+  const retryExercise = () => {
+    if (!isCurrent()) return;
+    if (library === 'vocab') {
+      const discarded = draft.current?.discard();
+      setDraftNotice(discarded?.status === 'unavailable' ? 'unsaved' : null);
+    }
+    unchecked.current = {};
+    currentAnswers.current = {};
+    currentResults.current = {};
+    setAnswers({});
+    setResults({});
+    setEvidenceSelection(null);
+    setNextState({ status: 'idle' });
+    setRetryGeneration((generation) => generation + 1);
+  };
+
+  useEffect(() => {
+    if (retryGeneration === 0 || !detail.questions.length) return;
+    const firstCard = document.getElementById(`rq-card-${detail.questions[0].qNum}`);
+    firstCard?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    firstCard?.focus();
+  }, [detail.questions, retryGeneration]);
+
+  useEffect(() => {
+    if (discardFocusGeneration === 0) return;
+    const firstControl = questionsAsideRef.current?.querySelector<HTMLElement>(
+      '.rq-card input:not(:disabled), .rq-card select:not(:disabled), .rq-card textarea:not(:disabled), .rq-card button:not(:disabled)',
+    );
+    if (firstControl) {
+      firstControl.focus();
+      return;
+    }
+    draftStatusRef.current?.focus();
+  }, [discardFocusGeneration]);
 
   useEffect(() => {
     const update = () => {
@@ -379,27 +538,72 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
     };
   }, [accountKey, detail.glossary]);
 
-  const backHref = library === 'vocab' ? readingVocabReturnHref(params || undefined) : readingSkillReturnHref(params || undefined);
+  const { backHref, backLabel } = readingReturnDestination(library, params);
+  const filterKey = library === 'vocab'
+    ? readingVocabSearch(params || undefined)
+    : readingSkillSearch(params || undefined);
+
+  useEffect(() => {
+    if (!allChecked || !accountKey) {
+      setNextState({ status: 'idle' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    let disposed = false;
+    setNextState({ status: 'loading' });
+    void (async () => {
+      const ready = await whenGlobalReady(
+        () => typeof window.api?.getWith === 'function',
+        `window.api (reading ${library} next)`,
+        { signal: controller.signal },
+      );
+      if (disposed || controller.signal.aborted || !isCurrent()) return;
+      if (!ready) {
+        setNextState({ status: 'error' });
+        return;
+      }
+      const outcome = await fetchNextReadingPractice({
+        fetchPage: (path, signal) => window.api.getWith<unknown>(path, undefined, { signal }),
+        currentSlug: detail.slug,
+        library,
+        rawParams: new URLSearchParams(filterKey),
+        signal: controller.signal,
+      });
+      if (disposed || controller.signal.aborted || !isCurrent()) return;
+      if (outcome.error) setNextState({ status: 'error' });
+      else setNextState({ status: 'ready', item: outcome.item });
+    })();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [accountKey, allChecked, detail.slug, filterKey, library, nextRetryCount]);
+
   const kicker = library === 'vocab' ? 'READING LAB · VOCAB' : 'READING LAB · SKILL PRACTICE';
   const heading = library === 'vocab' ? 'Kiểm tra mức độ hiểu' : 'Luyện đúng kỹ năng';
   const description = library === 'vocab'
     ? 'Trả lời từng câu và nhận phản hồi ngay.'
     : 'Kiểm tra từng câu để nhận phản hồi tức thì.';
 
+  const ShellTag = embedded ? 'div' : 'main';
+  const hasDraftAnswers = Object.keys(answers).some((number) => !results[Number(number)]);
+  const showDraftBar = library === 'vocab' && draftReady && (draftNotice !== null || hasDraftAnswers);
+  const showDiscardButton = draftNotice === 'restored' || draftNotice === 'unsaved' || hasDraftAnswers;
+
   return (
     <>
       <div className="rv-progress" aria-hidden="true"><div className="rv-progress__fill" style={{ width: `${progress}%` }} /></div>
       <div className="shell">
-        <main className="rv-shell rv-detail-shell">
+        <ShellTag className="rv-shell rv-detail-shell">
           <div className={`rv-detail${library === 'skill' ? ' rv-detail--skill' : ''}`}>
             <header className="rv-detail__header">
-              <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Skill Practice'}</a>
+              <a className="rv-back" href={backHref}><span aria-hidden="true">←</span> {library === 'vocab' ? 'Thư viện Vocab Reading' : 'Luyện theo dạng'}</a>
               <div className="rv-detail__heading">
                 <div className="rv-detail__copy">
                   <p className="rv-kicker">{kicker}</p>
                   {library === 'skill' && detail.skillFocus && <div className="rv-skill-banner">Kỹ năng trọng tâm · {SKILL_LABEL[detail.skillFocus] || detail.skillFocus}</div>}
                   <h1 className="rv-passage__title">{detail.title}</h1>
-                  {detail.topics.length > 0 && <div className="rv-detail__topics" aria-label="Chủ đề bài luyện">{detail.topics.map((topic) => <span key={topic}>{topic}</span>)}</div>}
+                  {detail.topics.length > 0 && <div className="rv-detail__topics" aria-label="Chủ đề bài luyện">{detail.topics.map((topic) => <span key={topic}>{readingTopicLabel(topic)}</span>)}</div>}
                 </div>
                 <dl className="rv-detail__facts" aria-label="Thông tin bài luyện">
                   <div><dt>{detail.difficulty ? DIFFICULTY_LABEL[detail.difficulty] || detail.difficulty : 'Mọi trình độ'}</dt><dd>Trình độ</dd></div>
@@ -414,22 +618,22 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
                 <ReadingPanes contextLinks={contextLinks} detail={detail} evidenceSelection={evidenceSelection} onReturn={(qNum) => { const card = document.getElementById(`rq-card-${qNum}`); card?.scrollIntoView({ block: 'center', behavior: 'instant' }); card?.focus(); }} />
               </article>
               {detail.questions.length > 0 && (
-                <aside className="rv-questions" aria-label={heading}>
+                <aside className="rv-questions" aria-label={heading} ref={questionsAsideRef}>
                   <div className="rq-head">
                     <div className="rq-head__copy"><span className="rq-kicker">SAU KHI ĐỌC</span><h2 className="rq-title">{heading}</h2><p className="rq-description">{description}</p></div>
                     <div className="rq-summary" aria-live="polite">Đúng {correct}/{detail.questions.length}</div>
                   </div>
-                  {library === 'vocab' && draftReady && <div className="rq-draft">
-                    <p role="status" aria-live="polite">{draftNotice === 'unsaved'
+                  {showDraftBar && <div className="rq-draft">
+                    <p ref={draftStatusRef} role="status" aria-live="polite" tabIndex={-1}>{draftNotice === 'unsaved'
                       ? 'Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.'
                       : draftNotice === 'restored' ? 'Đã khôi phục nháp trong tab này.'
                         : draftNotice === 'discarded' ? 'Đã bỏ nháp của bài đọc này.' : 'Câu trả lời chưa kiểm tra được giữ trong tab này.'}</p>
-                    <button className="rq-check rq-draft__discard" onClick={discardDraft} type="button">Bỏ nháp bài này</button>
+                    {showDiscardButton && <button className="rq-check rq-draft__discard" onClick={discardDraft} type="button">Bỏ nháp bài này</button>}
                   </div>}
                   {draftReady && detail.questions.map((question) => (
                     <QuestionCard
                       answer={answers[question.qNum] || ''}
-                      key={question.qNum}
+                      key={`${question.qNum}-${retryGeneration}`}
                       library={library}
                       lockedResult={results[question.qNum] || null}
                       number={question.qNum}
@@ -442,11 +646,47 @@ function ReadingWorkspace({ accountKey, getAccountId, detail, library, version }
                       sourceSha256={detail.sourceSha256}
                     />
                   ))}
+                  {allChecked && (
+                    <section className="rq-completion" aria-labelledby="rq-completion-title">
+                      <p className="rq-kicker">HOÀN THÀNH BÀI LUYỆN</p>
+                      <h3 className="rq-completion__title" id="rq-completion-title">Làm gì tiếp</h3>
+                      <p className="rq-completion__summary" role="status" aria-live="polite">
+                        Bạn trả lời đúng {correct}/{detail.questions.length} câu.
+                        {nextState.status === 'loading' ? ' Đang tìm bài tiếp theo…' : ''}
+                        {nextState.status === 'error' ? ' Không tải được gợi ý bài tiếp.' : ''}
+                        {nextState.status === 'ready' && !nextState.item ? ' Bạn đã hoàn thành bài cuối trong danh sách hiện tại.' : ''}
+                      </p>
+                      <div className="rq-completion__actions">
+                        {nextState.status === 'ready' && nextState.item && (
+                          <a className="rq-completion__primary" href={nextState.item.href}>
+                            Bài tiếp: {nextState.item.title} <span aria-hidden="true">→</span>
+                          </a>
+                        )}
+                        <button
+                          className={nextState.status === 'ready' && nextState.item ? 'rq-completion__secondary' : 'rq-completion__primary'}
+                          onClick={retryExercise}
+                          type="button"
+                        >
+                          Làm lại
+                        </button>
+                        {nextState.status === 'error' && (
+                          <button
+                            className="rq-completion__secondary"
+                            onClick={() => setNextRetryCount((count) => count + 1)}
+                            type="button"
+                          >
+                            Thử tải bài tiếp
+                          </button>
+                        )}
+                        <a className="rq-completion__secondary" href={backHref}>{backLabel}</a>
+                      </div>
+                    </section>
+                  )}
                 </aside>
               )}
             </div>
           </div>
-        </main>
+        </ShellTag>
       </div>
     </>
   );
@@ -586,15 +826,18 @@ function QuestionCard({ answer, isCurrent, library, lockedResult, number, onAnsw
   }, []);
   useEffect(() => {
     if (!lockedResult || !cardRef.current) return;
+    const controller = new AbortController();
     void whenGlobalReady(
       () => typeof (window as any).AverFeedback?.attachCardFlag === 'function',
       'AverFeedback card flag (Reading detail)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (ready && mounted.current && cardRef.current) (window as any).AverFeedback.attachCardFlag({
+      if (ready && !controller.signal.aborted && mounted.current && cardRef.current) (window as any).AverFeedback.attachCardFlag({
         card: cardRef.current, top: cardRef.current, skill: 'reading', passageSlug: slug,
         qNum: question.qNum, label: 'Báo lỗi câu này',
       });
     });
+    return () => controller.abort();
   }, [lockedResult, question.qNum, slug]);
   const submit = async () => {
     const value = answerForQuestion(question, { [question.qNum]: answer });

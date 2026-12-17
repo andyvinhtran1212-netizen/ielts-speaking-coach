@@ -506,7 +506,7 @@ def test_bulk_mark_delivered_rejects_invalid_method():
 
 def test_bulk_mark_delivered_partial_success_skips_non_reviewed():
     """reviewed → delivered; graded + missing are skipped+reported (no 500)."""
-    def fake_deliver(essay_id, method):
+    def fake_deliver(essay_id, method, **_kwargs):
         if essay_id == _E1:
             return {"essay_id": _E1, "ok": True, "status": "delivered", "reason": None}
         if essay_id == _E2:
@@ -725,7 +725,7 @@ def test_patch_feedback_validates_and_persists():
             headers=_ADMIN_AUTH,
         )
     assert r.status_code == 200, r.text
-    assert r.json() == {"essay_id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": True}
+    assert r.json() == {"essay_id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": True, "current_version": 2}
     mock_upsert.assert_called_once()                       # edit → composed version
     # On review, the mock writing-band sync is invoked (no-op for a normal essay).
     mock_sync.assert_called_once_with(str(_ESSAY_ID))
@@ -734,6 +734,35 @@ def test_patch_feedback_validates_and_persists():
     assert payload["is_manually_edited"] is True
     assert payload["admin_reviewed_at"]
     assert "admin_edits_json" not in payload              # GV-1c: overlay retired
+
+
+def test_patch_feedback_accepts_empty_mistake_analysis():
+    """WR-GRADE-MISTAKE-EDIT-1: removing all mistake items sends mistakeAnalysis=[] -> 200."""
+    edits = _valid_feedback_edits()
+    edits["mistakeAnalysis"] = []
+    fake = _fake_supabase_with_current({**_valid_feedback_edits(), "mistakeAnalysis": [
+        {
+            "original": "People goes there.",
+            "mistakeType": "Grammar",
+            "explanation": "Subject-verb agreement",
+            "suggestion": "People go there.",
+            "criterion": "grammaticalRange",
+        }
+    ]})
+    with patch("routers.admin_writing.require_admin",
+               new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", fake), \
+         patch("services.essay_service.upsert_composed_version", return_value=2) as mock_upsert:
+        r = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            json=edits,
+            headers=_ADMIN_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json() == {"essay_id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": True, "current_version": 2}
+    saved_feedback = mock_upsert.call_args.kwargs.get("feedback_json") or mock_upsert.call_args.args[1]
+    mistake_list = saved_feedback.mistakeAnalysis if hasattr(saved_feedback, "mistakeAnalysis") else saved_feedback["mistakeAnalysis"]
+    assert mistake_list == []
 
 
 def _fake_supabase_with_current(current_feedback_json, *, status: str = "graded",
@@ -761,7 +790,7 @@ def test_patch_feedback_approval_without_edits_is_not_an_edit():
             headers=_ADMIN_AUTH,
         )
     assert r.status_code == 200, r.text
-    assert r.json() == {"essay_id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": False}
+    assert r.json() == {"essay_id": _ESSAY_ID, "status": "reviewed", "is_manually_edited": False, "current_version": None}
     mock_upsert.assert_not_called()
     fake.table.assert_any_call("writing_feedback_current")
     payload = fake.table.return_value.update.call_args.args[0]

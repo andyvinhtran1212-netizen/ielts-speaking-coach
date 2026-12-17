@@ -2,13 +2,7 @@
 title: Combining Two Short Sentences — Gộp câu ngắn thành câu phức trong IELTS
 slug: combining-two-short-sentences
 category: sentence-structures
-summary: 'Viết toàn câu ngắn rời rạc ("primer style") khiến bài bị trừ điểm Grammatical
-  Range and Accuracy và Coherence and Cohesion. Bài này dạy năm cách gộp hai câu ngắn thành một câu mạch lạc
-  — liên từ kết hợp, liên từ phụ thuộc, mệnh đề quan hệ, cụm phân từ, và đồng vị ngữ
-  — kèm cảnh báo lỗi câu chạy (run-on) và comma splice khi gộp sai. Áp dụng cho cả
-  Speaking và Writing.
-
-  '
+summary: 'Năm cách gộp hai câu ngắn thành một câu mạch lạc: liên từ kết hợp, liên từ phụ thuộc, mệnh đề quan hệ, cụm phân từ và đồng vị ngữ. Bài kèm các lỗi hay gặp khi gộp như comma splice, run-on và dangling modifier. Dùng cho cả Writing và Speaking.'
 level: intermediate
 tags:
 - sentence-structures
@@ -35,7 +29,7 @@ compare_with:
 - run-on-sentences
 order: 9
 status: complete
-last_updated: 2026-06-27
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -57,222 +51,254 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: combining-two-short-sentences.method1-coordinating
-  location: '## CÁCH 1: LIÊN TỪ KẾT HỢP (compound sentence)'
+  location: '## Nối ngang hàng bằng and, but, so'
   type: concept
 - id: combining-two-short-sentences.method2-subordinating
-  location: '## CÁCH 2: LIÊN TỪ PHỤ THUỘC (complex sentence)'
+  location: '## Nối chính phụ bằng because, although, when'
   type: concept
 - id: combining-two-short-sentences.method3-relative
-  location: '## CÁCH 3: MỆNH ĐỀ QUAN HỆ (relative clause)'
+  location: '## Gộp bằng mệnh đề quan hệ who, which'
   type: concept
 - id: combining-two-short-sentences.method4-participle
-  location: '## CÁCH 4: CỤM PHÂN TỪ (participle phrase)'
+  location: '## Gộp bằng cụm phân từ V-ing, V3'
   type: concept
 - id: combining-two-short-sentences.method5-appositive
-  location: '## CÁCH 5: ĐỒNG VỊ NGỮ (appositive)'
+  location: '## Gộp bằng đồng vị ngữ'
   type: concept
 - id: combining-two-short-sentences.writing-application
-  location: '## WRITING — gộp câu để nâng đoạn văn'
+  location: '### Writing · gộp câu để đoạn văn liền mạch'
   type: concept
 - id: combining-two-short-sentences.speaking-application
-  location: '## SPEAKING — gộp câu khi nói'
+  location: '### Speaking · gộp câu khi nói'
   type: concept
 - id: combining-two-short-sentences.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
+learning_blocks:
+  - id: combining-two-short-sentences-fig-levels
+    type: figure
+    figure: clause-levels
+    title: Bốn câu ngắn gộp thành một câu
+    caption_vi: mệnh đề quan hệ và so gắn hai ý phụ vào ý chính
+    alt_vi: Câu Air pollution, which affects millions of people, has become a serious problem, so governments must act. Tầng một là hai mệnh đề ngang hàng air pollution has become a serious problem và governments must act, nối bằng so. Tầng hai là mệnh đề quan hệ which affects millions of people bổ sung cho air pollution.
+    lang: en
+    sentence: Air pollution, which affects millions of people, has become a serious problem, so governments must act.
+    levels:
+      - level: 1
+        parts:
+          - text: Air pollution has become a serious problem
+            role: Mệnh đề chính
+          - text: so governments must act
+            role: Ngang hàng, nối bằng so
+      - level: 2
+        parts:
+          - text: which affects millions of people
+            role: Mệnh đề quan hệ
+        note_vi: bổ sung thông tin cho air pollution
+  - id: combining-two-short-sentences-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi khi gộp câu
+    alt_vi: Ba cặp câu sai và đúng. Một, It was late, I went home chỉ có dấu phẩy, sửa thành It was late, so I went home. Hai, The test was hard I still passed không có dấu nối, sửa thành The test was hard, but I still passed. Ba, Walking to school, the rain started sai chủ ngữ, sửa thành Walking to school, I got caught in the rain.
+    lang: en
+    pairs:
+      - wrong: {before: "It was", error: "late, I", after: "went home."}
+        right: {before: "It was", fix: "late, so I", after: "went home."}
+        reason_vi: Dấu phẩy một mình không nối được hai mệnh đề độc lập.
+      - wrong: {before: "The test was", error: "hard I", after: "still passed."}
+        right: {before: "The test was", fix: "hard, but I", after: "still passed."}
+        reason_vi: Hai mệnh đề đứng sát nhau cần liên từ hoặc dấu câu.
+      - wrong: {before: "Walking to school,", error: "the rain started."}
+        right: {before: "Walking to school,", fix: "I got caught in the rain."}
+        reason_vi: Người đi bộ phải là chủ ngữ của mệnh đề chính.
+  - id: combining-two-short-sentences-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Nối hai mệnh đề ngang hàng
+    prompt: It was late, ___ I went home.
+    options:
+      - text: so
+        feedback: Đúng. So là liên từ kết hợp chỉ kết quả, đứng sau dấu phẩy để nối hai mệnh đề độc lập.
+      - text: however
+        feedback: Chưa đúng. However là trạng từ, không nối hai mệnh đề bằng dấu phẩy được. Phải viết It was late; however, I went home, và nghĩa cũng không hợp.
+      - text: because
+        feedback: Chưa đúng. Because chỉ lý do, nên câu thành "trời muộn vì tôi về nhà", sai nghĩa.
+    correct_index: 0
+    kp_anchor: combining-two-short-sentences.method1-coordinating
+  - id: combining-two-short-sentences-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Gộp hai câu nói về cùng một người
+    prompt: 'Chọn cách gộp đúng: "I have a friend. She lives in Canada."'
+    options:
+      - text: I have a friend, she lives in Canada.
+        feedback: Chưa đúng. Đây là comma splice, hai mệnh đề độc lập chỉ nối bằng dấu phẩy.
+      - text: I have a friend which lives in Canada.
+        feedback: Chưa đúng. Friend là người, nên dùng who chứ không dùng which.
+      - text: I have a friend who lives in Canada.
+        feedback: Đúng. Who thay cho she và nối mệnh đề quan hệ vào danh từ friend.
+    correct_index: 2
+    kp_anchor: combining-two-short-sentences.method3-relative
+  - id: combining-two-short-sentences-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Cụm phân từ mở đầu câu
+    prompt: ___ tired, she went to bed early.
+    options:
+      - text: Feeling
+        feedback: Đúng. Feeling tired là cụm V-ing, chủ ngữ ngầm là she, trùng với chủ ngữ mệnh đề chính.
+      - text: Felt
+        feedback: Chưa đúng. Felt là quá khứ đơn, cần chủ ngữ riêng; không mở cụm phân từ chủ động được.
+      - text: She felt
+        feedback: Chưa đúng. She felt tired, she went to bed early là comma splice.
+    correct_index: 0
+    kp_anchor: combining-two-short-sentences.method4-participle
 ---
 
 <!-- anchor: combining-two-short-sentences.overview -->
 ## Tóm tắt
 
-Ba câu đơn đúng: *"I live in Hanoi. Hanoi is the capital. It is very busy."* Có thể gộp: *"I live in Hanoi, the busy capital of Vietnam."* Việc gộp tạo cách đóng gói thông tin khác, không tự quy đổi band IELTS. Năm công cụ gộp câu:
+Đọc bài này khi bài viết hay câu trả lời của bạn toàn câu ngắn rời rạc. Ba câu *I live in Hanoi. Hanoi is the capital. It is very busy.* đều đúng, nhưng có thể gộp thành *I live in Hanoi, the busy capital of Vietnam.*
 
 | Cách | Công cụ | Ví dụ |
 |------|---------|-------|
-| **Liên từ kết hợp** | and, but, so, or (FANBOYS) | It rained, **so** we stayed in. |
-| **Liên từ phụ thuộc** | because, although, when, while, since | We stayed in **because** it rained. |
-| **Mệnh đề quan hệ** | who, which, that, where | Hanoi, **which** is the capital, is busy. |
-| **Cụm phân từ** | V-ing / V-ed mở đầu | **Feeling tired,** she left early. |
-| **Đồng vị ngữ** | danh từ giải thích | Hanoi, **the capital,** is busy. |
+| Liên từ kết hợp | and, but, so, or | *It rained, **so** we stayed in.* |
+| Liên từ phụ thuộc | because, although, when | *We stayed in **because** it rained.* |
+| Mệnh đề quan hệ | who, which, that | *Hanoi, **which** is the capital, is busy.* |
+| Cụm phân từ | V-ing, V3 mở đầu | ***Feeling tired**, she left early.* |
+| Đồng vị ngữ | cụm danh từ giải thích | *Hanoi, **the capital**, is busy.* |
 
-> Mục tiêu KHÔNG phải câu càng dài càng tốt — mà là **đa dạng** độ dài và cấu trúc. Một câu phức tốt xen giữa các câu ngắn mới ăn điểm.
+Mục tiêu không phải câu càng dài càng tốt, mà là câu rõ ý và đa dạng. Một câu gộp tốt xen giữa các câu ngắn đọc dễ hơn một chuỗi câu dài.
 
----
-
-## Tại sao quan trọng
-
-Tiêu chí **Grammatical Range and Accuracy** đánh giá sự đa dạng, linh hoạt và chính xác trên toàn bài; không có mức trần cố định suy từ một câu. Gộp sai có thể tạo run-on/comma splice. Chọn cấu trúc làm rõ ý và giữ độ chính xác.
-
----
+<!-- learning-block: combining-two-short-sentences-fig-levels -->
 
 <!-- anchor: combining-two-short-sentences.method1-coordinating -->
-## CÁCH 1: LIÊN TỪ KẾT HỢP (compound sentence)
+## Nối ngang hàng bằng and, but, so
 
-Nối hai mệnh đề **ngang hàng** bằng FANBOYS (for, and, nor, but, or, yet, so) + **dấu phẩy**.
+Dùng khi hai ý **quan trọng ngang nhau**. Kết quả là câu ghép (compound sentence).
 
 ```
-[Independent clause], and/but/so/or [independent clause]
+Mệnh đề 1, and / but / so / or / yet Mệnh đề 2
 ```
 
-- The course was difficult. I learned a lot. → The course was difficult, **but** I learned a lot.
-- Demand increased. Prices rose. → Demand increased, **so** prices rose.
+- *The course was difficult. I learned a lot.* → *The course was difficult, **but** I learned a lot.*
+- *Demand increased. Prices rose.* → *Demand increased, **so** prices rose.*
 
-> Dùng khi hai ý **quan trọng ngang nhau**. Đừng quên dấu phẩy trước FANBOYS khi nối hai mệnh đề độc lập.
-
----
+Khi nối hai mệnh đề độc lập, đặt dấu phẩy **trước** liên từ. Xem thêm ở bài [Compound Sentence](/grammar/sentence-structures/compound-sentence).
 
 <!-- anchor: combining-two-short-sentences.method2-subordinating -->
-## CÁCH 2: LIÊN TỪ PHỤ THUỘC (complex sentence)
+## Nối chính phụ bằng because, although, when
 
-Biến một mệnh đề thành **phụ** (kém quan trọng hơn) bằng because, although, when, while, since, if, after, before...
+Dùng khi một ý **giải thích hoặc phụ thuộc** ý kia: nguyên nhân, nhượng bộ, thời gian, điều kiện. Kết quả là câu phức (complex sentence).
 
 ```
-[Main clause] because [subordinate clause]
-Because [subordinate clause], [main clause]
+Mệnh đề chính + because / although / when + mệnh đề phụ
+Because / Although / When + mệnh đề phụ, mệnh đề chính
 ```
 
-- It rained. We cancelled the trip. → **Because** it rained, we cancelled the trip.
-- She was nervous. She performed well. → **Although** she was nervous, she performed well.
+- *It rained. We cancelled the trip.* → ***Because** it rained, we cancelled the trip.*
+- *She was nervous. She performed well.* → ***Although** she was nervous, she performed well.*
+- *I was a student. I lived in a dormitory.* → ***When** I was a student, I lived in a dormitory.*
 
-> Dùng khi một ý phụ thuộc / giải thích ý kia (nguyên nhân, nhượng bộ, thời gian).
-
----
+Mệnh đề phụ đứng đầu thì có dấu phẩy sau nó; đứng sau thì thường không cần.
 
 <!-- anchor: combining-two-short-sentences.method3-relative -->
-## CÁCH 3: MỆNH ĐỀ QUAN HỆ (relative clause)
+## Gộp bằng mệnh đề quan hệ who, which
 
-Khi hai câu nói về **cùng một danh từ**, gộp bằng who / which / that / where.
+Dùng khi hai câu nói về **cùng một danh từ**.
 
-```
-Non-defining: [noun], who/which [clause], ...
-Defining: [noun] who/which/that [clause] ... (không có phẩy)
-```
+- *I have a friend. She lives in Canada.* → *I have a friend **who** lives in Canada.*
+- *Hanoi is very busy. It is the capital.* → *Hanoi, **which** is the capital, is very busy.*
 
-- I have a friend. She lives in Canada. → I have a friend **who** lives in Canada.
-- Hanoi is busy. It is the capital. → Hanoi, **which** is the capital, is very busy.
-
-> Mệnh đề quan hệ không-xác-định (có dấu phẩy) thêm thông tin phụ; xác-định (không phẩy) giúp nhận diện danh từ.
-
----
+Có dấu phẩy là thông tin thêm về một thứ người nghe đã biết (Hanoi). Không có dấu phẩy là thông tin giúp chỉ ra đó là ai, cái nào (a friend who lives in Canada). Chi tiết ở bài [Relative Clauses](/grammar/sentence-structures/relative-clauses).
 
 <!-- anchor: combining-two-short-sentences.method4-participle -->
-## CÁCH 4: CỤM PHÂN TỪ (participle phrase)
+## Gộp bằng cụm phân từ V-ing, V3
 
-Khi hai hành động cùng một chủ ngữ, rút một câu thành cụm **V-ing** (chủ động) hoặc **V-ed** (bị động) mở đầu.
+Dùng khi hai câu có **cùng chủ ngữ**. Rút một câu thành cụm V-ing (chủ động) hoặc V3 (bị động).
 
-```
-V-ing/V-ed phrase, [main clause]
-```
+- *She felt tired. She went to bed early.* → ***Feeling tired**, she went to bed early.*
+- *The report was written in a hurry. It contained many errors.* → ***Written in a hurry**, the report contained many errors.*
+- *She finished her essay. She submitted it online.* → ***Having finished** her essay, she submitted it online.* (having + V3 cho thấy việc này xong rồi mới đến việc kia)
 
-- She felt tired. She went to bed early. → **Feeling tired,** she went to bed early.
-- The report was written quickly. It contained errors. → **Written quickly,** the report contained errors.
-
-⚠ **Dangling modifier:** chủ ngữ của cụm phân từ phải khớp chủ ngữ mệnh đề chính.
-
-- ❌ **Walking to school,** the rain started. (mưa không "walk")
-- ✅ **Walking to school,** I got caught in the rain.
-
----
+Chủ ngữ ngầm của cụm phân từ phải trùng với chủ ngữ của mệnh đề chính, nếu không sẽ thành lỗi dangling modifier (Lỗi 3 bên dưới).
 
 <!-- anchor: combining-two-short-sentences.method5-appositive -->
-## CÁCH 5: ĐỒNG VỊ NGỮ (appositive)
+## Gộp bằng đồng vị ngữ
 
-Một danh từ/cụm danh từ đặt cạnh để giải thích danh từ trước, ngăn bằng dấu phẩy.
+Đồng vị ngữ là một cụm danh từ đặt ngay sau danh từ khác để giải thích nó, ngăn bằng dấu phẩy. Cách này không cần thêm động từ nên rất gọn.
 
-- My teacher is very strict. She is a former examiner. → My teacher, **a former examiner,** is very strict.
-- IELTS is challenging. It is a global English test. → IELTS, **a global English test,** is challenging.
-
-> Đồng vị ngữ giúp nhồi thông tin gọn gàng mà không cần thêm động từ — rất tiết kiệm chữ.
-
----
-
-<!-- anchor: combining-two-short-sentences.writing-application -->
-## WRITING — gộp câu để nâng đoạn văn
-
-**Trước (các câu đơn):**
-*"Air pollution is a problem. It affects health. Many cities have it. Governments must act."*
-
-**Sau (câu kết hợp, có thêm thông tin):**
-*"Air pollution, **which** affects the health of millions, has become a serious problem in many cities, **so** governments must act decisively."*
-
-**Phân tích:** mệnh đề quan hệ (which) + liên từ kết hợp (so) gộp 4 câu thành 1 câu mạch lạc — nhưng vẫn nên xen câu ngắn ở chỗ khác để tạo nhịp.
-
----
-
-<!-- anchor: combining-two-short-sentences.speaking-application -->
-## SPEAKING — gộp câu khi nói
-
-Trong Speaking, gộp câu giúp câu trả lời **trôi chảy** và dài tự nhiên (Fluency and Coherence). Công cụ dễ dùng khi nói: **and, but, so, because, which, who**.
-
-**Part 1 example:**
-
-- ❌ "I like coffee. It keeps me awake. I drink it every morning." (rời rạc)
-- ✅ "I really like coffee **because** it keeps me awake, **so** I usually have a cup every morning."
-
-> Khi nói, đừng ép câu quá phức — gộp 2–3 ý bằng because/so/which là đủ tự nhiên.
-
----
+- *My teacher is very strict. She is a former examiner.* → *My teacher, **a former examiner**, is very strict.*
+- *Ha Long Bay is stunning. It is a UNESCO World Heritage Site.* → *Ha Long Bay, **a UNESCO World Heritage Site**, is stunning.*
 
 <!-- anchor: combining-two-short-sentences.common-mistakes -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Comma splice (nối 2 mệnh đề chỉ bằng dấu phẩy)
+<!-- learning-block: combining-two-short-sentences-fig-errors -->
 
-- ❌ It was late, I went home.
-- ✅ It was late, **so** I went home. (thêm liên từ)
-- ✅ It was late**.** I went home. (tách câu)
-- ✅ **Because** it was late, I went home. (liên từ phụ thuộc)
+### Lỗi 1: Nối hai mệnh đề chỉ bằng dấu phẩy (comma splice)
 
-### Lỗi 2: Run-on / fused sentence (không có dấu nối nào)
+- **Sai:** *It was late, I went home.*
+- **Đúng:** *It was late, **so** I went home.* / *It was late. I went home.* / ***Because** it was late, I went home.*
+- **Vì sao:** Tiếng Việt viết "Trời muộn, tôi về nhà" là bình thường, nhưng tiếng Anh cần liên từ, dấu chấm phẩy hoặc tách câu.
 
-- ❌ The test was hard I still passed.
-- ✅ The test was hard, **but** I still passed.
+### Lỗi 2: Hai mệnh đề đứng sát nhau (run-on)
 
-### Lỗi 3: Gộp quá nhiều ý vào một câu
+- **Sai:** *The test was hard I still passed.*
+- **Đúng:** *The test was hard, **but** I still passed.*
+- **Vì sao:** Không có gì đánh dấu chỗ hết mệnh đề này và bắt đầu mệnh đề kia.
 
-- ❌ *Cities are growing because people move there for jobs, which increases demand for housing, so prices rise, and young people cannot afford homes, although governments build more flats.*
-- ✅ *Cities are growing because people move there for jobs. This increases demand for housing, so prices rise and many young people cannot afford a home.*
+### Lỗi 3: Cụm phân từ sai chủ ngữ (dangling modifier)
 
-### Lỗi 4: Dangling participle
+- **Sai:** *Living in the city, the noise was annoying.*
+- **Đúng:** *Living in the city, **I** found the noise annoying.*
+- **Vì sao:** Câu sai ngầm hiểu "tiếng ồn sống ở thành phố". Người sống ở đó (I) phải làm chủ ngữ.
 
-- ❌ Living in the city, the noise was annoying.
-- ✅ Living in the city, **I** found the noise annoying.
+### Lỗi 4: Dùng cả although và but
 
----
+- **Sai:** *Although she was nervous, but she performed well.*
+- **Đúng:** *Although she was nervous, she performed well.* / *She was nervous, but she performed well.*
+- **Vì sao:** Tiếng Việt nói "Mặc dù... nhưng...", còn tiếng Anh chỉ chọn một liên từ.
 
-## Bài tập luyện
+### Lỗi 5: Gộp quá nhiều ý vào một câu
 
-### Gộp hai câu thành một (theo cách trong ngoặc)
+- **Kém tự nhiên:** *Cities are growing because people move there for jobs, which increases demand for housing, so prices rise, and young people cannot afford homes.*
+- **Đúng:** *Cities are growing because people move there for jobs. This pushes up house prices, so many young people cannot afford a home.*
+- **Vì sao:** Câu dài nối liên tiếp làm người đọc mất mạch. Hai ba ý mỗi câu là vừa.
 
-1. The film was long. It was boring. *(and / nối hai đặc điểm cùng chiều)*
-2. He missed the bus. He was late. *(because / liên từ phụ thuộc)*
-3. This is my brother. He works in finance. *(mệnh đề quan hệ)*
-4. She finished her essay. She submitted it online. *(cụm phân từ V-ing)*
-5. Ha Long Bay is stunning. It is a UNESCO site. *(đồng vị ngữ)*
+## Dùng trong IELTS
 
-### Đáp án (gợi ý)
+<!-- anchor: combining-two-short-sentences.writing-application -->
+### Writing · gộp câu để đoạn văn liền mạch
 
-1. The film was long **and** boring. Hoặc: The film was long, **and** it was boring.
-2. He was late **because** he missed the bus.
-3. This is my brother, **who** works in finance.
-4. **Having finished** her essay, she submitted it online. Having finished nhấn mạnh viết xong rồi mới nộp; *Finishing her essay, …* không thể hiện rõ thứ tự này.
-5. Ha Long Bay, **a UNESCO site,** is stunning.
+- **Trước:** *Air pollution is a problem. It affects health. Many cities have it. Governments must act.*
+- **Sau:** *Air pollution, **which** affects the health of millions, has become a serious problem in many cities, **so** governments must act.*
 
----
+Mệnh đề quan hệ (which) và liên từ (so) gộp bốn câu thành một. Câu tiếp theo có thể ngắn để tạo nhịp.
 
-## Tóm tắt nhanh
+<!-- anchor: combining-two-short-sentences.speaking-application -->
+### Speaking · gộp câu khi nói
 
-| Quan hệ giữa 2 câu | Dùng | Ví dụ |
-|--------------------|------|-------|
-| Ngang hàng | and / but / so / or (+ phẩy) | ..., so ... |
-| Nguyên nhân / nhượng bộ / thời gian | because / although / when | Because..., ... |
-| Cùng một danh từ | who / which / that | ..., which ... |
-| Cùng chủ ngữ, 2 hành động | V-ing / V-ed phrase | Feeling tired, ... |
-| Giải thích danh từ | đồng vị ngữ (, ... ,) | X, the capital, ... |
+Khi nói, dùng những công cụ dễ nhất: and, but, so, because, which, who.
 
-**Quy tắc vàng:**
+- **Kém tự nhiên:** *I like coffee. It keeps me awake. I drink it every morning.*
+- **Đúng:** *I really like coffee **because** it keeps me awake, **so** I usually have a cup every morning.*
 
-- KHÔNG nối hai mệnh đề chỉ bằng dấu phẩy (comma splice) — thêm liên từ hoặc tách câu
-- Đa dạng độ dài: xen câu phức với câu ngắn để tạo nhịp
-- Chủ ngữ của cụm phân từ phải khớp mệnh đề chính (tránh dangling)
-- Gộp để rõ ràng hơn, không phải để dài hơn
+Đừng ép câu quá phức khi nói; gộp hai ba ý là đủ.
+
+## Tự kiểm tra
+
+<!-- learning-block: combining-two-short-sentences-check-1 -->
+
+<!-- learning-block: combining-two-short-sentences-check-2 -->
+
+<!-- learning-block: combining-two-short-sentences-check-3 -->
+
+**Câu 4. Gộp hai câu sau bằng đồng vị ngữ, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Mr Nam is very patient. He is our maths teacher.*
+
+Đáp án: *Mr Nam, **our maths teacher**, is very patient.*

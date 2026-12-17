@@ -17,19 +17,32 @@ import { useAuth } from '@/lib/auth/auth-provider';
 import { READING_QUESTION_LABELS } from '@/lib/admin-reading-preview-model.mjs';
 import { WebExplanationPanel, type EvidenceSelection } from '@/components/web-explanation-panel';
 import {
-  grammarKnowledgeHref,
+  collectVocabLookupTerms,
   normalizeReadingReview,
+  normalizeVocabLookupTerm,
   readingEvidenceMatchesTarget,
+  readingKnowledgeHref,
   readingReviewBackTarget,
   readingReviewAnswerStatus,
   readingReviewMatchesFilter,
+  readingReviewNextActions,
   readingReviewParams,
   readingReviewPrompt,
   readingReviewSkillRows,
+  readingReviewTimeSummary,
   readingReviewTotals,
+  readingSkillPracticeHref,
   splitReviewProse,
   splitReviewSteps,
 } from '@/lib/reading-review-model.mjs';
+import { normalizeVocabContextLinks } from '@/lib/vocab-context-links-model.mjs';
+import {
+  extractReviewContextSentence,
+  hasAnyReviewVocab,
+  parseReviewVocabEntry,
+} from '@/lib/review-vocab-save.mjs';
+import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
+import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { onlyWrongFromSearch, withOnlyWrong } from '@/lib/review-v2-model.mjs';
 import { useReviewV2 } from '@/components/review-v2/review-v2-context';
@@ -41,16 +54,40 @@ import {
   ReviewQuestionContext,
   reviewExplanationUnavailableReason,
 } from '@/components/review-attempt-context';
+import { getBrowserJson } from '@/lib/browser-api';
+import { useClassReviewNextStep } from '@/lib/class-review-next';
+import {
+  READING_MULTI_WEAK_ERROR_MODEL,
+  READING_MULTI_WEAK_TIMEOUT_MS,
+  resolveReadingMultiWeakModel,
+} from '@/lib/reading-review-multi-weak.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type PassageMode = 'original' | 'translation';
 type ReviewFilter = 'wrong' | 'blank' | 'all' | 'correct';
 type EvidenceTarget = { questionNumber: number; passageOrder: number };
+type DiagnosticState =
+  | { ownerKey: string; status: 'loading' }
+  | { ownerKey: string; status: 'ready'; payload: unknown }
+  | { ownerKey: string; status: 'error' };
 
 const QUESTION_TYPE_LABELS: Readonly<Record<string, string>> = READING_QUESTION_LABELS;
 const ANSWER_VERDICTS = { correct: '✓ Đúng', incorrect: '✗ Sai', blank: 'Bỏ trống' };
 const ANSWER_ARIA_LABELS = { correct: 'đúng', incorrect: 'sai', blank: 'bỏ trống' };
+
+function readingReviewSummaryGuidance(totals: { incorrect: number; blank: number }): string {
+  if (totals.incorrect > 0 && totals.blank > 0) {
+    return 'Bắt đầu từ câu sai và câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.';
+  }
+  if (totals.incorrect > 0) {
+    return 'Bắt đầu từ câu sai, tự định vị bằng chứng rồi mới mở lời giải.';
+  }
+  if (totals.blank > 0) {
+    return 'Bắt đầu từ câu bỏ trống, tự định vị bằng chứng rồi mới mở lời giải.';
+  }
+  return 'Bạn đã trả lời đúng toàn bộ bài này.';
+}
 
 const SKILL_LABELS: Record<string, string> = {
   skimming: 'Đọc lướt ý chính',
@@ -109,32 +146,41 @@ function proseNodes(value: unknown): ReactNode[] {
 function useMarkdown(markdown: string) {
   const [html, setHtml] = useState('');
   useEffect(() => {
+    const controller = new AbortController();
     let disposed = false;
     setHtml('');
     void whenGlobalReady(
-      () => typeof window.renderMarkdown === 'function',
+      () => typeof window !== 'undefined' && typeof window.renderMarkdown === 'function',
       'window.renderMarkdown (Reading review)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && window.renderMarkdown) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && window.renderMarkdown) {
         setHtml(window.renderMarkdown(markdown || '', { breaks: false }));
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [markdown]);
   return html;
 }
 
-function KnowledgeChips({ refs }: { refs: any[] | undefined }) {
+function KnowledgeChips({ refs, vocabUnits }: { refs: any[] | undefined; vocabUnits?: Record<string, string> }) {
   if (!Array.isArray(refs) || !refs.length) return null;
-  return <div className="rr-kp-chips">{refs.filter((ref) => ref?.slug).map((ref, index) => {
+  return <div className="rr-kp-chips">{refs.filter((ref) => ref?.slug || ref?.title).map((ref, index) => {
     const label = ref.title
       ? String(ref.title)
       : String(ref.slug || '').replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-    const chip = <span className="rr-kp-chip">{KP_ICONS[ref.type] || '•'} {label}</span>;
-    const href = grammarKnowledgeHref(ref);
+    const icon = KP_ICONS[ref.type] || '•';
+    const href = readingKnowledgeHref(ref, { vocabUnits });
     return href
-      ? <a href={href} className="rr-kp-link" key={`${ref.type}-${ref.slug}-${index}`}>{chip}</a>
-      : <span key={`${ref.type}-${ref.slug}-${index}`}>{chip}</span>;
+      ? <a href={href} className="rr-kp-link" key={`${ref.type}-${ref.slug || label}-${index}`}>
+          <span className="rr-kp-chip">{icon} {label} <span aria-hidden="true">→</span></span>
+        </a>
+      : <span className="rr-kp-plain" key={`${ref.type}-${ref.slug || label}-${index}`}>
+          {icon} {label}{ref.type === 'vocab' ? ' (chưa có bài từ vựng)' : ''}
+        </span>;
   })}</div>;
 }
 
@@ -187,17 +233,18 @@ function Microcheck({ value, refs, enabled, disabledNote }: {
   </div>;
 }
 
-function StructuredStepper({ stepper, microcheckEnabled, microcheckDisabledNote }: {
+function StructuredStepper({ stepper, microcheckEnabled, microcheckDisabledNote, vocabUnits }: {
   stepper: any;
   microcheckEnabled: boolean;
   microcheckDisabledNote: string | null;
+  vocabUnits?: Record<string, string>;
 }) {
   return <ol className="rr-stepper">{stepper.steps.map((step: any, index: number) => <li key={`${index}-${step.action}`}>
     <span className="rr-stepper__number">{index + 1}</span>
     <div className="rr-stepper__body">
       <div className="rr-stepper__action">{STEP_LABELS[step.action] || 'Bước'}</div>
       <p>{proseNodes(step.instruction_vi || '')}</p>
-      <KnowledgeChips refs={step.kp_refs} />
+      <KnowledgeChips refs={step.kp_refs} vocabUnits={vocabUnits} />
       <Microcheck value={step.microcheck} refs={step.kp_refs} enabled={microcheckEnabled} disabledNote={microcheckDisabledNote} />
     </div>
   </li>)}</ol>;
@@ -215,12 +262,28 @@ function SolutionSection({ label, className = '', children }: {
   </section>;
 }
 
-function VocabList({ rows }: { rows: unknown[] }) {
+function VocabList({
+  rows,
+  vocabBank,
+  sourceExcerpt,
+}: {
+  rows: unknown[];
+  vocabBank?: ReviewVocabBankController | null;
+  sourceExcerpt?: unknown;
+}) {
   return <dl className="rr-sol__vocab">{rows.map((raw, index) => {
     const parts = String(raw).split(/\s*(?:=|—)\s*/);
+    const entry = parseReviewVocabEntry(raw);
+    const rowContext = extractReviewContextSentence(entry.headword, { sourceExcerpt });
     return <div className="rr-sol__vocab-row" key={`${index}-${String(raw)}`}>
       <dt>{proseNodes(parts[0] || raw)}</dt>
       {parts.length > 1 ? <dd>{parts.slice(1).join(' — ')}</dd> : null}
+      <ReviewVocabSaveButton
+        key={`${entry.headword}-${rowContext || ''}`}
+        bank={vocabBank}
+        entry={entry}
+        contextSentence={rowContext}
+      />
     </div>;
   })}</dl>;
 }
@@ -233,7 +296,7 @@ function LegacySteps({ value }: { value: unknown }) {
   return <p>{proseNodes(value)}</p>;
 }
 
-function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection }: {
+function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, evidenceSelection, webExplanationAccess, flagged, note, onToggle, onLocate, onStartEvidenceSelection, vocabUnits, vocabBank }: {
   item: any;
   expanded: boolean;
   selected: boolean;
@@ -249,6 +312,8 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
   onToggle(): void;
   onLocate(excerpt: string): void;
   onStartEvidenceSelection(): void;
+  vocabUnits?: Record<string, string>;
+  vocabBank?: ReviewVocabBankController | null;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -265,12 +330,14 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
 
   useEffect(() => {
     if (preview || !attemptId || !cardRef.current || !flagRef.current) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.attachCardFlag === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.attachCardFlag === 'function',
       'AverFeedback (Reading review card)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && cardRef.current && flagRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && cardRef.current && flagRef.current) {
         (window as any).AverFeedback.attachCardFlag({
           card: cardRef.current,
           top: flagRef.current,
@@ -282,7 +349,10 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [anonId, attemptId, flagged, item.q_num, preview]);
 
   const toggleFromKeyboard = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -352,6 +422,7 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
               microcheckDisabledNote={preview
                 ? 'Micro-check không ghi tiến độ trong chế độ xem trước.'
                 : anonId ? 'Đăng nhập để làm micro-check và lưu tiến độ.' : null}
+              vocabUnits={vocabUnits}
             />
           : solution.steps
             ? <LegacySteps value={solution.steps} />
@@ -362,14 +433,14 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
           <button type="button" className="rr-locate-btn" onClick={() => onLocate(String(solution.source_excerpt))}>Đến đoạn này trong bài đọc</button></> : null}
       </SolutionSection>
       <SolutionSection label="Từ vựng" className="rr-sol__sec--vocab">
-        {Array.isArray(solution.vocab) && solution.vocab.length ? <VocabList rows={solution.vocab} /> : null}
+        {Array.isArray(solution.vocab) && solution.vocab.length ? <VocabList rows={solution.vocab} vocabBank={vocabBank} sourceExcerpt={solution.source_excerpt} /> : null}
       </SolutionSection>
       <SolutionSection label="Paraphrase">
         {solution.paraphrase ? <ul className="rr-sol__bullets">{splitReviewProse(solution.paraphrase).map((row: string, index: number) => <li key={`${index}-${row}`}>{proseNodes(row)}</li>)}</ul> : null}
       </SolutionSection>
       <SolutionSection label="Phân tích đáp án nhiễu" className="rr-sol__sec--trap">
         {authoredDistractors.length ? <ul className="rr-distractors">{authoredDistractors.map((row: any, index: number) => <li key={`${index}-${row.option}`}>
-          <b>{String(row.option)}.</b> {proseNodes(row.why_wrong_vi)}<KnowledgeChips refs={row.kp_refs} />
+          <b>{String(row.option)}.</b> {proseNodes(row.why_wrong_vi)}<KnowledgeChips refs={row.kp_refs} vocabUnits={vocabUnits} />
         </li>)}</ul> : null}
       </SolutionSection>
       <SolutionSection label="Phân tích bẫy & kỹ năng" className="rr-sol__sec--trap">
@@ -391,6 +462,8 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, anonId, ev
         evidenceSelection={evidenceSelection}
         onStartReadingSelection={onStartEvidenceSelection}
         correctionRequired={!item.correct}
+        vocabBank={vocabBank}
+        sourceExcerpt={solution.source_excerpt}
       /> : null}
       {note}
     </div> : note}
@@ -401,13 +474,14 @@ const MiniReviewSource = memo(function MiniReviewSource({ html }: { html: string
   return <div dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
-function PassagePane({ passage, mode, highlight, evidenceQuestion, onMode, onEvidenceSelection, practiceReview, onReturn }: {
+function PassagePane({ passage, mode, highlight, evidenceQuestion, webExplanationAccess, onMode, onEvidenceSelection, practiceReview, onReturn }: {
   passage: any;
   practiceReview: boolean;
   onReturn(): void;
   mode: PassageMode;
   highlight: string | null;
   evidenceQuestion: number | null;
+  webExplanationAccess?: unknown;
   onMode(mode: PassageMode): void;
   onEvidenceSelection(selection: EvidenceSelection): void;
 }) {
@@ -467,18 +541,27 @@ function PassagePane({ passage, mode, highlight, evidenceQuestion, onMode, onEvi
     });
   };
 
+  const accessReason = (webExplanationAccess as { reason?: string } | null)?.reason;
+  const hasTranslation = Boolean(String(passage?.translation_vi || '').trim());
+  const showTranslationTab = hasTranslation || accessReason === 'cohort_membership_required';
+  const effectiveMode: PassageMode = mode === 'translation' && !showTranslationTab ? 'original' : mode;
+
   return <section className={`exam-passage${evidenceQuestion !== null ? ' rr-evidence-mode' : ''}`} id="rr-passage-pane" aria-label="Đoạn văn">
     <div className="rr-passage-toggle" role="group" aria-label="Hiển thị đoạn văn">
-      <button type="button" className={`rr-passage-toggle__btn${mode === 'original' ? ' is-active' : ''}`} aria-pressed={mode === 'original'} onClick={() => onMode('original')}>Văn bản gốc</button>
-      <button type="button" className={`rr-passage-toggle__btn${mode === 'translation' ? ' is-active' : ''}`} aria-pressed={mode === 'translation'} onClick={() => onMode('translation')}>Bài dịch</button>
+      <button type="button" className={`rr-passage-toggle__btn${effectiveMode === 'original' ? ' is-active' : ''}`} aria-pressed={effectiveMode === 'original'} onClick={() => onMode('original')}>Văn bản gốc</button>
+      {showTranslationTab ? (
+        <button type="button" className={`rr-passage-toggle__btn${effectiveMode === 'translation' ? ' is-active' : ''}`} aria-pressed={effectiveMode === 'translation'} onClick={() => onMode('translation')}>Bài dịch</button>
+      ) : null}
     </div>
     {practiceReview && highlight && <div className="rr-evidence-instruction" role="status"><p>{exactLocated ? 'Đã làm sáng đúng phần trích dẫn.' : 'Trích dẫn chưa khớp chính xác với bài gốc; xem lại trích đoạn trong lời giải.'}</p><button type="button" className="rr-locate-btn" onClick={onReturn}>Trở lại câu hỏi</button></div>}
     <h2 className="rr-passage__title">{passage?.title || `Phần ${passage?.passage_order || 1}`}</h2>
     {evidenceQuestion !== null ? <div className="rr-evidence-instruction" role="status">Câu {evidenceQuestion}: bôi chọn 1–3 câu làm bằng chứng. Thả chuột để lưu lựa chọn.</div> : null}
-    {mode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
-      {String(passage?.translation_vi || '').trim()
+    {effectiveMode === 'translation' ? <div ref={bodyRef} className="rr-passage__body md-body">
+      {hasTranslation
         ? String(passage.translation_vi).split(/\n\s*\n/).filter(Boolean).map((paragraph, index) => <p key={`${index}-${paragraph}`}>{paragraph.trim()}</p>)
-        : <p className="rr-passage__notrans">Chưa có bản dịch cho phần này.</p>}
+        : <p className="rr-passage__notrans">{accessReason === 'cohort_membership_required'
+          ? 'Bản dịch đề Cambridge chỉ dành cho học viên của trung tâm.'
+          : 'Chưa có bản dịch cho phần này.'}</p>}
     </div> : html
       ? practiceReview
         ? <div ref={bodyRef} className="rr-passage__body md-body" onMouseUp={captureSelection}><MiniReviewSource html={html} /></div>
@@ -501,6 +584,8 @@ export function ReadingReviewWorkspace() {
   const [evidenceSelections, setEvidenceSelections] = useState<Record<number, EvidenceSelection>>({});
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [filter, setFilter] = useState<ReviewFilter>('all');
+  const [diagnostic, setDiagnostic] = useState<DiagnosticState | null>(null);
+  const [multiWeakOpen, setMultiWeakOpen] = useState(false);
   const v2 = useReviewV2().enabled;
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const reviewHeaderRef = useRef<HTMLElement | null>(null);
@@ -564,7 +649,12 @@ export function ReadingReviewWorkspace() {
 
     void (async () => {
       try {
-        const ready = await whenGlobalReady(() => Boolean(window.api?.getWith), 'window.api (Reading review)');
+        const ready = await whenGlobalReady(
+          () => typeof window !== 'undefined' && Boolean(window.api?.getWith),
+          'window.api (Reading review)',
+          { signal: controller.signal },
+        );
+        if (requestRef.current !== requestId || controller.signal.aborted) return;
         if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
         const path = params.adminTestId
           ? `/admin/reading/content/tests/${encodeURIComponent(params.adminTestId)}/preview`
@@ -625,6 +715,7 @@ export function ReadingReviewWorkspace() {
   const currentItems = useMemo(() => allCurrentItems.filter((item: any) => readingReviewMatchesFilter(item, filter)), [allCurrentItems, filter]);
   const passage = useMemo(() => (data?.passages || []).find((item: any) => item.passage_order === currentPart) || null, [currentPart, data]);
   const back = useMemo(() => readingReviewBackTarget(params), [params]);
+  const timeSummary = useMemo(() => readingReviewTimeSummary(data, params), [data, params]);
   const skills = useMemo(() => readingReviewSkillRows(data?.skillBreakdown, SKILL_LABELS, data?.review), [data]);
   const totals = useMemo(() => readingReviewTotals(data?.review), [data]);
   const wrongCount = totals.incorrect + totals.blank;
@@ -634,6 +725,106 @@ export function ReadingReviewWorkspace() {
   const notesEnabled = v2 && phase === 'ready' && Boolean(data?.attemptId) && !data?.preview && !params?.anonId;
   const notes = useReviewNotes('reading', notesEnabled ? data!.attemptId : null, notesEnabled);
   const flaggedSet = useMemo(() => new Set<number>(data?.myFlaggedQNums || []), [data]);
+  const hasVocab = useMemo(() => hasAnyReviewVocab(data?.review), [data?.review]);
+  const vocabBank = useReviewVocabBank(
+    phase === 'ready' && Boolean(data) && !data?.preview && !params?.anonId && status === 'signed-in' && hasVocab,
+    user?.id ?? null,
+  );
+  const [vocabUnits, setVocabUnits] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setMultiWeakOpen(false);
+    if (
+      phase !== 'ready'
+      || !ownerKey
+      || !data?.attemptId
+      || data.preview
+      || params?.anonId
+      || status !== 'signed-in'
+      || typeof window.api?.getWith !== 'function'
+    ) {
+      setDiagnostic(null);
+      return undefined;
+    }
+    const currentOwnerKey = ownerKey;
+    const controller = new AbortController();
+    let disposed = false;
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (disposed || settled) return;
+      settled = true;
+      controller.abort();
+      setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
+    }, READING_MULTI_WEAK_TIMEOUT_MS);
+    const diagnosticRequest = getBrowserJson('/api/reading/diagnostic', undefined, controller.signal, { noRedirect: true });
+    if (!diagnosticRequest || typeof diagnosticRequest.then !== 'function') {
+      window.clearTimeout(timeoutId);
+      setDiagnostic(null);
+      return undefined;
+    }
+    setDiagnostic({ ownerKey: currentOwnerKey, status: 'loading' });
+    void diagnosticRequest
+      .then((payload) => {
+        window.clearTimeout(timeoutId);
+        if (disposed || settled || controller.signal.aborted) return;
+        settled = true;
+        setDiagnostic({ ownerKey: currentOwnerKey, status: 'ready', payload });
+      })
+      .catch(() => {
+        window.clearTimeout(timeoutId);
+        if (disposed || settled || controller.signal.aborted) return;
+        settled = true;
+        setDiagnostic({ ownerKey: currentOwnerKey, status: 'error' });
+      });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [data?.attemptId, data?.preview, ownerKey, params?.anonId, phase, status]);
+
+  const multiWeak = useMemo(() => {
+    if (phase !== 'ready' || !ownerKey || !data?.attemptId || data.preview || params?.anonId || status !== 'signed-in') {
+      return null;
+    }
+    if (!diagnostic || diagnostic.ownerKey !== ownerKey || diagnostic.status === 'loading') {
+      return null;
+    }
+    if (diagnostic.status === 'error') {
+      return READING_MULTI_WEAK_ERROR_MODEL;
+    }
+    const model = resolveReadingMultiWeakModel(diagnostic.payload, data.attemptId, SKILL_LABELS);
+    return model.mode === 'hidden' ? null : model;
+  }, [data?.attemptId, data?.preview, diagnostic, ownerKey, params?.anonId, phase, status]);
+
+  useEffect(() => {
+    setVocabUnits({});
+    if (phase !== 'ready' || !data?.review || data.preview || params?.anonId || status !== 'signed-in') return undefined;
+    const terms = collectVocabLookupTerms(data.review);
+    if (!terms.length || typeof window.api?.postWith !== 'function') return undefined;
+    const controller = new AbortController();
+    let disposed = false;
+    void window.api.postWith<unknown>(
+      '/api/me/vocabulary/context-links',
+      { terms },
+      {},
+      { signal: controller.signal, noRedirect: true },
+    ).then((payload) => {
+      if (disposed || controller.signal.aborted) return;
+      const resolved: Record<string, string> = {};
+      for (const link of normalizeVocabContextLinks(payload)) {
+        const key = normalizeVocabLookupTerm(link.requestTerm);
+        if (key && !resolved[key]) resolved[key] = link.unitSlug;
+      }
+      setVocabUnits(resolved);
+    }).catch(() => {
+      if (!disposed) setVocabUnits({});
+    });
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [data, params?.anonId, phase, status]);
 
   // FR-105: the new tree writes the filter into `?only=wrong` (replace, no history entry).
   useEffect(() => {
@@ -647,12 +838,14 @@ export function ReadingReviewWorkspace() {
   useEffect(() => {
     const host = surveyRef.current;
     if (!host || !data?.attemptId || data.preview) return;
+    const controller = new AbortController();
     let disposed = false;
     void whenGlobalReady(
-      () => typeof (window as any).AverFeedback?.mountSurvey === 'function',
+      () => typeof window !== 'undefined' && typeof (window as any).AverFeedback?.mountSurvey === 'function',
       'AverFeedback (Reading review survey)',
+      { signal: controller.signal },
     ).then((ready) => {
-      if (!disposed && ready && surveyRef.current) {
+      if (!disposed && !controller.signal.aborted && ready && typeof window !== 'undefined' && surveyRef.current) {
         (window as any).AverFeedback.mountSurvey(surveyRef.current, {
           skill: 'reading',
           attemptId: data.attemptId,
@@ -662,7 +855,10 @@ export function ReadingReviewWorkspace() {
         });
       }
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [data, params?.anonId]);
 
   const selectQuestion = useCallback((item: any) => {
@@ -680,6 +876,24 @@ export function ReadingReviewWorkspace() {
     setHighlight(null);
     requestAnimationFrame(() => setHighlight(excerpt));
   }, []);
+  const nextActions = useMemo(() => readingReviewNextActions(data, params), [data, params]);
+  const showClassNextActions = Boolean(
+    phase === 'ready'
+    && nextActions
+    && params?.from === 'my-class'
+    && !params?.anonId
+    && !params?.adminTestId
+    && !params?.sittingId
+    && status !== 'signed-out',
+  );
+  const classNext = useClassReviewNextStep({
+    enabled: showClassNextActions,
+    skill: 'reading',
+    attemptId: data?.attemptId ?? params?.attemptId ?? null,
+    classItemId: data?.classAssignmentItemId ?? params?.classItem ?? null,
+    backHref: nextActions?.back.href || '/course/assigned',
+    ownerKey: ownerKey || '',
+  });
 
   return <>
     <header className="exam-topbar rr-topbar" role={v2 ? undefined : 'banner'}>
@@ -690,14 +904,73 @@ export function ReadingReviewWorkspace() {
       <div className="rr-topbar__right">
         {data?.preview ? <p className="rr-preview-banner" role="status">XEM TRƯỚC — chưa ai làm bài này. Ô trả lời để trống và không có điểm; đáp án + giải thích là thật.</p> : null}
         {data && !data.preview ? <div className="rr-topbar-summary" aria-live="polite">
-          <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
+          {data.module === 'general_training' && data.bandEstimate == null ? (
+            <span className="rr-topbar-summary__band"><small>General Training</small>Điểm thô {data.score ?? '—'}/{data.maxScore}</span>
+          ) : (
+            <span className="rr-topbar-summary__band"><small>Ước tính</small>Band {data.bandEstimate ?? '—'}</span>
+          )}
           <span className="rr-topbar-summary__score"><small>Kết quả</small>{data.score ?? '—'}/{data.maxScore} câu</span>
         </div> : null}
-        {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <span
-          className={`rr-skill-chip ${skill.percent >= 75 ? 'is-strong' : skill.percent >= 50 ? 'is-mid' : 'is-weak'}`}
+        {timeSummary ? <div className="rr-time-summary" data-testid="rr-time-summary">
+          <p className="rr-time-summary__line">{timeSummary.label}: <strong>{timeSummary.durationText}</strong></p>
+          {timeSummary.suggestionText ? <p className="rr-time-summary__hint">{timeSummary.suggestionText}</p> : null}
+        </div> : null}
+        {skills.length ? <div className="rr-skills" aria-label="Phân bố kỹ năng">{skills.map((skill: any) => <a
+          href={readingSkillPracticeHref(skill.key)}
+          className={`rr-skill-chip rr-skill-chip--link ${skill.percent >= 75 ? 'is-strong' : skill.percent >= 50 ? 'is-mid' : 'is-weak'}`}
           title={skill.label}
+          aria-label={`Luyện kỹ năng ${skill.label} (${skill.correct}/${skill.total})`}
           key={skill.key}
-        ><span className="rr-skill-chip__name">{skill.label}</span><span className="rr-skill-chip__count">{skill.correct}/{skill.total}</span></span>)}</div> : null}
+        ><span className="rr-skill-chip__name">{skill.label}</span><span className="rr-skill-chip__count">{skill.correct}/{skill.total}</span></a>)}</div> : null}
+        {multiWeak ? (
+          <section className="rr-multi-weak" aria-label={multiWeak.title}>
+            <button
+              type="button"
+              className="rr-multi-weak__toggle"
+              aria-expanded={multiWeakOpen}
+              aria-controls="rr-multi-weak-panel"
+              onClick={() => setMultiWeakOpen((open) => !open)}
+            >
+              <span className="rr-multi-weak__title">{multiWeak.title}</span>
+              <span className="rr-multi-weak__badge">
+                {multiWeak.mode === 'ready'
+                  ? `${multiWeak.items.length} kỹ năng`
+                  : multiWeak.mode === 'stale_attempt'
+                    ? 'Theo lượt mới nhất'
+                    : multiWeak.mode === 'error'
+                      ? 'Chưa tải được'
+                      : '0 kỹ năng'}
+              </span>
+              <span className="rr-multi-weak__chevron" aria-hidden="true">{multiWeakOpen ? '▾' : '▸'}</span>
+            </button>
+            <div id="rr-multi-weak-panel" className="rr-multi-weak__panel" hidden={!multiWeakOpen}>
+              {multiWeak.mode === 'ready' ? (
+                <ul className="rr-multi-weak__list">
+                  {multiWeak.items.map((item) => (
+                    <li className={`rr-multi-weak__item is-${item.diagnosticLevel}`} key={item.skillTag}>
+                      <div className="rr-multi-weak__item-main">
+                        <span className="rr-multi-weak__skill">{item.label}</span>
+                        <div className="rr-multi-weak__metrics">
+                          <span>{item.currentText}</span>
+                          <span>{item.aggregateText}</span>
+                        </div>
+                        <p className="rr-multi-weak__trend">{item.trendText}</p>
+                      </div>
+                      <a className="rr-multi-weak__action" href={item.practiceHref}>{item.practiceLabel}</a>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rr-multi-weak__notice">
+                  <p className="rr-multi-weak__msg" role={multiWeak.mode === 'error' ? 'status' : undefined}>{multiWeak.message}</p>
+                  {multiWeak.mode === 'stale_attempt' && multiWeak.latestHref ? (
+                    <a className="rr-multi-weak__action" href={multiWeak.latestHref}>{multiWeak.latestLabel}</a>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : null}
       </div>
     </header>
 
@@ -715,6 +988,7 @@ export function ReadingReviewWorkspace() {
           highlight={highlight}
           evidenceQuestion={evidenceTarget?.passageOrder === currentPart
             ? evidenceTarget.questionNumber : null}
+          webExplanationAccess={data.webExplanationAccess}
           onMode={(next) => { setMode(next); setHighlight(null); }}
           onEvidenceSelection={(selection) => {
             const target = evidenceTarget;
@@ -733,10 +1007,10 @@ export function ReadingReviewWorkspace() {
           <header className="rr-review-header" ref={reviewHeaderRef}>
             <div><p className="rr-review-header__eyebrow">BÀN CHỮA BÀI</p><h1>Hiểu lỗi, sửa đúng cách</h1><p className="rr-review-header__copy">{data.preview
               ? `${data.review.length} câu trong đề · Xem đáp án, trích đoạn nguồn và lời giải trước khi xuất bản.`
-              : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${wrongCount ? 'Bắt đầu từ câu sai, tự định vị bằng chứng rồi mới mở lời giải.' : 'Bạn đã trả lời đúng toàn bộ bài này.'}`}</p></div>
+              : `${totals.incorrect} câu sai · ${totals.blank} câu bỏ trống · ${totals.correct} câu đúng. ${readingReviewSummaryGuidance(totals)}`}</p></div>
             {!data.preview ? <div className="rr-filter" role="group" aria-label="Lọc kết quả câu hỏi">{([
-              ['wrong', 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
-            ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(value)} key={value}>{label}</button>)}{v2 ? <button type="button" className={`rr-filter__button rr-filter__only-wrong${filter === 'wrong' ? ' is-active' : ''}`} aria-pressed={filter === 'wrong'} onClick={() => setFilter(filter === 'wrong' ? 'all' : 'wrong')}>Chỉ câu sai</button> : null}</div> : null}
+              ['wrong', v2 ? 'Chỉ câu sai' : 'Cần xem lại'], ['blank', 'Bỏ trống'], ['all', 'Tất cả'], ['correct', 'Đúng'],
+            ] as [ReviewFilter, string][]).map(([value, label]) => <button type="button" className={`rr-filter__button${v2 && value === 'wrong' ? ' rr-filter__only-wrong' : ''}${filter === value ? ' is-active' : ''}`} aria-pressed={filter === value} onClick={() => setFilter(v2 && value === 'wrong' && filter === 'wrong' ? 'all' : value)} key={value}>{label}</button>)}</div> : null}
           </header>
           <div className="rr-review-tools">
             <span>Passage {currentPart} · {currentItems.length} câu đang hiển thị</span>
@@ -785,11 +1059,42 @@ export function ReadingReviewWorkspace() {
                 passageOrder: Number(item.passage_order),
               });
             }}
+            vocabUnits={vocabUnits}
+            vocabBank={vocabBank}
             key={item.q_num}
           />) : v2 && filter === 'wrong' && !wrongCount
             ? <div className="exam-review-empty rv-all-correct" role="status"><p>Bạn đã trả lời đúng toàn bộ bài này.</p><button type="button" className="rr-filter__button" onClick={() => setFilter('all')}>Tất cả</button></div>
             : <p className="exam-review-empty">Không có câu nào trong bộ lọc này ở Passage {currentPart}.</p>}</div>
           <div className="rr-review-feedback" ref={surveyRef} />
+          {nextActions ? (
+            <section className="rr-next" aria-labelledby="rr-next-title">
+              <h2 id="rr-next-title" className="rr-next__title">Làm gì tiếp</h2>
+              {showClassNextActions && classNext.openError ? <p className="rr-next__error" role="status">{classNext.openError}</p> : null}
+              <div className="rr-next__actions">
+                {showClassNextActions && classNext.nextExit && classNext.row ? (
+                  <div>
+                    <button
+                      type="button"
+                      className="rr-next__btn"
+                      disabled={classNext.opening}
+                      onClick={() => void classNext.openNext()}
+                    >
+                      {classNext.opening ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit.detail}`}
+                    </button>
+                  </div>
+                ) : null}
+                {nextActions.retry ? (
+                  <div>
+                    <a className="rr-next__btn" href={nextActions.retry.href}>{nextActions.retry.label}</a>
+                    <p className="rr-next__cap">{nextActions.retry.note}</p>
+                  </div>
+                ) : null}
+                <div>
+                  <a className="rr-next__btn2" href={nextActions.back.href}>{nextActions.back.label}</a>
+                </div>
+              </div>
+            </section>
+          ) : null}
         </section>
       </MainTag>
       <footer className="exam-palette" role="navigation" aria-label="Chọn câu để chữa">

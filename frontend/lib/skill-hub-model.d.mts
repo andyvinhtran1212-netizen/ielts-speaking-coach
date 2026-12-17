@@ -31,6 +31,10 @@ export const SKILL_LABELS: Readonly<Record<Skill, string>>;
 export const SKILL_HUB_HREFS: Readonly<Record<Skill, string>>;
 export function normalizeSkillHub(raw: unknown, skill: Skill): SkillHub | null;
 export function creditsEmpty(credits: SkillHubCredits | null): boolean;
+export type SkillHubCreditsLine =
+  | { kind: 'count' | 'empty'; total: number }
+  | { kind: 'not_metered'; total: null };
+export function creditsLine(credits: SkillHubCredits | null | undefined, skill: Skill): SkillHubCreditsLine | null;
 export function sourceCopy(source: string): string;
 export function resultCopy(result: SkillHubResult | null): string;
 export function vnDateCopy(value: unknown): string | null;

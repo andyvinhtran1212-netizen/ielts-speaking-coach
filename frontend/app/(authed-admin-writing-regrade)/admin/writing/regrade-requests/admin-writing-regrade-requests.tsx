@@ -5,12 +5,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf, StatusBanner } from '@/components/admin-directory-ui';
-import { KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeSort, regradeWait, waitLabel } from '@/lib/admin-writing-regrade-model.mjs';
+import { KEEP_MIN_CHARS, keepExplanationError, normalizeRegradeDecision, normalizeRegradeList, normalizeRegradeRequest, regradeFilters, regradeHref, regradeLane, regradeMatches, regradeReasonText, regradeSort, regradeWait, waitLabel } from '@/lib/admin-writing-regrade-model.mjs';
 
 type Status = 'pending' | 'accepted' | 'rejected' | 'fulfilled';
 type Lane = 'new' | 'regrading' | 'answered';
 type Decision = 'keep' | 'adjust' | 'ai';
-type Row = { id: string; essayId: string; status: Status; reason: string; studentName: string; studentCode: string | null; cohortName: string | null; taskType: string | null; essayPrompt: string | null; essayStatus: string | null; essayBand: number | null; adminResponse: string | null; createdAt: string | null; updatedAt: string | null; actionedAt: string | null; fulfilledAt: string | null };
+type Row = { id: string; essayId: string; status: Status; reason: string; reasonCode: string | null; note: string | null; studentName: string; studentCode: string | null; cohortName: string | null; taskType: string | null; essayPrompt: string | null; essayStatus: string | null; essayBand: number | null; adminResponse: string | null; createdAt: string | null; updatedAt: string | null; actionedAt: string | null; fulfilledAt: string | null };
 type Snapshot = { account: string; rows: Row[]; capped: boolean; malformed: number; readAt: string; regradeHours: number | null; thresholdsFailed: boolean };
 type PendingDecision = { id: string; status: 'accepted' | 'rejected'; decision: Decision; essayId: string };
 type Wait = { hours: number; open: boolean; overdue: boolean | null } | null;
@@ -225,7 +225,7 @@ export function AdminWritingRegradeRequests() {
         : loadError && !rows.length ? <div className="awr-state is-error" role="alert"><strong>Không tải được hàng yêu cầu</strong><p>{loadError}</p><button className="adm-btn-secondary" type="button" onClick={() => void loadAll()}>Thử lại</button></div>
           : !visible.length ? <div className="awr-state"><strong>{filters.status === 'new' && !query ? 'Chưa có yêu cầu chấm lại nào cần xử lý' : 'Không có yêu cầu phù hợp'}</strong><p>{filters.status === 'new' && !query ? 'Khi học viên gửi yêu cầu từ phiếu kết quả, yêu cầu hiện ở tab Mới.' : 'Đổi trạng thái hoặc xoá từ khoá tìm kiếm.'}</p></div>
             : <div className="awr-list">{visible.map((row) => { const wait = waitOf(row); return <article className={`awr-card${wait?.overdue ? ' is-overdue' : ''}`} key={row.id}>
-              <div className="awr-card__main"><div className="awr-card__top"><span className={`awr-status is-${row.status}`}>{STATUS_COPY[row.status]}</span><time>{formatDate(row.createdAt)}</time><WaitBadge wait={wait} /></div><h3>{row.studentName}</h3><p className="awr-identity">{[row.studentCode, row.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p><blockquote>{row.reason}</blockquote></div>
+              <div className="awr-card__main"><div className="awr-card__top"><span className={`awr-status is-${row.status}`}>{STATUS_COPY[row.status]}</span><time>{formatDate(row.createdAt)}</time><WaitBadge wait={wait} /></div><h3>{row.studentName}</h3><p className="awr-identity">{[row.studentCode, row.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p><blockquote>{regradeReasonText(row)}</blockquote></div>
               <div className="awr-card__essay"><span>{row.taskType ? TASK_COPY[row.taskType] : 'Không rõ loại bài'}</span><strong>{row.essayPrompt || 'Không đọc được đề bài'}</strong><small>{row.essayBand != null ? `Band hiện tại ${row.essayBand}` : 'Chưa có band'}</small></div>
               <div className="awr-card__action"><button className="adm-btn-secondary" type="button" onClick={() => void openDetail(row)} disabled={busy}>{row.status === 'pending' ? 'Xử lý' : 'Xem'}</button></div>
             </article>; })}</div>}
@@ -233,7 +233,7 @@ export function AdminWritingRegradeRequests() {
 
     <Dialog open={selected !== null} title="Xử lý yêu cầu chấm lại" description={selected ? `${selected.studentName} · ${STATUS_COPY[dialogStatus]}` : ''} onClose={close} busy={busy} panelClassName="awr-dialog" actions={actions}>
       {selected && <div className="awr-detail">
-        <section className="is-reason"><span>Lý do của học viên · {formatDate(selected.createdAt)}</span><blockquote>{selected.reason}</blockquote><WaitBadge wait={waitOf(selected)} /></section>
+        <section className="is-reason"><span>Lý do của học viên · {formatDate(selected.createdAt)}</span><blockquote>{regradeReasonText(selected)}</blockquote><WaitBadge wait={waitOf(selected)} /></section>
         <section><span>Học viên</span><strong>{selected.studentName}</strong><p>{[selected.studentCode, selected.cohortName].filter(Boolean).join(' · ') || 'Chưa có mã/lớp'}</p></section>
         <section><span>Bài và kết quả hiện tại</span><strong>{selected.taskType ? TASK_COPY[selected.taskType] : 'Không rõ loại bài'}{selected.essayBand != null ? ` · Band ${selected.essayBand}` : ''}</strong><p>{selected.essayPrompt || 'Không đọc được đề bài'}</p><a href={gradeHref(selected.essayId)}>Mở bài ở màn chấm ↗</a></section>
         <p className="awr-no-deduct" role="note"><strong>{NO_DEDUCT}</strong> Cả ba cách xử lý đều không dùng lượt chấm AI của học viên; chi phí chấm lại bằng AI tính cho Aver.</p>

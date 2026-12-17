@@ -147,3 +147,11 @@ test('an unsent latest toggle survives reload after an older toggle was saved', 
   c.retryFailed(); await turn(); assert.equal(h.server.get(1).flagged, false); assert.equal(c.snapshot().states.size, 0);
   c.dispose(); h.c.dispose();
 });
+
+test('the coordinator speaks English only when asked to, and Vietnamese by default (H81)', async () => {
+  const wrongScope = { attempt_id: 'other-attempt', protocol: 'question-cas-v1', review_flags: [] };
+  const en = harness({ lang: 'en', read: async () => wrongScope });
+  await assert.rejects(en.c.load(), (error) => /^Could not confirm the review marks for this attempt\./.test(error.message) && !/[À-ỹ]/.test(error.message));
+  const vi = harness({ read: async () => wrongScope });
+  await assert.rejects(vi.c.load(), /Chưa xác nhận được các câu đã đánh dấu xem lại cho bài làm này/);
+});

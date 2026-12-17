@@ -50,19 +50,19 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
-const metric = (label: string) => within(screen.getByLabelText('Results overview')).getByText(label, { exact: true }).parentElement?.querySelector('strong')?.textContent;
+const metric = (label: string) => within(screen.getByLabelText('Tổng quan kết quả')).getByText(label, { exact: true }).parentElement?.querySelector('strong')?.textContent;
 
 function expectSplitResult(view: ReturnType<typeof render>) {
-  expect(metric('Correct')).toBe('2/7');
-  expect(metric('Incorrect')).toBe('2');
-  expect(metric('Unanswered')).toBe('3');
+  expect(metric('Đúng')).toBe('2/7');
+  expect(metric('Sai')).toBe('2');
+  expect(metric('Chưa làm')).toBe('3');
   expect(screen.queryByText('Review needed')).toBeNull();
-  expect(screen.getByRole('heading', { level: 2, name: 'Review 2 incorrect answers and 3 unanswered questions' })).toBeTruthy();
-  expect(screen.queryByText(/Review 5 incorrect answers/)).toBeNull();
+  expect(screen.getByText('Xem lại 2 câu sai và 3 câu chưa làm.')).toBeTruthy();
+  expect(screen.queryByText(/Xem lại 5 câu sai/)).toBeNull();
   const map = [...view.container.querySelectorAll('.exam-result-question-map span')].map((cell) => cell.getAttribute('aria-label'));
   expect(map).toEqual([
-    'Question 1: correct', 'Question 2: incorrect', 'Question 3: unanswered', 'Question 4: correct',
-    'Question 5: incorrect', 'Question 6: unanswered', 'Question 7: unanswered',
+    'Câu 1: đúng', 'Câu 2: sai', 'Câu 3: chưa làm', 'Câu 4: đúng',
+    'Câu 5: sai', 'Câu 6: chưa làm', 'Câu 7: chưa làm',
   ]);
 }
 
@@ -73,9 +73,9 @@ it('Reading result reports 2 incorrect and 3 unanswered separately and keeps the
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Submit', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: 'Submit answers', exact: true }));
-  await screen.findByRole('heading', { level: 1, name: 'Test results' });
+  await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
   expectSplitResult(view);
-  expect(metric('Accuracy')).toBe('29%');
+  expect(metric('Chính xác')).toBe('29%');
   expect(JSON.stringify(submitResult)).toBe(original);
 });
 
@@ -86,20 +86,20 @@ it('Listening result reports 2 incorrect and 3 unanswered separately and keeps t
   fireEvent.click(await screen.findByRole('button', { name: 'Submit answers', exact: true }));
   const dialog = await screen.findByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Submit answers', exact: true }));
-  await screen.findByRole('heading', { level: 1, name: 'Test results' });
+  await screen.findByRole('heading', { level: 1, name: 'Kết quả' });
   expectSplitResult(view);
 });
 
 it.each([
-  { rows: perQuestion.filter((row) => row.correct || row.user_answer === 'B'), title: 'Review 1 incorrect answer' },
-  { rows: perQuestion.filter((row) => row.correct || row.q_num === 3), title: 'Review 1 unanswered question' },
-  { rows: perQuestion.filter((row) => row.correct), title: 'Review your answers' },
-])('Reading next step names only the outcomes present ($title)', async ({ rows, title }) => {
+  { rows: perQuestion.filter((row) => row.correct || row.user_answer === 'B'), summary: 'Xem lại 1 câu sai.' },
+  { rows: perQuestion.filter((row) => row.correct || row.q_num === 3), summary: 'Xem lại 1 câu chưa làm.' },
+  { rows: perQuestion.filter((row) => row.correct), summary: 'So sánh bài đọc, đáp án và giải thích chi tiết từng câu.' },
+])('Reading next step names only the outcomes present ($summary)', async ({ rows, summary }) => {
   submitResult = { attempt_id: 'attempt-a', score: 2, max_score: rows.length, per_question: rows };
   window.history.replaceState(null, '', '/reading/exam/session?test_id=paper-a');
   render(<ReadingExamSession />);
   fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Submit', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: 'Submit answers', exact: true }));
-  expect(await screen.findByRole('heading', { level: 2, name: title })).toBeTruthy();
+  expect(await screen.findByText(summary)).toBeTruthy();
 });

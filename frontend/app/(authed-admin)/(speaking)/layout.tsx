@@ -5,6 +5,7 @@ export default function AdminSpeakingLayout({ children }: { children: ReactNode 
   return (
     <>
       <link rel="stylesheet" href="/css/admin-speaking-hub-next.css" />
+      {process.env.ADMIN_FRAME_V2 === '1' && <link rel="stylesheet" href="/css/admin-speaking-topics-next.css" />}
       {children}
     </>
   );

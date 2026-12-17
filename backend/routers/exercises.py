@@ -25,6 +25,7 @@ from database import supabase_admin
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
 from services.analytics import fire_event
+from services.maintenance_guard import MAINTENANCE_RESPONSES, ablock_new_work
 from services.d1_content_gen import GeminiBatchError, generate_d1_exercises
 from services.feature_flags import is_d1_enabled
 from services import rate_limit
@@ -853,7 +854,7 @@ def _personalized_session_view(row: dict) -> dict:
     }
 
 
-@user_router.post("/d1/sessions", status_code=201)
+@user_router.post("/d1/sessions", status_code=201, responses=MAINTENANCE_RESPONSES)
 async def start_d1_session(
     body: StartSessionRequest,
     authorization: str | None = Header(default=None),
@@ -882,6 +883,7 @@ async def start_d1_session(
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
     _require_d1_enabled(user_id)
+    await ablock_new_work()  # FR-016: a self-practice D1 session is always new work
     sb = _user_sb(_bearer_token(authorization))
     size = max(1, min(body.size, 20))
 

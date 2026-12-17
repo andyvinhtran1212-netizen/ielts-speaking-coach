@@ -171,7 +171,7 @@ async def pg():
     schema = "commerce_" + uuid4().hex
     try:
         for role in ("anon", "authenticated", "service_role"):
-            await con.execute(f"DO $$ BEGIN CREATE ROLE {role}; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+            await con.execute(f"DO $$ BEGIN CREATE ROLE {role} NOLOGIN{' BYPASSRLS' if role == 'service_role' else ''}; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
         await con.execute(f"CREATE SCHEMA {schema}; SET search_path = {schema}, pg_catalog;" + PRE_383)
         # Without schema USAGE a role probe would fail for the wrong reason.
         await con.execute(f"GRANT USAGE ON SCHEMA {schema} TO anon, authenticated, service_role")

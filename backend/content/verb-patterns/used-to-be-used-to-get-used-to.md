@@ -1,14 +1,8 @@
 ---
-title: Used to / Be used to / Get used to — Ba cấu trúc khác nhau hoàn toàn
+title: Used to / Be used to / Get used to — Thói quen cũ, đã quen và đang dần quen
 slug: used-to-be-used-to-get-used-to
 category: verb-patterns
-summary: 'Ba cấu trúc chứa "used to" có hình thức giống nhau nhưng ý nghĩa và ngữ
-  pháp hoàn toàn khác biệt. "Used to + V" nói về thói quen hoặc trạng thái trong quá
-  khứ (nay không còn). "Be used to + V-ing/noun" nghĩa là quen với điều gì (trạng
-  thái hiện tại). "Get used to + V-ing/noun" nghĩa là dần quen với điều gì (quá trình
-  thay đổi). Nhầm ba cấu trúc này là lỗi ngữ pháp nghiêm trọng thường gặp trong IELTS.
-
-  '
+summary: 'Ba cấu trúc trông giống nhau nhưng khác nghĩa và khác dạng động từ theo sau. Used to + V nói thói quen hoặc trạng thái trong quá khứ, nay không còn. Be used to + V-ing hoặc danh từ là đã quen. Get used to + V-ing hoặc danh từ là dần quen. Bài này giúp bạn chọn đúng và tránh lỗi used to wake, am used to wake.'
 level: intermediate
 tags:
 - verb-patterns
@@ -34,7 +28,7 @@ related_pages:
 compare_with: []
 order: 9
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -57,297 +51,242 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: used-to-be-used-to-get-used-to.used-to-structure
-  location: '## CẤU TRÚC 1: USED TO + V-bare'
+  location: '## Used to + V nguyên mẫu: thói quen cũ'
   type: structure
 - id: used-to-be-used-to-get-used-to.be-used-to-structure
-  location: '## CẤU TRÚC 2: BE USED TO + V-ing / Noun'
+  location: '## Be used to + V-ing hoặc danh từ: đã quen'
   type: structure
 - id: used-to-be-used-to-get-used-to.get-used-to-structure
-  location: '## CẤU TRÚC 3: GET USED TO + V-ing / Noun'
+  location: '## Get used to + V-ing hoặc danh từ: dần quen'
   type: structure
 - id: used-to-be-used-to-get-used-to.comparison
-  location: '## Bảng so sánh ba cấu trúc'
+  location: '## So sánh ba cấu trúc'
   type: structure
 - id: used-to-be-used-to-get-used-to.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: used-to-be-used-to-get-used-to.ielts-applications
-  location: '## Ứng dụng trong IELTS'
+  location: '## Dùng trong IELTS'
   type: concept
+learning_blocks:
+  - id: used-to-fig-timeline
+    type: figure
+    figure: timeline
+    title: Thói quen đã dừng và trạng thái đang có
+    caption_vi: used to nói việc kéo dài trong quá khứ rồi dừng; be used to nói trạng thái đã quen, còn đúng tới bây giờ
+    alt_vi: Trục thời gian có hai vạch. Vạch a, I used to play video games every night, kéo dài trong quá khứ và dừng trước hiện tại. Vạch b, I am used to getting up early, kéo dài từ quá khứ tới hiện tại.
+    lang: en
+    bars:
+      - tense: used to + V
+        sentence: I used to play video games every night.
+        kind: span
+        to: past
+        note_vi: thói quen cũ, giờ không còn
+      - tense: be used to + V-ing
+        sentence: I'm used to getting up early.
+        kind: span
+        to: ongoing
+        note_vi: đã quen, bây giờ không thấy khó nữa
+  - id: used-to-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hay gặp nhất
+    alt_vi: Ba cặp câu sai và đúng. Một, I am used to wake up early sửa thành I am used to waking up early. Hai, She got used to live alone sửa thành She got used to living alone. Ba, I use to drink coffee every morning sửa thành I usually drink coffee every morning.
+    lang: en
+    pairs:
+      - wrong: {before: "I am used to", error: "wake", after: "up early."}
+        right: {before: "I am used to", fix: "waking", after: "up early."}
+        reason_vi: To trong be used to là giới từ, nên dùng V-ing.
+      - wrong: {before: "She got used to", error: "live", after: "alone."}
+        right: {before: "She got used to", fix: "living", after: "alone."}
+        reason_vi: Get used to cũng đi với V-ing hoặc danh từ.
+      - wrong: {before: "I", error: "use to drink", after: "coffee every morning."}
+        right: {before: "I", fix: "usually drink", after: "coffee every morning."}
+        reason_vi: Used to chỉ nói quá khứ; thói quen hiện tại dùng hiện tại đơn.
+  - id: used-to-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Thói quen cũ
+    prompt: When I was at secondary school, I ___ cycle to school every day.
+    options:
+      - text: used to
+        feedback: "Đúng. Used to + V nguyên mẫu nói thói quen trong quá khứ, giờ không còn."
+      - text: was used to
+        feedback: "Chưa đúng. Was used to cần V-ing (was used to cycling) và nghĩa là đã quen, không phải thói quen cũ."
+      - text: am used to
+        feedback: "Chưa đúng. Câu nói về thời đi học, và am used to cần V-ing."
+    correct_index: 0
+    kp_anchor: used-to-be-used-to-get-used-to.used-to-structure
+  - id: used-to-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Đã quen
+    prompt: I've lived in Hanoi for ten years, so I ___ the traffic.
+    options:
+      - text: used to
+        feedback: "Chưa đúng. Used to + danh từ không đúng mẫu; used to nói thói quen cũ và cần V nguyên mẫu."
+      - text: use to
+        feedback: "Chưa đúng. Câu khẳng định không có dạng use to."
+      - text: am used to
+        feedback: "Đúng. Be used to + danh từ: đã quen với giao thông."
+    correct_index: 2
+    kp_anchor: used-to-be-used-to-get-used-to.be-used-to-structure
+  - id: used-to-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Dần quen
+    prompt: It took me a few months to ___ driving on the left.
+    options:
+      - text: get used to
+        feedback: "Đúng. Get used to + V-ing nói quá trình dần quen."
+      - text: used to
+        feedback: "Chưa đúng. Sau took me … to cần động từ nguyên mẫu, và used to không đi với V-ing."
+      - text: be use to
+        feedback: "Chưa đúng. Viết là used, không phải use."
+    correct_index: 0
+    kp_anchor: used-to-be-used-to-get-used-to.get-used-to-structure
 ---
 
 <!-- anchor: used-to-be-used-to-get-used-to.overview -->
 ## Tóm tắt
 
-| | **USED TO + V** | **BE USED TO + V-ing/noun** | **GET USED TO + V-ing/noun** |
-|--|-----------------|------------------------------|-------------------------------|
-| **Theo sau là** | V-bare (nguyên thể) | V-ing / Noun | V-ing / Noun |
-| **Ý nghĩa** | Thói quen/trạng thái trong quá khứ — nay không còn | Quen với (trạng thái hiện tại/đã quen rồi) | Dần quen với (quá trình thích nghi) |
-| **Thì** | Chỉ quá khứ (không dùng hiện tại) | Mọi thì | Mọi thì |
-| **Ví dụ** | I **used to** smoke. | I **am used to** living alone. | I **am getting used to** the cold. |
+Đọc bài này khi bạn muốn nói "hồi trước tôi hay…", "tôi quen rồi" hoặc "tôi đang dần quen". Ba cấu trúc đều có *used to* nhưng nghĩa khác nhau, và dạng động từ theo sau cũng khác: used to đi với V nguyên mẫu, còn be used to và get used to đi với V-ing hoặc danh từ.
 
----
-
-## Tại sao quan trọng
-
-Đây là bộ ba cấu trúc cực kỳ hay gặp trong đề IELTS — và cũng là nơi thí sinh sai cực nhiều:
-
-- "I am used to wake up early" (sai — phải là "waking up")
-- "I used to being nervous" (sai — phải là "I used to be")
-- "She gets used to work late" (sai — phải là "working late")
-
-Hiểu rõ từng cấu trúc = tránh được lỗi ngữ pháp cơ bản và dùng được cấu trúc nâng cao trong IELTS.
-
----
+| Cấu trúc | Nghĩa | Ví dụ |
+|----------|-------|-------|
+| used to + V | hồi trước hay, nay không còn | *I **used to** smoke.* |
+| be used to + V-ing / danh từ | đã quen | *I'**m used to** living alone.* |
+| get used to + V-ing / danh từ | dần quen | *I'**m getting used to** the cold.* |
 
 <!-- anchor: used-to-be-used-to-get-used-to.used-to-structure -->
-## CẤU TRÚC 1: USED TO + V-bare
-
-### Ý nghĩa: Thói quen hoặc trạng thái trong quá khứ — **không còn ở hiện tại**
+## Used to + V nguyên mẫu: thói quen cũ
 
 ```
-Subject + used to + V-bare (nguyên thể không "to")
+S + used to + V             I used to play football every weekend.
+S + didn't use to + V       She didn't use to like vegetables.
+Did + S + use to + V?       Did you use to live here?
 ```
 
-Dùng để nói về điều bạn **thường làm** hoặc **từng là** trong quá khứ, nhưng **bây giờ không còn** như vậy nữa.
+Used to nói việc lặp lại hoặc trạng thái kéo dài trong quá khứ, thường kèm ý "bây giờ không còn nữa".
 
-- I **used to** smoke, but I quit five years ago. (Tôi hút thuốc trong quá khứ → bây giờ không còn)
-- She **used to** live in Ha Noi. (Cô ấy từng sống ở Hà Nội → bây giờ không còn)
-- We **used to** play football every weekend. (Thói quen quá khứ → bây giờ không)
-- He **used to** be very shy. (Trạng thái trong quá khứ → bây giờ thay đổi)
+- *We **used to** play football every weekend.* (thói quen)
+- *He **used to** be very shy.* (trạng thái)
 
-> **Ngụ ý quan trọng:** "Used to" luôn ngụ ý "nhưng bây giờ không còn như vậy nữa" — dù không nói ra.
+Ở phủ định và câu hỏi, did đã mang nghĩa quá khứ nên viết *use to*, không có d.
 
-### Phủ định và câu hỏi:
+Used to chỉ có dạng quá khứ. Thói quen hiện tại dùng hiện tại đơn: *I **usually** go to bed at 11.*
 
-```
-Subject + didn't use to + V-bare
-Did + subject + use to + V-bare?
-```
-
-- She **didn't use to** like vegetables. (Trước đây không thích)
-- **Did** you **use to** play any sports? (Trước đây bạn có chơi thể thao không?)
-- I **didn't use to** enjoy cooking, but now I love it.
-
-> **Lưu ý chính tả:** Phủ định và câu hỏi dùng "**use to**" (không có 'd') — vì "did" đã mang chức năng quá khứ.
-
-### Điều KHÔNG thể làm với "used to":
-
-- ❌ I **use to** go there every day. (Không dùng hiện tại — dùng "I **usually** go")
-- ❌ She **will** used to live there. (Không có tương lai)
-- ❌ I am **used to** go early. (Cấu trúc khác — xem Cấu trúc 2)
-
----
+*Would* cũng nói thói quen lặp lại trong quá khứ khi kể chuyện, nhưng không dùng cho trạng thái: *Every summer, my grandfather **would** take me fishing.* Với trạng thái, chỉ dùng used to: *He **used to** be shy*, không nói *He would be shy* với nghĩa này.
 
 <!-- anchor: used-to-be-used-to-get-used-to.be-used-to-structure -->
-## CẤU TRÚC 2: BE USED TO + V-ing / Noun
-
-### Ý nghĩa: **Quen với** điều gì đó — trạng thái đã ổn định
+## Be used to + V-ing hoặc danh từ: đã quen
 
 ```
-Subject + am/is/are/was/were + used to + V-ing / Noun
+S + be (am/is/are/was/were) + used to + V-ing / danh từ
 ```
 
-"Be used to" diễn đạt trạng thái **đã quen rồi** với điều gì đó. Khác với "used to", nó **có thể dùng ở mọi thì**.
+Be used to nghĩa là một việc không còn lạ hay khó với bạn. To ở đây là giới từ, nên sau nó là V-ing hoặc danh từ.
 
-- I **am used to** waking up early. (Tôi đã quen dậy sớm — bây giờ không thấy khó nữa)
-- She **was used to** working late. (Hồi đó cô ấy đã quen làm việc muộn)
-- He **is used to** the cold weather. (Anh ấy quen với thời tiết lạnh)
-- They **are used to** living in a big city. (Họ quen sống ở thành phố lớn)
+- *I'**m used to** waking up early.*
+- *She **isn't used to** the local food yet.*
+- *When I lived in Sapa, I **was used to** the cold.*
 
-> **Lưu ý:** Sau "be used to", luôn dùng **V-ing** hoặc **Noun** — không bao giờ dùng V-bare.
-
-### Thì thay đổi theo "be":
-
-| Thì | Ví dụ |
-|-----|-------|
-| Hiện tại | I **am used to** commuting by bus. |
-| Hiện tại phủ định | She **isn't used to** the local food yet. |
-| Quá khứ | He **was used to** working under pressure. |
-| Tương lai | They **will be used to** it soon. |
-| Hiện tại hoàn thành | She **has been used to** this lifestyle for years. |
-
-### Câu hỏi:
-
-- **Are** you **used to** speaking in public?
-- **Was** she **used to** the new system?
-
----
+Be được chia theo thì: *am/is/are used to* (hiện tại), *was/were used to* (quá khứ), *will be used to* (tương lai).
 
 <!-- anchor: used-to-be-used-to-get-used-to.get-used-to-structure -->
-## CẤU TRÚC 3: GET USED TO + V-ing / Noun
-
-### Ý nghĩa: **Dần quen với** điều gì đó — quá trình thích nghi
+## Get used to + V-ing hoặc danh từ: dần quen
 
 ```
-Subject + get/gets/got + used to + V-ing / Noun
+S + get (get/gets/got/getting) + used to + V-ing / danh từ
 ```
 
-"Get used to" diễn đạt sự chuyển sang trạng thái quen; dạng tiếp diễn thường chỉ quá trình đang thích nghi, còn got used to có thể chỉ kết quả đã quen. Đây là điểm khác biệt chính với "be used to" (đã quen rồi).
+Get used to nói quá trình đi từ chưa quen tới quen.
 
-- I am **getting used to** the new schedule. (Tôi đang dần quen với lịch trình mới — chưa hoàn toàn quen)
-- She finally **got used to** living alone. (Cuối cùng cô ấy cũng quen được với việc sống một mình)
-- It takes time to **get used to** a new culture. (Cần thời gian để quen với văn hóa mới)
-- He **couldn't get used to** waking up so early. (Anh ấy không thể quen được)
-
-### Tương phản BE USED TO vs GET USED TO:
-
-| BE USED TO | GET USED TO |
-|------------|-------------|
-| Trạng thái — đã quen rồi | Quá trình — đang hoặc đã dần quen |
-| I **am used to** the noise. (Quen rồi) | I **am getting used to** the noise. (Đang dần quen) |
-| She **was used to** the job. | She **got used to** the job after a month. |
-| Emphasis: result/state | Emphasis: process/change |
-
----
+- *I'**m** still **getting used to** my new schedule.* (đang dần quen)
+- *She finally **got used to** living alone.* (đã quen sau một thời gian)
+- *It takes time to **get used to** a new culture.*
+- *I **couldn't get used to** the noise, so I moved.*
 
 <!-- anchor: used-to-be-used-to-get-used-to.comparison -->
-## Bảng so sánh ba cấu trúc
+## So sánh ba cấu trúc
 
-| | USED TO + V | BE USED TO + V-ing | GET USED TO + V-ing |
-|--|-------------|---------------------|----------------------|
-| **Ý nghĩa** | Thói quen/trạng thái cũ (không còn) | Trạng thái quen rồi | Quá trình dần quen |
-| **Theo sau** | V-bare | V-ing / Noun | V-ing / Noun |
-| **Thì** | Chỉ quá khứ | Mọi thì | Mọi thì |
-| **Ví dụ** | I **used to** run every day. | I **am used to** running. | I **am getting used to** running. |
+| | used to | be used to | get used to |
+|--|---------|-----------|-------------|
+| Theo sau | V nguyên mẫu | V-ing / danh từ | V-ing / danh từ |
+| Nghĩa | thói quen, trạng thái cũ | trạng thái đã quen | quá trình dần quen |
+| Thì | chỉ quá khứ | chia be theo mọi thì | chia get theo mọi thì |
+| Ví dụ | *I used to run every day.* | *I'm used to running.* | *I'm getting used to running.* |
 
----
+<!-- learning-block: used-to-fig-timeline -->
+
+Mẹo: thử thay một danh từ vào sau *used to*. Nếu câu vẫn đúng (*I'm used to **the noise***), đó là be/get used to, và động từ phải ở dạng V-ing.
 
 <!-- anchor: used-to-be-used-to-get-used-to.common-mistakes -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: "Be used to" + V-bare (không dùng gerund)
+### Lỗi 1: Be used to + V nguyên mẫu
 
-- ❌ I am used to **wake** up at 6am.
-- ✅ I am used to **waking** up at 6am.
-- ❌ She is used to **work** overtime.
-- ✅ She is used to **working** overtime.
+- **Sai:** *I am used to wake up at 6 a.m.*
+- **Đúng:** *I am used to **waking** up at 6 a.m.*
+- **Vì sao:** To trong be used to là giới từ, không phải to của to V.
 
-### Lỗi 2: "Used to" dùng ở hiện tại
+### Lỗi 2: Dùng used to cho thói quen hiện tại
 
-- ❌ I **use to** drink coffee every morning.
-- ✅ I **usually drink** coffee every morning. (Thói quen hiện tại → dùng adverb of frequency)
-- ✅ I **used to** drink coffee every morning. (Chỉ dùng nếu bây giờ không còn làm vậy)
+- **Sai:** *I use to drink coffee every morning.* (muốn nói hiện tại vẫn uống)
+- **Đúng:** *I **usually drink** coffee every morning.*
+- **Vì sao:** Used to chỉ nói quá khứ. Câu khẳng định không có dạng *use to*.
 
-### Lỗi 3: "Get used to" + V-bare
+### Lỗi 3: Used to + V-ing khi nói thói quen cũ
 
-- ❌ She **got used to** live in the city.
-- ✅ She **got used to** **living** in the city.
+- **Sai:** *She used to being very shy when she was a child.*
+- **Đúng:** *She **used to be** very shy when she was a child.*
+- **Vì sao:** Thói quen hoặc trạng thái cũ dùng used to + V nguyên mẫu. V-ing chỉ đi sau be used to và get used to.
 
-### Lỗi 4: Nhầm "used to" với "be used to"
+### Lỗi 4: Get used to + V nguyên mẫu
 
-- ❌ I am used to **smoke** when I was young. (nhầm cấu trúc)
-- ✅ I **used to** smoke when I was young. (thói quen quá khứ → used to + V)
+- **Sai:** *They got used to live in a small flat.*
+- **Đúng:** *They got used to **living** in a small flat.*
+- **Vì sao:** Get used to cũng có to là giới từ.
 
-- ❌ I used to **being** alone. (nhầm cấu trúc)
-- ✅ I **am used to** being alone. (quen với trạng thái hiện tại → be used to + V-ing)
+### Lỗi 5: Dùng used to cho một việc chỉ xảy ra một lần
 
-### Lỗi 5: Dùng "used to" với tình huống thường xuyên ở hiện tại
+- **Sai:** *I used to visit Da Lat last summer.*
+- **Đúng:** *I **visited** Da Lat last summer.*
+- **Vì sao:** Used to nói việc lặp lại hoặc kéo dài. Một chuyến đi cụ thể vào một thời điểm cụ thể dùng quá khứ đơn.
 
-- ❌ I **used to** go to the gym three times a week. (Sai nếu bạn vẫn đang đi gym)
-- ✅ I **usually** go to the gym three times a week.
-- ✅ I **used to** go to the gym three times a week, but I stopped last year.
-
----
+<!-- learning-block: used-to-fig-errors -->
 
 <!-- anchor: used-to-be-used-to-get-used-to.ielts-applications -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Speaking Part 1 — nói về thói quen:
+### Speaking Part 1 · thói quen thay đổi
 
-- "I **used to** play video games a lot as a teenager, but now I prefer reading."
-- "When I first moved to the city, I wasn't **used to** the noise and pace of life. But after a few months, I **got used to** it."
-- "I'm still **getting used to** working from home — it's quite different from being in an office."
+- *I **used to** play video games a lot as a teenager, but now I prefer reading.*
+- *When I first moved to the city, I **wasn't used to** the noise, but I **got used to** it after a few months.*
 
-### Speaking Part 2 — kể về sự thay đổi:
+### Speaking Part 2 · kể về một thay đổi
 
-- "When I was a child, I **used to** spend summers at my grandparents' village. It was completely different from city life."
-- "Moving abroad was a big adjustment. I had to **get used to** the food, the language, and the social customs."
+- *Moving abroad was a big change. I had to **get used to** the food, the weather and speaking English all day.*
 
-### Speaking Part 3 — thảo luận:
+### Speaking Part 3 và Writing Task 2 · so sánh xưa và nay
 
-- "Young people today are **used to** accessing information instantly through their phones."
-- "Older generations may struggle to **get used to** rapid technological changes."
-- "People **used to** rely on newspapers for news, but now most get it online."
+- *People **used to** rely on newspapers for news, but now most people read it online.*
+- *Young people **are used to** getting information instantly, so they may find long lectures less engaging.*
+- *As jobs change quickly, workers will need to **get used to** learning new skills throughout their careers.*
 
-### Writing Task 2 — lập luận:
+## Tự kiểm tra
 
-- Young people **are used to** digital communication and may find traditional teaching methods less engaging.
-- **Getting used to** a new work environment takes time and support from management.
-- People **used to** have stronger community ties, but urbanisation has changed this.
-- As automation becomes more prevalent, workers will need to **get used to** constantly updating their skills.
+<!-- learning-block: used-to-check-1 -->
 
----
+<!-- learning-block: used-to-check-2 -->
 
-## Bài tập luyện
+<!-- learning-block: used-to-check-3 -->
 
-### Chia dạng đúng
+**Câu 4. Dịch sang tiếng Anh, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. When I was young, I ___ (used to / be used to) walk to school every day.
-2. Last year, she ___ (get used to) working night shifts after a few weeks.
-3. He ___ (be used to) living alone — it doesn't bother him at all.
-4. I'm still ___ (get used to) the new software. It's quite complex.
-5. My parents ___ (used to) have a small farm in the countryside.
-6. Are you ___ (be used to) eating spicy food?
-7. I couldn't ___ (get used to) the cold weather when I moved to Canada.
+*Trước đây tôi rất ngại nói tiếng Anh, nhưng giờ tôi đã quen nói trước đám đông.*
 
-### Sửa lỗi
-
-1. She used to being very shy when she was a child.
-2. I am used to wake up at five o'clock.
-3. He use to play football every Sunday.
-4. They got used to live in a small apartment.
-5. I am used to eat rice every day — I grew up with it.
-
-### Điền vào chỗ trống với used to / be used to / get used to
-
-1. I ___ live in a small town, but now I'm in a big city.
-2. It wasn't easy at first, but she eventually ___ the new routine.
-3. He ___ the pressure — he's been doing this for years.
-4. They ___ stay up late watching TV when they were students.
-5. Adjusting to a new country is hard. It takes time to ___ a completely different culture.
-
-### Đáp án
-
-**Chia dạng:**
-
-1. used to | 2. got used to | 3. is used to | 4. getting used to | 5. used to | 6. used to | 7. get used to
-
-**Sửa lỗi:**
-
-1. She **used to be** very shy when she was a child.
-2. I am used to **waking** up at five o'clock.
-3. He **used to** play football every Sunday.
-4. They got used to **living** in a small apartment.
-5. ❌ eat → **eating**: “I am used to eating rice” — to là giới từ.
-
-**Điền:**
-
-1. used to | 2. got used to | 3. is used to | 4. used to | 5. get used to
-
----
-
-## Tóm tắt nhanh
-
-```
-USED TO + V-bare
-→ Thói quen/trạng thái quá khứ (không còn)
-→ I used to smoke. (Ngày xưa hút thuốc, giờ không còn)
-→ CHỈ dùng thì quá khứ
-
-BE USED TO + V-ing / Noun
-→ Đã quen với điều gì (trạng thái)
-→ I am used to waking up early. (Quen rồi)
-→ Dùng mọi thì: am/is/are/was/were used to
-
-GET USED TO + V-ing / Noun
-→ Dần quen với điều gì (quá trình)
-→ I am getting used to the noise. (Đang dần quen)
-→ Dùng mọi thì: get/gets/got used to
-```
-
-**Quy tắc vàng:**
-
-- "Used to" một mình → **V-bare** (used to smoke)
-- "Be/get used to" → **V-ing hoặc Noun** (used to smoking, used to the noise)
-- Không bao giờ viết "I **use to**" ở hiện tại — không tồn tại trong tiếng Anh
+Đáp án: *I **used to be** very shy about speaking English, but now I'**m used to speaking** in front of a crowd.* Vế đầu là trạng thái cũ (used to + V); vế sau là đã quen (be used to + V-ing).

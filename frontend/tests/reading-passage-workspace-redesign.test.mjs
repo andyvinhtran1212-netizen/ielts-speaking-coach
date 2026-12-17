@@ -9,10 +9,9 @@ const REPO = path.join(__dirname, '..', '..');
 const read = (rel) => readFileSync(path.join(REPO, rel), 'utf8');
 
 const css = read('frontend/public/css/reading-vocab.css');
-const questions = read('frontend/public/js/components/reading-questions.js');
 const pages = [
-  ['vocab', read('frontend/public/pages/reading-vocab-passage.html'), read('frontend/public/js/reading-vocab-passage.js')],
-  ['skill', read('frontend/public/pages/reading-skill-exercise.html'), read('frontend/public/js/reading-skill-exercise.js')],
+  ['vocab', read('frontend/public/pages/reading-vocab-passage.html')],
+  ['skill', read('frontend/public/pages/reading-skill-exercise.html')],
 ];
 
 describe('Reading passage workspace redesign', () => {
@@ -27,28 +26,12 @@ describe('Reading passage workspace redesign', () => {
     }
   });
 
-  test('detail controllers render only canonical response metadata with DOM-safe APIs', () => {
-    for (const [name, , js] of pages) {
-      for (const field of ['difficulty_level', 'estimated_minutes', 'word_count', 'topic_tags']) {
-        assert.match(js, new RegExp(`p\\.${field}`), `${name}: canonical ${field} is not rendered`);
-      }
-      assert.match(js, /topics\.replaceChildren\(\)/);
-      assert.match(js, /tag\.textContent\s*=\s*topic/);
-      assert.doesNotMatch(js, /topic_tags[\s\S]{0,250}innerHTML/);
-    }
-  });
+  // LEGACYJS-0075 W6: reading-vocab-passage.js, reading-skill-exercise.js, and
+  // components/reading-questions.js retired in favour of Next `ReadingDetail`
+  // (`reading-detail-next-behavior.test.mjs`, `reading-detail-next-model.test.mjs`,
+  // `tests/react/reading-practice-support.test.tsx`).
 
-  test('question rail has a semantic progress header without changing the check endpoint', () => {
-    assert.match(questions, /rq-head/);
-    assert.match(questions, /rq-description/);
-    assert.match(questions, /aria-live/);
-    assert.match(questions, /'\/api\/reading\/' \+ session\.library/);
-    assert.match(questions, /window\.AverFeedback\.attachCardFlag/);
-  });
-
-  test('a passage without questions expands the reader instead of leaving a blank rail', () => {
-    assert.match(questions, /host\.hidden\s*=\s*!questions\.length/);
-    assert.match(questions, /rv-passage-layout--reading-only/);
+  test('CSS keeps reading-only reader collapse rule', () => {
     assert.match(css, /\.rv-passage-layout--reading-only\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   });
 

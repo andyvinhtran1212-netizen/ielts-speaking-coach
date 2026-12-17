@@ -38,7 +38,7 @@ it('shows lessons and exam navigation before a delayed overview, without downloa
   window.api.getWith = vi.fn((url: string) => url === '/api/listening/overview' ? overview.promise : Promise.resolve(lessons));
   render(<ListeningProgrammeLibrary {...props} />);
   const lesson = await screen.findByRole('heading', { name: 'Bài nghe đã tải' });
-  for (const name of ['Luyện kĩ năng', 'Mini Test', 'Full Test']) expect(screen.getByRole('link', { name: new RegExp(name) })).toBeTruthy();
+  for (const name of ['Luyện kỹ năng', 'Mini Test', 'Full Test']) expect(screen.getByRole('link', { name: new RegExp(name) })).toBeTruthy();
   expect(screen.queryByRole('link', { name: /Luyện nhanh/ })).toBeNull();
   const modes = screen.getByRole('heading', { name: 'Chọn mức độ mô phỏng đề thi' });
   expect(modes.compareDocumentPosition(lesson) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -110,7 +110,10 @@ it('uses natural lesson order and distinct Mini Test names while preserving auth
   window.api.getWith = vi.fn(async () => ({ items: [30, 2, 1].map((n) => ({ id: `test${n}`, test_id: `ILR-LIS-LSN-L${String(n).padStart(2, '0')}`, title: `ILR-LIS-LSN-L${String(n).padStart(2, '0')}` })).concat([{ id: 'foundation', test_id: 'ILR-LIS-FND-LESSON-L02', title: 'Bài nghe nền tảng riêng' }]) }));
   const view = render(<ListeningMiniTestBehavior />);
   await screen.findByText('Mini test · Bài 30');
-  expect(Array.from(view.container.querySelectorAll('.lt-card-code')).map((e) => e.textContent)).toEqual(['ILR-LIS-FND-LESSON-L02', 'ILR-LIS-LSN-L01', 'ILR-LIS-LSN-L02', 'ILR-LIS-LSN-L30']);
+  expect(Array.from(view.container.querySelectorAll('.lt-card')).map((e) => e.getAttribute('data-test-id'))).toEqual(['foundation', 'test1', 'test2', 'test30']);
+  expect(Array.from(view.container.querySelectorAll('.lt-card-code')).map((e) => e.textContent)).toEqual(['MINI TEST', 'MINI TEST', 'MINI TEST', 'MINI TEST']);
+  expect(view.container.textContent).not.toContain('ILR-LIS-FND-LESSON-L02');
+  expect(view.container.textContent).not.toContain('ILR-LIS-LSN-L01');
   expect(screen.getByText('Bài nghe nền tảng riêng')).toBeTruthy();
   expect(screen.getByText('Mini test · Bài 1')).toBeTruthy();
   expect(screen.getByText('Mini test · Bài 2')).toBeTruthy();
@@ -124,4 +127,29 @@ it.each([0, 1])('uses playable content (%s) for the landing CTA and library card
   const library = screen.queryByRole('link', { name: /Kho bài nghe/ });
   if (count) expect(library?.textContent).toContain('1 bài');
   else expect(library).toBeNull();
+});
+
+it('replaces ambiguous independent label with clear unassisted label and caption while keeping counts unchanged', async () => {
+  window.api.getWith = vi.fn(async () => ({
+    items: [{
+      id: 'gl-lesson-1',
+      title: 'Airport Announcements',
+      sequence_num: 1,
+      form_count: 4,
+      completed_form_count: 3,
+      independent_completed_form_count: 2,
+      in_progress_form_count: 1,
+    }],
+    partial_data: false,
+  }));
+  render(
+    <ListeningProgrammeLibrary
+      programmeId="general-listening-practice"
+      title="General Listening"
+      description="Các bài học theo tình huống."
+    />,
+  );
+  expect(await screen.findByText('3/4 bài nghe · 2 tự làm không đối chiếu')).toBeTruthy();
+  expect(screen.getByText('Tự làm không đối chiếu: số bài đã nộp xong mà không mở đối chiếu từng câu trong lúc làm.')).toBeTruthy();
+  expect(screen.queryByText(/2 độc lập/)).toBeNull();
 });

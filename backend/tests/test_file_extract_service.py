@@ -10,8 +10,11 @@ hide behind a happy-path test.
 from __future__ import annotations
 
 import io
+import struct
 import sys
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import docx
 import pytest
@@ -19,9 +22,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from services.file_extract_service import (
+    MAX_DOCX_ENTRIES,
+    MAX_DOCX_ENTRY_BYTES,
     MAX_EXTRACTED_CHARS,
     MAX_FILE_SIZE_BYTES,
     FileExtractError,
+    FileZipBombError,
     _is_likely_text,
     extract_text,
     extract_text_from_docx,
@@ -204,3 +210,102 @@ def test_extract_docx_with_table():
     assert "Intro paragraph" in result
     assert "Year" in result and "Sales" in result
     assert "2024" in result and "100" in result
+
+
+# ── K-G4-6a / R-20: .docx zip bomb defenses ──────────────────────────
+
+
+def _make_zip_bomb_entries(entries: list[tuple[str, bytes]]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_extract_docx_rejects_high_compression_ratio_bomb():
+    """Highly compressible payload (> 100:1) within the 2 MB compressed limit
+    must raise FileZipBombError before python-docx parses XML."""
+    payload = b"A" * (512 * 1024)
+    bomb = _make_zip_bomb_entries([("word/document.xml", payload)])
+    assert len(bomb) < MAX_FILE_SIZE_BYTES
+    with patch("services.file_extract_service.docx.Document") as doc_cls:
+        with pytest.raises(FileZipBombError, match="tỉ lệ nén|zip bomb"):
+            extract_text("bomb.docx", bomb)
+    doc_cls.assert_not_called()
+
+
+def test_extract_docx_rejects_entry_and_total_uncompressed_limit():
+    """Exceeding single-entry (5 MB) or total uncompressed (10 MB) cap raises
+    FileZipBombError before python-docx opens the archive."""
+    # Random-ish incompressible-enough chunks aren't needed if compressed < 2 MB:
+    # 3 entries x 4 MB pseudo-random-free XML-like data stays well under 2 MB total.
+    chunk = (b"<w:p><w:r><w:t>word </w:t></w:r></w:p>" * 120_000)[: MAX_DOCX_ENTRY_BYTES + 1024]
+    bomb = _make_zip_bomb_entries([("word/document.xml", chunk)])
+    with pytest.raises(FileZipBombError):
+        extract_text_from_docx(bomb)
+
+
+def test_extract_docx_rejects_too_many_entries():
+    entries = [(f"custom/{i}.xml", b"<x/>") for i in range(MAX_DOCX_ENTRIES + 5)]
+    bomb = _make_zip_bomb_entries(entries)
+    with pytest.raises(FileZipBombError, match="quá nhiều thành phần"):
+        extract_text("many.docx", bomb)
+
+
+def test_extract_docx_rejects_forged_compress_size_bomb():
+    """Even if an attacker patches central-directory/local compress_size to
+    match file_size (hiding a >100:1 archive ratio), streaming + archive-level
+    ratio check catches the real bomb and raises FileZipBombError."""
+    real_payload = b"B" * (1_100 * 1024)
+    raw = _make_zip_bomb_entries([("word/document.xml", real_payload)])
+    assert len(raw) < 4096
+    # Forge compress_size in zip headers from its small actual value up to len(real_payload)
+    # so per-entry declared ratio reads 1:1 while real compressed archive is <4KB.
+    zf = zipfile.ZipFile(io.BytesIO(raw), "r")
+    actual_csize = zf.getinfo("word/document.xml").compress_size
+    zf.close()
+    packed_actual = struct.pack("<I", actual_csize)
+    packed_forged = struct.pack("<I", len(real_payload))
+    patched = raw.replace(packed_actual, packed_forged)
+    with patch("services.file_extract_service.docx.Document") as doc_cls:
+        with pytest.raises(FileZipBombError):
+            extract_text_from_docx(patched)
+    doc_cls.assert_not_called()
+
+
+@pytest.mark.parametrize("compress_type", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_extract_docx_rejects_unsupported_compression_method_before_open(compress_type):
+    """Only ZIP_STORED and ZIP_DEFLATED are permitted; BZIP2/LZMA must be
+    rejected from central-directory metadata BEFORE zf.open() or python-docx."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=compress_type) as zf:
+        zf.writestr("word/document.xml", b"<w:p><w:r><w:t>Small essay</w:t></w:r></w:p>")
+    raw = buf.getvalue()
+
+    with patch("services.file_extract_service.zipfile.ZipFile.open") as zf_open, \
+         patch("services.file_extract_service.docx.Document") as doc_cls:
+        with pytest.raises(FileExtractError, match="Phương thức nén"):
+            extract_text("unsupported.docx", raw)
+    zf_open.assert_not_called()
+    doc_cls.assert_not_called()
+
+
+def test_extract_docx_maps_corrupt_compressed_member_oserror_to_file_extract_error():
+    """M2 regression (PRRT_kwDOR6Uds87ARaNS): OSError or corrupt compressed stream
+    during zip validation must normalize to FileExtractError (HTTP 400), never 500."""
+    raw = _make_zip_bomb_entries([("word/document.xml", b"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>")])
+
+    class _BoomMember:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read(self, _n=-1):
+            raise OSError("Invalid data stream")
+
+    with patch("services.file_extract_service.zipfile.ZipFile.open", return_value=_BoomMember()):
+        with pytest.raises(FileExtractError, match=r"Không đọc được file \.docx \(OSError\)"):
+            extract_text("corrupt.docx", raw)

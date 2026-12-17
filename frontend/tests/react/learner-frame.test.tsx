@@ -13,6 +13,7 @@ const getWith = vi.fn(async (path: string) => {
 });
 
 import { LearnerFrame, useLearnerMe } from '@/components/learner/learner-frame';
+import { setAuthMeAccount, sharedAuthMe } from '@/lib/auth/auth-me-single-flight.mjs';
 import { AuthProvider } from '@/lib/auth/auth-provider';
 
 const reportError = vi.fn();
@@ -48,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  setAuthMeAccount(null);
+  delete (globalThis as any).__averAuthMeSingleFlight;
   delete (window as any).getSupabase;
   delete (window as any).aver;
   delete (window as any).api;
@@ -60,21 +63,83 @@ describe('LearnerFrame', () => {
     expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeNull();
   });
 
-  it('admin switch only from the server role', async () => {
+  it('admin switch and instructor switch come from the server role', async () => {
     reply = { status: 200, body: me({ role: 'admin' }) };
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
     expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeTruthy();
   });
 
-  it('/auth/me fails: frame kept with the email, no admin switch, failure reported', async () => {
+  it('instructor role exposes only the instructor switch, never admin', async () => {
+    reply = { status: 200, body: me({ role: 'instructor' }) };
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Trần Quốc Bảo' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+  });
+
+  it('/auth/me fails: frame kept with the email, no role switches, failure reported', async () => {
     reply = { status: 500 };
     await mount();
     expect(screen.getByText('error:-')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: bao@example.com' }));
     expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Đổi vai trò: sang Giáo viên' })).toBeNull();
     expect(reportError).toHaveBeenCalledWith('learner frame: /auth/me failed', expect.objectContaining({ type: 'learner_frame_profile_failed' }));
+  });
+
+  it('reuses settled or in-flight auth-me-single-flight profile for the same account without duplicate /auth/me', async () => {
+    setAuthMeAccount('A');
+    let resolveFlight!: (response: Response) => void;
+    const inflightResponse = new Promise<Response>((resolve) => { resolveFlight = resolve; });
+    const sharedPromise = sharedAuthMe('tok-a', () => inflightResponse);
+
+    render(<AuthProvider><LearnerFrame><Probe /></LearnerFrame></AuthProvider>);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(calls).toEqual([]);
+
+    await act(async () => {
+      resolveFlight(new Response(JSON.stringify(me({ role: 'admin', display_name: 'Từ Single Flight' })), { status: 200 }));
+      await sharedPromise;
+    });
+    expect(calls).toEqual([]);
+    expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Từ Single Flight' }));
+    expect(screen.getByRole('link', { name: 'Đổi vai trò: sang Quản trị' })).toBeTruthy();
+
+    // A second mount for the same account reuses the already-published profile immediately.
+    cleanup();
+    await mount();
+    expect(calls).toEqual([]);
+    expect(screen.getByText('ready:Từ Single Flight')).toBeTruthy();
+
+    // A different account does not reuse A's cached profile.
+    cleanup();
+    Object.assign(window, {
+      getSupabase: () => ({ auth: {
+        getSession: async () => ({ data: { session: { user: { id: 'B', email: 'b@example.com' } } } }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      } }),
+    });
+    reply = { status: 200, body: me({ id: 'B', email: 'b@example.com', display_name: 'Tài khoản B' }) };
+    await mount();
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getByText('ready:Tài khoản B')).toBeTruthy();
+  });
+
+  it('does not hang LearnerFrame when an older single-flight send ignores AbortSignal and gets aborted on account sign-in', async () => {
+    setAuthMeAccount('OLD');
+    const oldFlight = sharedAuthMe('tok-old', () => new Promise<Response>(() => {}), { timeoutMs: 60_000 });
+    const guarded = oldFlight.catch((err) => err);
+
+    await mount();
+    const abortErr = await guarded;
+    expect((abortErr as Error).name).toBe('AbortError');
+    expect(calls).toEqual(['/auth/me']);
+    expect(screen.getByText('ready:Trần Quốc Bảo')).toBeTruthy();
   });
 });

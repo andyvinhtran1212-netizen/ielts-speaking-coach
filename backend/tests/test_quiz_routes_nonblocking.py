@@ -1,4 +1,5 @@
 """PC-J428: HTTP concurrency, serialization threads and wire parity."""
+from tests._route_inventory import is_api_route, iter_app_routes
 import asyncio
 import json
 import threading
@@ -169,7 +170,7 @@ def test_bank_validation_and_json_dump_run_in_worker(app, monkeypatch, payloads)
 def test_response_models_match_original_fastapi_serialization(app, monkeypatch, payloads, method, path, service, body, status):
     data = payloads[service]
     monkeypatch.setattr(quiz.quiz_service, service, lambda *a, **k: deepcopy(data))
-    route = next(r for r in app.routes if isinstance(r, APIRoute) and r.endpoint.__name__ == {
+    route = next(r for r in iter_app_routes(app) if is_api_route(r) and r.endpoint.__name__ == {
         'get_bank_for_play': 'get_bank', 'start_session': 'start_session',
         'log_progress': 'log_progress', 'end_session': 'end_session',
     }[service])

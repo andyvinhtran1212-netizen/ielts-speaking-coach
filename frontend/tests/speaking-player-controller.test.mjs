@@ -181,6 +181,7 @@ describe('SpeakingPlayerController — state and effect ownership', () => {
       errorMessage: '',
       retryResumeCompletionVisible: false,
       testModeBannerVisible: false,
+      fullTestMode: false,
       returnHref: '/speaking',
       returnLabel: 'Quay lại',
       contextLabel: 'Speaking',
@@ -442,13 +443,16 @@ describe('Next Speaking player integration', () => {
     assert.deepEqual(fallbacks, []);
   });
 
-  test('/tts requests carry the active session id so class assignments are admitted', () => {
-    const start = PRACTICE.indexOf('  function _ttsRequestBody(text) {');
+  test('/tts requests carry the active session id and optional question id so class assignments and DB lookup are admitted', () => {
+    const start = PRACTICE.indexOf('  function _ttsRequestBody(text, questionId) {');
     const end = PRACTICE.indexOf('\n  }\n', start) + 4;
     assert.ok(start > 0, '_ttsRequestBody must exist');
     const make = new Function('_sessionId', `${PRACTICE.slice(start, end)}; return _ttsRequestBody;`);
     assert.deepEqual(JSON.parse(make('sid-1')('Hello')), {
       text: 'Hello', voice: 'nova', session_id: 'sid-1',
+    });
+    assert.deepEqual(JSON.parse(make('sid-1')('Hello', 'qid-1')), {
+      text: 'Hello', voice: 'nova', question_id: 'qid-1', session_id: 'sid-1',
     });
     assert.deepEqual(JSON.parse(make(null)('Hello')), { text: 'Hello', voice: 'nova' });
     const ttsFetches = PRACTICE.match(/fetch\(base \+ '\/tts', \{[\s\S]*?\}\)/g) || [];

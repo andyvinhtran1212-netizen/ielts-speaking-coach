@@ -322,12 +322,10 @@ async def list_users(authorization: str | None = Header(default=None)):
     if test_data_visibility.hide_for(email=admin.get("email"), is_admin=True):
         users = [u for u in users if not test_data_visibility.is_test_email(u.get("email"))]
 
-    # Count today's sessions per user (UTC)
-    today_start = (
-        datetime.now(timezone.utc)
-        .replace(hour=0, minute=0, second=0, microsecond=0)
-        .isoformat()
-    )
+    # Count today's sessions per user (Vietnam day 00:00 Asia/Ho_Chi_Minh)
+    from services.study_day import vn_day_start_utc
+
+    today_start = vn_day_start_utc().isoformat()
     try:
         sessions_today_res = (
             supabase_admin.table("sessions")

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import anthropic
-import httpx
+import httpx2 as httpx  # anthropic>=1 is built on httpx2
 import pytest
 
 from config import settings
@@ -35,15 +35,12 @@ def _message(text: str, *, stop_reason: str = "end_turn", in_tok: int = 100, out
 
 
 class _FakeClaude:
-    """Mimics AsyncAnthropic().messages.create (and the prompt-caching beta
-    path the Speaking provider still uses)."""
+    """Mimics AsyncAnthropic().messages.create."""
 
     def __init__(self, *results):
         self.results = list(results)
         self.requests: list[dict] = []
         self.messages = SimpleNamespace(create=self._create)
-        self.beta = SimpleNamespace(prompt_caching=SimpleNamespace(
-            messages=SimpleNamespace(create=self._create)))
 
     async def _create(self, **request):
         self.requests.append(request)

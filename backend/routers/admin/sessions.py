@@ -9,7 +9,7 @@ import asyncio
 import json
 import math
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from models.admin_speaking import (
     AdminResponseRegradeResponse,
@@ -26,6 +26,8 @@ from services import admin_dashboard, ai_usage_logger, class_archive_service, te
 from services.recording_audio import attach_playback_urls, recording_path
 from services.claude_grader import grade_response as _claude_grade
 from services.grading_telemetry import log_fallback_events
+from services.model_retirement import ModelRetiredError
+from services.study_day import vn_day_bounds
 from services.whisper import transcribe_from_bytes
 
 from routers.admin import (  # noqa: E402 — defined above this block in the package
@@ -58,6 +60,7 @@ async def admin_list_sessions(
     Returns sessions enriched with user email.
     """
     await require_admin(authorization)
+    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
 
     # Resolve an exact email on the server. Fetching the whole user directory in
     # the browser is incomplete once PostgREST applies its row cap. A lookup
@@ -102,14 +105,12 @@ async def admin_list_sessions(
         q = q.filter("error_code", "not.is", "null")
     elif has_error is False:
         q = q.is_("error_code", "null")
-    if date_from:  q = q.gte("started_at", date_from)
-    if date_to:
-        try:
-            next_day = (datetime.strptime(date_to, "%Y-%m-%d") + timedelta(days=1)).date().isoformat()
-        except ValueError:
-            raise HTTPException(400, "date_to phải theo định dạng YYYY-MM-DD")
-        # Exclusive next-day bound includes timestamps with fractional seconds.
-        q = q.lt("started_at", next_day)
+    if gte_at:
+        q = q.gte("started_at", gte_at)
+    if lt_at:
+        q = q.lt("started_at", lt_at)
+    if lte_at:
+        q = q.lte("started_at", lte_at)
 
     try:
         res = q.execute()
@@ -588,7 +589,11 @@ async def _run_regrade_response(
             raise HTTPException(502, f"Response {response_id}: không thể tải audio. Vui lòng thử lại.") from None
 
         ext = ("." + audio_path.rsplit(".", 1)[-1]) if "." in audio_path else ".webm"
-        stt = await transcribe_from_bytes(audio_bytes, filename=f"audio{ext}")
+        try:
+            stt = await transcribe_from_bytes(audio_bytes, filename=f"audio{ext}")
+        except ModelRetiredError as e:
+            logger.error("[admin] regrade STT model retired response=%s: %s", response_id, e)
+            raise HTTPException(502, f"Response {response_id}: dịch vụ nhận dạng giọng nói tạm ngừng.") from None
         transcript = stt.get("transcript", "").strip()
         ai_usage_logger.schedule_usage_log(ai_usage_logger.log_whisper_async(
             user_id=user_id,

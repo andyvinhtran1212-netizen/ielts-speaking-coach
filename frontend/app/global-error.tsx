@@ -4,9 +4,11 @@ import { useEffect } from 'react';
 
 import { captureException } from '@/lib/sentry-client.mjs';
 
+import { useSessionHomeHref } from './error-home-href';
 import styles from './error-screen.module.css';
 
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  const homeHref = useSessionHomeHref();
   useEffect(() => {
     void captureException(error, { tags: { boundary: 'global' }, extra: { digest: error.digest } });
     console.error('[aver] root boundary', error);
@@ -20,7 +22,7 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
       {error.digest ? <p className={styles.reference}>Mã tham chiếu: <code>{error.digest}</code></p> : null}
       <div className={styles.actions}>
         <button className={styles.primary} type="button" onClick={reset}>Tải lại ứng dụng</button>
-        <a className={styles.secondary} href="/">Về trang chủ</a>
+        <a className={styles.secondary} href={homeHref}>Về trang chủ</a>
       </div>
     </section>
   </main></body></html>;

@@ -191,6 +191,11 @@ describe('runner', () => {
     renderWith(api, <ExerciseBookRunner testId={KEEP_CHANGE_TEST} classItem={ITEM} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Bắt đầu làm bài' }));
     const [select] = await screen.findAllByRole('combobox');
+    expect(Array.from((select as HTMLSelectElement).options).map((option) => [option.value, option.textContent])).toEqual([
+      ['', 'Chưa chọn'],
+      ['KEEP', 'Giữ nguyên'],
+      ['CHANGE', 'Sửa'],
+    ]);
     fireEvent.change(select, { target: { value: 'KEEP' } });
     await waitFor(() => expect(api.saveAnswer).toHaveBeenCalledTimes(1));
     fireEvent.change(select, { target: { value: 'CHANGE' } });
@@ -353,7 +358,7 @@ describe('runner', () => {
   });
 
   it.each([
-    ['activity_locked', /Activity chưa mở/],
+    ['activity_locked', /Bài tập chưa mở/],
     ['unavailable', /chưa sẵn sàng trên hệ thống/],
     ['not_found', /Không tìm thấy mục này/],
   ] as const)('player %s shows its own state', async (code, text) => {
@@ -375,9 +380,9 @@ describe('runner', () => {
     renderWith(api, <ExerciseBookRunner testId={RESUME_TEST} classItem={ITEM} />);
     await screen.findByDisplayValue('Monday');
     const before = api.getPlayer.mock.calls.length;
-    fireEvent.error(screen.getByLabelText('Audio của activity'));
+    fireEvent.error(screen.getByLabelText('Audio của bài tập'));
     await waitFor(() => expect(api.getPlayer.mock.calls.length).toBe(before + 1));
-    fireEvent.error(screen.getByLabelText('Audio của activity'));
+    fireEvent.error(screen.getByLabelText('Audio của bài tập'));
     expect(await screen.findByRole('button', { name: 'Tải lại audio' })).toBeTruthy();
     expect(api.getPlayer.mock.calls.length).toBe(before + 1);
   });
@@ -386,7 +391,7 @@ describe('runner', () => {
     const { api } = spyApi();
     renderWith(api, <ExerciseBookRunner testId={RESUME_TEST} classItem={ITEM} />);
     await screen.findByDisplayValue('Monday');
-    const audio = screen.getByLabelText('Audio của activity');
+    const audio = screen.getByLabelText('Audio của bài tập');
     fireEvent.play(audio);
     fireEvent.play(audio);
     await waitFor(() => expect(api.playbackStarted).toHaveBeenCalledTimes(1));
@@ -412,7 +417,7 @@ describe('pre-submit payloads never reach the DOM, SSR or RSC (FR-013)', () => {
     expect(document.documentElement.outerHTML).not.toContain(SENTINEL);
     cleanup();
     renderWith(api, <ExerciseBookAssignments />);
-    await screen.findByText(/Đã nộp 1\/6 activity/);
+    await screen.findByText(/Đã nộp 1\/6 bài tập/);
     expect(document.documentElement.outerHTML).not.toContain(SENTINEL);
     expect(document.documentElement.outerHTML).not.toContain('answer_set_revision');
   });
@@ -442,7 +447,7 @@ describe('learner list and progress', () => {
   it('shows own status per activity, excludes locked from completion and explains locks', async () => {
     const { api } = spyApi();
     renderWith(api, <ExerciseBookAssignments />);
-    expect(await screen.findByText('Đã nộp 1/6 activity')).toBeTruthy();
+    expect(await screen.findByText('Đã nộp 1/6 bài tập')).toBeTruthy();
     expect(screen.getByText('Hạn nộp: 21:00 25/11/2026 (giờ VN)')).toBeTruthy();
     const locked = screen.getAllByRole('button', { name: 'Bắt đầu' }).find((button) => button.getAttribute('aria-describedby')?.includes('U1-A05'))!;
     expect((locked as HTMLButtonElement).disabled).toBe(true);
@@ -493,9 +498,10 @@ describe('self-check review', () => {
 
   it('shows KEEP/CHANGE answers and references in words', () => {
     render(<ExerciseBookReview review={reviewKeepChangeFixture as ActivityReview} />);
-    expect(screen.getByText('Câu trả lời của bạn: Sửa (CHANGE): ten')).toBeTruthy();
-    expect(screen.getByText('Đáp án tham chiếu: Sửa (CHANGE): ten')).toBeTruthy();
-    expect(screen.getByText('Đáp án tham chiếu: Giữ nguyên (KEEP)')).toBeTruthy();
+    expect(screen.getByText('Câu trả lời của bạn: Sửa: ten')).toBeTruthy();
+    expect(screen.getByText('Đáp án tham chiếu: Sửa: ten')).toBeTruthy();
+    expect(screen.getByText('Đáp án tham chiếu: Giữ nguyên')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\(KEEP\)|\(CHANGE\)/);
   });
 
   it('a non-SELF-CHECK item fails closed: no reference and no inferred verdict', () => {

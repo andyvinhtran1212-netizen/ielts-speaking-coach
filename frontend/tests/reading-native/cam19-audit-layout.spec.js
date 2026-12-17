@@ -1,9 +1,22 @@
 const { test, expect } = require('@playwright/test');
-const { ATTEMPT, cors, installReadingHarness } = require('./reading-native-harness');
+const { ATTEMPT, ROOM_ON, cors, installReadingHarness, resumeTest } = require('./reading-native-harness');
 const fixture = require('../fixtures/cam19-audit-regressions.json');
 const paper = questions => ({ test_id: 'RD-NATIVE-1', title: 'Cam19 captured audit context', time_limit_minutes: 60,
   total_questions: questions.length, passages: [{ passage_order: 1, title: 'Cam19 source', body_markdown: 'Source paragraph. '.repeat(200) }],
   questions: questions.map(q => ({ ...q, passage_order: 1 })) });
+
+// Jump to a question. Old player and the room at a wide size: the question's palette/strip
+// button. The room below 900 px keeps its strip in the Review sheet; the jump is expected
+// to bring the answer field into view without any extra click on the "Questions" card
+// (EXAMROOM-0066 frame fix, H100), so no card click is added here.
+async function jumpTo(page, width, q) {
+  if (ROOM_ON && width < 1024) {
+    await page.getByRole('button', { name: 'Review', exact: true }).click();
+    await page.getByRole('dialog').locator(`button[data-q="${q}"]`).click();
+    return;
+  }
+  await page.getByRole('button', { name: new RegExp(`^Question ${q},`) }).click();
+}
 
 for (const width of [1180, 390]) {
   for (const [key, first, last] of [['reading_wordbank_t2', 27, 32], ['reading_endings_t3', 31, 34]]) {
@@ -14,7 +27,7 @@ for (const width of [1180, 390]) {
         if (url.pathname === '/admin/reading/content/tests/RD-NATIVE-1') { await route.fulfill({ json: bundle, headers: cors }); return true; } return false;
       } });
       for (const q of [first, last]) {
-        await page.getByRole('button', { name: new RegExp(`^Question ${q},`) }).click();
+        await jumpTo(page, width, q);
         const input = page.getByLabel(`Answer ${q}`, { exact: true });
         await expect.poll(() => input.evaluate(el => {
           const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
@@ -31,6 +44,8 @@ for (const width of [1180, 390]) {
     await installReadingHarness(page, { bundle, route: '/reading/exam/session?test_id=RD-NATIVE-1&admin_preview=1', handleApi: async ({ route, url }) => {
       if (url.pathname === '/admin/reading/content/tests/RD-NATIVE-1') { await route.fulfill({ json: bundle, headers: cors }); return true; } return false;
     } });
+    // Below 900 px the room shows one card at a time; this step reads the questions, so show them.
+    if (ROOM_ON && width < 1024) await page.getByRole('tab', { name: 'Questions' }).click();
     const row = page.locator('#q-21'); await row.scrollIntoViewIfNeeded();
     await expect(row).toContainText(fixture.reading_matrix.find(q => q.q_num === 21).prompt);
     for (const letter of ['A', 'B', 'C', 'D', 'E']) {
@@ -72,7 +87,7 @@ test('Cam19 inline pending status occupies layout space during a slow save', asy
     handleApi: async ({ route, request, url }) => {
       if (request.method() === 'PATCH' && url.pathname.endsWith('/answers')) { await pending; await route.fulfill({ json: { attempt_id: ATTEMPT, answered: 1 }, headers: cors }); return true; } return false;
     } });
-  await page.getByRole('button', { name: 'Resume test', exact: true }).click();
+  await resumeTest(page);
   await page.getByLabel('Answer 12', { exact: true }).fill('copolyester');
   const hint = page.locator('#q-12 .reading-next-gap-save'); await expect(hint).toBeVisible();
   const rect = await hint.evaluate(el => { const a = el.getBoundingClientRect(); const b = el.closest('.reading-next-flow-gap').getBoundingClientRect(); return { top: a.top, bottom: a.bottom, parentTop: b.top, parentBottom: b.bottom, position: getComputedStyle(el).position }; });

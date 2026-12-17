@@ -571,13 +571,15 @@ EXPECTED_CALLERS = {
     "services/mock_exam_service.py::_user_in_archived_cohort": "include_archived",
     # Membership still owns the item (results stay readable); the archive lane
     # is decided per item in ``_assignment_item_for``.
-    "services/quiz_service.py::_assignment_item_for": "include_archived",
+    "services/quiz_service/_common.py::_assignment_item_for": "include_archived",
     # E6 owner stamping is roster repair; E1 skips archived classes itself.
     "scripts/backfill_class_enrollment_roster.py::main": "include_archived",
     # LEARNERCORE-0063 Today: the assigned block, same reader as my_assignments.
     "services/student_today.py::_visible_assignments_for": "filtered",
     # LEARNERCORE-0063 "Khoá học": the class on the course page, active classes only.
     "services/student_course.py::_class_for": "filtered",
+    # K-P11 (D-047 + D-055): active-cohort check for opening/browsing Cambridge content.
+    "services/cambridge_access_gate.py::learner_cambridge_cohort_status": "filtered",
 }
 
 

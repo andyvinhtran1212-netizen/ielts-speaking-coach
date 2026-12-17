@@ -54,7 +54,7 @@ test('relaxSuggestions: one line per active filter that shows questions, droppin
   assert.deepEqual(lines.map((l) => [l.key, l.label, l.count, l.query]), [
     ['video', 'Bỏ “Chỉ đề có video”', 2, '?part=3&q=zoo'],
     ['part', 'Tìm “zoo” ở cả ba Part', 4, '?video=1&q=zoo'],
-    ['q', 'Xoá chữ “zoo”, giữ Part 3 · chỉ đề có video', 7, '?part=3&video=1'],
+    ['q', 'Xóa chữ “zoo”, giữ Part 3 · chỉ đề có video', 7, '?part=3&video=1'],
   ]);
   // A condition whose removal still shows nothing, or with no count, gets no line.
   assert.deepEqual(relaxSuggestions(f, { part: 0, video: 2 }, null).map((l) => l.key), ['video']);

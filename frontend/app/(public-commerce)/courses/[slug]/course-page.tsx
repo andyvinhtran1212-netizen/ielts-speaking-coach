@@ -18,10 +18,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { OpenAlertUnsubscribeNotice } from '@/components/courses/open-alert-unsubscribe-notice';
 import { Button, Notice } from '@/components/ui';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchContentVisibleUntil, fetchCourseForViewer } from '@/lib/commerce-client';
 import {
-  carryOverSentence, courseRowLabel, courseRowState, enrollHref, formatViDate, formatVnd, internalHref, orderHref,
+  carryOverSentence, courseRowLabel, courseRowState, creditScopeText, enrollHref, formatViDate, formatVnd, internalHref, orderHref,
 } from '@/lib/commerce-model.mjs';
 import type { CourseChapter, CourseDetail } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
@@ -29,8 +30,8 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './course.module.css';
 
-/** Where "Vào học" goes until G07's course hub `/course` is live (same as /courses). */
-const LEARN_HREF = '/home';
+/** Where "Vào học" goes once `/course` is live, with `/home` fallback. */
+const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
 const CONTINUE_PAYMENT = 'Tiếp tục thanh toán';
 const PAY_NOTE = 'Thanh toán bằng chuyển khoản, mở khoá sau khi xác nhận.';
 const PANEL_ID = 'dang-ky';
@@ -111,9 +112,11 @@ function FactList({ items }: { items: Fact[] }) {
 
 /** FR-024: exactly three points; a point whose data is missing loses only that clause. */
 function WhatYouGet({ course }: { course: CourseDetail }) {
+  const scope = creditScopeText(course.features, course.ai_credits);
+  const expireNote = course.credits_expire_note ? ` (${course.credits_expire_note})` : '';
   const credits = course.ai_credits > 0
-    ? `${course.ai_credits} lượt chấm AI, Writing và Speaking dùng chung một kho lượt${course.credits_expire_note ? ` (hạn dùng: ${course.credits_expire_note})` : ''}.`
-    : 'Lượt chấm AI của khoá là một kho chung cho Writing và Speaking.';
+    ? `${course.ai_credits} lượt chấm AI${scope ? `, ${scope}` : ''}${expireNote}.`
+    : scope;
   return (
     <section className={styles.get} aria-labelledby="ban-co-gi">
       <h3 id="ban-co-gi">Đăng ký khoá này bạn có gì</h3>
@@ -151,8 +154,14 @@ function primaryAction(course: CourseDetail, state: PanelState, signedIn: boolea
 }
 
 function RegistrationPanel({
-  course, state, signedIn, visibleUntil,
-}: { course: CourseDetail; state: PanelState; signedIn: boolean; visibleUntil: string | null }) {
+  course, state, signedIn, visibleUntil, onAlertAvailabilityChange,
+}: {
+  course: CourseDetail;
+  state: PanelState;
+  signedIn: boolean;
+  visibleUntil: string | null;
+  onAlertAvailabilityChange: (unavailable: boolean) => void;
+}) {
   const primary = primaryAction(course, state, signedIn);
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
   const preview = state === 'upcoming' ? null : firstPreviewHref(course);
@@ -174,7 +183,9 @@ function RegistrationPanel({
         </div>
       ) : null}
 
-      {state === 'upcoming' || (state === 'expired' && !primary) ? <OpenAlertToggle slug={course.slug} /> : null}
+      {state === 'upcoming' || (state === 'expired' && !primary) ? (
+        <OpenAlertToggle slug={course.slug} variant="page" onAvailabilityChange={onAlertAvailabilityChange} />
+      ) : null}
 
       {state === 'expired' ? (
         <>
@@ -210,9 +221,11 @@ function RegistrationPanel({
 }
 
 /** Below 1024px the panel's one action sits in a bar at the bottom (CSS decides which is shown). */
-function BottomBar({ course, state, signedIn }: { course: CourseDetail; state: PanelState; signedIn: boolean }) {
+function BottomBar({
+  course, state, signedIn, alertUnavailable,
+}: { course: CourseDetail; state: PanelState; signedIn: boolean; alertUnavailable: boolean }) {
   const primary = state === 'upcoming'
-    ? { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` }
+    ? (alertUnavailable ? null : { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` })
     : primaryAction(course, state, signedIn);
   const fee = state === 'open' ? formatVnd(course.tuition_vnd) : null;
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
@@ -301,13 +314,14 @@ function Chapters({ course, state }: { course: CourseDetail; state: PanelState }
 
 function Credits({ course }: { course: CourseDetail }) {
   if (!(course.ai_credits > 0)) return null;
+  const scope = creditScopeText(course.features, course.ai_credits);
+  const expireNote = course.credits_expire_note ? ` (${course.credits_expire_note})` : '';
   return (
     <section className={styles.section} aria-labelledby="luot-cham">
       <h2 id="luot-cham">Lượt chấm AI dùng vào đâu</h2>
       <p>
         Khoá kèm {course.ai_credits} lượt chấm AI, gắn với tài khoản của bạn
-        {course.credits_expire_note ? ` (hạn dùng: ${course.credits_expire_note})` : ''}. Writing và Speaking dùng chung
-        một kho lượt. Bài tập tự chấm không dùng lượt.
+        {expireNote}{scope ? `, ${scope}` : ''}. Bài tập tự chấm không dùng lượt.
       </p>
       <p>{carryOverSentence(course)}</p>
     </section>
@@ -368,6 +382,7 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
   const [viewerRead, setViewerRead] = useState<ViewerRead | null>(null);
+  const [alertUnavailable, setAlertUnavailable] = useState(false);
   const generation = useRef(0);
   const slug = initial.slug;
 
@@ -391,6 +406,10 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
       () => { if (gen === generation.current) setViewerRead({ accountId: id, slug, status: 'error' }); },
     );
   }, [slug]);
+
+  useEffect(() => {
+    setAlertUnavailable(false);
+  }, [accountId, slug]);
 
   useEffect(() => {
     const gen = ++generation.current;
@@ -439,9 +458,15 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
           {/* Slot "Học viên khoá này nói gì" (spec 0059 mục 10 câu 18): drawn only when real reviews exist. */}
           <Faq course={course} />
         </div>
-        <RegistrationPanel course={course} state={state} signedIn={signedIn} visibleUntil={visibleUntil} />
+        <RegistrationPanel
+          course={course}
+          state={state}
+          signedIn={signedIn}
+          visibleUntil={visibleUntil}
+          onAlertAvailabilityChange={setAlertUnavailable}
+        />
       </div>
-      <BottomBar course={course} state={state} signedIn={signedIn} />
+      <BottomBar course={course} state={state} signedIn={signedIn} alertUnavailable={alertUnavailable} />
     </div>
   );
 }

@@ -90,6 +90,14 @@ export default {
     { paste: ['#modal-essay-textarea', PASTED] },
     { wait: 300 },
     { click: '#modal-btn-submit' },
+    // EXAMWRITE-0068 FR-002: with the exam-room flag on, `confirm()` is replaced
+    // by in-page boxes: the short-essay box (this essay is under the minimum) and
+    // the submit box. Flag off: neither exists and these steps do nothing; the
+    // `writes` list below is identical on both branches.
+    { wait: 400 },
+    { clickIfPresent: '[data-exam-room-short-confirm]' },
+    { wait: 400 },
+    { clickIfPresent: '[data-exam-room-submit-confirm]' },
   ],
 
   ignoreWrites: ['/api/analytics/events'],

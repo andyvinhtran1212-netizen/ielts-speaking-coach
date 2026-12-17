@@ -128,6 +128,12 @@ class Settings(BaseSettings):
     # private/Cloudflare/CDN77 trust (PC-J520).
     # Comma-separated CIDRs; default empty. See docs/CLIENT_IP_TRUST.md.
     TRUSTED_PROXY_CIDRS: str = ""
+    # COURSELESSON-0064 FR-049 (H92): shared secret the Next server sends as
+    # `X-Aver-Server-Token` on its own preview reads (proxy check + SSR), so
+    # those calls do not spend the per-IP preview budget that every visitor
+    # shares through Vercel's egress address. ASCII only (e.g. `openssl rand -hex 32`). Empty or under 32 characters →
+    # feature off (the 60/minute per-IP limit applies to everyone). Never logged.
+    AVER_SERVER_TO_SERVER_TOKEN: str = ""
 
     @field_validator("TRUSTED_PROXY_CIDRS")
     @classmethod
@@ -180,6 +186,9 @@ class Settings(BaseSettings):
     # production (reading_student._hash_anon_src); a dev-only fallback keeps
     # local dev working.
     READING_ANON_SALT: str = ""
+    # Keyed-hash salt for the /api/contact IP limit; falls back to READING_ANON_SALT.
+    # Required (503 otherwise) when ENVIRONMENT is production or staging.
+    CONTACT_IP_SALT: str = ""
 
     # Feature flags
     # TASK B2 — hide E2E/QA test data from normal list views. Honoured only when
@@ -226,6 +235,11 @@ class Settings(BaseSettings):
     # dashboard. Default off until the prompts are launch-ready; flip to true
     # via env to expose the "Kho đề" tab + the /api/writing/prompt-bank data.
     WRITING_PROMPT_BANK_ENABLED: bool = False
+    # Writing self-practice (WRITINGSELF-0106 / D-020): learner writes from
+    # Kho đề without a class assignment, metered by credits + daily limit.
+    # Requires WRITING_PROMPT_BANK_ENABLED=True as well before exposing UI/routes.
+    WRITING_SELF_PRACTICE_ENABLED: bool = False
+    WRITING_SELF_PRACTICE_DAILY_LIMIT: int = 3
 
     # AI APIs
     ANTHROPIC_API_KEY: str = ""
@@ -342,6 +356,12 @@ class Settings(BaseSettings):
     # supports verbose_json word timestamps.
     SPEAKING_WORD_TIMESTAMPS_ENABLED: bool = False
 
+    # D-054 (K-P10): optional ISO-8601 end cutoff for the 2-week mock Writing
+    # blind-grading trial (default None = off unless runtime_flags
+    # 'mock_writing_blind_grading' is enabled; once past cutoff, blind trial
+    # stops automatically).
+    MOCK_WRITING_BLIND_TRIAL_UNTIL: Optional[str] = None
+
     # FE migration plan Phase 0 (B2) — deterministic provider fixture mode.
     # "real" (default) calls Whisper/Claude/Azure exactly as today. "fixture"
     # replaces the SPEAKING pipeline's provider calls (STT, grader,
@@ -356,7 +376,9 @@ class Settings(BaseSettings):
     # speaking-grader seam): "" | "timeout" | "429" | "5xx" | "malformed".
     GRADING_FIXTURE_FAULT: str = ""
 
-    # Google Cloud TTS
+    # Unused since google-cloud-texttospeech was removed (H36). Kept only so a
+    # developer's older backend/.env that still sets it does not fail startup
+    # (pydantic-settings forbids unknown keys in a .env file).
     GOOGLE_APPLICATION_CREDENTIALS: str = ""
 
     # Azure Cognitive Services — Pronunciation Assessment
@@ -424,17 +446,34 @@ class Settings(BaseSettings):
     # per user. Generous: a real student rarely exceeds a few dozen gradings/day;
     # this stops abuse (spamming one question 100×). <= 0 disables the cap.
     MAX_GRADINGS_PER_USER_PER_DAY: int = 200
-    # F05 — POST /tts (OpenAI tts-1) caps. Daily per-user count of
+    # F05 — POST /tts (OpenAI TTS) caps. Daily per-user count of
     # ai_usage_logs feature="question_tts" rows since UTC midnight, plus a
     # per-worker, per-IP sliding minute window. <= 0 disables either cap.
     TTS_DAILY_LIMIT_PER_USER: int = 200
     TTS_IP_MAX_PER_MINUTE: int = 60
+    # K-G1-6b (AUDIODEPR-0051 / D-064 A4): OpenAI retires tts-1 on 2027-01-06 UTC.
+    # Valid engines: "gpt-realtime-2.1-mini" (default, Realtime API),
+    # "openai_tts1" (legacy REST rollback before 2027-01-06), or "off".
+    QUESTION_TTS_ENGINE: str = "gpt-realtime-2.1-mini"
+    # Realtime API has no "nova" voice; replacement default is "marin"
+    # (client "nova"/unknown requests map server-side without changing frontend).
+    QUESTION_TTS_VOICE: str = "marin"
+    # Optional pre-retirement fallback: when True and before 2027-01-06 UTC,
+    # transient Realtime errors fall back once to legacy tts-1.
+    QUESTION_TTS_FALLBACK_TTS1: bool = False
     # W-03 — Listening gist grading (POST /api/listening/attempts mode=gist,
     # one Claude Haiku call per attempt). Daily per-user count of
     # ai_usage_logs feature="listening_gist" rows since UTC midnight, plus a
     # per-worker, per-user sliding minute window. <= 0 disables either cap.
     LISTENING_GIST_DAILY_LIMIT_PER_USER: int = 60
     LISTENING_GIST_MAX_PER_MINUTE: int = 6
+    # LISTENLEASE-0105 — Listening answer write lease. ADMISSION only: when
+    # off, take-lease on an attempt that is not yet guarded returns 404 and the
+    # attempt stays legacy last-write-wins. It never removes protection from an
+    # attempt already in guarded mode (rollout.md). Off until migration 512 is
+    # applied on the environment. LEASE_SECONDS is the idle lifetime (Q2: 60).
+    LISTENING_WRITE_GUARD_ENABLED: bool = False
+    LISTENING_WRITE_LEASE_SECONDS: int = 60
 
     # AIBUDGET-0033 FR-003 — monthly USD base caps per budget scope. Kept as raw
     # strings: services/ai_budget_config.py applies the spec defaults (total
@@ -609,6 +648,8 @@ class Settings(BaseSettings):
 
     # ── COURSEACCESS-0055 (plan 5.10): course access and AI credits ─────
     ENROLL_RENEW_WINDOW_DAYS: int = 30
+    # COURSELESSON-0064 FR-046: a youtube lesson is done at this share of its video.
+    COURSE_LESSON_DONE_RATIO: float = 0.9
     CREDIT_COST_SPEAKING_UNIT: int = 1
     CREDIT_COST_WRITING_ESSAY: int = 1
     CREDIT_COST_SHORT_WRITING: int = 1
@@ -670,6 +711,15 @@ class Settings(BaseSettings):
     @classmethod
     def _strict_step_up_minutes(cls, value):
         return _bounded_int_or_default("ADMIN_STEP_UP_MINUTES", value, 1, 15, 15)
+
+    @field_validator("COURSE_LESSON_DONE_RATIO", mode="before")
+    @classmethod
+    def _bounded_done_ratio(cls, value):
+        try:
+            ratio = float(value)
+        except (TypeError, ValueError):
+            return 0.9
+        return ratio if 0.5 <= ratio <= 1.0 else 0.9
 
     @field_validator("ENROLL_RENEW_WINDOW_DAYS", mode="before")
     @classmethod

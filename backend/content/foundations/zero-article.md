@@ -2,9 +2,7 @@
 title: Zero Article — Khi nào không dùng mạo từ
 slug: zero-article
 category: foundations
-summary: 'Không phải lúc nào cũng cần mạo từ. "Zero article" — tức là không dùng a/an/the — áp dụng cho danh từ số nhiều mang nghĩa chung, danh từ không đếm được mang nghĩa chung, các bữa ăn, môn thể thao, ngôn ngữ, môn học, và một số cụm thành ngữ cố định. Bài này giải thích rõ từng trường hợp và so sánh với khi cần dùng "the".
-
-  '
+summary: 'Khi nào danh từ đứng một mình, không a, an hay the: danh từ số nhiều và không đếm được nói chung, các cụm như go to school, at home, in bed, cùng bữa ăn, môn thể thao, ngôn ngữ, môn học. Bài so sánh từng trường hợp với lúc phải dùng the.'
 level: intermediate
 tags:
 - foundations
@@ -31,7 +29,7 @@ compare_with:
 - articles-with-places-and-names
 order: 12
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -53,299 +51,221 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: zero-article.generic.plural-nouns
-    location: '## TRƯỜNG HỢP 1: Plural Noun — Nghĩa chung (generic)'
+    location: '### Danh từ số nhiều nói chung'
     type: concept
   - id: zero-article.generic.uncountable-nouns
-    location: '## TRƯỜNG HỢP 2: Uncountable Noun — Nghĩa chung'
+    location: '### Danh từ không đếm được nói chung'
     type: concept
   - id: zero-article.institutions.school-work-home-bed
-    location: '## TRƯỜNG HỢP 6: School / University / Work / Home / Bed — Cụm thành ngữ'
+    location: '## School, work, home, bed: nói về mục đích, không nói tòa nhà'
     type: pitfall
+learning_blocks:
+  - id: zero-article-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba chỗ thừa the hay gặp
+    alt_vi: Ba cặp câu sai và đúng. The education is the key to a better life sửa thành Education is the key to a better life. I had the breakfast at seven sửa thành I had breakfast at seven. I usually go to the bed at eleven sửa thành I usually go to bed at eleven.
+    lang: en
+    pairs:
+      - wrong:
+          error: "The education"
+          after: "is the key to a better life"
+        right:
+          fix: "Education"
+          after: "is the key to a better life"
+        reason_vi: Nói về giáo dục nói chung thì không dùng the.
+      - wrong:
+          before: "I had"
+          error: "the breakfast"
+          after: "at seven"
+        right:
+          before: "I had"
+          fix: "breakfast"
+          after: "at seven"
+        reason_vi: Bữa ăn hằng ngày không có mạo từ.
+      - wrong:
+          before: "I usually go to"
+          error: "the bed"
+          after: "at eleven"
+        right:
+          before: "I usually go to"
+          fix: "bed"
+          after: "at eleven"
+        reason_vi: Go to bed là đi ngủ; go to the bed chỉ là đi tới chỗ cái giường.
+  - id: zero-article-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Nói chung hay nói cụ thể
+    prompt: Câu nào nói về chó nói chung?
+    options:
+      - text: The dogs are loyal animals.
+        feedback: Chưa đúng. The dogs chỉ một nhóm chó cụ thể mà người nghe đã biết.
+      - text: Dogs are loyal animals.
+        feedback: Đúng. Danh từ số nhiều nói chung về cả loài thì không có mạo từ.
+      - text: Dog is loyal animal.
+        feedback: Chưa đúng. Dog và animal là danh từ đếm được số ít, không đứng trần.
+    correct_index: 1
+    kp_anchor: zero-article.generic.plural-nouns
+  - id: zero-article-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Danh từ không đếm được
+    prompt: Chọn câu đúng.
+    options:
+      - text: The water in this bottle is cold.
+        feedback: Đúng. Nước ở đây đã giới hạn bằng in this bottle, nên dùng the.
+      - text: The water is essential for all living things.
+        feedback: Chưa đúng. Nói về nước nói chung thì bỏ the. Water is essential for all living things.
+      - text: A water is essential for all living things.
+        feedback: Chưa đúng. Water không đếm được nên không đi với a.
+    correct_index: 0
+    kp_anchor: zero-article.generic.uncountable-nouns
+  - id: zero-article-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Đi học hay đến tòa nhà
+    prompt: Bố của Lan đến trường để họp phụ huynh. Câu nào đúng?
+    options:
+      - text: Lan's father went to school for a parents' meeting.
+        feedback: Chưa phù hợp. Câu này đúng ngữ pháp, nhưng go to school thường hiểu là đi học (việc của học sinh). Bố Lan chỉ đến tòa nhà trường, nên chọn the school.
+      - text: Lan's father went to the school for a parents' meeting.
+        feedback: Đúng. Ông đến trường như một địa điểm, không phải đi học, nên dùng the.
+    correct_index: 1
+    kp_anchor: zero-article.institutions.school-work-home-bed
 ---
 
 <!-- anchor: zero-article.overview -->
 ## Tóm tắt
 
-"Zero article" (∅) nghĩa là không dùng mạo từ nào cả. Đây là lựa chọn có chủ đích, không phải bỏ sót.
+Đọc bài này khi bạn hay thêm the vào trước mọi danh từ, như *the life*, *the breakfast*, *go to the bed*. Không dùng mạo từ là một lựa chọn có chủ đích, không phải quên. Trường hợp hay gặp nhất là danh từ số nhiều hoặc không đếm được khi nói chung về cả loại.
 
-| Trường hợp | Ví dụ (∅ = zero article) |
-|-----------|--------------------------|
-| Plural noun — nghĩa chung | ∅ Dogs are loyal animals. |
-| Uncountable noun — nghĩa chung | ∅ Water is essential for life. |
-| Bữa ăn | have ∅ breakfast / after ∅ lunch |
-| Môn thể thao | play ∅ football / love ∅ tennis |
-| Ngôn ngữ | speak ∅ English / learn ∅ Vietnamese |
-| Môn học | study ∅ biology / good at ∅ mathematics |
-| Thành ngữ với school/work/home/bed | go to ∅ school / at ∅ work |
+<!-- learning-block: zero-article-fig-pairs -->
 
----
+## Nói chung về cả loại
 
-## Tại sao quan trọng
-
-Người Việt học tiếng Anh thường mắc một trong hai lỗi:
-
-- Thêm "the" vào danh từ mang nghĩa chung: ❌ "**The** dogs are loyal animals."
-- Thêm mạo từ vào cụm thành ngữ cố định: ❌ "go to **the** school" (khi nói về chức năng, không địa điểm cụ thể)
-
-Hiểu zero article giúp tránh cả hai lỗi này.
-
----
+Đây là trường hợp chiếm nhiều nhất, nhất là trong bài viết IELTS.
 
 <!-- anchor: zero-article.generic.plural-nouns -->
-## TRƯỜNG HỢP 1: Plural Noun — Nghĩa chung (generic)
+### Danh từ số nhiều nói chung
 
-Danh từ số nhiều không mạo từ có thể nói về một loại nói chung hoặc một nhóm chưa được nhận diện. Nó không tự mang nghĩa tất cả thành viên: Scientists are still searching... không khẳng định mọi nhà khoa học đều đang làm việc ấy.
+Danh từ số nhiều không mạo từ nói về một loại người hay vật nói chung:
 
-```
-∅ + plural noun (general meaning)
-```
+- ***Smartphones** have changed the way we communicate.*
+- ***Children** usually learn languages faster than adults.*
+- ***Teachers** play an important role in society.*
 
-- **∅ Smartphones** have transformed how people communicate.
-- **∅ Children** learn languages more easily than adults.
-- **∅ Scientists** are still searching for a cure for cancer.
-- **∅ Renewable energy sources** are becoming increasingly affordable.
-- **∅ Teachers** play a crucial role in shaping society.
+Thêm the khi bạn nói về một nhóm cụ thể mà người nghe xác định được:
 
-**So sánh với "the" (nghĩa cụ thể):**
-
-| Zero article (chung) | The (cụ thể) |
-|----------------------|-------------|
-| **∅ Dogs** are loyal. (chó nói chung) | **The dogs** in my neighbourhood are very noisy. (những con chó cụ thể) |
-| **∅ Students** should read widely. (học sinh nói chung) | **The students** in this class are very motivated. (nhóm cụ thể) |
-| **∅ Politicians** need to be transparent. (chung) | **The politicians** who voted for this bill were criticised. (cụ thể) |
-
----
+| Nói chung | Nhóm cụ thể |
+|-----------|-------------|
+| ***Students** should read widely.* | ***The students** in my class are very hard-working.* |
+| ***Dogs** need daily exercise.* | ***The dogs** next door bark all night.* |
 
 <!-- anchor: zero-article.generic.uncountable-nouns -->
-## TRƯỜNG HỢP 2: Uncountable Noun — Nghĩa chung
+### Danh từ không đếm được nói chung
 
-Tương tự với danh từ không đếm được khi nói theo nghĩa chung:
+Danh từ không đếm được (chất liệu, khái niệm trừu tượng) nói chung cũng đứng một mình:
 
-```
-∅ + uncountable noun (general meaning)
-```
+- ***Water** is essential for all living things.*
+- ***Education** gives people more choices in life.*
+- ***Pollution** is a serious problem in big cities.*
 
-- **∅ Education** is the key to social mobility.
-- **∅ Water** covers over 70% of the Earth's surface.
-- **∅ Music** has the power to evoke strong emotions.
-- **∅ Knowledge** is more valuable than wealth.
-- **∅ Poverty** remains one of the world's greatest challenges.
-- **∅ Technology** has both positive and negative effects on society.
+Thêm the khi đã giới hạn rõ:
 
-**So sánh với "the":**
+| Nói chung | Đã giới hạn |
+|-----------|-------------|
+| ***Music** helps me relax.* | ***The music** in this café is too loud.* |
+| ***Education** matters.* | ***The education** I received in high school was excellent.* |
 
-| Zero article | The |
-|-------------|-----|
-| **∅ Education** improves lives. (chung) | **The education** provided in this school is outstanding. (cụ thể) |
-| **∅ Music** calms the mind. (chung) | **The music** at the concert was amazing. (cụ thể) |
-| **∅ Water** is vital. (chung) | **The water** in this river is polluted. (cụ thể) |
-
-> Xét người nghe có nhận diện được đối tượng hay không, cùng loại danh từ và quy ước của cụm. The dùng khi đối tượng được nhận diện; một đối tượng cụ thể nhưng chưa được nhận diện vẫn có thể dùng a/an, some hoặc zero article tùy cấu trúc. Ví dụ: “I met a doctor yesterday. The doctor was kind.”
-
----
-
-## TRƯỜNG HỢP 3: Bữa ăn (Meals)
-
-Tên các bữa ăn **không dùng mạo từ** khi nói theo nghĩa thông thường:
-
-```
-have/eat/after/before/skip + ∅ breakfast/lunch/dinner/supper/brunch
-```
-
-- I always have **∅ breakfast** before work.
-- We had **∅ dinner** at a restaurant last night.
-- She skipped **∅ lunch** because she was too busy.
-- After **∅ breakfast**, he went for a run.
-- What did you have for **∅ lunch**?
-
-**Ngoại lệ — dùng "a" khi mô tả đặc biệt:**
-
-- We had **a** wonderful **dinner** last night. (mô tả cụ thể)
-- She cooked **a** delicious **breakfast**.
-
-**Ngoại lệ — dùng "the" khi xác định cụ thể:**
-
-- **The dinner** we had at that restaurant was overpriced. (cụ thể)
-
----
-
-## TRƯỜNG HỢP 4: Môn thể thao và hoạt động giải trí
-
-```
-play/do/love/enjoy + ∅ sport/activity
-```
-
-- He plays **∅ football** every weekend.
-- She loves **∅ tennis** but hates **∅ swimming**.
-- They enjoy **∅ chess** in the evenings.
-- I've been doing **∅ yoga** for two years.
-- **∅ Basketball** is extremely popular in the US.
-
-> Tên môn khi nói chung thường không mạo từ: play tennis / love tennis. Một cách dùng đã được xác định có thể có the: “The tennis we watched yesterday was exciting.”
-
----
-
-## TRƯỜNG HỢP 5: Ngôn ngữ và môn học
-
-```
-speak/learn/study/teach + ∅ language
-be good at/study/major in + ∅ subject
-```
-
-**Ngôn ngữ:**
-
-- She speaks **∅ Mandarin** and **∅ French** fluently.
-- He's been learning **∅ Japanese** for three years.
-- **∅ English** is the global language of business.
-- The document was written in **∅ Arabic**.
-
-**Môn học:**
-
-- I studied **∅ economics** and **∅ philosophy** at university.
-- She is passionate about **∅ biology**.
-- He majored in **∅ computer science**.
-- **∅ Mathematics** is often called the language of the universe.
-
-**Phân biệt tên ngôn ngữ với cụm có danh từ trung tâm language:** English là tên ngôn ngữ và thường không mạo từ; the English language có language làm trung tâm và English bổ nghĩa. Đối chiếu a foreign language / foreign languages: có tính từ không tự buộc dùng the.
-
----
+Dấu hiệu hay gặp của "đã giới hạn" là cụm đi sau danh từ: *in this café, that I received, of the 1990s*.
 
 <!-- anchor: zero-article.institutions.school-work-home-bed -->
-## TRƯỜNG HỢP 6: School / University / Work / Home / Bed — Cụm thành ngữ
+## School, work, home, bed: nói về mục đích, không nói tòa nhà
 
-Những danh từ này mang ý nghĩa **chức năng** (không phải địa điểm vật lý) khi đứng trong các cụm thành ngữ cố định:
+Một số danh từ chỉ nơi chốn đi không mạo từ khi bạn nói tới **việc chính người ta làm ở đó**:
 
-| Cụm (zero article) | Nghĩa | Có "the" — nghĩa khác |
-|-------------------|-------|----------------------|
-| go to **∅ school** | đi học (với tư cách học sinh) | go to **the** school (đến tòa nhà trường đó) |
-| go to **∅ university/college** | đi học đại học | go to **the** university (đến tòa nhà đại học) |
-| go to **∅ hospital** | đi nhập viện, thường trong Anh–Anh | go to **the** hospital có thể là bệnh nhân trong Anh–Mỹ hoặc đến một bệnh viện được nhận diện |
-| go to **∅ prison/jail** | thường nói việc bị giam | go to **the** prison xác định cơ sở; phải xét ngữ cảnh, không tự chứng minh người đó chỉ đến thăm |
-| go to **∅ church** | đi lễ | go to **the** church (đến ngôi nhà thờ đó) |
-| at **∅ home** | ở nhà | at **the** home (của ai đó — ít phổ biến) |
-| at **∅ work** | đang làm việc | at **the** work (không chuẩn) |
-| in **∅ bed** | đang trên giường (ngủ/nghỉ) | in **the** bed (cái giường cụ thể) |
+| Không mạo từ (mục đích chính) | Nghĩa | Có the (chỉ nơi chốn) |
+|-------------------------------|-------|------------------------|
+| *go to school* | đi học | *go to the school* (đến trường, như phụ huynh đi họp) |
+| *go to university* | học đại học | *visit the university* (đến khuôn viên trường) |
+| *go to bed*, *in bed* | đi ngủ, đang nằm nghỉ | *sit on the bed* (cái giường cụ thể) |
+| *at work*, *go to work* | đang làm, đi làm | *the work* (công việc cụ thể đã nhắc) |
+| *at home*, *go home* | ở nhà, về nhà | không dùng *at the home* với nghĩa "ở nhà mình" |
+| *go to church* | đi lễ | *the church* (ngôi nhà thờ cụ thể) |
+| *in prison* | bị giam | *visit the prison* (đến thăm nhà tù) |
 
-**Ví dụ:**
+Hai lưu ý:
 
-- She's been in **∅ hospital** for a week. (nhập viện)
-- He was sent to **∅ prison** for fraud. (bị tù)
-- She goes to **∅ school** by bus. (đi học)
-- He went to **∅ bed** early last night. (đi ngủ)
-- Are you still at **∅ work**? (đang làm việc)
+- *Go home* không có giới từ: *I went home early.* Không nói *go to home*.
+- *In hospital* (đang nằm viện) là cách nói của tiếng Anh Anh. Tiếng Anh Mỹ thường nói *in the hospital* với cùng nghĩa. Cả hai đều đúng.
 
----
+## Bữa ăn, môn thể thao, ngôn ngữ, môn học
 
-## TRƯỜNG HỢP 7: Tên người, ngày, tháng, mùa
+Các nhóm danh từ sau thường không có mạo từ khi dùng theo nghĩa thông thường:
 
-**Tên người:** Không dùng mạo từ:
+- **Bữa ăn**: *have breakfast, after lunch, what's for dinner?* Có tính từ đứng trước thì thường dùng a: *We had **a** quick lunch.* Bữa ăn cụ thể đã biết thì dùng the: ***The** dinner at your house was lovely.*
+- **Môn thể thao, trò chơi**: *play football, watch tennis, play chess*. Nhạc cụ thì khác, thường dùng the: *play **the** guitar*.
+- **Ngôn ngữ**: *speak English, learn Japanese*. Nếu có chữ language thì dùng the: ***the** English language*. *The English* nghĩa là người Anh.
+- **Môn học**: *study economics, be good at maths, major in computer science*.
+- **Ngày, tháng, phương tiện**: *on Monday, in March, by bus, by train*. Tên riêng như tên người, thành phố, phần lớn tên nước cũng không có mạo từ, xem [Articles with Places and Names](/grammar/foundations/articles-with-places-and-names).
 
-- **∅ John** called yesterday.
-- I met **∅ Professor Smith** at the conference.
+## Lỗi người Việt hay gặp
 
-**Ngày trong tuần và tháng:**
+### Lỗi 1: Thêm the trước danh từ trừu tượng nói chung
 
-- The meeting is on **∅ Monday**.
-- She was born in **∅ March**.
-- We'll finish in **∅ June**.
+- **Sai:** *The happiness is more important than the money.*
+- **Đúng:** ***Happiness** is more important than **money**.*
+- **Vì sao:** Cả hai danh từ đều không đếm được và đang nói chung. Tiếng Việt hay nói "cái hạnh phúc", "đồng tiền" nhưng tiếng Anh không cần the.
 
-**Mùa** (thường dùng zero article, nhưng cũng có thể dùng "the"):
+### Lỗi 2: Thêm the trước bữa ăn hoặc môn thể thao
 
-- **∅ Summer** is my favourite season. (zero article — chung)
-- **The summer** of 2020 was unusually hot. (the — cụ thể)
+- **Sai:** *After the dinner, we usually play the badminton.*
+- **Đúng:** *After **dinner**, we usually play **badminton**.*
+- **Vì sao:** Bữa ăn hằng ngày và môn thể thao không có mạo từ.
 
----
+### Lỗi 3: Thêm the trong at home, go home
 
-## Lỗi thường gặp
+- **Sai:** *I stayed at the home all weekend.* / *I went to home after class.*
+- **Đúng:** *I stayed **at home** all weekend.* / *I went **home** after class.*
+- **Vì sao:** *At home* và *go home* là cụm cố định, không mạo từ; *go home* cũng không có *to*.
 
-### Lỗi 1: Thêm "the" vào danh từ nghĩa chung
+### Lỗi 4: Thêm the trước tên ngôn ngữ
 
-- ❌ "**The** education is important for society."
-- ✅ "**∅ Education** is important for society."
+- **Sai:** *My sister speaks the Korean very well.*
+- **Đúng:** *My sister speaks **Korean** very well.*
+- **Vì sao:** Tên ngôn ngữ đứng một mình. *The Korean language* thì đúng vì danh từ chính là *language*.
 
-### Lỗi 2: Thêm "the" vào bữa ăn / môn thể thao
+## Dùng trong IELTS
 
-- ❌ "I had **the** breakfast this morning."
-- ✅ "I had **∅ breakfast** this morning."
-- ❌ "She plays **the** tennis every day."
-- ✅ "She plays **∅ tennis** every day."
+### Writing Task 2
 
-### Lỗi 3: "Go to the school" khi nói về chức năng học tập
+Mở bài và câu chủ đề thường bàn chuyện chung, nên danh từ trừu tượng và số nhiều chiếm nhiều:
 
-- ❌ "My children go to **the school** every day."
-- ✅ "My children go to **∅ school** every day." (với tư cách học sinh)
+- ***Online learning** has become popular among **university students**.*
+- *Many people believe that **money** cannot buy **happiness**.*
+- ***Governments** should invest more in **public healthcare**.*
 
-### Lỗi 4: "The English" thay vì "∅ English"
+### Speaking Part 1
 
-- ❌ "She speaks **the** English very well."
-- ✅ "She speaks **∅ English** very well."
+Câu hỏi về thói quen hằng ngày dùng nhiều cụm không mạo từ:
 
----
+- *I usually have **breakfast** at home and then go to **work** by **motorbike**.*
+- *At weekends I play **football** with my friends.*
+- *I'm learning **Japanese** because I'd like to work in Japan.*
 
-## Ứng dụng trong IELTS
+## Tự kiểm tra
 
-### Writing Task 2 — mở bài và luận điểm:
+<!-- learning-block: zero-article-check-1 -->
 
-- "**∅ Education** is widely regarded as the most effective tool for reducing **∅ poverty**."
-- "**∅ Technology** has fundamentally changed the way people work and communicate."
-- "**∅ Young people** today face a range of challenges that previous generations did not encounter."
-- "**∅ Environmental problems** such as climate change require urgent global action."
+<!-- learning-block: zero-article-check-2 -->
 
-### Speaking Part 1 — mô tả sở thích:
+<!-- learning-block: zero-article-check-3 -->
 
-- "I enjoy **∅ reading** and **∅ cooking** in my free time."
-- "I studied **∅ economics** at university."
-- "I usually have **∅ breakfast** quite early — around 6am."
+**Câu 4. Sửa các chỗ thừa mạo từ, viết ra giấy trước rồi mới đọc đáp án.**
 
----
+*In the my free time, I like the cooking. After the lunch on Sundays, I often go to the bed for an hour.*
 
-## Bài tập luyện
-
-### Thêm a/an, the, hoặc ∅
-
-1. ___ water is necessary for all living things.
-2. She went to ___ hospital last week. (she was a patient)
-3. He plays ___ basketball three times a week.
-4. ___ students in my class are very motivated.
-5. I had ___ breakfast at 7am.
-6. He speaks ___ Spanish and ___ Portuguese fluently.
-7. She's studying ___ medicine at university.
-8. ___ knowledge is power.
-9. After ___ dinner, we went for a walk.
-10. Go to ___ bed — you look exhausted.
-
-### Đáp án
-
-1. ∅ | 2. ∅ (patient) | 3. ∅ | 4. The (cụ thể) | 5. ∅ | 6. ∅ / ∅ | 7. ∅ | 8. ∅ | 9. ∅ | 10. ∅
-
----
-
-## Tóm tắt nhanh
-
-```
-ZERO ARTICLE (∅) dùng khi:
-
-1. Plural nouns — nghĩa chung:
-   ∅ Dogs are loyal. / ∅ People need connection.
-
-2. Uncountable nouns — nghĩa chung:
-   ∅ Education matters. / ∅ Technology changes everything.
-
-3. Meals:
-   have ∅ breakfast / skip ∅ lunch / after ∅ dinner
-
-4. Sports & activities:
-   play ∅ tennis / do ∅ yoga / love ∅ chess
-
-5. Languages & subjects:
-   speak ∅ English / study ∅ biology / major in ∅ economics
-
-6. Idiomatic phrases:
-   go to ∅ school/university/hospital/prison
-   at ∅ home / at ∅ work / in ∅ bed
-
-KIỂM TRA NHANH:
-  "Đang nói về nghĩa chung?" → ∅
-  "Cụ thể, đã xác định?" → the
-  "Một trong số nhiều, lần đầu nhắc?" → a/an
-```
+Đáp án: *In my free time, I like cooking. After lunch on Sundays, I often go to bed for an hour.* Bỏ the trước *my* (đã có từ sở hữu), trước *cooking* (hoạt động nói chung), *lunch* (bữa ăn) và *bed* (đi ngủ).

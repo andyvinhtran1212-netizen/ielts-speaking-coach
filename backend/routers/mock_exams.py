@@ -24,6 +24,7 @@ Namespace note: distinct from /api/exams (the MCQ module). Prefix /api/mock-exam
 """
 from __future__ import annotations
 import asyncio
+from services.maintenance_guard import MAINTENANCE_RESPONSES
 import contextlib
 import logging
 import weakref
@@ -84,6 +85,9 @@ _UNEXPECTED_ERROR_MESSAGE = "Không xử lý được yêu cầu kỳ thi. Vui l
 
 def _raise_for(e: Exception):
     """Translate a service error into the right HTTP status."""
+    if isinstance(e, HTTPException) and e.status_code == 503 and isinstance(e.detail, dict) \
+            and e.detail.get("code") == "maintenance":
+        raise e  # FR-016: the maintenance answer keeps its 503 body and Retry-After, never a 400
     if isinstance(e, svc.AudienceUnavailableError):
         raise HTTPException(503, str(e))
     if isinstance(e, svc.NotFoundError):
@@ -156,7 +160,7 @@ async def my_sittings(authorization: str | None = Header(default=None)):
     return {"sittings": await asyncio.to_thread(svc.list_my_sittings, user["id"])}
 
 
-@router.post("/{code}/sittings")
+@router.post("/{code}/sittings", responses=MAINTENANCE_RESPONSES)
 async def open_sitting(code: str, authorization: str | None = Header(default=None)):
     user = await get_supabase_user(authorization)
     try:
@@ -445,6 +449,36 @@ def _sitting_skills(sitting: dict, final_bands: dict):
         return None
 
 
+def _assignment_fields(sitting: dict, sitting_skills, user_id) -> dict:
+    """RESULTSHEET-0065 plan 5.1 / FR-054, read-only. `is_assigned` is True when
+    the exam is set for a class (`mock_exams.cohort_id`) OR THIS learner is a
+    selected entry on its audience list (G09-T31: a learner added on their own
+    has no cohort). An exam that has an audience list the learner is not
+    selected on, and an open exam, give False. None when the state cannot be
+    read: the sheet then draws no Overall line rather than guess.
+    `assigned_skills` is the skills this sitting ran, so a partial sitting never
+    earns an Overall. There is no stored test kind to report, so none is
+    invented."""
+    try:
+        exam = svc.get_published_exam_by_id(sitting.get("mock_exam_id"))
+        if not exam or sitting_skills is None:
+            # Without the skills this sitting ran, `assigned_skills` is null, which
+            # the sheet reads as "all four": say "unknown" instead of guessing.
+            assigned = None
+        elif exam.get("cohort_id"):
+            assigned = True
+        else:
+            assigned = bool(svc._audience_row(exam.get("id") or sitting.get("mock_exam_id"), user_id))
+    except Exception:
+        logger.warning("[mock-result] assignment lookup failed sitting=%s",
+                       sitting.get("id"), exc_info=True)
+        assigned = None
+    return {
+        "is_assigned":     assigned,
+        "assigned_skills": list(sitting_skills) if sitting_skills is not None else None,
+    }
+
+
 def _result_sync(sitting_id: str, user_id) -> dict:
     """Sync body of GET /sittings/{id}/result after auth, run in ONE worker
     thread (PC-J423) so the reads never hold the event loop."""
@@ -481,6 +515,8 @@ def _result_sync(sitting_id: str, user_id) -> dict:
         # The skills THIS sitting ran, so the TRF names only those as missing:
         # an L/R-only retake must not be told Writing/Speaking are "còn thiếu".
         "sitting_skills":       sitting_skills,
+        # RESULTSHEET-0065 T22: inputs of the shared Overall rule (read-only).
+        **_assignment_fields(sitting, sitting_skills, user_id),
         "examiner_comment_vi":  review.get("examiner_comment_vi"),
         "per_skill_notes":      review.get("per_skill_notes") or {},
         "released_at":          review.get("released_at"),

@@ -1,3 +1,5 @@
+import { matchGrammarWikiLink } from './speaking-session-result-model.mjs';
+
 const VALID_STATUSES = new Set(['ready', 'pending', 'failed', 'sealed']);
 
 function text(value) {
@@ -56,7 +58,11 @@ function normalizePronunciation(raw) {
     .some((value) => value != null) ? result : null;
 }
 
-export function buildFullTestResult(raw) {
+/**
+ * @param {unknown} raw
+ * @param {unknown} [categoriesPayload]
+ */
+export function buildFullTestResult(raw, categoriesPayload = null) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const resultStatus = VALID_STATUSES.has(source.result_status) ? source.result_status : 'pending';
   const rawParts = Array.isArray(source.parts) ? source.parts : [];
@@ -64,6 +70,7 @@ export function buildFullTestResult(raw) {
     .map((expected) => normalizePart(rawParts.find((part) => Number(part?.part) === expected), expected))
     .filter(Boolean);
   const ready = resultStatus === 'ready' && source.results_ready === true && parts.length === 3;
+  const grammarIssues = ready ? stringList(source.top_grammar_issues) : [];
 
   return {
     resultStatus,
@@ -71,6 +78,7 @@ export function buildFullTestResult(raw) {
     sealed: resultStatus === 'sealed' || source.results_sealed === true,
     failed: resultStatus === 'failed',
     chainVerified: source.chain_verified === true,
+    isMockSitting: source.is_mock_sitting === true,
     attemptId: text(source.full_test_attempt_id) || null,
     startedAt: text(source.started_at) || null,
     overallBand: ready ? band(source.overall_band) : null,
@@ -83,7 +91,8 @@ export function buildFullTestResult(raw) {
     parts,
     strengths: ready ? stringList(source.top_strengths) : [],
     improvements: ready ? stringList(source.top_improvements) : [],
-    grammarIssues: ready ? stringList(source.top_grammar_issues) : [],
+    grammarIssues,
+    grammarLinks: grammarIssues.map((issue) => matchGrammarWikiLink(issue, categoriesPayload)),
     pronunciation: ready ? normalizePronunciation(source.pronunciation) : null,
   };
 }

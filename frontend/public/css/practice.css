@@ -1090,3 +1090,196 @@ body.av-page .ds-empty-sub {
 body.av-page .ds-callout {
   color: var(--av-text-secondary);
 }
+
+.practice-p2c-min-hint {
+  color: var(--av-text-secondary);
+  margin: var(--av-space-2) auto 0;
+  max-width: 44ch;
+  line-height: var(--av-lh-relaxed);
+}
+
+.practice-p2-dialog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: calc(100vw - var(--av-space-8));
+  width: 420px;
+  color: var(--av-text-primary);
+}
+.practice-p2-dialog::backdrop {
+  background: var(--av-surface-overlay);
+}
+.practice-p2-dialog__panel {
+  background: var(--av-surface-card);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-lg);
+  padding: var(--av-space-6);
+  color: var(--av-text-primary);
+}
+.practice-p2-dialog__title {
+  margin: 0 0 var(--av-space-2);
+  font-size: var(--av-fs-lg);
+  font-weight: var(--av-fw-bold);
+  color: var(--av-text-primary);
+  line-height: 1.35;
+}
+.practice-p2-dialog__body {
+  margin: 0 0 var(--av-space-4);
+  font-size: var(--av-fs-sm);
+  color: var(--av-text-secondary);
+  line-height: var(--av-lh-relaxed);
+}
+.practice-p2-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-3);
+}
+.practice-p2-dialog__btn {
+  min-height: 44px;
+  flex: 1 1 140px;
+}
+
+.practice-p2c-reference__toggle {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--av-text-muted);
+}
+
+.practice-p2c-reference__body {
+  display: grid;
+  gap: var(--av-space-3);
+  padding-top: var(--av-space-2);
+}
+
+.practice-p2c-notes {
+  padding: var(--av-space-3);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+}
+
+.practice-p2c-notes__text {
+  margin: 0;
+  color: var(--av-text-primary);
+  line-height: var(--av-lh-relaxed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  #state-p2c .practice-p2c-timer-box {
+    margin-bottom: var(--av-space-3);
+  }
+  #state-p2c #p2c-timer.practice-rec-timer {
+    font-size: var(--av-fs-2xl);
+    line-height: 1.1;
+  }
+  #state-p2c .practice-p2c-reference__body {
+    max-height: 40vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  #state-p2c .practice-p2c-stop {
+    position: sticky;
+    bottom: max(var(--av-space-3), env(safe-area-inset-bottom));
+    z-index: 10;
+    min-height: 44px;
+  }
+}
+
+.practice-vocab-hints {
+  padding: var(--av-space-3) var(--av-space-4);
+}
+
+.practice-vocab-hints__summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-primary);
+}
+
+.practice-vocab-hints__body {
+  padding-top: var(--av-space-2);
+  border-top: 1px solid var(--av-border-subtle);
+}
+
+.practice-vocab-hints__disclaimer {
+  margin: 0 0 var(--av-space-3);
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+}
+
+.practice-vocab-hints__status {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+}
+
+.practice-vocab-hints__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--av-space-2);
+}
+
+.practice-vocab-hints__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+  padding: var(--av-space-2) var(--av-space-3);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+}
+
+.practice-vocab-hints__item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.practice-vocab-hints__head-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--av-space-1);
+  flex-wrap: wrap;
+}
+
+.practice-vocab-hints__headword {
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-bold);
+  color: var(--av-text-primary);
+}
+
+.practice-vocab-hints__pos {
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+}
+
+.practice-vocab-hints__meaning {
+  margin: 2px 0 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+  line-height: var(--av-lh-relaxed);
+}
+
+.practice-vocab-hints__play {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--av-radius-md);
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-xs);
+  cursor: pointer;
+}

@@ -2,9 +2,7 @@
 title: Hedging Language — Diễn đạt thận trọng và không chắc chắn
 slug: hedging-language
 category: grammar-for-meaning
-summary: 'Hedging language giúp giới hạn nhận định theo bằng chứng: "it seems that", "tends to", "is likely to", "may", "could", "apparently"... Chọn cách diễn đạt theo mức chắc chắn, phạm vi và ngữ cảnh; số lượng hedge không quyết định band IELTS.
-
-  '
+summary: 'Hedging là cách giới hạn một nhận định cho khớp với bằng chứng: may, could, it seems that, tend to, probably, to some extent, it is believed that. Bài này gom các nhóm hedge (modal, động từ, trạng từ, cấu trúc vô nhân xưng, distancing), cách dùng khi viết và khi nói Part 3, và các lỗi quá tuyệt đối hoặc rào đón quá nhiều.'
 level: advanced
 tags:
 - grammar-for-meaning
@@ -30,7 +28,7 @@ compare_with:
 - academic-hedging
 order: 6
 status: complete
-last_updated: 2026-04-23
+last_updated: 2026-12-06
 difficulty: advanced
 band_relevance:
 - '7.0'
@@ -62,507 +60,314 @@ anchors:
     location: "## Nhóm 2: Hedging Verbs (Động từ thận trọng)"
     type: section
   - id: hedging-language.distancing-phrases
-    location: "## Nhóm 7: Distancing phrases (Khoảng cách hóa)"
+    location: "## Nhóm 5: Distancing phrases (Khoảng cách hóa)"
     type: section
   - id: hedging-language.common-mistake.no-hedging-overconfident
-    location: '## Lỗi phổ biến của người Việt — Quá tự tin / không hedging'
+    location: '### Lỗi 1: Khẳng định quá tuyệt đối'
     type: pitfall
   - id: hedging-language.common-mistake.over-hedging
-    location: "### Lỗi 4: Lạm dụng hedging làm ý thiếu rõ ràng"
+    location: "### Lỗi 2: Rào đón quá nhiều làm ý mờ đi"
     type: pitfall
   - id: hedging-language.ielts.part3-cautious-opinions
-    location: "### Speaking Part 3 — thảo luận ý kiến học thuật:"
+    location: "### Speaking Part 3: nêu ý kiến thận trọng"
     type: ielts-application
   - id: hedging-language.ielts.expressing-uncertainty
-    location: "## PHẦN 6: KẾT HỢP — Câu trả lời Part 3 hoàn chỉnh"
+    location: "### Speaking Part 3: câu trả lời hoàn chỉnh khi chưa chắc"
     type: ielts-application
+learning_blocks:
+  - id: hedging-language-fig-anatomy
+    type: figure
+    figure: sentence-anatomy
+    title: Hedge nằm ở đâu trong câu
+    caption_vi: bỏ phần hedge đi thì câu vẫn đúng ngữ pháp nhưng thành khẳng định tuyệt đối
+    alt_vi: Hai câu được tách thành từng phần. Câu một, Online learning appears to offer greater flexibility for many working adults, có appears to là hedge đứng trước động từ và for many working adults giới hạn phạm vi. Câu hai, It is widely believed that exercise improves mental health, có It is widely believed that là cấu trúc vô nhân xưng đứng đầu câu.
+    lang: en
+    rows:
+      - formula: chủ ngữ + hedge + động từ + phạm vi
+        parts:
+          - text: Online learning
+            role: S
+          - text: appears to
+            role: hedge
+            label_vi: có vẻ
+          - text: offer
+            role: V
+          - text: greater flexibility
+            role: O
+          - text: for many working adults.
+            role: hedge
+            label_vi: giới hạn phạm vi
+      - formula: cấu trúc vô nhân xưng + mệnh đề
+        parts:
+          - text: It is widely believed that
+            role: hedge
+            label_vi: nhiều người cho rằng
+          - text: exercise
+            role: S
+          - text: improves
+            role: V
+          - text: mental health.
+            role: O
+  - id: hedging-language-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hình thức khi dùng hedge
+    alt_vi: Ba cặp câu sai và đúng. The policy seems failed sửa thành The policy seems to have failed. Prices are likely rise sửa thành Prices are likely to rise. This may causes problems sửa thành This may cause problems.
+    lang: en
+    pairs:
+      - wrong: {before: "The policy", error: "seems failed."}
+        right: {before: "The policy", fix: "seems to have failed."}
+        reason_vi: Seem đi với to + V; việc đã xảy ra thì dùng to have + V3.
+      - wrong: {before: "Prices are", error: "likely rise", after: "next year."}
+        right: {before: "Prices are", fix: "likely to rise", after: "next year."}
+        reason_vi: Be likely đi với to + V nguyên mẫu.
+      - wrong: {before: "This", error: "may causes", after: "problems."}
+        right: {before: "This", fix: "may cause", after: "problems."}
+        reason_vi: Sau modal là V nguyên mẫu, không thêm -s.
+  - id: hedging-language-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Mức chắc chắn của động từ
+    prompt: The data ___ a link between diet and heart disease, but more research is needed.
+    options:
+      - text: proves
+        feedback: Chưa đúng. Proves là khẳng định tuyệt đối, mâu thuẫn với vế sau "cần thêm nghiên cứu".
+      - text: suggests
+        feedback: Đúng. Suggests cho thấy có dấu hiệu nhưng chưa chắc chắn, khớp với vế sau.
+      - text: will always show
+        feedback: Chưa đúng. Will always show quá tuyệt đối và không hợp với dữ liệu hiện có.
+    correct_index: 1
+    kp_anchor: hedging-language.epistemic-verbs
+  - id: hedging-language-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau modal
+    prompt: Stricter rules ___ unintended consequences for small businesses.
+    options:
+      - text: could have
+        feedback: Đúng. Could + V nguyên mẫu diễn đạt một khả năng chưa chắc chắn.
+      - text: could has
+        feedback: Chưa đúng. Sau modal là V nguyên mẫu, không chia theo ngôi.
+      - text: could to have
+        feedback: Chưa đúng. Modal không đi với to.
+    correct_index: 0
+    kp_anchor: hedging-language.modal-hedges
+  - id: hedging-language-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Bớt tuyệt đối
+    prompt: "Câu nào thận trọng và vẫn rõ ý nhất thay cho: Social media always causes depression."
+    options:
+      - text: Social media might possibly perhaps cause some depression in a way.
+        feedback: Chưa đúng. Câu chồng quá nhiều hedge nên ý bị mờ.
+      - text: Social media can contribute to depression in some young people.
+        feedback: Đúng. Can và in some young people giới hạn nhận định mà ý vẫn rõ.
+      - text: Social media definitely causes depression.
+        feedback: Chưa đúng. Definitely vẫn là khẳng định tuyệt đối.
+    correct_index: 1
+    kp_anchor: hedging-language.common-mistake.no-hedging-overconfident
 ---
+
 <!-- anchor: hedging-language.overview -->
 ## Tóm tắt
 
-Hedging (diễn đạt thận trọng) là kỹ thuật dùng ngôn ngữ để:
+Đọc bài này khi bạn muốn nêu ý kiến mà không khẳng định quá mức bằng chứng, trong Writing Task 2 hoặc Speaking Part 3. Hedging (diễn đạt thận trọng) giới hạn một nhận định về **mức chắc chắn** (may, probably) hoặc **phạm vi** (in many cases, for some people). Khi có căn cứ chắc, nói mạnh vẫn đúng; hedge chỉ dùng khi cần.
 
-- **Tránh khẳng định tuyệt đối** khi bằng chứng chưa đủ chắc chắn
-- **Thể hiện sự không chắc chắn** một cách học thuật
-- **Trình bày quan điểm** mà không áp đặt
-- **Phân biệt sự thật với ý kiến** trong văn bản học thuật
+- **Kém tự nhiên:** *Technology destroys human relationships.*
+- **Đúng:** *Technology **can** weaken some human relationships.*
 
-So sánh:
-
-- ❌ "Technology **destroys** human relationships." (quá tuyệt đối)
-- ✅ "Technology **tends to undermine** human relationships **in some cases**." (hedged)
-
-## Tại sao quan trọng
-
-Trong IELTS Writing và Speaking, hedging language giúp:
-
-1. **Nghĩa rõ:** Phân biệt fact vs opinion, certain vs uncertain
-2. **Độ chính xác:** Tránh overgeneralisation — lỗi phổ biến khiến mất điểm Task Response
-3. **Văn phong học thuật:** Dùng hedge khi bằng chứng cần giới hạn; nhận định mạnh có căn cứ vẫn phù hợp
-4. **Speaking Part 3:** Diễn đạt điều chưa chắc chắn khi thảo luận ý kiến trừu tượng
-
-[Tiêu chí IELTS Speaking](https://ielts.org/cdn/ielts-guides/ielts-speaking-band-descriptors.pdf) đánh giá cách dùng ngôn ngữ trên toàn bài. Một hedge hay số lượng hedge không tự xác định band.
+<!-- learning-block: hedging-language-fig-anatomy -->
 
 <!-- anchor: hedging-language.modal-hedges -->
 ## Nhóm 1: Modal Verbs (Động từ khuyết thiếu)
 
-Modal verbs là cách hedging phổ biến nhất:
-
 | Modal | Mức chắc chắn | Ví dụ |
-|-------|--------------|-------|
-| **will** | chắc chắn cao | Technology **will** continue to advance. |
-| **should** | khá chắc (kỳ vọng hợp lý) | This approach **should** reduce costs. |
-| **would** | giả định, có điều kiện | This **would** be beneficial in theory. |
-| **may** | khả năng chưa chắc chắn | Social media **may** have negative effects. |
-| **might** | khả năng chưa chắc chắn | This trend **might** reverse in the future. |
-| **could** | khả năng chưa chắc chắn | The policy **could** have unintended consequences. |
-| **can** | khả năng/khái quát | Stress **can** lead to serious health problems. |
+|-------|---------------|-------|
+| will | chắc chắn cao (không phải hedge) | *Technology **will** continue to advance.* |
+| should | khá chắc, theo kỳ vọng hợp lý | *This approach **should** reduce costs.* |
+| would | giả định, có điều kiện | *This **would** be beneficial in theory.* |
+| may, might, could | có thể, chưa chắc | *The policy **could** have unintended consequences.* |
+| can | khả năng chung, không phải lúc nào cũng vậy | *Stress **can** lead to serious health problems.* |
 
-**Dùng trong IELTS Writing Task 2:**
+Sau modal là V nguyên mẫu: *may **cause**, could **become***.
 
-- This **could** lead to greater inequality.
-- There **may** be long-term consequences that we cannot yet foresee.
-- Such policies **might** prove counterproductive if implemented without proper planning.
+Khi nói, would còn giúp nêu ý kiến nhẹ nhàng: *I **would imagine** that most people feel this way.* / *I'**d say** it depends on the person.*
 
 <!-- anchor: hedging-language.epistemic-verbs -->
 ## Nhóm 2: Hedging Verbs (Động từ thận trọng)
 
-### Verbs thể hiện "có vẻ / dường như":
+### Có vẻ, dường như
 
-| Verb | Cấu trúc | Ví dụ |
-|------|----------|-------|
-| **seem** | seem(s) to + V / seem(s) + adj | This **seems to** support the argument. |
-| **appear** | appear(s) to + V | The data **appears to** show a decline. |
-| **tend** | tend(s) to + V | Young people **tend to** prefer urban lifestyles. |
-| **suggest** | suggest(s) that | The evidence **suggests that** stress is a factor. |
-| **indicate** | indicate(s) that | Research **indicates that** sleep affects performance. |
-| **imply** | imply/implies that | This **implies that** further study is needed. |
+| Động từ | Cấu trúc | Ví dụ |
+|---------|----------|-------|
+| seem, appear | seem to + V / it seems that | *The data **appears to** show a decline.* |
+| tend | tend to + V | *Young people **tend to** prefer city life.* |
+| suggest, indicate | suggest that | *The evidence **suggests that** stress is a factor.* |
 
-### Verbs thể hiện quan điểm cá nhân:
+Việc đã xảy ra thì dùng to have + V3: *The policy **seems to have** failed.*
 
-| Verb | Cấu trúc | Ví dụ |
-|------|----------|-------|
-| **argue** | argue(s) that | Some experts **argue that** technology is neutral. |
-| **suggest** | suggest(s) that | I **would suggest that** a balanced approach is needed. |
-| **believe** | believe(s) that | Many people **believe that** education is the key. |
-| **claim** | claim(s) that | Critics **claim that** this policy will fail. |
-| **maintain** | maintain(s) that | Proponents **maintain that** benefits outweigh costs. |
+### Đánh dấu ý kiến của người nói
+
+- Nhẹ: *I think, I believe, I imagine.*
+- Thận trọng hơn: *I suspect, I would guess, I get the impression that.*
+- Thừa nhận chưa chắc: *It's hard to say for certain, but...* / *I'm not entirely sure, but...*
+
+*I **suspect** the situation is more complex than it first appears.*
 
 <!-- anchor: hedging-language.adverbial-hedges -->
 ## Nhóm 3: Hedging Adverbs và Phrases
 
-### Adverbs chỉ mức độ chắc chắn:
-
-| Mức chắc chắn | Adverb/Phrase |
-|--------------|----------------|
-| Tăng mức khẳng định (boosters) | **clearly, obviously, certainly, undoubtedly** |
-| Khá chắc | **probably, likely** |
-| Khái quát/tần suất | **generally, typically** |
-| Phạm vi | **largely** |
-| Ít chắc | **possibly, perhaps, apparently, presumably** |
-| Chỉ về lý thuyết | **conceivably, theoretically, potentially** |
-
-**Ví dụ:**
+### Trạng từ chỉ mức chắc chắn
 
-- This is **probably** the most significant factor.
-- **Generally**, people prefer stability over change.
-- **Perhaps** the most important consideration is cost.
-- The side effects are **potentially** serious.
+| Mức | Từ |
+|-----|----|
+| khá chắc | *probably* |
+| khái quát | *generally, typically, largely* |
+| chưa chắc | *possibly, perhaps, apparently, presumably* |
+| chỉ trên lý thuyết | *potentially, theoretically* |
 
-### Phrases hạn định phạm vi:
+- *This is **probably** the most important factor.*
+- ***Generally**, people prefer stability to change.*
+- *The side effects are **potentially** serious.*
 
-| Phrase | Chức năng | Ví dụ |
-|--------|-----------|-------|
-| **in many cases** | không phải tất cả | **In many cases**, this approach is effective. |
-| **to some extent** | một phần | **To some extent**, the government is responsible. |
-| **in some respects** | một số mặt | **In some respects**, technology has improved life. |
-| **for the most part** | phần lớn | **For the most part**, the results were positive. |
-| **under certain conditions** | điều kiện nhất định | This works **under certain conditions**. |
-| **in certain contexts** | bối cảnh nhất định | **In certain contexts**, this may not apply. |
+Likely thường dùng như tính từ: *Prices **are likely to** rise.* / ***It is likely that** prices will rise.*
 
-## Nhóm 4: Noun Phrases Thận Trọng
+Ngược với hedge là **booster** (*clearly, certainly, undoubtedly*): chỉ dùng khi bằng chứng đủ mạnh.
 
-Dùng danh từ trừu tượng để tránh khẳng định mạnh:
+### Cụm giới hạn phạm vi
 
-| Cách nói mạnh | Cách nói thận trọng |
-|--------------|-------------------|
-| "Technology destroys..." | "There is **a tendency for** technology to..." |
-| "This proves..." | "This **provides evidence for**..." |
-| "Clearly, it causes..." | "There **appears to be** a link between..." |
-| "Everyone knows..." | "It is **widely believed** that..." |
+*in many cases, to some extent, in some respects, for the most part, under certain conditions.*
 
-**Cấu trúc hữu dụng:**
+- ***To some extent**, the government is responsible.*
+- ***For the most part**, the results were positive.*
 
-- There **tends to be** a relationship between X and Y.
-- There **appears to be** evidence that...
-- There **is a possibility** that...
-- There **is a degree of** uncertainty about...
-- **A growing body of evidence suggests** that...
+### Từ ước lượng thay cho từ tuyệt đối
 
-## Nhóm 5: Passive Reporting Structures
+| Tuyệt đối | Thận trọng hơn |
+|-----------|----------------|
+| *all, everyone* | *most, the majority of, many people* |
+| *always, never* | *generally, rarely, in most cases* |
+| *impossible* | *extremely difficult, highly unlikely* |
+| *proves* | *suggests, indicates* |
 
-Cấu trúc bị động trích dẫn nghiên cứu một cách thận trọng — rất phổ biến trong IELTS Writing:
+Với số liệu: *approximately 30%, around half, roughly one in three, more than, up to*.
 
-```
-It + passive verb + that-clause
-Subject + passive verb + to-infinitive
-```
+## Nhóm 4: Cấu trúc vô nhân xưng và bị động
 
-| Cấu trúc | Ví dụ |
-|----------|-------|
-| **It is believed that** | **It is believed that** exercise improves mental health. |
-| **It is argued that** | **It is argued that** inequality is rising. |
-| **It is widely accepted that** | **It is widely accepted that** education is a right. |
-| **It has been suggested that** | **It has been suggested that** diet affects behaviour. |
-| **It is generally assumed that** | **It is generally assumed that** growth is desirable. |
-| **It is often claimed that** | **It is often claimed that** technology creates jobs. |
+### There + be + danh từ thận trọng
 
-**Chuyển từ active sang passive:**
+- *There **appears to be** a link between sleep and memory.*
+- *There **is some evidence** that diet affects mood.*
+- *There **is a possibility** that the trend will reverse.*
 
-- “Researchers believe that...” → “It is believed that...” bỏ nguồn cụ thể; nếu đã biết nguồn, nên giữ “The researchers in this study believe...”. Bị động không tự thêm bằng chứng hay tính khách quan.
-- "Some argue that..." → "**It is argued that...**"
-- "Studies show that..." → "**It has been shown that...**"
+### It + bị động + that
 
-**Subject + passive + to-infinitive:**
+*It is believed that, it is often argued that, it has been suggested that, it is widely accepted that.*
 
-- Technology **is thought to** be both beneficial and harmful.
-- Education **is considered to** be a fundamental right.
-- Income inequality **is known to** affect social mobility.
+- ***It is often argued that** technology creates jobs.*
+- ***It has been suggested that** diet affects behaviour.*
 
-## Nhóm 6: Approximators và Limiters
+### Chủ ngữ + bị động + to V
 
-Tránh số liệu tuyệt đối hoặc khẳng định vô điều kiện:
+- *Technology **is thought to** be both helpful and harmful.*
+- *Education **is considered to** be a basic right.*
 
-| Từ tuyệt đối | Hedged alternative |
-|-------------|-------------------|
-| **all** | most, the majority of, a large proportion of |
-| **never** | rarely, seldom, in very few cases |
-| **always** | generally, typically, in most instances |
-| **everyone** | many people, a large number of, the majority |
-| **nothing** | very little, relatively few |
-| **impossible** | extremely difficult, highly unlikely |
-| **proves** | suggests, indicates, implies, points to |
-
-**Số liệu gần đúng:**
-
-- **approximately** 30% of respondents
-- **around** half of the population
-- **roughly** one in three people
-- **more than** / **fewer than** + số
-- **up to** / **at least** + số
-
-## Lỗi thường gặp
-
-### Lỗi 1: Overgeneralisation — khẳng định tuyệt đối
-
-- ❌ Social media **always** leads to depression.
-- ✅ Social media **can** lead to depression **in some cases**.
-- ❌ Technology **destroys** human connection.
-- ✅ Technology **may undermine** human connection **to some extent**.
-
-### Lỗi 2: Under-hedging trong Task 2 opinion essays
-
-- ❌ This is the best solution to poverty.
-- ✅ This **would appear to be** one of the most effective solutions to poverty.
-
-### Lưu ý 3: maybe/perhaps (trạng từ) và may/might (động từ tình thái)
-
-- **Maybe** the government should invest more. (đúng cấu trúc; maybe có thể hội thoại hơn perhaps)
-- **Perhaps** the government should invest more. (giữ nguyên khuyến nghị should)
-- The government **may** need to invest more. (đúng cấu trúc, nhưng chuyển sang khả năng có nhu cầu; không hoàn toàn cùng mức khẳng định với should)
-- Maybe/perhaps là trạng từ; may/might là động từ tình thái đi với động từ nguyên mẫu. Chọn theo ý nghĩa và văn phong, không tự coi maybe là lỗi.
-
-<!-- anchor: hedging-language.common-mistake.over-hedging -->
-### Lỗi 4: Lạm dụng hedging làm ý thiếu rõ ràng
-
-- ❌ It **might possibly perhaps** be the case that technology **could** potentially have **some** effects.
-- ✅ Technology **may** have significant effects on mental health **in certain contexts**.
-
-### Lỗi 5: Dùng "seem" sai cấu trúc
-
-- ❌ "The policy seems failed." → ✅ "The policy seems to have failed."
-- ✅ It seems **like** the policy has failed. (đúng cấu trúc, thường hội thoại hơn)
-- ✅ It seems **that** the policy has failed. (formal writing)
-- ✅ The policy **seems to have** failed. (subject + seem + to-inf)
-
-## Ứng dụng trong IELTS
-
-### Writing Task 2 — trình bày quan điểm thận trọng:
-
-**Đoạn mở đầu:**
-> While it is **often argued** that technology has improved our lives, it **could be suggested** that this comes at a social cost. This essay will **attempt to** examine both perspectives.
-
-**Thân bài — đưa ra lập luận:**
-> Online learning **appears to** offer greater flexibility for working adults. Research **suggests that** students who study remotely **tend to** perform as well as, if not better than, their classroom-based peers. However, this **may** not hold true across all demographics, particularly those without reliable internet access.
-
-**Thân bài — thừa nhận góc nhìn khác:**
-> **It is widely believed** that face-to-face interaction is essential for social development. **To some extent**, this **seems to** be supported by psychological research, which **indicates** that isolation **can** lead to poorer mental health outcomes.
-
-**Kết luận:**
-> **On balance**, it **would appear** that a hybrid approach **is likely to** be the most effective solution. **In most cases**, policies that combine technological innovation with human-centred design **tend to** yield the best results.
-
-### Writing Task 1 — mô tả dữ liệu không chắc chắn:
-
-- The figures **suggest** a correlation between income and education levels.
-- There **appears to be** a steady upward trend throughout the period.
-- The data **may** reflect seasonal variation rather than a long-term shift.
-
-<!-- anchor: hedging-language.ielts.part3-cautious-opinions -->
-### Speaking Part 3 — thảo luận ý kiến học thuật:
-
-**Thay vì:** "Yes, technology is good for education."
-**Dùng:** "Well, I **think** technology **tends to** be beneficial for education, **although** it **depends on** how it's used. For younger learners, **it seems** that some screen time **might** actually hinder development rather than help."
-
-**Thay vì:** "The government should always provide free education."
-**Dùng:** "**In an ideal world**, governments **would** provide free education for everyone, **but** the reality is that this **may** not always be financially feasible. **That said**, there **do appear to be** strong economic arguments for subsidising higher education **to some degree**."
-
-## Bài tập luyện
-
-### Thêm hedging vào câu sau
-
-1. Technology causes young people to be less social.
-2. The government's policy will solve unemployment.
-3. Everyone prefers working from home.
-4. Social media is responsible for mental health problems in teenagers.
-5. The economy will recover within two years.
-
-### Chọn hedge phù hợp
-
-1. The data ___ (shows/suggests/proves) a link between diet and cancer.
-2. This approach ___ (is/tends to be/will always be) effective for adult learners.
-3. It ___ (is argued/is obvious/everyone knows) that automation will change the labour market.
-4. Online shopping ___ (destroys/may undermine/never helps) local businesses ___ (always/in some cases).
-
-### Đáp án
-
-**Thêm hedging:**
-
-1. Technology **tends to make** young people **somewhat** less social, **in certain contexts**.
-2. The government's policy **may help to** reduce unemployment **to some extent**.
-3. **Many** people / **The majority of** people **appear to** prefer working from home.
-4. Social media **may be** a contributing factor to mental health problems **in some** teenagers.
-5. The economy **is likely to** recover **within approximately** two years, **assuming** conditions remain stable.
-
-**Chọn hedge:**
-
-1. suggests | 2. tends to be | 3. It is argued | 4. may undermine / in some cases
-
-## Tóm tắt nhanh
-
-| Kỹ thuật | Ví dụ |
-|---------|-------|
-| **Modal verbs** | may, might, could, would, should |
-| **Hedging verbs** | seem, appear, tend to, suggest, indicate |
-| **Adverbs** | probably, generally, perhaps, possibly, apparently |
-| **Limiters** | to some extent, in many cases, in certain contexts |
-| **Approximators** | approximately, around, roughly, up to |
-| **Passive reporting** | It is believed/argued/suggested that... |
-| **Passive + to-inf** | is thought to, is considered to, is known to |
-| **Noun phrases** | there tends to be, there appears to be a link |
-
-**Quy tắc vàng:**
-
-- Kiểm tra bằng chứng trước khi dùng all, never, always hoặc proves; không tự làm yếu một nhận định đã được chứng minh.
-- Dùng hedge khi bằng chứng cần giới hạn; không có số hedge bắt buộc mỗi câu. Khẳng định mạnh có căn cứ cũng phù hợp.
-- Trong IELTS Writing: hedging không phải là "thiếu tự tin" — nó là **văn phong học thuật chuẩn**
-- "May/might/could + V" diễn đạt khả năng; chọn theo ý nghĩa và ngữ cảnh, không có một hedge tốt nhất cho mọi câu.
-
-## Lỗi phổ biến của người Việt — Quá tự tin / không hedging
-
-<!-- anchor: hedging-language.common-mistake.no-hedging-overconfident -->
-
-Người học VN thường mạnh quá: "Definitely yes!", "I strongly agree!", "Absolutely!" trong mọi câu trả lời Part 3. Native speaker thực tế dùng nhiều hedging hơn:
-
-- ❌ "Definitely, social media is bad for young people." (quá tuyệt đối, khó bảo vệ)
-- ✅ "I'd say social media can be problematic for young people, particularly in terms of attention span."
-
-"I strongly agree" phù hợp khi lập trường và lập luận hỗ trợ sự đồng ý mạnh. Nếu chỉ đồng ý có điều kiện, có thể nói "I tend to agree, although I think it depends on the context". Hai câu không có cùng mức cam kết.
-
-Hedging giúp diễn đạt giới hạn của nhận định. Dùng phù hợp hỗ trợ độ chính xác về nghĩa; bản thân cấu trúc không bảo đảm Band 7+.
+Bị động bỏ nguồn cụ thể nhưng không tự thêm bằng chứng. Nếu biết nguồn, bạn nên nêu nguồn. Còn *is known to* là khẳng định mạnh, không phải hedge.
 
 <!-- anchor: hedging-language.distancing-phrases -->
-## Nhóm 7: Distancing phrases (Khoảng cách hóa)
+## Nhóm 5: Distancing phrases (Khoảng cách hóa)
 
-Distancing phrases là một dạng đặc biệt của hedging — sử dụng để tạo khoảng cách giữa người nói và tuyên bố, giảm tính trực tiếp khi cần thiết.
+Distancing là nói về quan điểm của người khác mà không tự cam kết hoàn toàn:
 
+- ***Some people would argue that** social media has done more harm than good.*
+- ***It could be argued that** this policy has had unintended effects.*
+- ***Many experts believe** this trend will continue, though there is debate about how far.*
+- ***It is sometimes claimed that** technology makes people less social, though I'm not sure I agree.*
 
-## PHẦN 1: MODAL VERBS — Nền tảng của sự không chắc chắn
+Phần Writing Task 2 chuyên sâu hơn có ở bài academic-hedging.
 
-### might / could / may:
+## Lỗi người Việt hay gặp
 
-Ba modal verbs này đều diễn đạt khả năng — nhưng với sắc thái khác nhau:
+<!-- learning-block: hedging-language-fig-errors -->
 
-| Modal | Sắc thái | Ví dụ |
-|-------|---------|-------|
-| **may** | khả năng chưa chắc chắn | This **may** lead to unemployment. |
-| **might** | khả năng chưa chắc chắn | The policy **might** have unintended consequences. |
-| **could** | khả năng chưa chắc chắn | Remote work **could** become the norm. |
+<!-- anchor: hedging-language.common-mistake.no-hedging-overconfident -->
+### Lỗi 1: Khẳng định quá tuyệt đối
 
-### Dùng trong Part 3:
+- **Kém tự nhiên:** *Social media always leads to depression.* / *Definitely, social media is bad for young people.*
+- **Đúng:** *Social media **can** lead to depression **in some cases**.* / *I'**d say** social media **can be** a problem for young people, **particularly** for their attention span.*
+- **Vì sao:** Câu đúng ngữ pháp nhưng nói quá bằng chứng, rất khó bảo vệ khi bị hỏi lại. *I strongly agree* vẫn hợp khi bạn thật sự đồng ý mạnh và có lý do; nếu chỉ đồng ý có điều kiện, nói *I tend to agree, although it depends on the context*.
 
-> Q: "Do you think traditional jobs will disappear in the future?"
-> "Some jobs **might** disappear as automation advances, but I think new types of work will also emerge. It's **possible** that roles requiring human creativity and emotional intelligence **could** become even more valuable."
+<!-- anchor: hedging-language.common-mistake.over-hedging -->
+### Lỗi 2: Rào đón quá nhiều làm ý mờ đi
 
-### would — Giả thuyết và suy đoán có điều kiện:
+- **Kém tự nhiên:** *It might possibly perhaps be the case that technology could potentially have some effects.*
+- **Đúng:** *Technology **may** have significant effects on mental health **in certain contexts**.*
+- **Vì sao:** Một hai hedge là đủ. Chồng nhiều hedge làm người đọc không biết bạn thật sự nghĩ gì.
 
-- "Better education **would** reduce inequality, at least in theory."
-- "If governments invested more, things **would** likely improve."
-- "I **would imagine** that most people feel this way."
+### Lỗi 3: Seem + V3
 
----
+- **Sai:** *The policy seems failed.*
+- **Đúng:** *The policy **seems to have failed**.* / ***It seems that** the policy has failed.*
+- **Vì sao:** Seem đi với to + V hoặc it seems that + mệnh đề.
 
-## PHẦN 2: ADVERBS — Đánh dấu mức độ chắc chắn
+### Lỗi 4: Be likely + V nguyên mẫu
 
-```
-[Subject] + probably/possibly/perhaps/presumably + [verb phrase]
-Perhaps/Possibly, [full sentence].
-```
+- **Sai:** *Prices are likely rise next year.*
+- **Đúng:** *Prices are **likely to rise** next year.*
+- **Vì sao:** Be likely cần to trước động từ.
 
-| Trạng từ | Mức độ chắc chắn | Ví dụ |
-|----------|-----------------|-------|
-| **certainly / definitely** | Nhấn mạnh sự chắc chắn | This will **certainly** continue. |
-| **probably** | Có khả năng cao theo người nói | This will **probably** continue. |
-| **likely** | Khá chắc | Change is **likely** to happen. |
-| **possibly / perhaps** | Khả năng chưa chắc chắn | **Perhaps** this will cause issues. |
-| **presumably** | Suy đoán từ bằng chứng | People are **presumably** more stressed. |
-| **conceivably** | Chỉ là lý thuyết | This **could conceivably** work. |
+### Lỗi 5: Modal + V chia
 
-### Trong câu trả lời:
+- **Sai:** *This may causes problems.*
+- **Đúng:** *This **may cause** problems.*
+- **Vì sao:** Sau modal luôn là V nguyên mẫu, dù chủ ngữ số ít.
 
-- "Technology will **probably** continue to change the workplace, though it's hard to predict the exact extent."
-- "**Perhaps** the most important factor is education — if people are better informed, they tend to make better decisions."
-- "Younger generations are **likely** more comfortable with change than older ones, though this is a generalisation."
+## Dùng trong IELTS
 
----
+### Writing Task 2 · nêu và giới hạn lập luận
 
-## PHẦN 3: CÁC CỤM EPISTEMIC — Thể hiện quan điểm có đánh dấu
+*Online learning **appears to** offer greater flexibility for working adults. Research **suggests that** remote students **tend to** perform as well as classroom students. However, this **may** not hold true for learners without reliable internet access.*
 
-Những cụm này báo hiệu rằng đây là **ý kiến của người nói**, không phải sự thật tuyệt đối:
+Kết luận: ***On balance**, a mixed approach **is likely to** be the most effective.*
 
-### Nhẹ nhàng (I think / I believe):
+### Writing Task 1 · khi số liệu chưa đủ để kết luận
 
-- "**I think** this is gradually changing."
-- "**I believe** remote work has long-term benefits, though I'm not certain."
-- "**I imagine** most people would agree, at least to some extent."
+- *The figures **suggest** a link between income and education level.*
+- *The data **may** reflect seasonal change rather than a long-term shift.*
 
-### Thận trọng hơn:
+<!-- anchor: hedging-language.ielts.part3-cautious-opinions -->
+### Speaking Part 3: nêu ý kiến thận trọng
 
-- "**I suspect** the situation is more complex than it first appears."
-- "**I would guess** that social media plays a significant role, though it's hard to measure."
-- "**I get the impression that** younger people are more optimistic about this."
+**Thay vì:** *Yes, technology is good for education.*
 
-### Mạnh hơn (nhấn vào sự không chắc):
+**Nói:** *Well, I think technology **tends to** be helpful for education, although it **depends on** how it's used. For very young children, too much screen time **might** actually do more harm than good.*
 
-- "**It's hard to say** for certain, but I think..."
-- "**I'm not entirely sure**, but it seems as though..."
-- "**I can't say for certain**, though my feeling is that..."
-
----
-
-## PHẦN 4: IMPERSONAL HEDGING — Khách quan hóa sự không chắc
-
-Thay vì nói "I think maybe...", bạn có thể dùng cấu trúc vô nhân xưng để nghe trang trọng và khách quan hơn:
-
-### It seems / It appears / It looks as though:
-
-- "**It seems** that many young people are delaying home ownership."
-- "**It appears** that remote work has both benefits and drawbacks."
-- "**It looks as though** the trend will continue for the foreseeable future."
-
-### There is/are + uncertain noun phrases:
-
-- "**There's a possibility** that technology could replace many manual jobs."
-- "**There's reason to believe** that education improves social mobility."
-- "**There's some evidence to suggest** that social media affects mental health."
-
-### Tend to (generalising without absolute claim):
-
-- "People **tend to** underestimate the time needed."
-- "Students **tend to** do better when they have a clear routine."
-- "It **tends to** depend on the individual."
-
----
-
-## PHẦN 5: DISTANCING — Nói về quan điểm của người khác
-
-Khi bạn không chắc hoặc muốn báo cáo một quan điểm mà không hoàn toàn cam kết:
-
-- "**Some people would argue** that social media has done more harm than good."
-- "**It could be argued** that this policy has had unintended consequences."
-- "**Many experts believe** this trend will continue, though there's debate on the extent."
-- "**It is sometimes claimed** that technology makes people less social — though I'm not sure I entirely agree."
-
----
+Nếu bạn hay lặp *I think*, xem thêm bài [Overusing "I think"](/grammar/error-clinic/overusing-i-think).
 
 <!-- anchor: hedging-language.ielts.expressing-uncertainty -->
-## PHẦN 6: KẾT HỢP — Câu trả lời Part 3 hoàn chỉnh
+### Speaking Part 3: câu trả lời hoàn chỉnh khi chưa chắc
 
-### Mẫu: Acknowledge uncertainty + give view + reason + qualify
+Mẫu: báo là chưa chắc, nêu ý kiến, đưa lý do, giới hạn lại.
 
-```
-[Uncertainty signal] + [your view]. [Reason/evidence]. [Qualifying remark].
-```
+*Q: What do you think will happen to traditional shops in the future?*
 
-> Q: "Do you think social media has had a positive or negative effect on society?"
-> "**That's a really difficult question** — I think the answer **probably** depends on how it's used. **It seems to me that** platforms like Instagram and TikTok **can** have a genuinely negative impact on self-esteem, particularly for younger users. **That said**, social media **might** also be a force for good in terms of connecting communities and spreading awareness. **I suspect** the long-term effects are something researchers are **still trying to** fully understand."
+*It's hard to say for certain, but I **would imagine** that many small shops will **probably** keep closing, especially those that don't adapt. Shops that offer an experience, not just products, **might** survive. **That said**, there's **also a possibility** that people will value in-person shopping more after years of buying everything online.*
 
-> Q: "What do you think will happen to traditional retail in the future?"
-> "**It's hard to say** with any certainty, but **I would imagine** that physical shops will **probably** continue to decline, especially those that **don't** adapt. **Presumably**, shops that offer an experience — not just products — **will** survive. But **there's also a possibility** that people **might** value in-person shopping more after years of buying everything online. **I'm genuinely not sure** which way it'll go."
+Đừng dừng ở *I don't know. It's difficult.* Hãy nói điều bạn nghĩ là khả năng cao nhất, rồi giới hạn nó.
 
----
+## Tự kiểm tra
 
-## Lỗi thường gặp
+<!-- learning-block: hedging-language-check-1 -->
 
-### Lỗi 1: Nói "I don't know" và dừng lại
+<!-- learning-block: hedging-language-check-2 -->
 
-- ❌ "I don't know. It's difficult."
-- ✅ "**That's a difficult one.** I think **it's possible that**... **though I'm not entirely sure** about the extent."
+<!-- learning-block: hedging-language-check-3 -->
 
-### Lỗi 2: Khẳng định quá mức — không có hedge
+**Câu 4. Viết lại cho thận trọng hơn mà vẫn rõ ý, viết ra giấy trước rồi mới đọc đáp án.**
 
-- ❌ "Technology will destroy all jobs."
-- ✅ "Technology **might** significantly reduce the number of certain jobs, **though it's likely** that new roles will also emerge."
+*Everyone prefers working from home.*
 
-### Lỗi 3: Quá nhiều "I think" (xem bài [Overusing "I think"](/grammar/error-clinic/overusing-i-think))
-
-- ❌ "I think... I think... I think..."
-- ✅ "I think... **It seems to me**... **I would imagine**... **There's reason to believe**..."
-
-### Lỗi 4: "Maybe" quá nhiều lần liên tiếp
-
-- ❌ "Maybe it's good. Maybe it's bad. Maybe the government should do something."
-- ✅ "The situation **is probably** mixed — **it seems** beneficial in some ways, but **there's also reason** to think it causes harm. **Perhaps** the most effective response would be at the policy level."
-
----
-
-## Tóm tắt nhanh
-
-```
-MODAL VERBS (khả năng):
-  might / could / may → "This might change."
-  would → "This would probably improve things."
-
-ADVERBS (mức độ chắc chắn):
-  probably → khá chắc
-  possibly / perhaps → ít chắc hơn
-  presumably → suy ra từ bằng chứng
-  likely → có khả năng
-
-EPISTEMIC PHRASES:
-  I think / I believe → hơi dè dặt
-  I suspect / I imagine / I get the impression → dè dặt vừa
-  I'm not entirely sure, but... → thừa nhận chưa chắc
-
-IMPERSONAL HEDGING:
-  It seems that / It appears that
-  There's a possibility that / There's reason to believe
-  It tends to... / It could be argued that...
-
-DISTANCING:
-  Some would argue... / It could be argued...
-  Many experts believe... / It is sometimes claimed...
-
-IELTS PART 3 PATTERN:
-  Hard claim → Hedge → Reason → Qualification
-  "Technology might reduce jobs, but new roles will likely emerge."
-```
+Đáp án gợi ý: ***Many** people **appear to** prefer working from home.* hoặc ***The majority of** people **seem to** prefer working from home* (chỉ dùng khi có số liệu cho thấy hơn một nửa).

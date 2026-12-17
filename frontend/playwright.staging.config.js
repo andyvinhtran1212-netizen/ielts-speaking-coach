@@ -61,17 +61,17 @@ module.exports = defineConfig({
       use: { ...devices['Desktop Chrome'], browserName: 'chromium' },
     },
     {
-      name: 'matrix-chromium-148-desktop',
+      name: 'matrix-chromium-159-desktop',
       testMatch: MATRIX_SPEC,
       use: { ...devices['Desktop Chrome'], browserName: 'chromium' },
     },
     {
-      name: 'matrix-webkit-26.4-desktop',
+      name: 'matrix-webkit-27.2-desktop',
       testMatch: MATRIX_SPEC,
       use: { ...devices['Desktop Safari'], browserName: 'webkit' },
     },
     {
-      name: 'matrix-webkit-26.4-iphone13',
+      name: 'matrix-webkit-27.2-iphone13',
       testMatch: MATRIX_SPEC,
       use: { ...devices['iPhone 13'], browserName: 'webkit' },
     },

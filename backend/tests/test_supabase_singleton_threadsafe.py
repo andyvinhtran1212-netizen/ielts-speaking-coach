@@ -5,7 +5,7 @@ auth/schema/default headers or closing it during requests is outside this
 contract. Replace only PostgREST's transport, as init_supabase_http_client does.
 
 ASYNCAUTH-0036 FR-009 (PC-J444): the flag-off auth reads rest on this file at
-httpx 0.27.2 / httpcore 1.0.9 / postgrest 2.28.3 / supabase 2.28.3, all pinned
+httpx 0.28.1 / httpcore 1.0.9 / postgrest 2.28.3 / supabase 2.28.3, all pinned
 in requirements.txt. Re-run it before merging any change to those versions.
 The second test drives the production transport (httpx -> httpcore pool,
 HTTP/1.1, real loopback sockets) against a local server.

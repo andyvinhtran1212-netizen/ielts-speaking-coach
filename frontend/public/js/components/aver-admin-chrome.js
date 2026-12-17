@@ -499,7 +499,7 @@ const NAV_GROUPS = [
           { slug: 'cohorts',          label: 'Lớp học',           href: '/admin/writing/cohorts' },
           { slug: 'queue',            label: 'Hàng chờ chấm',     href: '/admin/writing/queue' },
           { slug: 'regrade-requests', label: 'Yêu cầu chấm lại',   href: '/admin/writing/regrade-requests' },
-          { slug: 'instructor-queue', label: 'Hàng đợi Instructor', href: '/admin/writing/instructor-queue' },
+          { slug: 'instructor-queue', label: 'Hàng chờ giáo viên', href: '/admin/writing/instructor-queue' },
         ],
       },
       { section: 'mock-tests', label: 'Mock Test', href: '/admin/mock-tests', icon: 'clipboard',
@@ -863,6 +863,7 @@ export class AverAdminChrome extends HTMLElement {
       this._abortController.abort();
       this._abortController = null;
     }
+    this._unbindCuratedToggle();
     this._curatedAvailability = null;
   }
 
@@ -904,10 +905,33 @@ export class AverAdminChrome extends HTMLElement {
     document.head.appendChild(link);
   }
 
+  _unbindCuratedToggle() {
+    if (this._curatedDetails && this._curatedToggleHandler) {
+      this._curatedDetails.removeEventListener('toggle', this._curatedToggleHandler);
+    }
+    this._curatedDetails = null;
+    this._curatedToggleHandler = null;
+  }
+
   _updateCuratedAvailability() {
+    this._unbindCuratedToggle();
     const badge = this.shadowRoot?.querySelector('[data-curated-availability]');
     if (!badge) return;
     const signal = this._abortController?.signal;
+    const details = badge.closest('details');
+    const active = this._normalizeActive(this.getAttribute('active'));
+    // Defer the availability probe on non-Vocab pages while "Thí điểm & QA" stays
+    // collapsed so normal admin navigation never triggers unnecessary 503 probes.
+    const needed = !details || details.open || active === 'vocab' || Boolean(this._curatedAvailability);
+    if (!needed) {
+      const onToggle = () => {
+        if (details.open) this._updateCuratedAvailability();
+      };
+      this._curatedDetails = details;
+      this._curatedToggleHandler = onToggle;
+      details.addEventListener('toggle', onToggle);
+      return;
+    }
     let tries = 0;
     const tick = async () => {
       if (signal?.aborted || !this.isConnected || !badge.isConnected) return;

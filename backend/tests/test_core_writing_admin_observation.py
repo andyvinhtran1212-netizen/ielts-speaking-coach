@@ -106,7 +106,7 @@ async def run_action(action, w, monkeypatch):
             return await admin_writing.revoke_delivery(w.id, "auth")
         return await instructor.revoke_delivery(None, w.id, "auth")
     if action == "admin_deliver":
-        def deliver(*args):
+        def deliver(*args, **_kwargs):
             w.essay["status"] = "delivered"
             w.order.append("deliver")
             return {"ok": True, "reason": None}
@@ -179,7 +179,7 @@ async def test_unavailable_or_disabled_evidence_preserves_response(world, monkey
 @pytest.mark.parametrize("later_error", [False, True])
 async def test_bulk_records_prior_commits_once_after_all_writes(world, monkeypatch, later_error):
     other = uuid4()
-    def deliver(essay_id, method):
+    def deliver(essay_id, method, **_kwargs):
         world.order.append("deliver")
         if essay_id == str(other):
             if later_error:
@@ -229,7 +229,7 @@ async def test_instructor_ownership_denial_never_reads_evidence(world, monkeypat
 @pytest.mark.parametrize("reason,status", [("not_found", 404), ("not_reviewed", 409)])
 async def test_rejected_delivery_does_not_fabricate_outcome(world, monkeypatch, reason, status):
     monkeypatch.setattr(admin_writing, "_deliver_essay",
-                        lambda *args: {"ok": False, "reason": reason, "status": "graded"})
+                        lambda *args, **_kwargs: {"ok": False, "reason": reason, "status": "graded"})
     with pytest.raises(HTTPException) as exc:
         await admin_writing.mark_delivered(world.id, admin_writing.MarkDeliveredRequest(), "auth")
     assert exc.value.status_code == status
@@ -239,7 +239,7 @@ async def test_rejected_delivery_does_not_fabricate_outcome(world, monkeypatch, 
 @pytest.mark.asyncio
 async def test_bulk_all_skipped_has_no_observation(world, monkeypatch):
     monkeypatch.setattr(admin_writing, "_deliver_essay",
-                        lambda *args: {"ok": False, "reason": "not_reviewed", "status": "graded"})
+                        lambda *args, **_kwargs: {"ok": False, "reason": "not_reviewed", "status": "graded"})
     result = await admin_writing.bulk_mark_delivered(
         admin_writing.BulkMarkDeliveredRequest(essay_ids=[world.id]), "auth")
     assert result["delivered_count"] == 0
@@ -252,7 +252,7 @@ async def test_bulk_original_error_survives_evidence_outage(world, monkeypatch, 
     world.getter.side_effect = RuntimeError("PRIVATE_PAYLOAD")
     other = uuid4()
     failure = HTTPException(500, "original product error")
-    def deliver(essay_id, method):
+    def deliver(essay_id, method, **_kwargs):
         if essay_id == str(other):
             raise failure
         return {"ok": True}

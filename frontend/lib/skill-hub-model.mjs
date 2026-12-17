@@ -118,6 +118,23 @@ export function creditsEmpty(credits) {
   return Boolean(credits) && credits.metering === 'metered' && credits.total === 0;
 }
 
+/**
+ * What the Speaking/Writing hub says about AI credits (HUB-CREDITS-METERING-1,
+ * FR-116). Only a metered skill shows a balance or the out-of-credits notice;
+ * `not_metered` says practice does not use credits and shows no number;
+ * `unknown`, a missing block or any other skill says nothing.
+ * Returns `null` or `{ kind: 'count' | 'empty' | 'not_metered', total }`
+ * (`total` is `null` for `not_metered`).
+ */
+export function creditsLine(credits, skill) {
+  if (skill !== 'speaking' && skill !== 'writing') return null;
+  if (!credits || !Number.isInteger(credits.total)) return null;
+  if (credits.metering === 'not_metered') return { kind: 'not_metered', total: null };
+  if (credits.metering !== 'metered') return null;
+  if (credits.total === 0) return { kind: 'empty', total: 0 };
+  return credits.total > 0 ? { kind: 'count', total: credits.total } : null;
+}
+
 const SOURCE_COPY = {
   ai_instant: 'AI chấm, trả ngay',
   teacher_review: 'AI chấm, giáo viên duyệt rồi trả',
@@ -160,11 +177,16 @@ export function catalogMetaCopy(group) {
  * opens a Writing assignment at `/writing/dashboard?assignment_id=`).
  */
 const DEEP_LINK_PARAMS = ['assignment_id', 'essay_id', 'session_id'];
+const CLASSIC_TABS = new Set(['essays', 'prompt-bank']);
 
 export function wantsClassicView(search) {
   try {
     const params = new URLSearchParams(search || '');
-    return params.get('view') === 'all' || DEEP_LINK_PARAMS.some((key) => params.get(key));
+    return (
+      params.get('view') === 'all' ||
+      DEEP_LINK_PARAMS.some((key) => params.get(key)) ||
+      CLASSIC_TABS.has(params.get('tab') || '')
+    );
   } catch {
     return false;
   }

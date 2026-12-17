@@ -1,10 +1,8 @@
 ---
-title: Future Forms (will / be going to / Present Continuous)
+title: Future Forms — Nói về tương lai với will, be going to, Present Continuous
 slug: future-forms
 category: tenses
-summary: 'Tiếng Anh có nhiều cách diễn đạt tương lai — will, be going to, và Present Continuous — và mỗi cách mang một sắc thái nghĩa khác nhau. Biết chọn đúng giúp câu nói của bạn nghe tự nhiên và thuyết phục hơn hẳn trong IELTS Speaking.
-
-  '
+summary: 'Ba cách nói về tương lai hay dùng nhất: will cho quyết định ngay lúc nói và dự đoán theo ý kiến, be going to cho dự định có sẵn và dự đoán có dấu hiệu, Present Continuous cho việc đã hẹn. Chọn đúng giúp câu trả lời Speaking tự nhiên hơn.'
 level: intermediate
 tags:
 - tenses
@@ -28,7 +26,7 @@ compare_with:
 - present-continuous
 order: 6
 status: complete
-last_updated: 2026-04-13
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -51,430 +49,295 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: future-forms.will.spontaneous-decision
-    location: "### 1. will — Quyết định bộc phát (Spontaneous Decisions)"
+    location: '### Will: quyết định ngay lúc nói'
     type: section
   - id: future-forms.will.prediction
-    location: "### 2. will — Dự đoán (Predictions)"
+    location: '### Will: dự đoán theo ý kiến'
     type: section
   - id: future-forms.be-going-to.intention
-    location: "### 4. be going to — Kế hoạch / Dự định đã có sẵn (Plans & Intentions)"
+    location: '### Be going to: dự định đã có'
     type: section
   - id: future-forms.be-going-to.evidence-prediction
-    location: "### 5. be going to — Dự đoán có bằng chứng (Predictions with Evidence)"
+    location: '### Be going to: dự đoán có dấu hiệu'
     type: section
   - id: future-forms.present-continuous.arrangement
-    location: "### 6. Present Continuous — Lịch trình / Hẹn hò đã xác nhận (Arrangements)"
+    location: '### Present Continuous: việc đã hẹn, đã đặt'
     type: section
   - id: future-forms.common-mistake.will-overuse
-    location: "## Lỗi phổ biến của người Việt — \"Will\" overuse"
+    location: '### Lỗi 1: Dùng will cho mọi việc tương lai'
     type: pitfall
   - id: future-forms.compare-with.three-forms
-    location: "### Bảng so sánh tổng hợp"
+    location: '## So sánh ba cách nói'
     type: compare-with
 learning_blocks:
+  - id: future-forms-fig-structure
+    type: figure
+    figure: sentence-anatomy
+    title: Ba khung câu nói về tương lai
+    caption_vi: phần động từ là chỗ khác nhau giữa ba cách nói
+    alt_vi: Ba câu được tách thành chủ ngữ, động từ và phần còn lại. I'll get it dùng will cộng động từ nguyên mẫu. I'm going to apply for a scholarship dùng be going to cộng động từ nguyên mẫu. We're meeting the tutor at 3 tomorrow dùng be cộng V-ing.
+    lang: en
+    rows:
+      - formula: will + V nguyên mẫu
+        parts:
+          - text: I
+            role: S
+          - text: "'ll get"
+            role: V
+            label_vi: will + V
+          - text: it
+            role: O
+      - formula: am/is/are + going to + V nguyên mẫu
+        parts:
+          - text: I
+            role: S
+          - text: "'m going to apply"
+            role: V
+            label_vi: be going to + V
+          - text: for a scholarship
+            role: A
+      - formula: am/is/are + V-ing + mốc thời gian
+        parts:
+          - text: We
+            role: S
+          - text: "'re meeting"
+            role: V
+            label_vi: be + V-ing
+          - text: the tutor
+            role: O
+          - text: at 3 tomorrow
+            role: A
   - id: future-forms-choice
     type: visual
     variant: decision-tree
-    eyebrow: Choice map
-    title: Chọn future form theo bằng chứng và mức độ sắp xếp
+    eyebrow: Chọn nhanh
+    title: Chọn cách nói theo mức độ đã chuẩn bị
     items:
       - label: Quyết định ngay lúc nói?
         value: will
-      - label: Đã có ý định hoặc dấu hiệu?
+        note: The phone's ringing. I'll get it.
+      - label: Đã định từ trước, hoặc thấy dấu hiệu?
         value: be going to
-      - label: Đã chốt lịch với người khác?
+        note: I'm going to apply next year. Look at those clouds.
+      - label: Đã hẹn giờ, đã đặt vé với người khác?
         value: Present Continuous
-        note: meeting at 3 · flying on Friday
+        note: I'm meeting my tutor at 3. We're flying on Friday.
+  - id: future-forms-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hình thức hay gặp
+    alt_vi: Hai cặp câu sai và đúng. I'll call you when I will arrive sửa thành I'll call you when I arrive. I'm going study abroad sửa thành I'm going to study abroad.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I'll call you when I"
+          error: "will arrive"
+        right:
+          before: "I'll call you when I"
+          fix: "arrive"
+        reason_vi: Sau when, after, before, as soon as, until, mệnh đề nói về tương lai dùng hiện tại đơn (hoặc hiện tại hoàn thành khi nhấn mạnh việc xong trước), không dùng will.
+      - wrong:
+          before: "I'm"
+          error: "going study"
+          after: "abroad"
+        right:
+          before: "I'm"
+          fix: "going to study"
+          after: "abroad"
+        reason_vi: Be going to là một khung cố định, không bỏ to.
+  - id: future-forms-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Quyết định ngay lúc nói
+    prompt: "A: We've run out of milk. B: Oh, ___ get some on my way home."
+    options:
+      - text: I'll
+        feedback: Đúng. B vừa nghe tin và quyết định ngay, nên dùng will.
+      - text: I'm going to
+        feedback: Chưa phù hợp. Be going to cho thấy B đã định từ trước, trong khi "Oh," cho thấy B vừa mới biết.
+      - text: I going to
+        feedback: Sai hình thức. Be going to cần be (am/is/are).
+    correct_index: 0
+    kp_anchor: future-forms.will.spontaneous-decision
+  - id: future-forms-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Dự đoán có dấu hiệu
+    prompt: Look at that long queue! We ___ miss the start of the film.
+    options:
+      - text: will to
+        feedback: Sai hình thức. Sau will dùng động từ nguyên mẫu, không có to.
+      - text: are going to
+        feedback: Đúng. Hàng người dài trước mắt là dấu hiệu, nên dùng be going to.
+      - text: are missing
+        feedback: Chưa phù hợp. Present Continuous dùng cho việc đã hẹn, đã sắp xếp, không dùng cho dự đoán.
+    correct_index: 1
+    kp_anchor: future-forms.be-going-to.evidence-prediction
+  - id: future-forms-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Việc đã hẹn
+    prompt: I can't come on Friday afternoon. I ___ my dentist at 4.
+    options:
+      - text: am seeing
+        feedback: Đúng. Lịch hẹn đã đặt với người khác, có giờ cụ thể, nên dùng Present Continuous.
+      - text: will seeing
+        feedback: Sai hình thức. Sau will không dùng V-ing ở đây.
+      - text: am going see
+        feedback: Sai hình thức. Thiếu to trong be going to.
+    correct_index: 0
+    kp_anchor: future-forms.present-continuous.arrangement
+  - id: future-forms-transfer
+    type: transfer
+    eyebrow: Dùng trong IELTS Speaking
+    title: Kể kế hoạch cuối tuần cho tự nhiên
+    context: Speaking Part 1 · Plans for the weekend
+    before: This weekend I will go to my friend's birthday party, and I will buy a gift tomorrow.
+    after: This weekend I'm going to my friend's birthday party, so I'm going to buy a gift tomorrow.
+    tip: Việc đã hẹn dùng Present Continuous; việc đã định làm dùng be going to.
 ---
-
-<!-- learning-block: future-forms-choice -->
 
 <!-- anchor: future-forms.overview -->
 ## Tóm tắt
 
-Tiếng Anh không có một "thì tương lai" duy nhất — bạn cần chọn giữa **will**, **be going to**, và **Present Continuous** tuỳ theo *ý định là gì* (quyết định bộc phát, kế hoạch có sẵn, hay lịch trình cụ thể).
+Đọc bài này khi bạn hay dùng *will* cho mọi việc trong tương lai. Tiếng Việt chỉ cần "sẽ", còn tiếng Anh chọn cách nói theo mức độ đã chuẩn bị: quyết định ngay thì dùng **will**, đã định hoặc thấy dấu hiệu thì dùng **be going to**, đã hẹn giờ thì dùng **Present Continuous**.
 
-## Tại sao quan trọng
-
-Người học Việt Nam thường dùng **will** cho mọi tình huống tương lai — vì tiếng Việt chỉ cần thêm "sẽ" mà không cần phân biệt. Nhưng điều đó tạo ra câu nghe rất không tự nhiên:
-
-- ⚠️ Kém tự nhiên "I **will meet** my friend tomorrow at 6." *(Sai nếu đây là kế hoạch đã hẹn trước)*
-- ✅ "I**'m meeting** my friend tomorrow at 6." *(Lịch trình đã xếp — dùng Present Continuous)*
-
-Trong IELTS Speaking:
-
-- **Part 1:** "What are your plans for the weekend?" → Cần *be going to* hoặc Present Continuous, không phải *will*
-- **Part 2:** Nói về kế hoạch tương lai → phân biệt giữa dự định và lịch trình
-- **Part 3:** Dự đoán xu hướng → *will* là lựa chọn tự nhiên
-
-## Định nghĩa
-
-| Dạng | Ý nghĩa cốt lõi |
-|------|----------------|
-| **will** | Quyết định bộc phát / dự đoán / lời hứa / đề nghị |
-| **be going to** | Kế hoạch / dự định đã có sẵn / dự đoán có bằng chứng |
-| **Present Continuous** | Lịch trình, hẹn hò, sắp xếp cụ thể đã được xác nhận |
+<!-- learning-block: future-forms-fig-structure -->
 
 ## Cấu trúc
 
-### will
-
 ```
-Subject + will + V (nguyên thể)
-Subject + will not (won't) + V
-Will + Subject + V...?
+will + V nguyên mẫu                       I will help. / I won't tell anyone.
+am / is / are + going to + V nguyên mẫu   She is going to move to Hue.
+am / is / are + V-ing (+ mốc thời gian)   They are leaving at 6 tomorrow.
 ```
 
-- I **will call** you later.
-- She **won't be** at the meeting.
-- **Will** you **help** me with this?
+Câu hỏi đưa will hoặc am/is/are lên đầu: *Will you help? · Are you going to apply? · Are you working tomorrow?* Phủ định thêm not ngay sau chữ đó: *won't help · isn't going to apply · aren't working*.
 
-### be going to
-
-```
-Subject + am/is/are + going to + V (nguyên thể)
-Subject + am/is/are + not + going to + V
-Am/Is/Are + Subject + going to + V...?
-```
-
-- I**'m going to study** harder this year.
-- They**'re not going to renovate** the office.
-- **Is** she **going to apply** for that position?
-
-### Present Continuous (for future)
-
-```
-Subject + am/is/are + V-ing (+ future time expression)
-```
-
-- I**'m meeting** Dr. Nguyen at 3 o'clock.
-- We**'re flying** to Singapore next Monday.
-- They**'re having** dinner with us tonight.
-
-> **Lưu ý quan trọng:** Present Continuous cho tương lai luôn đi kèm với **thời gian cụ thể** hoặc **ngữ cảnh rõ ràng** là tương lai — nếu không sẽ nhầm với hành động đang xảy ra.
-
-## Cách dùng phổ biến
+## Sáu cách dùng
 
 <!-- anchor: future-forms.will.spontaneous-decision -->
-### 1. will — Quyết định bộc phát (Spontaneous Decisions)
+### Will: quyết định ngay lúc nói
 
-Bạn **quyết định ngay tại lúc nói** — chưa có kế hoạch trước:
-
-- A: The phone is ringing. B: I**'ll get** it! *(Vừa nghe chuông, lập tức quyết định)*
-- A: We've run out of milk. B: Don't worry, I**'ll buy** some on my way home.
-- A: Can someone help me? B: I**'ll do** it.
-
-**Dấu hiệu:** Không có kế hoạch trước; quyết định được đưa ra ngay tại thời điểm nói.
+- *The phone's ringing. I'll get it.*
+- *"This bag is heavy." "I'll carry it for you."*
 
 <!-- anchor: future-forms.will.prediction -->
-### 2. will — Dự đoán (Predictions)
+### Will: dự đoán theo ý kiến
 
-Khi bạn **dự đoán điều gì đó** dựa trên ý kiến, niềm tin, hoặc kinh nghiệm:
+Dự đoán dựa vào suy nghĩ, kinh nghiệm, thường đi với *I think, probably, I'm sure*:
 
-- I think technology **will transform** the way we work.
-- He **won't pass** the exam if he doesn't study.
-- By 2050, renewable energy **will replace** fossil fuels as the primary energy source.
-- I don't think she **will be** happy with this decision.
+- *I think prices **will** rise again next year.*
+- *She'll **probably** pass. She's been studying hard.*
 
-**Dấu hiệu:** Thường đi với *I think, I believe, I expect, probably, perhaps, I'm sure, I doubt*.
+### Will: lời hứa và sự từ chối
 
-### 3. will — Lời hứa, Đề nghị, Yêu cầu (Promises / Offers / Requests)
-
-- I **will always support** you. *(Lời hứa)*
-- **Will** you **help** me carry this? *(Yêu cầu lịch sự)*
-- I**'ll make** you a cup of tea. *(Đề nghị)*
+- *I **won't** tell anyone, I promise.*
+- *My laptop **won't** start.* (máy "không chịu" khởi động)
 
 <!-- anchor: future-forms.be-going-to.intention -->
-### 4. be going to — Kế hoạch / Dự định đã có sẵn (Plans & Intentions)
+### Be going to: dự định đã có
 
-Bạn **đã quyết định trước** — kế hoạch tồn tại trong đầu trước khi nói:
+Quyết định đã có từ trước lúc nói:
 
-- I**'m going to apply** for a scholarship next year. *(Đã có kế hoạch)*
-- She**'s going to quit** her job and start her own business.
-- We**'re going to redecorate** the living room this summer.
-- I**'m going to study** abroad — I've already started looking at universities.
-
-**Dấu hiệu:** Thường đi với *next year, this summer, soon* + đã có ý định từ trước; câu trả lời cho "What are your plans?"
+- *I'm **going to** apply for a master's programme next year.*
+- *We're **going to** repaint the living room in the summer.*
 
 <!-- anchor: future-forms.be-going-to.evidence-prediction -->
-### 5. be going to — Dự đoán có bằng chứng (Predictions with Evidence)
+### Be going to: dự đoán có dấu hiệu
 
-Khi bạn **nhìn thấy bằng chứng ngay trước mắt** và dự đoán điều sắp xảy ra:
+Thấy bằng chứng ngay lúc này:
 
-- Look at those clouds — it**'s going to rain**. *(Nhìn thấy mây → sắp mưa)*
-- She's not feeling well — I think she**'s going to be** sick.
-- Be careful — you**'re going to spill** that!
-- The team is playing terribly — they**'re going to lose** this match.
-
-**Dấu hiệu:** Có bằng chứng cụ thể trước mắt làm cơ sở dự đoán.
+- *Look at those dark clouds. It's **going to** rain.*
+- *The score is 3-0 with five minutes left. They're **going to** win.*
 
 <!-- anchor: future-forms.present-continuous.arrangement -->
-### 6. Present Continuous — Lịch trình / Hẹn hò đã xác nhận (Arrangements)
+### Present Continuous: việc đã hẹn, đã đặt
 
-Khi bạn **đã sắp xếp cụ thể** với người khác — có lịch, có địa điểm, hai bên đều biết:
+Đã thống nhất với người khác hoặc đã đặt vé, đặt lịch, thường có thời gian cụ thể:
 
-- I**'m having** lunch with my manager tomorrow. *(Đã hẹn với sếp)*
-- We**'re flying** to Da Nang on Friday morning. *(Đã đặt vé)*
-- She**'s starting** her new job on Monday. *(Đã ký hợp đồng)*
-- They**'re getting** married in June. *(Đã định ngày cưới)*
+- *I'm **meeting** my tutor at 3 tomorrow.*
+- *We're **flying** to Da Nang on Friday.*
 
-**Dấu hiệu:** Thường có thời gian cụ thể (*tomorrow, on Friday, at 3pm*); liên quan đến sắp xếp với người khác.
-
-## Dấu hiệu nhận biết
-
-| Dạng | Dấu hiệu thường gặp |
-|------|---------------------|
-| **will** | I think..., I believe..., probably, perhaps, I'm sure..., I doubt..., I promise..., I'll + quyết định ngay lúc nói |
-| **be going to** | I've decided..., I've been planning..., I intend to..., My plan is..., câu trả lời cho "What are your plans?" |
-| **Present Continuous** | tomorrow, next week, on [day], at [time], tonight + đã có sắp xếp cụ thể |
-
-## Ví dụ
-
-### Ví dụ so sánh ba dạng trong cùng ngữ cảnh
-
-**Tình huống:** Kỳ nghỉ sắp tới
-
-- "I**'ll go** to the beach." *(Bộc phát — vừa nghĩ ra)*
-- "I**'m going to go** to the beach." *(Đã có kế hoạch, đã quyết định trước)*
-- "I**'m going** to the beach this Saturday." *(Đã sắp xếp chuyến đi; câu không cho biết đã đặt phòng hay mua vé)*
-
-**Tình huống:** Cửa hàng vừa hết đồ bạn muốn mua
-
-- "I**'ll try** the shop on the other street." *(Quyết định ngay bây giờ)*
-- "I**'m going to order** it online — I've already found a cheaper seller." *(Đã định từ trước)*
-
-### Ví dụ giao tiếp
-
-- A: What are you doing this weekend?
-- B: I**'m visiting** my grandparents on Saturday. On Sunday, I think I**'ll just relax** at home — I haven't decided yet.
-
-- A: Have you made any plans for after graduation?
-- B: Yes, I**'m going to take** a gap year and travel around Southeast Asia. I**'ve already saved** some money for it.
-
-- A: The traffic is terrible today.
-- B: I know. We**'re going to be** late. I**'ll call** them and let them know.
-
-### Ví dụ IELTS
-
-**(Speaking Part 1)** "I**'m visiting** my family in Hue next month — we**'re going to celebrate** my grandmother's birthday. I**'ll probably** take the train as it's more relaxing than flying."
-
-**(Speaking Part 2)** "I**'m going to** save up and travel to Europe after I finish my degree. It**'s been** my dream for a long time. I**'ve already started** researching itineraries, and I**'m thinking of** visiting at least five countries."
-
-**(Speaking Part 3)** "I think technology **will continue to** transform the workplace over the coming decades. Remote work **will likely become** the norm rather than the exception. However, I believe face-to-face interaction **will always have** a place — it**'s going to be** a question of balance."
-
-## Lỗi thường gặp
-
-### Lỗi 1: Dùng "will" cho mọi tình huống tương lai
-
-- ⚠️ Kém tự nhiên: "What **will** you do this weekend?" *(Câu hỏi về kế hoạch đã có)*
-- ✅ ĐÚNG: "What **are** you **doing** this weekend?" *(Hỏi về lịch trình)*
-- ✅ ĐÚNG: "What **are** you **going to do** this weekend?" *(Hỏi về kế hoạch)*
-
-- ⚠️ Kém tự nhiên: "I **will meet** my friend at 7 tonight." *(Đã hẹn trước)*
-- ✅ ĐÚNG: "I**'m meeting** my friend at 7 tonight."
-
-- **TẠI SAO:** Tiếng Việt dùng "sẽ" cho mọi tình huống, nhưng tiếng Anh phân biệt rõ ràng. Người bản ngữ sẽ nghe ra sự không tự nhiên ngay lập tức.
-
-### Lỗi 2: Nhầm giữa quyết định bộc phát và kế hoạch có sẵn
-
-**Tình huống:** Bạn của bạn vừa nói sẽ dọn nhà và bạn quyết định đến giúp:
-
-- ❌ SAI: "I**'m going to help** you." *(Ngụ ý bạn đã có kế hoạch này từ trước)*
-- ✅ ĐÚNG: "I**'ll help** you." *(Quyết định ngay lúc nghe — will)*
-
-**Tình huống:** Bạn đã có kế hoạch từ tuần trước:
-
-- ❌ SAI: "I**'ll go** to the gym tomorrow." *(Ngụ ý vừa quyết định bây giờ)*
-- ✅ ĐÚNG: "I**'m going to go** to the gym tomorrow." *(Đã có kế hoạch)*
-
-### Lỗi 3: Dùng "will" thay Present Continuous cho lịch trình cố định
-
-- ⚠️ KÉM TỰ NHIÊN: "I will fly to Singapore next Monday morning." (không sai ngữ pháp)
-- ✅ ĐÚNG: "I**'m flying** to Singapore next Monday morning."
-- **TẠI SAO:** Khi đề cập đến lịch trình đã xác nhận cụ thể (vé đã mua, lịch đã đặt), Present Continuous tự nhiên hơn nhiều.
-
-### Lỗi 4: Nhầm "be going to" với Present Continuous
-
-- "I**'m going to meet** John tomorrow." → Kế hoạch/dự định
-- "I**'m meeting** John tomorrow at 3pm at the café." → Lịch trình cụ thể đã xác nhận
-
-Trong thực tế giao tiếp, hai dạng này đôi khi dùng thay thế nhau được, nhưng Present Continuous nhấn mạnh tính cụ thể và đã xác nhận hơn.
-
-### Lỗi 5: Thiếu "to" trong "be going to"
-
-- ❌ SAI: I**'m going study** harder.
-- ✅ ĐÚNG: I**'m going to study** harder.
-- **TẠI SAO:** "Going to" là cụm cố định — không bao giờ bỏ "to".
-
-### Lỗi 6: Dùng "will" trong mệnh đề thời gian
-
-- ❌ SAI: I**'ll call** you when I **will arrive**.
-- ✅ ĐÚNG: I**'ll call** you when I **arrive**. *(Mệnh đề after/when/before/as soon as → Present Simple)*
-- **TẠI SAO:** Sau "when, after, before, as soon as, until, by the time" khi nói về tương lai, mệnh đề phụ dùng **Present Simple** (hoặc Present Perfect), không dùng "will".
-
-## Lỗi phổ biến của người Việt — "Will" overuse
-
-<!-- anchor: future-forms.common-mistake.will-overuse -->
-
-Người học VN coi "sẽ" = "will" mặc định. Kết quả: dùng "will" cho MỌI tương lai, kể cả khi ngữ cảnh cần "be going to" hoặc present continuous.
-
-**3 cảnh điển hình "will" sai:**
-
-### 1. Kế hoạch/dự định đã có trước → dùng "be going to"
-
-❌ "Tomorrow I will visit my grandmother." (đã quyết định từ trước)
-✅ "Tomorrow I'm going to visit my grandmother." / "Tomorrow I'm visiting my grandmother." (arrangement)
-
-### 2. Dự đoán có bằng chứng hiện tại → dùng "be going to"
-
-*(nhìn mây đen):* ❌ "It will rain." → ✅ "It's going to rain." (có evidence — mây đen)
-
-### 3. Lịch hẹn đã sắp xếp → dùng present continuous
-
-⚠️ Kém tự nhiên "I will meet Sarah at 6pm tomorrow." (nếu đã hẹn)
-✅ "I'm meeting Sarah at 6pm tomorrow."
-
-**"Will" thực sự đúng khi:**
-
-- Quyết định ngay tại thời điểm nói: *(phone rings)* "I'll get it."
-- Prediction không có evidence cụ thể: "I think it will be cold next week."
-- Promises, offers, threats: "I'll help you with that."
-
-**IELTS Part 2 (Describe a future plan):** Dùng kết hợp — "I'm going to" cho plan; "I'm hoping to" cho hope; "I'll probably" cho dự đoán chưa chắc chắn. KHÔNG dùng "I will" cho mọi câu.
-
-## So sánh với
+Lịch chạy cố định của tàu xe, lớp học thì dùng hiện tại đơn: *The train **leaves** at 6.15.*
 
 <!-- anchor: future-forms.compare-with.three-forms -->
-### Bảng so sánh tổng hợp
+## So sánh ba cách nói
 
-| | will | be going to | Present Continuous |
-|--|------|-------------|-------------------|
-| **Khi nào dùng** | Quyết định bộc phát; dự đoán; lời hứa/đề nghị | Kế hoạch/dự định đã có; dự đoán có bằng chứng | Lịch trình đã xác nhận với người khác |
-| **Đã quyết định chưa?** | Vừa quyết định ngay lúc nói | Đã quyết định trước | Đã sắp xếp và xác nhận |
-| **Ví dụ** | "I'll answer the door." | "I'm going to learn to drive." | "I'm seeing the doctor at 10." |
-| **Tín hiệu** | I think, probably, I promise | I've decided, I plan to | tomorrow, on Friday, at [time] |
-| **Ngữ cảnh IELTS** | Dự đoán xu hướng (Part 3) | Nói về kế hoạch cá nhân (Part 1, 2) | Lịch cụ thể trong tương lai |
+<!-- learning-block: future-forms-choice -->
 
-### Khi nào hai dạng thay thế nhau được
+Cùng một việc "tối nay đi xem phim", ba cách nói cho người nghe ba thông tin khác nhau:
 
-**will & be going to:** Đôi khi hoán đổi được trong câu dự đoán (will là tự nhiên hơn cho dự đoán không có bằng chứng trực tiếp):
+| Câu | Người nghe hiểu |
+|-----|-----------------|
+| *I'll go to the cinema tonight.* | Bạn vừa quyết định xong. |
+| *I'm going to go to the cinema tonight.* | Bạn đã định từ trước. |
+| *I'm going to the cinema with Lan tonight.* | Đã hẹn với Lan, có thể đã mua vé. |
 
-- "I think it **will rain** later." *(will — dự đoán chung)*
-- "Look at those clouds — it**'s going to rain**." *(going to — có bằng chứng)*
+Cả ba câu đều đúng ngữ pháp. Chọn sai thường chỉ làm câu **kém tự nhiên**, không làm câu sai.
 
-**be going to & Present Continuous:** Đôi khi hoán đổi được cho kế hoạch đã xác nhận:
+## Lỗi người Việt hay gặp
 
-- "I**'m going to see** him tomorrow." *(dự định)*
-- "I**'m seeing** him tomorrow at noon." *(lịch trình cụ thể — tự nhiên hơn với thời gian cụ thể)*
+<!-- anchor: future-forms.common-mistake.will-overuse -->
+### Lỗi 1: Dùng will cho mọi việc tương lai
 
-## Lưu ý cho người học Việt Nam
+- **Kém tự nhiên:** *What will you do this weekend?* (khi hỏi kế hoạch đã có)
+- **Đúng:** *What **are** you **doing** this weekend?* / *What **are** you **going to do** this weekend?*
+- **Vì sao:** "Sẽ" trong tiếng Việt dùng cho mọi trường hợp. Trong tiếng Anh, hỏi về kế hoạch hay lịch hẹn thì người bản ngữ thường dùng be going to hoặc Present Continuous. Câu với will không sai, nhưng nghe như bạn đang hỏi về một quyết định chưa có.
 
-Tiếng Việt dùng "sẽ" cho tất cả: "Tôi **sẽ** gặp anh ấy." — không phân biệt bộc phát, kế hoạch, hay lịch trình.
+### Lỗi 2: Dùng will sau when, after, before
 
-Tiếng Anh phân biệt rõ dựa trên **quá trình quyết định**:
+- **Sai:** *I'll call you when I will arrive.*
+- **Đúng:** *I'll call you when I **arrive**.*
+- **Vì sao:** Mệnh đề thời gian nói về tương lai dùng hiện tại đơn (hoặc hiện tại hoàn thành: *after I've finished*).
 
-**Mẹo quyết định nhanh:**
+### Lỗi 3: Bỏ to hoặc bỏ be trong be going to
 
-1. **Vừa quyết định ngay lúc nói?** → **will**
-   - "A: There's no sugar." B: "I'**ll get** some." *(Vừa nghĩ ra)*
+- **Sai:** *I'm going study abroad.* / *I going to study abroad.*
+- **Đúng:** *I'm **going to** study abroad.*
+- **Vì sao:** Khung đủ là am/is/are + going to + V nguyên mẫu. Khi nói nhanh, *going to* nghe như "gonna", nhưng khi viết phải đủ chữ.
 
-2. **Đã có kế hoạch/dự định từ trước?** → **be going to**
-   - "I**'m going to study** medicine." *(Đã quyết định trước)*
+<!-- learning-block: future-forms-fig-errors -->
 
-3. **Đã sắp xếp cụ thể với người khác, có thời gian/địa điểm?** → **Present Continuous**
-   - "I**'m having** dinner with her at 7." *(Đã hẹn ăn tối; chưa biết có đặt nhà hàng hay không)*
+### Lỗi 4: Thêm to sau will
 
-4. **Dự đoán về tương lai (không có bằng chứng trực tiếp)?** → **will**
-   - "I think prices **will continue** to rise."
+- **Sai:** *I will to help you with the project.*
+- **Đúng:** *I **will help** you with the project.*
+- **Vì sao:** Will là động từ khuyết thiếu, theo sau là động từ nguyên mẫu không có to.
 
-5. **Dự đoán dựa trên bằng chứng thấy ngay trước mắt?** → **be going to**
-   - "He**'s going to faint** — look at his face!"
+## Dùng trong IELTS
 
-## Ứng dụng trong IELTS
+### Speaking Part 1 · kế hoạch cá nhân
 
-### IELTS Speaking — Mẫu câu hữu ích
+- *"Any plans for the weekend?" "I'm meeting a few friends on Saturday, and on Sunday I'm going to clean my room at last."*
 
-**Nói về kế hoạch cá nhân (Part 1 & 2):**
+<!-- learning-block: future-forms-transfer -->
 
-- "I**'m planning to** / I**'m going to** take a gap year after graduation."
-- "I**'ve been thinking about** changing careers, and I**'m going to** start taking evening classes."
-- "As for this weekend, I**'m visiting** my family — we**'re celebrating** my mother's birthday."
+### Speaking Part 3 · dự đoán
 
-**Đưa ra dự đoán (Part 3):**
+- *I think more people **will** work from home, but offices probably **won't** disappear completely.*
+- *With so many new apartments, the city centre **is going to** get even more crowded.*
 
-- "I think remote work **will become** increasingly common over the next decade."
-- "It**'s likely that** technology **will replace** many routine jobs."
-- "I believe attitudes **will gradually shift** as the next generation grows up."
-- "Whether or not this **will happen** depends largely on government policy."
+### Writing Task 1 · số liệu dự báo
 
-**Nói về quyết định bộc phát (tự nhiên trong hội thoại):**
+Biểu đồ có năm tương lai thì dùng will hoặc các cụm dự báo như *is expected to, is predicted to*; be going to nghe khẩu ngữ nên ít dùng trong bài viết học thuật:
 
-- "Actually, that**'s** a great point — I**'ll think** about that more carefully."
-- "I hadn't considered that — I**'ll look** into it."
+- *The number of electric cars **is expected to** reach 5 million by 2040.*
+- *Coal consumption **will** continue to fall over the period.*
 
-### IELTS Writing — Future Forms
+## Tự kiểm tra
 
-- "**It is predicted that** global temperatures **will rise** by 2°C by the end of the century."
-- "Governments **will need to** invest significantly in renewable infrastructure."
-- "**Unless** action is taken now, pollution **will continue** to worsen."
-- "The policy **is due to come** into effect next year." *(Formal alternative)*
+<!-- learning-block: future-forms-check-1 -->
 
-## Bài tập luyện
+<!-- learning-block: future-forms-check-2 -->
 
-### Chọn đúng dạng
+<!-- learning-block: future-forms-check-3 -->
 
-1. A: We've run out of coffee. B: That's fine — I _____ (go) and buy some. *(Quyết định bộc phát)*
-2. I _____ (study) medicine — I've already applied to three universities.
-3. Look at that car! It _____ (crash) into the wall!
-4. I _____ (meet) Anna at the airport tomorrow at 6am. *(Đã hẹn và xác nhận)*
-5. I think the economy _____ (improve) next year.
-6. A: The phone's ringing! B: I _____ (get) it.
-7. What _____ you _____ (do) next summer? *(Hỏi về kế hoạch đã có)*
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Sửa lỗi
+*I'll tell you the result as soon as I will get it.*
 
-1. Tomorrow I meet my dentist at 9. *(Đã hẹn)*
-2. When I will arrive, I'll call you.
-3. She's go to start a new job next month.
-4. I'm going study law at university.
-5. I will probably go to the gym tomorrow. *(Đã có kế hoạch)*
-
-### Dùng đúng dạng để trả lời
-
-1. "What are your plans for after you finish studying?"
-2. "Will the weather be good this weekend?" *(Nhìn thấy bầu trời xanh)*
-3. "Can anyone help me move this table?" *(Quyết định ngay)*
-
-### Đáp án
-
-**Chọn đúng dạng:**
-
-1. **I'll go** (quyết định bộc phát)
-2. **I'm going to study** (kế hoạch đã có)
-3. **It's going to crash** (bằng chứng trực tiếp)
-4. **I'm meeting** (lịch trình đã xác nhận)
-5. **will improve** (dự đoán chung)
-6. **I'll get** (quyết định bộc phát)
-7. **are you going to do** (hỏi kế hoạch đã có)
-
-**Sửa lỗi:**
-
-1. "Tomorrow I**'m meeting** my dentist at 9." (lịch trình đã xác nhận)
-2. "When I **arrive**, I'll call you." (mệnh đề "when" → Present Simple)
-3. "She**'s going to** start a new job." (going to, không phải go to)
-4. "I**'m going to study** law." (thiếu "to")
-5. "I**'m going to go** to the gym tomorrow." (kế hoạch đã có → going to tự nhiên hơn)
-
-**Trả lời:**
-
-1. "I'm going to look for a job in marketing — I've already sent out a few applications."
-2. "Yes, look at that clear blue sky — it's going to be lovely."
-3. "Sure, I'll help you!"
-
-## Tóm tắt nhanh
-1. **will** = quyết định bộc phát + dự đoán (không có bằng chứng) + lời hứa/đề nghị
-2. **be going to** = kế hoạch đã có trước + dự đoán có bằng chứng trực tiếp
-3. **Present Continuous** = lịch trình đã xác nhận với người khác (thường có thời gian cụ thể)
-4. Người Việt hay sai: dùng *will* cho mọi thứ → luyện nhận ra "đã quyết định chưa?"
-5. Mệnh đề "when/after/before/as soon as" → **không dùng will** → dùng Present Simple
-6. "be **going to**" → không bao giờ bỏ "to"
+Đáp án: *I'll tell you the result as soon as I **get** it.* Sau *as soon as*, mệnh đề nói về tương lai dùng hiện tại đơn.

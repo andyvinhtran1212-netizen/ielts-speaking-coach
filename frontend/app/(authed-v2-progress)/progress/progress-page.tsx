@@ -5,8 +5,7 @@
 // - One row per skill: work done, latest result under FR-077, and a link to the
 //   history page that already exists. Only existing APIs are read (see
 //   `lib/progress-model.mjs`); each source is read on its own, so one failure
-//   marks only that row. Reading has no learner history API yet, so its row
-//   says so and links to the Reading page instead of showing a number.
+//   marks only that row. Listening and Reading read `GET /api/student/skill-hub`.
 // - Goal band and exam date are edited here and saved through
 //   `PATCH /auth/profile`, the same place "Lần đầu vào" and Today use. When the
 //   `profile_update` kill switch answers 503 `feature_disabled`, the two fields
@@ -14,7 +13,7 @@
 // - FR-087: when G04's `GET /api/me/courses` sends `content_visible_until`,
 //   the cut-off line is shown; a 410 `content_expired` on a row says "Bài này
 //   đã hết thời hạn xem." without an error code.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -27,42 +26,52 @@ import { getBrowserJson, patchBrowserJsonAt } from '@/lib/browser-api';
 import { contentVisibleLine, formatVnDate, normalizeMyCourses } from '@/lib/account-model.mjs';
 import {
   goalFromMe,
+  grammarRow,
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  mockOverallLine,
+  readingRow,
   speakingRow,
   vocabRow,
   writingRow,
   type SkillFacts,
 } from '@/lib/progress-model.mjs';
+import { SKILL_HUB_HREFS } from '@/lib/skill-hub-model.mjs';
 import { START_BANDS } from '@/lib/start-flow-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import styles from './progress.module.css';
 
-type SkillId = 'speaking' | 'writing' | 'listening' | 'vocab';
+type SkillId = 'speaking' | 'writing' | 'listening' | 'reading' | 'vocab' | 'grammar';
 type RowState =
   | { kind: 'loading' }
   | { kind: 'ready'; facts: SkillFacts }
   | { kind: 'error'; expired: boolean };
 
-type SkillPath = '/sessions' | '/api/writing/my-essays' | '/api/listening/overview' | '/api/quiz/progress';
+type SkillPath =
+  | '/sessions'
+  | '/api/writing/my-essays'
+  | '/api/student/skill-hub'
+  | '/api/quiz/progress';
 type Skill = {
   id: SkillId; name: string; path: SkillPath; query: Record<string, string> | null;
   build: (raw: unknown) => SkillFacts | null; href: string | null; linkLabel: string;
 };
 
 const SKILLS: readonly Skill[] = [
-  { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking', today: null }), linkLabel: 'Xem lịch sử Speaking' },
+  { id: 'speaking', name: 'Speaking', path: '/sessions', query: { status: 'completed', page: '1', page_size: '5' }, build: speakingRow, href: liveHref({ href: '/speaking#history', today: null }), linkLabel: 'Lịch sử buổi luyện' },
   { id: 'writing', name: 'Writing', path: '/api/writing/my-essays', query: null, build: writingRow, href: liveHref({ href: '/writing/dashboard', today: null }), linkLabel: 'Xem bài Writing' },
-  { id: 'listening', name: 'Listening', path: '/api/listening/overview', query: null, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
+  { id: 'listening', name: 'Listening', path: '/api/student/skill-hub', query: { skill: 'listening' }, build: listeningRow, href: liveHref({ href: '/listening', today: null }), linkLabel: 'Xem Listening' },
+  { id: 'reading', name: 'Reading', path: '/api/student/skill-hub', query: { skill: 'reading' }, build: readingRow, href: liveHref({ href: SKILL_HUB_HREFS.reading, today: '/reading/test' }), linkLabel: 'Mở Reading' },
   { id: 'vocab', name: 'Từ vựng', path: '/api/quiz/progress', query: { skill_area: 'vocab' }, build: vocabRow, href: liveHref({ href: '/vocabulary/hub', today: null }), linkLabel: 'Xem Từ vựng' },
+  { id: 'grammar', name: 'Grammar', path: '/api/quiz/progress', query: { skill_area: 'grammar' }, build: grammarRow, href: liveHref({ href: '/quiz/progress?skill_area=grammar', today: '/grammar/exercises' }), linkLabel: 'Xem Grammar' },
 ];
-const READING = liveHref({ href: '/reading/test', today: '/reading' });
 
+const TARGET_BAND_HINT = 'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.';
 const BAND_OPTIONS = [{ value: '', label: 'Chưa đặt' }, ...START_BANDS.map((b) => ({ value: b, label: b }))];
 const INITIAL_ROWS: Record<SkillId, RowState> = {
-  speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, vocab: { kind: 'loading' },
+  speaking: { kind: 'loading' }, writing: { kind: 'loading' }, listening: { kind: 'loading' }, reading: { kind: 'loading' }, vocab: { kind: 'loading' }, grammar: { kind: 'loading' },
 };
 
 function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
@@ -91,25 +100,32 @@ function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
 
 type GoalMode = 'edit' | 'locked';
 
-function GoalBlock({ me }: { me: unknown }) {
+function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: unknown) => void }) {
   const dateId = useId();
+  const lockedHintId = useId();
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
   const [examDate, setExamDate] = useState(saved.examDate);
   const [mode, setMode] = useState<GoalMode>('edit');
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<'saved' | 'kept' | 'reload' | 'error' | null>(null);
+  const [note, setNote] = useState<'saved' | 'kept' | 'invalid_date' | 'reload' | 'error' | null>(null);
 
-  // PATCH /auth/profile ignores null fields, so an emptied band or date cannot
-  // be cleared there: send only real values, then show what the server holds
-  // (canonical reconcile), and say so when an emptied field was kept.
+  // PATCH /auth/profile clears exam_date when given null while ignoring null
+  // target_band, so send exam_date: null only when intentionally emptied (never
+  // when the browser reports validity.badInput for a partial/invalid date).
   const save = useCallback(async () => {
     if (busy) return;
+    if (dateInputRef.current?.validity?.badInput) {
+      setNote('invalid_date');
+      return;
+    }
     setBusy(true);
     setNote(null);
-    const body: { target_band?: number; exam_date?: string } = {};
+    const body: { target_band?: number; exam_date?: string | null } = {};
     if (START_BANDS.includes(band)) body.target_band = Number(band);
     if (/^\d{4}-\d{2}-\d{2}$/.test(examDate)) body.exam_date = examDate;
+    else if (!examDate && saved.examDate) body.exam_date = null;
     try {
       if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
@@ -119,18 +135,20 @@ function GoalBlock({ me }: { me: unknown }) {
       return;
     }
     try {
-      const canonical = goalFromMe(await getCurrentProfile());
-      const kept = (!band && !!canonical.band) || (!examDate && !!canonical.examDate);
+      const canonicalProfile = await getCurrentProfile();
+      const canonical = goalFromMe(canonicalProfile);
+      const kept = !band && !!canonical.band;
       setSaved(canonical);
       setBand(canonical.band);
       setExamDate(canonical.examDate);
       setNote(kept ? 'kept' : 'saved');
+      onGoalSaved?.(canonicalProfile);
     } catch {
       setNote('reload');
     } finally {
       setBusy(false);
     }
-  }, [band, busy, examDate]);
+  }, [band, busy, examDate, onGoalSaved, saved.examDate]);
 
   if (mode === 'locked') {
     return (
@@ -139,9 +157,10 @@ function GoalBlock({ me }: { me: unknown }) {
           Tạm khoá sửa mục tiêu để bảo trì. Bạn vẫn xem được mục tiêu đã lưu.
         </Notice>
         <dl className={styles.goalView}>
-          <div><dt>Band muốn đạt</dt><dd>{saved.band || 'Chưa đặt'}</dd></div>
+          <div><dt>Band muốn đạt</dt><dd aria-describedby={lockedHintId}>{saved.band || 'Chưa đặt'}</dd></div>
           <div><dt>Ngày thi dự kiến</dt><dd>{formatVnDate(saved.examDate ? `${saved.examDate}T00:00:00+07:00` : null) ?? 'Chưa đặt'}</dd></div>
         </dl>
+        <p id={lockedHintId} className={styles.hint}>{TARGET_BAND_HINT}</p>
       </>
     );
   }
@@ -149,24 +168,33 @@ function GoalBlock({ me }: { me: unknown }) {
   return (
     <>
       <div className={styles.fields}>
-        <Select label="Band muốn đạt" options={BAND_OPTIONS} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
+        <Select label="Band muốn đạt" hint={TARGET_BAND_HINT} options={BAND_OPTIONS} value={band} onChange={(value) => { setBand(value); setNote(null); }} />
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input
+            ref={dateInputRef}
             id={dateId}
             type="date"
             className={styles.dateInput}
             value={examDate}
-            onChange={(event) => { setExamDate(event.target.value); setNote(null); }}
+            onChange={(event) => {
+              setExamDate(event.target.value);
+              setNote(null);
+            }}
             aria-describedby={`${dateId}-hint`}
           />
           <p id={`${dateId}-hint`} className={styles.hint}>Để trống nếu chưa có ngày thi.</p>
         </div>
       </div>
+      {note === 'invalid_date' ? (
+        <Notice kind="error" live="alert" className={styles.notice}>
+          Ngày thi dự kiến chưa hợp lệ. Hãy nhập đủ ngày hoặc xoá hẳn rồi lưu lại.
+        </Notice>
+      ) : null}
       {note === 'error' ? <Notice kind="error" live="alert" className={styles.notice}>Chưa lưu được mục tiêu. Thử lại.</Notice> : null}
       {note === 'kept' ? (
         <Notice kind="warning" live="alert" className={styles.notice}>
-          Mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band hoặc ngày khác.
+          Band mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band khác.
         </Notice>
       ) : null}
       {note === 'reload' ? (
@@ -206,20 +234,21 @@ export function ProgressPage() {
 function ProgressContent({ accountId }: { accountId: string }) {
   const learner = useLearnerMe();
   const [rows, setRows] = useState<Record<SkillId, RowState>>(INITIAL_ROWS);
+  const [mockSittings, setMockSittings] = useState<unknown>(null);
+  const [canonicalMe, setCanonicalMe] = useState<unknown>(null);
   const [visibleLine, setVisibleLine] = useState<string | null>(null);
 
   useEffect(() => {
     const abort = new AbortController();
     setRows(INITIAL_ROWS);
+    setMockSittings(null);
+    setCanonicalMe(null);
     setVisibleLine(null);
     (async () => {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (progress)');
       if (abort.signal.aborted) return;
       if (!ok) {
-        setRows({
-          speaking: { kind: 'error', expired: false }, writing: { kind: 'error', expired: false },
-          listening: { kind: 'error', expired: false }, vocab: { kind: 'error', expired: false },
-        });
+        setRows(Object.fromEntries(SKILLS.map((skill) => [skill.id, { kind: 'error', expired: false }])) as Record<SkillId, RowState>);
         return;
       }
       await Promise.all([
@@ -236,6 +265,14 @@ function ProgressContent({ accountId }: { accountId: string }) {
         }),
         (async () => {
           try {
+            const payload = await getBrowserJson('/api/mock-exams/my-sittings', undefined, abort.signal);
+            if (!abort.signal.aborted) setMockSittings(payload);
+          } catch {
+            // Optional mock overall line: stay hidden if unavailable.
+          }
+        })(),
+        (async () => {
+          try {
             const courses = normalizeMyCourses(await getBrowserJson('/api/me/courses', undefined, abort.signal));
             if (!abort.signal.aborted) setVisibleLine(contentVisibleLine(courses));
           } catch {
@@ -246,6 +283,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
     })();
     return () => abort.abort();
   }, [accountId]);
+
+  const activeMe = learner.status === 'ready' && learner.me.id === accountId ? learner.me : null;
+  const mockOverall = mockOverallLine(mockSittings, activeMe ? (canonicalMe ?? activeMe) : null);
 
   return (
     <div className={styles.page}>
@@ -260,16 +300,25 @@ function ProgressContent({ accountId }: { accountId: string }) {
         <h2 id="ky-nang" className={styles.sectionTitle}>Theo kỹ năng</h2>
         <ul className={styles.rows}>
           {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} />)}
-          <li className={styles.row}>
-            <div className={styles.rowMain}>
-              <h3 className={styles.skill}>Reading</h3>
-              <p className={styles.muted}>Trang này chưa tổng hợp được bài Reading. Kết quả từng đề xem ở trang Reading.</p>
-            </div>
-            {READING ? <a href={READING} className={styles.link}>Mở Reading</a> : null}
-          </li>
         </ul>
+        {mockOverall ? (
+          <div className={styles.mockOverall}>
+            <div className={styles.rowMain}>
+              <h3 className={styles.skill}>Band tổng gần nhất (thi thử)</h3>
+              <p className={styles.facts}>
+                <span className={styles.result}>{mockOverall.summary}</span>
+                {mockOverall.goalNote ? <span>{mockOverall.goalNote}</span> : null}
+              </p>
+            </div>
+            {mockOverall.sittingId ? (
+              <a href={`/tests/mock/result?sitting=${encodeURIComponent(mockOverall.sittingId)}`} className={styles.link}>
+                Xem kết quả
+              </a>
+            ) : null}
+          </div>
+        ) : null}
         <p className={styles.hint}>
-          Band chỉ hiện khi có bài Speaking hoặc Writing đã chấm có band. Listening và Từ vựng hiện số câu đúng của lần gần nhất.
+          Band chỉ hiện khi có bài Speaking, Writing, hoặc đề Listening/Reading đầy đủ đã chấm có band. Đề rút gọn, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
         </p>
       </section>
 
@@ -279,7 +328,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
         {learner.status === 'error' ? (
           <Notice kind="error" live="alert">Chưa tải được mục tiêu đã lưu. Tải lại trang để thử lại.</Notice>
         ) : null}
-        {learner.status === 'ready' && learner.me.id === accountId ? <GoalBlock key={learner.me.id} me={learner.me} /> : null}
+        {learner.status === 'ready' && learner.me.id === accountId ? (
+          <GoalBlock key={learner.me.id} me={learner.me} onGoalSaved={setCanonicalMe} />
+        ) : null}
       </section>
     </div>
   );

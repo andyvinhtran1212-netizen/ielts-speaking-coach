@@ -2,9 +2,7 @@
 title: This / That / These / Those in Use — Dùng thế nào cho đúng và tự nhiên
 slug: this-that-these-those-in-use
 category: foundations
-summary: 'This, that, these, those không chỉ là chỉ thị "gần/xa" đơn giản. Trong thực tế, chúng được dùng để chỉ lại ý đã nói, giới thiệu chủ đề mới, phân biệt hai đối tượng, và tạo mạch lạc trong văn bản. Bài này giải thích đầy đủ cách dùng thực tế — bao gồm cả discourse reference và các cụm giao tiếp thông dụng trong Speaking.
-
-  '
+summary: 'This, that, these, those chỉ vật gần hay xa, số ít hay số nhiều. Ngoài ra chúng còn chỉ lại ý vừa nói, đặc biệt mẫu "this + danh từ tóm tắt" giúp nối câu trong Writing, và những cụm như "That''s why", "That''s a good point" trong Speaking. Bài chỉ ra các lỗi số ít, số nhiều người Việt hay mắc.'
 level: beginner
 tags:
 - foundations
@@ -29,7 +27,7 @@ compare_with:
 - articles
 order: 17
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -48,276 +46,260 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: this-that-these-those-in-use.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '### Vì sao cần học kỹ'
     type: section
   - id: this-that-these-those-in-use.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: this-that-these-those-in-use.bai-tap-luyen
-    location: '## Bài tập luyện'
+    location: '## Tự kiểm tra'
     type: section
+learning_blocks:
+  - id: demonstratives-fig-summary-noun
+    type: figure
+    figure: sentence-anatomy
+    title: This + danh từ tóm tắt
+    caption_vi: this trend gói lại cả ý của câu trước, rồi làm chủ ngữ cho câu sau
+    alt_vi: Câu Many young people are choosing to marry later, theo sau là câu This trend reflects changing social values. Trong câu sau, this trend là chủ ngữ và chỉ lại việc người trẻ kết hôn muộn, reflects là động từ, changing social values là tân ngữ.
+    lang: en
+    rows:
+      - formula: "[ý ở câu trước]. This + danh từ tóm tắt + động từ..."
+        parts:
+          - text: This trend
+            role: S
+            label_vi: = việc kết hôn muộn
+          - text: reflects
+            role: V
+          - text: changing social values.
+            role: O
+  - id: demonstratives-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi số ít, số nhiều
+    alt_vi: Ba cặp câu sai và đúng. This results are encouraging sửa thành These results are encouraging. These informations are helpful sửa thành This information is helpful. Prices in 2020 were higher than that in 2010 sửa thành Prices in 2020 were higher than those in 2010.
+    lang: en
+    pairs:
+      - wrong:
+          error: "This results"
+          after: "are encouraging."
+        right:
+          fix: "These results"
+          after: "are encouraging."
+        reason_vi: Results số nhiều đi với these.
+      - wrong:
+          error: "These informations are"
+          after: "helpful."
+        right:
+          fix: "This information is"
+          after: "helpful."
+        reason_vi: Information không đếm được, không có s, đi với this và is.
+      - wrong:
+          before: "Prices in 2020 were higher than"
+          error: "that"
+          after: "in 2010."
+        right:
+          before: "Prices in 2020 were higher than"
+          fix: "those"
+          after: "in 2010."
+        reason_vi: Those thay cho prices, danh từ số nhiều.
+  - id: demonstratives-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Số ít hay số nhiều
+    prompt: The report raised three serious concerns. ___ concerns were later confirmed by further research.
+    options:
+      - text: This
+        feedback: Chưa đúng. Concerns là số nhiều.
+      - text: These
+        feedback: Đúng. These + danh từ số nhiều chỉ lại ba mối lo vừa nêu.
+      - text: That
+        feedback: Chưa đúng. That đi với danh từ số ít.
+    correct_index: 1
+    kp_anchor: this-that-these-those-in-use.loi-thuong-gap
+  - id: demonstratives-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Nhớ về quá khứ
+    prompt: Do you remember ___ days when we used to play outside every afternoon?
+    options:
+      - text: these
+        feedback: Chưa đúng. These days nghĩa là dạo này, ngày nay; câu đang nói về quá khứ.
+      - text: this
+        feedback: Chưa đúng. Days số nhiều không đi với this.
+      - text: those
+        feedback: Đúng. Those days là những ngày đã qua.
+    correct_index: 2
+    kp_anchor: this-that-these-those-in-use.tom-tat
+  - id: demonstratives-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Nêu kết quả
+    prompt: Public transport here is unreliable. ___ most people prefer to ride motorbikes.
+    options:
+      - text: That's why
+        feedback: Đúng. That's why chỉ lại ý vừa nói và nêu kết quả.
+      - text: Those why
+        feedback: Chưa đúng. Không có cụm này; that chỉ lại cả ý trước, nên dùng số ít.
+      - text: This why
+        feedback: Chưa đúng. Thiếu động từ is; cụm đúng là that's why hoặc this is why.
+    correct_index: 0
+    kp_anchor: this-that-these-those-in-use.bai-tap-luyen
 ---
 
 <!-- anchor: this-that-these-those-in-use.tom-tat -->
 ## Tóm tắt
 
-| Từ | Số | Khoảng cách | Dùng điển hình |
-|----|----|-------------|---------------|
-| **this** | Số ít | Gần | this book (trên tay tôi) |
-| **that** | Số ít | Xa hơn | that building (ở đó) |
-| **these** | Số nhiều | Gần | these results (đang xem) |
-| **those** | Số nhiều | Xa hơn | those days (ngày xưa) |
+Đọc bài này khi bạn muốn chọn đúng this, that, these, those, hoặc muốn nối câu mạch lạc hơn khi nói và viết.
 
-> Nhưng trong giao tiếp thực tế, "gần/xa" không chỉ là khoảng cách vật lý — còn là **khoảng cách tâm lý** và **vị trí trong đoạn văn/cuộc trò chuyện**.
+| Từ | Số | Gần hay xa | Ví dụ |
+|----|----|-----------|-------|
+| this | số ít | gần | *this book* (trên tay tôi) |
+| that | số ít | xa hơn | *that building* (đằng kia) |
+| these | số nhiều | gần | *these results* (đang xem) |
+| those | số nhiều | xa hơn | *those days* (ngày xưa) |
 
----
+"Gần, xa" không chỉ là khoảng cách thật. Nó còn là khoảng cách thời gian, cảm xúc, và vị trí trong cuộc nói chuyện.
 
 <!-- anchor: this-that-these-those-in-use.tai-sao-quan-trong -->
-## Tại sao quan trọng
+### Vì sao cần học kỹ
 
-Người Việt học tiếng Anh thường dùng "this" cho mọi trường hợp, hoặc bỏ qua hoàn toàn. Trong IELTS Speaking, thiếu khả năng dùng demonstratives để chỉ lại ý đã nói làm câu trả lời kém mạch lạc. Trong Writing, "this" và "these" là công cụ tạo coherence cực kỳ quan trọng.
+Tiếng Việt có "này, kia, đó" nhưng không đổi theo số nhiều, nên người học hay viết *this results* hay *these information*. Ngoài ra, this và these là công cụ nối ý rất hiệu quả trong Writing; biết dùng thì đoạn văn liền mạch hơn mà không phải lặp lại cả câu.
 
----
+## Cách dùng cơ bản
 
-## PHẦN 1: CƠ BẢN — Số ít và Số nhiều
+### Đi với danh từ
 
-### This (số ít, gần) / That (số ít, xa)
+- *Can you pass me **that** pen?* (cái bút ở xa)
+- ***This** approach has several advantages.*
+- ***These** documents need to be signed today.*
+- ***Those** students graduated last year.*
 
-```
-This/That + singular noun
-This/That + is/was + [description]
-```
+### Đứng một mình
 
-- **This** is my colleague, Minh.
-- Can you pass me **that** pen? *(ở đó, xa hơn)*
-- **This** approach has several advantages.
-- I've seen **that** film before — it was excellent.
+- *"Which shirt do you prefer?" "**This** one."*
+- ***These** are the main findings of the study.*
+- ***This** is my colleague, Minh.* (giới thiệu người)
 
-### These (số nhiều, gần) / Those (số nhiều, xa)
+### Phân biệt hai thứ
 
-```
-These/Those + plural noun
-These/Those + are/were + [description]
-```
+*We have two options. **This** one is cheaper, but **that** one lasts longer.* Thường this là thứ gần người nói hơn, hoặc đang được tập trung vào.
 
-- **These** documents need to be signed today.
-- **Those** students graduated last year.
-- I find **these** issues particularly challenging.
-- Do you remember **those** days when life was simpler?
+## Chỉ lại ý vừa nói
 
-### Đứng một mình (đại từ):
+Đây là cách dùng quan trọng nhất khi viết.
 
-Khi không cần lặp lại danh từ:
+### This chỉ lại một ý
 
-- "Which shirt do you prefer?" — "**This** *(one)*." / "**That** *(one)*."
-- "**These** are the main findings of the study."
-- "**Those** were difficult times for many families."
+- *The government raised taxes sharply. **This** led to widespread anger.* (this = việc tăng thuế)
+- *Access to clean water is still limited in many areas. **This problem** needs urgent attention.*
 
----
+<!-- learning-block: demonstratives-fig-summary-noun -->
 
-## PHẦN 2: DISCOURSE REFERENCE — Chỉ lại ý đã nói
+**This + danh từ tóm tắt** rõ hơn this đứng một mình, vì nó gọi tên ý vừa nói. Danh từ hay dùng: *issue, problem, trend, situation, approach, decision, change, development*.
 
-Đây là chức năng quan trọng nhất trong writing và speaking chính thức.
+### These chỉ lại một nhóm ý
 
-### "This" chỉ lại một ý đã nói (anaphoric reference):
+*Poverty, inequality and poor schooling are closely linked. **These factors** create a cycle that is hard to break.*
 
-```
-[Idea/Statement]. This + verb...
-[Idea/Statement]. This + noun + verb...
-```
+### That phản hồi lời người khác
 
-- "The government increased taxes significantly. **This** led to widespread public discontent." *(this = the tax increase)*
-- "Many young people are choosing to delay marriage. **This trend** reflects changing social values."
-- "Access to clean water remains a challenge in many regions. **This problem** requires urgent attention."
+- *"We could take the train instead." "**That's** a good idea."*
+- *She mentioned an idea earlier. **That** idea is worth revisiting.*
 
-**Cataphoric reference** chỉ tới phần xuất hiện sau: "Remember **this**: the deadline is Friday." Hai hướng tham chiếu này khác nhau.
+### This chỉ tới điều sắp nói
 
-> **Kỹ thuật "this + summary noun":**
-> Thay vì chỉ viết "this", dùng "this + danh từ tóm tắt" sẽ vừa chỉ lại, vừa làm rõ ý:
->
-> - This **issue** / This **problem** / This **trend** / This **situation** / This **approach**
-> - This **decision** / This **change** / This **development** / This **argument**
+*Remember **this**: the deadline is Friday.*
 
-### "These" chỉ lại một nhóm ý:
+## Khoảng cách thời gian và cảm xúc
 
-- "Poverty, inequality, and lack of access to education are interconnected. **These factors** create a cycle that is difficult to break."
-- "Renewable energy, electric vehicles, and sustainable agriculture are key areas. **These initiatives** require government support."
+That và those còn gợi cảm giác đã qua hoặc giữ khoảng cách:
 
-### "That" có thể chỉ lại ý vừa nói hoặc ý trước đó:
+- ***Those** were the best years of my life.* / *In **those** days, few people had a phone.*
+- *I don't want to talk about **that** anymore.*
+- ***That** kind of behaviour is unacceptable.*
 
-- "The study published in 2010 argued that lifestyle factors are the primary cause of obesity. **That** conclusion remains controversial today."
-- "She mentioned an idea earlier in the discussion. **That** idea is worth revisiting."
-- "**That's** a fair point." có thể phản hồi ngay lời vừa nghe. That không bắt buộc chỉ ý đã nói từ lâu.
+Ngược lại, *these days* nghĩa là "dạo này, ngày nay": ***These days**, many people work from home.*
 
----
+## Cụm hay dùng khi nói
 
-## PHẦN 3: GIỚI THIỆU VÀ PHÂN BIỆT
-
-### Giới thiệu người / vật:
-
-- "**This** is Dr. Nguyen, the director of the institute."
-- "**These** are the results of the experiment."
-- "**This** is what I meant." / "**That** was not what I expected."
-
-### Phân biệt hai đối tượng:
-
-Khi so sánh hai thứ, this/that phụ thuộc vị trí, cử chỉ và trọng tâm diễn ngôn; không tự ánh xạ với thứ nhất/thứ hai:
-
-- Khi người nói chỉ phương án thứ hai ở ngay trước mặt và phương án thứ nhất ở phía xa: "We have two options. **This** one is cheaper, but **that** one is more durable."
-- "I've read both articles. **This** *(the recent one)* is more convincing than **that** *(the older one)*."
-
----
-
-## PHẦN 4: KHOẢNG CÁCH TÂM LÝ
-
-"That" (số ít) và "those" (số nhiều) có thể diễn đạt khoảng cách tâm lý — điều đã qua, điều không liên quan trực tiếp, hoặc thái độ giữ khoảng cách.
-
-### Khoảng cách thời gian:
-
-- "**Those** were the best years of my life." *(đã qua lâu rồi)*
-- "**That** was a very different era."
-- "In **those** days, technology was far less advanced."
-
-### Khoảng cách cảm xúc (không muốn liên kết):
-
-- "I don't want to talk about **that** anymore."
-- "**That** behaviour is completely unacceptable."
-- "**Those** kinds of arguments are simply not convincing."
-
-So sánh:
-
-- "**This** problem is important." *(tôi đang tập trung vào nó)*
-- "**That** problem is not our responsibility." *(tôi không liên quan)*
-
----
-
-## PHẦN 5: CÁC CỤM GIAO TIẾP PHỔ BIẾN
-
-### Trong Speaking Part 1, 2, 3:
-
-**Giới thiệu chủ đề:**
-
-- "Well, **that's** a really interesting question."
-- "**This** is something I feel quite strongly about."
-- "**That** depends on the situation, I think."
-
-**Chỉ lại điều vừa nói:**
-
-- "I mentioned that I enjoy reading. **That's** mainly because it helps me relax."
-- "I've been learning English for five years. **This** has really improved my confidence."
-
-**Bày tỏ cảm nhận:**
-
-- "I remember **those** days very clearly."
-- "**This** kind of experience is really valuable."
-- "**Those** are the main reasons I chose that career."
-
-**Trong cấu trúc "That's why...":**
-
-- "Public transport is unreliable. **That's why** most people prefer to drive."
-- "She worked hard every day. **That's why** she succeeded."
-
----
-
-## PHẦN 6: THIS IS / THAT IS — Cụm hữu ích
-
-### This is + [noun/adj/clause]:
-
-- "**This is** an urgent matter." *(giới thiệu)*
-- "**This is** why I believe education is fundamental." *(giải thích)*
-- "**This is** the point I was trying to make." *(chỉ rõ)*
-
-### That is / That's:
-
-- "**That's** a fair point." *(đồng ý về điều ai vừa nói)*
-- "**That's** not quite what I meant." *(đính chính)*
-- "**That** is to say, ..." *(= i.e., nghĩa là...)*
-- "**That** is the core issue here." *(nhấn mạnh)*
-
----
+| Cụm | Dùng khi | Ví dụ |
+|-----|----------|-------|
+| *That's a good point.* | đồng ý với ý vừa nghe | *That's a good point, actually.* |
+| *That's why...* | nêu kết quả | *Rent is high. That's why I share a flat.* |
+| *This is why...* | giải thích lý do mình tin | *This is why I think education matters.* |
+| *That depends...* | chưa trả lời ngay | *That depends on the situation.* |
+| *That is to say,...* | nói lại cho rõ | *That is to say, it's not free.* |
 
 <!-- anchor: this-that-these-those-in-use.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Làm rõ phạm vi của "this" khi cần
+<!-- learning-block: demonstratives-fig-errors -->
 
-- "The economy is growing, and inequality is rising. **This** is a problem." có thể chỉ cả tình huống; không tự sai.
-- Để gọi rõ tình huống: "The economy is growing, and inequality is rising. **This combination** poses a challenge."
-- "This contradiction" thêm cách đánh giá của người viết, phù hợp nếu đã giải thích vì sao hai xu hướng trái với kỳ vọng; không phải paraphrase bắt buộc.
+### Lỗi 1: Không đổi this sang these với danh từ số nhiều
 
-### Lỗi 2: Dùng "these informations" — information là uncountable
+- **Sai:** *This results are encouraging.* / *These study is important.*
+- **Đúng:** ***These** results are encouraging.* / ***This** study is important.*
+- **Vì sao:** This, that đi với số ít; these, those đi với số nhiều.
 
-- ❌ "**These informations** are helpful."
-- ✅ "**This information** is helpful."
+### Lỗi 2: These với danh từ không đếm được
 
-### Lỗi 3: Nhầm this/these khi số ít/số nhiều
+- **Sai:** *These informations are helpful.* / *These advices helped me a lot.*
+- **Đúng:** ***This information** is helpful.* / ***This advice** helped me a lot.*
+- **Vì sao:** Information, advice không đếm được: không thêm s, đi với this và động từ số ít.
 
-- ❌ "**This** results are encouraging."
-- ✅ "**These** results are encouraging."
-- ❌ "**These** study is important."
-- ✅ "**This** study is important."
+### Lỗi 3: Dùng that thay cho danh từ số nhiều khi so sánh
 
-### Có thể dùng "this" để làm rõ liên kết
+- **Sai:** *Prices in 2020 were higher than that in 2010.*
+- **Đúng:** *Prices in 2020 were higher than **those** in 2010.*
+- **Vì sao:** Khi thay cho danh từ đã nhắc, that thay số ít (*the price... that of*), those thay số nhiều (*prices... those*).
 
-- "Climate change causes floods. The government must act." có quan hệ ý dễ hiểu và không sai vì thiếu this.
-- Một cách nối rõ hơn: "Climate change causes floods. **This threat** means that the government must act." Các từ catastrophic, growing hoặc immediate sẽ thêm thông tin và chỉ dùng khi có căn cứ.
+### Lỗi 4: Dịch "ngày nay" thành this day
 
----
+- **Sai:** *This day, many young people work from home.*
+- **Đúng:** ***These days**, many young people work from home.* / ***Nowadays**, ...*
+- **Vì sao:** Nghĩa "ngày nay" dùng these days số nhiều. *This day* chỉ một ngày cụ thể.
 
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Writing Task 2 — tạo cohesion:
+### Writing Task 2 · nối ý
 
-Dùng "this/these + noun" để nối đoạn và nối ý:
+- *Income inequality has widened in recent decades. **This trend** has made it harder for poor families to move up.*
+- ***These circumstances** create a cycle that is difficult to break.*
+- Nếu câu sau đã rõ nghĩa, không bắt buộc thêm this; chỉ dùng khi nó giúp người đọc thấy liên kết.
 
-> "Economic inequality has widened significantly in recent decades. **This trend** has been accompanied by a decline in social mobility, **which** means that **those** born into poverty are less likely to escape it. **These circumstances** create a vicious cycle that is difficult to break without targeted policy intervention."
+### Writing Task 1 · so sánh số liệu
 
-### Speaking Part 3 — phân tích và phản hồi:
+- *The number of visitors in July was double **that** in January.*
+- *Prices in the city centre were higher than **those** in the suburbs.*
 
-> "Well, **that's** a complex question. I think **this** issue is particularly relevant in urban areas, where... **Those** kinds of policies are often effective in theory, but in practice **they** can be difficult to implement..."
+### Speaking Part 3 · phản hồi
 
----
+- *Well, **that's** a complex question.*
+- *I think **this** issue matters most in big cities.*
+- ***Those** kinds of policies sound good, but they're hard to carry out.*
 
 <!-- anchor: this-that-these-those-in-use.bai-tap-luyen -->
-## Bài tập luyện
+## Tự kiểm tra
 
-### Điền this, that, these, hoặc those
+<!-- learning-block: demonstratives-check-1 -->
 
-1. (Người nói chỉ chủ đề trên trang đang cầm.) ___ is a fascinating topic that deserves more attention.
-2. She has two proposals — ___ (gần/vừa đề cập) is more practical than ___ (xa/đề cập trước).
-3. Access to education remains unequal. ___ problem needs to be addressed urgently. (Có thể dùng this để giữ trọng tâm, hoặc that để chỉ lại ý đã nêu.)
-4. Do you remember ___ days when we used to play outside every afternoon?
-5. (Người nói chỉ danh sách ngay trước mặt.) ___ are the main reasons why I chose to study abroad.
-6. The report raised serious concerns. ___ concerns were later confirmed by further research.
+<!-- learning-block: demonstratives-check-2 -->
 
-### Đáp án
+<!-- learning-block: demonstratives-check-3 -->
 
-1. This | 2. This / that | 3. This / That | 4. those | 5. These | 6. These / Those
+**Câu 4. Nối hai câu bằng this hoặc these + danh từ tóm tắt, viết ra giấy trước rồi mới đọc đáp án.**
 
----
+*More and more people are moving to big cities. Housing prices keep rising.*
+
+Đáp án gợi ý: *More and more people are moving to big cities. **This trend** has pushed housing prices up.* Cũng có thể dùng *This shift* hoặc *This movement*. Chỉ nói "đẩy giá lên" khi bạn thật sự muốn nêu quan hệ nguyên nhân.
 
 ## Tóm tắt nhanh
 
-```
-SỐ ÍT / SỐ NHIỀU:
-  this → singular, gần    | these → plural, gần
-  that → singular, xa     | those → plural, xa
-
-DISCOURSE REFERENCE (quan trọng nhất trong writing):
-  [Idea]. This + verb ...
-  [Idea]. This [summary noun] ...
-  [Ideas]. These [summary noun] ...
-
-KHOẢNG CÁCH TÂM LÝ:
-  those days = những ngày đã qua
-  that kind of = loại... không liên quan đến tôi
-  that behaviour = hành vi đó (xa, không tán đồng)
-
-CÁC CỤM HAY DÙNG:
-  That's why ... | That's a good point.
-  This is why ... | This is what I mean.
-  That is to say, ... (= i.e.)
-
-IELTS WRITING — cohesion technique:
-  Dùng "this + summary noun" để nối ý và đoạn văn.
-```
+- This, that + số ít; these, those + số nhiều.
+- This, these: gần, đang tập trung; that, those: xa, đã qua, giữ khoảng cách.
+- Nối ý khi viết: this hoặc these + danh từ tóm tắt.
+- So sánh số liệu: that of (số ít), those of hoặc those in (số nhiều).
+- These days = ngày nay; those days = ngày xưa.

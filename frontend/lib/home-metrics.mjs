@@ -70,19 +70,52 @@ export const METRIC_FORMATTERS = {
   writing(s) {
     const band = s.last_band != null ? s.last_band.toFixed(1) : '—';
     const inProgress = s.essays_in_progress || 0;
+    const newFeedback = s.new_feedback_count || 0;
+    const parts = [];
+    if (s.essays_count) parts.push(s.essays_count + ' bài đã nộp');
+    if (newFeedback) parts.push('<span class="home-new-badge">' + newFeedback + ' mới</span>');
+    if (inProgress) {
+      parts.push(
+        '<a class="pulse-wrap home-pending-link" href="/writing/dashboard?tab=essays&amp;filter=pending">'
+          + '<span class="pulse" aria-hidden="true"></span>'
+          + inProgress + ' đang chờ</a>',
+      );
+    }
     return {
       primary: { value: band, unit: 'band' },
-      sub: s.essays_count
-        ? (s.essays_count + ' bài đã nộp'
-            + (inProgress ? ' · <span class="pulse-wrap"><span class="pulse"></span>' + inProgress + ' đang chờ</span>' : ''))
-        : 'Chưa có bài nào',
+      sub: parts.length ? parts.join(' · ') : 'Chưa có bài nào',
     };
   },
   speaking(s) {
     const band = s.last_band != null ? s.last_band.toFixed(1) : '—';
+    const parts = [];
+    if (s.sessions_count) parts.push(s.sessions_count + ' buổi đã luyện');
+    const rawHref = (
+      typeof s.last_session_url === 'string'
+      && s.last_session_url.startsWith('/')
+      && !s.last_session_url.startsWith('//')
+    )
+      ? s.last_session_url
+      : s.last_session_id
+        ? '/result?id=' + encodeURIComponent(String(s.last_session_id))
+        : '';
+    if (rawHref) {
+      const safeHref = rawHref
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const isInProgress = s.last_session_status === 'in_progress';
+      const label = isInProgress ? 'Làm tiếp phiên dở' : 'Xem kết quả bài vừa nói';
+      parts.push(
+        '<a class="home-pending-link home-speaking-session-link" href="' + safeHref + '">'
+          + (isInProgress ? '<span class="pulse" aria-hidden="true"></span>' : '')
+          + label + '</a>',
+      );
+    }
     return {
       primary: { value: band, unit: 'band' },
-      sub: s.sessions_count ? s.sessions_count + ' buổi đã luyện' : 'Chưa luyện buổi nào',
+      sub: parts.length ? parts.join(' · ') : 'Chưa luyện buổi nào',
     };
   },
   grammar(s) {
@@ -135,4 +168,153 @@ export function mockOverallReady(s) {
   if (!s || typeof s.banded_skill_count !== 'number') return false;
   const need = typeof s.overall_min_skills === 'number' ? s.overall_min_skills : 4;
   return s.banded_skill_count >= need && s.overall != null && s.overall !== '';
+}
+
+function releaseTimestamp(s) {
+  if (!s || typeof s.released_at !== 'string' || !s.released_at) return Number.NEGATIVE_INFINITY;
+  const ms = Date.parse(s.released_at);
+  return Number.isNaN(ms) ? Number.NEGATIVE_INFINITY : ms;
+}
+
+/**
+ * Pick the most recently released mock sitting whose backend readiness confirms
+ * an Overall (`banded_skill_count >= overall_min_skills`), ordered by
+ * `released_at` (not API `created_at` order). Shared by Home, `/progress`,
+ * and `/tests/mock/result` prior-sitting comparison.
+ *
+ * @param {unknown} sittings
+ * @param {{ excludeSittingId?: string | null, beforeReleasedAt?: string | number | null }} [options]
+ */
+export function latestReleasedOverall(sittings, options = {}) {
+  const excludeSittingId = typeof options?.excludeSittingId === 'string' && options.excludeSittingId.trim()
+    ? options.excludeSittingId.trim()
+    : null;
+  const beforeRaw = options?.beforeReleasedAt;
+  const beforeMs = beforeRaw == null || beforeRaw === ''
+    ? Number.NaN
+    : (typeof beforeRaw === 'number' ? beforeRaw : Date.parse(String(beforeRaw)));
+  const list = Array.isArray(sittings)
+    ? sittings
+    : Array.isArray(sittings?.sittings)
+      ? sittings.sittings
+      : [];
+  let best = null;
+  let bestTime = Number.NEGATIVE_INFINITY;
+  for (const s of list) {
+    if (!s || s.released !== true || !mockOverallReady(s)) continue;
+    if (excludeSittingId && String(s.sitting_id ?? '') === excludeSittingId) continue;
+    const overall = Number(s.overall);
+    if (!Number.isFinite(overall) || overall < 0 || overall > 9) continue;
+    const ts = releaseTimestamp(s);
+    if (Number.isFinite(beforeMs) && (!Number.isFinite(ts) || ts > beforeMs)) continue;
+    if (!best || ts > bestTime) {
+      best = { ...s, overall };
+      bestTime = ts;
+    }
+  }
+  return best;
+}
+
+export function isSkillComingSoon(skillData) {
+  return Boolean(skillData && skillData.status === 'coming_soon');
+}
+
+export function isWritingLocked(permissions) {
+  if (!permissions || typeof permissions !== 'object') return false;
+  if (permissions.is_admin_override === true) return false;
+  return permissions.writing === false;
+}
+
+export function hasSpeakingPermission(permissions) {
+  if (!permissions || typeof permissions !== 'object') return true;
+  if (permissions.is_admin_override === true) return true;
+  return !(
+    permissions.speaking_practice_single === false
+    && permissions.speaking_practice_part === false
+    && permissions.speaking_practice_full === false
+  );
+}
+
+export function isSkillOpenOnHome(skillId, skillData, permissions) {
+  if (isSkillComingSoon(skillData)) return false;
+  if (skillId === 'writing' && isWritingLocked(permissions)) return false;
+  if (skillId === 'speaking' && !hasSpeakingPermission(permissions)) return false;
+  return true;
+}
+
+export function countOpenSkills(skillsById, permissions, order = SKILLS_ORDER) {
+  return order.filter((id) => isSkillOpenOnHome(id, skillsById?.[id], permissions)).length;
+}
+
+export function openSkillsLabel(count, permissionsAvailable = true) {
+  return permissionsAvailable ? `${count} kỹ năng đang mở` : `${count} kỹ năng`;
+}
+
+export const ONBOARDING_TOPICS = {
+  work: 'Công việc & Nghề nghiệp',
+  technology: 'Công nghệ & Xã hội số',
+  education: 'Giáo dục & Học tập',
+};
+
+/**
+ * Đọc tham số `?first_topic=` từ `/onboarding` theo danh sách cho phép cố định.
+ * Tham số lạ hoặc mã hoá lỗi bị bỏ qua (fail-closed) thay vì dựng chuỗi bất kỳ.
+ */
+export function readOnboardingTopic(search) {
+  if (typeof search !== 'string' || !search) return null;
+  const trimmed = search.charAt(0) === '?' ? search.slice(1) : search;
+  if (!trimmed) return null;
+  let raw = '';
+  const pairs = trimmed.split('&');
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = eq === -1 ? pair : pair.slice(0, eq);
+    const v = eq === -1 ? '' : pair.slice(eq + 1);
+    try {
+      if (decodeURIComponent(k.replace(/\+/g, ' ')) === 'first_topic') {
+        raw = decodeURIComponent(v.replace(/\+/g, ' '));
+        break;
+      }
+    } catch {
+      return null;
+    }
+  }
+  const key = String(raw || '').trim().toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(ONBOARDING_TOPICS, key)) return null;
+  const label = ONBOARDING_TOPICS[key];
+  return {
+    key,
+    label,
+    title: 'Chủ đề mở đầu bạn đã chọn',
+    body: `Vào Speaking và chọn một đề thuộc chủ đề ${label} để bắt đầu buổi đầu tiên.`,
+    ctaLabel: 'Vào luyện Speaking →',
+    href: '/speaking',
+  };
+}
+
+export function withoutFirstTopicUrl(pathname, search, hash) {
+  const base = typeof pathname === 'string' && pathname.startsWith('/') && !pathname.startsWith('//')
+    ? pathname
+    : '/home';
+  const safeHash = typeof hash === 'string' && hash.startsWith('#') ? hash : '';
+  if (typeof search !== 'string' || !search) return base + safeHash;
+  const raw = search.charAt(0) === '?' ? search.slice(1) : search;
+  const kept = [];
+  const pairs = raw.split('&');
+  for (let i = 0; i < pairs.length; i += 1) {
+    const pair = pairs[i];
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    const k = eq === -1 ? pair : pair.slice(0, eq);
+    let decodedKey = k;
+    try {
+      decodedKey = decodeURIComponent(k.replace(/\+/g, ' '));
+    } catch {
+      // Giữ nguyên tham số không liên quan dù encoding lạ.
+    }
+    if (decodedKey !== 'first_topic') kept.push(pair);
+  }
+  return base + (kept.length ? '?' + kept.join('&') : '') + safeHash;
 }

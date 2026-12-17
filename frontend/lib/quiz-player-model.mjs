@@ -1,4 +1,5 @@
 const SAFE_INTERNAL = /^\/(?![\\/])[^\u0000-\u001f\u007f]*$/;
+const RETURN_PROBE_ORIGIN = 'https://quiz-return.invalid';
 const SUPPORTED_INPUTS = new Set(['choice', 'text', 'boolean', 'syllable']);
 
 export function normalizeQuizQuery(input) {
@@ -14,6 +15,34 @@ export function normalizeQuizQuery(input) {
     skillArea: scalar('skill_area'),
     topicId: scalar('topic_id'),
   });
+}
+
+export function safeInternalReturnTo(input) {
+  if (typeof input !== 'string') return null;
+  const value = input.trim();
+  if (!value || !SAFE_INTERNAL.test(value) || value.includes('\\')) return null;
+  let url;
+  try { url = new URL(value, RETURN_PROBE_ORIGIN); } catch { return null; }
+  if (url.origin !== RETURN_PROBE_ORIGIN) return null;
+  const safe = `${url.pathname}${url.search}${url.hash}`;
+  if (!safe.startsWith('/') || safe.startsWith('//')) return null;
+  if (new URL(safe, RETURN_PROBE_ORIGIN).origin !== RETURN_PROBE_ORIGIN) return null;
+  return safe;
+}
+
+export function quizReturnTo(input) {
+  const source = input instanceof URLSearchParams ? input : new URLSearchParams(input || '');
+  const values = source.getAll('return_to');
+  if (values.length !== 1) return null;
+  return safeInternalReturnTo(values[0]);
+}
+
+export function quizCourseLessonId(input) {
+  const source = input instanceof URLSearchParams ? input : new URLSearchParams(input || '');
+  const values = source.getAll('course_lesson_id');
+  if (values.length !== 1) return null;
+  const value = String(values[0] || '').trim();
+  return validUuid(value) ? value : null;
 }
 
 export const MISSING_QUIZ_MESSAGE = 'Đường dẫn này chưa cho biết cần mở bài kiểm tra nào. Hãy quay lại và chọn bài từ trang luyện tập.';
@@ -225,12 +254,19 @@ export function validQuizResume(value, bank) {
   });
 }
 
-/** @returns {import('../types/api').paths['/api/quiz/sessions']['post']['requestBody']['content']['application/json']} */
-export function quizStartBody(bank, review) {
+/**
+ * @param {any} bank
+ * @param {boolean} review
+ * @param {string | null | undefined} [courseLessonId]
+ * @returns {import('../types/api').paths['/api/quiz/sessions']['post']['requestBody']['content']['application/json']}
+ */
+export function quizStartBody(bank, review, courseLessonId = null) {
+  const lessonId = !review && typeof courseLessonId === 'string' && validUuid(courseLessonId.trim())
+    ? courseLessonId.trim() : null;
   return { bank_id: bank.bank.id, kind: 'run', ...(bank.managed ? {
     grammar_revision: bank.managed.revision, admission_kind: review ? 'review' : 'run',
     ...(bank.managed.requiresAck ? { text_match_policy: QUIZ_TEXT_MATCH_POLICY } : {}),
-  } : {}) };
+  } : {}), ...(lessonId ? { course_lesson_id: lessonId } : {}) };
 }
 
 export function validQuizStart(value, bank) {
@@ -246,7 +282,16 @@ export function validQuizProgress(value, context, payload) {
     && validGrammarState(value.grammar, context);
 }
 
-export function validQuizEnd(value, sessionId, bank) {
+/**
+ * @param {any} value
+ * @param {string} sessionId
+ * @param {any} bank
+ * @param {'completed' | 'paused' | 'time_cap' | null} [expectedEndedBy]
+ */
+export function validQuizEnd(value, sessionId, bank, expectedEndedBy = null) {
+  if (expectedEndedBy && (!record(value) || value.ended_by !== expectedEndedBy)) {
+    return false;
+  }
   // The scoped managed contract must not tighten unrelated legacy HTTP ACKs.
   if (!bank.managed) return true;
   if (!record(value) || value.id !== sessionId) return false;
@@ -276,20 +321,44 @@ export function quizAdmissionAllowed(bank, review = false) {
   return state.new_starts_enabled || (!review && state.can_continue_current);
 }
 
-export function quizAreaModel(bank) {
+/**
+ * @param {any} bank
+ * @param {string | null | undefined} [returnTo]
+ */
+export function quizAreaModel(bank, returnTo = null) {
   const grammar = bank?.bank?.skill_area === 'grammar';
   const skillArea = typeof bank?.bank?.skill_area === 'string' ? bank.bank.skill_area : '';
+  const lessonBackHref = safeInternalReturnTo(returnTo);
+  const lessonBackLabel = lessonBackHref && (lessonBackHref === '/grammar' || lessonBackHref.startsWith('/grammar/'))
+    ? 'Về bài vừa đọc'
+    : 'Về bài giảng';
   return Object.freeze({
     grammar,
     active: grammar ? 'grammar' : 'vocabulary',
     backHref: grammar ? '/grammar' : '/vocabulary/practice',
-    backLabel: grammar ? 'Grammar' : 'Luyện tập',
-    summaryBackLabel: grammar ? '← Về Grammar' : '← Về Luyện tập',
+    backLabel: grammar ? 'Grammar' : 'Quick Check',
+    summaryBackLabel: grammar ? '← Về Grammar' : '← Về Quick Check',
+    lessonBackHref,
+    lessonBackLabel,
     statsHref: skillArea ? `/quiz/progress?skill_area=${encodeURIComponent(skillArea)}` : '/quiz/progress',
     masteredNoun: grammar ? 'Đã nắm' : 'Đã thuộc',
     hardestNoun: grammar ? 'Điểm luyện nhiều nhất' : 'Từ khó nhất',
     progressPrefix: grammar ? 'Đã nắm ' : 'Đã thuộc ',
   });
+}
+
+/**
+ * Link from a superseded Grammar bank to its corrected revision, keeping only
+ * a validated internal `return_to` path (never `course_lesson_id`, since
+ * migration 516 binds lesson completion strictly to `practice_bank_id`).
+ *
+ * @param {string} bankId
+ * @param {string | null | undefined} [returnTo]
+ */
+export function quizCorrectedBankHref(bankId, returnTo = null) {
+  const safeReturnTo = safeInternalReturnTo(returnTo);
+  const base = `/quiz?bank=${encodeURIComponent(String(bankId || '').trim())}`;
+  return safeReturnTo ? `${base}&return_to=${encodeURIComponent(safeReturnTo)}` : base;
 }
 
 export function displayItemKey(value, grammar) {
@@ -429,7 +498,12 @@ export function quizCumulativeModel(resume, summary) {
   });
 }
 
-/** @returns {import('../types/api').paths['/api/quiz/sessions/{session_id}']['patch']['requestBody']['content']['application/json']} */
+/**
+ * @param {any} summary
+ * @param {number} durationSeconds
+ * @param {boolean} saved
+ * @returns {import('../types/api').paths['/api/quiz/sessions/{session_id}']['patch']['requestBody']['content']['application/json']}
+ */
 export function quizEndPayload(summary, durationSeconds, saved) {
   return Object.freeze({
     duration_sec: Math.max(0, Math.round(Number(durationSeconds) || 0)),

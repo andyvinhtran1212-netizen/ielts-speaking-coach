@@ -9,6 +9,7 @@ happy-path style of the other admin-writing tests.
 from __future__ import annotations
 
 import io
+import zipfile
 from unittest.mock import AsyncMock, patch
 
 import docx
@@ -110,3 +111,12 @@ def test_extract_warns_on_very_short_text():
         r = _upload(body, "tiny.docx", _ADMIN_AUTH)
     assert r.status_code == 200
     assert any("ngắn" in w.lower() for w in r.json()["warnings"])
+
+
+def test_extract_rejects_docx_zip_bomb_with_413():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.writestr("word/document.xml", b"Z" * (512 * 1024))
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)):
+        r = _upload(buf.getvalue(), "bomb.docx", _ADMIN_AUTH)
+    assert r.status_code == 413, r.text

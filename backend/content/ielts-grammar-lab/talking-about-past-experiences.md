@@ -2,9 +2,7 @@
 title: Talking About Past Experiences — Kể về trải nghiệm trong IELTS Speaking
 slug: talking-about-past-experiences
 category: ielts-grammar-lab
-summary: 'IELTS Speaking Part 2 gần như luôn yêu cầu kể về một trải nghiệm trong quá khứ. Bài này hướng dẫn cách dùng đúng Past Simple, Past Continuous, và Present Perfect khi kể chuyện, cách sắp xếp sự kiện theo trình tự tự nhiên, và các mẫu câu giúp câu chuyện nghe sinh động và đạt Band 7+.
-
-  '
+summary: 'Cách phối hợp Past Simple, Past Continuous, Past Perfect và Present Perfect khi kể một trải nghiệm, cùng các cụm sắp xếp sự kiện giúp câu chuyện Part 2 mạch lạc và có phần nhìn lại.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -36,7 +34,7 @@ compare_with:
 - present-perfect
 order: 11
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -58,263 +56,267 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: talking-about-past-experiences.past-simple-backbone
-    location: '## PHẦN 1: PAST SIMPLE — Xương sống của câu chuyện'
+    location: '## Past Simple: xương sống của câu chuyện'
     type: section
   - id: talking-about-past-experiences.past-perfect-before-past
-    location: '## PHẦN 3: PAST PERFECT — Sự kiện xảy ra trước'
+    location: '## Past Perfect: việc xảy ra trước'
     type: section
   - id: talking-about-past-experiences.sequencing-language
-    location: '## PHẦN 5: SẮP XẾP SỰ KIỆN — Sequencing Language'
+    location: '## Sắp xếp sự kiện'
     type: ielts-application
+learning_blocks:
+  - id: past-experiences-fig-timeline
+    type: figure
+    figure: timeline
+    title: Bối cảnh đang diễn ra và sự việc chen vào
+    caption_vi: hành động dài dùng Past Continuous, sự việc ngắn chen vào dùng Past Simple
+    alt_vi: Trục thời gian có một đoạn dài cho I was walking home, hành động đang diễn ra trong quá khứ, và một điểm nằm trong đoạn đó cho when I ran into an old friend, sự việc ngắn xảy ra giữa chừng.
+    lang: en
+    bars:
+      - tense: Past Continuous
+        sentence: I was walking home
+        kind: span
+        to: past
+        note_vi: hành động đang diễn ra, làm bối cảnh
+      - tense: Past Simple
+        sentence: when I ran into an old friend.
+        kind: point
+        to: past
+        note_vi: sự việc ngắn chen vào giữa
+  - id: past-experiences-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi thì hay gặp khi kể chuyện
+    alt_vi: Hai cặp câu sai và đúng. I have visited Da Lat last year sửa thành I visited Da Lat last year. I taked a deep breath sửa thành I took a deep breath.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I"
+          error: "have visited"
+          after: "Da Lat last year."
+        right:
+          before: "I"
+          fix: "visited"
+          after: "Da Lat last year."
+        reason_vi: Có mốc quá khứ đã kết thúc như last year thì dùng Past Simple, không dùng Present Perfect.
+      - wrong:
+          before: "I"
+          error: "taked"
+          after: "a deep breath."
+        right:
+          before: "I"
+          fix: "took"
+          after: "a deep breath."
+        reason_vi: Take là động từ bất quy tắc, dạng quá khứ là took.
+  - id: past-experiences-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Động từ bất quy tắc
+    prompt: "Just before the interview, I ___ a deep breath and knocked on the door."
+    options:
+      - text: taked
+        feedback: Sai. Take là động từ bất quy tắc, không thêm -ed.
+      - text: took
+        feedback: Đúng. Chuỗi hành động chính trong quá khứ dùng Past Simple; quá khứ của take là took.
+      - text: have taken
+        feedback: Chưa đúng. Câu kể một lúc cụ thể đã qua (just before the interview) nên dùng Past Simple.
+    correct_index: 1
+    kp_anchor: talking-about-past-experiences.past-simple-backbone
+  - id: past-experiences-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Việc xảy ra trước một mốc quá khứ
+    prompt: "By the time we got to the cinema, the film ___."
+    options:
+      - text: has already started
+        feedback: Chưa đúng. Mốc so sánh là một lúc trong quá khứ (we got to the cinema), không phải hiện tại.
+      - text: already starts
+        feedback: Sai. Câu đang kể chuyện quá khứ, không dùng hiện tại đơn.
+      - text: had already started
+        feedback: Đúng. Phim bắt đầu trước lúc chúng tôi đến, nên dùng Past Perfect.
+    correct_index: 2
+    kp_anchor: talking-about-past-experiences.past-perfect-before-past
+  - id: past-experiences-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Cụm sắp xếp sự kiện
+    prompt: "We spent hours looking for the hotel. ___, we found it just before midnight."
+    options:
+      - text: Eventually
+        feedback: Đúng. Eventually nghĩa là cuối cùng, sau một quá trình dài hoặc khó khăn.
+      - text: At first
+        feedback: Chưa đúng. At first dùng cho giai đoạn đầu, không hợp với kết quả sau nhiều giờ tìm.
+      - text: Meanwhile
+        feedback: Chưa đúng. Meanwhile nói về việc xảy ra cùng lúc, không nói kết quả cuối cùng.
+    correct_index: 0
+    kp_anchor: talking-about-past-experiences.sequencing-language
 ---
 
 <!-- anchor: talking-about-past-experiences.overview -->
 ## Tóm tắt
 
-Khi kể về trải nghiệm quá khứ, bạn cần phối hợp nhiều thì:
+Đọc bài này khi bạn chuẩn bị Part 2 dạng *Describe a time when...* hoặc *Describe a place you have visited*. Kể chuyện cần phối hợp bốn thì: **Past Simple** cho sự kiện chính, **Past Continuous** cho bối cảnh, **Past Perfect** cho việc xảy ra trước, **Present Perfect** để nối trải nghiệm với hiện tại.
 
-| Thì | Dùng khi nào trong kể chuyện | Ví dụ |
-|-----|------------------------------|-------|
-| **Past Simple** | Chuỗi sự kiện chính (xảy ra và kết thúc) | I visited / I met / I decided |
-| **Past Continuous** | Bối cảnh đang diễn ra khi có sự kiện khác | I was studying when... |
-| **Past Perfect** | Sự kiện xảy ra trước một sự kiện quá khứ khác | I had never seen... before |
-| **Present Perfect** | Kết nối trải nghiệm quá khứ với hiện tại | It has been the best experience... |
-
----
-
-## Tại sao quan trọng
-
-IELTS Speaking Part 2 thường có dạng:
-
-- "Describe a place you have visited."
-- "Talk about a person who has influenced you."
-- "Describe an interesting experience you have had."
-- "Describe a time when you had to work hard."
-
-Câu trả lời Band 6 thường chỉ dùng Past Simple một cách đơn điệu. Câu trả lời Band 7+ kết hợp nhiều thì khác nhau, dùng ngôn ngữ mô tả phong phú, và kể chuyện có cấu trúc rõ ràng.
-
----
+| Thì | Dùng khi nào | Ví dụ |
+|-----|--------------|-------|
+| Past Simple | Chuỗi sự kiện chính | *I arrived, checked in and went out.* |
+| Past Continuous | Bối cảnh đang diễn ra | *It was raining when we arrived.* |
+| Past Perfect | Việc xảy ra trước một mốc quá khứ | *I had never seen the sea before.* |
+| Present Perfect | Ảnh hưởng tới bây giờ | *That trip has changed the way I travel.* |
 
 <!-- anchor: talking-about-past-experiences.past-simple-backbone -->
-## PHẦN 1: PAST SIMPLE — Xương sống của câu chuyện
-
-Past Simple mô tả các **sự kiện chính** trong câu chuyện — những gì đã xảy ra và đã kết thúc.
+## Past Simple: xương sống của câu chuyện
 
 ```
-Subject + V2 (regular: -ed, irregular: sang/went/saw...)
+S + V2 (có quy tắc: -ed; bất quy tắc: went, saw, took...)
 ```
 
-**Dùng Past Simple để:**
+Past Simple kể các **sự kiện chính** đã xảy ra và kết thúc, theo đúng thứ tự:
 
-- Kể các sự kiện theo trình tự: "I **arrived**, **checked in**, and **went** to my room."
-- Mô tả hành động hoàn chỉnh: "She **told** me something I'll never forget."
-- Nói về cảm xúc tại thời điểm đó: "I **was** so nervous. I **felt** completely overwhelmed."
+- *I **arrived**, **checked in** and **went** straight to my room.*
+- *I **was** so nervous. I **felt** completely overwhelmed.*
+- *Last summer, I **went** to Da Lat with my family. We **drove** up early in the morning, **arrived** around noon and **spent** the afternoon in the flower gardens.*
 
-**Ví dụ kể chuyện:**
-
-- "Last summer, I **went** on a trip to Da Lat with my family. We **drove** up the mountain road early in the morning, **arrived** around noon, and **spent** the whole afternoon exploring the flower gardens."
-- "I **met** her at a conference two years ago. She **introduced** herself and we **started** talking about our research interests. I **realised** immediately that she was someone exceptional."
-
----
-
-## PHẦN 2: PAST CONTINUOUS — Bối cảnh và hành động đang xảy ra
-
-Past Continuous mô tả **hoạt động đang tiến hành** tại một thời điểm trong quá khứ — thường là bối cảnh khi một sự kiện khác xảy ra.
+## Past Continuous: bối cảnh và hành động bị chen ngang
 
 ```
-Subject + was/were + V-ing
+S + was / were + V-ing
 ```
 
-**Hai cách dùng phổ biến nhất khi kể chuyện:**
+**Tả bối cảnh** ở đầu câu chuyện:
 
-### 1. Bối cảnh (setting the scene)
+- *It **was raining** heavily when we arrived.*
+- *The sun **was setting** and the sky **was turning** orange.*
 
-- "It **was raining** heavily when we arrived."
-- "Everyone **was laughing** and the atmosphere **was buzzing** with excitement."
-- "The sun **was setting** and the sky **was turning** a deep orange."
-- "I **was sitting** at my desk, **trying** to focus, when suddenly..."
+**Hành động đang diễn ra thì có việc khác chen vào**: was/were + V-ing + when + Past Simple.
 
-### 2. Hành động bị gián đoạn (interrupted action)
+- *I **was walking** home when I **ran into** an old friend.*
+- *She **was explaining** the project when the power **went** out.*
 
-```
-was/were + V-ing + when + Past Simple
-```
-
-- "I **was walking** home **when** I **ran into** an old friend."
-- “We **were leaving** when the guide **called** us back.” *(Past Continuous)*
-- “We **were just about to leave**...” chỉ hành động sắp bắt đầu; không phải was/were + V-ing.
-- "She **was explaining** the project **when** the power **went** out."
-
-**Mẫu câu tả bối cảnh opening:**
-
-- "It was a warm evening in July. The streets **were buzzing** with people, music **was playing** in the background, and I **was standing** there wondering what to expect..."
-
----
+<!-- learning-block: past-experiences-fig-timeline -->
 
 <!-- anchor: talking-about-past-experiences.past-perfect-before-past -->
-## PHẦN 3: PAST PERFECT — Sự kiện xảy ra trước
-
-Past Perfect mô tả sự kiện xảy ra **trước** một sự kiện quá khứ khác — để chỉ rõ trình tự thời gian.
+## Past Perfect: việc xảy ra trước
 
 ```
-Subject + had + past participle
+S + had + V3
 ```
 
-**Dùng khi:**
+Past Perfect chỉ cần khi bạn muốn làm rõ một việc xảy ra **trước** một mốc quá khứ khác:
 
-- Cần làm rõ điều gì đó xảy ra trước: "By the time we arrived, the show **had already started**."
-- Kể về trải nghiệm lần đầu: "I **had never** seen anything like it before."
-- Giải thích nguyên nhân dẫn đến sự kiện quá khứ: "I accepted the job because I **had always dreamed** of working in that field."
+- *By the time we arrived, the show **had already started**.*
+- *I **had never visited** a foreign country before that trip, so everything felt new.*
+- *I accepted the job because I **had always wanted** to work in that field.*
+- *I **had been thinking** about changing jobs for months before I finally quit.* (Past Perfect Continuous: việc kéo dài trước mốc đó)
 
-**Ví dụ:**
-
-- "I **had never** visited a foreign country before that trip, so everything felt incredibly new and exciting."
-- "By the time I graduated, I **had spent** four years studying something I truly loved."
-- "I **had been thinking** about changing careers for months before I finally quit." *(Past Perfect Continuous)*
-- "When I walked into the room, I realised I **had met** her somewhere before."
-
----
-
-## PHẦN 4: PRESENT PERFECT — Kết nối quá khứ với hiện tại
-
-Present Perfect dùng khi bạn muốn **kết nối trải nghiệm quá khứ với ý nghĩa hoặc cảm xúc ở hiện tại**.
+## Present Perfect: nối quá khứ với hiện tại
 
 ```
-Subject + has/have + past participle
+S + has / have + V3
 ```
 
-**Dùng khi:**
+Dùng ở cuối câu chuyện, khi nói về ảnh hưởng của trải nghiệm tới bây giờ:
 
-- Nói về ảnh hưởng kéo dài: "That experience **has shaped** who I am today."
-- Kết luận câu chuyện: "It **has been** one of the most memorable experiences of my life."
-- Nói về điều chưa từng xảy ra: "I **have never** felt so proud of myself."
+- *That experience **has shaped** the way I deal with pressure.*
+- *I **have never regretted** that decision.*
+- *Since then, I**'ve been** much more willing to try new things.*
 
-**Ví dụ kết chuyện:**
-
-- "That trip **has stayed** with me ever since — it completely changed the way I see the world."
-- "Working with her **has been** one of the most valuable experiences of my career."
-- "I **have never** regretted making that decision."
-- "It **has made** me much more confident and willing to take risks."
-
----
+Không dùng Present Perfect với mốc quá khứ đã kết thúc như *last year, in 2019, two weeks ago*.
 
 <!-- anchor: talking-about-past-experiences.sequencing-language -->
-## PHẦN 5: SẮP XẾP SỰ KIỆN — Sequencing Language
+## Sắp xếp sự kiện
 
-Để kể chuyện mạch lạc, dùng các **sequence markers** để dẫn dắt người nghe qua các giai đoạn:
+### Mở đầu
 
-### Mở đầu câu chuyện
+- *It was back in 2022, when I was in my second year at university.*
+- *I'll never forget the time when...*
+- *It all started when...*
 
-- "It was back in [year/time]..."
-- "This happened about [time] ago..."
-- "I'll never forget the time when..."
-- "It all started when..."
-- "One of the most memorable experiences I've had was..."
+### Diễn biến
 
-### Tiến trình sự kiện
+- Đầu tiên: *At first, ... / To begin with, ...*
+- Tiếp theo: *Then, ... / After that, ... / Soon after, ...*
+- Cùng lúc: *Meanwhile, ... / While this was happening, ...*
+- Cuối cùng: *Eventually, ... / In the end, ...*
 
-- **Đầu tiên:** "First, ... / To begin with, ... / Initially, ..."
-- **Tiếp theo:** "Then, ... / After that, ... / Next, ... / Soon after, ..."
-- **Cùng lúc:** "Meanwhile, ... / At the same time, ... / While ... was happening, ..."
-- **Sau đó:** "Eventually, ... / Finally, ... / By the end, ..."
+### Nhìn lại
 
-### Nhìn lại / Phản tư
+- *Looking back, I realise that...*
+- *What I remember most is...*
+- *That experience taught me that...*
 
-- "Looking back, I realise that..."
-- "In retrospect, it was..."
-- "That experience taught me that..."
-- "What made it special was..."
-- "What I remember most is..."
+## Lỗi người Việt hay gặp
 
----
+### Lỗi 1: Đổi thì giữa chừng không có lý do
 
-## Mẫu câu trả lời Part 2 hoàn chỉnh
+- **Sai:** *Last summer we went to Da Lat and we stay in a small hotel near the lake.*
+- **Đúng:** *Last summer we **went** to Da Lat and we **stayed** in a small hotel near the lake.*
+- **Vì sao:** Động từ tiếng Việt không đổi theo thì, nên người học hay quên đổi động từ thứ hai. Đã kể ở quá khứ thì giữ quá khứ.
 
-**Cue card: Describe a time when you achieved something you were proud of.**
+### Lỗi 2: Dùng Present Perfect với mốc quá khứ
 
-> "I'd like to talk about the time I **passed** my university entrance exam — it **was** one of the proudest moments of my life.
->
-> It **was** about five years ago. I **had been** studying incredibly hard for months, often staying up until midnight. My parents **had sacrificed** a lot to support me, and I **felt** the weight of that pressure every day. I **remember** one evening in particular — I **was reviewing** past papers when I suddenly **realised** I'd been preparing all wrong for one of the sections. I **panicked**, **called** a friend, and we **spent** the whole night reworking my strategy.
->
-> On the day of the exam, I **was** so nervous I could barely eat. But once I **started** writing, everything **clicked**. I **had** never felt so focused. When the results **came** out three weeks later, I **saw** my name on the list and I just **froze** for a moment.
->
-> That achievement **has meant** a great deal to me — not just because of the result, but because it **taught** me that I could handle pressure and find solutions when things go wrong. It **has given** me confidence that I carry with me to this day."
+- **Sai:** *I have visited Da Lat last year.*
+- **Đúng:** *I **visited** Da Lat last year.*
+- **Vì sao:** "Đã" trong tiếng Việt dễ làm bạn chọn have + V3. Có mốc quá khứ đã kết thúc thì dùng Past Simple.
 
----
+### Lỗi 3: Sai dạng quá khứ của động từ bất quy tắc
 
-## Lỗi thường gặp
+- **Sai:** *I taked a deep breath.* / *She singed beautifully.*
+- **Đúng:** *I **took** a deep breath.* / *She **sang** beautifully.*
+- **Vì sao:** Động từ bất quy tắc phải học thuộc dạng V2, không thêm -ed.
 
-### Lưu ý 1: Giữ thì quá khứ nhất quán khi kể chuyện
+<!-- learning-block: past-experiences-fig-errors -->
 
-- “I go to the beach and I see many fish” có thể là hiện tại kể chuyện. Nếu đang luyện mạch quá khứ nhất quán thì dùng went/saw.
-- ✅ "I **went** to the beach and **saw** many fascinating fish."
+### Lỗi 4: Câu nào cũng dùng had
 
-### Lỗi 2: Dùng Past Perfect không cần thiết (mọi câu đều "had")
+- **Kém tự nhiên:** *I had gone to the market and I had bought some fruit and I had met a friend.*
+- **Đúng:** *I **went** to the market, **bought** some fruit and **met** a friend there.*
+- **Vì sao:** Chuỗi sự kiện kể theo thứ tự thì dùng Past Simple. Chỉ dùng had khi cần chỉ rõ việc nào xảy ra trước.
 
-- ❌ "I had gone to the store and I had bought some food and I had met a friend."
-- ✅ Past Perfect chỉ cần khi cần làm rõ *trước/sau*. Với chuỗi sự kiện bình thường → Past Simple.
+## Dùng trong IELTS
 
-### Lỗi 3: Sai form Past Simple của irregular verbs
+### Speaking Part 2 · khung kể chuyện
 
-- ❌ "I **taked** a deep breath." / "She **singed** beautifully."
-- ✅ "I **took** a deep breath." / "She **sang** beautifully."
+Một câu chuyện Part 2 dễ theo dõi thường có bốn bước:
 
-### Lỗi 4: Không có bối cảnh (no scene-setting)
+1. Bối cảnh: Past Simple hoặc Past Continuous (*It was a hot afternoon, and I was waiting for my results.*)
+2. Sự kiện chính: Past Simple, có thể chen Past Continuous.
+3. Chuyện xảy ra trước đó: Past Perfect khi cần.
+4. Nhìn lại: Present Perfect hoặc Past Simple (*Looking back, it taught me...*).
 
-- ❌ Kể ngay vào sự kiện mà không tả bối cảnh → nghe như liệt kê sự kiện
-- ✅ Bắt đầu bằng "It was a [adj] day/evening/morning..." để tạo bối cảnh
+### Speaking Part 2 · đoạn mẫu
 
-### Lỗi 5: Không có phản tư (no reflection)
+*Describe a time when you achieved something you were proud of.*
 
-- ❌ Kể xong sự kiện rồi dừng lại
-- ✅ Luôn thêm "Looking back, ... / That experience taught me ... / It has made me ..." để kết nối với hiện tại
+*I'd like to talk about the time I **passed** my university entrance exam. It **was** about five years ago. I **had been studying** hard for months, and my parents **had sacrificed** a lot to support me. One evening I **was reviewing** past papers when I suddenly **realised** I'd been preparing the wrong way for one section. I **called** a friend, and we **spent** the whole night changing my plan. When the results **came** out, I just **froze** for a moment. Looking back, that experience **has given** me a lot of confidence when I deal with pressure.*
 
----
+### Speaking Part 1 · trả lời ngắn về quá khứ
 
-## Bài tập luyện
+- *"Have you ever been abroad?" "Yes, once. I **went** to Thailand in 2023 with some classmates, and I really **enjoyed** the food."*
 
-### Chọn thì đúng
+Câu hỏi dùng Present Perfect, nhưng khi bạn nói tới lúc cụ thể (in 2023) thì chuyển sang Past Simple.
 
-1. When I arrived, the concert (already start). → The concert **had already started**.
-2. I (walk) home when it (start) to rain. → I **was walking** home when it **started** to rain.
-3. That trip (change) my perspective on life. → That trip **has changed** my perspective. / **changed** my perspective.
-4. I (never / visit) Europe before that summer. → I **had never visited** Europe before that summer.
+## Tự kiểm tra
 
-### Viết thêm vào câu chuyện
+<!-- learning-block: past-experiences-check-1 -->
 
-Cho câu mở đầu: "Last year, I took part in a public speaking competition."
+<!-- learning-block: past-experiences-check-2 -->
 
-Hãy viết thêm 5-6 câu kể tiếp câu chuyện, dùng ít nhất:
+<!-- learning-block: past-experiences-check-3 -->
 
-- 3 câu Past Simple
-- 1 câu Past Continuous
-- 1 câu kết thúc bằng Present Perfect
+**Câu 4. Chia động từ trong ngoặc, viết ra giấy trước rồi mới đọc đáp án.**
 
----
+*I (walk) home when it (start) to rain. I (never / see) such heavy rain before.*
+
+Đáp án: *I **was walking** home when it **started** to rain. I **had never seen** such heavy rain before.* Hành động đang diễn ra dùng Past Continuous, việc chen vào dùng Past Simple; "chưa từng thấy trước lúc đó" dùng Past Perfect.
 
 ## Tóm tắt nhanh
 
-```
-KỂ CHUYỆN QUÁ KHỨ — BỐN THÌ CỐT LÕI:
-
-Past Simple      → Sự kiện chính, chuỗi hành động
-                   "I arrived, checked in, explored..."
-
-Past Continuous  → Bối cảnh đang xảy ra
-                   "It was raining. People were laughing."
-                   "I was studying when..."
-
-Past Perfect     → Trước thời điểm quá khứ (khi cần làm rõ trình tự)
-                   "I had never done it before."
-                   "By the time we arrived, it had ended."
-
-Present Perfect  → Kết nối với hiện tại (kết luận, ảnh hưởng)
-                   "It has stayed with me ever since."
-                   "That experience has shaped who I am."
-
-TRÌNH TỰ KỂ CHUYỆN:
-  1. Set the scene (bối cảnh)     → Past Continuous / Past Simple
-  2. Tell the events (sự kiện)    → Past Simple + Past Continuous
-  3. Background/history           → Past Perfect
-  4. Reflect/conclude (kết luận)  → Present Perfect / Past Simple
-```
+- Past Simple: sự kiện chính, kể theo thứ tự.
+- Past Continuous: bối cảnh, hoặc hành động đang diễn ra thì bị chen ngang.
+- Past Perfect: chỉ khi cần làm rõ việc nào xảy ra trước một mốc quá khứ.
+- Present Perfect: ảnh hưởng tới hiện tại; không đi với last year, ago.
+- Khung Part 2: bối cảnh, sự kiện, chuyện xảy ra trước, nhìn lại.

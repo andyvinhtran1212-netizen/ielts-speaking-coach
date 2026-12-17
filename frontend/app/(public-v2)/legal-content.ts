@@ -1,14 +1,11 @@
 // G02-T13 — khung tạm cho bốn trang công khai Điều khoản, Quyền riêng tư,
 // Liên hệ, Giới thiệu; G03-T13 chuyển chúng sang cây "Bản in" `(public-v2)`.
-// Tên các điều và câu "mục này nói về…" lấy theo tờ thiết kế `thiet-ke/PhapLy.dc.html`. Mọi thân bài, ngày tháng và thông tin
-// liên hệ còn là XXX: đây KHÔNG phải nội dung pháp lý; toàn bộ phải qua rà
-// soát pháp lý trước khi bỏ `noindex`.
+// Tên các điều và câu "mục này nói về…" lấy theo tờ thiết kế `thiet-ke/PhapLy.dc.html`. Các mục chưa có
+// nội dung chính thức được ẩn tạm cho tới khi hoàn tất rà soát pháp lý trước khi bỏ `noindex`.
 
 export type LegalClause = { n: string; title: string; body?: string };
-export type LegalArticle = { title: string; about: string; clauses: LegalClause[] };
+export type LegalArticle = { title: string; about: string; clauses: LegalClause[]; anchor?: string };
 export type LegalDocument = { title: string; articles: LegalArticle[] };
-
-export const PLACEHOLDER = 'XXX';
 
 export const TERMS: LegalDocument = {
   title: 'Điều khoản sử dụng',
@@ -35,13 +32,14 @@ export const TERMS: LegalDocument = {
       title: 'Lượt chấm AI',
       about: 'Mục này nói về số lượt chấm đi kèm khoá online, giới hạn của việc chấm bằng AI, và cách chấm bài của học viên lớp offline.',
       clauses: [
-        { n: '3.1', title: 'Số lượt đi kèm mỗi khoá online', body: 'Số lượt: XXX. Writing và Speaking dùng chung một kho lượt. Lượt có hạn dùng (XXX); đăng ký lại thì toàn bộ lượt chưa dùng được chuyển sang, bảo lưu tối đa 2 tháng; không thì hết hiệu lực khi khoá hết hạn.' },
-        { n: '3.2', title: 'Giới hạn của chấm AI', body: 'XXX. Điểm phát âm chỉ được chấm trên một đoạn trích của bài nói; các tiêu chí khác chấm trên toàn bộ bài.' },
+        { n: '3.1', title: 'Số lượt đi kèm mỗi khoá online', body: 'Writing và Speaking dùng chung một kho lượt. Đăng ký lại thì toàn bộ lượt chưa dùng được chuyển sang, bảo lưu tối đa 2 tháng; không thì hết hiệu lực khi khoá hết hạn.' },
+        { n: '3.2', title: 'Giới hạn của chấm AI', body: 'Điểm phát âm chỉ được chấm trên một đoạn trích của bài nói; các tiêu chí khác chấm trên toàn bộ bài.' },
         { n: '3.3', title: 'Bài của học viên lớp offline', body: 'Admin cấp số lượt chấm kèm mã kích hoạt; bài của lớp dùng lượt này, hết lượt thì liên hệ giáo viên để được cấp thêm. Writing: AI chấm, giáo viên duyệt rồi mới trả. Speaking: AI chấm, trả ngay.' },
       ],
     },
     {
-      title: 'Hoàn tiền (XXX)',
+      title: 'Hoàn tiền',
+      anchor: 'hoan-tien',
       about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền. Chính sách chưa chốt.',
       clauses: [
         { n: '4.1', title: 'Điều kiện hoàn tiền' },
@@ -52,7 +50,7 @@ export const TERMS: LegalDocument = {
       title: 'Một tài khoản, một người dùng',
       about: 'Mục này nói về việc không chia sẻ tài khoản và hậu quả khi vi phạm.',
       clauses: [
-        { n: '5.1', title: 'Quy định sử dụng cá nhân', body: 'Mỗi tài khoản học viên dùng ở một thiết bị một lúc. Đăng nhập ở thiết bị mới sẽ hỏi trước khi đăng xuất thiết bị kia; đang làm bài có giờ thì không bị đẩy ra. XXX' },
+        { n: '5.1', title: 'Quy định sử dụng cá nhân', body: 'Mỗi tài khoản học viên dùng ở một thiết bị một lúc. Đăng nhập ở thiết bị mới sẽ hỏi trước khi đăng xuất thiết bị kia; đang làm bài có giờ thì không bị đẩy ra.' },
         { n: '5.2', title: 'Khi phát hiện dùng chung' },
       ],
     },
@@ -97,7 +95,7 @@ export const PRIVACY: LegalDocument = {
       ],
     },
     {
-      title: 'Bên xử lý dữ liệu (dịch vụ AI) XXX',
+      title: 'Bên xử lý dữ liệu (dịch vụ AI)',
       about: 'Mục này nói về các bên xử lý dữ liệu thay mặt Aver Learning, gồm dịch vụ AI chấm bài.',
       clauses: [
         { n: '3.1', title: 'Dịch vụ AI nhận những dữ liệu nào' },
@@ -131,11 +129,11 @@ export const PRIVACY: LegalDocument = {
 };
 
 /** Khối kênh liên hệ dùng chung (tờ PhapLy mục 2; sau này cả TroGiupLanDau). */
-export const CONTACT_CHANNELS = [
-  { label: 'Email', value: PLACEHOLDER },
-  { label: 'Điện thoại', value: PLACEHOLDER },
-  { label: 'Zalo', value: PLACEHOLDER },
-  { label: 'Giờ trả lời', value: PLACEHOLDER },
-] as const;
+export const CONTACT_CHANNELS: readonly { label: string; value: string }[] = [
+  { label: 'Email', value: '' },
+  { label: 'Điện thoại', value: '' },
+  { label: 'Zalo', value: '' },
+  { label: 'Giờ trả lời', value: '' },
+];
 
 export const LEGAL_ROBOTS = { index: false, follow: true } as const;

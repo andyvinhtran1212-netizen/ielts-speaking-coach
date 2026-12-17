@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cổng DoD: bộ test backend phải xanh trước MỌI lần push.
+# Cổng DoD: bộ test backend phải xanh trước MỌI lần push chạm mã backend/chia sẻ.
 #
 # "KHÔNG CHẠY ĐƯỢC" khác "CHẠY RỒI VÀ ĐỎ" — và đây là toàn bộ lý do hook này
 # thận trọng đến vậy. Bản đầu gọi thẳng `python3`; khi PATH không có venv thì
@@ -38,26 +38,465 @@ if [ ! -x "$RESOLVER" ]; then
   exit 1
 fi
 
-PY="$("$RESOLVER")" || {
-  echo "DỪNG: không tìm thấy pytest."
-  echo "      Đây KHÔNG phải test đỏ — bộ test chưa chạy lần nào."
-  echo "      Cài venv ở backend/, hoặc: PATH=\"\$(git rev-parse --show-toplevel)/backend/venv/bin:\$PATH\" git push …"
-  exit 1
+PROJ=$(git rev-parse --show-toplevel)
+
+# K-03 allowlist: ONLY skip full pytest when EVERY changed file across EVERY
+# pushed ref is a pure frontend UI/model/test file or a topic spec .md outside
+# backend-read spec files. Tag/delete/staging/main/unknown-range/PREPUSH_FORCE=1
+# always fail closed and run full pytest.
+ZERO_OID="0000000000000000000000000000000000000000"
+
+is_safe_skip_path() {
+  local p="$1"
+  case "$p" in
+    frontend/types/api.d.ts|\
+    frontend/lib/admin-grammar-revision-model.ts|\
+    frontend/lib/core-player-affinity.mjs|\
+    frontend/lib/backend.ts|\
+    frontend/lib/commerce-api.ts|\
+    frontend/lib/grammar-api.ts|\
+    frontend/lib/home-data.ts|\
+    frontend/lib/site-info.ts|\
+    frontend/lib/vocabulary-api.ts|\
+    frontend/lib/openapi-contract.ts|\
+    frontend/lib/open-alert-model.mjs|\
+    frontend/public/css/listening-review.css|\
+    frontend/public/css/reading-review.css|\
+    frontend/app/api/*|\
+    frontend/app/route.ts|frontend/app/route.tsx|frontend/app/route.js|frontend/app/route.mjs|\
+    frontend/app/*/route.ts|frontend/app/*/route.tsx|frontend/app/*/route.js|frontend/app/*/route.mjs|\
+    'frontend/app/(authed-admin)/(mock-exams)/admin/mock-exams/exam-content-library.tsx'|\
+    specs/README.md|\
+    specs/_meta/*|\
+    specs/_templates/*|\
+    specs/0019-grammar-audit-remediation/source-scope.json|\
+    specs/0032-admin-aal2-staff-guard/rollout.md)
+      return 1
+      ;;
+  esac
+  case "$p" in
+    frontend/app/*.ts|frontend/app/*.tsx|frontend/app/*.js|frontend/app/*.mjs|frontend/app/*.css|\
+    frontend/components/*.ts|frontend/components/*.tsx|frontend/components/*.js|frontend/components/*.mjs|frontend/components/*.css|\
+    frontend/lib/*.ts|frontend/lib/*.tsx|frontend/lib/*.js|frontend/lib/*.mjs|frontend/lib/*.css|\
+    frontend/styles/*.css|\
+    frontend/public/css/*.css|\
+    frontend/tests/react/*.ts|frontend/tests/react/*.tsx|frontend/tests/react/*.js|frontend/tests/react/*.mjs|frontend/tests/react/*.css|\
+    frontend/tests/visual/*.ts|frontend/tests/visual/*.tsx|frontend/tests/visual/*.js|frontend/tests/visual/*.mjs|frontend/tests/visual/*.css|\
+    frontend/tests/reading-native/*.ts|frontend/tests/reading-native/*.tsx|frontend/tests/reading-native/*.js|frontend/tests/reading-native/*.mjs|frontend/tests/reading-native/*.css)
+      return 0
+      ;;
+    frontend/tests/*.test.mjs|frontend/tests/*.test.js)
+      case "$p" in
+        frontend/tests/*/*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    specs/*/*.md)
+      return 0
+      ;;
+    docs/TEST_INVARIANT_LEDGER.md)
+      return 0
+      ;;
+  esac
+  return 1
 }
 
-PROJ=$(git rev-parse --show-toplevel)
-echo "pre-push: running backend pytest ($PY)..."
-# `cd` vào backend của CÂY LÀM VIỆC hiện tại (worktree hay clone chính): test
-# phải chạy trên MÃ SẮP ĐẨY, không phải mã của clone chính.
-cd "$PROJ/backend" || { echo "DỪNG: không vào được $PROJ/backend"; exit 1; }
-"$PY" -m pytest tests/ -q --ignore=tests/test_d1_e2e.py 2>&1
-rc=$?
+is_grammar_content_md_path() {
+  case "$1" in
+    backend/content/error-clinic/*.md|\
+    backend/content/foundations/*.md|\
+    backend/content/grammar-for-meaning/*.md|\
+    backend/content/grammar-for-reading/*.md|\
+    backend/content/grammar-for-writing/*.md|\
+    backend/content/ielts-grammar-lab/*.md|\
+    backend/content/modifiers/*.md|\
+    backend/content/parts-of-speech/*.md|\
+    backend/content/sentence-structures/*.md|\
+    backend/content/tenses/*.md|\
+    backend/content/verb-patterns/*.md)
+      case "$1" in
+        backend/content/*/*/*) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  return 1
+}
 
-if [ $rc -eq 5 ]; then
-  echo "DỪNG: pytest không thu thập được test nào (exit 5) — không phải 'xanh'."
-  exit 1
+resolve_push_base() {
+  local local_oid="$1"
+  local remote_oid="$2"
+  if [ "$remote_oid" != "$ZERO_OID" ]; then
+    if git -C "$PROJ" cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+      printf '%s\n' "$remote_oid"
+      return 0
+    fi
+    return 1
+  fi
+  local candidate
+  for candidate in refs/remotes/origin/staging refs/remotes/swarm-sync/staging refs/heads/staging; do
+    if git -C "$PROJ" rev-parse --verify -q "$candidate" >/dev/null 2>&1; then
+      local base
+      base=$(git -C "$PROJ" merge-base "$local_oid" "$candidate" 2>/dev/null || true)
+      if [ -n "$base" ]; then
+        printf '%s\n' "$base"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+SKIP_PYTEST=1
+HAS_REFS=0
+IS_TOPIC_PUSH=1
+SPEC_OIDS=()
+SPEC_DIFF_OIDS=()
+TOPIC_OIDS=()
+PYTEST_OIDS=()
+GRAMMAR_CONTENT_OIDS=()
+FRONTEND_LOCKDOWN_OIDS=()
+
+add_unique_oid() {
+  local oid="$1"
+  shift
+  local existing
+  for existing in "$@"; do
+    if [ "$existing" = "$oid" ]; then
+      return 1
+    fi
+  done
+  return 0
+}
+
+if [ ! -t 0 ]; then
+  while local_ref="" local_oid="" remote_ref="" remote_oid="" && read -r local_ref local_oid remote_ref remote_oid; do
+    [ -z "$local_ref" ] && continue
+    remote_oid="${remote_oid:-$ZERO_OID}"
+    HAS_REFS=1
+
+    ref_is_topic=1
+    ref_skip=1
+    ref_grammar_only=0
+    ref_lockdown=0
+    if [ "${PREPUSH_FORCE:-0}" = "1" ]; then
+      ref_skip=0
+    fi
+    case "$local_ref" in refs/tags/*) ref_skip=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;; esac
+    case "$remote_ref" in
+      refs/tags/*) ref_skip=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
+      refs/heads/staging|refs/heads/main) ref_skip=0; IS_TOPIC_PUSH=0; ref_is_topic=0 ;;
+    esac
+    if [ "$local_oid" = "$ZERO_OID" ] || [ "$local_ref" = "(delete)" ]; then
+      SKIP_PYTEST=0
+      IS_TOPIC_PUSH=0
+      continue
+    fi
+
+    if [ "$ref_is_topic" -eq 1 ] && add_unique_oid "$local_oid" "${TOPIC_OIDS[@]+"${TOPIC_OIDS[@]}"}"; then
+      TOPIC_OIDS+=("$local_oid")
+    fi
+
+    if ! range_base=$(resolve_push_base "$local_oid" "$remote_oid"); then
+      ref_skip=0
+      # Fail closed: unknown diff range may touch specs/, so require snapshot validation too.
+      if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
+        SPEC_OIDS+=("$local_oid")
+      fi
+      SKIP_PYTEST=0
+      if add_unique_oid "$local_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+        PYTEST_OIDS+=("$local_oid")
+      fi
+      continue
+    fi
+
+    # Disable rename detection and NUL-delimit records framed with explicit record tags
+    # (`P:<path>` vs `S:<git_exit_code>`) so valid filenames (including `S:0` or control-like
+    # names) can never collide with or terminate the status signal early.
+    saw_diff_file=0
+    diff_ok=0
+    need_spec=0
+    while IFS= read -r -d '' diff_record; do
+      case "$diff_record" in
+        S:*)
+          if [ "${diff_record#S:}" = "0" ]; then
+            diff_ok=1
+          fi
+          ;;
+        P:*)
+          changed_path="${diff_record#P:}"
+          [ -z "$changed_path" ] && continue
+          saw_diff_file=1
+          if ! is_safe_skip_path "$changed_path"; then
+            if [ "$ref_is_topic" -eq 1 ] && [ "${PREPUSH_FORCE:-0}" != "1" ] && is_grammar_content_md_path "$changed_path"; then
+              ref_grammar_only=1
+            else
+              ref_skip=0
+              ref_grammar_only=0
+            fi
+          fi
+          case "$changed_path" in
+            frontend/*.ts|frontend/*.tsx|frontend/*.js|frontend/*.mjs)
+              ref_lockdown=1
+              ;;
+            specs/*)
+              need_spec=1
+              ;;
+          esac
+          ;;
+      esac
+    done < <(
+      git -C "$PROJ" -c diff.renames=false diff --no-renames --name-only -z "$range_base" "$local_oid" 2>/dev/null |
+        while IFS= read -r -d '' p; do printf 'P:%s\0' "$p"; done
+      printf 'S:%s\0' "${PIPESTATUS[0]}"
+    )
+    if [ "$diff_ok" -eq 0 ] || [ "$saw_diff_file" -eq 0 ]; then
+      ref_skip=0
+      ref_grammar_only=0
+    fi
+    if [ "$ref_skip" -eq 0 ]; then
+      SKIP_PYTEST=0
+      if add_unique_oid "$local_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+        PYTEST_OIDS+=("$local_oid")
+      fi
+    else
+      if [ "$ref_grammar_only" -eq 1 ]; then
+        SKIP_PYTEST=0
+        if add_unique_oid "$local_oid" "${GRAMMAR_CONTENT_OIDS[@]+"${GRAMMAR_CONTENT_OIDS[@]}"}"; then
+          GRAMMAR_CONTENT_OIDS+=("$local_oid")
+        fi
+      fi
+      if [ "$ref_lockdown" -eq 1 ]; then
+        if add_unique_oid "$local_oid" "${FRONTEND_LOCKDOWN_OIDS[@]+"${FRONTEND_LOCKDOWN_OIDS[@]}"}"; then
+          FRONTEND_LOCKDOWN_OIDS+=("$local_oid")
+        fi
+      fi
+    fi
+    if [ "$diff_ok" -eq 0 ] || [ "$need_spec" -eq 1 ]; then
+      if add_unique_oid "$local_oid" "${SPEC_OIDS[@]+"${SPEC_OIDS[@]}"}"; then
+        SPEC_OIDS+=("$local_oid")
+      fi
+      if [ "$need_spec" -eq 1 ] && add_unique_oid "$local_oid" "${SPEC_DIFF_OIDS[@]+"${SPEC_DIFF_OIDS[@]}"}"; then
+        SPEC_DIFF_OIDS+=("$local_oid")
+      fi
+    fi
+  done
 fi
-if [ $rc -ne 0 ]; then
-  echo "BLOCKED: backend tests red — fix before pushing."
-  exit 1
+
+if [ "$HAS_REFS" -eq 0 ]; then
+  SKIP_PYTEST=0
+  IS_TOPIC_PUSH=0
+fi
+
+TEMP_WORKTREES=()
+cleanup_temp_worktrees() {
+  local wt
+  for wt in "${TEMP_WORKTREES[@]+"${TEMP_WORKTREES[@]}"}"; do
+    (
+      unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+      git -C "$PROJ" worktree remove --force "$wt" >/dev/null 2>&1 || true
+    )
+    rm -rf "$wt" >/dev/null 2>&1 || true
+  done
+  TEMP_WORKTREES=()
+}
+trap cleanup_temp_worktrees EXIT
+
+TARGET_ROOT=""
+materialize_target_root() {
+  local oid="$1"
+  local label="$2"
+  local snap_dir
+  snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/prepush-${label}-XXXXXX") || {
+    echo "BLOCKED: cannot create temp directory for ${label} snapshot ($oid)."
+    exit 1
+  }
+  TEMP_WORKTREES+=("$snap_dir")
+  if ! (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    git -C "$PROJ" -c core.hooksPath=/dev/null worktree add --detach --quiet "$snap_dir" "$oid"
+  ); then
+    echo "BLOCKED: cannot materialize snapshot for $oid (${label})."
+    exit 1
+  fi
+  TARGET_ROOT="$snap_dir"
+}
+
+oid_in_list() {
+  local target="$1"
+  shift
+  local item
+  for item in "$@"; do
+    if [ "$item" = "$target" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# K-08: validate the exact committed snapshot of EVERY pushed local_oid that touched specs/.
+if [ "${#SPEC_OIDS[@]}" -gt 0 ]; then
+  SPEC_PY=""
+  if SPEC_PY=$("$RESOLVER" 2>/dev/null) && "$SPEC_PY" -c 'import yaml' 2>/dev/null; then
+    :
+  elif command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+    SPEC_PY=$(command -v python3)
+  else
+    echo "DỪNG: thay đổi specs/ nhưng không tìm thấy Python + PyYAML để chạy validate_specs.py."
+    exit 1
+  fi
+
+  for spec_oid in "${SPEC_OIDS[@]}"; do
+    snap_dir=$(mktemp -d "${TMPDIR:-/tmp}/prepush-spec-XXXXXX") || {
+      echo "BLOCKED: cannot create temp directory to validate specs snapshot ($spec_oid)."
+      exit 1
+    }
+    TEMP_WORKTREES+=("$snap_dir")
+    if ! (
+      unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+      git -C "$PROJ" -c core.hooksPath=/dev/null worktree add --detach --quiet "$snap_dir" "$spec_oid"
+    ); then
+      echo "BLOCKED: cannot materialize snapshot for $spec_oid to run validate_specs.py."
+      exit 1
+    fi
+    if [ ! -d "$snap_dir/specs" ]; then
+      if ! add_unique_oid "$spec_oid" "${SPEC_DIFF_OIDS[@]+"${SPEC_DIFF_OIDS[@]}"}" \
+        || [ -d "$PROJ/specs" ] \
+        || git -C "$PROJ" rev-parse --verify --quiet "origin/staging:specs" >/dev/null 2>&1 \
+        || git -C "$PROJ" rev-parse --verify --quiet "staging:specs" >/dev/null 2>&1; then
+        echo "BLOCKED: specs/ missing in snapshot ${spec_oid:0:12} — cannot delete specs/."
+        exit 1
+      fi
+      continue
+    fi
+    validator=""
+    if [ -f "$snap_dir/backend/scripts/validate_specs.py" ]; then
+      validator="$snap_dir/backend/scripts/validate_specs.py"
+    elif [ -f "$PROJ/backend/scripts/validate_specs.py" ]; then
+      validator="$PROJ/backend/scripts/validate_specs.py"
+    else
+      echo "BLOCKED: validate_specs.py missing in both snapshot ${spec_oid:0:12} and checkout."
+      exit 1
+    fi
+    echo "pre-push: running validate_specs.py on snapshot ${spec_oid:0:12} (specs/ touched)..."
+    if ! "$SPEC_PY" "$validator" --root "$snap_dir"; then
+      echo "BLOCKED: spec validation failed ($spec_oid) — fix specs/ before pushing."
+      exit 1
+    fi
+  done
+  cleanup_temp_worktrees
+fi
+
+# K-08: print topic commit/path units and PR metadata checklist on topic pushes.
+if [ "$IS_TOPIC_PUSH" -eq 1 ] && [ "${#TOPIC_OIDS[@]}" -gt 0 ] && [ -f "$HOOK_DIR/pr-metadata-preflight.py" ]; then
+  PREFLIGHT_PY=$(command -v python3 || true)
+  if [ -n "$PREFLIGHT_PY" ]; then
+    for topic_oid in "${TOPIC_OIDS[@]}"; do
+      "$PREFLIGHT_PY" "$HOOK_DIR/pr-metadata-preflight.py" --root "$PROJ" --head "$topic_oid" || true
+    done
+  fi
+fi
+
+run_pytest_in_root() {
+  local root_dir="$1"
+  shift
+  local py_bin
+  py_bin=$("$RESOLVER") || {
+    echo "DỪNG: không tìm thấy pytest."
+    echo "      Đây KHÔNG phải test đỏ — bộ test chưa chạy lần nào."
+    echo "      Cài venv ở backend/, hoặc: PATH=\"\$(git rev-parse --show-toplevel)/backend/venv/bin:\$PATH\" git push …"
+    exit 1
+  }
+  echo "pre-push: running backend pytest ($py_bin)..."
+  # `cd` vào backend của cây đích (worktree snapshot của ref sắp đẩy hay checkout sạch).
+  (
+    unset PYTEST_ADDOPTS
+    cd "$root_dir/backend" || { echo "DỪNG: không vào được $root_dir/backend"; exit 1; }
+    "$py_bin" -m pytest "$@" 2>&1
+  )
+  local rc=$?
+  if [ $rc -eq 5 ]; then
+    echo "DỪNG: pytest không thu thập được test nào (exit 5) — không phải 'xanh'."
+    exit 1
+  fi
+  if [ $rc -ne 0 ]; then
+    echo "BLOCKED: backend tests red — fix before pushing."
+    exit 1
+  fi
+}
+
+LOCKDOWN_TESTS=(
+  "tests/test_migration_320_client_write_lockdown.py"
+  "tests/test_migration_345_admin_inline_policies.py"
+  "tests/test_migration_347_listening_tests_client_revoke.py"
+  "tests/test_migration_351_dashboard_rpcs_client_revoke.py"
+)
+
+if [ "${#FRONTEND_LOCKDOWN_OIDS[@]}" -gt 0 ]; then
+  for fe_oid in "${FRONTEND_LOCKDOWN_OIDS[@]}"; do
+    if oid_in_list "$fe_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+      continue
+    fi
+    materialize_target_root "$fe_oid" "lockdown"
+    if [ ! -d "$TARGET_ROOT/backend" ]; then
+      echo "DỪNG: không vào được $TARGET_ROOT/backend"
+      exit 1
+    fi
+    lockdown_files=()
+    missing_lockdown=()
+    for rel in "${LOCKDOWN_TESTS[@]}"; do
+      if [ -f "$TARGET_ROOT/backend/$rel" ]; then
+        lockdown_files+=("$rel")
+      else
+        missing_lockdown+=("$rel")
+      fi
+    done
+    if [ "${#missing_lockdown[@]}" -gt 0 ]; then
+      echo "BLOCKED: missing PostgREST lockdown test(s) on ${fe_oid:0:12}: ${missing_lockdown[*]}"
+      exit 1
+    fi
+    echo "pre-push: running frontend PostgREST lockdown checks (${#lockdown_files[@]} test file(s)) on ${fe_oid:0:12}..."
+    for rel in "${lockdown_files[@]}"; do
+      run_pytest_in_root "$TARGET_ROOT" "$rel" -q
+    done
+  done
+  cleanup_temp_worktrees
+fi
+
+if [ "${#GRAMMAR_CONTENT_OIDS[@]}" -gt 0 ]; then
+  for gc_oid in "${GRAMMAR_CONTENT_OIDS[@]}"; do
+    if oid_in_list "$gc_oid" "${PYTEST_OIDS[@]+"${PYTEST_OIDS[@]}"}"; then
+      continue
+    fi
+    materialize_target_root "$gc_oid" "grammar"
+    gc_files=()
+    for f in "$TARGET_ROOT"/backend/tests/test_grammar*.py "$TARGET_ROOT"/backend/tests/test_anchor*.py; do
+      if [ -f "$f" ]; then
+        gc_files+=("${f#"$TARGET_ROOT/backend/"}")
+      fi
+    done
+    if [ "${#gc_files[@]}" -eq 0 ]; then
+      echo "pre-push: no targeted grammar/anchor tests found; falling back to full pytest on ${gc_oid:0:12}..."
+      run_pytest_in_root "$TARGET_ROOT" tests/ -q --ignore=tests/test_d1_e2e.py
+    else
+      echo "pre-push: running targeted grammar/anchor pytest (${#gc_files[@]} file(s)) on ${gc_oid:0:12} (backend/content/*/*.md only); CI still runs all backend shards."
+      run_pytest_in_root "$TARGET_ROOT" "${gc_files[@]}" -q
+    fi
+  done
+  cleanup_temp_worktrees
+fi
+
+if [ "$SKIP_PYTEST" -eq 1 ]; then
+  echo "pre-push: skipping full backend pytest (frontend UI/model/test or topic spec .md only); CI still runs all backend shards."
+  exit 0
+fi
+
+if [ "${#PYTEST_OIDS[@]}" -gt 0 ]; then
+  for pytest_oid in "${PYTEST_OIDS[@]}"; do
+    materialize_target_root "$pytest_oid" "pytest"
+    run_pytest_in_root "$TARGET_ROOT" tests/ -q --ignore=tests/test_d1_e2e.py
+  done
+  cleanup_temp_worktrees
+elif [ "${#GRAMMAR_CONTENT_OIDS[@]}" -eq 0 ]; then
+  run_pytest_in_root "$PROJ" tests/ -q --ignore=tests/test_d1_e2e.py
 fi

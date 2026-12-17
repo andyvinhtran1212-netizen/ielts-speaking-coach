@@ -1,0 +1,46 @@
+/* PHONEGATE-0081: phone-block screen styling using --av2-* with --av-* fallbacks (zero raw hex). */
+.block {
+  display: grid;
+  gap: var(--av2-space-7, var(--av-space-4, 16px));
+  max-width: 640px;
+  margin: var(--av2-space-8, var(--av-space-6, 24px)) auto;
+  padding: var(--av2-space-8, var(--av-space-6, 24px));
+  border: var(--av2-rule-w, 1px) solid var(--av2-rule, var(--av-border-default));
+  border-radius: var(--av2-radius, var(--av-radius-lg, 2px));
+  background: var(--av2-surface, var(--av-surface-card));
+  color: var(--av2-ink, var(--av-text-primary));
+  font-family: var(--av2-font-sans, var(--av-font-sans));
+}
+
+.notice {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av2-space-4, var(--av-space-2, 8px));
+}
+
+.practice {
+  display: grid;
+  gap: var(--av2-space-4, var(--av-space-2, 8px));
+  padding-top: var(--av2-space-6, var(--av-space-3, 12px));
+  border-top: var(--av2-rule-w, 1px) solid var(--av2-rule, var(--av-border-subtle));
+}
+
+.practiceHeading {
+  margin: 0;
+  color: var(--av2-ink, var(--av-text-primary));
+  font-size: var(--av2-fs-15, var(--av-fs-sm, 14px));
+  font-weight: var(--av2-fw-strong, 600);
+}
+
+.viNote {
+  margin: 0;
+  padding-top: var(--av2-space-5, var(--av-space-3, 12px));
+  border-top: var(--av2-rule-w, 1px) solid var(--av2-rule, var(--av-border-subtle));
+  color: var(--av2-muted, var(--av-text-secondary));
+  font-size: var(--av2-fs-14, var(--av-fs-sm, 14px));
+  line-height: var(--av2-lh-body, var(--av-lh-normal, 1.55));
+}

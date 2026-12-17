@@ -1,14 +1,8 @@
 ---
-title: Causative Verbs — have / get / make / let
+title: Causative Verbs — Thể sai khiến với have, get, make, let, help
 slug: causative-verbs
 category: verb-patterns
-summary: 'Causative verbs (have, get, make, let, help) diễn tả việc một người khiến
-  hoặc cho phép người/vật khác thực hiện một hành động. Cấu trúc causative phân biệt
-  rõ qua dạng động từ theo sau: bare infinitive, to-infinitive, hoặc V3. Đây là điểm
-  ngữ pháp quan trọng trong IELTS Writing Task 2 và Speaking khi thảo luận về trách
-  nhiệm, chính sách, giáo dục.
-
-  '
+summary: 'Năm động từ have, get, make, let, help diễn tả việc khiến, nhờ, bắt hoặc cho phép người khác làm gì, hoặc để một việc được làm cho mình. Điểm cần nhớ là dạng động từ theo sau: nguyên mẫu không to, to + V, hay V3. Dùng nhiều trong Writing Task 2 khi bàn về chính sách và trong Speaking khi kể chuyện.'
 level: intermediate
 tags:
 - verb-patterns
@@ -37,7 +31,7 @@ compare_with:
 - bare-infinitive
 order: 7
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -59,296 +53,283 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: causative-verbs.have-usage
-  location: '## Causative HAVE'
+  location: '## Have: nhờ người làm, hoặc để việc được làm'
   type: section
 - id: causative-verbs.get-usage
-  location: '## Causative GET'
+  location: '## Get: thuyết phục, hoặc để việc được làm'
   type: section
 - id: causative-verbs.make-usage
-  location: '## Causative MAKE'
+  location: '### Make: bắt buộc hoặc gây ra'
   type: section
 - id: causative-verbs.let-usage
-  location: '## Causative LET'
+  location: '### Let: cho phép'
   type: section
 - id: causative-verbs.help-usage
-  location: '## Causative HELP'
+  location: '### Help: giúp'
   type: section
 - id: causative-verbs.compare
-  location: '## So sánh toàn bộ causative structures'
+  location: '## So sánh năm động từ'
   type: compare-with
 - id: causative-verbs.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: causative-verbs.ielts-applications
-  location: '## Ứng dụng trong IELTS'
+  location: '## Dùng trong IELTS'
   type: concept
+learning_blocks:
+  - id: causative-verbs-fig-have
+    type: figure
+    figure: sentence-anatomy
+    title: Hai mẫu của have
+    caption_vi: tân ngữ là người thì theo sau là V nguyên mẫu; tân ngữ là vật thì theo sau là V3
+    alt_vi: Hai câu được tách thành từng phần. Câu một, I had the technician check the air conditioner, tân ngữ là người thợ và động từ sau là check nguyên mẫu. Câu hai, I had my phone screen replaced, tân ngữ là màn hình điện thoại và động từ sau là replaced ở dạng V3.
+    lang: en
+    rows:
+      - formula: have + người + V nguyên mẫu
+        parts:
+          - text: I
+            role: S
+          - text: had
+            role: V
+          - text: the technician
+            role: O
+            label_vi: người làm
+          - text: check
+            role: bare-V
+            label_vi: V nguyên mẫu
+          - text: the air conditioner
+            role: O
+      - formula: have + vật + V3
+        parts:
+          - text: I
+            role: S
+          - text: had
+            role: V
+          - text: my phone screen
+            role: O
+            label_vi: vật được làm
+          - text: replaced
+            role: V3
+            label_vi: V3
+  - id: causative-verbs-fig-haircut
+    type: figure
+    figure: role-translation
+    title: '"Tôi đi cắt tóc" nói thế nào'
+    caption_vi: giữ đúng vai của từng phần thì câu tiếng Anh dùng have hoặc get + vật + V3
+    alt_vi: Câu tiếng Việt Tôi đi cắt tóc được đặt cạnh câu tiếng Anh I had my hair cut. Tôi ứng với I làm chủ ngữ, đi cắt ứng với had cut, tóc ứng với my hair làm tân ngữ.
+    lang: en
+    rows:
+      - role: S
+        en: I
+        vi: Tôi
+      - role: V
+        en: had … cut
+        vi: đi cắt
+      - role: O
+        en: my hair
+        vi: tóc
+  - id: causative-verbs-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Để việc được làm cho mình
+    prompt: I'm going to ___ my eyes tested next week.
+    options:
+      - text: have
+        feedback: Đúng. Have + vật + V3 nghĩa là để người khác làm việc đó cho mình (bác sĩ kiểm tra mắt).
+      - text: make
+        feedback: Chưa đúng. Make + tân ngữ đi với V nguyên mẫu và mang nghĩa bắt buộc, không đi với V3 theo nghĩa này.
+      - text: let
+        feedback: Chưa đúng. Let nghĩa là cho phép và đi với V nguyên mẫu.
+    correct_index: 0
+    kp_anchor: causative-verbs.have-usage
+  - id: causative-verbs-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau make
+    prompt: Our manager made everyone ___ late on Friday.
+    options:
+      - text: stay
+        feedback: Đúng. Make + người + V nguyên mẫu, không có to.
+      - text: to stay
+        feedback: Chưa đúng. Câu chủ động với make không dùng to. To chỉ xuất hiện ở câu bị động (was made to stay).
+      - text: staying
+        feedback: Chưa đúng. Make + người không đi với V-ing.
+    correct_index: 0
+    kp_anchor: causative-verbs.make-usage
+  - id: causative-verbs-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Bị động của "cho phép"
+    prompt: Students ___ to use their phones during the exam.
+    options:
+      - text: are not let
+        feedback: Chưa đúng. Let gần như không dùng ở bị động; dùng be allowed to.
+      - text: are not allowed
+        feedback: Đúng. Bị động của "cho phép" là be allowed to + V.
+      - text: are not made let
+        feedback: Chưa đúng. Không ghép make với let.
+    correct_index: 1
+    kp_anchor: causative-verbs.let-usage
+  - id: causative-verbs-transfer
+    type: transfer
+    eyebrow: Dùng trong IELTS Speaking
+    title: Nói việc người khác làm cho mình
+    context: Speaking Part 1 · Do you often go to the hairdresser?
+    before: Yes, I cut my hair every two months at a small shop near my house.
+    after: Yes, I get my hair cut every two months at a small shop near my house.
+    tip: Get hoặc have + vật + V3 cho người nghe biết thợ làm, không phải bạn tự làm.
 ---
 
 <!-- anchor: causative-verbs.overview -->
 ## Tóm tắt
 
-Causative verbs diễn tả việc **A khiến / nhờ / cho phép B làm gì**.
+Đọc bài này khi bạn muốn nói "nhờ ai làm", "bắt ai làm", "cho ai làm" hoặc "đem đồ đi sửa". Năm động từ have, get, make, let, help đều theo khung **động từ + tân ngữ + động từ thứ hai**; khác nhau ở dạng của động từ thứ hai.
 
-| Causative | Cấu trúc | Nghĩa |
-|-----------|---------|-------|
-| **have** | have + O + bare inf / V3 | nhờ ai làm / để gì bị làm |
-| **get** | get + O + to-inf / V3 | thuyết phục / để gì bị làm |
-| **make** | make + O + bare inf | bắt buộc ai phải làm |
-| **let** | let + O + bare inf | cho phép ai làm |
-| **help** | help + O + (to) inf | giúp ai làm |
-
-## Tại sao quan trọng
-
-Causative structures thường xuất hiện trong IELTS khi:
-
-- Thảo luận về chính sách: *"The government should make people..."*
-- Giáo dục: *"Teachers let students..."*
-- Cuộc sống hằng ngày: *"I got my car repaired."*
-- Phân tích trách nhiệm: *"Parents should not let children..."*
-
-Dùng đúng causative structures thể hiện Grammatical Range in Band 7+.
+| Động từ | Dạng theo sau | Nghĩa | Ví dụ |
+|---------|---------------|-------|-------|
+| have | người + V nguyên mẫu / vật + V3 | nhờ; để việc được làm | I had my car serviced. |
+| get | người + to V / vật + V3 | thuyết phục; để việc được làm | I got him to help. |
+| make | người + V nguyên mẫu | bắt buộc; khiến | She made me laugh. |
+| let | người + V nguyên mẫu | cho phép | Let me know. |
+| help | người + (to) V | giúp | It helps me focus. |
 
 <!-- anchor: causative-verbs.have-usage -->
-## Causative HAVE
-
-### 1. have + Object + bare infinitive — Nhờ ai làm gì
+## Have: nhờ người làm, hoặc để việc được làm
 
 ```
-Subject + have + Object (bên thực hiện hành động) + bare infinitive
+have + người + V nguyên mẫu      I had the technician check the air conditioner.
+have + vật   + V3                I had my phone screen replaced.
 ```
 
-A sắp xếp, chỉ đạo để B làm gì cho A.
+Mẫu thứ hai rất hay dùng khi kể chuyện đem đồ đi sửa, đi làm tóc, đi khám. Ta không cần nói ai làm, vì ai cũng hiểu đó là thợ hoặc bác sĩ.
 
-- I **had** the plumber **fix** the leak. (Tôi nhờ thợ ống nước sửa)
-- She **had** her assistant **prepare** the report.
-- He **has** his driver **pick** him up every morning.
-- The manager **had** everyone **stay** late on Friday.
+<!-- learning-block: causative-verbs-fig-have -->
 
-### 2. have + Object + past participle (V3) — Để gì được làm
-
-```
-Subject + have + Object (bên nhận hành động) + past participle (V3)
-```
-
-Nhấn mạnh vào kết quả — vật được làm (không đề cập ai làm).
-
-- I **had** my car **serviced** last week. (xe được bảo dưỡng)
-- She **had** her hair **cut** and **dyed**.
-- We **had** the house **painted** before the event.
-- He **had** his laptop **repaired** at the shop.
-
-> **Phân biệt:**
->
-> - **have sb do sth** = nhờ người cụ thể làm
-> - **have sth done** = để vật được làm (không quan tâm ai làm)
+Have + vật + V3 còn dùng cho chuyện không may xảy ra với mình, dù mình không nhờ ai: *She **had** her bag **stolen** on the bus.*
 
 <!-- anchor: causative-verbs.get-usage -->
-## Causative GET
-
-### 1. get + Object + to-infinitive — Thuyết phục / mất công nhờ
+## Get: thuyết phục, hoặc để việc được làm
 
 ```
-Subject + get + Object (bên thực hiện hành động) + to-infinitive
+get + người + to V     I finally got my brother to lend me his motorbike.
+get + vật   + V3       I need to get my hair cut.
 ```
 
-Nghĩa tương tự "have sb do sth" nhưng ngụ ý **phải cố gắng, thuyết phục** hơn.
+- Get + người + to V nhấn vào việc phải thuyết phục, nói mãi người ta mới làm.
+- Get + vật + V3 giống have + vật + V3, nhưng thân mật hơn, hay dùng khi nói.
 
-- I **got** my brother **to help** me move. (thuyết phục anh ấy giúp)
-- She finally **got** the manager **to approve** the budget.
-- He **got** his kids **to clean** their rooms.
-
-### 2. get + Object + past participle — Để gì được làm (thường informal)
-
-```
-Subject + get + Object (bên nhận hành động) + past participle
-```
-
-- I need to **get** my glasses **fixed**. (nhờ sửa kính)
-- She **got** her nails **done** at the salon.
-- He **got** his phone **replaced** under warranty.
-
-> **Have vs Get + sth done:**
->
-> - Cả hai đều diễn đạt "để vật được làm"
-> - **have** = trung tính, cả formal và informal
-> - **get** = informal hơn, thường trong spoken English
+## Make, let, help
 
 <!-- anchor: causative-verbs.make-usage -->
-## Causative MAKE
-
-### make + Object + bare infinitive — Gây ra hành động/phản ứng hoặc bắt buộc
+### Make: bắt buộc hoặc gây ra
 
 ```
-Subject + make + Object + bare infinitive
+make + người + V nguyên mẫu
 ```
 
-Nghĩa mạnh hơn: **bắt buộc, không có lựa chọn**.
+- *The teacher **made** us **rewrite** the essay.* (bắt buộc)
+- *Sad films always **make** me **cry**.* (khiến, gây ra)
 
-- The teacher **made** the students **rewrite** their essays.
-- The noise **made** me **wake** up at 3 am.
-- Peer pressure **makes** teenagers **follow** trends.
-- The law **makes** drivers **wear** seat belts.
-
-> **Lưu ý:** Trong passive voice, "make" dùng **to-infinitive**:
->
-> - Active: She **made** him **apologise**.
-> - Passive: He **was made to apologise** (by her).
+Ở câu bị động, to xuất hiện trở lại: *We **were made to wait** for an hour.*
 
 <!-- anchor: causative-verbs.let-usage -->
-## Causative LET
-
-### let + Object + bare infinitive — Cho phép
+### Let: cho phép
 
 ```
-Subject + let + Object + bare infinitive
+let + người + V nguyên mẫu
 ```
 
-Cho phép ai làm gì — không ngăn cản.
+- *My parents **let** me **choose** my own major.*
+- *Don't **let** this chance **slip** away.*
 
-- She **let** her children **stay up** late on weekends.
-- The teacher **let** students **use** dictionaries during the test.
-- Don't **let** this opportunity **slip** away.
-- Parents should **let** children **make** their own decisions.
-
-> **let vs allow:**
->
-> - **let + bare inf:** Let me know. (informal)
-> - **allow + O + to-inf:** They allowed me to leave.
-> - **allow bị động + to-inf:** I was allowed to leave. (formal)
+Let gần như không dùng ở bị động. Muốn nói "được cho phép" thì dùng **be allowed to**: *I **was allowed to choose** my own major.*
 
 <!-- anchor: causative-verbs.help-usage -->
-## Causative HELP
-
-### help + Object + (to) infinitive
+### Help: giúp
 
 ```
-Subject + help + Object + (to-)infinitive
+help + người + V nguyên mẫu   hoặc   help + người + to V
 ```
 
-Cả bare infinitive và to-infinitive đều chấp nhận được, nhưng bare infinitive nghe tự nhiên hơn trong spoken English.
-
-- She **helped** her friend **(to) find** a job.
-- Technology **helps** students **learn** more effectively.
-- Exercise **helps** people **maintain** a healthy weight.
-- Can you **help** me **(to) solve** this problem?
+- *This app **helps** me **remember** new words.* (= *helps me to remember*)
+- *Regular exercise can **help reduce** stress.* (không cần tân ngữ)
 
 <!-- anchor: causative-verbs.compare -->
-## So sánh toàn bộ causative structures
+## So sánh năm động từ
 
-| Causative | Dạng V theo sau | Ý nghĩa | Ví dụ |
-|-----------|----------------|---------|-------|
-| **make** | bare infinitive | Khiến/gây ra hoặc bắt buộc | She made him apologise. |
-| **let** | bare infinitive | Cho phép | He let her leave early. |
-| **have** (O thực hiện hành động) | bare infinitive | Nhờ / chỉ đạo | I had him fix it. |
-| **have** (O nhận hành động) | V3 | Để được làm | I had it fixed. |
-| **get** (O thực hiện hành động) | to-infinitive | Thuyết phục | She got him to help. |
-| **get** (O nhận hành động) | V3 | Để được làm | I got it repaired. |
-| **help** | (to) infinitive | Giúp | She helped me (to) study. |
+| Câu | Ai quyết định? | Người làm có muốn không? |
+|-----|----------------|--------------------------|
+| *My mother **made** me clean my room.* | mẹ | không muốn, bị bắt |
+| *My mother **let** me go to the party.* | mẹ | muốn, được cho phép |
+| *My mother **had** me buy some bread.* | mẹ | được nhờ, giao việc |
+| *I **got** my mother **to** buy me a new bike.* | tôi | phải thuyết phục |
+| *My mother **helped** me (to) fix the bike.* | cả hai | cùng làm |
 
 <!-- anchor: causative-verbs.common-mistakes -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng "to" sau make và let
+### Lỗi 1: Thêm to sau make hoặc let
 
-- ❌ The teacher made him **to** stay after class.
-- ✅ The teacher **made** him **stay** after class.
-- ❌ She let me **to** borrow her book.
-- ✅ She **let** me **borrow** her book.
+- **Sai:** *The teacher made us to rewrite the essay.* / *She let me to borrow her notes.*
+- **Đúng:** *The teacher made us **rewrite** the essay.* / *She let me **borrow** her notes.*
+- **Vì sao:** Ở câu chủ động, make và let đi với V nguyên mẫu không to. Tiếng Việt "bắt ai làm", "cho ai làm" không có từ nào tương ứng với to, nhưng người học hay thêm to theo thói quen của *want to, ask someone to*.
 
-### Lỗi 2: Nhầm have sth done với have sb do sth
+### Lỗi 2: Nhầm hai mẫu của have
 
-- ❌ I had the mechanic fixed my car. (sai — cần bare inf sau person)
-- ✅ I had the mechanic **fix** my car. (have + person + bare inf)
-- ❌ I had my car fix. (sai — cần V3 sau thing)
-- ✅ I had my car **fixed**. (have + thing + V3)
+- **Sai:** *I had my laptop repair yesterday.* / *I had the mechanic fixed my car.*
+- **Đúng:** *I had my laptop **repaired** yesterday.* / *I had the mechanic **fix** my car.*
+- **Vì sao:** Tân ngữ là vật (laptop) thì dùng V3. Tân ngữ là người làm (mechanic) thì dùng V nguyên mẫu.
 
-### Lỗi 3: Quên passive form của make trong câu bị động
+### Lỗi 3: Bị động của make thiếu to
 
-- ❌ He was made apologise.
-- ✅ He was made **to** apologise. (passive → to-infinitive)
+- **Sai:** *We were made wait for an hour.*
+- **Đúng:** *We were made **to wait** for an hour.*
+- **Vì sao:** Make ở bị động là be made to + V.
 
-### Lỗi 4: Nhầm let và make
+### Lỗi 4: Dùng let ở bị động
 
-- ✅ My parents **let** me study every day. (cho phép; nếu ý đích là “bắt học” thì cần make)
-- ✅ My parents **made** me study every day. (bắt buộc)
-- ✅ She **made** her daughter wear anything she wanted. (buộc con tự chọn; khác ý “cho phép”)
-- ✅ She **let** her daughter wear anything she wanted. (cho phép)
+- **Sai:** *Students are not let to use phones in class.*
+- **Đúng:** *Students are not **allowed to use** phones in class.*
+- **Vì sao:** Let không có dạng bị động thông dụng. Dùng be allowed to.
+
+### "Tôi đi cắt tóc" không phải "I cut my hair"
+
+*I cut my hair* dễ làm người nghe hiểu là bạn tự cắt. Muốn nói thợ cắt cho mình, dùng *I **had** / **got** my hair **cut*** hoặc *I got a haircut*. Tương tự: "đi sửa xe" là *get my motorbike fixed*, "đi rửa xe" là *get my car washed*.
+
+<!-- learning-block: causative-verbs-fig-haircut -->
 
 <!-- anchor: causative-verbs.ielts-applications -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Writing Task 2 — Thảo luận chính sách:
+### Writing Task 2 · chính sách và trách nhiệm
 
-- "Governments should **make** corporations **pay** higher environmental taxes."
-- "Schools should **let** students **choose** their own subjects to a greater extent."
-- "Parents who **let** children **spend** unlimited time on screens are doing them a disservice."
-- "Technology **helps** people **access** information that was previously unavailable."
+- *Governments should **make** companies **pay** for the pollution they cause.*
+- *Schools should **let** students **choose** some of their own subjects.*
+- *Online courses **help** adults **learn** new skills without leaving their jobs.*
 
-### Writing Task 2 — Nguyên nhân-kết quả:
+### Speaking Part 2 · kể chuyện
 
-- "Urbanisation **has made** many people **abandon** traditional lifestyles."
-- "The media **makes** consumers **believe** they need things they don't."
-- "Social pressure **gets** teenagers **to conform** even when they disagree."
+- *Before the trip, I **had** my passport **renewed** and **got** my neighbour **to look** after my cat.*
 
-### Speaking Part 3 — Thảo luận:
+<!-- learning-block: causative-verbs-transfer -->
 
-- "I think parents should **let** children **make** some of their own decisions from an early age."
-- "Strict teachers who **make** students **memorise** everything don't encourage creativity."
-- "I had my essay **checked** by a native speaker before submitting it."
+### Speaking Part 3 · nguyên nhân và kết quả
 
-### Speaking Part 2 — Kể chuyện:
+- *Too many rules can **make** teenagers **feel** stressed rather than motivated.*
 
-- "My manager **had** us **work** overtime to meet the deadline."
-- "My teacher **got** me **to rewrite** the essay from scratch — it was painful but helpful."
+## Tự kiểm tra
 
-## Bài tập luyện
+<!-- learning-block: causative-verbs-check-1 -->
 
-### Điền dạng động từ đúng
+<!-- learning-block: causative-verbs-check-2 -->
 
-1. She made her son ___ (clean) his room before dinner.
-2. I need to get my laptop ___ (repair) — it keeps crashing.
-3. The doctor let the patient ___ (leave) after two days.
-4. Can you help me ___ (carry) these boxes?
-5. She had the photographer ___ (take) photos at the event.
+<!-- learning-block: causative-verbs-check-3 -->
 
-### Sửa lỗi
+**Câu 4. Viết lại bằng have + vật + V3, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. He made his employees to work on weekends.
-2. I had my car fix yesterday.
-3. She got her friend helped her move.
-4. Let him to use your phone for a moment.
-5. He was made apologise publicly.
+*Tháng trước, thợ đã sơn lại nhà chúng tôi.*
 
-### Đáp án
-
-**Dạng động từ:**
-
-1. clean | 2. repaired | 3. leave | 4. (to) carry | 5. take
-
-**Sửa lỗi:**
-
-1. He made his employees **work** on weekends. (make + bare inf)
-2. I had my car **fixed** yesterday. (have + thing + V3)
-3. She got her friend **to help** her move. (get + person + to-inf)
-4. Let him **use** your phone. (let + bare inf)
-5. He was made **to** apologise publicly. (passive make → to-inf)
-
-## Tóm tắt nhanh
-
-| Muốn nói | Dùng | Cấu trúc |
-|----------|------|---------|
-| Bắt buộc | make | make + O + bare inf |
-| Cho phép | let | let + O + bare inf |
-| Nhờ (người) | have | have + O + bare inf |
-| Để (vật) được làm | have/get | have/get + O + V3 |
-| Thuyết phục | get | get + O + to-inf |
-| Giúp đỡ | help | help + O + (to) inf |
-
-**Quy tắc vàng:**
-
-- **make / let / have (O thực hiện hành động)** → bare infinitive (không "to")
-- **get (O thực hiện hành động)** → to-infinitive
-- **have / get (O nhận hành động)** → past participle (V3)
-- Passive của make: **was/were made to + inf** (thêm "to")
-
-> Vai trò của tân ngữ quyết định mẫu, không phải người hay vật: “I had the children vaccinated” (người nhận hành động), “I got the engine to start” (vật thực hiện hành động). Make còn chỉ phản ứng không chủ ý: “The film made me cry”.
+Đáp án: *We **had** our house **repainted** last month.* Có thể dùng *got* thay *had* khi nói chuyện thân mật.

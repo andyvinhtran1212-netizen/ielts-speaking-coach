@@ -79,7 +79,10 @@ async function measure(width, height, theme) {
     const placeholder = {
       text: email.placeholder,
       textWidth: Math.ceil(context2d.measureText(email.placeholder).width),
-      room: Math.floor(email.clientWidth - parseFloat(emailStyle.paddingLeft) - parseFloat(emailStyle.paddingRight)),
+      // Border box minus padding and border. Do not use `email.clientWidth`: for an
+      // <input> it includes the padding in Chromium 148 but excludes it from 158 on,
+      // which made the same layout read 24 px narrower and fail this check.
+      room: Math.floor(email.getBoundingClientRect().width - parseFloat(emailStyle.paddingLeft) - parseFloat(emailStyle.paddingRight) - parseFloat(emailStyle.borderLeftWidth) - parseFloat(emailStyle.borderRightWidth)),
       // Narrowest the field gets with ≥2 tracks: minmax(150px, 1fr) minimum.
       minRoom: Math.floor(150 - parseFloat(emailStyle.paddingLeft) - parseFloat(emailStyle.paddingRight) - parseFloat(emailStyle.borderLeftWidth) - parseFloat(emailStyle.borderRightWidth)),
     };

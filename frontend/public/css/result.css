@@ -454,6 +454,22 @@
   font-size: var(--av-fs-xs);
   color: var(--av-text-faint);
 }
+.result-grammar-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-1);
+}
+.result-grammar-practice-link {
+  align-self: flex-start;
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-primary);
+  text-decoration: underline;
+  padding: 2px var(--av-space-1);
+}
+.result-grammar-practice-link:hover {
+  opacity: 0.85;
+}
 
 
 /* ── Pronunciation block (Azure AI scores card) ──────────────────── */

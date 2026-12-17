@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ResultView } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 import { AdminClassStudentWork } from '@/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-student-work';
-import { MockResultBehavior } from '@/app/(authed-mock-result)/mock/result/mock-result-behavior';
+import { MockResultBehavior } from '@/app/(authed-mock-result)/tests/mock/result/mock-result-behavior';
 import { ListeningTestsBehavior } from '@/app/(authed-listening)/listening/tests/listening-tests-behavior';
 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-in', user: { id: 'learner' } }) }));
@@ -18,7 +18,7 @@ it('self-check submission has completion, review action and no score metrics', (
   expect(screen.getByText('Không chấm điểm')).toBeTruthy();
   expect(screen.getByText('Đã hoàn thành · 2 câu tự đối chiếu')).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Đối chiếu đáp án' }).getAttribute('href')).toContain('attempt_id=a1');
-  for (const label of ['Correct', 'Accuracy', 'Incorrect', 'Unanswered']) expect(screen.queryByText(label, { exact: true })).toBeNull();
+  for (const label of ['Đúng', 'Chính xác', 'Sai', 'Chưa làm']) expect(screen.queryByText(label, { exact: true })).toBeNull();
   expect(view.container.textContent).not.toMatch(/0\/0|0\/40|<4.0/);
 });
 
@@ -60,7 +60,7 @@ it('catalog shows known paper size before submission without inventing a score d
     { id: 'draft', title: 'Draft', source_item_count: 40, user_best_score: null,
       user_attempt_count: 2, user_submitted_attempt_count: 0 },
     { id: 'mixed', title: 'Mixed', source_item_count: 40, max_score: 36, score_mode: 'mixed',
-      user_best_score: 36, user_submitted_attempt_count: 1 },
+      self_check_count: 4, user_best_score: 36, user_submitted_attempt_count: 1 },
     { id: 'unknown', title: 'Unknown', user_submitted_attempt_count: 0 },
   ] })) } });
   const view = render(<ListeningTestsBehavior />);
@@ -71,7 +71,7 @@ it('catalog shows known paper size before submission without inventing a score d
   expect(draft.querySelector('.lt-card-stats')?.textContent).not.toContain('/40');
   const mixed = view.container.querySelector('[data-test-id="mixed"]')!;
   expect(mixed.querySelector('.lt-card-facts')?.textContent).toContain('40 câu');
-  expect(mixed.querySelector('.lt-card-stats')?.textContent).toContain('36/36');
+  expect(mixed.querySelector('.lt-card-stats')?.textContent).toContain('Điểm tốt nhất 36/36 · 4 câu tự đối chiếu');
   expect(mixed.querySelector('.lt-card-stats')?.textContent).not.toContain('/40');
   expect(view.container.querySelector('[data-test-id="unknown"] .lt-card-facts')?.textContent).not.toContain('câu');
 });
@@ -92,7 +92,7 @@ it.each(['drill', 'mini', 'practice'])('shows only authored parts and a compact 
     per_question: [{ q_num: 1, correct: true, user_answer: 'library' }],
     section_breakdown: { section_1: { total: 0, correct: 0 }, section_2: { total: 1, correct: 1 }, section_3: { total: 0, correct: 0 }, section_4: { total: 0, correct: 0 } } }}
     attempt={null} test={{ id: 't1', title: 'Short paper', test_type: testType, sections: [{ section_num: 2 }] }} from={null} sittingId={null} />);
-  expect(screen.getByText('LISTENING · TEST COMPLETE')).toBeTruthy();
+  expect(screen.getByText('LISTENING · HOÀN THÀNH')).toBeTruthy();
   expect([...view.container.querySelectorAll('.exam-result-part')].map(part => part.textContent)).toEqual(['Part 21/1']);
   expect(screen.getByText('Không quy đổi band').classList.contains('listening-next-band-label')).toBe(true);
   expect(view.container.textContent).not.toContain('0/0');
@@ -103,7 +103,7 @@ it('preserves the full 40-question heading, numeric band style and four-part bre
     per_question: Array.from({ length: 40 }, (_, i) => ({ q_num: i + 1, correct: i < 32, user_answer: 'A' })),
     section_breakdown: Object.fromEntries([1, 2, 3, 4].map(n => [`section_${n}`, { total: 10, correct: 8 }])) }}
     attempt={null} test={{ id: 't1', title: 'Full paper', test_type: 'full', sections: [1, 2, 3, 4].map(section_num => ({ section_num })) }} from={null} sittingId={null} />);
-  expect(screen.getByText('LISTENING · FULL TEST COMPLETE')).toBeTruthy();
+  expect(screen.getByText('LISTENING · HOÀN THÀNH FULL TEST')).toBeTruthy();
   expect(screen.getByText('7.5').className).toBe('');
   expect([...view.container.querySelectorAll('.exam-result-part')].map(part => part.textContent)).toEqual([1, 2, 3, 4].map(n => `Part ${n}8/10`));
   expect(view.container.querySelector('.exam-result-metrics')?.textContent).toContain('32/40');

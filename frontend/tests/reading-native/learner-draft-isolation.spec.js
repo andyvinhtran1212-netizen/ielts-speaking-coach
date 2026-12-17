@@ -77,10 +77,18 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   await page.getByLabel('B. Beta', { exact: true }).check();
   await page.reload();
   await expect(text()).toHaveValue(admission.supported ? 'private A — never visible to B' : '');
+  // Reload on an unsupported browser must still surface the unsaved notice (R1).
   if (!admission.supported) await expect(page.getByText('Nháp chưa được lưu. Bạn vẫn có thể tiếp tục làm bài.', { exact: true })).toBeVisible();
   await page.goto('/');
   await page.evaluate(() => window.__emitReadingNativeAuth(null));
   await page.goBack();
+  // The restored Reading page boots signed-out and replaces itself with /login (reading-detail.tsx). Wait for that
+  // navigation to finish: without it the next evaluate races the redirect ("Execution context was destroyed") and the
+  // two assertions below could pass while the page is still loading.
+  await page.waitForURL(/\/login(?:[/?#]|$)/);
+  // /login boots its own session check; emitting the B session while that is pending lets it redirect away from under
+  // the next goto (net::ERR_ABORTED). The signed-out login action appearing means the boot has settled.
+  await expect(page.getByRole('button', { name: 'Đăng nhập bằng Google', exact: true })).toBeVisible();
   await expect(text()).toHaveCount(0);
   await expect(page.getByText('private A — never visible to B', { exact: true })).toHaveCount(0);
   // A fresh B signal uses only the local SDK seam; no external sign-in exists.
@@ -109,7 +117,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
   await expect(page.locator('#prac-custom-q')).toHaveValue(admission.supported ? cue : '');
   if (!admission.supported) await page.locator('#prac-custom-q').fill(cue);
   await page.locator('#speaking-draft-discard').press('Enter');
-  await expect(page.locator('#speaking-draft-notice')).toHaveText(admission.supported ? 'Đã bỏ nháp của mode hiện tại.' : 'Nháp chưa được lưu trong tab này. Bạn vẫn có thể luyện tập; hãy giữ trang mở để tránh mất nội dung.');
+  await expect(page.locator('#speaking-draft-notice')).toHaveText(admission.supported ? 'Đã bỏ nháp của mode hiện tại.' : 'Trình duyệt này chưa lưu được nháp. Giữ trang mở để không mất phần bạn vừa gõ.');
   await page.reload();
   await openPractice();
   await expect(page.locator('#prac-custom-q')).toHaveValue('');
@@ -127,7 +135,7 @@ test('G-U03 native A logout/Back/B and storage faults never revive private draft
     await openPractice();
     await page.locator('#prac-custom-q').fill(`editable Speaking despite ${fault}`);
     await expect(page.locator('#prac-custom-q')).toHaveValue(`editable Speaking despite ${fault}`);
-    await expect(page.locator('#speaking-draft-notice')).toContainText('chưa được lưu');
+    await expect(page.locator('#speaking-draft-notice')).toContainText('chưa lưu được nháp');
     await page.reload();
     await openPractice();
     await expect(page.locator('#prac-custom-q')).toHaveValue('');

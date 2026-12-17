@@ -142,6 +142,7 @@ async def account_is_erasing(engine: Any, user_id: str) -> bool:
 
 AUDIO_BUCKET = "audio-responses"
 EXPORT_BUCKET = "account-exports"
+TRIAL_AUDIO_BUCKET = "trial-audio"  # FREETRIAL-0047: <user_id>/… objects, removed with the account
 ERASED_REASON = "account_erased"
 STUDENT_TOMBSTONE = "Học viên đã xoá"
 EMAIL_TOMBSTONE = "erased-{uid}@erased.invalid"
@@ -360,11 +361,15 @@ async def remove_storage(storage: Any, user_id: str, extra_audio: list[str]) -> 
     audio = sorted({path for path in listed if path.startswith(prefix)
                     and recording_path({"audio_storage_path": path})} | set(extra_audio))
     exports = await asyncio.to_thread(storage.list_prefix, EXPORT_BUCKET, user_id)
+    trial = [path for path in await asyncio.to_thread(storage.list_prefix, TRIAL_AUDIO_BUCKET, user_id)
+             if path.startswith(prefix)]
     if audio:
         await asyncio.to_thread(storage.remove, AUDIO_BUCKET, audio)
     if exports:
         await asyncio.to_thread(storage.remove, EXPORT_BUCKET, exports)
-    return len(audio) + len(exports)
+    if trial:
+        await asyncio.to_thread(storage.remove, TRIAL_AUDIO_BUCKET, trial)
+    return len(audio) + len(exports) + len(trial)
 
 
 async def erase_database(engine: Any, request_id: str, owner: str, plan: dict) -> dict:

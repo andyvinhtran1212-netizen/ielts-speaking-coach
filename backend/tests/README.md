@@ -5,6 +5,8 @@ local backend command is `cd backend && python -m pytest tests/ -q`; CI setup is
 in `.github/workflows/backend-tests.yml`. See
 [../../docs/AGENT_WORKFLOW.md](../../docs/AGENT_WORKFLOW.md) for cross-layer checks.
 
+New tests assert behaviour, not source text: see [AGENTS.md › Testing / verification expectations › New tests](../../AGENTS.md#new-tests).
+
 Paid provider smoke tests are gated by `--run-smoke`; live integration tests
 need explicit environment configuration. Report skips separately from passes.
 Do not enable paid calls or mutate a shared database merely to eliminate skips.

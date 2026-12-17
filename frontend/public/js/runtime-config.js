@@ -11,5 +11,6 @@ window.__AVER_RUNTIME_CONFIG__ = Object.freeze({
   "gitRef": null,
   "coreOperationCorrelationEnabled": false,
   "writingAdmissionEnabled": false,
-  "examRoomSurfaces": []
+  "examRoomSurfaces": [],
+  "fullTestMinViewportPx": 768
 });

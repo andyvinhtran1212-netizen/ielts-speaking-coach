@@ -566,7 +566,6 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
             )
         assert err_omitted.value.status_code == 409
 
-    # M2: broken writing row (ok=None) must not count as completed evidence
     broken_state = {
         "course_writing_submissions": [{
             "id": "w-broken", "class_assignment_item_id": "it-1", "attempt_no": 1,
@@ -586,7 +585,6 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
         )
     assert "writing" not in results
 
-    # M3 + Claude M1: failed writing-only item without submitted_at stays reviewable after due_at
     closed_asg = {
         "id": "asg-1", "status": "published", "due_at": "2020-01-01T00:00:00Z",
         "content_config": {
@@ -608,7 +606,6 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
         out = qs.course_verdict(user_id="u-1", bank_id="b-1", session_ids=[])
     assert out["next_action"] == "review" and out["retry_closed"] is True
 
-    # Claude M1: timed writing-only item with expired timer blocks full-retry
     expired_timed = {
         **failed_item,
         "opened_at": "2020-01-01T00:00:00Z",
@@ -621,7 +618,6 @@ def test_writing_attempt_no_guard_and_broken_evidence_and_closed_review():
             qs.begin_course_full_retry(user_id="u-1", bank_id="b-1")
     assert timed_err.value.status_code == 409
 
-    # Real _assignment_item_for_review on past-due untimed item with submitted_at=None
     review_state = {
         "students": [{"id": "stu-1", "user_id": "u-1"}],
         "class_assignments": [{

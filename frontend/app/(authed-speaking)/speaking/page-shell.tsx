@@ -12,8 +12,13 @@
 // PR hành vi, giống khuôn `home-behavior.tsx`. Danh sách đầy đủ nằm trong mô tả
 // PR để không cái nào rơi mất.
 //
-// TRẠNG THÁI: MỚI CÓ VỎ. Chưa có tầng hành vi, chưa có ai trỏ tới route này, và
-// `/pages/speaking.html` vẫn là canonical.
+// TRẠNG THÁI: đã nối đầy đủ hành vi (`speaking-behavior.tsx`, `speaking-stats.tsx`).
+
+import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
+import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
+
+import { MicCheck } from '@/components/learner/mic-check';
+import { SpeakingFullTestGate } from './speaking-full-test-gate';
 
 export function SpeakingShell() {
   return (
@@ -84,6 +89,8 @@ export function SpeakingShell() {
 
           </section>
 
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
+
           {/* Sprint 8.1 — "Tiếp tục luyện tập" banner (#continue-cta) retired.
                Re-entering practice now happens through the unified "Bắt đầu
                luyện tập" mode-card grid below. The session-resume affordance
@@ -96,7 +103,7 @@ export function SpeakingShell() {
             <div className="ds-empty-icon">🎙️</div>
             <p className="ds-empty-title">Bắt đầu buổi học đầu tiên</p>
             <p className="ds-empty-sub">Hoàn thành ít nhất một buổi luyện để xem thống kê và biểu đồ tiến độ.</p>
-            <button id="dash-empty-start" className="btn-start text-white text-sm font-semibold px-5 py-2.5 rounded-xl">Luyện tập ngay →</button>
+            <button id="dash-empty-start" type="button" className="btn-start text-white text-sm font-semibold px-5 py-2.5 rounded-xl">Mở chế độ Luyện tập →</button>
           </div>
 
           {/* ── PART 1.5: Charts ──────────────────────────────────── */}
@@ -132,6 +139,9 @@ export function SpeakingShell() {
             </div>
           </section>
 
+          <SpeakingWeakPhonemesCard />
+          <SpeakingPaceTrendCard />
+
           {/* ── PART 2: Mode entry cards (Sprint 8.1) ──────────── */}
           <section className="speaking-modes mb-10" aria-labelledby="modes-heading">
             <h2 id="modes-heading" className="text-lg font-bold mb-5">Bắt đầu luyện tập</h2>
@@ -152,12 +162,12 @@ export function SpeakingShell() {
                 <h3>Luyện từng Part</h3>
                 <p className="lede">Đúng cấu trúc Part 1 / 2 / 3. Đánh giá 4 tiêu chí cuối buổi.</p>
               </a>
-              <a href="#" className="mode-card" data-mode="fulltest" aria-label="Mở chế độ Full Test">
+              <a href="#" className="mode-card" data-mode="fulltest" aria-label="Mở chế độ Thi thử Speaking 3 Part (AI chấm)">
                 <div className="head">
                   <div className="icon"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="lucide lucide-trophy"><path d="M10 14.66v1.626a2 2 0 0 1-.976 1.696A5 5 0 0 0 7 21.978" /><path d="M14 14.66v1.626a2 2 0 0 0 .976 1.696A5 5 0 0 1 17 21.978" /><path d="M18 9h1.5a1 1 0 0 0 0-5H18" /><path d="M4 22h16" /><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" /><path d="M6 9H4.5a1 1 0 0 1 0-5H6" /></svg></div>
                   <span className="arrow" aria-hidden="true">→</span>
                 </div>
-                <h3>Full Test</h3>
+                <h3>Thi thử Speaking 3 Part (AI chấm)</h3>
                 <p className="lede">Mô phỏng trọn vẹn IELTS Speaking Part 1 → 3 với band tổng thể.</p>
               </a>
             </div>
@@ -230,7 +240,7 @@ export function SpeakingShell() {
             renderVocabUpdates()/loadVocabUpdates() below are now dormant no-ops. */}
 
           {/* ── PART 3: Session history ──────────────────────────── */}
-          <section>
+          <section id="history">
             <div className="flex items-center justify-between mb-5">
               <h2 className="text-lg font-bold">Lịch sử buổi luyện</h2>
               <span id="history-count" className="ds-badge">0 buổi</span>
@@ -291,26 +301,31 @@ export function SpeakingShell() {
                 <div className="ds-empty-icon">📭</div>
                 <p className="ds-empty-title">Bạn chưa có buổi luyện nào.</p>
                 <p className="ds-empty-sub">Hoàn thành buổi luyện đầu tiên để theo dõi tiến độ.</p>
-                <button id="grammar-cta-start" className="btn-start text-white text-sm font-semibold px-6 py-2.5 rounded-xl">
-                  Bắt đầu ngay →
+                <button id="history-empty-start" type="button" className="btn-start text-white text-sm font-semibold px-6 py-2.5 rounded-xl">
+                  Chọn chủ đề Part 1 →
                 </button>
               </div>
 
               {/* Table (hidden until data loaded) */}
-              <div id="history-table-wrap" className="hidden overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr style={{ background: "var(--av-surface-sunken)", borderBottom: "1px solid var(--av-border-subtle)" }}>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Ngày</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Part</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chế độ</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chủ đề</th>
-                      <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Band</th>
-                      <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Xem lại</th>
-                    </tr>
-                  </thead>
-                  <tbody id="history-tbody" style={{ borderTop: "1px solid var(--av-border-subtle)" }}></tbody>
-                </table>
+              <div id="history-table-wrap" className="hidden speaking-history-wrap">
+                <div className="speaking-history-scroll-shell">
+                  <div className="overflow-x-auto speaking-history-scroll">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr style={{ background: "var(--av-surface-sunken)", borderBottom: "1px solid var(--av-border-subtle)" }}>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Ngày</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Part</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chế độ</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chủ đề</th>
+                          <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Band</th>
+                          <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Xem lại</th>
+                        </tr>
+                      </thead>
+                      <tbody id="history-tbody" style={{ borderTop: "1px solid var(--av-border-subtle)" }}></tbody>
+                    </table>
+                  </div>
+                </div>
+                <p className="speaking-history-swipe-hint">Vuốt ngang để xem Band</p>
               </div>
 
             </div>
@@ -553,19 +568,20 @@ export function SpeakingShell() {
                 <span>Speaking</span>
               </button>
               <span className="subpage-header__sep">|</span>
-              <h1 className="subpage-header__title">Full Test</h1>
+              <h1 className="subpage-header__title">Thi thử Speaking 3 Part (AI chấm)</h1>
             </div>
           </header>
           <div className="speaking-setup-intro">
             <p className="speaking-setup-kicker">Mô phỏng phòng thi</p>
             <p className="speaking-setup-lede">Mô phỏng kỳ thi IELTS Speaking thật: Part 1 → Part 2 → Part 3 liên tiếp.</p>
-            <dl className="speaking-mode-facts" aria-label="Thông tin chế độ Full Test">
+            <dl className="speaking-mode-facts" aria-label="Thông tin chế độ Thi thử Speaking 3 Part (AI chấm)">
               <div><dt>Thời lượng</dt><dd>Khoảng 11–14 phút</dd></div>
               <div><dt>Lộ trình</dt><dd>3 Part liên tục</dd></div>
               <div><dt>Chấm điểm</dt><dd>Band tổng thể + 4 tiêu chí</dd></div>
             </dl>
           </div>
 
+          <SpeakingFullTestGate>
           <div className="fulltest-setup-grid">
           <div className="fulltest-part-list space-y-4">
 
@@ -632,17 +648,18 @@ export function SpeakingShell() {
               </div>
             </div>
             <ul className="fulltest-checklist">
-              <li>Kiểm tra microphone trước khi bắt đầu</li>
               <li>Có thể để trống toàn bộ chủ đề để hệ thống chọn ngẫu nhiên</li>
               <li>Không hiển thị nhận xét giữa các Part</li>
             </ul>
+            <MicCheck />
             <p id="ft-error" className="tab-error mb-3"></p>
             <button id="ft-start" className="btn-fulltest w-full rounded-2xl py-4 font-bold text-base tracking-wide">
-              🏆 Bắt đầu Full Test
+              🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)
             </button>
             <p className="fulltest-start-panel__fineprint">Kết quả tổng hợp xuất hiện sau khi hoàn thành đủ cả ba Part.</p>
           </aside>
           </div>
+          </SpeakingFullTestGate>
 
         </div>
         </div>{/* /tab-fulltest */}

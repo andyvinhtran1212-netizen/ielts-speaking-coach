@@ -20,7 +20,7 @@ without a fake PostgREST client.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 from uuid import UUID
 
@@ -242,6 +242,55 @@ def has_course_entitlement(user_id: UUID | str, course_id: UUID | str,
     wanted = set(kinds)
     products = fetch_products(r.get("product_id") for r in rows)
     return any((products.get(str(r.get("product_id"))) or {}).get("kind") in wanted for r in rows)
+
+
+def describe_code_grant(access_code_row: dict, user_id: UUID | str) -> dict:
+    """COURSEACCESS-0055 FR-006/FR-009 (G04-T06): what redeeming this code would
+    give ``user_id``, for the pre-check route of ENROLL-0060 (G05-T09). Writes
+    nothing. A legacy code (no ``product_id``) → ``kind``/``days``/``ai_credits``
+    all ``None``. ``days = coalesce(grant_days, product.access_days)`` (``None`` =
+    no end date); ``ai_credits = grant_credits`` (never ``product.ai_credits``).
+    Hardened for G05-T09 (SA L4): inputs are validated here (``ValueError``), but the
+    route that calls it still owns authentication (``user_id`` from the token),
+    rate-limiting and refusing an unusable code before it describes one."""
+    if not isinstance(access_code_row, dict):
+        raise ValueError("access_code_row must be a dict")
+    if user_id is None or not str(user_id).strip():
+        raise ValueError("user_id is required")
+    user_id = str(user_id)
+    for key, low, high in (("grant_days", 1, 3650), ("grant_credits", 0, 100000)):
+        value = access_code_row.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)
+                                  or not low <= value <= high):
+            raise ValueError(f"{key} out of range")
+    code_expires = parse_ts(access_code_row.get("expires_at"))
+    out = {"kind": None, "course_label": None, "cohort_label": None, "days": None,
+           "expires_on": None, "ai_credits": None,
+           "code_expires_on": code_expires.date().isoformat() if code_expires else None,
+           "already_has_course": False}
+    product_id = access_code_row.get("product_id")
+    if not product_id:
+        return out
+    product = (supabase_admin.table("course_products")
+               .select("id, course_id, kind, title, short_title, access_days")
+               .eq("id", str(product_id)).limit(1).execute().data or [None])[0]
+    if not product:
+        raise LookupError("code product missing")
+    days = access_code_row.get("grant_days")
+    if days is None:
+        days = product.get("access_days")
+    out.update(kind=product.get("kind"),
+               course_label=product.get("short_title") or product.get("title"),
+               days=days, ai_credits=access_code_row.get("grant_credits"),
+               already_has_course=has_course_entitlement(user_id, product["course_id"]))
+    if days is not None:
+        out["expires_on"] = (datetime.now(timezone.utc) + timedelta(days=int(days))).date().isoformat()
+    cohort_id = access_code_row.get("cohort_id")
+    if cohort_id:
+        cohort = (supabase_admin.table("cohorts").select("name").eq("id", str(cohort_id))
+                  .limit(1).execute().data or [None])[0]
+        out["cohort_label"] = (cohort or {}).get("name")
+    return out
 
 
 def has_feature_entitlement(user_id: UUID | str, feature: str) -> bool:

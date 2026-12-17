@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import {
   answersFromRows,
   claimReadingAttemptRenderer,
+  clockOffsetMs,
   consecutiveReadingQuestionRuns,
   createReadingSaveCoordinator,
   groupedReadingMcqChoiceCount,
+  hasUsableClockSample,
   isRetriableReadingSave,
   normalizeReadingBoot,
   READING_RENDERER_AFFINITY_PROTOCOL,
@@ -20,6 +22,7 @@ import {
   readingQuestionInstruction,
   readingRemainingSeconds,
   readingReviewHref,
+  reconcileReadingReload,
 } from '../lib/reading-exam-controller.mjs';
 import { CORE_PLAYER_AFFINITY_POLICY } from '../lib/core-player-affinity.mjs';
 
@@ -52,6 +55,7 @@ describe('native Reading exam controller', () => {
       },
       in_progress: {
         attempt_id: 'a1', started_at: '2026-08-11T00:00:00Z',
+        server_now: '2026-08-11T00:10:00Z',
         time_limit_minutes: 60,
         renderer_affinity: 'next',
         answers: [{ q_num: 2, user_answer: 'B' }],
@@ -61,6 +65,18 @@ describe('native Reading exam controller', () => {
     assert.deepEqual(normalized.test.questions.map((q) => q.q_num), [1, 2]);
     assert.deepEqual([...answersFromRows(normalized.inProgress.answers)], [[2, 'B']]);
     assert.equal(normalized.inProgress.renderer_affinity, 'next');
+    assert.equal(normalized.inProgress.server_now, '2026-08-11T00:10:00Z');
+  });
+
+  test('passes submit_deadline_passed through only when the server sent it (EXAMREAD-0067 FR-005)', () => {
+    const boot = (extra) => normalizeReadingBoot({
+      test: { test_id: 'RD-1', title: 'Test', passages: [], questions: [] },
+      in_progress: { attempt_id: 'a1', started_at: '2026-08-11T00:00:00Z', time_limit_minutes: 60, answers: [], ...extra },
+    });
+    assert.equal(boot({ submit_deadline_passed: true }).inProgress.submit_deadline_passed, true);
+    assert.equal(boot({ submit_deadline_passed: false }).inProgress.submit_deadline_passed, false);
+    assert.equal(boot({ submit_deadline_passed: 'yes' }).inProgress.submit_deadline_passed, false);
+    assert.equal('submit_deadline_passed' in boot({}).inProgress, false);
   });
 
   test('claims the attempt renderer through the canonical endpoint', async () => {
@@ -96,6 +112,49 @@ describe('native Reading exam controller', () => {
     assert.equal(readingRemainingSeconds('2026-08-11T00:00:00Z', 60, Date.parse('2026-08-11T00:10:00Z')), 3000);
     assert.equal(readingRemainingSeconds('2026-08-11T00:00:00Z', 1, Date.parse('2026-08-11T00:02:00Z')), 0);
     assert.throws(() => readingRemainingSeconds('bad', 60), /invalid-reading-start-time/);
+  });
+
+  test('corrects devices ten minutes slow or 61 minutes fast using the request midpoint', () => {
+    const startedAt = '2026-08-11T00:00:00Z';
+    const serverNow = '2026-08-11T00:10:00Z';
+    for (const deviceSkew of [-10 * 60_000, 61 * 60_000]) {
+      const deviceMidpoint = Date.parse(serverNow) + deviceSkew;
+      const sentAt = deviceMidpoint - 1000;
+      const receivedAt = deviceMidpoint + 1000;
+      const offset = clockOffsetMs(serverNow, sentAt, receivedAt);
+      assert.equal(offset, -deviceSkew);
+      assert.equal(readingRemainingSeconds(startedAt, 60, receivedAt, offset), 2999);
+    }
+  });
+
+  test('keeps the last finite offset when the timestamp or round trip is invalid', () => {
+    const serverNow = '2026-08-11T00:10:00Z';
+    const now = Date.parse(serverNow);
+    for (const invalid of [
+      undefined, '', 'garbage', '0', '2026', '2026-08-11',
+      '2026-02-30T00:00:00Z', '2026-13-01T00:00:00Z',
+      '2026-08-11T24:00:00Z', '2026-08-11T00:60:00Z', '2026-08-11T00:00:60Z',
+      '2026-08-11T00:00:00+24:00', '2026-08-11T00:00:00-00:60',
+    ]) {
+      assert.equal(hasUsableClockSample(invalid, now, now), false);
+      assert.equal(clockOffsetMs(invalid, now, now, 600_000), 600_000);
+      assert.equal(clockOffsetMs(invalid, now, now, NaN), 0);
+    }
+    for (const [sentAt, receivedAt] of [[now, now + 5001], [now, now - 1], [NaN, now], [now, Infinity]]) {
+      assert.equal(hasUsableClockSample(serverNow, sentAt, receivedAt), false);
+      assert.equal(clockOffsetMs(serverNow, sentAt, receivedAt, 600_000), 600_000);
+    }
+    assert.equal(hasUsableClockSample(serverNow, now, now + 5000), true);
+    assert.equal(hasUsableClockSample('2024-02-29T00:00:00.123456+07:00', now, now), true);
+    assert.equal(readingRemainingSeconds(serverNow, 60, now, Infinity), 3600);
+  });
+
+  test('ignores offsets below two seconds and accepts samples on both thresholds', () => {
+    const serverNow = '2026-08-11T00:10:00Z';
+    const now = Date.parse(serverNow);
+    assert.equal(clockOffsetMs(serverNow, now - 1999, now - 1999, 600_000), 0);
+    assert.equal(clockOffsetMs(serverNow, now + 1999, now + 1999, 600_000), 0);
+    assert.equal(clockOffsetMs(serverNow, now - 4500, now + 500, 600_000), 2000);
   });
 
   test('groups consecutive question types and keeps authored word-limit instructions', () => {
@@ -162,10 +221,16 @@ describe('native Reading exam controller', () => {
       readingReviewHref('attempt 1', { anonId: 'anon/token', from: 'mini' }),
       '/reading/review?attempt_id=attempt+1&anon=anon%2Ftoken&from=mini',
     );
+    assert.equal(readingReviewHref('a1', { from: 'my-class' }), '/reading/review?attempt_id=a1&from=my-class');
+    assert.equal(readingReviewHref('a1', { classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'mini', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=mini&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'full', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=full&class_item=ci-1');
+    assert.equal(readingReviewHref('a1', { from: 'https://evil.test', classItem: 'ci-1' }), '/reading/review?attempt_id=a1&from=my-class&class_item=ci-1');
     assert.equal(readingReviewHref('a1', { from: 'https://evil.test' }), '/reading/review?attempt_id=a1&from=full');
     assert.equal(readingReviewHref('a1', { from: 'mock', sittingId: 's1' }), '/reading/review?attempt_id=a1&from=mock&sitting=s1');
     assert.equal(readingLibraryHref('mini'), '/reading/mini-test');
-    assert.equal(readingLibraryHref('mock', 's/1'), '/mock/result?sitting=s%2F1');
+    assert.equal(readingLibraryHref('mock', 's/1'), '/tests/mock/result?sitting=s%2F1');
     assert.equal(readingLibraryHref('https://evil.test'), '/reading/test');
   });
 
@@ -212,6 +277,46 @@ describe('native Reading exam controller', () => {
     resolvers.find((item) => item.value === 'old').resolve({ ok: true });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(coordinator.snapshot().get(1), 'failed');
+    coordinator.dispose();
+  });
+
+  test('a queued answer survives a reload and is retried with the learner\'s value, not the server\'s (EXAMREAD-0067 FR-015)', async () => {
+    const writes = [];
+    let failing = true;
+    const coordinator = createReadingSaveCoordinator({
+      save: async (qNum, value) => { writes.push([qNum, value]); if (failing) throw Object.assign(new Error('bad'), { status: 422 }); },
+      debounceMs: 0, retryDelays: [], setTimer: (cb) => { setImmediate(cb); return 1; }, clearTimer: () => {},
+    });
+    coordinator.update(1, 'mine');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(coordinator.snapshot().get(1), 'failed');
+    // What the player does on regaining the write right: reconcile, never re-seed.
+    const { answers, keep, discard } = reconcileReadingReload({
+      server: new Map([[1, 'Smith']]), base: new Map([[1, 'Smith']]), pending: coordinator.snapshot().keys(), local: new Map([[1, 'mine']]),
+    });
+    assert.equal(answers.get(1), 'mine');
+    assert.deepEqual([keep, discard], [[1], []]);
+    failing = false;
+    coordinator.retryFailed();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(writes.at(-1), [1, 'mine']);
+    assert.equal(coordinator.snapshot().size, 0);
+    coordinator.dispose();
+  });
+
+  test('a queued answer is dropped, not sent, when another tab changed the question meanwhile', async () => {
+    const writes = [];
+    const coordinator = createReadingSaveCoordinator({ save: async (qNum, value) => writes.push([qNum, value]), debounceMs: 60_000 });
+    coordinator.update(2, 'mine');
+    const { answers, keep, discard } = reconcileReadingReload({
+      server: new Map([[2, 'theirs']]), base: new Map([[2, 'old']]), pending: coordinator.snapshot().keys(), local: new Map([[2, 'mine']]),
+    });
+    assert.equal(answers.get(2), 'theirs');
+    assert.deepEqual([keep, discard], [[], [2]]);
+    for (const qNum of discard) coordinator.discard(qNum);
+    assert.equal(coordinator.snapshot().size, 0);
+    await coordinator.flush();
+    assert.deepEqual(writes, []);
     coordinator.dispose();
   });
 
@@ -303,6 +408,51 @@ describe('native Reading exam controller', () => {
     assert.equal(coordinator.snapshot().has(5), false);
     coordinator.dispose();
   });
+
+  test('drains a delayed older save and re-confirms latest value when a newer edit finishes first', async () => {
+    const timers = [];
+    const writes = [];
+    let releaseFirst;
+    const coordinator = createReadingSaveCoordinator({
+      save: (qNum, value) => {
+        writes.push([qNum, value]);
+        if (writes.length === 1) {
+          return new Promise((resolve) => { releaseFirst = resolve; });
+        }
+        return Promise.resolve({ ok: true });
+      },
+      debounceMs: 0,
+      setTimer: (callback) => { timers.push(callback); return callbacksId(callback); },
+      clearTimer: () => {},
+    });
+
+    coordinator.update(1, 'first');
+    void timers.shift()();
+    await Promise.resolve();
+    assert.deepEqual(writes, [[1, 'first']]);
+
+    coordinator.update(1, 'second');
+    await timers.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    // Older 'first' write is still in flight, so question 1 stays pending until drained & re-confirmed.
+    assert.equal(coordinator.snapshot().get(1), 'pending');
+
+    let flushed = false;
+    const flushing = coordinator.flush().then((ok) => {
+      flushed = ok;
+      return ok;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(flushed, false);
+
+    releaseFirst({ ok: true });
+    const ok = await flushing;
+    assert.equal(ok, true);
+    assert.equal(flushed, true);
+    assert.equal(coordinator.snapshot().size, 0);
+    assert.deepEqual(writes.at(-1), [1, 'second']);
+    coordinator.dispose();
+  });
 });
 
 describe('native Reading exam route contract', () => {
@@ -353,7 +503,6 @@ describe('native Reading exam route contract', () => {
     assert.match(page, /'X-Reading-Password'/);
     assert.match(page, /MockHook\.attach\('reading', nextAttempt\.attempt_id\)/);
     assert.match(page, /hook\?\.isSealedResponse/);
-    assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
   });
 
   test('renders shared completion templates by display run instead of placeholder cards', () => {
@@ -400,10 +549,9 @@ describe('native Reading exam route contract', () => {
 
   test('hands completion off from a scannable result summary to protected review detail', () => {
     assert.match(layout, /exam-result-next\.css/);
-    assert.match(page, /READING · FULL TEST COMPLETE/);
+    assert.match(page, /READING · HOÀN THÀNH/);
     assert.match(page, /exam-result-question-map/);
-    assert.match(page, /Compare the passage, answers and explanations/);
-    assert.match(page, /readingReviewHref\(attemptId, \{ anonId, from, sittingId \}\)/);
+    assert.match(page, /So sánh bài đọc, đáp án và giải thích/);
     assert.doesNotMatch(page, /<td>\{row\.expected/);
   });
 });

@@ -80,12 +80,12 @@ function actualFlow(name: string) {
   const started = rows.find((r) => r.method === 'POST' && r.path === '/api/quiz/sessions' && r.status === 201 && (r.response as any).grammar.bank_id === bank.bank.id)!.response as any;
   return { rows, bank: clone(bank), started: clone(started) };
 }
-function serve(flow: ReturnType<typeof actualFlow>, options: { start?: () => Promise<unknown>; progress?: () => Promise<unknown>; end?: () => Promise<unknown>; resume?: unknown } = {}) {
+function serve(flow: ReturnType<typeof actualFlow>, options: { start?: () => Promise<unknown>; progress?: (body?: any) => Promise<unknown>; end?: () => Promise<unknown>; resume?: unknown } = {}) {
   scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}`);
   window.api.getWith = vi.fn(async (url) => url.endsWith('/resume') ? clone(options.resume ?? flow.started.resume) : clone(flow.bank));
-  window.api.post = vi.fn(async (url) => {
+  window.api.post = vi.fn(async (url, body) => {
     if (url === '/api/quiz/sessions') return options.start ? options.start() : clone(flow.started);
-    if (url.endsWith('/progress')) return options.progress ? options.progress() : {};
+    if (url.endsWith('/progress')) return options.progress ? options.progress(body) : {};
     return {};
   });
   window.api.patch = vi.fn(async () => options.end ? options.end() : {});
@@ -292,13 +292,22 @@ it('delayed reset ACK from A is discarded after A→B→A without old-finally un
 it('a held end ACK cannot publish summary after A→B→A', async () => {
   const flow = actualFlow('test_actual_pg_end_rows_through_real_asgi_facade_keep_frozen_identity_and_explicit_null[False]');
   const end = flow.rows.find((r) => r.method === 'PATCH' && r.status === 200)!.response;
-  const held = deferred<unknown>(); serve(flow, { progress: async () => ({ ok: false }), end: () => held.promise });
+  const held = deferred<unknown>();
+  serve(flow, {
+    progress: async (body: any) => ({
+      ok: true,
+      attempts: body.attempts.length,
+      word_stats: body.word_stats.length,
+      grammar: flow.started.grammar,
+    }),
+    end: () => held.promise,
+  });
   const view = render(<QuizPlayer />); await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
   await finishActualQuestions(flow); await waitFor(() => expect(window.api.patch).toHaveBeenCalledTimes(1));
   move(view, bankB); await screen.findByRole('heading', { name: 'Không thể mở bài' });
   scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}`); view.rerender(<QuizPlayer />);
   await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
-  await act(async () => held.resolve(end));
+  await act(async () => held.resolve({ ...clone(end), ended_by: 'completed' }));
   expect(screen.queryByText('🎉 Hoàn tất phiên!')).toBeNull(); expect(window.api.patch).toHaveBeenCalledTimes(1);
 });
 
@@ -400,4 +409,23 @@ it('unmanaged bank code/title cannot imply a corrected-version label', async () 
   render(<QuizPlayer />); await screen.findByRole('heading', { name: current.bank.bank.title });
   expect(screen.queryByText('Bản đã sửa')).toBeNull();
   expect(window.api.post).toHaveBeenCalledTimes(1);
+});
+
+it('superseded "Mở bản đã sửa" links preserve safe return_to without forwarding course_lesson_id across banks', async () => {
+  const flow = actualFlow('test_eligible_n_minus_one_start_and_corrected_explicit_ack');
+  const lessonUuid = '22222222-0000-0000-0000-000000000001';
+  serve(flow);
+  scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}&course_lesson_id=${lessonUuid}&return_to=/course/learn/TMP-ONL-1/L01`);
+  const view = render(<QuizPlayer />);
+  await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+  const expectedHref = `/quiz?bank=${flow.bank.grammar.current_bank_id}&return_to=%2Fcourse%2Flearn%2FTMP-ONL-1%2FL01`;
+  expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+  fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục bản trước' }));
+  await screen.findByRole('heading', { name: flow.bank.bank.title || 'Quick-Check' });
+  expect(screen.getByRole('link', { name: 'bản đã sửa' }).getAttribute('href')).toBe(expectedHref);
+
+  scope.params = new URLSearchParams(`bank=${flow.bank.bank.id}&course_lesson_id=${lessonUuid}&return_to=https://evil.example/phish`);
+  view.rerender(<QuizPlayer />);
+  await screen.findByRole('heading', { name: 'Bài Grammar trước khi sửa' });
+  expect(screen.getByRole('link', { name: 'Mở bản đã sửa' }).getAttribute('href')).toBe(`/quiz?bank=${flow.bank.grammar.current_bank_id}`);
 });

@@ -1,0 +1,9 @@
+/* PUBLICSITE-0059 FR-017. In the page flow under the top bar, never over the answer box. */
+.offline, .reconnected {
+  padding: var(--av2-space-5) var(--av2-space-7);
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+  font-size: var(--av2-fs-14);
+  overflow-wrap: anywhere;
+}
+.offline { background: var(--av2-warn-bg); color: var(--av2-ink); border-left: 3px solid var(--av2-mark); }
+.reconnected { background: var(--av2-ok-bg); color: var(--av2-ink); border-left: 3px solid var(--av2-ok); }

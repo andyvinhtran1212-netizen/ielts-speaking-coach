@@ -26,14 +26,30 @@ OTHER = "user-2"
 CLASS_SID = "11111111-1111-4111-8111-111111111111"
 PRACTICE_SID = "22222222-2222-4222-8222-222222222222"
 FOREIGN_SID = "33333333-3333-4333-8333-333333333333"
+Q_DEFAULT = "55555555-5555-4555-8555-555555555555"
+Q_READ = "55555555-5555-4555-8555-555555555556"
+Q_HELLO = "55555555-5555-4555-8555-555555555557"
+Q_HI = "55555555-5555-4555-8555-555555555558"
+_QUESTION_TEXTS = {
+    Q_DEFAULT: "Describe your hometown.",
+    Q_READ: "Read this aloud",
+    Q_HELLO: "Hello",
+    Q_HI: "Hi",
+}
 
 
 def _run(coro):
     return asyncio.run(coro)
 
 
-def _body(text="Describe your hometown.", session_id=None):
-    return tts_module.TTSRequest(text=text, voice="nova", session_id=session_id)
+def _body(text="Describe your hometown.", session_id=None, question_id=None):
+    if question_id is None:
+        question_id = {
+            "Read this aloud": Q_READ,
+            "Hello": Q_HELLO,
+            "Hi": Q_HI,
+        }.get(text, Q_DEFAULT)
+    return tts_module.TTSRequest(question_id=question_id, text=text, voice="nova", session_id=session_id)
 
 
 class _CountQuery:
@@ -54,6 +70,10 @@ class _CountQuery:
 
     def gte(self, column, value):
         self._log.append(("gte", column, value))
+        return self
+
+    def or_(self, expr):
+        self._log.append(("or", expr))
         return self
 
     def execute(self):
@@ -141,6 +161,11 @@ def env(monkeypatch):
     monkeypatch.setattr(tts_module.settings, "TTS_DAILY_LIMIT_PER_USER", 200)
     monkeypatch.setattr(tts_module.settings, "TTS_IP_MAX_PER_MINUTE", 60)
     monkeypatch.setattr(tts_module, "_ip_hits", {})
+    monkeypatch.setattr(
+        tts_module,
+        "_resolve_db_question_text",
+        lambda _u, qid, _s: _QUESTION_TEXTS[str(qid)],
+    )
     return state
 
 
@@ -187,7 +212,7 @@ def test_active_entitled_account_gets_audio(env):
     assert resp.status_code == 200
     assert resp.media_type == "audio/mpeg"
     assert resp.body == b"MP3BYTES"
-    assert env.synth_calls == [("Read this aloud", "nova")]
+    assert env.synth_calls == [("Read this aloud", "marin")]
     assert env.logged and env.logged[0]["user_id"] == OWNER
     assert env.logged[0]["feature"] == "question_tts"
 
@@ -210,7 +235,7 @@ def test_class_assigned_student_without_speaking_scope_gets_audio(env, monkeypat
         _body("Read this aloud", session_id=CLASS_SID), authorization="Bearer x"))
     assert resp.status_code == 200
     assert resp.body == b"MP3BYTES"
-    assert env.synth_calls == [("Read this aloud", "nova")]
+    assert env.synth_calls == [("Read this aloud", "marin")]
     # Ownership is part of the lookup, not a post-filter.
     assert ("sessions.eq", "id", CLASS_SID) in env.db.log
     assert ("sessions.eq", "user_id", OWNER) in env.db.log
@@ -294,7 +319,7 @@ def test_session_id_over_http_is_uuid_validated(env):
     bad = client.post("/tts", json={"text": "Hi", "session_id": "not-a-uuid"},
                       headers=headers)
     assert bad.status_code == 422
-    ok = client.post("/tts", json={"text": "Hi", "session_id": CLASS_SID},
+    ok = client.post("/tts", json={"text": "Hi", "question_id": Q_HI, "session_id": CLASS_SID},
                      headers=headers)
     assert ok.status_code == 200
     assert env.guard_calls[-1][1]["id"] == CLASS_SID
@@ -303,7 +328,7 @@ def test_session_id_over_http_is_uuid_validated(env):
 
 # ── Per-user daily quota ───────────────────────────────────────────────────
 
-def test_quota_counts_this_users_question_tts_rows_since_utc_midnight(env):
+def test_quota_counts_this_users_question_tts_rows_since_vn_midnight(env):
     env.db.count = 5
     _run(tts_module.text_to_speech(_body(), authorization="Bearer x"))
     assert env.db.tables == ["ai_usage_logs"]
@@ -311,7 +336,7 @@ def test_quota_counts_this_users_question_tts_rows_since_utc_midnight(env):
     assert ("eq", "user_id", OWNER) in env.db.log
     assert ("eq", "feature", "question_tts") in env.db.log
     gte = [entry for entry in env.db.log if entry[0] == "gte"]
-    assert gte == [("gte", "created_at", tts_module._utc_today_start().isoformat())]
+    assert gte == [("gte", "created_at", tts_module.vn_today_start().isoformat())]
 
 
 def test_quota_exceeded_returns_429_and_openai_is_never_called(env, monkeypatch):
@@ -323,7 +348,7 @@ def test_quota_exceeded_returns_429_and_openai_is_never_called(env, monkeypatch)
     detail = error.value.detail
     assert detail["error"] == "rate_limit_exceeded"
     assert detail["limit"] == 3 and detail["used"] == 3
-    assert detail["reset_at"] == tts_module._utc_tomorrow_start().isoformat()
+    assert detail["reset_at"] == tts_module.vn_tomorrow_start().isoformat()
     assert env.synth_calls == []
 
 
@@ -379,7 +404,7 @@ def _client():
 def test_ip_throttle_returns_429_after_budget(env, monkeypatch):
     monkeypatch.setattr(tts_module.settings, "TTS_IP_MAX_PER_MINUTE", 2)
     client = _client()
-    payload = {"text": "Hello", "voice": "nova"}
+    payload = {"text": "Hello", "question_id": Q_HELLO, "voice": "nova"}
     headers = {"Authorization": "Bearer x", "X-Forwarded-For": "203.0.113.9, 10.0.0.1"}
 
     for _ in range(2):
@@ -403,9 +428,9 @@ def test_ip_throttle_runs_before_auth_and_entitlement(env, monkeypatch):
     monkeypatch.setattr(tts_module.settings, "TTS_IP_MAX_PER_MINUTE", 1)
     client = _client()
     headers = {"Authorization": "Bearer x", "X-Forwarded-For": "203.0.113.10"}
-    assert client.post("/tts", json={"text": "Hi"}, headers=headers).status_code == 200
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=headers).status_code == 200
     guard_calls = len(env.guard_calls)
-    assert client.post("/tts", json={"text": "Hi"}, headers=headers).status_code == 429
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=headers).status_code == 429
     assert len(env.guard_calls) == guard_calls
 
 
@@ -440,7 +465,7 @@ def test_caller_supplied_first_forwarded_hops_share_one_ip_budget(env, monkeypat
     # mint a fresh per-IP budget. Without X-Real-IP the last hop keys.
     monkeypatch.setattr(tts_module.settings, "TTS_IP_MAX_PER_MINUTE", 2)
     client = _client()
-    payload = {"text": "Hello"}
+    payload = {"text": "Hello", "question_id": Q_HELLO}
 
     def headers(spoof):
         return {"Authorization": "Bearer x", "X-Forwarded-For": f"{spoof}, 203.0.113.20"}
@@ -461,28 +486,28 @@ def test_real_ip_keys_before_forwarded_hop_then_forwarded_hop_before_peer(env, m
     client = _client()
     auth = {"Authorization": "Bearer x"}
     for pop in ("10.0.0.1", "203.0.113.21", "152.233.68.98"):
-        assert client.post("/tts", json={"text": "Hi"}, headers={
+        assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers={
             **auth, "X-Forwarded-For": f"198.51.100.21, {pop}",
             "X-Real-IP": "198.51.100.21"}).status_code == (200 if pop == "10.0.0.1" else 429)
-        assert client.post("/tts", json={"text": "Hi"}, headers={
+        assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers={
             **auth, "X-Forwarded-For": f"198.51.100.22, {pop}",
             "X-Real-IP": "198.51.100.22"}).status_code == (200 if pop == "10.0.0.1" else 429)
     assert len(env.synth_calls) == 2
     for edge in ("10.0.0.2", "52.95.110.21"):
-        assert client.post("/tts", json={"text": "Hi"}, headers={
+        assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers={
             **auth, "X-Forwarded-For": f"1.1.1.1, {edge}"}).status_code == 200
-        assert client.post("/tts", json={"text": "Hi"}, headers={
+        assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers={
             **auth, "X-Forwarded-For": f"2.2.2.2, {edge}"}).status_code == 429
     assert len(env.synth_calls) == 4
     # Without XFF, two X-Real-IP values keep independent budgets.
     real = {**auth, "X-Real-IP": "192.0.2.1"}
-    assert client.post("/tts", json={"text": "Hi"}, headers=real).status_code == 200
-    assert client.post("/tts", json={"text": "Hi"}, headers=real).status_code == 429
-    assert client.post("/tts", json={"text": "Hi"}, headers={
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=real).status_code == 200
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=real).status_code == 429
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers={
         **auth, "X-Real-IP": "192.0.2.2"}).status_code == 200
     # With neither usable header, the socket peer keys.
-    assert client.post("/tts", json={"text": "Hi"}, headers=auth).status_code == 200
-    assert client.post("/tts", json={"text": "Hi"}, headers=auth).status_code == 429
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=auth).status_code == 200
+    assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=auth).status_code == 429
     assert len(env.synth_calls) == 7
 
 
@@ -495,7 +520,7 @@ def test_invalid_rightmost_forwarded_hop_stops_at_real_ip_or_peer(env, monkeypat
         headers = {"Authorization": "Bearer x", "X-Forwarded-For": f"{spoof}, unknown"}
         if real_ip:
             headers["X-Real-IP"] = real_ip
-        assert client.post("/tts", json={"text": "Hi"}, headers=headers).status_code == status
+        assert client.post("/tts", json={"text": "Hi", "question_id": Q_HI}, headers=headers).status_code == status
     assert len(env.synth_calls) == 2
 
 

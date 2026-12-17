@@ -13,6 +13,7 @@ import json
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,93 @@ def load_lesson(lesson_id: str, content_checksum: str | None = None) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(500, "Không đọc được nội dung bài học") from exc
+
+
+_HINT_TOPIC_CODE_RE = re.compile(r"^T(?:0[1-9]|[12][0-9]|30)$")
+_MAX_TOPIC_HINTS = 6
+
+
+def _first_meaning_line(word: dict) -> str:
+    body = str(word.get("body_markdown") or "")
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if line and not line.startswith("#"):
+            return line
+    return str(word.get("definition_vi") or "").strip()
+
+
+@lru_cache(maxsize=32)
+def _load_static_hints_payload(code: str) -> dict[str, Any]:
+    if not _HINT_TOPIC_CODE_RE.fullmatch(code or ""):
+        raise HTTPException(404, "Không tìm thấy chủ đề từ vựng")
+    lesson_id = f"ADV-{code}"
+    lesson = load_lesson(lesson_id)
+    content_checksum = str(
+        (lesson.get("provenance") or {}).get("content_checksum") or ""
+    ) or None
+    items: list[dict[str, Any]] = []
+    for word in lesson.get("vocabulary") or []:
+        headword = str(word.get("headword") or "").strip()
+        if not headword:
+            continue
+        items.append({
+            "headword": headword,
+            "meaning_vi": _first_meaning_line(word),
+            "part_of_speech": str(word.get("part_of_speech") or "").strip() or None,
+            "pronunciation": str(word.get("pronunciation") or "").strip() or None,
+            "audio_headword": _asset_url(
+                lesson_id, word.get("audio_headword"), content_checksum,
+            ),
+        })
+    return {
+        "code": code,
+        "lesson_id": str(lesson.get("lesson_id") or lesson_id),
+        "title": str(lesson.get("title") or "").strip(),
+        "items": tuple(items),
+    }
+
+
+def topic_hints(
+    code: str,
+    *,
+    n: int = _MAX_TOPIC_HINTS,
+    headwords: list[str] | None = None,
+) -> dict[str, Any]:
+    """Return up to 6 static vocabulary hints for Speaking Part 2/3 prep."""
+    norm_code = str(code or "").strip().upper()
+    if not _HINT_TOPIC_CODE_RE.fullmatch(norm_code):
+        raise HTTPException(404, "Không tìm thấy chủ đề từ vựng")
+    limit = max(1, min(int(n), _MAX_TOPIC_HINTS))
+    payload = _load_static_hints_payload(norm_code)
+    source_items = payload["items"]
+    chosen: list[dict[str, Any]] = []
+    seen_headwords: set[str] = set()
+    if headwords:
+        by_headword = {
+            item["headword"].casefold(): item
+            for item in source_items
+        }
+        for raw_hw in headwords:
+            key = str(raw_hw or "").strip().casefold()
+            if key in by_headword and key not in seen_headwords:
+                seen_headwords.add(key)
+                chosen.append(by_headword[key])
+                if len(chosen) >= limit:
+                    break
+    for item in source_items:
+        if len(chosen) >= limit:
+            break
+        key = item["headword"].casefold()
+        if key in seen_headwords:
+            continue
+        seen_headwords.add(key)
+        chosen.append(item)
+    return {
+        "code": payload["code"],
+        "lesson_id": payload["lesson_id"],
+        "title": payload["title"],
+        "items": [dict(item) for item in chosen[:limit]],
+    }
 
 
 def _runtime(bank_id: str) -> tuple[dict, dict]:
@@ -1135,6 +1223,16 @@ async def complete_controlled_rewrite(*, user_id: str, bank_id: str, item_id: st
             "content_checksum": (lesson.get("provenance") or {}).get("content_checksum"),
             "prompts": parts["prompts"],
         }
+        from services import ai_budget_config
+        if ai_budget_config.kill_switch_on():
+            existing_sub = _rewrite_submission(item_id)
+            if not existing_sub or existing_sub.get("status") == "processing":
+                from services.rate_limit import enforce_ai_kill_switch
+                enforce_ai_kill_switch(
+                    "advanced_vocab_rewrite",
+                    work_saved=bool(existing_sub and existing_sub.get("status") == "processing"),
+                )
+
         try:
             claim = _admin().rpc("claim_advanced_vocab_rewrite_submission", {
                 "p_item_id": item_id, "p_user_id": user_id, "p_bank_id": bank_id,

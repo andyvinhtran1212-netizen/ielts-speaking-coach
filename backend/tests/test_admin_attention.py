@@ -438,3 +438,63 @@ def test_class_moved_to_another_teacher_takes_its_work_along(db, monkeypatch):
     assert "e-a1" not in str(b)
     assert b["queues"]["writing_review"]["count"] == 1    # e-b1 only
     assert b["queues"]["regrade_new"]["count"] == 1       # r2 (e-b1)
+
+
+def test_writing_assignments_overdue_scoped_and_excludes_archived(db, monkeypatch):
+    """4.7: Past-due writing_assignments count in assignments_overdue & cohorted
+    on_time_rate, exclude archived cohorts, and never leak across instructors."""
+    db.rows["writing_prompts"] = [
+        {"id": "p1", "title": "Task 2 · Urbanization"},
+    ]
+    db.rows["writing_assignments"].extend([
+        # Cohort A fan-out (2 students share group g1 + prompt p1 -> 1 overdue queue item, 2 rate items)
+        {"id": "wa-a1", "cohort_id": C_A, "student_id": S_LAN, "prompt_id": "p1",
+         "assignment_group_id": "g1", "deadline": _ago(days=2), "submitted_at": None, "status": "pending"},
+        {"id": "wa-a2", "cohort_id": C_A, "student_id": S_OFFLINE, "prompt_id": "p1",
+         "assignment_group_id": "g1", "deadline": _ago(days=2), "submitted_at": _ago(days=3), "status": "submitted"},
+        # Cohort B overdue give (teacher A must not see this)
+        {"id": "wa-b1", "cohort_id": C_B, "student_id": S_MINH, "prompt_id": "p1",
+         "assignment_group_id": "g2", "deadline": _ago(days=1), "submitted_at": None, "status": "in_progress"},
+        # Individual give (no cohort): counted in admin overdue queue, skipped in cohort on_time_rate,
+        # and invisible to teachers.
+        {"id": "wa-ind", "cohort_id": None, "student_id": S_LAN, "prompt_id": "p1",
+         "assignment_group_id": "g3", "deadline": _ago(days=1), "submitted_at": None, "status": "pending"},
+    ])
+
+    admin_out = _admin()
+    # 2 existing class overdue + 3 writing overdue groups (g1, g2, g3)
+    assert admin_out["queues"]["assignments_overdue"]["count"] == 5
+    # Class A had 1/4 on-time + writing Cohort A 1/2 on-time = 2/6; C_B writing 0/1; wa-ind skipped.
+    assert admin_out["ops_week"]["on_time_rate"] == {"value": 0.2857, "lowest_cohort_id": C_B}
+
+    teach_a = _teacher(monkeypatch, db, U_TEACH)
+    assert teach_a["queues"]["assignments_overdue"]["count"] == 3  # 2 class A + g1
+    assert "Task 2" not in str(teach_a)  # no prompt leakage into C_B; wa-b1 stayed in C_B
+
+    teach_b = _teacher(monkeypatch, db, U_TEACH_B)
+    assert teach_b["queues"]["assignments_overdue"]["count"] == 1  # g2 only
+
+    # Archiving Cohort B drops g2 from overdue everywhere.
+    db.rows["cohorts"][1].update(is_active=False, archived_at=_ago(days=1))
+    assert _admin()["queues"]["assignments_overdue"]["count"] == 4
+    assert _teacher(monkeypatch, db, U_TEACH_B)["queues"]["assignments_overdue"]["count"] == 0
+
+
+def test_shared_writing_group_excludes_future_extended_deadline_from_on_time_rate(db):
+    """M1 regression: in one shared Writing group (group_id:prompt_id), a peer
+    whose deadline was extended into the future must NOT enter _past_due_work or
+    on_time_rate while another peer is already past due."""
+    future_due = (NOW + timedelta(days=1)).isoformat()
+    db.rows["writing_prompts"] = [{"id": "p-split", "title": "Task 2 · Split"}]
+    db.rows["writing_assignments"].extend([
+        {"id": "wa-due", "cohort_id": C_A, "student_id": S_LAN, "prompt_id": "p-split",
+         "assignment_group_id": "g-split", "deadline": _ago(days=2), "submitted_at": None, "status": "pending"},
+        {"id": "wa-ext", "cohort_id": C_A, "student_id": S_OFFLINE, "prompt_id": "p-split",
+         "assignment_group_id": "g-split", "deadline": future_due, "submitted_at": None, "status": "pending"},
+    ])
+
+    admin_out = _admin()
+    # 2 class overdue + 1 writing group overdue (g-split)
+    assert admin_out["queues"]["assignments_overdue"]["count"] == 3
+    # Class A had 1/4 on-time; only wa-due (0/1) enters on_time_rate -> 1/5 = 0.2 (wa-ext excluded!)
+    assert admin_out["ops_week"]["on_time_rate"] == {"value": 0.2, "lowest_cohort_id": C_A}

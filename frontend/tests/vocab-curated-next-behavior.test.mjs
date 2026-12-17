@@ -24,11 +24,11 @@ describe('/vocabulary/learn — curated home', () => {
     assert.doesNotMatch(HOME, /localStorage|sessionStorage/);
   });
 
-  test('uses canonical today/pathways APIs and separates Reference Wiki', () => {
+  test('uses canonical today/pathways APIs and links to the Vocabulary Wiki cleanly', () => {
     assert.match(HOME, /'\/api\/me\/vocabulary\/today'/);
     assert.match(HOME, /'\/api\/vocabulary\/pathways'/);
     assert.match(HOME_PAGE, /href="\/vocabulary"/);
-    assert.match(HOME_PAGE, /Reference Wiki/);
+    // Learner-facing Vietnamese link label rendered in react/learning-labels-s076.test.tsx (TESTPOLICY-0057).
     assert.match(HOME, /Lộ trình theo vấn đề/);
   });
 
@@ -75,11 +75,10 @@ describe('/vocabulary/learn/[unitSlug] — server-graded learning loop', () => {
     assert.match(LESSON, /startsWith\('https:\/\/'\)/);
   });
 
-  test('does not present stale-version or kill-switch failures as retryable saves', () => {
+  test('does not present stale-version failures as retryable saves (403/503 kill-switch tested in learning-labels-s076 RTL)', () => {
     assert.match(LESSON, /status === 404/);
     assert.match(LESSON, /Bài học vừa được cập nhật/);
     assert.match(LESSON, /status === 403 \|\| status === 503/);
-    assert.match(LESSON, /Vocab Curated vừa tạm đóng/);
   });
 
   test('records an owned recommendation open without blocking lesson access', () => {

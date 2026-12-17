@@ -26,6 +26,7 @@ from services.db_async import aexecute
 from services.errors import new_ref, safe_error
 from services.request_context import current_request_id
 from services.server_timing import record_stage
+from services.supabase_paging import fetch_all
 from services.feature_flags import (
     ais_flashcard_enabled,
     ais_learner_v2_enabled,
@@ -485,14 +486,17 @@ async def get_profile(response: Response, authorization: str | None = Header(def
     # Aggregate session stats for the profile page
     stats = {"total_sessions": 0, "avg_band": None, "joined_at": None}
     try:
-        s_res = (
-            supabase_admin.table("sessions")
-            .select("overall_band, started_at")
-            .eq("user_id", user_id)
-            .eq("status", "completed")
-            .execute()
-        )
-        sessions = s_res.data or []
+        def _build_profile_sessions_query():
+            return (
+                supabase_admin.table("sessions")
+                .select("id, overall_band, started_at")
+                .eq("user_id", user_id)
+                .eq("status", "completed")
+                .order("started_at")
+                .order("id")
+            )
+
+        sessions = await asyncio.to_thread(fetch_all, _build_profile_sessions_query, label="auth_profile_sessions")
         stats["total_sessions"] = len(sessions)
         bands = [s["overall_band"] for s in sessions if s.get("overall_band") is not None]
         if bands:
@@ -834,6 +838,36 @@ async def activate_account(
     if _is_expired(access_code_row.get("expires_at"), datetime.now(timezone.utc)):
         raise HTTPException(status_code=400, detail=_GENERIC)
 
+    # ── Step 1a (COURSEACCESS-0055 FR-009, G04-T06): a product code for a course
+    # the user already holds ──────────────────────────────────────────────────
+    # Only a live ``entitlements`` row counts (has_course_entitlement), never the
+    # access derived from a legacy-code class: a member of such a class must be
+    # able to redeem the new code that carries credits for the very same course.
+    # Refuses BEFORE fn_activation_serialize, so the code stays unused. A failed
+    # read fails closed (503) with the code unspent. Legacy codes (no product_id)
+    # skip this whole block (FR-008).
+    if access_code_row.get("product_id"):
+        from services import entitlements as _entitlements  # local — avoid cycle
+        try:
+            product = (await asyncio.to_thread(
+                _entitlements.fetch_products, [access_code_row["product_id"]]
+            )).get(str(access_code_row["product_id"]))
+            if product is None:
+                raise LookupError("code product missing")
+            already_has_course = await asyncio.to_thread(
+                _entitlements.has_course_entitlement, user_id, product["course_id"]
+            )
+        except Exception as e:
+            raise safe_error(e, status_code=503, error_code="activation_unavailable",
+                             message=unused_message, context="activation product pre-check",
+                             ref=request_id) from None
+        if already_has_course:
+            raise HTTPException(status_code=409, detail={
+                "error_code": "already_has_course",
+                "message": "Bạn đã có khoá này. Mã chưa được sử dụng.",
+                "ref": request_id,
+            })
+
     # ── Step 1b (W-2): instructor-promote gate (Option B, email-bound) ───────
     # Evaluate BEFORE activating/consuming so a mismatch fails CLOSED (HARD-403)
     # WITHOUT marking the code used — the code stays valid for the intended GV.
@@ -973,8 +1007,8 @@ async def activate_account(
                                  current_owner=cur_owner, attempted_owner=owner)
             raise HTTPException(
                 status_code=403,
-                detail="Học viên này đã thuộc một giảng viên khác. Mã CHƯA được sử "
-                       "dụng — liên hệ admin để chuyển giảng viên/lớp.",
+                detail="Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
+                       "dụng — liên hệ admin để chuyển giáo viên/lớp.",
             )
 
     if not target and by_code:
@@ -1094,8 +1128,8 @@ async def activate_account(
             current_owner=activation.get("current_owner"), attempted_owner=activation.get("attempted_owner"),
         )
         raise HTTPException(
-            403, "Học viên này đã thuộc một giảng viên khác. Mã CHƯA được sử "
-                 "dụng — liên hệ admin để chuyển giảng viên/lớp.",
+            403, "Học viên này đã thuộc một giáo viên khác. Mã CHƯA được sử "
+                 "dụng — liên hệ admin để chuyển giáo viên/lớp.",
         )
     if status == "promote_email_mismatch":
         await asyncio.to_thread(
@@ -1111,6 +1145,25 @@ async def activate_account(
     if status == "activation_conflict":
         raise safe_error(status_code=503, error_code="activation_conflict", ref=request_id,
                          message=unused_message, context="activation transaction contention")
+    if status == "activation_error" and access_code_row.get("product_id"):
+        # Migration 511 (FR-009): a concurrent grant of the same course made the claim
+        # transaction roll back with ``already_has_course``; the code is unused. Report
+        # it as that, not as a generic failure. Any other cause keeps the generic error.
+        try:
+            from services import entitlements as _entitlements  # local — avoid cycle
+            product = (await asyncio.to_thread(
+                _entitlements.fetch_products, [access_code_row["product_id"]]
+            )).get(str(access_code_row["product_id"]))
+            held_now = bool(product) and await asyncio.to_thread(
+                _entitlements.has_course_entitlement, user_id, product["course_id"])
+        except Exception:
+            held_now = False
+        if held_now:
+            raise HTTPException(status_code=409, detail={
+                "error_code": "already_has_course",
+                "message": "Bạn đã có khoá này. Mã chưa được sử dụng.",
+                "ref": request_id,
+            })
     if status != "ok":
         raise _activation_error(RuntimeError("activation transaction rolled back"), message=unused_message,
                                 context="activation transaction rolled back", ref=request_id)
@@ -1168,8 +1221,9 @@ async def update_profile(
     updates: dict = {}
     if payload.target_band is not None:
         updates["target_band"] = payload.target_band
-    if payload.exam_date is not None:
-        updates["exam_date"] = payload.exam_date
+    if "exam_date" in payload.model_fields_set:
+        exam_date = payload.exam_date.strip() if isinstance(payload.exam_date, str) else None
+        updates["exam_date"] = exam_date or None
     if payload.self_level is not None:
         valid_levels = {"beginner", "intermediate", "upper_intermediate", "advanced"}
         if payload.self_level not in valid_levels:

@@ -2,13 +2,7 @@
 title: Wish & Hope — Ước muốn và Hy vọng
 slug: wish-hope
 category: verb-patterns
-summary: '"Wish" và "hope" đều diễn tả ước muốn nhưng dùng rất khác nhau: "hope" dùng
-  với điều CÓ THỂ xảy ra (followed by present/future tenses), còn "wish" dùng với
-  điều KHÔNG THỰC hoặc KHÓ XẢY RA (followed by past/perfect tenses). Đây là điểm ngữ
-  pháp tinh tế thường bị người học nhầm lẫn và quan trọng trong IELTS Speaking Part
-  2/3 và Writing Task 2.
-
-  '
+summary: 'Hope nói điều có thể xảy ra hoặc chưa biết kết quả, theo sau là thì hiện tại, will hoặc to V. Wish nói điều trái với thực tế hoặc điều đáng tiếc, theo sau là quá khứ đơn, quá khứ hoàn thành hoặc would. Bài này giúp bạn chọn đúng giữa hai từ và chọn đúng thì sau wish.'
 level: intermediate
 tags:
 - verb-patterns
@@ -35,7 +29,7 @@ compare_with:
 - conditionals
 order: 8
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -57,256 +51,299 @@ anchors:
   location: '## Tóm tắt'
   type: overview
 - id: wish-hope.hope-structure
-  location: '## HOPE — Hy vọng điều có thể xảy ra'
+  location: '## Hope: hy vọng điều có thể xảy ra'
   type: structure
 - id: wish-hope.wish-structure
-  location: '## WISH — Ước điều không thực hoặc tiếc nuối'
+  location: '## Wish: ước điều không thật hoặc tiếc nuối'
   type: structure
 - id: wish-hope.comparison
-  location: '## So sánh tổng quan HOPE vs WISH'
+  location: '## So sánh hope và wish'
   type: compare-with
 - id: wish-hope.wish-vs-would-like-want
-  location: '## Wish vs Would like vs Want'
+  location: '## Wish, would like và want'
   type: concept
 - id: wish-hope.common-mistakes
-  location: '## Lỗi thường gặp'
+  location: '## Lỗi người Việt hay gặp'
   type: pitfall
 - id: wish-hope.ielts-applications
-  location: '## Ứng dụng trong IELTS'
+  location: '## Dùng trong IELTS'
   type: concept
+learning_blocks:
+  - id: wish-hope-fig-timeline
+    type: figure
+    figure: timeline
+    title: Wish nhìn về hiện tại và nhìn về quá khứ
+    caption_vi: wish + quá khứ đơn nói hiện tại không như ý; wish + quá khứ hoàn thành nói chuyện đã qua đáng tiếc
+    alt_vi: Trục thời gian có hai mốc. Mốc a ở hiện tại, câu I wish I had more free time, nghĩa là bây giờ tôi không có nhiều thời gian. Mốc b ở quá khứ, câu I wish I had studied harder, nghĩa là hồi đó tôi đã không học chăm.
+    lang: en
+    bars:
+      - tense: wish + quá khứ đơn
+        sentence: I wish I had more free time.
+        kind: point
+        to: now
+        note_vi: thực tế bây giờ là không có nhiều thời gian
+      - tense: wish + quá khứ hoàn thành
+        sentence: I wish I had studied harder.
+        kind: point
+        to: past
+        note_vi: thực tế hồi đó là đã không học chăm
+  - id: wish-hope-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi hay gặp với wish và hope
+    alt_vi: Ba cặp câu sai và đúng. Một, I hope I were taller sửa thành I wish I were taller. Hai, I wish I have more money sửa thành I wish I had more money. Ba, I wish it will stop raining sửa thành I wish it would stop raining.
+    lang: en
+    pairs:
+      - wrong: {before: "I", error: "hope", after: "I were taller."}
+        right: {before: "I", fix: "wish", after: "I were taller."}
+        reason_vi: Chiều cao không đổi được, nên dùng wish.
+      - wrong: {before: "I wish I", error: "have", after: "more money."}
+        right: {before: "I wish I", fix: "had", after: "more money."}
+        reason_vi: Ước trái với hiện tại thì lùi về quá khứ đơn.
+      - wrong: {before: "I wish it", error: "will stop", after: "raining."}
+        right: {before: "I wish it", fix: "would stop", after: "raining."}
+        reason_vi: Sau wish không dùng will; muốn một việc thay đổi thì dùng would.
+  - id: wish-hope-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Điều có thể xảy ra
+    prompt: I ___ you enjoy your trip to Da Nang next week.
+    options:
+      - text: hope
+        feedback: "Đúng. Chuyến đi chưa diễn ra và hoàn toàn có thể vui, nên dùng hope + hiện tại đơn."
+      - text: wish
+        feedback: "Chưa đúng. Wish + mệnh đề dùng cho điều trái thực tế. Chuyến đi hoàn toàn có thể vui, nên dùng hope."
+      - text: would wish
+        feedback: "Chưa đúng. Không dùng would wish trong câu chúc này."
+    correct_index: 0
+    kp_anchor: wish-hope.comparison
+  - id: wish-hope-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Trái với hiện tại
+    prompt: I'm always so busy. I wish I ___ more free time.
+    options:
+      - text: have
+        feedback: "Chưa đúng. Sau wish, điều trái với hiện tại dùng quá khứ đơn."
+      - text: will have
+        feedback: "Chưa đúng. Sau wish không dùng will."
+      - text: had
+        feedback: "Đúng. Wish + quá khứ đơn: thực tế là bây giờ không có nhiều thời gian."
+    correct_index: 2
+    kp_anchor: wish-hope.wish-structure
+  - id: wish-hope-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Tiếc chuyện đã qua
+    prompt: I failed the test yesterday. I wish I ___ more carefully.
+    options:
+      - text: prepared
+        feedback: "Chưa đúng. Quá khứ đơn sau wish nói về hiện tại. Chuyện đã qua cần quá khứ hoàn thành."
+      - text: had prepared
+        feedback: "Đúng. Wish + had V3 nói tiếc một việc trong quá khứ."
+      - text: would prepare
+        feedback: "Chưa đúng. Wish + would nói mong ai đó thay đổi, không nói tiếc chuyện đã qua."
+    correct_index: 1
+    kp_anchor: wish-hope.wish-structure
 ---
 
 <!-- anchor: wish-hope.overview -->
 ## Tóm tắt
 
+Đọc bài này khi bạn muốn nói "mong là", "ước gì" hoặc "giá mà". Hope dùng cho điều có thể xảy ra; wish dùng cho điều trái với thực tế hoặc điều đáng tiếc. Hai từ này cần thì khác nhau ở mệnh đề theo sau, và đây là chỗ hay sai nhất.
+
 | | Hope | Wish |
 |--|------|------|
-| **Dùng khi** | Có thể xảy ra / Thực tế | Không thực / Khó xảy ra |
-| **V theo sau** | Present / Future / to-inf | Past Simple / Past Perfect / would |
-| **Ví dụ** | I hope it doesn't rain. | I wish it didn't rain. |
-| **Trong đối chiếu này** | Mong điều chưa biết kết quả | Wish + quá khứ giả định diễn tả điều trái thực tế |
-
-## Tại sao quan trọng
-
-- **IELTS Speaking Part 2:** kể về ước mơ, tình huống giả định
-- **IELTS Speaking Part 3:** thảo luận về điều mình muốn thay đổi
-- **IELTS Writing Task 2:** diễn đạt quan điểm về tình huống lý tưởng
-- Phân biệt hope/wish = dấu hiệu của người dùng tiếng Anh thành thạo
+| Dùng khi | điều có thể xảy ra, chưa biết kết quả | điều trái thực tế, điều đáng tiếc |
+| Theo sau | hiện tại đơn, quá khứ đơn, will, to V | quá khứ đơn, quá khứ hoàn thành, would |
+| Ví dụ | *I hope it doesn't rain tomorrow.* | *I wish it weren't raining.* |
 
 <!-- anchor: wish-hope.hope-structure -->
-## HOPE — Hy vọng điều có thể xảy ra
+## Hope: hy vọng điều có thể xảy ra
 
 ### Cấu trúc
 
 ```
-hope + (that) + Present Simple / will + V / is going to
-hope + to-infinitive (cùng chủ ngữ)
+hope + (that) + hiện tại đơn / will + V
+hope + to V (cùng chủ ngữ)
 ```
 
 ### Cách dùng
 
-**1. Hope + that + clause (điều mong muốn nhưng chưa biết có đúng/xảy ra không)**
+**1. Hope + mệnh đề: mong điều chưa biết có xảy ra không**
 
-- I **hope** (that) the weather **is** nice tomorrow. (hy vọng thời tiết đẹp — có thể xảy ra)
-- She **hopes** (that) she **will pass** the exam.
-- We **hope** the situation **improves** soon.
-- I **hope** you **feel** better soon.
+- *I **hope** (that) the weather **is** nice tomorrow.*
+- *She **hopes** she **will pass** the exam.*
+- *I **hope** you **feel** better soon.*
 
-**2. Hope + to-infinitive (hy vọng bản thân sẽ làm gì)**
+Hope cũng dùng cho chuyện đã qua mà bạn chưa biết kết quả: *I **hope** you **had** a good trip.*
 
-- I **hope to visit** Japan someday. (bản thân tôi hy vọng được thăm)
-- She **hopes to graduate** with a distinction.
-- They **hope to finish** the project by Friday.
+**2. Hope + to V: mong bản thân sẽ làm được gì**
+
+- *I **hope to visit** Japan one day.*
+- *They **hope to finish** the project by Friday.*
 
 **3. I hope so / I hope not**
 
-- "Do you think she'll pass?" — "I **hope so**." (Tôi hy vọng vậy)
-- "Is it going to rain?" — "I **hope not**." (Tôi hy vọng không)
+- *"Do you think she'll pass?" "I **hope so**."*
+- *"Is it going to rain?" "I **hope not**."*
 
 <!-- anchor: wish-hope.wish-structure -->
-## WISH — Ước điều không thực hoặc tiếc nuối
+## Wish: ước điều không thật hoặc tiếc nuối
 
-### Cấu trúc và cách dùng
-
-**1. Wish + Past Simple → Ước điều TRÁI NGƯỢC với hiện tại**
+**1. Wish + quá khứ đơn: ước hiện tại khác đi**
 
 ```
-wish + Subject + Past Simple
+wish + S + quá khứ đơn
 ```
 
-Hiện tại không thực, muốn ngược lại:
+- *I **wish** I **had** more time.* (thực tế: không có nhiều thời gian)
+- *She **wishes** she **lived** closer to work.* (thực tế: cô ấy ở xa)
+- *I **wish** it **weren't** so cold.*
 
-- I **wish** I **had** more time. (Tôi không có nhiều thời gian)
-- She **wishes** she **lived** closer to work. (Cô ấy ở xa)
-- He **wishes** he **spoke** better English. (Anh ấy chưa nói giỏi)
-- I **wish** it **weren't** so cold. (Trời lạnh thật, không muốn thế)
+Với be, *were* dùng được cho mọi ngôi và hay gặp trong văn viết: *I wish I **were** taller.* Khi nói, *I wish I **was** taller* cũng phổ biến.
 
-> **Lưu ý "were":** Dùng "were" cho tất cả các ngôi trong wish + Past Simple (văn phong chính thức):
->
-> - I wish I **were** taller. ✅ (không phải "was" — trong formal writing)
-> - If only it **were** summer! ✅
-
-**2. Wish + Past Perfect → Tiếc điều đã qua (không thể thay đổi)**
+**2. Wish + quá khứ hoàn thành: tiếc chuyện đã qua**
 
 ```
-wish + Subject + Past Perfect (had + V3)
+wish + S + had + V3
 ```
 
-Hối tiếc về điều đã xảy ra hoặc không xảy ra trong quá khứ:
+- *I **wish** I **had studied** harder.* (thực tế: đã không học chăm)
+- *She **wishes** she **hadn't said** that.* (thực tế: đã nói)
 
-- I **wish** I **had studied** harder. (Tiếc là không học chăm hơn)
-- She **wishes** she **hadn't said** that. (Tiếc là đã nói điều đó)
-- He **wishes** he **had applied** for that job. (Tiếc vì không nộp đơn)
-- I **wish** we **had met** sooner.
+<!-- learning-block: wish-hope-fig-timeline -->
 
-**3. Wish + would → Ước muốn hành vi thay đổi (thường phàn nàn)**
+**3. Wish + would: mong người khác hoặc tình hình thay đổi**
 
 ```
-wish + Subject + would + bare infinitive
+wish + S + would + V nguyên mẫu
 ```
 
-Dùng khi muốn ai đó (khác chủ ngữ) thay đổi hành vi — thường có sắc thái không hài lòng:
+Thường mang ý không hài lòng, phàn nàn:
 
-- I **wish** you **would stop** making noise. (Mong bạn thôi gây ồn)
-- She **wishes** he **would listen** more carefully.
-- I **wish** the government **would do** more about this issue.
-- I **wish** it **would stop** raining!
+- *I **wish** you **would stop** interrupting me.*
+- *I **wish** the government **would do** more about air pollution.*
+- *I **wish** it **would stop** raining!*
 
-> **Không dùng wish + would cho cùng chủ ngữ:**
->
-> - ❌ I wish I would be taller.
-> - ✅ I wish I **were** taller. (dùng Past Simple)
+Không dùng *I wish I would* cho chính mình: nói *I wish I **were** more patient*, không nói *I wish I would be more patient*.
 
-**4. If only — Tăng cường cảm xúc của wish**
+**4. If only: mạnh hơn wish**
 
-"If only" = "I wish" nhưng cảm xúc mạnh hơn, thường thể hiện tiếc nuối sâu sắc:
+*If only* dùng thì giống wish nhưng cảm xúc mạnh hơn, hay dùng với dấu chấm than:
 
-- **If only** I **had more** time! (Giá mà có nhiều thời gian hơn!)
-- **If only** she **had listened** to me! (Giá mà cô ấy nghe tôi!)
-- **If only** it **would stop** raining!
+- ***If only** I **had** more time!*
+- ***If only** she **had listened** to me!*
 
 <!-- anchor: wish-hope.comparison -->
-## So sánh tổng quan HOPE vs WISH
+## So sánh hope và wish
 
-| Tình huống | Dùng gì | Ví dụ |
-|-----------|---------|-------|
-| Có thể xảy ra, thực tế | **hope** + present/future | I hope it doesn't rain. |
-| Ngược thực tại | **wish** + past simple | I wish I didn't have to work. |
-| Tiếc về quá khứ | **wish** + past perfect | I wish I had tried harder. |
-| Muốn ai thay đổi | **wish** + would | I wish you would be quiet. |
+| Tình huống | Dùng | Ví dụ |
+|-----------|------|-------|
+| Có thể xảy ra | **hope** + hiện tại / will | *I hope it doesn't rain.* |
+| Trái với hiện tại | **wish** + quá khứ đơn | *I wish I didn't have to work today.* |
+| Tiếc chuyện đã qua | **wish** + had V3 | *I wish I had tried harder.* |
+| Muốn ai đó thay đổi | **wish** + would | *I wish you would listen.* |
 
-**Ví dụ so sánh trực tiếp:**
+So sánh trực tiếp:
 
-- "I **hope** I pass the exam." (Tôi mong đỗ; câu không cho biết đang thi hay tâm trạng lạc quan)
-- "I **wish** I could pass the exam." (Tôi không tự tin, khó xảy ra)
+- *I **hope** I **pass** the exam.* (chưa có kết quả, vẫn có thể đỗ)
+- *I **wish** I **had passed** the exam.* (đã trượt rồi)
 
-- "I **hope** the government acts." (Kỳ vọng thực tế)
-- "I **wish** the government **would act**." (Thất vọng vì họ chưa hành động)
+- *I **hope** the government **acts** soon.* (vẫn tin là họ sẽ làm)
+- *I **wish** the government **would act**.* (bực vì họ chưa làm)
 
 <!-- anchor: wish-hope.wish-vs-would-like-want -->
-## Wish vs Would like vs Want
+## Wish, would like và want
 
-| | Ý nghĩa | Cấu trúc |
-|--|---------|---------|
-| **want** | muốn (thông thường) | want + to-inf |
-| **would like** | muốn (lịch sự hơn) | would like + to-inf |
-| **wish** | ước muốn không thực | wish + past/perfect |
+| | Nghĩa | Cấu trúc |
+|--|-------|----------|
+| **want** | muốn (bình thường) | want + to V |
+| **would like** | muốn (lịch sự hơn) | would like + to V |
+| **wish** + mệnh đề | ước điều không thật | wish + S + quá khứ |
 
-- I **want** to go home. (muốn về, bình thường)
-- I **would like** to go home. (muốn về, lịch sự)
-- I **wish** I could go home. (ước mình có thể về — nhưng không thể)
+- *I **want to** go home.* (muốn về)
+- *I'**d like to** go home now, if that's OK.* (muốn về, lịch sự)
+- *I **wish** I **could** go home.* (ước được về, nhưng không thể)
+
+Wish + to V hoặc wish + người + danh từ là cách nói trang trọng, không mang nghĩa trái thực tế: *I **wish to** speak to the manager.* / *We **wish** you a merry Christmas.*
 
 <!-- anchor: wish-hope.common-mistakes -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng hope thay wish cho điều không thực
+### Lỗi 1: Dùng hope cho điều không thể thay đổi
 
-- ❌ I hope I were taller.
-- ✅ I **wish** I were taller. (Không thể thay đổi chiều cao → wish)
+- **Sai:** *I hope I were taller.*
+- **Đúng:** *I **wish** I were taller.*
+- **Vì sao:** Chiều cao không đổi được, đây là điều trái thực tế nên dùng wish. Tiếng Việt "mong" và "ước" đôi khi dùng lẫn nên dễ nhầm.
 
 ### Lỗi 2: Dùng thì hiện tại sau wish
 
-- ❌ I wish I **have** more money.
-- ✅ I wish I **had** more money. (wish + past simple)
+- **Sai:** *I wish I have more money.*
+- **Đúng:** *I wish I **had** more money.*
+- **Vì sao:** Ước trái với hiện tại thì động từ lùi về quá khứ đơn.
 
-### Lỗi 3: Dùng "I wish I would..." cho cùng chủ ngữ
+### Lỗi 3: Dùng "I wish I would" cho chính mình
 
-- ❌ I wish I would be more patient.
-- ✅ I wish I **were** more patient. (cùng chủ ngữ → past simple)
-- ✅ I wish **he** would be more patient. (khác chủ ngữ → would OK)
+- **Sai:** *I wish I would be more patient.*
+- **Đúng:** *I wish I **were** more patient.*
+- **Vì sao:** Wish + would dùng khi muốn người khác hoặc tình hình thay đổi. Với chính mình, dùng quá khứ đơn.
 
-### Lỗi 4: Nhầm cấu trúc wish + past perfect
+Người bản ngữ đôi khi nói *I wish I would…* trong văn nói. Trong bài thi, dùng *I wish I could…* hoặc *I wish I + V2*.
 
-- ❌ I wish I had study harder.
-- ✅ I wish I had **studied** harder. (had + V3)
+### Lỗi 4: Sai dạng động từ sau had
 
-### Lỗi 5: Dùng "hope" với điều không thể xảy ra
+- **Sai:** *I wish I had study harder.*
+- **Đúng:** *I wish I had **studied** harder.*
+- **Vì sao:** Quá khứ hoàn thành là had + V3.
 
-- ❌ I hope I were born in another country.
-- ✅ I **wish** I had been born in another country. (không thể thay đổi)
+### Lỗi 5: Dùng will sau wish
+
+- **Sai:** *I wish it will stop raining soon.*
+- **Đúng:** *I wish it **would** stop raining.* / *I **hope** it **stops** raining soon.*
+- **Vì sao:** Sau wish không dùng will. Muốn nói một việc có thể xảy ra trong tương lai thì dùng hope.
+
+<!-- learning-block: wish-hope-fig-errors -->
 
 <!-- anchor: wish-hope.ielts-applications -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Speaking Part 2 — Kể về điều ước:
+### Speaking Part 2 · kể về điều tiếc nuối
 
-*"If I could change one thing about my past, I **wish** I **had started** learning English much earlier. I **wish** my school **had offered** more opportunities to practise speaking. Looking back, I **wish** I **hadn't been** so shy about making mistakes — that held me back for years."*
+*Looking back, I **wish** I **had started** learning English much earlier. I also **wish** my school **had offered** more chances to practise speaking. For years I was too afraid of making mistakes, and I really **wish** I **hadn't been**.*
 
-### Speaking Part 3 — Thảo luận về vấn đề xã hội:
+### Speaking Part 3 · bàn về vấn đề xã hội
 
-- "I **wish** governments **would invest** more in public education."
-- "Many people **wish** they **had chosen** different career paths."
-- "I **hope** that technology **will help** solve some of these problems in the future."
+- *I **wish** governments **would invest** more in public education.*
+- *Many people **wish** they **had chosen** a different career.*
+- *I **hope** technology **will help** solve some of these problems in the future.*
 
-### Writing Task 2 — Diễn đạt quan điểm:
+### Writing Task 2 · nêu kỳ vọng
 
-- "One **hopes** that future generations **will** benefit from the environmental policies introduced today."
-- "It is to be hoped that international cooperation **will** produce meaningful results."
-- "Many citizens **wish** their governments **would** take more decisive action on climate change."
+- *It is to be **hoped** that international cooperation **will** produce meaningful results.*
+- *Many citizens **wish** their governments **would** take stronger action on climate change.*
 
-## Bài tập luyện
+## Tự kiểm tra
 
-### Chọn "hope" hoặc "wish"
+<!-- learning-block: wish-hope-check-1 -->
 
-1. I ___ it doesn't rain during the match tomorrow. (có thể không mưa)
-2. I ___ I could fly — it would make travel so much easier. (không thể bay)
-3. She ___ she hadn't made that mistake. (tiếc điều đã xảy ra)
-4. We ___ the package arrives on time. (có thể đến đúng giờ)
-5. I ___ you would stop interrupting me! (phàn nàn)
+<!-- learning-block: wish-hope-check-2 -->
 
-### Chia động từ đúng sau "wish"
+<!-- learning-block: wish-hope-check-3 -->
 
-1. I wish I (be) ___ taller.
-2. She wishes she (not say) ___ that last night.
-3. He wishes he (study) ___ harder when he was young.
-4. I wish the traffic (move) ___ faster!
-5. They wish they (choose) ___ a different hotel.
+**Câu 4. Dịch sang tiếng Anh, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+*Giá mà tuần trước tôi đã không tiêu hết tiền.*
 
-**Hope hoặc wish:**
-
-1. hope | 2. wish | 3. wishes | 4. hope | 5. wish
-
-**Chia động từ:**
-
-1. were | 2. hadn't said | 3. had studied | 4. moved / would move (mong hiện trạng khác / mong thay đổi) | 5. had chosen
+Đáp án: *I wish I **hadn't spent** all my money last week.* Cũng được: *If only I **hadn't spent** all my money last week!*
 
 ## Tóm tắt nhanh
 
-| | Cấu trúc | Ý nghĩa | Ví dụ |
-|--|---------|---------|-------|
-| **Hope** | hope + present/future | Điều có thể xảy ra | I hope she passes. |
-| **Wish** + present unreal | wish + past simple | Trái ngược thực tại | I wish I knew. |
-| **Wish** + past regret | wish + past perfect | Tiếc về quá khứ | I wish I had tried. |
-| **Wish** + behaviour change | wish + would | Muốn ai thay đổi | I wish you would listen. |
-| **If only** | if only + past/perfect | Nhấn mạnh tiếc nuối | If only I had known! |
-
-**Quy tắc vàng:**
-
-- **Hope** = thực tế, có thể xảy ra → dùng present/future
-- **Wish** = không thực / tiếc nuối → dùng past simple / past perfect
-- **Wish + would** = phàn nàn về hành vi của người khác (không dùng cho cùng chủ ngữ)
-- **If only** = wish nhưng cảm xúc mạnh hơn, thường với dấu chấm than
-
-> Hope còn hướng tới quá khứ chưa biết kết quả: “I hope you had a good trip”. Wish không chỉ trái thực tế: “I wish to speak to the manager” và “I wish you luck”. Bảng trên tập trung vào wish + mệnh đề giả định.
+- **Hope** + hiện tại đơn, quá khứ đơn, will hoặc to V: điều có thể xảy ra (hoặc hy vọng chuyện đã qua đúng như mong muốn).
+- **Wish** + quá khứ đơn: ước hiện tại khác đi.
+- **Wish** + had V3: tiếc chuyện đã qua.
+- **Wish** + would: mong người khác hoặc tình hình thay đổi, không dùng cho chính mình.
+- **If only**: giống wish nhưng mạnh hơn.

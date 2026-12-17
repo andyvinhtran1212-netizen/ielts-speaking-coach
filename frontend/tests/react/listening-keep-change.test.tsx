@@ -1,7 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { ListeningTestSession } from '@/app/(authed-listening-player)/listening/test/session/listening-test-session';
 import { ListeningReviewWorkspace } from '@/app/(authed-listening-review)/listening/review/listening-review-workspace';
 
@@ -10,7 +8,9 @@ vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => ({ status: 'signed-i
 let get: ReturnType<typeof vi.fn>;
 let getWith: ReturnType<typeof vi.fn>;
 let post: ReturnType<typeof vi.fn>;
+let postWith: ReturnType<typeof vi.fn>;
 let patch: ReturnType<typeof vi.fn>;
+let patchWith: ReturnType<typeof vi.fn>;
 const paper = { id: 'synthetic-kc', title: 'Contact check', test_type: 'mini', audio_url: 'https://audio.fixture.test/contact.wav',
   sections: [{ section_num: 1, exercises: [{ id: 'kc-ex', exercise_type: 'dictation', payload: {
     template_kind: 'keep_change', variant: 'keep_change',
@@ -19,13 +19,14 @@ const paper = { id: 'synthetic-kc', title: 'Contact check', test_type: 'mini', a
   } }] }] };
 
 beforeEach(() => {
-  get = vi.fn(); getWith = vi.fn(); post = vi.fn(); patch = vi.fn();
-  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post, patch } });
+  get = vi.fn(); getWith = vi.fn(); post = vi.fn(); postWith = vi.fn(); patch = vi.fn(); patchWith = vi.fn();
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post, postWith, patch, patchWith } });
   Object.defineProperty(window, 'AverFeedback', { configurable: true, value: { attachCardFlag: vi.fn(), mountSurvey: vi.fn() } });
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  Element.prototype.scrollIntoView = vi.fn();
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); delete (window as any).__AVER_RUNTIME_CONFIG__; window.history.replaceState(null, '', '/'); });
 
 it('shows printed values, requires correction for CHANGE and clears/disables text for KEEP', async () => {
   window.history.replaceState(null, '', '/listening/test/session?id=synthetic-kc&admin_preview=1');
@@ -84,20 +85,52 @@ it('keeps printed values and reference alternatives on a neutral self-check revi
   expect(card.hasAttribute('data-correct')).toBe(false);
 });
 
-it('legacy claimed attempts restore KEEP/CHANGE and save the same string contract', () => {
-  vi.useFakeTimers();
-  const source = readFileSync(resolve(process.cwd(), 'public/js/listening-test-player.js'), 'utf8');
-  const hooks = new Function('window', 'document', `${source}\nreturn { renderKeepChange, attachQuestionHandlers, restoreAnswersIntoPaper, STATE };`)(window, document);
-  document.body.innerHTML = hooks.renderKeepChange(paper.sections[0].exercises[0].payload.questions);
-  hooks.STATE.totalQuestions = 2;
-  hooks.STATE.answers.set(2, 'CHANGE: Westfield ZX4 9QP');
-  hooks.attachQuestionHandlers(); hooks.restoreAnswersIntoPaper();
-  const input = screen.getByRole('textbox', { name: 'Corrected value — Question 2' }) as HTMLInputElement;
-  expect(input.value).toBe('Westfield ZX4 9QP'); expect(input.disabled).toBe(false);
+it('resumed attempts restore KEEP/CHANGE and patch the canonical string contract on edit', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  (window as any).__AVER_RUNTIME_CONFIG__ = { environment: 'staging', examRoomSurfaces: [] };
+  const attempt = {
+    attempt_id: 'kc-att-1',
+    started_at: new Date().toISOString(),
+    renderer_affinity: 'next',
+    attempt_purpose: 'practice',
+    answers: [{ q_num: 2, user_answer: 'CHANGE: Westfield ZX4 9QP' }],
+  };
+  get.mockImplementation(async (path: string) => (path.includes('/in-progress') ? { attempt } : paper));
+  getWith.mockImplementation(async (path: string) => {
+    if (path.endsWith('/review-flags')) return { attempt_id: 'kc-att-1', protocol: 'question-cas-v1', review_flags: [] };
+    return { attempt };
+  });
+  post.mockResolvedValue({ renderer_affinity: 'next' });
+  patchWith.mockResolvedValue({ attempt_id: 'kc-att-1', ok: true });
+
+  window.history.replaceState(null, '', '/listening/test/session?id=synthetic-kc');
+  render(<ListeningTestSession />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume test' }));
+  const input = await screen.findByRole('textbox', { name: 'Corrected value — Question 2' }) as HTMLInputElement;
+  expect(input.value).toBe('Westfield ZX4 9QP');
+  expect(input.disabled).toBe(false);
+
   fireEvent.click(screen.getByRole('radio', { name: 'KEEP — Question 2' }));
-  expect(hooks.STATE.answers.get(2)).toBe('KEEP'); expect(input.value).toBe(''); expect(input.disabled).toBe(true);
+  expect(input.value).toBe('');
+  expect(input.disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(patchWith).toHaveBeenCalledWith(
+    '/api/listening/tests/attempts/kc-att-1/answers',
+    { q_num: 2, user_answer: 'KEEP' },
+    expect.any(Object),
+    expect.objectContaining({ noRedirect: true }),
+  );
+
+  patchWith.mockClear();
   fireEvent.click(screen.getByRole('radio', { name: 'CHANGE — Question 2' }));
-  fireEvent.input(input, { target: { value: '9QP' } });
-  expect(hooks.STATE.answers.get(2)).toBe('CHANGE: 9QP'); expect(input.required).toBe(true);
-  vi.clearAllTimers(); document.body.innerHTML = '';
+  fireEvent.change(input, { target: { value: '9QP' } });
+  expect(input.required).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  expect(patchWith).toHaveBeenCalledWith(
+    '/api/listening/tests/attempts/kc-att-1/answers',
+    { q_num: 2, user_answer: 'CHANGE: 9QP' },
+    expect.any(Object),
+    expect.objectContaining({ noRedirect: true }),
+  );
 });

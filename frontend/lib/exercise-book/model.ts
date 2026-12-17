@@ -109,7 +109,7 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
   already_archived: 'Bài giao này đã được đóng trước đó. Hãy tải lại trang.',
   grant_state_unchanged: 'Người này đã ở đúng trạng thái đó.',
   conflict: 'Trạng thái đã thay đổi. Hãy tải lại trang.',
-  activity_locked: 'Activity này chưa mở hoặc chưa sẵn sàng.',
+  activity_locked: 'Bài tập này chưa mở hoặc chưa sẵn sàng.',
   past_due: 'Bài đã quá hạn nộp nên không mở, lưu hay nộp được nữa.',
   validation: 'Dữ liệu chưa hợp lệ. Hãy kiểm tra lại các ô đã nhập.',
   unavailable: 'Tính năng sách bài tập chưa sẵn sàng trên hệ thống.',
@@ -172,8 +172,8 @@ export function displayValue(value: ReviewItem['reference'] | string | undefined
   if (value == null || value === '') return MISSING;
   if (Array.isArray(value)) return value.length ? value.map((entry) => displayValue(entry)).join(' / ') : MISSING;
   if (typeof value === 'object') {
-    if (value.action === 'KEEP') return 'Giữ nguyên (KEEP)';
-    return `Sửa (CHANGE): ${value.correction_text || MISSING}`;
+    if (value.action === 'KEEP') return 'Giữ nguyên';
+    return `Sửa: ${value.correction_text || MISSING}`;
   }
   if (value.startsWith('{')) {
     try {

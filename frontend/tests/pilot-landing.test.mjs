@@ -10,43 +10,62 @@ import {
   buildLegacyRetirementRedirects,
   LEGACY_RETIREMENT_PATHS,
 } from '../tooling/legacy-url-redirects.mjs';
-import { fallbackApiBase } from '../lib/landing-api-base.mjs';
-import { PROD, STAGING } from '../tooling/runtime-origins.mjs';
 
 const FRONTEND = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PAGE = path.join(FRONTEND, 'app', '(marketing)', 'page.tsx');
-const BEHAVIOR = path.join(FRONTEND, 'app', '(marketing)', 'landing-behavior.tsx');
+const MARKETING = path.join(FRONTEND, 'app', '(marketing)');
 const LAYOUT = path.join(FRONTEND, 'app', '(marketing)', 'layout.tsx');
 const SCRIPT_CHAIN = path.join(FRONTEND, 'components', 'route-script-chain.tsx');
 const PERMANENT_REDIRECTS = buildLegacyRetirementRedirects(LEGACY_RETIREMENT_PATHS);
 
-test('page là Server Component; chỉ landing-behavior là client', () => {
+test('page là Server Component; chỉ các phần phiên/FAQ/chọn band là client', () => {
   const page = readFileSync(PAGE, 'utf8');
   assert.ok(!page.includes("'use client'"), 'page.tsx must stay a Server Component');
-  const behavior = readFileSync(BEHAVIOR, 'utf8');
-  assert.match(behavior, /^'use client'/m, 'behavior component must be the client boundary');
+  for (const file of ['home-frame.tsx', 'home-faq.tsx', 'home-band-picker.tsx', 'home-hero-actions.tsx']) {
+    assert.match(readFileSync(path.join(MARKETING, file), 'utf8'), /^'use client'/m, `${file} is a client boundary`);
+  }
+  assert.ok(!existsSync(path.join(MARKETING, 'landing-behavior.tsx')), 'the retired landing behavior (counters, mobile menu) is gone');
 });
 
-test('layout giữ legacy chrome: OAuth recovery + anti-flash + 4 stylesheet + runtime-config', () => {
+test('layout: OAuth recovery + anti-flash + CSS "Bản in" + runtime-config và telemetry qua boundary', () => {
   const layout = readFileSync(LAYOUT, 'utf8');
   assert.match(layout, /access_token/, 'OAuth-redirect recovery is REQUIRED for root cutover');
-  assert.match(layout, /av-theme/, 'anti-flash theme IIFE');
-  for (const css of ['aver-design/tokens.css', 'aver-design/components.css', 'css/index.css', 'tailwind.build.css']) {
-    assert.ok(layout.includes(css), `missing legacy stylesheet ${css}`);
+  assert.match(layout, /<ThemeScript \/>/, 'anti-flash theme IIFE (av-theme) before paint');
+  assert.match(readFileSync(path.join(FRONTEND, 'components', 'ui', 'theme-script.tsx'), 'utf8'), /av-theme/);
+  for (const css of ['styles/av2/tokens.css', 'styles/av2/base.css']) {
+    assert.ok(layout.includes(css), `missing G03 stylesheet ${css}`);
   }
-  assert.match(layout, /runtime-config\.js/);
+  for (const legacy of ['aver-design/tokens.css', 'aver-design/components.css', 'css/index.css', 'tailwind.build.css']) {
+    assert.ok(!layout.includes(legacy), `legacy stylesheet ${legacy} must not load on the new landing`);
+  }
+  // runtime-config.js and error-reporter.js come with the boundary.
+  assert.match(layout, /<SupabaseRuntimeBoundary/);
+  assert.match(readFileSync(path.join(FRONTEND, 'components', 'supabase-runtime-boundary.tsx'), 'utf8'), /runtime-config\.js/);
   assert.doesNotMatch(layout, /lucide\.min\.js/, 'landing icons render as stable server SVG');
   assert.doesNotMatch(readFileSync(PAGE, 'utf8'), /data-lucide/, 'Lucide must not mutate the React tree');
 });
 
-test('landing retains canonical entry points after reviewed content corrections', () => {
+test('landing: sections follow the sheet, numbered without the "Học viên nói gì" block', () => {
   const page = readFileSync(PAGE, 'utf8');
   for (const marker of [
-    'Luyện thi IELTS', 'AI Coach', 'Bắt đầu miễn phí',
-    'data-stat="total_users"', 'data-stat="sessions_completed"',
-    '3 bước đơn giản', 'Sẵn sàng bắt đầu',
+    'Học tiếng Anh và IELTS theo từng kỹ năng', 'Sáu khoá kỹ năng', 'Một bài học trông như thế nào',
+    'Thư viện miễn phí', 'Cách đăng ký', 'Câu hỏi thường gặp', 'Bạn có mã kích hoạt từ lớp?',
+    'HomeHeroActions', 'Đọc thử Thư viện miễn phí', 'Trên trang này',
   ]) {
     assert.ok(page.includes(marker), `missing content marker: ${marker}`);
+  }
+  assert.doesNotMatch(page, /Học viên nói gì|p-nhanxet/, 'no data source yet for the testimonials block (tasks.md T03)');
+});
+
+test('landing không chứa số cứng, chữ giữ chỗ hay từ khoá cấm', () => {
+  const sources = ['page.tsx', 'home-faq.tsx', 'home-band-picker.tsx', 'home-hero-actions.tsx', 'home-frame.tsx']
+    .map((f) => readFileSync(path.join(MARKETING, f), 'utf8'))
+    .concat(readFileSync(path.join(FRONTEND, 'lib', 'home-content.mjs'), 'utf8'));
+  for (const src of sources) {
+    assert.doesNotMatch(src, /\b549\b/, 'sample count must come from the Library API');
+    assert.doesNotMatch(src, /XXX/, 'no placeholder text ships');
+    // Unicode-aware boundaries: \b is ASCII-only and would flag "giáo viên".
+    assert.doesNotMatch(src, /(?<![\p{L}\p{N}])(mua|bán|giá|đơn hàng|thầy|giảng viên)(?![\p{L}\p{N}])/iu);
   }
 });
 
@@ -71,48 +90,21 @@ test('CUTOVER: `/` is the Next app route; the legacy `/`→/index.html rewrite i
   assert.ok(existsSync(PAGE), 'landing page.tsx now lives directly under (marketing) → route `/`');
 });
 
-test('ADR-012: migrated landing emits implementation=next telemetry (observability, review)', () => {
+test('ADR-012: landing emits implementation=next telemetry through the shared pieces', () => {
   const layout = readFileSync(LAYOUT, 'utf8');
-  const behavior = readFileSync(BEHAVIOR, 'utf8');
-  // error signal: self-contained error-reporter is loaded (tags next via __next_f)
-  assert.match(layout, /error-reporter\.js/, 'error-reporter must load so landing errors are reported + tagged next');
-  // page-view denominator: raw beacon (no api.js dep) tagged next + release
-  assert.match(behavior, /\/api\/analytics\/events/, 'landing must emit a page_view beacon');
-  assert.match(behavior, /implementation: 'next'/, 'beacon must tag implementation=next for the ADR-012 dashboard');
-  assert.match(behavior, /event_name: 'page_view'/);
+  // error signal: the boundary loads error-reporter.js (tags next via __next_f)
+  assert.match(readFileSync(path.join(FRONTEND, 'components', 'supabase-runtime-boundary.tsx'), 'utf8'), /error-reporter\.js/);
+  // page-view denominator: the shared beacon, same as every other Next layout
+  assert.match(layout, /<NextPageViewBeacon \/>/);
+  assert.match(readFileSync(path.join(FRONTEND, 'public', 'js', 'analytics-beacon.js'), 'utf8'), /event_name:\s*'page_view'/);
 });
 
-test('landing waits for runtime-config before selecting an API environment', () => {
-  const behavior = readFileSync(BEHAVIOR, 'utf8');
+test('landing waits for runtime-config before any API call (boundary owns the order)', () => {
   const chain = readFileSync(SCRIPT_CHAIN, 'utf8');
   assert.match(chain, /aver:runtime-config-ready/);
   assert.match(chain, /aver:runtime-config-failed/);
   assert.match(chain, /src === '\/js\/runtime-config\.js'/);
-  assert.match(behavior, /addEventListener\('aver:runtime-config-ready'/);
-  assert.match(behavior, /'aver:runtime-config-failed'/);
-  // Known-host fallback lives in lib/landing-api-base.mjs (C-04): production
-  // hosts → production API, staging → staging API, anything else → null.
-  assert.match(behavior, /import \{ fallbackApiBase \} from '@\/lib\/landing-api-base\.mjs';/);
-  assert.match(behavior, /fallbackApiBase\(location\.hostname\)/);
-  assert.equal(fallbackApiBase('averlearning.com'), PROD.apiBase);
-  assert.equal(fallbackApiBase('www.averlearning.com'), PROD.apiBase);
-  assert.equal(fallbackApiBase('staging.averlearning.com'), STAGING.apiBase);
-  assert.equal(fallbackApiBase('preview-abc.vercel.app'), null);
-  assert.match(behavior, /removeEventListener\('aver:runtime-config-failed'/);
-  assert.match(behavior, /if \(window\.__AVER_RUNTIME_CONFIG__\)/);
-  assert.match(
-    behavior,
-    /if \(window\.__AVER_RUNTIME_CONFIG__\) \{\s*[\s\S]*?loadEnvironmentData\(true\);/,
-    'an empty generated config must retain the known-host localhost/production fallback',
-  );
-  assert.match(
-    behavior,
-    /function handleRuntimeConfigReady\(\) \{[\s\S]*?loadEnvironmentData\(true\);\s*\}/,
-    'an empty config delivered by the ready event must retain the same known-host fallback',
-  );
-  assert.ok(
-    behavior.indexOf('const rc = window.__AVER_RUNTIME_CONFIG__')
-      < behavior.indexOf("fetch(apiBase + '/api/public-stats')"),
-    'the environment config must exist before any landing API request',
-  );
+  // The retired stats counters (api/public-stats) were dropped on purpose: the
+  // sheet has no counter (G05-T03, tasks.md "hành vi bỏ có chủ ý").
+  assert.doesNotMatch(readFileSync(PAGE, 'utf8'), /public-stats|data-stat=/);
 });

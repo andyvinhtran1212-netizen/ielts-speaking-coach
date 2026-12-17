@@ -78,6 +78,7 @@ async function clickSignOut() {
 }
 
 it('a failed revoke is reported and still purges the session and token cache before sign-out is announced', async () => {
+  sessionStorage.setItem('aver:writing-local-draft:v1:A:asg-1', JSON.stringify({ text: 'Private essay', base: null, savedAt: Date.now() }));
   await clickSignOut();
   expect(order).toEqual([
     'signing-out',
@@ -88,6 +89,7 @@ it('a failed revoke is reported and still purges the session and token cache bef
     'navigate:/',
   ]);
   expect(localStorage.getItem('av-theme')).toBe('dark');
+  expect(sessionStorage.getItem('aver:writing-local-draft:v1:A:asg-1')).toBeNull();
 });
 
 it('a successful revoke settles before the announcement and the navigation', async () => {

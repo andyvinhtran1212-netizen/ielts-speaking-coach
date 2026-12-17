@@ -154,7 +154,7 @@ await page.goto(`${BASE}/listening/gist?content_id=${CONTENT_ID}`, { waitUntil: 
 await page.getByText('Summarise <b>the trip</b>.').waitFor();
 await page.getByLabel('Câu trả lời của bạn').fill('The speaker describes a trip.');
 await page.getByRole('button', { name: 'Kiểm tra' }).click();
-await page.getByText('76 / 100 · keyword fallback').waitFor();
+await page.getByText('76 / 100 · chấm theo từ khoá').waitFor();
 check('Gist keeps authored and grader prose as text and explains first-attempt truth',
   writes[2]?.mode === 'gist' && writes[2]?.user_transcript === 'The speaker describes a trip.'
     && await page.getByText('trip <safe>', { exact: true }).isVisible()

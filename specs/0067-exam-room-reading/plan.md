@@ -53,6 +53,18 @@
    test pytest và journey. Sau PR 1.
 3. Bật cờ `reading` trên staging, nghiệm thu, rồi production khi anh Andy nói rõ.
 
+### Số lần `/boot` với cờ `reading` bật (H101, advisor 02/12)
+
+Mỗi lần vào phòng có hai lần đọc `/boot`: lần của trang và đúng một lần đọc lại của khoá
+tab (`becomeWriter` → `reloadFromServer` của Reading, hợp nhất bằng `reconcileReadingReload`).
+Lần thứ hai là chủ ý, kể cả khi chỉ có một tab: dữ liệu lúc tải trang không chứng minh là
+mới (CR #2558), nên tab chỉ ghi sau khi đọc lại (0066 FR-017, 0067 FR-015 cho ca hai tab).
+Trong lúc đọc lại tab chưa được ghi. Sự kiện đăng nhập/đăng xuất ở tab khác không sinh thêm
+lần `/boot`. Bấm Start thay vì Continue thêm một boot xác nhận (tổng ba). Test hành vi:
+`tests/react/reading-exam-room-boot-count.test.tsx`. Hạn chế đã biết: nếu lần đọc lại lỗi
+(mạng, 5xx) khi chỉ có một tab, khoá báo `stuck` và hiện thông báo "tab khác"; tab vẫn
+chỉ-đọc nên an toàn, nhưng chữ chưa đúng. Chưa sửa trong phiếu này.
+
 ## Rollout and rollback
 
 Xem `rollout.md`.

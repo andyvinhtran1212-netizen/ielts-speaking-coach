@@ -2,9 +2,7 @@
 title: Adding Contrast Naturally — Diễn đạt tương phản tự nhiên trong IELTS
 slug: adding-contrast-naturally
 category: ielts-grammar-lab
-summary: 'Diễn đạt sự tương phản (but, however, although, despite, whereas...) là kỹ năng band 6→7 cho cả IELTS Speaking và Writing. Vấn đề: mỗi connector có quy tắc ngữ pháp và dấu câu khác nhau, và người Việt hay mắc lỗi "Although... but..." hay "Despite + mệnh đề". Bài này phân nhóm rõ ràng theo cấu trúc đi sau (mệnh đề hay danh từ), kèm dấu câu, ví dụ IELTS, và lỗi L1 thường gặp.
-
-  '
+summary: 'Cách nói ý trái chiều bằng but, although, despite, however mà không trộn cấu trúc. Mỗi từ nối cần một kiểu phần đi sau khác nhau: mệnh đề, danh từ hoặc câu mới. Bài có câu nói mẫu cho Speaking và câu viết cho Task 2.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -30,7 +28,7 @@ compare_with:
 - adding-reasons-clearly
 order: 9
 status: complete
-last_updated: 2026-06-27
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -52,242 +50,261 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: adding-contrast-naturally.nhom-1-but-yet-lien-tu-ket-hop-clause
-    location: '## NHÓM 1: BUT, YET — liên từ kết hợp (+ clause)'
+    location: '## But và yet: nối hai mệnh đề'
     type: section
   - id: adding-contrast-naturally.nhom-3-despite-in-spite-of-gioi-tu-noun-v-ing
-    location: '## NHÓM 3: DESPITE, IN SPITE OF — giới từ (+ noun / V-ing)'
+    location: '## Despite và in spite of: theo sau là danh từ hoặc V-ing'
     type: section
   - id: adding-contrast-naturally.nhom-4-however-nevertheless-nonetheless-trang-tu-lien-ket-formal
-    location: '## NHÓM 4: HOWEVER, NEVERTHELESS, NONETHELESS — trạng từ liên kết (formal)'
+    location: '## However và nevertheless: mở một câu mới'
     type: section
   - id: adding-contrast-naturally.writing-tuong-phan-trong-task-2
-    location: '## WRITING — tương phản trong Task 2'
+    location: '### Writing Task 2'
     type: section
   - id: adding-contrast-naturally.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
+learning_blocks:
+  - id: adding-contrast-fig-three-frames
+    type: figure
+    figure: sentence-anatomy
+    title: Một ý, ba cách nối
+    caption_vi: phần đi sau từ nối quyết định bạn được dùng từ nào
+    alt_vi: Ba câu cùng nghĩa trời mưa nhưng chúng tôi vẫn đi chơi. Câu một dùng although cộng mệnh đề it was raining. Câu hai dùng despite cộng danh từ the rain. Câu ba dùng hai mệnh đề nối bằng but.
+    lang: en
+    rows:
+      - formula: Although + mệnh đề, mệnh đề chính
+        parts:
+          - text: Although it was raining,
+            role: A
+            label_vi: although + S + V
+          - text: we
+            role: S
+          - text: went out
+            role: V
+      - formula: Despite + danh từ, mệnh đề chính
+        parts:
+          - text: Despite the rain,
+            role: A
+            label_vi: despite + danh từ
+          - text: we
+            role: S
+          - text: went out
+            role: V
+      - formula: Mệnh đề, but + mệnh đề
+        parts:
+          - text: It was raining,
+            role: Clause
+            label_vi: mệnh đề 1
+          - text: but
+            role: Conj
+            label_vi: liên từ
+          - text: we went out
+            role: Clause
+            label_vi: mệnh đề 2
+  - id: adding-contrast-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi tương phản hay gặp nhất
+    alt_vi: Hai cặp câu sai và đúng. Although he was tired, but he kept working sửa thành Although he was tired, he kept working. Despite it was expensive, she bought it sửa thành Despite the price, she bought it.
+    lang: en
+    pairs:
+      - wrong:
+          before: "Although he was tired,"
+          error: "but he kept"
+          after: "working."
+        right:
+          before: "Although he was tired,"
+          fix: "he kept"
+          after: "working."
+        reason_vi: Although và but cùng nói một quan hệ tương phản, chỉ giữ một từ.
+      - wrong:
+          before: "Despite"
+          error: "it was expensive,"
+          after: "she bought it."
+        right:
+          before: "Despite"
+          fix: "the price,"
+          after: "she bought it."
+        reason_vi: Despite là giới từ, theo sau là danh từ hoặc V-ing, không theo sau bằng mệnh đề.
+  - id: adding-contrast-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Despite hay although
+    prompt: "___ the heavy traffic, we got there on time."
+    options:
+      - text: Despite
+        feedback: Đúng. Sau chỗ trống là cụm danh từ the heavy traffic, nên dùng despite.
+      - text: Although
+        feedback: Chưa đúng. Although cần một mệnh đề có chủ ngữ và động từ, ví dụ although the traffic was heavy.
+      - text: However
+        feedback: Chưa đúng. However mở một câu mới và cần dấu phẩy sau nó, không đứng trước cụm danh từ như vậy.
+    correct_index: 0
+    kp_anchor: adding-contrast-naturally.nhom-3-despite-in-spite-of-gioi-tu-noun-v-ing
+  - id: adding-contrast-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Bỏ từ thừa
+    prompt: "Although the flat is small, ___ it's really cosy."
+    options:
+      - text: but
+        feedback: Chưa đúng. Câu đã có although, thêm but là trộn hai từ nối cho cùng một ý.
+      - text: (không thêm từ nào)
+        feedback: Đúng. Although the flat is small, it's really cosy là câu hoàn chỉnh.
+      - text: so
+        feedback: Chưa đúng. So nói kết quả, trong khi hai vế ở đây trái chiều nhau.
+    correct_index: 1
+    kp_anchor: adding-contrast-naturally.loi-thuong-gap
+  - id: adding-contrast-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Mở câu mới
+    prompt: "The course was quite expensive. ___, I think it was worth it."
+    options:
+      - text: Although
+        feedback: Chưa đúng. Although không đứng một mình rồi dấu phẩy; nó cần một mệnh đề đi ngay sau.
+      - text: Despite
+        feedback: Chưa đúng. Despite cần danh từ hoặc V-ing đi sau.
+      - text: However
+        feedback: Đúng. However mở câu mới, có dấu phẩy sau, nối ý trái chiều với câu trước.
+    correct_index: 2
+    kp_anchor: adding-contrast-naturally.nhom-4-however-nevertheless-nonetheless-trang-tu-lien-ket-formal
 ---
 
 <!-- anchor: adding-contrast-naturally.tom-tat -->
 ## Tóm tắt
 
-Tương phản là một trong những quan hệ ý nghĩa được examiner để ý nhất. Số connector không xác định band; chọn theo ngữ cảnh và dùng đúng dấu câu. Phân nhóm theo **cấu trúc đi sau**:
+Đọc bài này khi bạn hay nói "although... but" hoặc chỉ biết dùng *but*. Các từ nối tương phản khác nhau ở phần đi sau: **but, although, whereas** cần mệnh đề; **despite** cần danh từ hoặc V-ing; **however** mở một câu mới. Khi nói, *but*, *though* và *even though* đã đủ tự nhiên.
 
-| Nhóm | Patterns | Theo sau là | Dấu câu |
-|------|----------|-------------|---------|
-| **Liên từ kết hợp** | but, yet | mệnh đề | dấu phẩy trước |
-| **Liên từ phụ thuộc** | although, though, even though, while, whereas | mệnh đề (S+V) | phẩy nếu đứng đầu |
-| **Giới từ** | despite, in spite of | **danh từ / V-ing** | — |
-| **Trạng từ liên kết** | however, nevertheless, nonetheless | mệnh đề | chấm / chấm phẩy + phẩy sau |
-| **Cụm hai chiều** | on the one hand... on the other hand | mệnh đề | — |
+<!-- learning-block: adding-contrast-fig-three-frames -->
 
-> Lỗi gốc của người Việt: trộn hai nhóm (vd "**Although** it was raining, **but** we went out"). Không dùng although...but cho cùng một cặp mệnh đề. Câu dài vẫn có nhiều connector cho những quan hệ khác nhau.
-
----
-
-## Tại sao quan trọng
-
-Trong **Writing Task 2** (đặc biệt discussion / advantages-disadvantages), tương phản là xương sống: nêu một mặt rồi phản biện mặt kia. Trong **Speaking Part 3**, examiner thường hỏi "some people think X, others think Y" — bạn cần nối hai quan điểm trái chiều mượt mà. Dùng đa dạng contrast connectors ăn điểm cả **Grammatical Range and Accuracy** lẫn **Coherence & Cohesion**.
-
----
+| Nhóm | Từ nối | Theo sau là |
+|------|--------|-------------|
+| Liên từ kết hợp | but, yet | mệnh đề |
+| Liên từ phụ thuộc | although, even though, while, whereas | mệnh đề |
+| Giới từ | despite, in spite of | danh từ, V-ing |
+| Trạng từ liên kết | however, nevertheless | câu mới |
 
 <!-- anchor: adding-contrast-naturally.nhom-1-but-yet-lien-tu-ket-hop-clause -->
-## NHÓM 1: BUT, YET — liên từ kết hợp (+ clause)
+## But và yet: nối hai mệnh đề
 
 ```
-[Clause], but [clause]
-[Clause], yet [clause]
+Mệnh đề, but / yet + mệnh đề
 ```
 
-- The plan looked promising on paper, **but** it proved impractical in reality.
-- The team trained hard, **yet** they narrowly lost the final.
+*But* là cách nói tự nhiên nhất, dùng được ở mọi phần thi. *Yet* nhấn sự bất ngờ và nghe trang trọng hơn một chút.
 
-> "Yet" trang trọng hơn "but" một chút và nhấn mạnh điều bất ngờ. Cả hai dùng dấu phẩy khi nối hai mệnh đề độc lập.
+- *My neighbourhood is a bit noisy, **but** it's really convenient.*
+- *It's a tiny café, **yet** it's always full at lunchtime.*
 
----
+Khi nói, bạn có thể đặt *though* ở cuối câu thứ hai để thêm ý trái chiều nhẹ:
 
-## NHÓM 2: ALTHOUGH, THOUGH, EVEN THOUGH, WHILE, WHEREAS — liên từ phụ thuộc (+ clause)
+- *The food was a bit pricey. It was really good, **though**.*
+
+## Although, even though, while, whereas
 
 ```
-Although [S + V], [main clause]
-[Main clause] although [S + V]
+Although + S + V, mệnh đề chính
+Mệnh đề chính + although + S + V
 ```
 
-- **Although** smartphones keep us connected, they can also be deeply isolating.
-- City life is convenient, **whereas** rural life tends to be slower and cheaper.
+- ***Although** I enjoy cooking, I don't do it very often.*
+- *I still take the bus, **even though** it's slower than driving.* (even though nhấn mạnh hơn although)
+- *My brother loves big parties, **whereas** I prefer a quiet night in.*
 
-| Connector | Sắc thái |
-|-----------|----------|
-| **although / though** | tương phản chung; "though" thân mật hơn, có thể đứng cuối câu |
-| **even though** | nhấn mạnh hơn "although" (trái với kỳ vọng mạnh) |
-| **while / whereas** | so sánh hai vế đối lập (thường cân bằng, không phải bất ngờ) |
-
-- **Even though** she had little experience, she handled the crisis impressively.
-- It's expensive. I'll buy it, **though**. *(though cuối câu — văn nói)*
-
-⚠ **KHÔNG kết hợp với "but":** ❌ *Although it was late, but he kept working.* → ✅ *Although it was late, he kept working.*
-
----
+*While* và *whereas* đặt hai sự việc cạnh nhau để so sánh. *While* còn có nghĩa "trong lúc", nên khi nói về thời gian hãy để ngữ cảnh rõ.
 
 <!-- anchor: adding-contrast-naturally.nhom-3-despite-in-spite-of-gioi-tu-noun-v-ing -->
-## NHÓM 3: DESPITE, IN SPITE OF — giới từ (+ noun / V-ing)
+## Despite và in spite of: theo sau là danh từ hoặc V-ing
 
 ```
-Despite [noun / V-ing], [main clause]
-[Main clause] despite [noun / V-ing]
+Despite / In spite of + danh từ / V-ing, mệnh đề chính
 ```
 
-- **Despite** the heavy rain, the event went ahead as planned.
-- She succeeded **in spite of** numerous setbacks.
-- **Despite** working long hours, he never seemed tired. *(despite + V-ing)*
+- ***Despite** the rain, the festival went ahead.*
+- *She passed **in spite of** missing several classes.*
+- ***Despite** feeling nervous, I really enjoyed the presentation.*
 
-⚠ **KHÔNG theo sau bằng mệnh đề trực tiếp:**
-
-- ❌ Despite it was raining...
-- ✅ Despite **the rain**... (danh từ)
-- ✅ Despite **the fact that** it was raining... (despite + the fact that + clause)
-- ✅ **Although** it was raining... (although + clause)
-
----
+Muốn giữ cả mệnh đề sau *despite* thì thêm **the fact that**: *Despite the fact that it was late, we kept talking.* Khi nói, dùng *although* hoặc *even though* thường gọn hơn.
 
 <!-- anchor: adding-contrast-naturally.nhom-4-however-nevertheless-nonetheless-trang-tu-lien-ket-formal -->
-## NHÓM 4: HOWEVER, NEVERTHELESS, NONETHELESS — trạng từ liên kết (formal)
-
-Giống nhóm result connectors: KHÔNG nối hai mệnh đề bằng dấu phẩy — phải dùng **dấu chấm** hoặc **chấm phẩy**, và có **dấu phẩy sau**.
+## However và nevertheless: mở một câu mới
 
 ```
-[Clause]. However, [clause].
-[Clause]; nevertheless, [clause].
+Mệnh đề. However, mệnh đề.
+Mệnh đề; nevertheless, mệnh đề.
 ```
 
-- Renewable energy is expensive to install. **However,** it pays off over time.
-- The evidence was limited; **nevertheless,** the conclusion seemed reasonable.
+- *Solar panels are expensive to install. **However**, they save money in the long run.*
+- *The evidence was limited; **nevertheless**, the conclusion seemed reasonable.*
 
-> "Nevertheless / nonetheless" = "however" nhưng trang trọng hơn, nhấn mạnh "dù vậy vẫn". Lý tưởng cho Writing Task 2.
-
----
-
-## NHÓM 5: ON THE ONE HAND... ON THE OTHER HAND — trình bày hai chiều
-
-Dùng khi muốn cân nhắc hai mặt (rất hợp Part 3 và discussion essay):
-
-- **On the one hand,** tourism boosts local economies. **On the other hand,** it can damage the environment and erode local culture.
-
-> Có thể dùng riêng "**on the other hand**" để giới thiệu mặt đối lập mà không cần "on the one hand" trước đó. Xem thêm bài **Balanced Arguments Grammar**.
-
-⚠ *On the contrary* dùng để bác bỏ ý vừa nêu, không dùng như *on the other hand* (mặt khác).
-
----
-
-<!-- anchor: adding-contrast-naturally.writing-tuong-phan-trong-task-2 -->
-## WRITING — tương phản trong Task 2
-
-**Ví dụ đoạn văn (discussion essay):**
-
-*"Supporters argue that working from home improves productivity and work-life balance. **However,** this view overlooks a significant drawback. **Although** remote work removes the daily commute, it often blurs the boundary between professional and personal life. **Despite** the apparent flexibility, many employees report working longer hours than before. **On the other hand,** for those with strong self-discipline, the benefits may well outweigh these risks."*
-
-**Phân tích:** dùng 4 nhóm khác nhau (however / although / despite / on the other hand) — không lặp lại một connector nào.
-
----
-
-## SPEAKING — tương phản tự nhiên trong Part 3
-
-| Writing (trang trọng) | Speaking (tự nhiên) |
-|-----------------------|---------------------|
-| However / Nevertheless | But... / That said... / Then again... |
-| Although / Even though | Even though... / It's true that..., but... |
-| In spite of / Despite | Even with all that... |
-| On the other hand | But on the flip side... / But at the same time... |
-
-**Part 3 example:**
-
-- Q: "Do you think technology has made people closer or more distant?"
-- ✅ "I'd say it's a bit of both, really. **On one hand,** we can talk to anyone instantly, no matter where they are. **But then again,** a lot of people are glued to their phones even when they're with family — **so even though** we're more 'connected', we might actually be a bit more distant in real life."
-
----
+*Nevertheless* và *nonetheless* trang trọng hơn *however*, hợp với bài viết. Khi nói, thay bằng *but*, *that said* hoặc *then again* nghe tự nhiên hơn.
 
 <!-- anchor: adding-contrast-naturally.loi-thuong-gap -->
-## Lỗi thường gặp
-
-### Lỗi 1: "Although... but..." (lỗi số 1 của người Việt)
-
-- ❌ Although he was tired, but he finished the work.
-- ✅ Although he was tired, he finished the work.
-- ✅ He was tired, but he finished the work.
-
-### Lỗi 2: "Despite / In spite of" + mệnh đề
-
-- ❌ Despite it was expensive, she bought it.
-- ✅ Despite **its high price**, she bought it. (danh từ)
-- ✅ Despite **being expensive**, it sold well. (V-ing)
-- ✅ **Although** it was expensive, she bought it. (clause)
-
-### Lỗi 3: "However" nối câu bằng dấu phẩy (câu chạy)
-
-- ❌ It was raining, however we went out.
-- ✅ It was raining**.** However, we went out.
-- ✅ It was raining**;** however, we went out.
-
-### Lỗi 4: Nhầm "while" (tương phản) với "while" (thời gian)
-
-- "While" vừa nghĩa "trong khi" (thời gian) vừa "trong khi đó / ngược lại" (tương phản) — ngữ cảnh quyết định. Trong tương phản: *City jobs pay more, **while** rural jobs offer a calmer lifestyle.*
-
----
-
 ## Lỗi người Việt hay gặp
 
-Đừng giữ nguyên cả hai nửa của cặp "mặc dù… nhưng…" khi chuyển sang tiếng Anh. Với cùng một quan hệ tương phản, dùng *Although it was cold, we went out* hoặc *It was cold, but we went out*.
+### Lỗi 1: Giữ cả "mặc dù" và "nhưng"
 
-Một điểm dễ nhầm nữa là dịch "mặc dù" luôn thành *despite*. Hãy nhìn cấu trúc phía sau: *despite **the cold*** là cụm danh từ; *although **it was cold*** là mệnh đề. Nếu muốn giữ mệnh đề sau *despite*, cần **the fact that**. Trước khi sửa một câu tương phản, kiểm tra cả ý nghĩa lẫn cấu trúc theo sau từ nối.
+- **Sai:** *Although he was tired, but he kept working.*
+- **Đúng:** *Although he was tired, he kept working.* / *He was tired, but he kept working.*
+- **Vì sao:** Tiếng Việt nói "mặc dù... nhưng...", còn tiếng Anh chỉ dùng một từ nối cho cùng một cặp mệnh đề.
 
-## Bài tập luyện
+### Lỗi 2: Despite đi với mệnh đề
 
-### Chọn / điền connector đúng
+- **Sai:** *Despite it was expensive, she bought it.*
+- **Đúng:** *Despite the price, she bought it.* / *Although it was expensive, she bought it.*
+- **Vì sao:** Despite là giới từ, chỉ đi với danh từ hoặc V-ing. Dịch "mặc dù" thì nhìn phần đi sau rồi mới chọn từ.
 
-1. ___ the team worked hard, they failed to meet the deadline. (Although / Despite)
-2. The product is expensive. ___, demand remains high. (However / But)
-3. ___ his lack of experience, he was promoted quickly. (Although / Despite)
-4. Some prefer city life, ___ others enjoy the countryside. (whereas / despite)
+<!-- learning-block: adding-contrast-fig-errors -->
 
-### Viết lại câu — đổi cấu trúc (giữ nghĩa)
+### Lỗi 3: Thêm of sau despite
 
-1. Although the project was risky, the company approved it.
-   → (Dùng "Despite")
-2. It was raining heavily, but the match continued.
-   → (Dùng "Despite the fact that")
-3. The plan is cheap. However, it is unrealistic.
-   → (Dùng "Although" trong một câu)
+- **Sai:** *Despite of the rain, we went out.*
+- **Đúng:** *Despite the rain, we went out.* / *In spite of the rain, we went out.*
+- **Vì sao:** Có *in spite of* nhưng không có *despite of*.
 
-### Đáp án (gợi ý)
+### Lỗi 4: Nối hai mệnh đề bằng however và dấu phẩy
 
-**Chọn/điền:**
+- **Sai:** *It was raining, however we went out.*
+- **Đúng:** *It was raining. However, we went out.* / *It was raining; however, we went out.*
+- **Vì sao:** However là trạng từ, không nối được hai mệnh đề như but. Trong bài viết cần dấu chấm hoặc chấm phẩy trước nó và dấu phẩy sau nó.
 
-1. Although (theo sau là mệnh đề)
-2. However (đầu câu mới, có dấu phẩy sau)
-3. Despite (theo sau là danh từ "his lack of experience")
-4. **whereas**. Hai vế đều có chủ ngữ–động từ và nêu hai lựa chọn đối chiếu nhau; *despite* không đứng trực tiếp trước mệnh đề *others enjoy the countryside*.
+## Dùng trong IELTS
 
-**Viết lại:**
+### Speaking Part 1
 
-1. Despite the risk(s), the company approved the project. / Despite being risky, the project was approved. *Despite* đi với cụm danh từ hoặc V-ing. Trong cách thứ hai, chủ ngữ **the project** cũng là đối tượng có tính chất *risky*; không viết *Despite being risky, the company…* nếu ý là dự án có rủi ro.
-2. Despite the fact that it was raining heavily, the match continued. Cụm **the fact that** cho phép giữ nguyên mệnh đề đầy đủ *it was raining heavily* sau *despite*.
-3. Although the plan is cheap, it is unrealistic. *Although* trực tiếp mở đầu mệnh đề nhượng bộ; bỏ *however* khi gộp hai câu theo yêu cầu này và không thêm *but*.
+Trả lời ngắn, thêm một ý trái chiều để câu tròn hơn:
 
----
+- *"Do you like your hometown?" "Yeah, I do. It's not very exciting, **but** people are really friendly."*
+- *I don't cook much, **even though** I actually enjoy it. I just never have time.*
 
-## Tóm tắt nhanh
+### Speaking Part 3
 
-| Theo sau là | Connector | Ví dụ |
-|-------------|-----------|-------|
-| Mệnh đề (đầu câu) | Although / Even though / While | Although it helps, ... |
-| Mệnh đề (nối) | but / yet | ..., but ... |
-| Danh từ / V-ing | Despite / In spite of | Despite the cost, ... |
-| Mệnh đề (câu mới) | However / Nevertheless | ... . However, ... |
-| Hai mặt | On the one hand... on the other hand | On the one hand... |
+- *Social media helps people stay in touch. **Then again**, a lot of people spend hours scrolling and feel worse afterwards.*
+- *Online classes are flexible, **whereas** face-to-face classes keep you more motivated, at least in my experience.*
 
-**Quy tắc vàng:**
+<!-- anchor: adding-contrast-naturally.writing-tuong-phan-trong-task-2 -->
+### Writing Task 2
 
-- Một câu tương phản chỉ dùng **một** connector (không "although... but...")
-- **Despite / In spite of** + danh từ/V-ing; **Although** + mệnh đề
-- **However** = trạng từ → dấu chấm/chấm phẩy, KHÔNG dấu phẩy nối câu
-- Writing: however / nevertheless / despite — Speaking: but / that said / on the flip side
+Dùng từ nối trang trọng hơn và giữ đúng dấu câu:
+
+- ***Although** remote work saves commuting time, it can make it harder to separate work from home life.*
+- *Many employees prefer working from home. **However**, some managers worry about communication.*
+- ***Despite** these concerns, many companies now offer a mix of office and home working.*
+
+## Tự kiểm tra
+
+<!-- learning-block: adding-contrast-check-1 -->
+
+<!-- learning-block: adding-contrast-check-2 -->
+
+<!-- learning-block: adding-contrast-check-3 -->
+
+**Câu 4. Sửa câu sau theo hai cách, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Despite I was tired, I kept studying.*
+
+Đáp án: *Although I was tired, I kept studying.* hoặc *Despite being tired, I kept studying.* Despite cần V-ing hoặc danh từ; muốn giữ mệnh đề thì dùng although.

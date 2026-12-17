@@ -36,10 +36,17 @@ function menuLinks(chrome: any) {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
+const BASE_LINKS: [string, string][] = [
+  ['Tiến độ', '/progress'],
+  ['Khoá học và lượt AI', '/account'],
+  ['Hồ sơ', '/profile'],
+  ['Trợ giúp', '/help'],
+];
+
 it.each([
-  ['admin', [['Hồ sơ', '/profile'], ['Sang khu giáo viên', '/instructor'], ['Sang khu quản trị', '/admin'], ['Đăng xuất', null]]],
-  ['instructor', [['Hồ sơ', '/profile'], ['Sang khu giáo viên', '/instructor'], ['Đăng xuất', null]]],
-  ['student', [['Hồ sơ', '/profile'], ['Đăng xuất', null]]],
+  ['admin', [...BASE_LINKS, ['Sang khu giáo viên', '/instructor'], ['Sang khu quản trị', '/admin'], ['Đăng xuất', null]]],
+  ['instructor', [...BASE_LINKS, ['Sang khu giáo viên', '/instructor'], ['Đăng xuất', null]]],
+  ['student', [...BASE_LINKS, ['Đăng xuất', null]]],
 ])('%s from /auth/me: role links in order, before Đăng xuất', async (who, expected) => {
   role = who;
   const chrome = document.createElement('aver-chrome') as any;

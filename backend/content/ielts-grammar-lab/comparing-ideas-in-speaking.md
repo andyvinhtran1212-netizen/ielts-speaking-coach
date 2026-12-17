@@ -2,9 +2,7 @@
 title: Comparing Ideas in Speaking — So sánh ý tưởng tự nhiên trong IELTS
 slug: comparing-ideas-in-speaking
 category: ielts-grammar-lab
-summary: 'Biết cách so sánh hai ý tưởng, hai lựa chọn, hoặc hai thời kỳ là kỹ năng cốt lõi trong IELTS Speaking Part 2 và Part 3. Bài này cung cấp đầy đủ các cấu trúc so sánh — từ comparative forms cơ bản đến patterns đối lập phức tạp — kèm mẫu câu thực tế, tự nhiên cho Speaking.
-
-  '
+summary: 'Các khung câu để so sánh hai lựa chọn, hai nhóm người hoặc hai thời kỳ trong IELTS Speaking: so sánh hơn, while và whereas, prefer và would rather, used to và compared with. Bài có câu trả lời mẫu Part 3 và các lỗi so sánh hay gặp.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -31,7 +29,7 @@ compare_with:
 - comparison
 order: 10
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -54,278 +52,290 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: comparing-ideas-in-speaking.phan-1-so-sanh-hon-comparative-forms
-    location: '## PHẦN 1: SO SÁNH HƠN — Comparative Forms'
+    location: '## So sánh hơn: comparative forms'
     type: compare-with
   - id: comparing-ideas-in-speaking.phan-2-doi-lap-contrast-structures
-    location: '## PHẦN 2: ĐỐI LẬP — Contrast Structures'
+    location: '## Đối lập: contrast structures'
     type: structure
   - id: comparing-ideas-in-speaking.phan-3-so-thich-va-lua-chon-preference-patterns
-    location: '## PHẦN 3: SỞ THÍCH VÀ LỰA CHỌN — Preference Patterns'
+    location: '## Sở thích và lựa chọn'
     type: section
   - id: comparing-ideas-in-speaking.phan-4-so-sanh-qua-cac-thoi-ky-comparing-time-periods
-    location: '## PHẦN 4: SO SÁNH QUA CÁC THỜI KỲ — Comparing Time Periods'
+    location: '## So sánh qua các thời kỳ'
     type: compare-with
   - id: comparing-ideas-in-speaking.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
+learning_blocks:
+  - id: comparing-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi so sánh hay gặp
+    alt_vi: Ba cặp câu sai và đúng. It is more big than before sửa thành It is bigger than before. Online classes are more better sửa thành Online classes are better. I prefer the city than the countryside sửa thành I prefer the city to the countryside.
+    lang: en
+    pairs:
+      - wrong:
+          before: "It is"
+          error: "more big"
+          after: "than before."
+        right:
+          before: "It is"
+          fix: "bigger"
+          after: "than before."
+        reason_vi: Tính từ một âm tiết thêm -er, không dùng more.
+      - wrong:
+          before: "Online classes are"
+          error: "more better"
+          after: "for me."
+        right:
+          before: "Online classes are"
+          fix: "better"
+          after: "for me."
+        reason_vi: Better đã là dạng so sánh hơn của good, không thêm more.
+      - wrong:
+          before: "I prefer the city"
+          error: "than"
+          after: "the countryside."
+        right:
+          before: "I prefer the city"
+          fix: "to"
+          after: "the countryside."
+        reason_vi: Prefer A to B, không dùng than.
+  - id: comparing-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Dạng so sánh hơn
+    prompt: "My hometown is much ___ than it was ten years ago."
+    options:
+      - text: more big
+        feedback: Sai. Big là tính từ một âm tiết, thêm -er.
+      - text: bigger
+        feedback: Đúng. Much + bigger + than nhấn mạnh mức chênh lệch.
+      - text: more bigger
+        feedback: Sai. Bigger đã là so sánh hơn, không thêm more.
+    correct_index: 1
+    kp_anchor: comparing-ideas-in-speaking.phan-1-so-sanh-hon-comparative-forms
+  - id: comparing-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Đặt hai nhóm cạnh nhau
+    prompt: "Young people tend to rent, ___ older people usually prefer to own their homes."
+    options:
+      - text: whereas
+        feedback: Đúng. Whereas nối hai mệnh đề trong cùng một câu để so sánh hai nhóm.
+      - text: despite
+        feedback: Sai. Despite không đi với mệnh đề.
+      - text: however
+        feedback: Chưa đúng. However không nối hai mệnh đề sau dấu phẩy; cần tách thành câu mới.
+    correct_index: 0
+    kp_anchor: comparing-ideas-in-speaking.phan-2-doi-lap-contrast-structures
+  - id: comparing-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Nói về ngày trước
+    prompt: "My hometown ___ be a quiet fishing village, but now it's a busy tourist town."
+    options:
+      - text: is used to
+        feedback: Sai. Be used to nghĩa là quen với điều gì, và theo sau là danh từ hoặc V-ing.
+      - text: was use to
+        feedback: Sai. Không có khung was use to.
+      - text: used to
+        feedback: Đúng. Used to + V nguyên mẫu nói điều từng đúng trong quá khứ, giờ không còn.
+    correct_index: 2
+    kp_anchor: comparing-ideas-in-speaking.phan-4-so-sanh-qua-cac-thoi-ky-comparing-time-periods
 ---
 
 <!-- anchor: comparing-ideas-in-speaking.tom-tat -->
 ## Tóm tắt
 
-Trong IELTS Speaking, "so sánh" có ba dạng chính:
+Đọc bài này khi giám khảo hỏi kiểu "Is it better to work from home or in an office?" hay "How is your hometown different from 20 years ago?". Câu trả lời rõ cần ba loại khung: **giống nhau** (both, similarly), **khác nhau** (whereas, while, however), **nghiêng về một bên** (more... than, prefer, would rather).
 
-| Dạng | Mục đích | Ví dụ connector |
-|------|----------|----------------|
-| **Similarity** | Hai thứ giống nhau | similarly, likewise, just as, both |
-| **Contrast** | Hai thứ khác nhau | whereas, while, however, on the other hand |
-| **Preference** | Một thứ tốt hơn | more...than, better than, prefer, rather than |
-
----
-
-## Tại sao quan trọng
-
-Trong Part 2 (cue card) và Part 3 (discussion), examiner thường hỏi bạn so sánh:
-
-- "Compare your country now with 20 years ago."
-- "Is it better to work from home or in an office?"
-- "How are young people today different from previous generations?"
-
-Cấu trúc so sánh rõ ràng giúp câu trả lời mạch lạc hơn (Fluency and Coherence). Câu trả lời chỉ liệt kê hai điểm rời rạc nghe yếu và thiếu tổ chức.
-
----
+| Dạng | Mục đích | Từ nối |
+|------|----------|--------|
+| Similarity | hai thứ giống nhau | similarly, likewise, both |
+| Contrast | hai thứ khác nhau | whereas, while, however, on the other hand |
+| Preference | một bên tốt hơn | more... than, better than, prefer, rather than |
 
 <!-- anchor: comparing-ideas-in-speaking.phan-1-so-sanh-hon-comparative-forms -->
-## PHẦN 1: SO SÁNH HƠN — Comparative Forms
+## So sánh hơn: comparative forms
 
-### Tính từ / Trạng từ ngắn
-
-```
-adjective-er + than
-```
-
-- City life is **busier** **than** village life.
-- Young people today are **better educated** **than** those of previous generations.
-- The second option is **cheaper** and **easier** to implement.
-
-### Tính từ / Trạng từ dài
+### Tính từ ngắn
 
 ```
-more + adjective/adverb + than
-less + adjective/adverb + than
+tính từ + -er + than
 ```
 
-- Social media is **more influential** **than** traditional media in shaping opinions.
-- People are **less likely** to read physical books **than** they were 20 years ago.
-- Working from home can be **more productive**, but it's also **more isolating**.
-- City life is **more expensive** **than** village life.
-- Remote work is **more flexible** **than** working in an office.
+- *City life is **busier than** village life.*
+- *The second option is **cheaper** and **easier** to set up.*
 
-### Danh từ và số lượng
+### Tính từ dài
 
 ```
-more + noun + than
-fewer + countable noun + than
-less + uncountable noun + than
+more / less + tính từ + than
 ```
 
-- Cities offer **more job opportunities** **than** rural areas.
-- **Fewer** young people own homes **than** in previous generations.
-- People spend **less time** with family because of busy work schedules.
+- *Social media is **more influential than** newspapers for most young people.*
+- *Working from home can be **more productive**, but it's also **more isolating**.*
+- *People are **less likely** to buy printed books **than** they were 20 years ago.*
 
----
+### Danh từ
+
+```
+more + danh từ + than
+fewer + danh từ đếm được + than
+less + danh từ không đếm được + than
+```
+
+- *Cities offer **more job opportunities than** rural areas.*
+- *People seem to have **less free time** than before.*
 
 <!-- anchor: comparing-ideas-in-speaking.phan-2-doi-lap-contrast-structures -->
-## PHẦN 2: ĐỐI LẬP — Contrast Structures
+## Đối lập: contrast structures
 
-### Dùng "while" và "whereas" (trong cùng một câu)
-
-```
-While [A], [B] ...
-[A], whereas [B] ...
-```
-
-- **While** city living offers convenience and career opportunities, **it also comes with** high costs and stress.
-- Young people prioritise career development, **whereas** older generations tend to value stability and security.
-- **While** technology has connected people globally, **it has also** made face-to-face communication less common.
-- Online learning is flexible and affordable, **whereas** traditional classroom learning offers more structure and personal interaction.
-
-### Dùng "however" và "on the other hand" (giữa hai câu)
+### While và whereas: trong cùng một câu
 
 ```
-[Point A]. However, [Point B].
-[Point A]. On the other hand, [Point B].
+While A, B.
+A, whereas B.
 ```
 
-- "City life has many advantages in terms of career opportunities and entertainment. **However**, it can also be extremely stressful and expensive."
-- "Working from home increases productivity for many people. **On the other hand**, it can blur the boundary between work and personal life."
-- "Social media allows people to stay connected. **That said**, excessive use can lead to anxiety and feelings of inadequacy."
+- ***While** city living is convenient, it can also be really stressful.*
+- *Young people prioritise their careers, **whereas** older people tend to value stability.*
+- *Online learning is flexible, **whereas** classroom learning gives you more structure.*
 
-### Dùng "although" và "even though"
+### However và on the other hand: giữa hai câu
 
 ```
-Although/Even though [less expected fact], [main point].
-[Main point], although [less expected fact].
+Ý A. However, ý B.
+Ý A. On the other hand, ý B.
 ```
 
-- **Although** public transport has improved significantly, many people still prefer to drive.
-- **Even though** technology makes many jobs easier, it has also created new forms of stress.
-- The traditional approach is still effective, **although** newer methods tend to produce faster results.
+- *Working from home saves a lot of time. **On the other hand**, it can blur the line between work and home life.*
+- *Social media helps people stay connected. **That said**, too much of it can make people anxious.*
 
----
+### Although và even though
+
+- ***Although** public transport has improved a lot, many people still prefer to drive.*
+- ***Even though** technology makes some jobs easier, it has also created new kinds of stress.*
 
 <!-- anchor: comparing-ideas-in-speaking.phan-3-so-thich-va-lua-chon-preference-patterns -->
-## PHẦN 3: SỞ THÍCH VÀ LỰA CHỌN — Preference Patterns
+## Sở thích và lựa chọn
 
-### Diễn đạt sở thích rõ ràng
-
-```
-I prefer [A] to [B] because...
-I would rather [A] than [B]...
-[A] suits me better than [B] because...
-I find [A] more [adj] than [B]...
-```
-
-- "**I prefer** living in a city **to** the countryside, mainly because I enjoy having access to cultural events and a wider social circle."
-- "**I would rather** work in a team **than** on my own, because I find collaboration more stimulating."
-- "City life **suits** me **better than** rural life — I'm quite an active person and I need that energy around me."
-- "**I find** online learning **more convenient than** attending physical classes, especially for people with busy schedules."
-
-### So sánh hai lựa chọn một cách cân bằng
+### Nói rõ bạn chọn bên nào
 
 ```
-Both [A] and [B] have their advantages...
-[A] is better for [some people], while [B] suits [others]...
-It depends on...; for some, [A] is preferable, but for others, [B] makes more sense.
+I prefer A to B because...
+I'd rather A than B...
+A suits me better than B...
+I find A more + tính từ + than B...
 ```
 
-- "**Both** city life and rural life have their appeal — it really depends on your lifestyle and priorities."
-- "Online education **suits** self-motivated learners, **while** traditional schooling works better for those who need structure."
-- "**It depends on** the individual — for someone who values independence, working from home is ideal; for others who need social interaction, the office is better."
+- *I **prefer** living in a city **to** living in the countryside, mainly because there's more going on.*
+- *I'd **rather** work in a team **than** on my own. I find it more motivating.*
+- *City life **suits** me **better than** rural life. I'm quite an active person.*
+- *I **find** online classes **more convenient than** going to a classroom.*
 
----
+### Cân nhắc hai lựa chọn
+
+- ***Both** city life and rural life have their good points. It really depends on what you want.*
+- *Online courses **suit** self-motivated learners, **while** traditional classes work better for people who need structure.*
+
+Xem thêm bài [Expressing Preferences Naturally](/grammar/ielts-grammar-lab/expressing-preferences-naturally).
 
 <!-- anchor: comparing-ideas-in-speaking.phan-4-so-sanh-qua-cac-thoi-ky-comparing-time-periods -->
-## PHẦN 4: SO SÁNH QUA CÁC THỜI KỲ — Comparing Time Periods
+## So sánh qua các thời kỳ
 
-Đây là dạng so sánh quan trọng trong Part 2 và Part 3 khi đề hỏi về thay đổi xã hội.
-
-### Mô tả sự thay đổi
+### Mô tả thay đổi
 
 ```
-[Subject] used to [verb], but now [subject] [verb]...
-In the past, ... Nowadays, however, ...
-Compared with/to [time period], [subject] is/has...
-[Subject] has changed significantly over the past [time]...
+S + used to + V, but now...
+In the past,... Nowadays, however,...
+Compared with + mốc thời gian, S + ...
+S + has changed a lot over the past + khoảng thời gian
 ```
 
-- "**In the past**, most people worked in one job for their entire career. **Nowadays, however**, job-hopping is much more common and even encouraged."
-- "**Compared with** 20 years ago, young people today have **far more** educational opportunities but also **significantly more** financial pressure."
-- "My hometown **used to be** a quiet farming community, **but** over the past decade **it has transformed into** a bustling urban centre."
-- "The way people socialise **has changed dramatically** — **whereas** previous generations would meet in person, many now maintain friendships primarily through social media."
+- ***In the past**, most people stayed in one job for their whole career. **Nowadays, however**, changing jobs is much more common.*
+- ***Compared with** 20 years ago, young people have **far more** chances to study abroad.*
+- *My hometown **used to be** a quiet farming area, **but** **it's turned into** a busy little city over the past ten years.*
 
-### Nhấn mạnh mức độ thay đổi
+### Nhấn mạnh mức thay đổi
 
-```
-[Subject] is far/much/significantly [more/less] [adj] than before.
-The change has been dramatic / gradual / remarkable.
-There has been a considerable shift in...
-```
-
-- "Work culture is **far less formal** than it was even ten years ago."
-- "There has been a **remarkable shift** in attitudes towards mental health — it's discussed much more openly now."
-- "The pace of technological change has been **extraordinary** — things that seemed futuristic in 2000 are now everyday tools."
-
----
-
-## Mẫu câu trả lời hoàn chỉnh (Part 3)
-
-**Q: Do you think people's lifestyles have changed compared to 50 years ago?**
-
-> "Yes, dramatically. **In the past**, most people led much simpler lives — they lived near where they were born, worked in physical jobs, and socialised primarily with neighbours and family. **Whereas** previous generations rarely travelled far, people today are **far more mobile** and connected globally. **However**, I think this comes at a cost — **while** modern life is **more convenient and stimulating**, it's also **more stressful and isolating** in some ways. **On the other hand**, access to healthcare, education, and technology has improved enormously, so **overall**, I'd say the changes have been positive, **although** not without trade-offs."
-
-**Q: Is it better to live in the city or the countryside?**
-
-> "I think **it really depends on** what you value. **City life** offers far more career opportunities, better infrastructure, and a wider social life — **whereas** rural areas tend to be **quieter, more affordable**, and **closer to nature**. **For** ambitious, career-focused people, cities are probably **better**. **On the other hand**, for families with children or people who prioritise wellbeing over career advancement, the countryside often **suits** them **better**. **Personally**, I prefer the city, **mainly because** I'm quite career-focused at this stage of my life, **although** I could see myself moving somewhere quieter eventually."
-
----
+- *Work culture is **far less formal** than it was even ten years ago.*
+- *There's been **a big shift** in how people talk about mental health. It's much more open now.*
 
 <!-- anchor: comparing-ideas-in-speaking.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: So sánh không đầy đủ (incomplete comparison)
+### Lỗi 1: Dùng more với tính từ ngắn
 
-- ❌ “City life is more convenient.” *(khi người nghe chưa biết so với cái gì)*
-- ✅ "City life is **more convenient than** rural life." (hơn cái gì?)
+- **Sai:** *It is more big than before.*
+- **Đúng:** *It is **bigger** than before.*
+- **Vì sao:** Tính từ một âm tiết (big, cheap, fast) thêm -er.
 
-### Lỗi 2: Dùng "more" với tính từ ngắn
+### Lỗi 2: So sánh hai lần
 
-- ❌ "It is more big than before."
-- ✅ "It is **bigger** than before."
+- **Sai:** *Online classes are more better for me.*
+- **Đúng:** *Online classes are **better** for me.*
+- **Vì sao:** Better, worse, bigger đã là dạng so sánh hơn. Thêm more là lặp.
 
-### Lỗi 3: Liệt kê mà không có connector
+<!-- learning-block: comparing-fig-errors -->
 
-- ❌ "Cities have jobs. Rural areas have nature. Cities are busy. Rural areas are quiet."
-- ✅ "**While** cities offer more employment opportunities, rural areas provide a calmer environment and a closer connection to nature."
+### Lỗi 3: Prefer đi với than
 
-### Lỗi 4: different from / than / to
+- **Sai:** *I prefer the city than the countryside.*
+- **Đúng:** *I prefer the city **to** the countryside.* / *I'd rather live in the city **than** in the countryside.*
+- **Vì sao:** Prefer A to B; would rather A than B. Hai khung không trộn lẫn.
 
-- ✅ “It’s **different than** before.” *(phổ biến trong American English)*
-- ✅ "It's **different from** before." (British English)
-- ✅ "It's **different to** before." (informal British)
+### Lỗi 4: So sánh mà không rõ so với cái gì
 
-Cả ba đều gặp; trong bài thi, *different from* an toàn nhất.
+- **Kém tự nhiên:** *City life is more convenient.* (khi người nghe chưa biết bạn so với gì)
+- **Đúng:** *City life is more convenient **than** life in the countryside.*
+- **Vì sao:** Câu đúng ngữ pháp, nhưng khi mở đầu một ý so sánh, hãy nói rõ vế còn lại.
 
-### Lỗi 5: Lạm dụng "but" thay vì các connector đa dạng hơn
+### Lỗi 5: Liệt kê rời rạc, không có từ nối
 
-- ❌ "I like cities but I also like the countryside but there are advantages but..."
-- ✅ Thay bằng: however, whereas, on the other hand, that said, although, even so
+- **Kém tự nhiên:** *Cities have jobs. The countryside has nature. Cities are busy. The countryside is quiet.*
+- **Đúng:** ***While** cities offer more jobs, the countryside is much calmer and closer to nature.*
+- **Vì sao:** Mỗi câu đều đúng, nhưng người nghe phải tự ghép các ý lại.
 
----
+## Dùng trong IELTS
 
-## Bài tập luyện
+### Speaking Part 3: so sánh hai thời kỳ
 
-### Nối hai ý bằng connector phù hợp
+*"Do you think people's lifestyles have changed compared to 50 years ago?"*
 
-1. "Online shopping is convenient." / "You can't try on clothes before buying."
-   → Use: *while/whereas/although*
+*"Yes, a lot. **In the past**, most people lived near where they were born and worked in the same place for years. **Whereas** my grandparents rarely travelled, people my age are **far more mobile**. **While** modern life is **more convenient**, it's probably **more stressful** too. **So overall**, I'd say the changes have been positive, **although** not without some costs."*
 
-2. "My hometown used to be very rural." / "Now it's a modern city."
-   → Use: *used to... but now / whereas*
+### Speaking Part 3: chọn giữa hai lựa chọn
 
-3. "Working from home saves commuting time." / "It can make people feel isolated."
-   → Use: *while/however/that said*
+*"Is it better to live in the city or the countryside?"*
 
-### Gợi ý đáp án
+*"**It really depends on** what you value. The city offers **far more** career opportunities, **whereas** the countryside is **quieter and more affordable**. **Personally**, I prefer the city, **mainly because** I'm quite focused on my career right now, **although** I could see myself moving somewhere quieter later on."*
 
-1. "**While** online shopping is convenient, you can't try on clothes before buying." / "Online shopping is convenient, **although** you can't try on clothes before buying."
-2. “My hometown **used to be** very rural, **but now it is** a modern city.”
-3. "Working from home saves commuting time. **However**, it can make people feel isolated." / "**While** working from home saves commuting time, it can also lead to feelings of isolation."
+### Speaking Part 2
 
----
+Khi kể về một nơi hoặc một người, so sánh trước và sau giúp bài nói có điểm nhấn: *The neighbourhood **used to be** really run-down, but now it's **one of the nicest** parts of town.*
+
+## Tự kiểm tra
+
+<!-- learning-block: comparing-check-1 -->
+
+<!-- learning-block: comparing-check-2 -->
+
+<!-- learning-block: comparing-check-3 -->
+
+**Câu 4. Nối hai ý bằng while hoặc whereas, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Online shopping is convenient. / You can't try clothes on before you buy them.*
+
+Đáp án: *While online shopping is convenient, you can't try clothes on before you buy them.* Hai ý trái chiều được nối trong một câu; không thêm but.
 
 ## Tóm tắt nhanh
 
-```
-COMPARISON (hơn):
-  adjective-er + than / more + adj + than
-  less + adj + than / fewer/more + noun + than
-
-CONTRAST (đối lập, cùng câu):
-  while / whereas + clause
-  although / even though + clause
-
-CONTRAST (giữa câu):
-  However, ... / On the other hand, ...
-  That said, ... / Even so, ...
-
-PREFERENCE (sở thích):
-  prefer [A] to [B] / would rather [A] than [B]
-  [A] suits me better than [B]
-
-TIME COMPARISON (theo thời gian):
-  used to... but now...
-  In the past,... Nowadays, however,...
-  Compared with [time], [subject] is...
-  There has been a significant shift in...
-```
+- So sánh hơn: tính từ ngắn + -er + than; more/less + tính từ dài + than; fewer + danh từ đếm được.
+- Đối lập trong một câu: while, whereas, although; giữa hai câu: however, on the other hand, that said.
+- Sở thích: prefer A to B; would rather A than B; A suits me better than B.
+- Thời kỳ: used to... but now; in the past... nowadays; compared with + mốc thời gian.

@@ -122,11 +122,14 @@ def bank_state(client,user_id: str,bank: dict) -> dict | None:
 
 
 def start(client,*,user_id: str,bank: dict,revision: str | None,admission_kind: str | None,
-          text_match_policy: str | None = None) -> dict:
+          text_match_policy: str | None = None,course_lesson_id: str | None = None) -> dict:
     params={'p_user':user_id,'p_bank':bank['id'],
             'p_revision':revision,'p_admission_kind':admission_kind}
     if text_match_policy is not None:
         params['p_text_match_policy']=text_match_policy
+    if course_lesson_id is not None:
+        params['p_text_match_policy']=text_match_policy
+        params['p_course_lesson_id']=course_lesson_id
     # Actual stored-map admission is owned by the serialized SQL boundary.
     # No retry/default fallback may discard a supplied capability ACK.
     value=rpc(client,'grammar_quiz_start_service',params)

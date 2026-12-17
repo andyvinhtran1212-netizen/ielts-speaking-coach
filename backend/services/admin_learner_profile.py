@@ -31,12 +31,12 @@ from typing import Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from database import supabase_admin
-from services import learner_attention
+from services import learner_attention, study_day
 from services.admin_learner_directory import Person, goals_conflict
 
 logger = logging.getLogger(__name__)
 
-VN = ZoneInfo("Asia/Ho_Chi_Minh")
+VN = study_day.VN_TZ
 WEEKS = 8
 _PAGE = 1000
 _ID_CHUNK = 200
@@ -46,6 +46,7 @@ _FINISHED = (None, "completed", "time_cap")   # quiz_sessions.ended_by of a fini
 _ACTIONS = {
     "late_streak": "Xem bài được giao",
     "inactive": "Gửi nhắc",
+    "band_drop": "Xem bài làm",
     "course_expiring": "Xem khoá và quyền",
     "low_credits": "Xem lượt chấm",
 }
@@ -86,14 +87,18 @@ def _iso(value: Any) -> Optional[str]:
 
 # ── 1 · Alerts ─────────────────────────────────────────────────────────────
 
-def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict[str, Any]:
+def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
+           failed_sources: Optional[list[str]] = None,
+           hide_test: bool = False) -> dict[str, Any]:
     """Raises when the thresholds or the class work cannot be read: an
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
         raise RuntimeError("thresholds unavailable")
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now)
+    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test)
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
+    if failed_sources is not None:
+        failed_sources.extend(result.sources_failed)
     reasons = result.reasons.get(person.ref, [])
     fired = {r["code"] for r in reasons}
     checked: list[str] = []
@@ -101,10 +106,16 @@ def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict
     # undecided: it is neither open nor checked off, and the other reasons
     # still show.
     undecided = ["late_streak"] if person.ref in result.undecided else []
-    if thresholds.get("late_streak_count") is not None and person.student_id and not undecided:
+    if person.ref in result.band_drop_undecided:
+        undecided.append("band_drop")
+    if thresholds.get("late_streak_count") is not None and person.student_id and "late_streak" not in undecided:
         checked.append("late_streak")
     if thresholds.get("inactive_days") is not None and person.user is not None:
         checked.append("inactive")
+    if (thresholds.get("band_drop_tenths") is not None
+            and (person.user is not None or person.student_id is not None)
+            and "band_drop" not in undecided):
+        checked.append("band_drop")
     return {
         "open": [{"code": r["code"], "text": r["text"], "action": _ACTIONS[r["code"]]} for r in reasons],
         "checked_off": [code for code in checked if code not in fired],
@@ -194,12 +205,17 @@ def resolve_goal(person: Person, use: str, seen: dict[str, Any], actor_id: Optio
 # ── 3 · Continuity ─────────────────────────────────────────────────────────
 
 # (table, owner column, time column, seconds column or None). Writing essays
-# are left out: an admin hands them in for the learner.
+# are left out: an admin hands them in for the learner (self-practice sessions
+# live in writing_self_practice_sessions below).
 _ACTIVITY = (
     ("quiz_sessions", "user_id", "started_at", "duration_sec"),
     ("reading_test_attempts", "user_id", "submitted_at", "time_spent_seconds"),
     ("listening_test_attempts", "user_id", "submitted_at", "audio_duration_listened_seconds"),
     ("listening_attempts", "user_id", "created_at", None),
+    ("article_views", "user_id", "last_viewed_at", None),
+    ("user_vocabulary", "user_id", "created_at", None),
+    ("vocabulary_exercise_attempts", "user_id", "attempted_at", None),
+    ("flashcard_review_log", "user_id", "reviewed_at", None),
 )
 
 
@@ -228,6 +244,25 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
             seconds = 0.0
         out.append((when, seconds))
 
+    def add_study_sources(
+        sources: tuple[tuple[str, str], ...],
+        owner_col: str,
+        owner_id: str,
+    ) -> None:
+        for table, col in sources:
+            key_col = study_day.table_key_column(table)
+            try:
+                for row in _paged(
+                    lambda t=table, c=col, k=key_col: window(
+                        supabase_admin.table(t).select(f"{k}, {c}").eq(owner_col, owner_id),
+                        c,
+                    ).order(k)
+                ):
+                    add(row.get(col))
+            except Exception as exc:
+                if not study_day.is_missing_relation_error(exc):
+                    raise
+
     if person.user:
         uid = str(person.user["id"])
         for table, owner, col, secs_col in _ACTIVITY:
@@ -235,6 +270,7 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
             for row in _paged(lambda t=table, o=owner, c=col, s=cols:
                               window(supabase_admin.table(t).select(s).eq(o, uid), c).order("id")):
                 add(row.get(col), row.get(secs_col) if secs_col else None)
+        add_study_sources(study_day.OPTIONAL_STUDY_USER_SOURCES, "user_id", uid)
         # Speaking sessions mark their day; their time is the length of the
         # recorded answers. One read serves both.
         sessions = _paged(lambda: window(supabase_admin.table("sessions").select("id, started_at")
@@ -249,10 +285,7 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
                 if row.get("duration_seconds"):
                     add(row.get("recorded_at"), row["duration_seconds"])
     if person.student_id:
-        for row in _paged(lambda: window(supabase_admin.table("class_assignment_items")
-                                         .select("id, submitted_at").eq("student_id", person.student_id),
-                                         "submitted_at").order("id")):
-            add(row.get("submitted_at"))
+        add_study_sources(study_day.STUDENT_STUDY_SOURCES, "student_id", person.student_id)
     return out
 
 
@@ -285,8 +318,8 @@ def continuity(person: Person, *, now: datetime) -> dict[str, Any]:
         weeks.append([None if (start + timedelta(days=d)) > today else (start + timedelta(days=d)) in days
                       for d in range(7)])
     # The streak counts back from today, or from yesterday when today has no
-    # activity yet (a learner who studied every day is not at 0 at 7 AM).
-    cursor = today if today in days else today - timedelta(days=1)
+    # activity yet (shared rule with study_day.streak_cursor).
+    cursor = study_day.streak_cursor(days, today=today)
     streak = 0
     while cursor in days:
         streak += 1
@@ -385,11 +418,29 @@ def scores(person: Person) -> dict[str, Any]:
                 if band is not None and rv.get("released_at"):
                     mock.append({"at": _iso(rv["released_at"]), "band": band})
     if person.student_id:
-        for e in _paged(lambda: supabase_admin.table("writing_essays")
-                        .select("id, is_flagged, delivered_at, "
-                                "writing_feedback:writing_feedback_current(overall_band_score)")
+        from services.writing_self_practice import (
+            apply_committed_essay_filter,
+            filter_committed_essays,
+            run_committed_essay_filtered,
+        )
+
+        rows = filter_committed_essays(
+            run_committed_essay_filtered(
+                lambda extra, flt: _paged(
+                    lambda: apply_committed_essay_filter(
+                        supabase_admin.table("writing_essays")
+                        .select(
+                            f"id, is_flagged, delivered_at{extra}, "
+                            "writing_feedback:writing_feedback_current(overall_band_score)"
+                        )
                         .eq("student_id", person.student_id).eq("status", "delivered")
-                        .is_("deleted_at", "null").is_("sitting_id", "null").order("id")):
+                        .is_("deleted_at", "null").is_("sitting_id", "null"),
+                        flt,
+                    ).order("id")
+                )
+            )
+        )
+        for e in rows:
             if e.get("is_flagged") or not e.get("delivered_at"):
                 continue
             fb = e.get("writing_feedback")

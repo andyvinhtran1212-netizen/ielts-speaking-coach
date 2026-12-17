@@ -66,6 +66,28 @@ describe('PublicTopNav', () => {
   });
 });
 
+describe('PublicTopNav for a signed-in visitor (G05-T03, TrangChuCongKhai màn 3)', () => {
+  it('swaps the right side for the account node and one primary "Vào học" → Hôm nay', () => {
+    render(<PublicShell account={<button type="button" aria-label="Mở menu tài khoản">MA</button>}><p /></PublicShell>);
+    expect(screen.queryByRole('link', { name: 'Đăng nhập' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mở menu tài khoản' })).toBeTruthy();
+    const enter = screen.getAllByRole('link', { name: 'Vào học' });
+    expect(enter).toHaveLength(1);
+    expect(enter[0].getAttribute('href')).toBe('/home');
+    // The section links stay.
+    expect(names(screen.getByRole('navigation', { name: 'Khu công khai' }))).toEqual(['Thư viện', 'Khoá học']);
+  });
+
+  it('keeps one "Vào học" in the phone menu too, with no theme group (the account menu has it)', () => {
+    render(<PublicShell account={<button type="button" aria-label="Mở menu tài khoản">MA</button>}><p /></PublicShell>);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở menu' }));
+    const menu = screen.getByRole('navigation', { name: 'Menu khu công khai' }).parentElement!;
+    expect(within(menu).getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/home');
+    expect(within(menu).queryByRole('link', { name: 'Đăng nhập' })).toBeNull();
+  });
+});
+
 describe('PublicFooter', () => {
   it('lists the six links in the fixed order and the copyright', () => {
     render(<PublicShell><p /></PublicShell>);

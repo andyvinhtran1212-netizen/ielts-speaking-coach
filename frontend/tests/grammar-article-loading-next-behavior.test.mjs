@@ -10,7 +10,7 @@ const LOADING = readFileSync(path.join(
 ), 'utf8');
 
 test('Grammar article streams a stable, accessible reading skeleton', () => {
-  assert.match(LOADING, /<aver-chrome active="grammar"/);
+  assert.doesNotMatch(LOADING, /<aver-chrome/);
   assert.match(LOADING, /aria-busy="true"/);
   assert.match(LOADING, /role="status">Đang tải bài Grammar/);
   // G06-T14 (a): khung tải theo khuôn bài đọc mới — cột mục lục + cột chữ, ẩn với trình đọc màn hình.

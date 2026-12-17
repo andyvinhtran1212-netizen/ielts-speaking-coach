@@ -2,9 +2,7 @@
 title: So vs. Such — Nhấn mạnh mức độ đúng cách
 slug: so-vs-such
 category: grammar-for-meaning
-summary: '"So" và "such" đều dùng để nhấn mạnh mức độ (rất, đến mức nào đó), nhưng cấu trúc đi sau khác nhau hoàn toàn: "so" theo sau là tính từ hoặc trạng từ, còn "such" theo sau là cụm danh từ. Nhầm hai cấu trúc này là lỗi phổ biến và bị trừ điểm trong cả Writing lẫn Speaking IELTS.
-
-  '
+summary: 'So và such đều nhấn mạnh mức độ (rất, quá, đến mức), nhưng từ đi sau khác nhau: so đi với tính từ hoặc trạng từ, such đi với cụm danh từ. Bài này chỉ cách chọn nhanh, cấu trúc so ... that và such ... that, và các lỗi người Việt hay gặp.'
 level: intermediate
 tags:
 - grammar-for-meaning
@@ -29,7 +27,7 @@ compare_with:
 - inversion
 order: 9
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -52,279 +50,289 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: so-vs-such.so-tinh-tu-trang-tu
-    location: '## SO + Tính từ / Trạng từ'
+    location: '## So + tính từ hoặc trạng từ'
     type: section
   - id: so-vs-such.such-cum-danh-tu
-    location: '## SUCH + Cụm danh từ'
+    location: '## Such + cụm danh từ'
     type: section
   - id: so-vs-such.bang-so-sanh-truc-tiep
     location: '## Bảng so sánh trực tiếp'
     type: compare-with
   - id: so-vs-such.so-that-va-such-that
-    location: '## SO ... THAT và SUCH ... THAT'
+    location: '## So ... that và such ... that'
     type: section
   - id: so-vs-such.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: so-vs-such.ung-dung-trong-ielts
-    location: '## Ứng dụng trong IELTS'
+    location: '## Dùng trong IELTS'
     type: section
+learning_blocks:
+  - id: so-vs-such-fig-slot
+    type: figure
+    figure: word-slot
+    title: Nhìn từ đứng sau chỗ trống
+    caption_vi: sau chỗ trống là a + tính từ + danh từ, tức một cụm danh từ, nên chọn such
+    alt_vi: Câu It was, chỗ trống, a difficult exam. Phần a difficult exam là cụm danh từ nên chỗ trống cần such. Lựa chọn so đi với tính từ hoặc trạng từ nên không hợp.
+    lang: en
+    parts:
+      - text: It was
+      - blank: true
+        need_vi: từ đứng trước cụm danh từ
+      - text: a difficult exam.
+        label_vi: cụm danh từ
+        clue: true
+    options:
+      - text: so
+        pos_vi: đi với tính từ, trạng từ
+      - text: such
+        pos_vi: đi với cụm danh từ
+        correct: true
+  - id: so-vs-such-fig-errors
+    type: figure
+    figure: error-pair
+    title: Ba lỗi so, such hay gặp
+    alt_vi: Ba cặp câu sai và đúng. It was such difficult sửa thành It was so difficult. She is so a good student sửa thành She is such a good student. There were such many people sửa thành There were so many people.
+    lang: en
+    pairs:
+      - wrong: {before: "It was", error: "such difficult"}
+        right: {before: "It was", fix: "so difficult"}
+        reason_vi: Sau chỗ nhấn mạnh chỉ có tính từ, không có danh từ, nên dùng so.
+      - wrong: {before: "She is", error: "so a good student"}
+        right: {before: "She is", fix: "such a good student"}
+        reason_vi: A good student là cụm danh từ nên dùng such.
+      - wrong: {before: "There were", error: "such many", after: "people"}
+        right: {before: "There were", fix: "so many", after: "people"}
+        reason_vi: Many, much, few, little chỉ số lượng luôn đi với so.
+  - id: so-vs-such-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Sau chỗ trống là cụm danh từ
+    prompt: It was ___ cold weather that the roads froze.
+    options:
+      - text: so
+        feedback: Chưa đúng. Sau chỗ trống là cold weather, một cụm danh từ, nên không dùng so.
+      - text: such
+        feedback: Đúng. Weather là danh từ không đếm được, nên dùng such và không có a.
+      - text: such a
+        feedback: Chưa đúng. Weather không đếm được nên không đi với a.
+    correct_index: 1
+    kp_anchor: so-vs-such.such-cum-danh-tu
+  - id: so-vs-such-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Từ chỉ số lượng
+    prompt: There was ___ much food at the party that we took some home.
+    options:
+      - text: so
+        feedback: Đúng. Much, many, few, little chỉ số lượng luôn đi với so.
+      - text: such
+        feedback: Chưa đúng. Không nói such much hay such many.
+    correct_index: 0
+    kp_anchor: so-vs-such.so-tinh-tu-trang-tu
+  - id: so-vs-such-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Danh từ đếm được số ít
+    prompt: Câu nào đúng?
+    options:
+      - text: He gave such boring speech that half the audience left.
+        feedback: Chưa đúng. Speech là danh từ đếm được số ít nên cần a sau such.
+      - text: He gave so a boring speech that half the audience left.
+        feedback: Chưa đúng. So không đứng trước a + danh từ.
+      - text: He gave such a boring speech that half the audience left.
+        feedback: Đúng. Such + a + tính từ + danh từ số ít + that + kết quả.
+    correct_index: 2
+    kp_anchor: so-vs-such.loi-thuong-gap
 ---
 
 <!-- anchor: so-vs-such.tom-tat -->
 ## Tóm tắt
 
-Hai cấu trúc nhấn mạnh, một quy tắc cốt lõi:
+Đọc bài này khi bạn muốn nói "rất", "quá", "đến mức" bằng so hoặc such mà không chắc chọn từ nào. Quy tắc cốt lõi: nhìn từ đứng ngay sau. Tính từ hoặc trạng từ thì dùng **so**. Cụm danh từ (có hoặc không có a/an, tính từ) thì dùng **such**.
 
-| | **SO** | **SUCH** |
-|--|--------|----------|
-| **Theo sau là** | Tính từ / Trạng từ | (a/an) + (adj) + Danh từ |
-| **Loại từ** | Trạng từ bổ nghĩa | Tính từ chỉ định |
-| **Ví dụ** | so **difficult** | such a **difficult exam** |
-| **Result clause** | that... | that... |
+| | so | such |
+|--|----|------|
+| Theo sau là | tính từ, trạng từ, much/many/few/little | (a/an) + (tính từ) + danh từ |
+| Ví dụ | *so difficult* | *such a difficult exam* |
+| Nêu kết quả | *so difficult that ...* | *such a difficult exam that ...* |
 
----
-
-## Tại sao quan trọng
-
-Cả "so" và "such" đều dùng để nhấn mạnh, nhưng rất nhiều học sinh nhầm:
-
-- ❌ "It was **such** difficult." (thiếu noun)
-- ❌ "It was **so** a difficult exam." (so không đứng trước a/an + noun)
-
-Lỗi này xuất hiện ở Band 5-6 và phản ánh người học chưa kiểm soát được cấu trúc cơ bản. Biết dùng đúng "so ... that" và "such ... that" cũng là đặc trưng của Band 7+ trong Writing Task 2.
-
----
+<!-- learning-block: so-vs-such-fig-slot -->
 
 <!-- anchor: so-vs-such.so-tinh-tu-trang-tu -->
-## SO + Tính từ / Trạng từ
+## So + tính từ hoặc trạng từ
 
-"So" bổ nghĩa cho **tính từ** hoặc **trạng từ** — không bổ nghĩa trực tiếp cho danh từ.
+So bổ nghĩa cho **tính từ** hoặc **trạng từ**, không bổ nghĩa trực tiếp cho danh từ.
 
 ```
-so + adjective
-so + adverb
-so + adjective + that + [result clause]
+so + tính từ
+so + trạng từ
+so + tính từ + that + mệnh đề kết quả
 ```
 
 **Với tính từ:**
 
-- The exam was **so difficult** (that many students failed).
-- She is **so intelligent** (that everyone admires her).
-- The weather was **so cold** we couldn't go out.
-- His explanation was **so clear** I understood immediately.
+- *The exam was **so difficult** that many students failed.*
+- *The weather was **so cold** we couldn't go out.*
+- *His explanation was **so clear** I understood immediately.*
 
 **Với trạng từ:**
 
-- He spoke **so quickly** (that I couldn't follow).
-- She worked **so hard** she burned out.
-- Time passed **so slowly** while we were waiting.
+- *He spoke **so quickly** that I couldn't follow.*
+- *She worked **so hard** she burned out.*
 
-**Với much / many / few / little (số lượng):**
+**Với much, many, few, little (chỉ số lượng):**
 
-- There was **so much** traffic (that we were late).
-- She has **so many** friends.
-- I have **so little** time these days.
-- **So few** people attended the event.
+- *There was **so much** traffic that we were late.*
+- *She has **so many** friends.*
+- *I have **so little** time these days.*
+- ***So few** people attended the event.*
 
-> **Lưu ý:** "So much" và "so many" đi trước danh từ — nhưng đây vẫn là "so + much/many" (determiner), không phải "such".
-
----
+So much và so many đứng trước danh từ, nhưng vẫn là so + much/many. Không dùng such ở đây.
 
 <!-- anchor: so-vs-such.such-cum-danh-tu -->
-## SUCH + Cụm danh từ
+## Such + cụm danh từ
 
-"Such" đứng trước **cụm danh từ** — gồm danh từ, có thể có tính từ và mạo từ đi kèm.
+Such đứng trước **cụm danh từ**: danh từ, có thể kèm tính từ và mạo từ.
 
 ```
-such + a/an + adjective + singular noun
-such + adjective + plural noun
-such + adjective + uncountable noun
-such + a/an + noun (không cần adj)
+such + a/an + (tính từ) + danh từ đếm được số ít
+such + (tính từ) + danh từ số nhiều
+such + (tính từ) + danh từ không đếm được
 ```
 
 **Danh từ đếm được số ít (cần a/an):**
 
-- It was **such a difficult exam** (that many students failed).
-- She is **such an intelligent person** (that everyone admires her).
-- He is **such a good teacher**.
-- It was **such a long day** — I'm exhausted.
-- That was **such a great idea**!
+- *It was **such a difficult exam** that many students failed.*
+- *She is **such an intelligent person**.*
+- *It was **such a long day**. I'm exhausted.*
 
-**Danh từ đếm được số nhiều (không có a/an):**
+**Danh từ số nhiều (không có a/an):**
 
-- They are **such talented musicians**.
-- These are **such important issues**.
-- We had **such great times** together.
+- *They are **such talented musicians**.*
+- *These are **such important issues**.*
 
 **Danh từ không đếm được (không có a/an):**
 
-- She showed **such courage** under pressure.
-- It was **such hard work**.
-- He displayed **such patience** with the students.
+- *She showed **such courage** under pressure.*
+- *It was **such hard work**.*
 
 **Chỉ có danh từ, không có tính từ:**
 
-- He is **such a genius**!
-- It was **such a coincidence** that we met here.
-- She made **such a mess**.
+- *He is **such a genius**!*
+- *She made **such a mess**.*
 
----
+Little nghĩa là "nhỏ" (không phải "ít") thì vẫn nằm trong cụm danh từ, nên dùng such: *such a little child*.
 
 <!-- anchor: so-vs-such.bang-so-sanh-truc-tiep -->
 ## Bảng so sánh trực tiếp
 
-| SO + adj/adv | SUCH + (a/an) + adj + noun |
-|-------------|---------------------------|
-| so **cold** | such **cold weather** |
-| so **talented** | such a **talented musician** |
-| so **quickly** | — (adverbs không dùng với such) |
-| so **many people** | such **a large number of people** |
-| so **much work** | such **hard work** |
-| so **difficult** | such a **difficult task** |
-| so **slowly** | — |
+| so + tính từ, trạng từ | such + (a/an) + tính từ + danh từ |
+|------------------------|-----------------------------------|
+| *so cold* | *such cold weather* |
+| *so talented* | *such a talented musician* |
+| *so many people* | *such a large number of people* |
+| *so much work* | *such hard work* |
+| *so quickly* | không có dạng tương ứng với such |
 
----
+Trong văn trang trọng còn có dạng **so + tính từ + a/an + danh từ**: *It was **so difficult an exam** that few passed.* Dạng này ít gặp; khi nói và viết thường ngày, bạn dùng *such a difficult exam*.
 
 <!-- anchor: so-vs-such.so-that-va-such-that -->
-## SO ... THAT và SUCH ... THAT
+## So ... that và such ... that
 
-Cả hai cấu trúc thường đi kèm với "that" để diễn đạt **kết quả**:
+Cả hai thường đi với **that** để nêu **kết quả**:
 
 ```
-so + adj/adv + that + [result]
-such + (a/an) + (adj) + noun + that + [result]
+so + tính từ/trạng từ + that + kết quả
+such + (a/an) + (tính từ) + danh từ + that + kết quả
 ```
 
-- The film was **so boring that** I fell asleep.
-- It was **such a boring film that** I fell asleep.
-- He spoke **so quickly that** no one could understand him.
-- He spoke at **such a speed that** no one could understand.
-- It was **such a difficult task** that she needed help.
-- The task was **so difficult** that she needed help.
+- *The film was **so boring that** I fell asleep.*
+- *It was **such a boring film that** I fell asleep.*
+- *He spoke **so quickly that** no one could understand him.*
+- *The task was **so difficult that** she needed help.*
 
-> **Ghi nhớ:** "that" thường bị bỏ trong văn nói (optional), nhưng nên giữ trong Writing để rõ cấu trúc.
-
----
+Khi nói, that thường được bỏ. Khi viết, bạn nên giữ that cho câu rõ cấu trúc.
 
 <!-- anchor: so-vs-such.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-Tiếng Việt chỉ dùng 'quá/rất' trước cả tính từ lẫn cụm danh từ nên người học hay viết 'so a good student' hoặc 'such difficult'.
+Tiếng Việt dùng "rất, quá" trước cả tính từ lẫn cụm danh từ, nên người học hay viết *so a good student* hoặc *such difficult*.
 
-### Lỗi 1: "Such" không có danh từ
+<!-- learning-block: so-vs-such-fig-errors -->
 
-- ❌ It was **such difficult**.
-- ✅ It was **so difficult**.
-- ✅ It was **such a difficult task**.
+### Lỗi 1: Such không có danh từ
 
-### Lỗi 2: "So" trước cụm danh từ
+- **Sai:** *It was such difficult.*
+- **Đúng:** *It was **so difficult**.* / *It was **such a difficult task**.*
+- **Vì sao:** Such cần một danh từ theo sau. Chỉ có tính từ thì dùng so.
 
-- ❌ She is **so a good student**.
-- ✅ She is **such a good student**.
-- ✅ She is **so good** (at studying).
+### Lỗi 2: So trước cụm danh từ
 
-### Lỗi 3: Quên "a/an" sau "such" với danh từ đếm được số ít
+- **Sai:** *She is so a good student.*
+- **Đúng:** *She is **such a good student**.* / *She is **so good** at studying.*
+- **Vì sao:** So không đứng trước a/an + danh từ.
 
-- ❌ It was **such good idea**.
-- ✅ It was **such a good idea**.
+### Lỗi 3: Quên a/an sau such
 
-### Lỗi 4: Dùng "such many / such much"
+- **Sai:** *It was such good idea.*
+- **Đúng:** *It was **such a good idea**.*
+- **Vì sao:** Idea là danh từ đếm được số ít nên cần a.
 
-- ❌ There were **such many** people.
-- ✅ There were **so many** people.
-- ❌ There was **such much** noise.
-- ✅ There was **so much** noise.
+### Lỗi 4: Such many, such much
 
-### Lỗi 5: "So" trước danh từ đơn thuần
+- **Sai:** *There were such many people.* / *There was such much noise.*
+- **Đúng:** *There were **so many** people.* / *There was **so much** noise.*
+- **Vì sao:** Much, many, few, little chỉ số lượng luôn đi với so.
 
-- ❌ He is **so genius**.
-- ✅ He is **such a genius**.
-- ✅ He is **so intelligent**.
+### Lỗi 5: So trước danh từ đơn
 
----
+- **Sai:** *He is so genius.*
+- **Đúng:** *He is **such a genius**.* / *He is **so intelligent**.*
+- **Vì sao:** Genius là danh từ, cần such a; muốn dùng so thì đổi sang tính từ.
 
 <!-- anchor: so-vs-such.ung-dung-trong-ielts -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Speaking — nhấn mạnh cảm xúc tự nhiên:
+### Speaking Part 2 · kể trải nghiệm
 
-- "It was **such an incredible experience** — I'll never forget it."
-- "The traffic was **so bad** that I almost missed the exam."
-- "She's **such a dedicated teacher** that her students always do well."
-- "I was **so nervous** during my first presentation."
+- *It was **such an incredible experience**. I'll never forget it.*
+- *The traffic was **so bad** that I almost missed the exam.*
+- *I was **so nervous** during my first presentation.*
 
-### Writing Task 2 — nhấn mạnh luận điểm:
+### Writing Task 2 · nhấn mạnh luận điểm
 
-- "Air pollution has reached **such alarming levels** that immediate action is required."
-- "The issue is **so complex** that no single policy can address it fully."
-- "Modern technology has created **such rapid change** that societies struggle to adapt."
-- "The disparity between rich and poor is **so pronounced** that social unrest is increasingly likely."
+- *Air pollution has reached **such alarming levels** that immediate action is required.*
+- *The issue is **so complex** that no single policy can address it fully.*
+- *Modern technology has created **such rapid change** that many people struggle to adapt.*
 
-### Writing Task 1 — mô tả biến động:
+### Writing Task 1 · mô tả thay đổi lớn
 
-- “Sales rose **so dramatically** that they doubled in five years.” *(chỉ dùng nếu dữ liệu đề xác nhận mức tăng này)*
-- "There was **such a sharp rise** in 2020 that it distorted the overall trend."
+- *There was **such a sharp rise** in 2020 that the figure doubled.*
 
----
+Chỉ viết câu kết quả như vậy khi số liệu trong đề cho thấy đúng điều đó.
 
-## Bài tập luyện
+## Tự kiểm tra
 
-### Chọn SO hoặc SUCH
+<!-- learning-block: so-vs-such-check-1 -->
 
-1. The music was ___ loud I couldn't sleep.
-2. He gave ___ a boring speech that half the audience left.
-3. It was ___ cold weather that the roads froze.
-4. She speaks English ___ fluently.
-5. There was ___ much food at the party.
-6. They are ___ dedicated teachers.
-7. The problem is ___ serious that it requires immediate attention.
-8. She showed ___ patience throughout the process.
+<!-- learning-block: so-vs-such-check-2 -->
 
-### Viết lại câu (dùng cấu trúc còn lại)
+<!-- learning-block: so-vs-such-check-3 -->
 
-1. It was so a difficult exam. (sửa lỗi)
-2. She's so talented singer. (sửa lỗi)
-3. The news was **so shocking** that everyone went silent.
-   → It was **such** ___
-4. It was **such a long journey** that we were exhausted.
-   → The journey was **so** ___
+**Câu 4. Viết lại, giữ nguyên nghĩa, viết ra giấy trước rồi mới đọc đáp án.**
 
-### Đáp án
+*The journey was so long that we were exhausted.* → *It was such ...*
 
-**Chọn:**
-
-1. so | 2. such | 3. such | 4. so | 5. so | 6. such | 7. so | 8. such
-
-**Viết lại:**
-
-1. It was **such a difficult exam**. (hoặc: The exam was **so difficult**.)
-2. She's **such a talented singer**.
-3. It was **such shocking news** that everyone went silent.
-4. The journey was **so long** that we were exhausted.
-
----
+Đáp án: *It was **such a long journey** that we were exhausted.* Journey đếm được số ít nên cần a.
 
 ## Tóm tắt nhanh
 
-```
-SO + adj/adv:
-  → so difficult, so quickly, so much, so many
-
-SUCH + (a/an) + (adj) + noun:
-  → such a difficult exam
-  → such talented people
-  → such hard work
-
-KIỂM TRA NHANH:
-  Sau so/such là gì?
-  - Tính từ/Trạng từ → SO
-  - Danh từ (có hoặc không có adj) → SUCH
-  - much/many/few/little chỉ số lượng → SO; little nghĩa “nhỏ” vẫn dùng SUCH: such a little child
-
-KẾT QUẢ dùng THAT:
-  so + adj/adv + THAT + result
-  such + noun phrase + THAT + result
-```
-
-**Quy tắc vàng:** Nếu sau từ cần điền là một danh từ (có hoặc không có a/an, tính từ) → **such**; nếu chỉ có tính từ/trạng từ hoặc much/many/few/little → **so**.
+- Sau chỗ trống là tính từ hoặc trạng từ: **so** (*so difficult, so quickly*).
+- Sau chỗ trống là cụm danh từ: **such** (*such a difficult exam, such talented people, such hard work*).
+- Much, many, few, little chỉ số lượng: **so** (*so many people*).
+- Danh từ đếm được số ít sau such cần a/an.
+- Nêu kết quả: so/such ... **that** + mệnh đề.

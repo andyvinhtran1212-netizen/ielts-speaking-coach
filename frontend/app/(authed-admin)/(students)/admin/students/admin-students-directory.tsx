@@ -299,7 +299,7 @@ export function AdminStudentsDirectory() {
       const result = await window.api.upload<{ imported?: number; errors?: unknown[] }>('/admin/students/import', form);
       const errors = array(result.errors).map((item) => typeof item === 'string' ? item : JSON.stringify(item));
       setCsvErrors(errors);
-      await canonicalReload(`Đã import ${result.imported ?? 0} học viên${errors.length ? `; ${errors.length} dòng cần kiểm tra.` : '.'}`);
+      await canonicalReload(`Đã nhập ${result.imported ?? 0} học viên${errors.length ? `; ${errors.length} dòng cần kiểm tra.` : '.'}`);
     } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
     finally { setBusy(false); if (csvInput.current) csvInput.current.value = ''; }
   };
@@ -309,7 +309,7 @@ export function AdminStudentsDirectory() {
   const toggleOne = (id: string) => setSelected((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   return <main className="acd-shell asd-shell">
-    <header className="acd-header"><div><p className="acd-eyebrow">Danh bạ học viên</p><h1>Lớp <span>& Học viên</span></h1><p>Quản lý hồ sơ, trạng thái kích hoạt và xếp lớp từ dữ liệu backend chuẩn.</p></div><div className="asd-header-actions">
+    <header className="acd-header"><div><p className="acd-eyebrow">Danh bạ học viên</p><h1>Lớp <span>& Học viên</span></h1><p>Quản lý hồ sơ học viên, xếp lớp và nhập CSV từ dữ liệu máy chủ chuẩn.</p></div><div className="asd-header-actions">
       <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => void importCsv(event.target.files?.[0])} />
       <button className="adm-btn-secondary" type="button" onClick={() => csvInput.current?.click()} disabled={busy}>Import CSV</button>
       <button className="adm-btn-primary" type="button" onClick={() => setDraft(studentDraft() as StudentDraft)} disabled={busy}>Thêm học viên</button>
@@ -319,6 +319,8 @@ export function AdminStudentsDirectory() {
       <Link href="/admin/classes"><span>Lớp</span><small>Danh mục · sĩ số · trạng thái</small></Link>
       <Link className="is-active" href="/admin/students" aria-current="page"><span>Học viên</span><small>Hồ sơ · xếp lớp · nhập CSV</small></Link>
     </nav>
+
+    <p className="asd-related-link">Trang này quản lý hồ sơ học viên, xếp lớp và nhập CSV. Tài khoản đăng nhập, phân quyền và bảo mật phiên nằm ở trang riêng: <Link href="/admin/users">Mở quản trị tài khoản</Link></p>
 
     <section className="acd-kpis" aria-label="Tổng quan học viên">
       <div className="acd-kpi"><span>Trong kết quả</span><strong><DisplayCount value={hasSnapshot ? summary.total : null} /></strong></div>
@@ -334,7 +336,7 @@ export function AdminStudentsDirectory() {
     <section className="acd-workspace" aria-label="Danh sách học viên">
       <div className="asd-toolbar"><Field label="Tìm học viên"><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tên hoặc mã học viên…" disabled={busy} /></Field><Field label="Trạng thái hồ sơ"><select value={view} onChange={(event) => changeView(event.target.value as StudentView)} disabled={busy}><option value="active">Đang học</option><option value="archived">Đã lưu trữ</option></select></Field><button className="adm-btn-secondary" type="button" onClick={() => void loadStudents(debouncedQuery)} disabled={loading || busy}>{loading ? 'Đang tải…' : 'Tải lại'}</button></div>
       {selected.size ? <div className="asd-bulk" role="region" aria-label="Thêm lớp hàng loạt"><strong>{selected.size} đã chọn · không gỡ lớp hiện có</strong><select aria-label="Lớp cần thêm" value={bulkCohort} onChange={(event) => setBulkCohort(event.target.value)} disabled={Boolean(cohortError) || busy}><option value="">Chọn lớp hoạt động…</option>{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => void assignSelected()} disabled={!bulkCohort || busy}>Thêm vào lớp</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setSelected(new Set())} disabled={busy}>Bỏ chọn</button></div> : null}
-      <div className="acd-result-bar"><strong>{loadError ? (showingStale ? `${students.length} học viên · dữ liệu lần tải trước` : 'Chưa đọc được danh sách') : students.length === LIMIT ? '200+ học viên' : `${students.length} học viên`}</strong><span>{archivedView ? (rawCount === LIMIT ? 'Hồ sơ đã lưu trữ trong 200 hồ sơ mới nhất; thu hẹp tìm kiếm để thấy đủ.' : 'Hồ sơ đã lưu trữ — bài làm được giữ nguyên.') : students.length === LIMIT ? 'Thu hẹp tìm kiếm để đếm chính xác.' : 'Kết quả tìm kiếm từ backend.'}</span></div>
+      <div className="acd-result-bar"><strong>{loadError ? (showingStale ? `${students.length} học viên · dữ liệu lần tải trước` : 'Chưa đọc được danh sách') : students.length === LIMIT ? '200+ học viên' : `${students.length} học viên`}</strong><span>{archivedView ? (rawCount === LIMIT ? 'Hồ sơ đã lưu trữ trong 200 hồ sơ mới nhất; thu hẹp tìm kiếm để thấy đủ.' : 'Hồ sơ đã lưu trữ — bài làm được giữ nguyên.') : students.length === LIMIT ? 'Thu hẹp tìm kiếm để đếm chính xác.' : 'Kết quả tìm kiếm từ máy chủ.'}</span></div>
       {loadError && <div className={showingStale ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không tải được danh sách mới nhất</strong><span>{loadError}{showingStale ? ' Dữ liệu bên dưới có thể đã cũ.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadStudents(debouncedQuery)} disabled={loading || busy}>Thử lại</button></div>}
       {!loadError && loading && !hasSnapshot ? <div className="acd-state" role="status"><span className="acd-spinner" aria-hidden="true" />Đang tải danh sách học viên…</div> : null}
       {!loadError && !loading && !students.length ? <div className="acd-state"><strong>{archivedView ? (debouncedQuery ? 'Không có học viên đã lưu trữ khớp tìm kiếm' : 'Không có học viên đã lưu trữ') : debouncedQuery ? 'Không có học viên khớp tìm kiếm' : 'Chưa có học viên nào'}</strong><span>{archivedView ? 'Học viên được lưu trữ sẽ hiện ở đây và có thể được khôi phục.' : debouncedQuery ? 'Thử tên hoặc mã khác.' : 'Thêm hồ sơ đầu tiên hoặc import CSV.'}</span></div> : null}

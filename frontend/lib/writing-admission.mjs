@@ -198,7 +198,7 @@ export function createWritingAdmissionController({ getAccountId, getStorage, req
     }
     const rejectFenced = () => {
       save({ ...saved, state: 'fenced' });
-      throw error('Lệnh bắt đầu cũ đã hết hạn và được khóa. Bấm Bắt đầu lại để gửi yêu cầu mới; không xóa bài đã lưu.');
+      throw error('Lệnh bắt đầu cũ đã hết hạn và được khoá. Bấm Bắt đầu lại để gửi yêu cầu mới; không xóa bài đã lưu.');
     };
     if (result.command.phase === 'unstarted_expired') rejectFenced();
     if (result.command.phase === 'accepted') {

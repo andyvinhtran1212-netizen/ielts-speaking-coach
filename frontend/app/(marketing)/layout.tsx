@@ -1,19 +1,23 @@
-// Marketing route-group layout — legacy chrome context for parity-ported
-// pages (pilot 1: landing). A nested layout must NOT render <html>/<body>
-// (the root layout owns them); stylesheet <link> tags render here and React
-// hoists them into <head>.
+// Marketing route-group layout: the public home page `/` on the "Bản in" tree
+// (PUBLICSITE-0059 G05-T03), built like the `(public-v2)` and `(public-library)`
+// layouts. No legacy cascade: none of the old landing's stylesheets, no Lucide,
+// no aver-chrome.js or aver-admin-chrome.js.
+// A nested layout must NOT render <html>/<body> (the root layout owns them).
+import type { Viewport } from 'next';
 import type { ReactNode } from 'react';
 
-import { RouteScriptChain } from '@/components/route-script-chain';
+import '@/styles/av2/tokens.css';
+import '@/styles/av2/base.css';
+import { av2FontClass } from '@/styles/av2/fonts';
+import { BodyClassBridge } from '@/components/body-class-bridge';
+import { NextPageViewBeacon } from '@/components/next-page-view-beacon';
+import { SupabaseRuntimeBoundary } from '@/components/supabase-runtime-boundary';
+import { AV2_VIEWPORT } from '@/components/ui/theme-color';
+import { ThemeScript } from '@/components/ui/theme-script';
 
-// Legacy head scripts, kept byte-faithful (index.html):
-//  1. OAuth-redirect recovery — Supabase OAuth lands users on the SITE ROOT
-//     with #access_token / ?code=; legacy forwards them to /login to
-//     finish sign-in. Harmless on the dark preview URL, REQUIRED the moment
-//     this layout serves `/` (root cutover parity item).
-//  2. Anti-flash theme IIFE — sets [data-theme] before first paint. Rendered
-//     as the first element so it executes before the page paints (same
-//     pattern next-themes uses).
+// OAuth-redirect recovery — Supabase OAuth lands users on the SITE ROOT with
+// #access_token / ?code=; this forwards them to /login to finish sign-in.
+// REQUIRED while this layout serves `/`. Kept byte-faithful (index.html).
 const OAUTH_RECOVERY = `
 (function () {
   var h = window.location.hash, s = window.location.search;
@@ -23,44 +27,30 @@ const OAUTH_RECOVERY = `
 })();
 `.trim();
 
-const ANTI_FLASH = `
-(function () {
-  try {
-    var stored = localStorage.getItem('av-theme');
-    var prefersDark = window.matchMedia &&
-                      window.matchMedia('(prefers-color-scheme: dark)').matches;
-    var theme = (stored === 'light' || stored === 'dark')
-                ? stored
-                : (prefersDark ? 'dark' : 'light');
-    document.documentElement.setAttribute('data-theme', theme);
-  } catch (e) {
-    document.documentElement.setAttribute('data-theme', 'light');
-  }
-})();
-`.trim();
+// Same public project values as the other "Bản in" layouts.
+const SUPABASE_URL = 'https://huwsmtubwulikhlmcirx.supabase.co';
+const SUPABASE_ANON = 'sb_publishable_hvevBST9lgIWRd5ITHtUpA_SYjiX6Ao';
 
-const MARKETING_RUNTIME_SCRIPTS = [
-  { src: '/js/runtime-config.js' },
-  { src: '/js/error-reporter.js', continueOnError: true },
-] as const;
+// `av2-root` and the font variables go on <body> too, so the page background
+// reaches the window edges (same as the other "Bản in" layouts).
+const BODY_CLASS = `av2-root av2-body ${av2FontClass}`;
+const BODY_CLASS_SCRIPT = `document.body.className += ${JSON.stringify(` ${BODY_CLASS}`)};`;
+
+export const viewport: Viewport = AV2_VIEWPORT;
 
 export default function MarketingLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: OAUTH_RECOVERY }} />
-      <script dangerouslySetInnerHTML={{ __html: ANTI_FLASH }} />
-
-      {/* Legacy stylesheets — SAME deployed URLs as every legacy page (byte
-          reuse + shared HTTP cache); React hoists these links into <head>. */}
-      <link rel="stylesheet" href="/css/aver-design/tokens.css" />
-      <link rel="stylesheet" href="/css/aver-design/components.css" />
-      <link rel="stylesheet" href="/css/index.css" />
-      <link rel="stylesheet" href="/css/tailwind.build.css" />
-
-      {/* App Router navigation does not execute raw nested-layout scripts. */}
-      <RouteScriptChain scripts={MARKETING_RUNTIME_SCRIPTS} />
-
-      {children}
+      {/* Anti-flash theme IIFE (stored av-theme → device → light), before paint. */}
+      <ThemeScript />
+      <script dangerouslySetInnerHTML={{ __html: BODY_CLASS_SCRIPT }} />
+      <BodyClassBridge className={BODY_CLASS} />
+      {/* Telemetry: the boundary loads runtime-config.js and error-reporter.js; the beacon sends page_view. */}
+      <SupabaseRuntimeBoundary supabaseUrl={SUPABASE_URL} supabaseAnonKey={SUPABASE_ANON}>
+        <NextPageViewBeacon />
+      </SupabaseRuntimeBoundary>
+      <div className={`av2-root ${av2FontClass}`}>{children}</div>
     </>
   );
 }

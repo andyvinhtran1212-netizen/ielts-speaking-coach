@@ -16,6 +16,7 @@ reaches the index backstop instead of a mocked branch:
 """
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 import asyncio
 import copy
 import inspect
@@ -259,7 +260,7 @@ def test_only_the_callers_notes_are_listed_and_skills_stay_apart(db):
 
 def test_the_routes_are_registered_behind_the_activation_gate():
     from main import _ACTIVE_LEARNER, app
-    routes = {(r.path, m): r for r in app.routes for m in getattr(r, "methods", ())
+    routes = {(r.path, m): r for r in iter_app_routes(app) for m in getattr(r, "methods", ())
               if getattr(r, "path", "") == "/api/review-notes"}
     assert set(routes) == {("/api/review-notes", "GET"), ("/api/review-notes", "PATCH")}
     for route in routes.values():

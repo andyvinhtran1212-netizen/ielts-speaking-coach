@@ -2,9 +2,7 @@
 title: Expressing Preferences Naturally — Thể hiện sở thích tự nhiên trong IELTS Speaking
 slug: expressing-preferences-naturally
 category: ielts-grammar-lab
-summary: 'Trong IELTS Speaking Part 1 và Part 2, bạn thường được hỏi về sở thích cá nhân: "Which do you prefer?", "Do you like X or Y?", "What''s your favourite...?". Bài này dạy nhiều cách diễn đạt sở thích từ đơn giản đến tinh tế — tránh lặp "I like" và "I prefer" — kèm cách giải thích lý do một cách tự nhiên.
-
-  '
+summary: 'Nhiều cách nói sở thích ngoài I like: prefer A to B, I would rather, I tend to, I am more of a... person, what I enjoy most is... Bài sửa lỗi prefer than, would rather to, và chỉ cách thêm lý do để câu trả lời Part 1 tròn ý.'
 level: intermediate
 tags:
 - ielts-grammar-lab
@@ -28,7 +26,7 @@ related_pages:
 - strong-vs-cautious-opinions
 order: 23
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -49,226 +47,240 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: expressing-preferences-naturally.prefer-structure
-    location: '## PHẦN 1: I PREFER — Cấu trúc nền tảng'
+    location: '## I prefer: cấu trúc nền tảng'
     type: section
   - id: expressing-preferences-naturally.id-rather
-    location: '## PHẦN 2: I''D RATHER — Sở thích trong tình huống cụ thể'
+    location: "## I'd rather: lựa chọn trong một tình huống"
     type: section
   - id: expressing-preferences-naturally.reason-expansion
-    location: '## PHẦN 5: GIẢI THÍCH LÝ DO — Mở rộng câu trả lời'
+    location: '## Giải thích lý do để mở rộng câu trả lời'
     type: ielts-application
+learning_blocks:
+  - id: preferences-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hay gặp với prefer và would rather
+    alt_vi: Hai cặp câu sai và đúng. I prefer coffee than tea sửa thành I prefer coffee to tea. I'd rather to stay home sửa thành I'd rather stay home.
+    lang: en
+    pairs:
+      - wrong:
+          before: "I prefer coffee"
+          error: "than"
+          after: "tea."
+        right:
+          before: "I prefer coffee"
+          fix: "to"
+          after: "tea."
+        reason_vi: Giữa hai danh từ hoặc V-ing, dùng prefer A to B (không dùng than đứng một mình; khung prefer to V có thể đi với rather than).
+      - wrong:
+          before: "I'd rather"
+          error: "to stay"
+          after: "home tonight."
+        right:
+          before: "I'd rather"
+          fix: "stay"
+          after: "home tonight."
+        reason_vi: Sau would rather dùng V nguyên mẫu không có to.
+  - id: preferences-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Prefer A to B
+    prompt: "I prefer tea ___ coffee."
+    options:
+      - text: to
+        feedback: Đúng. Prefer A to B là khung chuẩn.
+      - text: than
+        feedback: Sai. Than đứng một mình không dùng ở đây; giữa hai danh từ (tea, coffee), khung chuẩn là prefer A to B (prefer to V có thể đi với rather than).
+      - text: from
+        feedback: Sai. Prefer không đi với from trong nghĩa này.
+    correct_index: 0
+    kp_anchor: expressing-preferences-naturally.prefer-structure
+  - id: preferences-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Sau would rather
+    prompt: "I'd rather ___ at home tonight. I'm exhausted."
+    options:
+      - text: to stay
+        feedback: Sai. Sau would rather không dùng to.
+      - text: staying
+        feedback: Sai. Sau would rather không dùng V-ing.
+      - text: stay
+        feedback: Đúng. Would rather + V nguyên mẫu không to.
+    correct_index: 2
+    kp_anchor: expressing-preferences-naturally.id-rather
+  - id: preferences-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Thêm lý do
+    prompt: "Do you prefer cooking at home or eating out? Chọn câu trả lời tự nhiên nhất."
+    options:
+      - text: I prefer cooking. I like it.
+        feedback: Chưa phù hợp. Câu đúng ngữ pháp nhưng lý do không nói thêm điều gì.
+      - text: I'd say cooking at home, mainly because I can choose exactly what goes into my food.
+        feedback: Đúng. Có lựa chọn rõ và một lý do cụ thể.
+      - text: I am prefer cooking at home.
+        feedback: Sai. Prefer là động từ thường, không đi với am.
+    correct_index: 1
+    kp_anchor: expressing-preferences-naturally.reason-expansion
 ---
 
 <!-- anchor: expressing-preferences-naturally.overview -->
 ## Tóm tắt
 
-| Cấu trúc | Ví dụ | Mức độ |
-|----------|-------|--------|
-| **I prefer A to B** | I prefer tea to coffee. | Neutral |
-| **I'd rather + bare infinitive** | I'd rather stay home. | Casual/Neutral |
-| **I'd rather A than B** | I'd rather read than watch TV. | Casual/Neutral |
-| **I tend to + verb** | I tend to prefer quieter environments. | Natural/Soft |
-| **I'm more of a [noun] person** | I'm more of a morning person. | Casual/Vivid |
-| **What I enjoy most is...** | What I enjoy most is being outdoors. | Emphatic |
-| **I have a soft spot for...** | I have a soft spot for old movies. | Warm/Informal |
-| **[A] appeals to me more than [B]** | City life appeals to me more than rural life. | Neutral |
+Đọc bài này khi câu trả lời Part 1 của bạn chỉ xoay quanh *I like* và *I prefer*. Câu hỏi sở thích rất hay gặp: "Which do you prefer?", "Do you like X or Y?". Bạn cần hai thứ: một khung câu đúng để nói mình chọn gì, và một lý do ngắn đi kèm.
 
----
-
-## Tại sao quan trọng
-
-Trong IELTS Speaking Part 1 và Part 2, câu hỏi về sở thích rất phổ biến. Người học thường chỉ dùng "I like" và "I prefer" lặp đi lặp lại, hoặc trả lời quá ngắn mà không giải thích lý do. Biết nhiều cách diễn đạt sở thích giúp câu trả lời nghe tự nhiên hơn và dễ phát triển thành câu dài hơn.
-
----
+| Cấu trúc | Ví dụ | Sắc thái |
+|----------|-------|----------|
+| I prefer A to B | *I prefer tea to coffee.* | trung tính |
+| I'd rather + V (than + V) | *I'd rather stay home.* | thân mật |
+| I tend to + V | *I tend to prefer quieter places.* | mềm, không tuyệt đối |
+| I'm more of a... person | *I'm more of a morning person.* | thân mật, sinh động |
+| What I enjoy most is... | *What I enjoy most is being outdoors.* | nhấn mạnh |
+| A appeals to me more than B | *City life appeals to me more than rural life.* | trung tính |
 
 <!-- anchor: expressing-preferences-naturally.prefer-structure -->
-## PHẦN 1: I PREFER — Cấu trúc nền tảng
-
-### prefer + V-ing (có thể kèm to + V-ing):
+## I prefer: cấu trúc nền tảng
 
 ```
-I prefer + V-ing (+ to/over + V-ing)
+I prefer + danh từ / V-ing + to + danh từ / V-ing
+I prefer + to V (+ rather than + V)
 ```
 
-- I prefer **working** from home.
-- I prefer **cooking** my own food to **eating** out.
-- I prefer **reading** physical books **over** reading on a screen.
+- *I prefer **working** from home.*
+- *I prefer **cooking** my own food **to eating** out.*
+- *I prefer **the mountains to the beach**, personally.*
+- *I prefer **to stay** in at the weekend **rather than** go out.*
 
-> **Lưu ý:** "prefer A to B" — dùng "to", không phải "than":
->
-> - ❌ "I prefer coffee **than** tea."
-> - ✅ "I prefer coffee **to** tea."
+Khi nói về một lần cụ thể, dùng *I'd prefer to*: *I'd prefer to sit by the window, if that's OK.*
 
-### prefer + noun:
+Câu trả lời Part 1 đầy đủ:
 
-- I prefer the **mountains** to the **beach**, personally.
-- I've always preferred **classical music** to **pop**.
-
-### Câu trả lời Part 1 đầy đủ:
-
-> Q: "Do you prefer reading or watching TV?"
-> "I definitely prefer reading — I find it more absorbing than watching TV. When I'm reading a good book, I can lose track of time completely, which doesn't really happen when I'm watching something."
-
----
+- *"Do you prefer reading or watching TV?" "I definitely prefer reading. I find it more absorbing. When I'm into a good book, I completely lose track of time."*
 
 <!-- anchor: expressing-preferences-naturally.id-rather -->
-## PHẦN 2: I'D RATHER — Sở thích trong tình huống cụ thể
+## I'd rather: lựa chọn trong một tình huống
 
 ```
-I'd rather + bare infinitive (than + bare infinitive)
+I'd rather + V nguyên mẫu (+ than + V nguyên mẫu)
 ```
 
-"I'd rather" thường dùng khi nói về lựa chọn trong một tình huống cụ thể — nghe tự nhiên và casual.
+*I'd rather* thường dùng khi chọn giữa hai việc cụ thể, nhưng cũng dùng được cho sở thích chung.
 
-- I'd rather **stay home** tonight than go to the party.
-- If I had the choice, I'd rather **live** in a smaller city.
-- I'd rather **travel by train** — it's more comfortable than flying.
-- Honestly, I'd rather **have** a quiet dinner than go somewhere loud.
+- *I'd rather **stay** home tonight than go to the party.*
+- *If I had the choice, I'd rather **live** in a smaller city.*
+- *I'd rather **take** the train. It's more comfortable than flying.*
 
-> **Khác với "I prefer":**
->
-> - "I prefer tea to coffee." *(sở thích chung)*
-> - "I'd rather have tea." *(tình huống hiện tại)*
+So sánh:
 
----
+- *I prefer tea to coffee.* (sở thích nói chung)
+- *I'd rather have tea, thanks.* (lựa chọn lúc này)
 
-## PHẦN 3: I TEND TO — Sở thích nhẹ nhàng, tự nhiên
+## I tend to: sở thích nhẹ nhàng
 
-```
-I tend to + verb / I tend to be + adj
-```
+*I tend to* làm câu bớt tuyệt đối, hợp khi sở thích của bạn không quá mạnh.
 
-"I tend to" nghe rất tự nhiên vì nó không quá tuyệt đối — phù hợp khi sở thích không mạnh hoặc khi muốn nghe bình thường hơn.
+- *I **tend to** study in the mornings. My mind is fresher then.*
+- *I **tend to** go for quieter, less touristy places when I travel.*
+- *I'm **more of** an introvert, so I **tend to** prefer small gatherings.*
 
-- I **tend to prefer** mornings for studying — my mind is fresher.
-- I **tend to gravitate towards** quieter, less touristy places when I travel.
-- I **tend to lean towards** practical solutions rather than creative ones.
-- I **tend to be** more of an introvert, so I prefer smaller gatherings.
+## Các cách nói sinh động hơn
 
----
+### I'm more of a... person
 
-## PHẦN 4: CÁC CÁCH NÓI SINH ĐỘNG HƠN
+- *I'm **more of a morning person**. I'm useless at night.*
+- *I'm **more of a coffee person** than a tea person.*
 
-### "I'm more of a [noun] person":
+### What I really enjoy is...
 
-Đây là cách nói rất tự nhiên trong spoken English:
+- ***What I really enjoy** about cooking is trying new recipes.*
+- ***What appeals to me** about city life is the energy.*
 
-- "I'm **more of a morning person** — I'm useless at night."
-- "I'm **more of a coffee person** than a tea person."
-- "I'm **more of an outdoor person** — I feel restless staying inside."
-- "I'm **more of a one-on-one person** — big groups tire me out."
+### I have a soft spot for...
 
-### "What I really enjoy is / What appeals to me is":
+Dùng khi bạn có cảm tình đặc biệt, hơi hoài niệm:
 
-- "**What I really enjoy** about cooking is the creativity involved."
-- "**What appeals to me** about city life is the energy and pace."
-- "**What I find most rewarding** is when you can see your own progress."
-- "**What draws me to** classical music is how layered and complex it is."
+- *I have **a soft spot for** old black-and-white films.*
 
-### "I have a soft spot for":
+### A suits me better / appeals to me more
 
-Dùng khi muốn thể hiện sự yêu thích đặc biệt, hơi sentimental:
-
-- "I have a **soft spot for** old black-and-white films."
-- "I have a **soft spot for** street food — there's something very authentic about it."
-
-### "[A] appeals to me more / [A] suits me better":
-
-- "City life **appeals to me more** because I like having everything close by."
-- "Working independently **suits me better** — I focus better without distractions."
-- "The afternoon **suits me best** for exercise."
-
----
+- *Working on my own **suits me better**. I focus more easily without distractions.*
+- *City life **appeals to me more** because everything is close by.*
 
 <!-- anchor: expressing-preferences-naturally.reason-expansion -->
-## PHẦN 5: GIẢI THÍCH LÝ DO — Mở rộng câu trả lời
+## Giải thích lý do để mở rộng câu trả lời
 
-Sở thích mà không có lý do nghe rất flat. Luôn thêm lý do bằng:
-
-### Chuỗi sở thích + lý do:
+Sở thích mà không có lý do nghe cụt. Thêm một lý do bằng các khung sau:
 
 ```
-[Preference], because / since / as [reason].
-[Preference]. The thing is, [reason].
-[Preference]. I suppose it's because [reason].
+Sở thích, because / since + mệnh đề.
+Sở thích. The thing is, + mệnh đề.
+Sở thích. I suppose it's because + mệnh đề.
 ```
 
-- "I prefer cities **because** there's always something to do — I'd get bored in the countryside."
-- "I'd rather study in the morning. **I suppose it's because** I'm naturally more alert then."
-- "I tend to prefer solo travel. **The thing is**, you have complete freedom to change plans whenever you like."
-- "Reading appeals to me more than watching TV, **mainly because** books allow you to use your imagination."
+- *I prefer cities **because** there's always something to do.*
+- *I'd rather study in the morning. **I suppose it's because** I'm more alert then.*
+- *I prefer travelling alone. **The thing is**, you can change your plans whenever you like.*
 
-### Thêm ví dụ cụ thể:
+Thêm một ví dụ ngắn từ trải nghiệm thật càng giúp câu trả lời tự nhiên: *Last weekend, for instance, I tried making phở from scratch. It took all afternoon, but it was worth it.*
 
-- "I really enjoy cooking — **last weekend**, for instance, I tried making a traditional Vietnamese dish from scratch, which took most of the day but was incredibly satisfying."
+## Lỗi người Việt hay gặp
 
----
+### Lỗi 1: Prefer đi với than
 
-## PHẦN 6: MẪU CÂU TRẢ LỜI HOÀN CHỈNH
+- **Sai:** *I prefer coffee than tea.*
+- **Đúng:** *I prefer coffee **to** tea.* / *I'd rather have coffee **than** tea.*
+- **Vì sao:** Giữa hai danh từ hoặc V-ing, dùng prefer A to B, không dùng than đứng một mình (prefer to V có thể đi với rather than; would rather dùng than). Hai khung không trộn lẫn.
 
-### Part 1 — Trả lời ngắn nhưng hoàn chỉnh:
+<!-- learning-block: preferences-fig-errors -->
 
-> Q: "Do you prefer spending time indoors or outdoors?"
-> "**I'd say** I'm more of an outdoor person, honestly. I tend to feel a bit restless when I've been inside for too long. **What I really enjoy** is being somewhere with green spaces — parks, forests, that kind of thing. Even just a walk outside makes me feel more focused."
+### Lỗi 2: Would rather đi với to hoặc V-ing
 
-### Part 2 — Kể về sở thích trong bài mô tả:
+- **Sai:** *I'd rather to stay home.* / *I'd rather staying home.*
+- **Đúng:** *I'd rather **stay** home.*
+- **Vì sao:** Would rather giống các động từ khuyết thiếu, theo sau là V nguyên mẫu không to.
 
-> "**I've always had a soft spot for** photography, even before I owned a decent camera. **What appeals to me most** is the way a single photo can capture something that words can't quite describe. I **tend to prefer** candid shots over posed ones — **I'd rather** catch a genuine moment than stage something perfect."
+### Lỗi 3: Chỉ nói thích mà không có lý do
 
----
+- **Kém tự nhiên:** *I prefer the city. I like it.*
+- **Đúng:** *I prefer city life, **mainly because** everything is so easy to get to: shops, cafés, buses.*
+- **Vì sao:** Câu đúng ngữ pháp nhưng lý do không nói thêm điều gì.
 
-## Lỗi thường gặp
+### Lỗi 4: Lặp I prefer ở mọi câu
 
-### Lỗi 1: prefer + than (sai)
+- **Kém tự nhiên:** *I prefer cities. I also prefer modern buildings. I prefer having public transport.*
+- **Đúng:** *I prefer cities. **What I enjoy most** is having good public transport, and **I'm quite drawn to** modern architecture too.*
+- **Vì sao:** Mỗi câu đều đúng, nhưng lặp một khung nghe như đọc danh sách.
 
-- ❌ "I prefer coffee **than** tea."
-- ✅ "I prefer coffee **to** tea."
-- ✅ "I prefer **drinking** coffee **to** drinking tea."
+## Dùng trong IELTS
 
-### Lỗi 2: I'd rather + to-infinitive (sai)
+### Speaking Part 1
 
-- ❌ "I'd rather **to stay** home."
-- ✅ "I'd rather **stay** home." *(bare infinitive — không có "to")*
+*"Do you prefer spending time indoors or outdoors?" "**I'd say** I'm more of an outdoor person, honestly. I get a bit restless if I'm inside for too long. **What I really enjoy** is being somewhere green, like a park. Even a short walk helps me focus."*
 
-### Lỗi 3: Trả lời chỉ có "I like X" mà không giải thích
+### Speaking Part 2
 
-- ❌ "I prefer the city. I like it."
-- ✅ "I prefer city life, **mainly because** everything is so accessible — shops, restaurants, transport. **I suppose** I'd find it quite isolating living somewhere too quiet."
+Khi kể về một sở thích, một hai câu chỉ sở thích giúp phần mô tả có cảm xúc:
 
-### Lỗi 4: Lặp "I prefer... I prefer... I prefer..."
+*"**I've always had a soft spot for** photography. **What appeals to me most** is the way one photo can capture a moment. I **tend to prefer** natural shots, because **I'd rather** catch a real moment than set up something perfect."*
 
-- ❌ "I prefer cities. I also prefer modern buildings. I prefer having public transport."
-- ✅ "I prefer cities — **I'm particularly drawn to** the energy and convenience. **What I enjoy most** is having good public transport, **and I tend to appreciate** modern architecture too."
+### Speaking Part 3
 
----
+Khi nói về người khác, chuyển sang ngôi thứ ba: *Older people **tend to prefer** cash, whereas younger people **would rather** pay by phone.*
 
-## Tóm tắt nhanh
+## Tự kiểm tra
 
-```
-PREFER:
-  I prefer A to B. (không dùng "than")
-  I prefer V-ing to V-ing.
-  → thường dùng cho sở thích chung; prefer còn có prefer to do / would prefer to do
+<!-- learning-block: preferences-check-1 -->
 
-I'D RATHER:
-  I'd rather + bare infinitive (than...)
-  → dùng được cho lựa chọn cụ thể hoặc chung: “I’d rather live in the countryside”
+<!-- learning-block: preferences-check-2 -->
 
-SINH ĐỘNG HƠN:
-  I tend to prefer...
-  I'm more of a [noun] person.
-  What appeals to me is...
-  What I really enjoy is...
-  I have a soft spot for...
-  [A] suits me better / appeals to me more.
+<!-- learning-block: preferences-check-3 -->
 
-LUÔN THÊM LÝ DO:
-  ...because / since / mainly because
-  I suppose it's because...
-  The thing is,...
-  + ví dụ cụ thể từ trải nghiệm cá nhân
+**Câu 4. Sửa câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-IELTS TIP:
-  Part 1 → sở thích + lý do ngắn (2-3 câu)
-  Part 2 → nói đủ 1–2 phút: sở thích + lý do + ví dụ cụ thể
-```
+*I prefer going by bus than going by motorbike, because I'd rather to relax on the way.*
+
+Đáp án: *I prefer going by bus **to** going by motorbike, because I'd rather **relax** on the way.* Giữa hai V-ing, prefer đi với to; would rather đi với V nguyên mẫu không to.

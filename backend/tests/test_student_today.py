@@ -61,6 +61,7 @@ class _Q:
         return self
 
     def is_(self, f, _v):
+        self.db.is_filters.append((self.table, f, _v))
         self.filters.append(lambda r, f=f: r.get(f) is None)
         return self
 
@@ -116,14 +117,16 @@ class _DB:
         self.tables = {k: [dict(r) for r in v] for k, v in (tables or {}).items()}
         self.fail = set(fail)
         self.updates = []
+        self.is_filters = []
 
     def table(self, name):
         return _Q(self, name)
 
 
-def _row(item_id, *, due=None, submitted=None, missing=False):
+def _row(item_id, *, due=None, submitted=None, missing=False, skill="reading", state="assigned"):
     return {"item_id": item_id, "submitted_at": submitted, "is_missing": missing,
-            "assignment": {"id": f"a-{item_id}", "due_at": due}}
+            "state": state,
+            "assignment": {"id": f"a-{item_id}", "skill": skill, "due_at": due}}
 
 
 def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=None):
@@ -142,7 +145,8 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
 def test_no_class_gives_empty_assigned_and_no_course(monkeypatch):
     out = _run_today(_DB({"users": [{"id": "u-1"}]}), monkeypatch)
     assert out["assigned"] == [] and out["assigned_due_soon"] == 0
-    assert out["assigned_due_later"] == 0 and out["assigned_total_open"] == 0
+    assert out["assigned_due_later"] == 0 and out["assigned_overdue_old"] == 0
+    assert out["assigned_total_open"] == 0
     assert out["state"] == "no_course"
     assert out["degraded"] == []
 
@@ -150,13 +154,37 @@ def test_no_class_gives_empty_assigned_and_no_course(monkeypatch):
 def test_overdue_first_submitted_dropped_and_counts():
     rows = [
         _row("tomorrow", due=_iso(NOW + timedelta(hours=20))),
-        _row("over-2", due=_iso(NOW - timedelta(days=1)), missing=True),
-        _row("over-1", due=_iso(NOW - timedelta(days=2)), missing=True),
+        _row("over-2", due=_iso(NOW - timedelta(days=1)), missing=True, skill="writing", state="pending"),
+        _row("over-1", due=_iso(NOW - timedelta(days=2)), missing=True, skill="writing", state="pending"),
         _row("done", due=_iso(NOW - timedelta(days=1)), submitted=_iso(NOW - timedelta(days=2))),
     ]
     out = st.build_assigned(rows, NOW)
     assert [r["item_id"] for r in out["assigned"]] == ["over-1", "over-2", "tomorrow"]
     assert out["assigned_due_soon"] == 3 and out["assigned_due_later"] == 0
+    assert out["assigned_overdue_old"] == 0 and out["assigned_total_open"] == 3
+
+
+def test_overdue_closed_and_old_over_14d_excluded_from_soon_later_and_total():
+    rows = [
+        # Non-accepting overdue Reading -> excluded from soon/later/overdue_old/total_open
+        _row("reading-closed", due=_iso(NOW - timedelta(days=2)), missing=True, skill="reading", state="assigned"),
+        # Non-accepting overdue Writing (not in pending/in_progress) -> excluded
+        _row("writing-closed", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="assigned"),
+        # Accepting Writing overdue > 14 days (15d, 20d) -> counted only in assigned_overdue_old
+        _row("writing-old-20", due=_iso(NOW - timedelta(days=20)), missing=True, skill="writing", state="pending"),
+        _row("writing-old-15", due=_iso(NOW - timedelta(days=15)), missing=True, skill="writing", state="in_progress"),
+        # Accepting Writing overdue <= 14 days (14d boundary & 3d) -> stays in soon & total_open
+        _row("writing-14d", due=_iso(NOW - timedelta(days=14)), missing=True, skill="writing", state="pending"),
+        _row("writing-3d", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="pending"),
+        # Future work > tomorrow -> stays in later & total_open
+        _row("future", due=_iso(NOW + timedelta(days=5)), skill="reading"),
+    ]
+    out = st.build_assigned(rows, NOW)
+    assert [r["item_id"] for r in out["assigned"]] == ["writing-14d", "writing-3d"]
+    assert out["assigned_due_soon"] == 2
+    assert out["assigned_due_later"] == 1
+    assert out["assigned_overdue_old"] == 2
+    assert out["assigned_total_open"] == 3
 
 
 def test_reopened_course_exercise_stays_open_and_counted():
@@ -307,6 +335,43 @@ def test_homework_resume_links_keep_the_class_item():
         "/core-player/launch?surface=listening_test&id=lt1&class_item=item-7",
         "/core-player/launch?surface=reading_exam&test_id=cam18-t1&class_item=item-5",
     ]
+
+
+def test_resume_excludes_mock_sitting_attempts_without_filtering_dictation():
+    future = _iso(NOW + timedelta(hours=5))
+    tables = {
+        "sessions": [
+            {"id": "s-mock", "user_id": "u-1", "status": "in_progress", "part": 1,
+             "sitting_id": "sit-1", "started_at": _iso(NOW), "resume_expires_at": future},
+            {"id": "s-free", "user_id": "u-1", "status": "in_progress", "part": 2,
+             "sitting_id": None, "started_at": _iso(NOW - timedelta(minutes=2)), "resume_expires_at": future},
+        ],
+        "reading_test_attempts": [
+            {"id": "r-mock", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
+             "sitting_id": "sit-1", "started_at": _iso(NOW), "resume_expires_at": future},
+            {"id": "r-free", "user_id": "u-1", "status": "in_progress", "test_id": "rt1",
+             "started_at": _iso(NOW - timedelta(minutes=1)), "resume_expires_at": future},
+        ],
+        "listening_test_attempts": [
+            {"id": "l-mock", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
+             "sitting_id": "sit-1", "started_at": _iso(NOW), "resume_expires_at": future},
+            {"id": "l-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
+             "sitting_id": None, "started_at": _iso(NOW - timedelta(minutes=3)), "resume_expires_at": future},
+        ],
+        "dictation_attempts": [
+            {"id": "d-free", "user_id": "u-1", "status": "in_progress", "test_id": "lt1",
+             "section_num": 1, "started_at": _iso(NOW - timedelta(minutes=4)), "resume_expires_at": future},
+        ],
+        "reading_tests": [{"id": "rt1", "test_id": "cam18-t1", "title": "Cambridge 18 Test 1"}],
+        "listening_tests": [{"id": "lt1", "title": "Test 2"}],
+    }
+    db = _DB(tables)
+    items = st.build_resume(db, "u-1", NOW)
+    assert [i["kind"] for i in items] == ["reading", "speaking", "listening", "dictation"]
+    assert ("sessions", "sitting_id", "null") in db.is_filters
+    assert ("reading_test_attempts", "sitting_id", "null") in db.is_filters
+    assert ("listening_test_attempts", "sitting_id", "null") in db.is_filters
+    assert ("dictation_attempts", "sitting_id", "null") not in db.is_filters
 
 
 # ── goal (FR-070) ─────────────────────────────────────────────────────────────
@@ -517,8 +582,32 @@ def test_get_route_matches_response_model(monkeypatch, api):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["state"] == "no_course" and body["student"]["name"] == "a"
+    assert body["completed_course"] is None
     assert res.headers["cache-control"] == "private, no-store"
     assert db.updates == []
+
+
+def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
+    client, student_home = api
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (
+        None,
+        {"course_code": "W1", "course_name": "Khoá Writing nền tảng", "lesson_count": 12, "href": "/course?course=W1"},
+    ))
+    res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["state"] == "learning"
+    assert body["next_lesson"] is None
+    assert body["completed_course"] == {
+        "course_code": "W1",
+        "course_name": "Khoá Writing nền tảng",
+        "lesson_count": 12,
+        "href": "/course?course=W1",
+    }
+    assert st._format_completed_course({"course_code": "W 1&x", "course_title": "A", "lesson_count": 1})["href"] == "/course?course=W+1%26x"
 
 
 def test_resume_view_reads_only_the_current_learner_without_reconciling(monkeypatch, api):

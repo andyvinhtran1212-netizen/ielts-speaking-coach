@@ -1,4 +1,4 @@
-// Markup tĩnh của trang Skill Practice. `<aver-chrome>` do `page.tsx` dựng;
+// Markup tĩnh của trang Luyện theo dạng. `<aver-chrome>` do `page.tsx` dựng;
 // behavior React sở hữu bộ lọc, request và các trạng thái động bên dưới.
 import Link from 'next/link';
 import type { ReactNode } from 'react';
@@ -7,16 +7,19 @@ interface ReadingSkillShellProps {
   children: ReactNode;
   focusCount?: number | string;
   totalCount?: number | string;
+  embedded?: boolean;
 }
 
 export function ReadingSkillShell({
   children,
   focusCount = '—',
   totalCount = '—',
+  embedded = false,
 }: ReadingSkillShellProps) {
+  const ShellTag = embedded ? 'div' : 'main';
   return (
     <div className="shell">
-      <main className="rv-shell">
+      <ShellTag className="rv-shell">
         <header className="rv-header rv-header--skill">
           <div className="rv-header__copy">
             <Link className="rv-back" href="/home">← Trang chủ</Link>
@@ -33,14 +36,14 @@ export function ReadingSkillShell({
 
         {/* Library switcher: L1 ↔ L2 ↔ L3 (Sprint 20.6 adds the Full Test entry). Changed /pages/reading-vocab.html → /reading/vocab */}
         <nav className="rv-libnav" aria-label="Reading libraries">
-          <Link className="rv-libnav__link" href="/reading/vocab">Vocab Reading</Link>
-          <a className="rv-libnav__link is-active" aria-current="page">Skill Practice</a>
-          <Link className="rv-libnav__link" href="/reading/test">Full Tests</Link>
-          <Link className="rv-libnav__link" href="/reading/mini-test">Mini Tests</Link>
+          <Link className="rv-libnav__link" href="/reading/vocab">Đọc theo từ vựng</Link>
+          <a className="rv-libnav__link is-active" aria-current="page">Luyện theo dạng</a>
+          <Link className="rv-libnav__link" href="/reading/test">Đề đầy đủ</Link>
+          <Link className="rv-libnav__link" href="/reading/mini-test">Đề ngắn</Link>
         </nav>
 
         {children}
-      </main>
+      </ShellTag>
     </div>
   );
 }

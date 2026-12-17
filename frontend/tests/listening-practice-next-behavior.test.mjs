@@ -12,7 +12,8 @@ const SHELL = read('app', '(authed-listening)', 'listening', 'practice', 'page-s
 const BEHAVIOR = read(
   'app', '(authed-listening)', 'listening', 'practice', 'listening-practice-behavior.tsx',
 );
-const LEGACY = read('public', 'js', 'listening-practice.js');
+// LEGACYJS-0075 W5b: listening-practice.js is deleted; submitted-completion and
+// error-state checks live in listening-w5b-behavior.test.tsx + verify-listening-practice-flow.mjs.
 const HARD_NAV_GATE = read('tests', 'legacy-module-routes-need-hard-nav.test.mjs');
 const PARITY_WORKFLOW = read('..', '.github', 'workflows', 'next-native-browser.yml');
 
@@ -111,14 +112,5 @@ describe('/listening/practice — native React behavior', () => {
 
   test('runs its browser-backed flow unconditionally in the parity gate', () => {
     assert.match(PARITY_WORKFLOW, /node tooling\/verify-listening-practice-flow\.mjs/);
-  });
-
-  test('keeps rollback behavior aligned with submitted completion and safe errors', () => {
-    assert.match(LEGACY, /t\.user_submitted_attempt_count/);
-    assert.match(LEGACY, /data-status="\$\{completed \? 'done' : 'new'\}"/);
-    assert.match(LEGACY, /đã mở \$\{esc\(attemptCount\)\} lượt/);
-    assert.match(LEGACY, /Không tải được danh sách bài luyện\. Vui lòng thử lại\./);
-    assert.match(LEGACY, /Không tải được Luyện nhanh\. Vui lòng thử lại\./);
-    assert.doesNotMatch(LEGACY, /\$\{\(e && e\.message\) \|\| e\}/);
   });
 });

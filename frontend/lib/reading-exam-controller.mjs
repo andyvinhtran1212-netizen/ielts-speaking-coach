@@ -4,7 +4,7 @@ const RETRY_DELAYS = Object.freeze([400, 1200, 3000]);
 export const READING_RENDERER_AFFINITY_PROTOCOL = Object.freeze({
   renderer_affinity_protocol: 'claim-v1',
 });
-const READING_ORIGINS = new Set(['full', 'mini', 'mock']);
+const READING_ORIGINS = new Set(['full', 'mini', 'mock', 'my-class']);
 const READING_RENDERERS = new Set(['legacy', 'next']);
 const WORD_LIMITS = new Set([
   'ONE WORD',
@@ -15,6 +15,19 @@ const WORD_LIMITS = new Set([
   'NO MORE THAN THREE WORDS',
   'NO MORE THAN THREE WORDS AND/OR A NUMBER',
 ]);
+
+/** EXAMREAD-0067 FR-010: an unconfirmed automatic submit is tried again at most this many times. */
+export const AUTO_SUBMIT_RETRY_LIMIT = 3;
+
+/**
+ * EXAMREAD-0067 FR-004: the room gate is the server's `reading_tests.test_type`; `from=full` in the URL never decides it,
+ * and an embedded mock or an admin preview is never a full-test gate.
+ * @param {{ testType?: string | null, mockEmbed?: boolean, adminPreview?: boolean }} [input]
+ * @returns {boolean}
+ */
+export function isFullTestRoom({ testType, mockEmbed = false, adminPreview = false } = {}) {
+  return testType === 'full' && !mockEmbed && !adminPreview;
+}
 
 export function readingExamParams(search) {
   const params = new URLSearchParams(search || '');
@@ -96,8 +109,10 @@ export function normalizeReadingBoot(payload, fallbackTestId = null) {
       time_limit_minutes: positiveInteger(inProgress.time_limit_minutes, positiveInteger(test.time_limit_minutes, 60)),
       answers: Array.isArray(inProgress.answers) ? inProgress.answers : [],
       renderer_affinity: inProgress.renderer_affinity ?? null,
+      ...('server_now' in inProgress ? { server_now: inProgress.server_now } : {}),
       ...('attempt_purpose' in inProgress ? { attempt_purpose: inProgress.attempt_purpose } : {}),
       ...('mock_sitting_id' in inProgress ? { mock_sitting_id: inProgress.mock_sitting_id } : {}),
+      ...('submit_deadline_passed' in inProgress ? { submit_deadline_passed: inProgress.submit_deadline_passed === true } : {}),
       ...('paper_revision' in inProgress ? { paper_revision: inProgress.paper_revision } : {}),
       ...('policy_revision' in inProgress ? { policy_revision: inProgress.policy_revision } : {}),
     } : null,
@@ -115,11 +130,73 @@ export function answersFromRows(rows) {
   return answers;
 }
 
-export function readingRemainingSeconds(startedAt, limitMinutes, now = Date.now()) {
+const ISO_SERVER_TIMESTAMP_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+function parseServerTimestampMs(serverNow) {
+  const trimmed = typeof serverNow === 'string' ? serverNow.trim() : '';
+  const match = ISO_SERVER_TIMESTAMP_RE.exec(trimmed);
+  if (!match) return NaN;
+  const [, yearText, monthText, dayText, hour, minute, second, offsetHour = '00', offsetMinute = '00'] = match;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59
+      || Number(offsetHour) > 23 || Number(offsetMinute) > 59) return NaN;
+
+  const year = Number(yearText);
+  const month = Number(monthText) - 1;
+  const day = Number(dayText);
+  // Date.UTC treats years 0–99 as 1900–1999. Shift them by one Gregorian calendar cycle.
+  const calendarYear = year < 100 ? year + 400 : year;
+  const date = new Date(Date.UTC(calendarYear, month, day));
+  if (date.getUTCFullYear() !== calendarYear || date.getUTCMonth() !== month || date.getUTCDate() !== day) return NaN;
+  return Date.parse(trimmed);
+}
+
+export function hasUsableClockSample(serverNow, sentAt, receivedAt) {
+  const serverMs = parseServerTimestampMs(serverNow);
+  return Number.isFinite(serverMs)
+    && Number.isFinite(sentAt)
+    && Number.isFinite(receivedAt)
+    && receivedAt >= sentAt
+    && receivedAt - sentAt <= 5000;
+}
+
+export function clockOffsetMs(serverNow, sentAt, receivedAt, prevOffset = 0) {
+  if (!hasUsableClockSample(serverNow, sentAt, receivedAt)) {
+    return Number.isFinite(prevOffset) ? prevOffset : 0;
+  }
+  const serverMs = parseServerTimestampMs(serverNow);
+  const midpoint = sentAt + (receivedAt - sentAt) / 2;
+  const raw = serverMs - midpoint;
+  return Math.abs(raw) < 2000 ? 0 : raw;
+}
+
+export function readingRemainingSeconds(startedAt, limitMinutes, now = Date.now(), offsetMs = 0) {
   const started = Date.parse(String(startedAt || ''));
   if (!Number.isFinite(started)) throw new Error('invalid-reading-start-time');
   const limit = positiveInteger(limitMinutes, 60) * 60;
-  return Math.max(0, limit - Math.max(0, Math.floor((now - started) / 1000)));
+  const serverNow = now + (Number.isFinite(offsetMs) ? offsetMs : 0);
+  return Math.max(0, limit - Math.max(0, Math.floor((serverNow - started) / 1000)));
+}
+
+/**
+ * EXAMREAD-0067 FR-015: what a tab shows after it takes the write right back.
+ * `pending` holds the answers this tab has queued but the server has not acked.
+ * A pending answer is kept (and stays queued) only while the server still holds
+ * the value it was typed over (`base`); if another tab changed it meanwhile, the
+ * server's value wins and the queued write is discarded, never sent over it.
+ * @param {{ server: Map<number, string>, base: Map<number, string>, pending: Iterable<number>, local: Map<number, string> }} input
+ * @returns {{ answers: Map<number, string>, keep: number[], discard: number[] }}
+ */
+export function reconcileReadingReload({ server, base, pending, local }) {
+  const answers = new Map(server);
+  const keep = [];
+  const discard = [];
+  for (const qNum of pending) {
+    if ((server.get(qNum) ?? '') !== (base.get(qNum) ?? '')) { discard.push(qNum); continue; }
+    keep.push(qNum);
+    const mine = local.get(qNum);
+    if (mine) answers.set(qNum, mine); else answers.delete(qNum);
+  }
+  return { answers, keep, discard };
 }
 
 export function consecutiveReadingQuestionRuns(questions) {
@@ -257,21 +334,25 @@ export function readingQuestionInstruction(run, part = 1) {
 
 /**
  * @param {string} attemptId
- * @param {{anonId?: string | null, from?: string | null, sittingId?: string | null}} [options]
+ * @param {{anonId?: string | null, from?: string | null, sittingId?: string | null, classItem?: string | null}} [options]
  */
-export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null } = {}) {
+export function readingReviewHref(attemptId, { anonId = null, from = null, sittingId = null, classItem = null } = {}) {
   const query = new URLSearchParams({ attempt_id: requiredText(attemptId, 'missing-reading-attempt') });
   if (anonId) query.set('anon', String(anonId));
-  const origin = READING_ORIGINS.has(String(from || '')) ? String(from) : 'full';
+  const cleanClassItem = String(classItem ?? '').trim() || null;
+  const origin = READING_ORIGINS.has(String(from || ''))
+    ? String(from)
+    : (cleanClassItem ? 'my-class' : 'full');
   query.set('from', origin);
   if (origin === 'mock' && sittingId) query.set('sitting', String(sittingId));
+  if (cleanClassItem) query.set('class_item', cleanClassItem);
   return `/reading/review?${query.toString()}`;
 }
 
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */
 export function readingLibraryHref(from, sittingId = null) {
   if (from === 'mini') return '/reading/mini-test';
-  if (from === 'mock' && sittingId) return `/mock/result?sitting=${encodeURIComponent(String(sittingId))}`;
+  if (from === 'mock' && sittingId) return `/tests/mock/result?sitting=${encodeURIComponent(String(sittingId))}`;
   return '/reading/test';
 }
 
@@ -299,6 +380,8 @@ export function createReadingSaveCoordinator({
   const retryResolvers = new Map();
   const inflight = new Map();
   const inflightGenerations = new Map();
+  const activeWrites = new Map();
+  const needsConfirmAfterOlder = new Set();
   const confirmedGenerations = new Map();
   const statuses = new Map();
   const listeners = new Set();
@@ -320,6 +403,22 @@ export function createReadingSaveCoordinator({
       retryResolvers.delete(qNum);
     }
   };
+  const hasOlderActiveWrite = (qNum, generation, excludeEntry = null) => {
+    const set = activeWrites.get(qNum);
+    if (!set) return false;
+    for (const entry of set) {
+      if (entry !== excludeEntry && entry.generation < generation) return true;
+    }
+    return false;
+  };
+  const findCurrentActiveWrite = (qNum, generation) => {
+    const set = activeWrites.get(qNum);
+    if (!set) return null;
+    for (const entry of set) {
+      if (entry.generation === generation && !entry.keepalive) return entry;
+    }
+    return null;
+  };
 
   async function persist(qNum, generation, attempt = 0, keepalive = false) {
     if (disposed || generations.get(qNum) !== generation) return null;
@@ -327,17 +426,44 @@ export function createReadingSaveCoordinator({
     const promise = Promise.resolve().then(() => boundedExamSave(
       (signal) => save(qNum, values.get(qNum) || '', { keepalive, signal }), requestTimeoutMs,
     ));
+    const entry = { promise, generation, keepalive };
+    let writesForQ = activeWrites.get(qNum);
+    if (!writesForQ) {
+      writesForQ = new Set();
+      activeWrites.set(qNum, writesForQ);
+    }
+    writesForQ.add(entry);
     inflight.set(qNum, promise);
     inflightGenerations.set(qNum, generation);
     try {
       const result = await promise;
-      if (generations.get(qNum) === generation) {
-        confirmedGenerations.set(qNum, generation);
-        status(qNum, null);
+      const currentGen = generations.get(qNum);
+      if (!disposed && currentGen === generation) {
+        if (hasOlderActiveWrite(qNum, generation, entry)) {
+          // Wait for overlapping older PATCHes to drain and re-confirm latest value so
+          // an out-of-order older write cannot leave stale state on the server before submit.
+          needsConfirmAfterOlder.add(qNum);
+          status(qNum, 'pending');
+        } else {
+          needsConfirmAfterOlder.delete(qNum);
+          confirmedGenerations.set(qNum, generation);
+          status(qNum, null);
+        }
+      } else if (
+        !disposed
+        && currentGen !== undefined
+        && generation < currentGen
+        && confirmedGenerations.get(qNum) === currentGen
+        && statuses.get(qNum) !== 'failed'
+      ) {
+        confirmedGenerations.delete(qNum);
+        needsConfirmAfterOlder.add(qNum);
+        status(qNum, 'pending');
       }
       return result;
     } catch (error) {
       if (disposed || generations.get(qNum) !== generation || confirmedGenerations.get(qNum) === generation) return null;
+      needsConfirmAfterOlder.delete(qNum);
       if (!keepalive && isRetriableReadingSave(error) && attempt < retryDelays.length) {
         status(qNum, 'retrying');
         return new Promise((resolve) => {
@@ -354,6 +480,26 @@ export function createReadingSaveCoordinator({
       return null;
     } finally {
       if (inflight.get(qNum) === promise) inflight.delete(qNum);
+      const set = activeWrites.get(qNum);
+      if (set) {
+        set.delete(entry);
+        if (set.size === 0) activeWrites.delete(qNum);
+      }
+      if (!disposed) {
+        const currentGen = generations.get(qNum);
+        if (
+          currentGen !== undefined
+          && needsConfirmAfterOlder.has(qNum)
+          && !hasOlderActiveWrite(qNum, currentGen)
+          && !findCurrentActiveWrite(qNum, currentGen)
+          && statuses.get(qNum) !== 'failed'
+          && !retryTimers.has(qNum)
+          && !debounceTimers.has(qNum)
+        ) {
+          needsConfirmAfterOlder.delete(qNum);
+          void persist(qNum, currentGen, 0, false);
+        }
+      }
     }
   }
 
@@ -363,6 +509,7 @@ export function createReadingSaveCoordinator({
     values.set(normalizedQ, String(value ?? ''));
     const generation = (generations.get(normalizedQ) || 0) + 1;
     generations.set(normalizedQ, generation);
+    needsConfirmAfterOlder.delete(normalizedQ);
     status(normalizedQ, 'pending');
     cancelTimer(debounceTimers, normalizedQ);
     cancelTimer(retryTimers, normalizedQ);
@@ -373,27 +520,42 @@ export function createReadingSaveCoordinator({
     debounceTimers.set(normalizedQ, handle);
   }
 
+  async function flushQuestion(qNum, keepalive) {
+    cancelTimer(debounceTimers, qNum);
+    cancelTimer(retryTimers, qNum);
+    const generation = generations.get(qNum) || 1;
+    generations.set(qNum, generation);
+    if (keepalive) {
+      return persist(qNum, generation, 0, true);
+    }
+    const existing = activeWrites.get(qNum);
+    const existingEntries = existing ? [...existing] : [];
+    if (existingEntries.some((entry) => entry.generation < generation)) {
+      await Promise.allSettled(existingEntries.map((entry) => entry.promise));
+      if (disposed || generations.get(qNum) !== generation) return null;
+      if (statuses.get(qNum) === 'failed') return null;
+      const latestActive = findCurrentActiveWrite(qNum, generation);
+      if (latestActive) return latestActive.promise;
+      if (confirmedGenerations.get(qNum) === generation && !needsConfirmAfterOlder.has(qNum)) return null;
+      needsConfirmAfterOlder.delete(qNum);
+      return persist(qNum, generation, 0, false);
+    }
+    const active = findCurrentActiveWrite(qNum, generation);
+    if (active) return active.promise;
+    needsConfirmAfterOlder.delete(qNum);
+    return persist(qNum, generation, 0, false);
+  }
+
   async function flush({ keepalive = false } = {}) {
     const due = new Set([
       ...debounceTimers.keys(),
       ...retryTimers.keys(),
       ...inflight.keys(),
+      ...activeWrites.keys(),
+      ...needsConfirmAfterOlder.values(),
       ...statuses.keys(),
     ]);
-    for (const qNum of due) {
-      cancelTimer(debounceTimers, qNum);
-      cancelTimer(retryTimers, qNum);
-    }
-    const writes = [...due].map((qNum) => {
-      const active = inflight.get(qNum);
-      // A normal fetch can be cancelled by navigation. During an unload flush,
-      // re-send the latest value with keepalive even when the same generation
-      // already has a request in flight. Non-unload flushes still reuse it.
-      if (active && inflightGenerations.get(qNum) === generations.get(qNum) && !keepalive) return active;
-      const generation = generations.get(qNum) || 1;
-      generations.set(qNum, generation);
-      return persist(qNum, generation, 0, keepalive);
-    });
+    const writes = [...due].map((qNum) => flushQuestion(qNum, keepalive));
     if (keepalive) return true;
     const settled = await boundedExamFlush(writes, flushTimeoutMs);
     return settled && statuses.size === 0;
@@ -407,6 +569,17 @@ export function createReadingSaveCoordinator({
       generations.set(qNum, generation);
       void persist(qNum, generation);
     }
+  }
+
+  /** Drops a queued answer without sending it (another tab changed the question). */
+  function discard(qNum) {
+    const normalizedQ = Number(qNum);
+    cancelTimer(debounceTimers, normalizedQ);
+    cancelTimer(retryTimers, normalizedQ);
+    generations.set(normalizedQ, (generations.get(normalizedQ) || 0) + 1);
+    needsConfirmAfterOlder.delete(normalizedQ);
+    values.delete(normalizedQ);
+    status(normalizedQ, null);
   }
 
   function seed(seedValues) {
@@ -425,10 +598,11 @@ export function createReadingSaveCoordinator({
     for (const qNum of retryTimers.keys()) cancelTimer(retryTimers, qNum);
     debounceTimers.clear();
     retryTimers.clear();
+    needsConfirmAfterOlder.clear();
     listeners.clear();
   }
 
-  return { update, flush, retryFailed, seed, subscribe, snapshot, dispose };
+  return { update, flush, retryFailed, seed, discard, subscribe, snapshot, dispose };
 }
 
 function positiveInteger(value, fallback) {

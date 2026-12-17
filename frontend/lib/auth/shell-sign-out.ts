@@ -10,7 +10,7 @@
 //     A failed revoke resolves `{ error }` and is reported, not thrown.
 //  3. Purge the persisted session and the API token cache (fail closed).
 //  4. `av-chrome-signed-out`, then navigate to '/'.
-import { clearPersistedAuthSession, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
+import { clearPersistedAuthSession, clearWritingLocalDrafts, rememberSignedOutSession } from '@/lib/auth/sign-out-state.mjs';
 
 const RUNTIME_READY_EVENT = 'aver:supabase-runtime-ready';
 export const SHELL_SIGN_OUT_RUNTIME_WAIT_MS = 5000;
@@ -70,6 +70,7 @@ export async function signOutFromShell(waitMs = SHELL_SIGN_OUT_RUNTIME_WAIT_MS):
     report(`signOut threw: ${(err as Error)?.message || String(err)}`);
   }
   clearPersistedAuthSession();
+  clearWritingLocalDrafts();
   try { shellWindow().api?.clearAuthCache?.(); } catch { /* page is leaving */ }
   announce('av-chrome-signed-out');
   window.location.href = '/';

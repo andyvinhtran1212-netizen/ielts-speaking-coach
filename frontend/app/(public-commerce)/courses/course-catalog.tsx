@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { Button, ChoiceGroup, Notice } from '@/components/ui';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchCatalogForViewer } from '@/lib/commerce-client';
 import { catalogCounts, courseRowLabel, courseRowState, formatViDate, formatVnd } from '@/lib/commerce-model.mjs';
@@ -24,8 +25,10 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './courses.module.css';
 
-/** Where "Vào học" goes until G07's course hub `/course` is live. */
-const LEARN_HREF = '/home';
+/** Where "Vào học" goes once `/course` is live, with `/home` fallback. */
+const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
+const LIBRARY_HREF = liveHref({ href: '/library', today: null });
+const HELP_HREF = liveHref({ href: '/help', today: null });
 const ACTIVATE_PATH = '/activate';
 
 type ViewerRead =
@@ -94,7 +97,7 @@ function RowActions({ item, state, primary }: { item: CourseItem; state: RowStat
     return (
       <div className={styles.actions}>
         {view}
-        <div className={styles.alert}><OpenAlertToggle slug={item.slug} /></div>
+        <div className={styles.alert}><OpenAlertToggle slug={item.slug} variant="card" /></div>
       </div>
     );
   }
@@ -179,10 +182,25 @@ function CompareTable({ items }: { items: CourseItem[] }) {
   );
 }
 
+/** Short learner-need labels keyed by course slug for the `/courses` chooser (D-100). */
+const NEED_LABELS: Record<string, string> = {
+  'ngu-phap-nen-tang': 'Hổng ngữ pháp, viết câu hay sai',
+  'vocabulary-skills-ideas-for-ielts': 'Thiếu từ và ý khi nói, viết',
+  'listening-for-ielts': 'Nghe IELTS hay sót ý',
+  'reading-for-ielts': 'Đọc IELTS không kịp giờ',
+  'writing-for-ielts': 'Viết Task 1, Task 2 chưa lên band',
+  'speaking-for-ielts': 'Nói chưa trôi, thiếu ý',
+};
+
 /** FR-006: runs in the browser only, no API call, nothing stored, first answer chosen. */
 function CourseChooser({ items }: { items: CourseItem[] }) {
   const options = useMemo(
-    () => items.filter((item) => item.summary).map((item) => ({ value: item.slug, label: item.summary as string })),
+    () => items.flatMap((item) => {
+      const needLabel = NEED_LABELS[item.slug];
+      const fallback = typeof item.summary === 'string' && item.summary.trim() ? item.summary.trim() : null;
+      const label = needLabel ?? fallback;
+      return label ? [{ value: item.slug, label }] : [];
+    }),
     [items],
   );
   const [chosen, setChosen] = useState<string | null>(null);
@@ -191,6 +209,7 @@ function CourseChooser({ items }: { items: CourseItem[] }) {
   const course = items.find((item) => item.slug === value);
   if (!course) return null;
   const upcoming = courseRowState(course) === 'upcoming';
+  const level = levelText(course);
   return (
     <section className={styles.section} aria-labelledby="chon-khoa">
       <h2 id="chon-khoa">Chưa biết bắt đầu từ khoá nào?</h2>
@@ -203,6 +222,8 @@ function CourseChooser({ items }: { items: CourseItem[] }) {
         <div className={styles.suggestion} aria-live="polite">
           <p className={styles.eyebrow}>Gợi ý cho bạn</p>
           <p className={styles.suggestionTitle}>{course.title}</p>
+          {level ? <p className={styles.meta}>Trình độ {level}</p> : null}
+          {course.summary ? <p className={styles.summary}>{course.summary}</p> : null}
           {upcoming ? (
             <p>
               {course.status === 'closed' ? 'Khoá này đang tạm đóng đăng ký.' : 'Khoá này sắp mở.'} Trong lúc chờ, bạn có thể ôn bằng Thư viện miễn phí, hoặc bấm "Báo cho tôi khi mở" ở
@@ -255,10 +276,21 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
   const isLoading = accountId !== null && (!ownRead || ownRead.status === 'loading');
   const counts = catalogCounts(items);
   const primary = primaryLearningSlug(items);
-  const activateHref = signedIn ? ACTIVATE_PATH : `/login?next=${encodeURIComponent(ACTIVATE_PATH)}`;
+  const activateHref = signedIn ? liveHref({ href: ACTIVATE_PATH, today: null }) : '/login';
+  const activateLabel = signedIn ? 'Nhập mã' : 'Đăng nhập để nhập mã';
 
   if (!items.length) {
-    return <p className={styles.sectionText}>Chưa có khoá học nào được công bố.</p>;
+    return (
+      <section className={styles.section} aria-labelledby="courses-empty-message">
+        <p id="courses-empty-message" className={styles.sectionText}>Chưa có khoá học nào được công bố.</p>
+        {LIBRARY_HREF || HELP_HREF ? (
+          <div className={styles.emptyActions}>
+            {LIBRARY_HREF ? <Button variant="secondary" href={LIBRARY_HREF}>Đọc Thư viện</Button> : null}
+            {HELP_HREF ? <Button variant="secondary" href={HELP_HREF}>Trợ giúp</Button> : null}
+          </div>
+        ) : null}
+      </section>
+    );
   }
 
   return (
@@ -281,10 +313,12 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
             {counts.closed ? ` · ${counts.closed} khoá tạm đóng đăng ký` : null}
           </p>
         </div>
-        <aside className={styles.activate} aria-label="Mã kích hoạt">
-          <p>Có mã kích hoạt từ lớp?</p>
-          <a href={activateHref}>Nhập mã</a>
-        </aside>
+        {activateHref ? (
+          <aside className={styles.activate} aria-label="Mã kích hoạt">
+            <p>Có mã kích hoạt từ lớp?</p>
+            <a href={activateHref}>{activateLabel}</a>
+          </aside>
+        ) : null}
         <ol className={styles.list} aria-busy={isLoading || undefined}>
           {items.map((item) => <CourseRow key={item.slug} item={item} primary={item.slug === primary} />)}
         </ol>

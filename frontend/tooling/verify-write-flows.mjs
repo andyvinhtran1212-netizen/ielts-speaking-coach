@@ -326,6 +326,19 @@ async function runFlow(browser, flow) {
   // "vế legacy" lại chạy đúng trang Next lần thứ hai và xanh mà chẳng kiểm gì —
   // một cổng tự khen. Thiếu thì BỎ QUA và nói rõ (xử lý ở vòng lặp gọi).
   const target = process.env.WF_LEGACY ? flow.legacyRoute : flow.route;
+  // WF_EXAM_ROOM=writing[,…] runs the same declaration with those exam-room
+  // surfaces on (EXAMWRITE-0068), the way a build's `examRoomSurfaces` would.
+  // The `?exam_room=on` override does not survive the card's navigation.
+  // Registered after the catch-all route: Playwright tries the newest first.
+  if (process.env.WF_EXAM_ROOM) {
+    const surfaces = JSON.stringify(process.env.WF_EXAM_ROOM.split(',').map((x) => x.trim()).filter(Boolean));
+    await page.route('**/js/runtime-config.js', async (route) => {
+      const res = await route.fetch();
+      const body = (await res.text()).replace(/"examRoomSurfaces":\s*\[[^\]]*\]/, `"examRoomSurfaces": ${surfaces}`);
+      await route.fulfill({ response: res, body });
+    });
+  }
+
   await page.goto(BASE + target, { waitUntil: 'domcontentloaded' });
   // Cố ý CHỜ NGẮN rồi mới bấm: bấm sớm + API chậm là kịch bản người dùng thật,
   // và là kịch bản duy nhất lộ ra lỗi "listener gắn sau khi API trả về" (đã

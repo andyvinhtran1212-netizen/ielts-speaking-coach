@@ -1,0 +1,450 @@
+/* G08-T26 PR 2 — SachBaiTap ("Bản in" UIBASE-0056). Only var(--av2-*), 0 hex. */
+
+/* Override legacy exam-chrome viewport grid so LearnerFrame owns document scroll cleanly. */
+:global(body.exam-chrome:has(.av2-root)) {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+}
+
+.page {
+  background: var(--av2-paper);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  min-height: 100%;
+}
+
+.inner {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.topBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  margin-bottom: var(--av2-space-7);
+}
+
+.classicLink {
+  font-size: var(--av2-fs-14);
+  color: var(--av2-link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  min-height: var(--av2-control-md);
+  display: inline-flex;
+  align-items: center;
+}
+
+.surface {
+  display: grid;
+  gap: var(--av2-space-7);
+}
+
+.header {
+  border-bottom: var(--av2-rule-strong-w) solid var(--av2-ink);
+  padding-bottom: var(--av2-space-6);
+}
+
+.eyebrow {
+  margin: 0 0 var(--av2-space-2);
+  font-size: var(--av2-fs-12);
+  font-weight: var(--av2-fw-strong);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--av2-muted);
+}
+
+.title {
+  margin: 0 0 var(--av2-space-3);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-40);
+  font-weight: var(--av2-fw-strong);
+  line-height: var(--av2-lh-tight);
+  color: var(--av2-ink);
+}
+
+.subtitle {
+  margin: 0;
+  max-width: 64ch;
+  font-size: var(--av2-fs-16);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-muted);
+}
+
+.assignmentCard {
+  display: grid;
+  gap: var(--av2-space-5);
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-top: 3px solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.assignmentTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-24);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.metaText {
+  margin: 0;
+  font-size: var(--av2-fs-15);
+  color: var(--av2-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--av2-accent);
+}
+
+.activityList {
+  list-style: none;
+  margin: var(--av2-space-3) 0 0;
+  padding: 0;
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.activityRow {
+  display: grid;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-6) 0;
+  border-bottom: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.activityRow:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.activityTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-18);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.activityActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-5);
+  margin-top: var(--av2-space-2);
+}
+
+.audioPanel {
+  display: grid;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.audioElement {
+  width: 100%;
+  display: block;
+}
+
+.statusBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-4) var(--av2-space-6);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.saveStatus {
+  margin: 0;
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.saveStatus[data-state='saved'] {
+  color: var(--av2-ok);
+}
+
+.saveStatus[data-state='error'] {
+  color: var(--av2-danger);
+}
+
+.noticeBox {
+  display: grid;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.alertBox {
+  display: grid;
+  gap: var(--av2-space-4);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-danger);
+  border-left: 4px solid var(--av2-danger);
+  border-radius: var(--av2-radius);
+  background: var(--av2-error-bg);
+  color: var(--av2-ink);
+}
+
+.alertBox p {
+  margin: 0;
+}
+
+.questions {
+  display: grid;
+  gap: var(--av2-space-6);
+}
+
+.questionCard {
+  display: grid;
+  gap: var(--av2-space-4);
+  margin: 0;
+  min-width: 0;
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.questionLegend {
+  padding: 0 var(--av2-space-2);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.questionPrompt {
+  margin: 0;
+  font-size: var(--av2-fs-16);
+  line-height: var(--av2-lh-body);
+  color: var(--av2-ink);
+}
+
+.fieldLabel {
+  display: grid;
+  gap: var(--av2-space-3);
+  font-size: var(--av2-fs-14);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.inputControl {
+  width: 100%;
+  min-height: var(--av2-control-md);
+  box-sizing: border-box;
+  padding: var(--av2-space-4) var(--av2-space-5);
+  border: var(--av2-rule-w) solid var(--av2-control-border);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-16);
+  line-height: var(--av2-lh-body);
+}
+
+.inputControl:disabled {
+  background: var(--av2-off);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.submitBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av2-space-5);
+  padding-top: var(--av2-space-6);
+  border-top: var(--av2-rule-w) solid var(--av2-rule);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av2-space-5);
+}
+
+/* Doubled class beats `.av2-root a` (0,1,1) cleanly for link-styled actions in light & dark mode. */
+.primaryBtn.primaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-8);
+  border: var(--av2-rule-w) solid var(--av2-accent);
+  border-radius: var(--av2-radius);
+  background: var(--av2-accent);
+  color: var(--av2-on-accent);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primaryBtn.primaryBtn:hover:not(:disabled) {
+  background: var(--av2-accent-hover);
+  border-color: var(--av2-accent-hover);
+}
+
+.primaryBtn:disabled {
+  background: var(--av2-off);
+  border-color: var(--av2-off);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.secondaryBtn.secondaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--av2-control-md);
+  padding: 0 var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+  font-family: var(--av2-font-sans);
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.secondaryBtn.secondaryBtn:hover:not(:disabled) {
+  background: var(--av2-tint);
+}
+
+.secondaryBtn:disabled {
+  border-color: var(--av2-rule);
+  color: var(--av2-muted);
+  cursor: not-allowed;
+}
+
+.textAction {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--av2-control-md);
+  color: var(--av2-link);
+  font-size: var(--av2-fs-15);
+  font-weight: var(--av2-fw-strong);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.dialog {
+  max-width: 480px;
+  width: calc(100% - 32px);
+  padding: var(--av2-space-8);
+  border: var(--av2-rule-strong-w) solid var(--av2-ink);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+  color: var(--av2-ink);
+}
+
+.dialogTitle {
+  margin: 0 0 var(--av2-space-4);
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+}
+
+.dialogBody {
+  margin: 0 0 var(--av2-space-6);
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.reviewSection {
+  display: grid;
+  gap: var(--av2-space-6);
+}
+
+.reviewCard {
+  display: grid;
+  gap: var(--av2-space-3);
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.reviewCardTitle {
+  margin: 0;
+  font-family: var(--av2-font-serif);
+  font-size: var(--av2-fs-20);
+  font-weight: var(--av2-fw-strong);
+  color: var(--av2-ink);
+}
+
+.reviewCard p {
+  margin: 0;
+  font-size: var(--av2-fs-15);
+  line-height: var(--av2-lh-body);
+}
+
+.transcriptBox {
+  padding: var(--av2-space-7);
+  border: var(--av2-rule-w) solid var(--av2-rule);
+  border-radius: var(--av2-radius);
+  background: var(--av2-surface);
+}
+
+.transcriptBox summary {
+  cursor: pointer;
+  min-height: var(--av2-control-md);
+  display: flex;
+  align-items: center;
+  font-weight: var(--av2-fw-strong);
+}
+
+.transcriptBox p {
+  margin: var(--av2-space-3) 0 0;
+  line-height: var(--av2-lh-body);
+}
+
+.footerNav {
+  margin: 0;
+  padding-top: var(--av2-space-4);
+}
+
+@media (max-width: 760px) {
+  .title {
+    font-size: 30px;
+  }
+
+  .assignmentCard,
+  .questionCard,
+  .reviewCard {
+    padding: var(--av2-space-6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page *,
+  .page *::before,
+  .page *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

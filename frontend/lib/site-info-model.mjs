@@ -12,6 +12,11 @@
  */
 
 const PLACEHOLDER = /XXX/;
+// Single mailbox only: enforce strict local-part and DNS domain-label syntax
+// so malformed addresses or URL delimiters never reach `mailto:`.
+const SAFE_MAILBOX_RE = /^[A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
+
+export const AVER_FALLBACK_CONTACT_EMAIL = 'hello@averlearning.com';
 
 /** @param {unknown} value @returns {string | null} */
 export function siteText(value) {
@@ -78,4 +83,23 @@ export function contactRows(contact) {
   if (zalo) rows.push({ key: 'zalo', label: 'Zalo', value: zalo, href: /^https:\/\//.test(zalo) ? zalo : null });
   if (hours) rows.push({ key: 'reply_hours', label: 'Giờ trả lời', value: hours, href: null });
   return rows;
+}
+
+/**
+ * Pick the usable contact email from `getSiteInfo()` (or a raw email/contact
+ * value), falling back to `AVER_FALLBACK_CONTACT_EMAIL` when empty or placeholder.
+ * @param {unknown} siteInfoOrEmail
+ * @returns {string}
+ */
+export function resolveContactEmail(siteInfoOrEmail) {
+  let raw = null;
+  if (typeof siteInfoOrEmail === 'string') {
+    raw = siteInfoOrEmail;
+  } else {
+    const obj = record(siteInfoOrEmail);
+    const contact = Object.prototype.hasOwnProperty.call(obj, 'contact') ? record(obj.contact) : obj;
+    raw = contact.email;
+  }
+  const candidate = siteText(raw);
+  return candidate && SAFE_MAILBOX_RE.test(candidate) ? candidate : AVER_FALLBACK_CONTACT_EMAIL;
 }

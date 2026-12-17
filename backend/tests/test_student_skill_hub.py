@@ -58,6 +58,7 @@ class _Q:
         return self
 
     def is_(self, f, _v):
+        self.db.is_filters.append((self.table, f, _v))
         self.filters.append(lambda r: r.get(f) is None)
         return self
 
@@ -95,6 +96,7 @@ class _DB:
     def __init__(self, tables=None, fail=()):
         self.tables = {k: [dict(r) for r in v] for k, v in (tables or {}).items()}
         self.fail = set(fail)
+        self.is_filters = []
 
     def table(self, name):
         return _Q(self, name)
@@ -288,6 +290,43 @@ def test_resume_distinguishes_homework_and_standalone_attempts(wire, skill, tabl
     assert "class_item" not in practice
     for key, value in query.items():
         assert practice[key] == value
+
+
+@pytest.mark.parametrize("skill,table,practice_id", [
+    ("reading", "reading_test_attempts", "r-free"),
+    ("listening", "listening_test_attempts", "l-free"),
+    ("speaking", "sessions", "s-free"),
+])
+def test_resume_excludes_mock_sitting_attempts_by_skill(wire, skill, table, practice_id):
+    future = (NOW + timedelta(days=1)).isoformat()
+    tables = _base_tables()
+    base = {"user_id": UID, "status": "in_progress", "resume_expires_at": future}
+    if table == "sessions":
+        tables[table] = [
+            {**base, "id": "s-mock", "part": 1, "sitting_id": "sit-1", "started_at": _ts()},
+            {**base, "id": practice_id, "part": 2, "sitting_id": None, "started_at": _ts(hours=1)},
+        ]
+    else:
+        tid = "R1" if skill == "reading" else "L1"
+        tables[table] = [
+            {**base, "id": f"{skill}-mock", "test_id": tid, "sitting_id": "sit-1", "started_at": _ts()},
+            {**base, "id": practice_id, "test_id": tid, "sitting_id": None, "started_at": _ts(hours=1)},
+        ]
+    if skill == "listening":
+        tables["dictation_attempts"] = [
+            {**base, "id": "d-free", "test_id": "L1", "section_num": 2, "started_at": _ts(hours=2)},
+        ]
+    db = _DB(tables)
+    out = _run(db, skill)
+    if skill == "speaking":
+        assert [r["href"].split("session_id=")[1] for r in out["resume"]] == [practice_id]
+    elif skill == "reading":
+        assert len(out["resume"]) == 1
+        assert out["resume"][0]["title"] == "Cam 18 R1"
+    else:
+        assert [r["kind"] for r in out["resume"]] == ["listening", "dictation"]
+        assert ("dictation_attempts", "sitting_id", "null") not in db.is_filters
+    assert (table, "sitting_id", "null") in db.is_filters
 
 
 def test_writing_resume_is_the_newest_unsubmitted_draft(wire):
@@ -520,8 +559,26 @@ def test_writing_history_reads_without_review_mode_column(wire):
 
 def test_speaking_catalog_has_three_parts_and_full_test(wire):
     out = _run(_DB(_base_tables()), "speaking")
-    assert [(g["group"], g["count"]) for g in out["catalog"]] == [
-        ("part1", 3), ("part2", 3), ("part3", 3), ("full_test", None)]
+    assert [(g["group"], g["label"], g["count"], g["href"]) for g in out["catalog"]] == [
+        ("part1", "Part 1", 3, "/speaking?view=all&tab=partbpart&part=1"),
+        ("part2", "Part 2", 3, "/speaking?view=all&tab=partbpart&part=2"),
+        ("part3", "Part 3", 3, "/speaking?view=all&tab=partbpart&part=3"),
+        ("full_test", "Thi thử Speaking 3 Part (AI chấm)", None, "/full-test"),
+    ]
+
+
+def test_speaking_least_practised_reuses_part_link_href(wire):
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": "sp1", "user_id": UID, "status": "completed", "part": 1, "mode": "practice", "completed_at": _ts()},
+        {"id": "sp2", "user_id": UID, "status": "completed", "part": 1, "mode": "practice", "completed_at": _ts()},
+        {"id": "sp3", "user_id": UID, "status": "completed", "part": 2, "mode": "practice", "completed_at": _ts()},
+    ]
+    out = _run(_DB(t), "speaking")
+    least = [s for s in out["suggestions"] if s["kind"] == "least_practised"]
+    assert len(least) == 1
+    assert least[0]["title"] == "Part 3"
+    assert least[0]["href"] == "/speaking?view=all&tab=partbpart&part=3"
 
 
 # ── history (FR-115, FR-077) ──────────────────────────────────────────────────
@@ -541,7 +598,67 @@ def test_history_five_newest_with_source_and_valid_result(wire):
     assert first["source"] == "auto" and first["kind"] == "Mini test"
     assert first["result"] == {"band": None, "correct": 6, "total": 10, "pending": False}
     assert second["result"]["band"] == 7.0
-    assert first["href"] == "/listening/review?attempt_id=la0"
+    assert first["href"] == "/listening/review?attempt_id=la0&from=mini"
+    assert second["href"] == "/listening/review?attempt_id=la1&from=full"
+
+
+@pytest.mark.parametrize("skill,test_type,expected", [
+    ("listening", "full", "/listening/review?attempt_id=a1&from=full"),
+    ("listening", "mini", "/listening/review?attempt_id=a1&from=mini"),
+    ("listening", "drill", "/listening/review?attempt_id=a1&from=drill"),
+    ("listening", "practice", "/listening/review?attempt_id=a1&from=practice"),
+    ("listening", None, "/listening/review?attempt_id=a1"),
+    ("listening", "mystery", "/listening/review?attempt_id=a1"),
+    ("reading", "full", "/reading/review?attempt_id=a1&from=full"),
+    ("reading", "mini", "/reading/review?attempt_id=a1&from=mini"),
+    ("reading", None, "/reading/review?attempt_id=a1&from=full"),
+    ("reading", "drill", "/reading/review?attempt_id=a1"),
+])
+def test_review_href_origin_mapping(skill, test_type, expected):
+    assert st.review_href(skill, "a1", test_type) == expected
+
+
+def test_history_review_href_carries_valid_origin_and_omits_unknown(wire):
+    t = _base_tables()
+    t["listening_tests"].extend([
+        {"id": "L-drill", "title": "Drill 1", "test_type": "drill"},
+        {"id": "L-prac", "title": "Practice 1", "test_type": "practice"},
+        {"id": "L-weird", "title": "Unknown 1", "test_type": "unknown"},
+    ])
+    t["listening_test_attempts"] = [
+        {"id": "ld1", "user_id": UID, "status": "submitted", "test_id": "L-drill", "score": 4,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 5, "submitted_at": _ts(hours=1)},
+        {"id": "lp1", "user_id": UID, "status": "submitted", "test_id": "L-prac", "score": 3,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 5, "submitted_at": _ts(hours=2)},
+        {"id": "lw1", "user_id": UID, "status": "submitted", "test_id": "L-weird", "score": 2,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 5, "submitted_at": _ts(hours=3)},
+    ]
+    lis_out = _run(_DB(t), "listening")
+    assert [h["href"] for h in lis_out["history"]] == [
+        "/listening/review?attempt_id=ld1&from=drill",
+        "/listening/review?attempt_id=lp1&from=practice",
+        "/listening/review?attempt_id=lw1",
+    ]
+
+    t["reading_tests"] = [
+        {"id": "R-mini", "test_id": "m1", "title": "Reading Mini", "test_type": "mini"},
+        {"id": "R-null", "test_id": "n1", "title": "Reading Legacy", "test_type": None},
+        {"id": "R-weird", "test_id": "w1", "title": "Reading Weird", "test_type": "unknown"},
+    ]
+    t["reading_test_attempts"] = [
+        {"id": "rm1", "user_id": UID, "status": "submitted", "test_id": "R-mini", "score": 8,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 13, "submitted_at": _ts(hours=1)},
+        {"id": "rn1", "user_id": UID, "status": "submitted", "test_id": "R-null", "score": 30,
+         "band_estimate": 7.0, "grading_details": [{"q_num": 1}] * 40, "submitted_at": _ts(hours=2)},
+        {"id": "rw1", "user_id": UID, "status": "submitted", "test_id": "R-weird", "score": 5,
+         "band_estimate": None, "grading_details": [{"q_num": 1}] * 10, "submitted_at": _ts(hours=3)},
+    ]
+    rd_out = _run(_DB(t), "reading")
+    assert [h["href"] for h in rd_out["history"]] == [
+        "/reading/review?attempt_id=rm1&from=mini",
+        "/reading/review?attempt_id=rn1&from=full",
+        "/reading/review?attempt_id=rw1",
+    ]
 
 
 def test_writing_history_class_essay_is_teacher_review(wire):

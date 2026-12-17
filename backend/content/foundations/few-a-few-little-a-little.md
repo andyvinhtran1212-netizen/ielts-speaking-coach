@@ -2,9 +2,7 @@
 title: Few / A few / Little / A little — Phân biệt từ chỉ số lượng nhỏ
 slug: few-a-few-little-a-little
 category: foundations
-summary: '"Few", "a few", "little", và "a little" đều nói về số lượng nhỏ. Few/little thường nhấn mạnh lượng ít hơn mong đợi; a few/a little nhấn mạnh có một lượng nhỏ. Không dạng nào tự bảo đảm đủ dùng hoặc kết quả tốt/xấu: few errors có thể là điều tốt, a little progress vẫn có thể chưa đủ. Ngoài ra, "few/a few" dùng với danh từ đếm được (số nhiều), còn "little/a little" dùng với danh từ không đếm được. Nhầm lẫn bốn từ này là lỗi phổ biến của người học tiếng Anh ở mọi trình độ.
-
-  '
+summary: 'Phân biệt bốn từ chỉ lượng nhỏ theo hai câu hỏi: danh từ đếm được hay không (few, a few đi với đếm được số nhiều; little, a little đi với không đếm được), và có chữ a hay không (a few, a little là "có một ít"; few, little nhấn mạnh "ít, không nhiều"). Kèm fewer, less và quite a few.'
 level: beginner
 tags:
 - foundations
@@ -26,7 +24,7 @@ related_pages:
 compare_with: []
 order: 9
 status: complete
-last_updated: 2026-04-19
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -45,279 +43,242 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: few-a-few-little-a-little.tai-sao-quan-trong
-    location: '## Tại sao quan trọng'
+    location: '## Chữ a đổi sắc thái của câu'
     type: section
   - id: few-a-few-little-a-little.bang-tong-hop
     location: '## Bảng tổng hợp'
     type: compare-with
   - id: few-a-few-little-a-little.so-sanh-doi-chieu-cung-chu-de-khac-y-nghia
-    location: '## So sánh đối chiếu — cùng chủ đề, khác ý nghĩa'
+    location: '## So sánh đối chiếu: cùng chủ đề, khác ý nghĩa'
     type: compare-with
   - id: few-a-few-little-a-little.loi-thuong-gap
-    location: '## Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: few-a-few-little-a-little.ung-dung-trong-ielts
-    location: '## Ứng dụng trong IELTS'
+    location: '## Dùng trong IELTS'
     type: section
+learning_blocks:
+  - id: few-little-fig-slot
+    type: figure
+    figure: word-slot
+    title: Biết một chút tiếng Tây Ban Nha
+    alt_vi: Câu She speaks, chỗ trống, Spanish, enough to order food in a restaurant. Chỗ trống cần từ chỉ lượng nhỏ đi với danh từ không đếm được, mang nghĩa có một ít. Ba lựa chọn a little, little và a few; đáp án đúng là a little.
+    lang: en
+    parts:
+      - text: "She speaks"
+      - blank: true
+        need_vi: Lượng nhỏ, không đếm được, nghĩa "có một ít"
+      - text: "Spanish,"
+        label_vi: không đếm được
+        clue: true
+      - text: "enough to order food in a restaurant."
+    options:
+      - text: "a little"
+        pos_vi: có một ít, không đếm được
+        correct: true
+      - text: "little"
+        pos_vi: rất ít, gần như không
+      - text: "a few"
+        pos_vi: chỉ đi với danh từ đếm được
+  - id: few-little-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Danh từ đếm được
+    prompt: I need ___ minutes to finish this email.
+    options:
+      - text: a few
+        feedback: Đúng. Minutes đếm được số nhiều, và ý câu là "cần vài phút".
+      - text: a little
+        feedback: Chưa đúng. A little chỉ đi với danh từ không đếm được, mà minutes đếm được.
+      - text: little
+        feedback: Chưa đúng. Little đi với danh từ không đếm được và mang nghĩa "gần như không".
+    correct_index: 0
+    kp_anchor: few-a-few-little-a-little.bang-tong-hop
+  - id: few-little-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Danh từ không đếm được
+    prompt: There is ___ evidence that the new law has reduced crime, so experts are not convinced.
+    options:
+      - text: few
+        feedback: Chưa đúng. Evidence không đếm được nên không đi với few.
+      - text: little
+        feedback: Đúng. Evidence không đếm được, và little nhấn mạnh bằng chứng rất ít, khớp với ý chuyên gia chưa tin.
+      - text: a few
+        feedback: Chưa đúng. A few chỉ đi với danh từ đếm được số nhiều.
+    correct_index: 1
+    kp_anchor: few-a-few-little-a-little.loi-thuong-gap
+  - id: few-little-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Có chữ a hay không
+    prompt: Ý cần nói là "Cô ấy có vài người bạn thân ở Đà Nẵng nên không thấy cô đơn". She has ___ close friends in Da Nang.
+    options:
+      - text: few
+        feedback: Chưa đúng ý. Few nhấn mạnh là rất ít bạn, ngược với ý "không thấy cô đơn".
+      - text: a few
+        feedback: Đúng. A few nghĩa là có một vài, đúng với ý câu.
+      - text: a little
+        feedback: Chưa đúng. Friends đếm được nên không đi với a little.
+    correct_index: 1
+    kp_anchor: few-a-few-little-a-little.tai-sao-quan-trong
 ---
 
 <!-- anchor: few-a-few-little-a-little.tom-tat -->
 ## Tóm tắt
 
-Bốn từ, hai tiêu chí để phân biệt:
+Đọc bài này khi bạn không chắc nên viết *few* hay *a few*, *little* hay *a little*. Hỏi hai câu: danh từ đếm được hay không, và bạn muốn nói "có một ít" hay "ít thôi, không nhiều".
 
-| | **Đếm được** (countable) | **Không đếm được** (uncountable) |
-|--|--------------------------|----------------------------------|
-| **Tích cực** (có một ít) | **a few** | **a little** |
-| **Tiêu cực** (gần như không) | **few** | **little** |
+| | Đếm được số nhiều | Không đếm được |
+|--|-------------------|----------------|
+| Có một ít | **a few** friends | **a little** money |
+| Ít, không nhiều | **few** friends | **little** money |
 
-- *We have **a few** minutes* → chúng ta có một ít phút; đủ hay không cần xét nhu cầu
-- *We have **few** minutes* → chúng ta hầu như không có phút nào (tiêu cực)
-- *There is **a little** water* → có một ít nước; chưa chắc đủ dùng
-- *There is **little** water* → gần như không có nước (lo ngại)
-
----
+<!-- learning-block: few-little-fig-slot -->
 
 <!-- anchor: few-a-few-little-a-little.tai-sao-quan-trong -->
-## Tại sao quan trọng
+## Chữ a đổi sắc thái của câu
 
-Một câu thay đổi hoàn toàn ý nghĩa khi bạn thêm hoặc bỏ chữ "a":
+Chỉ một chữ a mà người nghe hiểu khác hẳn:
 
-- *She has **few** friends* → Cô ấy ít bạn bè (ngụ ý cô đơn, đáng lo)
-- *She has **a few** friends* → Cô ấy có một vài bạn (bình thường, ổn)
+- *She has **a few** friends here.* Cô ấy có vài người bạn ở đây (nói chuyện có, không than phiền).
+- *She has **few** friends here.* Cô ấy có rất ít bạn ở đây (nhấn mạnh sự thiếu).
 
-Trong IELTS Writing, dùng nhầm "few" thay vì "a few" hoặc ngược lại có thể làm sai hoàn toàn luận điểm của bạn.
+Cách nhớ: **a few, a little** gần nghĩa với *some*, nói rằng có một lượng nhỏ. **Few, little** gần nghĩa với *not many, not much*, nhấn mạnh lượng ít, thường ít hơn mong muốn.
 
----
+Few và little không phải lúc nào cũng mang nghĩa xấu. *The essay has few mistakes* là lời khen: rất ít lỗi. Hãy xét nghĩa của cả câu.
 
-## A FEW — một vài + Danh từ đếm được số nhiều
-
-**Sắc thái:** Nhấn mạnh có một số lượng nhỏ; không tự suy ra đủ cho mục đích.
+## A few và few: danh từ đếm được số nhiều
 
 ```
-a few + countable noun (plural)
+a few / few + danh từ đếm được số nhiều
 ```
 
-- I have **a few** minutes to spare. (Tôi có vài phút rảnh; cần xét cuộc nói chuyện dài bao lâu)
-- She made **a few** mistakes. (Cô ấy mắc vài lỗi — bình thường)
-- There are **a few** good restaurants near here. (Có một vài nhà hàng; đủ lựa chọn hay không tùy nhu cầu)
-- He sent **a few** emails this morning. (Gửi được vài email — tốt)
+**A few** (một vài, có một ít):
 
-> **"A few" ≈ some** — mang nghĩa tích cực hoặc trung tính.
+- *I have **a few** questions about the homework.*
+- *There are **a few** good restaurants near my office.*
+- *We stayed in Hoi An for **a few** days.*
 
----
+**Few** (rất ít, không nhiều):
 
-## FEW — rất ít (hầu như không có) + Danh từ đếm được số nhiều
+- ***Few** people know that this beach exists.*
+- *There are **few** jobs in my hometown, so young people move to the city.*
 
-**Sắc thái:** Nhấn số lượng ít, thường ít hơn mong đợi. Đủ hay không và tốt hay xấu phụ thuộc danh từ, nhu cầu và ngữ cảnh; few errors có thể là điều tốt.
+Khi nói chuyện, người bản ngữ hay dùng *not many* hoặc *very few* thay cho *few* đứng một mình: *Not many people know about it.* *Few* đứng một mình nghe trang trọng hơn và hay gặp trong văn viết.
 
-```
-few + countable noun (plural)
-```
-
-- **Few** students passed the exam. (Rất ít học sinh đậu — đáng lo)
-- She has **few** friends. (Cô ấy hầu như không có bạn — ngụ ý cô đơn)
-- **Few** people realise how difficult this is. (Hầu như không ai biết)
-- There are **few** opportunities in this field. (Cơ hội gần như không có — tiêu cực)
-
-> **"Few" ≈ not many / almost none** — mang nghĩa tiêu cực.
-
----
-
-## A LITTLE — một chút + Danh từ không đếm được
-
-**Sắc thái:** Nhấn mạnh có một lượng nhỏ; không tự suy ra đủ cho mục đích.
+## A little và little: danh từ không đếm được
 
 ```
-a little + uncountable noun
+a little / little + danh từ không đếm được
 ```
 
-- I have **a little** time. (Tôi có một ít thời gian; chưa xác định đủ cho việc gì)
-- Can I have **a little** sugar? (Cho tôi ít đường — yêu cầu nhỏ)
-- She has **a little** experience in teaching. (Cô ấy có ít kinh nghiệm — ổn)
-- We have **a little** money left. (Chúng ta còn một ít tiền; chưa xác định đủ dùng)
+**A little** (một chút, có một ít):
 
-> **"A little" ≈ some (small amount)** — tích cực hoặc trung tính.
+- *Could I have **a little** sugar in my coffee?*
+- *I have **a little** time before the meeting, so I can help you.*
 
----
+**Little** (rất ít, gần như không):
 
-## LITTLE — rất ít (hầu như không có) + Danh từ không đếm được
+- *There is **little** hope of finding the missing cat now.*
+- *We had **little** time to prepare, so the presentation was not very good.*
 
-**Sắc thái:** Nhấn lượng ít, thường ít hơn mong đợi. Little pollution có thể là điều tốt; little không tự chứng minh lượng đó không đủ.
-
-```
-little + uncountable noun
-```
-
-- There is **little** hope. (Gần như không còn hy vọng — bi quan)
-- She has **little** patience. (Cô ấy hầu như không có sự kiên nhẫn — tiêu cực)
-- We have **little** time. (Chúng ta gần như không còn thời gian — cấp bách)
-- **Little** progress has been made. (Tiến triển rất ít — đáng lo)
-
-> **"Little" ≈ not much / almost none** — mang nghĩa tiêu cực.
-
----
+Tương tự, khi nói chuyện người ta hay dùng *not much* hoặc *very little*: *I don't have much time.*
 
 <!-- anchor: few-a-few-little-a-little.bang-tong-hop -->
 ## Bảng tổng hợp
 
-| | **A FEW** | **FEW** | **A LITTLE** | **LITTLE** |
+| | **a few** | **few** | **a little** | **little** |
 |--|-----------|---------|--------------|------------|
-| **Loại danh từ** | Đếm được (số nhiều) | Đếm được (số nhiều) | Không đếm được | Không đếm được |
-| **Sắc thái** | ✅ Tích cực (có một ít) | ❌ Tiêu cực (gần không có) | ✅ Tích cực (có một ít) | ❌ Tiêu cực (gần không có) |
-| **Tương đương** | some | not many / almost none | some | not much / almost none |
-| **Ví dụ** | a few friends | few friends | a little money | little money |
-
----
+| Loại danh từ | đếm được số nhiều | đếm được số nhiều | không đếm được | không đếm được |
+| Sắc thái | có một ít | ít, không nhiều | có một ít | ít, không nhiều |
+| Gần nghĩa với | *some* | *not many* | *some* | *not much* |
+| Ví dụ | *a few ideas* | *few ideas* | *a little help* | *little help* |
 
 <!-- anchor: few-a-few-little-a-little.so-sanh-doi-chieu-cung-chu-de-khac-y-nghia -->
-## So sánh đối chiếu — cùng chủ đề, khác ý nghĩa
+## So sánh đối chiếu: cùng chủ đề, khác ý nghĩa
 
-| A FEW / A LITTLE (có một lượng nhỏ) | FEW / LITTLE (nhấn mạnh lượng ít) |
-|-----------------------------|------------------------|
-| We have **a few** options. (Có lựa chọn.) | We have **few** options. (Hầu như không có lựa chọn.) |
-| He has **a few** supporters. (Có người ủng hộ.) | He has **few** supporters. (Gần như không ai ủng hộ.) |
-| I have **a little** experience. (Có ít kinh nghiệm — ổn.) | I have **little** experience. (Gần như không có kinh nghiệm — thiếu.) |
-| There's **a little** evidence. (Có một chút bằng chứng.) | There's **little** evidence. (Hầu như không có bằng chứng.) |
+| Có một ít | Ít, không nhiều |
+|-----------|-----------------|
+| *We have **a few** options.* (vẫn có lựa chọn) | *We have **few** options.* (gần như không có lựa chọn) |
+| *I have **a little** experience in marketing.* (có chút kinh nghiệm) | *I have **little** experience in marketing.* (gần như chưa có kinh nghiệm) |
+| *There is **a little** milk left.* (còn chút sữa) | *There is **little** milk left.* (gần hết sữa) |
 
----
+## Cách dùng thêm
 
-## Cách dùng nâng cao
-
-### Dùng với "only" để nhấn mạnh tính tiêu cực
-
-- Only **a few** people voted. (Chỉ có một số ít người bầu — không nhiều như mong đợi)
-- Only **a little** progress was made. (Chỉ tiến triển một ít; đủ hay không cần xét mục tiêu)
-
-### Dùng "quite a few" / "quite a little" — khá nhiều
-
-- **Quite a few** students failed. (Khá nhiều học sinh trượt — đáng lo)
-- I have **quite a few** concerns about this plan. (Tôi có khá nhiều lo ngại)
-
-> **Lưu ý:** "Quite a few" mang nghĩa **nhiều hơn dự kiến** — ngược với "few".
-
-### Dùng trong so sánh
-
-- She has **fewer** friends than he does. (fewer = so sánh của few)
-- There is **less** water now. (less = so sánh của little)
-
----
+- **Only a few, only a little**: nhấn mạnh lượng nhỏ hơn mong đợi. *Only **a few** students came to the extra class.* Thường dùng *only a few*; *only few* hiếm gặp và mang sắc thái trang trọng.
+- **Quite a few**: khá nhiều, nghĩa gần với *many*. *Quite **a few** of my classmates want to study abroad.*
+- **Fewer và less**: dạng so sánh. *Fewer* đi với danh từ đếm được, *less* đi với danh từ không đếm được: *fewer cars, less traffic*. Trong văn nói, *less people* vẫn hay nghe, nhưng bài viết chuẩn nên dùng *fewer people*.
 
 <!-- anchor: few-a-few-little-a-little.loi-thuong-gap -->
-## Lỗi thường gặp
+## Lỗi người Việt hay gặp
 
-### Lỗi 1: Dùng "few/little" thay "a few/a little" khi muốn nói tích cực
+### Lỗi 1: Dùng few, a few với danh từ không đếm được
 
-- ❌ I have **little** time — let's talk now! (sai sắc thái — ngụ ý không có thời gian)
-- ✅ I have **a little** time — let's talk now! (có đủ thời gian để nói)
+- **Sai:** *Can you give me a few advice about my CV?*
+- **Đúng:** *Can you give me **a little** advice about my CV?* / *... **a few tips** ...*
+- **Vì sao:** Advice không đếm được nên đi với a little. Muốn dùng a few thì đổi sang danh từ đếm được như *tips, suggestions*.
 
-- ❌ She has **few** good ideas.
-- ✅ She has **a few** good ideas. (nếu muốn nói cô ấy có ý tưởng)
+### Lỗi 2: Dùng little, a little với danh từ đếm được
 
-### Lỗi 2: Dùng "few/a few" với danh từ không đếm được
+- **Sai:** *There were a little cars on the road this morning.*
+- **Đúng:** *There were **a few** cars on the road this morning.*
+- **Vì sao:** Cars đếm được số nhiều nên dùng a few.
 
-- ❌ I need **a few** advice.
-- ✅ I need **a little** advice. (advice = uncountable)
+### Lỗi 3: Để danh từ số ít sau a few
 
-- ❌ She has **few** knowledge about this topic.
-- ✅ She has **little** knowledge about this topic. (knowledge = uncountable)
+- **Sai:** *I'll be back in a few minute.*
+- **Đúng:** *I'll be back in **a few minutes**.*
+- **Vì sao:** A few và few luôn đi với danh từ số nhiều.
 
-### Lỗi 3: Dùng "little/a little" với danh từ đếm được
+### Lỗi 4: Dùng few với knowledge, information, progress
 
-- ❌ There were **a little** cars in the parking lot.
-- ✅ There were **a few** cars in the parking lot. (cars = countable)
-
-- ❌ **Little** students passed the test.
-- ✅ **Few** students passed the test. (students = countable)
-
-### Lỗi 4: Nhầm "less" và "fewer" trong so sánh
-
-- ❌ There are **less** people here today.
-- ✅ There are **fewer** people here today. (people = countable → fewer)
-- ✅ There is **less** traffic today. (traffic = uncountable → less)
-
----
+- **Sai:** *He has few knowledge of local history.*
+- **Đúng:** *He has **little** knowledge of local history.*
+- **Vì sao:** Knowledge không đếm được, nên dùng little hoặc a little. Các từ hay bị nhầm khác: *information, progress, evidence, money*.
 
 <!-- anchor: few-a-few-little-a-little.ung-dung-trong-ielts -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Writing Task 1 — mô tả số liệu:
+### Writing Task 1
 
-- **A few** countries experienced a significant rise in renewable energy use.
-- **Few** nations managed to reduce their carbon emissions during this period.
-- **Little** progress was made in terms of gender equality before 2000.
-- **A little** improvement was visible in the final year of the survey.
+Bốn từ này giúp mô tả các nhóm nhỏ trong biểu đồ:
 
-### Writing Task 2 — phân tích và lập luận:
+- *Only **a few** countries recorded a fall in tourist numbers.*
+- *Very **few** households owned a computer in 1990.*
+- *There was **little** change in the price of rice over the period.*
 
-- **Few** people would argue that education is unimportant.
-- **A few** effective measures could significantly reduce the problem.
-- There is **little** evidence to suggest that stricter laws alone reduce crime.
-- Governments have made **a little** progress, but much more needs to be done.
+### Writing Task 2
 
-### Speaking Part 1/2/3:
+*Little* và *few* hợp để nêu luận điểm phản bác:
 
-- "I have **a few** hobbies — I enjoy reading and hiking."
-- "There's **a little** time left before the lesson starts."
-- "**Few** people in my area have access to good public transport."
-- "I think **a few** changes to the education system would make a big difference."
+- *There is **little** evidence that banning phones in schools improves results.*
+- ***Few** people would argue that education is unimportant.*
+- *A few simple changes, such as better street lighting, could make cities safer.*
 
----
+### Speaking Part 1
 
-## Bài tập luyện
+Khi nói, *a few, a little* nghe tự nhiên; với nghĩa "ít", hay dùng *not many, not much*:
 
-### Chọn từ đúng: few / a few / little / a little
+- *I have **a few** close friends from high school.*
+- *I can speak **a little** Korean because I watch a lot of K-dramas.*
+- *There aren't **many** parks in my neighbourhood, unfortunately.*
 
-1. We have ___ time before the train leaves — let's hurry!
-2. She speaks ___ Spanish, enough to order food.
-3. ___ students scored above 90 in the test — it was very hard.
-4. I have ___ close friends but they're all very supportive. *(Nhấn mạnh có một vài người bạn.)*
-5. There is ___ hope of recovery at this stage. *(Nhấn mạnh gần như không còn hy vọng.)*
-6. ___ furniture was damaged in the move, but nothing serious. *(Nhấn mạnh có một lượng nhỏ đồ bị hỏng.)*
-7. He ate ___ rice — he wasn't very hungry. *(Nhấn mạnh đã ăn một lượng nhỏ.)*
-8. Can I have ___ more time to finish this?
-9. ___ scientists have studied this phenomenon in depth. *(Nhấn mạnh chưa có nhiều người nghiên cứu.)*
-10. We made ___ errors — overall it went very smoothly.
+## Tự kiểm tra
 
-### Sửa lỗi
+<!-- learning-block: few-little-check-1 -->
 
-1. She has few knowledge about nutrition.
-2. I only need little minutes to explain.
-3. Few progress has been made in solving the crisis.
-4. We received a few useful information from the survey.
-5. There were little people at the party. *(Muốn nói có ít người, không nói người có vóc dáng nhỏ.)*
+<!-- learning-block: few-little-check-2 -->
 
-### Đáp án
+<!-- learning-block: few-little-check-3 -->
 
-**Chọn từ:**
+**Câu 4. Sửa lỗi trong các câu sau, viết ra giấy trước rồi mới đọc đáp án.**
 
-1. little là cách tự nhiên để nhấn thời gian ít; a little vẫn có thể dùng nếu chỉ nói còn một ít. 2. a little. 3. Few là lựa chọn theo ý ít người đạt cao; a few có thể nhấn có một nhóm đạt cao. 4. a few theo ý đã cho. 5. little theo ý đã cho. 6. A little theo ý đã cho. 7. a little theo ý đã cho. 8. a little. 9. Few theo ý đã cho. 10. few hoặc a few: đều có thể nói số lỗi nhỏ, với trọng tâm khác nhau.
+1. *I only need little minutes to explain.*
+2. *Few progress has been made in solving the problem.*
+3. *We received a few useful information from the survey.*
 
-**Sửa lỗi:**
-
-1. She has **little** knowledge about nutrition. (knowledge = uncountable → little)
-2. I only need **a few** minutes to explain. (minutes = countable → a few)
-3. **Little** progress has been made... (progress = uncountable → little)
-4. We received **a little** useful information... (information = uncountable → a little)
-5. There were **few** people at the party. (people = countable → few)
-
----
-
-## Tóm tắt nhanh
-
-```
-Đếm được (countable) + số nhiều:
-  Có một số lượng nhỏ → A FEW    (a few friends, a few minutes)
-  Nhấn mạnh lượng ít → FEW      (few opportunities, few supporters)
-
-Không đếm được (uncountable):
-  Có một lượng nhỏ → A LITTLE  (a little time, a little money)
-  Nhấn mạnh lượng ít → LITTLE    (little hope, little evidence)
-```
-
-**Mẹo nhớ:**
-
-- Có a nhấn mạnh có một lượng nhỏ, không tự bảo đảm đủ hay tốt: a little water, but not enough for everyone.
-- Few/little nhấn mạnh lượng ít; giá trị tốt/xấu tùy đối tượng: few errors thường là điều tốt.
-- **Few/a few** = đếm được → luôn theo sau là danh từ số nhiều
-- **Little/a little** = không đếm được → theo sau là danh từ không có số nhiều
+Đáp án: 1. *I only need **a few** minutes to explain.* (minutes đếm được, ý "vài phút") | 2. ***Little** progress has been made...* (progress không đếm được) | 3. *We received **a little** useful information...* hoặc *... **some** useful information ...* (information không đếm được)

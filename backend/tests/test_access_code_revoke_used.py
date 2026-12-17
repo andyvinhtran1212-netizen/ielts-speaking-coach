@@ -8,6 +8,7 @@ assignments, and a replay never claims an audit row it has not seen.
 """
 from __future__ import annotations
 
+from tests._route_inventory import iter_app_routes
 import asyncio
 import sys
 from pathlib import Path
@@ -362,7 +363,7 @@ def test_plain_delete_still_revokes_an_unused_code(monkeypatch):
 
 def test_route_is_registered_with_step_up_responses():
     from main import app
-    route = next(r for r in app.routes
+    route = next(r for r in iter_app_routes(app)
                  if getattr(r, "path", "") == "/admin/access-codes/{code_id}/revoke-used")
     assert route.methods == {"POST"}
     assert 403 in route.responses or "403" in route.responses

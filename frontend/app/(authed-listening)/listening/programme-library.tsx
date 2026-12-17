@@ -25,7 +25,7 @@ interface Lesson {
 interface IeltsModeCounts { practice: number; drill: number; mini: number; full: number }
 type State = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; lessons: Lesson[]; partial: boolean };
 type OverviewState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; counts: IeltsModeCounts; sourceAvailable: boolean | null };
-type LibraryProps = { programmeId: string; title: string; description: string; showIeltsModes?: boolean };
+type LibraryProps = { programmeId: string; title: string; description: string; showIeltsModes?: boolean; embedded?: boolean };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -43,7 +43,7 @@ const FILTERS: Array<[Filter, string]> = [
 
 const IELTS_MODES = [
   { key: 'practice', href: '/listening/practice', title: 'Luyện nhanh', contract: 'Phản hồi từng câu · không phải Full Test' },
-  { key: 'drill', href: '/listening/skills', title: 'Luyện kĩ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
+  { key: 'drill', href: '/listening/skills', title: 'Luyện kỹ năng', contract: 'Chấm điểm bài luyện theo dạng câu hỏi' },
   { key: 'mini', href: '/listening/mini-test', title: 'Mini Test', contract: 'Một section · có điểm và band ước tính' },
   { key: 'full', href: '/listening/tests', title: 'Full Test', contract: 'Bốn section · có điểm và band ước tính' },
 ] as const;
@@ -57,7 +57,7 @@ export function ListeningProgrammeLibrary(props: LibraryProps) {
   return <ProgrammeLibraryData {...props} accountKey={accountKey} key={accountKey || status} />;
 }
 
-function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes = false, accountKey }: LibraryProps & { accountKey: string | null }) {
+function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes = false, embedded = false, accountKey }: LibraryProps & { accountKey: string | null }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [overview, setOverview] = useState<OverviewState>({ status: 'loading' });
   const [revision, setRevision] = useState(0);
@@ -147,8 +147,9 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
     return () => { cancelAnimationFrame(frame); window.removeEventListener('scroll', rememberScroll); window.removeEventListener('pagehide', rememberScroll); };
   }, [state.status, scrollKey]);
 
+  const ShellTag = embedded ? 'div' : 'main';
   return (
-    <main className="shell listening-library">
+    <ShellTag className="shell listening-library">
       <a className="listening-back" href="/listening">← Luyện nghe</a>
       <header className="listening-library__hero">
         <p className="listening-kicker">Chương trình</p>
@@ -172,20 +173,23 @@ function ProgrammeLibraryData({ programmeId, title, description, showIeltsModes 
       {state.status === 'error' ? <div className="listening-state is-error" role="alert"><p>{state.message}</p><button type="button" onClick={() => window.location.reload()}>Thử lại</button></div> : null}
       {state.status === 'ready' && state.partial ? <div className="error-banner" role="status">Tiến độ có thể chưa đầy đủ; nội dung bài học vẫn dùng dữ liệu đã xuất bản.</div> : null}
       {state.status === 'ready' && visible.length === 0 ? <div className="listening-state"><p>Chưa có bài học ở trạng thái này.</p></div> : null}
-      {visible.length ? <div className="listening-lessons-grid">
-        {visible.map((lesson) => {
-          const statusValue = lessonState(lesson);
-          const percent = lesson.formCount ? Math.round((lesson.completed / lesson.formCount) * 100) : 0;
-          return <a className="listening-lesson-card" href={listeningLessonHref(programmePath, lesson.id, { filter })} onClick={rememberScroll} key={lesson.id}>
-            <div className="listening-lesson-card__top"><span>Bài {lesson.sequence}</span><em data-state={statusValue}>{statusValue === 'completed' ? 'Đã xong' : statusValue === 'in_progress' ? 'Đang học' : 'Mới'}</em></div>
-            <h2>{lesson.title}</h2>
-            <p>{lesson.instructions || lesson.outcomes[0] || 'Luyện nghe theo nội dung và mục tiêu của bài.'}</p>
-            <div className="listening-programme-card__progress" role="progressbar" aria-label={`Tiến độ ${lesson.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span style={{ width: `${percent}%` }} /></div>
-            <footer><span>{lesson.completed}/{lesson.formCount} bài nghe · {lesson.independentCompleted} độc lập</span><strong>Mở bài →</strong></footer>
-          </a>;
-        })}
-      </div> : null}
+      {visible.length ? <>
+        <p className="listening-mode-note">Tự làm không đối chiếu: số bài đã nộp xong mà không mở đối chiếu từng câu trong lúc làm.</p>
+        <div className="listening-lessons-grid">
+          {visible.map((lesson) => {
+            const statusValue = lessonState(lesson);
+            const percent = lesson.formCount ? Math.round((lesson.completed / lesson.formCount) * 100) : 0;
+            return <a className="listening-lesson-card" href={listeningLessonHref(programmePath, lesson.id, { filter })} onClick={rememberScroll} key={lesson.id}>
+              <div className="listening-lesson-card__top"><span>Bài {lesson.sequence}</span><em data-state={statusValue}>{statusValue === 'completed' ? 'Đã xong' : statusValue === 'in_progress' ? 'Đang học' : 'Mới'}</em></div>
+              <h2>{lesson.title}</h2>
+              <p>{lesson.instructions || lesson.outcomes[0] || 'Luyện nghe theo nội dung và mục tiêu của bài.'}</p>
+              <div className="listening-programme-card__progress" role="progressbar" aria-label={`Tiến độ ${lesson.title}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span style={{ width: `${percent}%` }} /></div>
+              <footer><span>{lesson.completed}/{lesson.formCount} bài nghe · {lesson.independentCompleted} tự làm không đối chiếu</span><strong>Mở bài →</strong></footer>
+            </a>;
+          })}
+        </div>
+      </> : null}
 
-    </main>
+    </ShellTag>
   );
 }

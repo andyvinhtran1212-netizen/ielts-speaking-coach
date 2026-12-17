@@ -255,7 +255,7 @@ check('điều hướng sang trang luyện tập kèm session_id',
 // ── 5. Modal chủ đề ─────────────────────────────────────────────────────────
 await page.goto(BASE + ROUTE, { waitUntil: 'domcontentloaded' });
 await page.waitForTimeout(400);
-await page.locator('#grammar-cta-start').click();
+await page.locator('#history-empty-start').click();
 await page.waitForTimeout(800);
 check('modal mở được', await page.locator('#topic-modal').evaluate((el) => el.classList.contains('open')));
 check('phụ đề modal nêu đúng Part',
@@ -298,7 +298,7 @@ if (qualified) {
     await page.locator('#prac-custom-q').inputValue()===cue && sessionPostCount===beforePreparationRestore);
 } else {
   check('Unqualified Speaking browser announces unsaved while keeping the current cue editable',
-    (await page.locator('#speaking-draft-notice').innerText()).includes('chưa được lưu')
+    (await page.locator('#speaking-draft-notice').innerText()).includes('chưa lưu được nháp')
       && await page.locator('#prac-custom-q').inputValue()===cue
       && await page.locator('#prac-custom-q').isEnabled()
       && sessionPostCount===beforePreparationRestore);
@@ -321,7 +321,7 @@ for (const theme of ['light','dark']) {
 // controls. Check native Tab/Enter rather than invoking its handler through DOM.
 await page.locator('#prac-custom-q').fill(cue);
 await page.locator('#tab-practice [data-action="back-to-dashboard"]').click();
-await page.locator('#grammar-cta-start').click();
+await page.locator('#history-empty-start').click();
 await page.locator('#tab-custom').click();
 await page.locator('#topic-custom-input').fill('  modal topic  ');
 await page.locator('#tab-myq').click();
@@ -332,7 +332,7 @@ check('Modal exposes draft status and discard inside its focus boundary',
     && await page.locator('#speaking-modal-draft-notice').isVisible()
     && !(await page.locator('#speaking-draft-controls').isVisible())
     && await discard.isDisabled()
-    && (await page.locator('#speaking-modal-draft-notice').innerText()).includes(qualified ? 'đã được lưu' : 'chưa được lưu'));
+    && (await page.locator('#speaking-modal-draft-notice').innerText()).includes(qualified ? 'đã được lưu' : 'chưa lưu được nháp'));
 await page.locator('#modal-close').focus();
 await page.keyboard.press('Shift+Tab'); // existing dialog trap wraps to Confirm
 await page.keyboard.press('Shift+Tab'); // previous visible button is modal discard

@@ -36,8 +36,9 @@ def test_gist_calls_and_logs_configured_model(monkeypatch, model):
         assert "temperature" not in calls[0]
         assert calls[0]["extra_body"] == {"thinking": {"type": "disabled"}}
     else:
-        assert calls[0]["temperature"] == 0.3
-        assert "extra_body" not in calls[0]
+        # anthropic>=1 removed the kwarg; the older model gets it in the request body.
+        assert calls[0]["extra_body"] == {"temperature": 0.3}
+        assert "temperature" not in calls[0]
 
 
 def test_gist_refusal_uses_existing_keyword_fallback(monkeypatch):

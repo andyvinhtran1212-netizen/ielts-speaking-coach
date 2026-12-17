@@ -94,5 +94,8 @@ Review lại 23/11 (delta): R150-1 đã sửa (#2518 `7ffe3cd5`, #2528 `dfae1e2d
 
 ## Release evidence
 
-- Staging SHA and checks: PENDING.
-- Production verification: N/A cho tới khi một spec trình bật cờ.
+- Local verification (`origin/staging` @ `462a5bef23ab`, 03/12/2026; T001–T004 đã merge qua #2507/#2517/#2518/#2528/#2586/#2651/#2659/#2851/#2873, T004a còn mở):
+  - `node --test` (`exam-room-*.test.mjs` + `writing-draft*.test.mjs`): `89/89` passed (`0` failed, `0` skipped).
+  - Vitest `0066..0073` (`25/25` files, kèm `library-frame.test.tsx` = `26/26`): `458/458` passed (`452/452` cho riêng `0066..0073`, `0` failed).
+- Staging SHA and checks: PENDING (chờ bật cờ `exam_room` / nghiệm thu `NT` qua các spec trình 0067–0073).
+- Production verification: PENDING (N/A cho tới khi một spec trình bật production).

@@ -54,12 +54,38 @@ logger = logging.getLogger(__name__)
 
 TRACES_SAMPLE_RATE = 0.05
 
+
 ALLOWED_REQUEST_HEADERS = frozenset({
     "accept", "accept-language", "content-length", "content-type", "host",
     "origin", "user-agent", "x-request-id",
 })
+# SDK 3.x replaced send_default_pii / include_local_variables with data_collection,
+# whose defaults collect user identity, bodies, cookies and query strings. Turn
+# every collector off except the header allowlist (see ALLOWED_REQUEST_HEADERS).
+DATA_COLLECTION = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {"request": {"mode": "allowlist", "terms": sorted(ALLOWED_REQUEST_HEADERS)}},
+    "http_bodies": [],
+    "url_query_params": {"mode": "off"},
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "stack_frame_variables": False,
+}
 # Span/breadcrumb data keys that carry a query string or fragment verbatim.
 _QUERY_DATA_KEYS = frozenset({"http.query", "http.fragment", "url.query", "url.fragment"})
+
+# Span attributes that carry a query string, fragment, client address, user or
+# cookie data (SDK 3.x span attributes use OpenTelemetry semantic-convention keys).
+_SPAN_DROP_KEYS = frozenset({
+    "url.query", "url.fragment", "http.query", "http.fragment", "http.request.body",
+    "client.address", "client.port", "user.id", "user.email", "user.name",
+    "user.ip_address", "http.request.cookies", "http.request.env",
+})
+_SPAN_DROP_PREFIXES = ("user.", "http.request.cookie", "http.request.env")
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
@@ -152,6 +178,38 @@ def _scrub_event(event: dict) -> dict:
     return _scrub(event)
 
 
+def _drop_telemetry(_item: Any, _hint: Any = None) -> None:
+    """``before_send_log`` / ``before_send_metric``: nothing bypasses scrubbing."""
+    return None
+
+
+def before_send_span(span: dict, hint: dict | None = None) -> dict:
+    """Scrub a streamed span (SDK 3.x has no transactions; spans carry the
+    request URL, headers and client data the 2.x transaction event held).
+
+    A span cannot be dropped here, only rewritten (name and attributes). Listening
+    spans keep a fixed envelope, as ``before_send`` does for events.
+    """
+    try:
+        from urllib.parse import unquote
+        name = str(span.get("name") or "")
+        attributes = span.get("attributes") or {}
+        raw = [name] + [str(v) for v in attributes.values() if isinstance(v, (str, list))]
+        if any("/listening" in unquote(text).lower() for text in raw):
+            return {**span, "name": "Listening request", "attributes": {}}
+        kept = {}
+        for key, value in attributes.items():
+            if key in _SPAN_DROP_KEYS or key.startswith(_SPAN_DROP_PREFIXES):
+                continue
+            header = key.removeprefix("http.request.header.")
+            if header != key and header.lower() not in ALLOWED_REQUEST_HEADERS:
+                continue
+            kept[key] = _scrub(value)
+        return {**span, "name": scrub_text(name), "attributes": kept}
+    except Exception:  # noqa: BLE001 — never ship an unscrubbed span
+        return {**span, "name": "redacted", "attributes": {}}
+
+
 def mark_handled(exc: BaseException) -> None:
     """Keep ``exc`` out of Sentry: the app answered it with a mapped status.
 
@@ -239,24 +297,33 @@ def init_sentry(dsn: str | None, env: Mapping[str, str] | None = None,
         from sentry_sdk.integrations.fastapi import FastApiIntegration
         from sentry_sdk.integrations.logging import LoggingIntegration
         from sentry_sdk.integrations.starlette import StarletteIntegration
+        from sentry_sdk.integrations.unraisablehook import UnraisablehookIntegration
 
         environment = resolve_environment(env)
         sentry_sdk.init(
             dsn=dsn,
             environment=environment,
             release=(env.get("RAILWAY_GIT_COMMIT_SHA") or "").strip() or None,
-            send_default_pii=False,
-            include_local_variables=False,
+            data_collection=DATA_COLLECTION,
+            attach_stacktrace=False,
             max_request_body_size="never",
             traces_sample_rate=TRACES_SAMPLE_RATE,
             before_send=before_send,
-            before_send_transaction=before_send,
+            before_send_span=before_send_span,
+            # No Sentry Logs / Metrics API use is audited: drop any that appear.
+            before_send_log=_drop_telemetry,
+            before_send_metric=_drop_telemetry,
             before_breadcrumb=before_breadcrumb,
             auto_enabling_integrations=False,
+            disabled_integrations=[UnraisablehookIntegration],
             integrations=[
                 StarletteIntegration(),
                 FastApiIntegration(),
-                LoggingIntegration(level=logging.WARNING, event_level=logging.ERROR),
+                # SDK 3.x: ``level`` starts a separate Sentry Logs stream that
+                # ``before_send`` / ``before_breadcrumb`` never see; the 2.x
+                # meaning of ``level`` is now ``breadcrumb_level``.
+                LoggingIntegration(level=None, breadcrumb_level=logging.WARNING,
+                                   event_level=logging.ERROR),
             ],
         )
     except Exception as exc:  # noqa: BLE001 — reporting must never stop startup

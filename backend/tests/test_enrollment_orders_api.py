@@ -149,6 +149,15 @@ def test_vietqr_payload_is_null_when_the_real_builder_rejects_the_settings():
     assert eo._vietqr_payload(_cfg(), 0, "AVER-7K2QXM") is None
 
 
+def test_vietqr_payload_is_null_when_the_bank_settings_are_missing():
+    """No bank BIN or account configured (the default): null, never an error."""
+    pytest.importorskip("services.vietqr")
+    assert eo._vietqr_payload(_cfg(bank_bin=""), 1990000, "AVER-7K2QXM") is None
+    assert eo._vietqr_payload(_cfg(account_no=""), 1990000, "AVER-7K2QXM") is None
+    order = {"status": "awaiting_transfer", "tuition_vnd": 1990000, "order_code": "AVER-7K2QXM"}
+    assert eo.build_transfer(order, _cfg(account_no="")) is None
+
+
 def test_vietqr_signature_mismatch_surfaces_instead_of_a_silent_null(monkeypatch):
     """A builder whose keywords differ (the memo=/note= drift) raises TypeError,
     which must not be swallowed into vietqr_payload = null."""

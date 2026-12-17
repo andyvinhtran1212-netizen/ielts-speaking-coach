@@ -5,28 +5,22 @@ import { Suspense } from 'react';
 import { VocabUnitLesson } from './vocab-unit-lesson';
 
 export const metadata: Metadata = {
-  title: 'Learning Unit — Vocab Curated',
+  title: 'Bài học từ vựng — Lộ trình từ vựng',
   robots: { index: false, follow: false },
 };
 
-async function VocabUnitRoute({ params }: { params: Promise<{ unitSlug: string }> }) {
+export default async function VocabUnitPage({ params }: { params: Promise<{ unitSlug: string }> }) {
   const { unitSlug } = await params;
   return (
     <>
       {/* @ts-ignore custom element được đăng ký bởi AuthedShell. */}
       <aver-chrome active="vocabulary" />
       <main className="vc-shell">
-        <header className="vc-topbar"><Link href="/vocabulary/learn">← Vocab Curated</Link><Link href="/vocabulary">Reference Wiki</Link></header>
-        <VocabUnitLesson unitSlug={unitSlug} />
+        <header className="vc-topbar"><Link href="/vocabulary/learn">← Lộ trình từ vựng</Link><Link href="/vocabulary">Từ điển từ vựng</Link></header>
+        <Suspense fallback={<section className="vc-state" role="status">Đang mở bài học từ vựng…</section>}>
+          <VocabUnitLesson unitSlug={unitSlug} />
+        </Suspense>
       </main>
     </>
-  );
-}
-
-export default function VocabUnitPage({ params }: { params: Promise<{ unitSlug: string }> }) {
-  return (
-    <Suspense fallback={<main className="vc-shell"><section className="vc-state" role="status">Đang mở learning unit…</section></main>}>
-      <VocabUnitRoute params={params} />
-    </Suspense>
   );
 }

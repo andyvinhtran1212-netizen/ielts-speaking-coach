@@ -106,7 +106,7 @@ export function relaxSuggestions(f, relaxed, topicLabel) {
   if (f.chude) add('chude', `Bỏ chủ đề “${topicLabel || f.chude}”`);
   if (f.q) {
     const kept = describeFilters(rest('q'), topicLabel);
-    add('q', kept ? `Xoá chữ “${f.q}”, giữ ${kept}` : `Xoá chữ “${f.q}”`);
+    add('q', kept ? `Xóa chữ “${f.q}”, giữ ${kept}` : `Xóa chữ “${f.q}”`);
   }
   return lines;
 }

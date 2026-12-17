@@ -115,6 +115,23 @@ describe('whenGlobalReady', () => {
       { timeoutMs: 500, stepMs: 50, now: c.now, sleep: c.sleep, report: () => {} });
     assert.ok(c.now() <= 550, `dừng đúng hạn, dừng ở ${c.now()}ms`);
   });
+
+  test('hủy qua AbortSignal dừng ngay timer thật và không báo lỗi', async () => {
+    const ac = new AbortController();
+    const errors = [];
+    const started = Date.now();
+    const pending = whenGlobalReady(() => false, 'AbortedWidget', {
+      timeoutMs: 10000,
+      stepMs: 5000,
+      signal: ac.signal,
+      report: (m) => errors.push(m),
+    });
+    setTimeout(() => ac.abort(), 15);
+    const ok = await pending;
+    assert.equal(ok, false);
+    assert.deepEqual(errors, []);
+    assert.ok(Date.now() - started < 1000, 'phải thoát ngay khi AbortSignal hủy');
+  });
 });
 
 describe('trang bài Grammar dùng bản chờ, không kiểm-một-lần', () => {

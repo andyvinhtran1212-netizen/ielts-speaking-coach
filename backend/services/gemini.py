@@ -178,6 +178,8 @@ async def _gemini_generate(prompt: str, *, _retry: bool = True,
       2. Retry once on JSONDecodeError before giving up
     """
     logger.debug("[gemini] calling model=%s retry_allowed=%s", _MODEL_NAME, _retry)
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("question_generation")
 
     try:
         # Mục 9 (B4): a hung Gemini request must not block question generation

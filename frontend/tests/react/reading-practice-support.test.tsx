@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -64,7 +64,7 @@ it('reveals an authored sentence and highlights exact equivalents in both direct
   expect([...view.container.querySelectorAll('.rp-source-phrase.is-highlighted')].map((node) => node.textContent).join('').replace(/\s+/g, ' ')).toBe('graze their cattle');
   expect(within(panel).getByRole('button', { name: 'cho gia súc của mình ăn cỏ tương ứng với graze their cattle' }).getAttribute('aria-pressed')).toBe('true');
   expect(view.container.querySelector('.rv-passage__body strong, .rv-passage__body em')).toBeTruthy();
-  expect(screen.getByRole('link', { name: /Skill Practice/ }).getAttribute('href')).toBe('/reading/skill?skill=detail&q=colour&batches=2');
+  expect(screen.getByRole('link', { name: /Luyện theo dạng/ }).getAttribute('href')).toBe('/reading/skill?skill=detail&q=colour&batches=2');
 });
 it('preserves selection and prioritises inflected glossary lookup', async () => {
   const view = render(<ReadingDetail library="skill" slug={commons.slug} />);
@@ -113,4 +113,23 @@ it('displays matching options and preserves a noncontiguous authored question nu
   const select = await screen.findByRole('combobox', { name: 'Câu 7' });
   fireEvent.change(select, { target: { value: 'ii' } }); expect((select as HTMLSelectElement).value).toBe('ii');
   expect(screen.getByText('7. Magellan’s surviving crew …')).toBeTruthy();
+});
+it('aborts AverFeedback global polling cleanly on unmount without timer or console leaks', async () => {
+  const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+  const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const view = render(<ReadingDetail library="skill" slug={commons.slug} />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'A. Option A' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'C. Option C' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra', exact: true }));
+  await screen.findByRole('button', { name: 'Xem căn cứ trong bài' });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const clearsBeforeUnmount = clearSpy.mock.calls.length;
+  view.unmount();
+  expect(clearSpy.mock.calls.length).toBeGreaterThan(clearsBeforeUnmount);
+  const pollCallsAtUnmount = timeoutSpy.mock.calls.filter(([, ms]) => ms === 50).length;
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const pollCallsAfterUnmount = timeoutSpy.mock.calls.filter(([, ms]) => ms === 50).length;
+  expect(pollCallsAfterUnmount).toBe(pollCallsAtUnmount);
+  expect(errorSpy).not.toHaveBeenCalled();
 });

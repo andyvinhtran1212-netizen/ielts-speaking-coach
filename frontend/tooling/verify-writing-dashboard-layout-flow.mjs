@@ -178,6 +178,9 @@ try {
                 return route.fulfill(json({ enabled: true, prompts: [{ id: 'prompt-1', title: 'Fixture prompt',
                   prompt_text: 'Discuss learning English.', task_type: 'task2' }] }));
               }
+              if (url.pathname === '/api/writing/self-practice/eligibility') {
+                return route.fulfill(json({ enabled: false, eligible: false, limit: 3, used: 0, remaining: 3 }));
+              }
               if (url.pathname === '/api/writing/tips') return route.fulfill(json({ tips: Array.from({ length: 30 }, (_, i) => ({
                 id: `layout-tip-${i}`, title: `Fixture tip ${i}`, body_markdown: 'Synthetic tip body.',
                 task_type: 'task_2', content_type: 'tip', type_data: {},

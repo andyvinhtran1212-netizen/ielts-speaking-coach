@@ -1,6 +1,7 @@
 const LANES = new Set(['grading', 'graded', 'reviewed', 'delivered', 'all', 'mock']);
 const STATUSES = new Set(['pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed']);
 const INSTRUCTOR_VIEWS = new Set(['all_active', 'queued', 'my_claims', 'delivered']);
+const SELF_PRACTICE_MODES = new Set(['all', 'only', 'exclude']);
 const text = (value) => typeof value === 'string' ? value.trim() : '';
 const flag = (value) => value === true || value === '1';
 const field = (raw, ...names) => {
@@ -22,6 +23,9 @@ export function normalizeWritingQueueContext(raw = {}) {
   let lane = mock ? 'mock' : hasStatus && (requested === '' || requested === 'all') ? 'all' : requested || 'graded';
   if (!LANES.has(lane)) lane = 'graded';
   const requestedStatus = text(field(raw, 'queueStatus', 'queue_status'));
+  const rawSp = text(field(raw, 'selfPractice', 'self_practice'));
+  const selfPractice = lane === 'mock' ? 'all'
+    : (rawSp === 'true' ? 'only' : rawSp === 'false' ? 'exclude' : (SELF_PRACTICE_MODES.has(rawSp) ? rawSp : 'all'));
   return {
     lane,
     page: pageNumber(field(raw, 'page')),
@@ -30,6 +34,7 @@ export function normalizeWritingQueueContext(raw = {}) {
     overdue: flag(field(raw, 'overdue')),
     embed: flag(field(raw, 'embed')),
     queueStatus: lane === 'mock' && STATUSES.has(requestedStatus) ? requestedStatus : '',
+    ...(selfPractice !== 'all' ? { selfPractice } : {}),
     query: text(field(raw, 'query', 'q')).slice(0, 100),
   };
 }
@@ -43,6 +48,7 @@ export function writingQueueSearch(raw = {}) {
   if (context.overdue) params.set('overdue', '1');
   if (context.embed) params.set('embed', '1');
   if (context.queueStatus) params.set('queue_status', context.queueStatus);
+  if (context.selfPractice && context.selfPractice !== 'all') params.set('self_practice', context.selfPractice);
   if (context.query) params.set('q', context.query);
   if (context.page > 1) params.set('page', String(context.page));
   if (context.pageSize !== 25) params.set('page_size', String(context.pageSize));

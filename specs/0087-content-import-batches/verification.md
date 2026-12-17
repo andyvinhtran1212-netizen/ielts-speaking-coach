@@ -10,8 +10,9 @@ sang `PASS`/`MANUAL`/`N/A` theo mẫu ở `specs/_templates/verification.md`.
 | --- | --- | --- |
 | FR-160 | kind=test; ref=planned in G09-T36, G09-T37; staging journey per gói mục 9 | PENDING |
 | FR-161 | kind=test; ref=planned in G09-T36, G09-T37; staging journey per gói mục 9 | PENDING |
-| FR-162 | kind=test; ref=planned in G09-T36, G09-T37; staging journey per gói mục 9 | PENDING |
-| FR-163 | kind=test; ref=planned in G09-T36, G09-T37; staging journey per gói mục 9 | PENDING |
+| FR-162 | kind=test; ref=planned in G09-T36, G09-T37b; staging journey per gói mục 9 | PENDING |
+| FR-163 | kind=test; ref=planned in G09-T36, G09-T37b; staging journey per gói mục 9 | PENDING |
+| FR-164 | kind=test; ref=planned in G09-T36; pytest item_kind/item_id & dry-run diff/flag contract across 4 skills | PENDING |
 
 ## Release evidence
 

@@ -1,14 +1,16 @@
 ---
 id: COURSETESTRELEASE-0082
 title: Course test results stay sealed on every learner read path until a teacher releases them at a chosen level, unless the test returns results on submit
-status: draft
+status: approved
 risk: critical
 owner: product
 ---
 
 # Course test results stay sealed on every learner read path until a teacher releases them at a chosen level, unless the test returns results on submit
 
-Status: **draft** — soạn ngày 18/11/2026 cho nhiệm vụ `G11-T04` (đợt A, thương mại hoá 2026-11), từ `docs/proposals/commercialization-2026-11/GOI-11-bo-sung-quyet-dinh-20261117.md` và `00-QUY-UOC-CHUNG.md` mục 2 (bản trên `staging` sau PR #2331). Chưa dòng mã nào chạy theo spec này; mọi hợp đồng kỹ thuật là đề xuất đã kiểm trên giấy (BAN-GIAO mục 7). Chỉ anh Andy duyệt; khi duyệt, câu trả lời ghi vào `approval-decision.md` cùng thư mục, nguyên văn kèm thời điểm, và `status` đổi sang `approved`. Số spec lấy từ sổ cấp số ở `01-KE-HOACH-TONG.md` mục 6; migration 473, 474 (475, 476 hoãn) trong dải GOI-11 (470–479).
+Status: **approved** (anh Andy, 02/12/2026 14:09 giờ VN; nguyên văn trong [`approval-decision.md`](approval-decision.md)). Trước đó là **draft** — soạn ngày 18/11/2026 cho nhiệm vụ `G11-T04` (đợt A, thương mại hoá 2026-11), từ `docs/proposals/commercialization-2026-11/GOI-11-bo-sung-quyet-dinh-20261117.md` và `00-QUY-UOC-CHUNG.md` mục 2 (bản trên `staging` sau PR #2331). Chưa dòng mã nào chạy theo spec này; mọi hợp đồng kỹ thuật là đề xuất đã kiểm trên giấy (BAN-GIAO mục 7). Chỉ anh Andy duyệt; khi duyệt, câu trả lời ghi vào `approval-decision.md` cùng thư mục, nguyên văn kèm thời điểm, và `status` đổi sang `approved`. Số spec lấy từ sổ cấp số ở `01-KE-HOACH-TONG.md` mục 6; migration 473, 474 (475, 476 hoãn) trong dải GOI-11 (470–479).
+
+**Sửa đổi 1 (02/12/2026, phiếu H95, theo báo cáo verifier độc lập `VERIFIER-SPEC-0082.md`):** thêm FR-097–FR-102 (xuất dữ liệu tài khoản và năm đường đọc học viên còn thiếu), sửa thứ tự khoá, chữ ký và quyền của hàm công bố, điều kiện chặn khi deploy, trạng thái đợt đầu, và ba câu hỏi mở #19–#21 (xoá tài khoản, hẹn giờ khi thông báo tắt, bằng chứng KP). Phần đổi này **đã được anh Andy duyệt lại lúc 11:30Z 02/12** ("duyệt spec 0082 sửa đổi: #21 chọn (a), #22 như đề nghị", nguyên văn trong `approval-decision.md`); #19 và #20 đã trả lời lúc 08:08Z, #21 chọn (a), #22 như đề nghị. Không còn câu hỏi mở của sửa đổi này.
 
 ## Tóm tắt (tiếng Việt)
 
@@ -138,12 +140,12 @@ Hiện trạng repo mà gói đã đọc (staging @ 93c7085):
 
 - **FR-060:** Chỉ bài giao `skill='course'` có `content_config.completion_mode='single_attempt'` mới có chế độ trả điểm. Cột `result_release_mode ∈ {immediate, teacher_release}`; NULL = mọi bài giao đã có trước gói này, hành xử đúng như `immediate`.
 - **FR-061:** Mức hiển thị: `score` (số câu đúng/tổng và tỉ lệ), `score_correctness` (thêm kết quả theo buổi và từng câu đúng/sai), `full` (thêm đáp án đúng, lời giải, phương án nhiễu). Không band ở mọi mức.
-- **FR-062:** Trạng thái một học viên với một bài, do máy chủ tính: `not_open` → `open` → `in_progress` → (`awaiting_release` chỉ ở chế độ công bố) → `released`; nhánh `absent` (đóng mà chưa bắt đầu); cờ `late_minutes` khi nộp sau hạn trong khoảng cho nộp trễ; làm bù/làm lại tạo lượt mới (bài giao mới nối `retake_of`). Bảng chuyển ở 5.5.3. Nhánh `absent`, `late_minutes` và lượt làm bù/làm lại thuộc phần hoãn.
+- **FR-062:** Trạng thái một học viên với một bài, do máy chủ tính: `not_open` → `open` → `in_progress` → (`awaiting_release` chỉ ở chế độ công bố) → `released`; nhánh `absent` (đóng mà chưa bắt đầu); cờ `late_minutes` khi nộp sau hạn trong khoảng cho nộp trễ; làm bù/làm lại tạo lượt mới (bài giao mới nối `retake_of`). Bảng chuyển ở 5.5.3. Nhánh `absent`, `late_minutes` và lượt làm bù/làm lại thuộc phần hoãn; trong đợt đầu `absent` không bao giờ được trả và các trường tương ứng nhận giá trị cố định ghi ở `plan.md` 5.5.3.
 - **FR-063:** Ở chế độ `teacher_release`, trước khi bản ghi của học viên có mức công bố, **mọi** phản hồi máy chủ cho học viên đó không chứa: `score`, `correct`, `total` (số câu đúng), `pct`, `passed_at` có nghĩa điểm, `is_correct`, `answer`, `accept`, `explain`, `why_wrong`, `total_correct`, `total_wrong`, `accuracy`, kết quả theo buổi, lịch sử lượt có điểm, bằng chứng KP. Chỉ được trả: trạng thái, thời điểm nộp, số câu đã làm/bỏ trống, thời lượng, giờ công bố dự kiến.
 - **FR-064:** Ở mức `score` chỉ thêm `correct`, `total`, `pct`; ở `score_correctness` thêm `is_correct` từng câu và bảng theo buổi; ở `full` thêm đáp án và lời giải **nhưng** vẫn theo luật mở đáp án của bài một lượt (0046 FR-011: sau hạn hoặc khi cả lớp đã nộp) để học viên nộp trước không chuyển đáp án cho bạn chưa làm (mục 10 câu 14).
 - **FR-065:** Không có đường đọc thẳng nào bỏ qua cổng: học viên dùng JWT của mình gọi `GET /rest/v1/quiz_attempts` và `GET /rest/v1/quiz_sessions` nhận lỗi quyền hoặc rỗng.
 - **FR-066:** Công bố ghi theo từng học viên: thời điểm, người công bố, mức, nguồn (`manual_class`, `manual_learner`, `schedule`), nhận xét (tuỳ chọn). Mức chỉ nâng, không hạ, không thu hồi; công bố lặp cùng mức là no-op.
-- **FR-067:** Hẹn giờ là lệnh công bố cả lớp ở một mức: tới giờ, mọi bài **đã nộp lúc đó** mà chưa có mức ≥ mức hẹn được công bố; bài nộp sau giờ hẹn chờ công bố tay (mục 10 câu 15). Huỷ hoặc đổi hẹn được tới trước giờ.
+- **FR-067:** Hẹn giờ là lệnh công bố cả lớp ở một mức: tới giờ, mọi bài **đã nộp lúc đó** (đã commit với `submitted_at` không sau giờ hẹn vào lúc job chạy; định nghĩa ở `plan.md` 5.5.7) mà chưa có mức ≥ mức hẹn được công bố; bài nộp hoặc commit sau lần chạy chờ công bố tay và được đếm riêng trong `tally` (mục 10 câu 15). Huỷ hoặc đổi hẹn được tới trước giờ.
 - **FR-068:** Mỗi lần công bố hoặc nâng mức cho một học viên sinh đúng một thông báo `course_test_released` (A) và, nếu học viên bật thư "Bài đã chấm xong", gộp vào thư tổng hợp.
 - **FR-069:** `result_release_mode` khoá sau bài nộp đầu tiên của bài giao: đổi sau đó → 409 `release_mode_locked`, không đổi gì (máy chủ và trigger CSDL).
 - **FR-070:** Chế độ `immediate`: nộp xong (hoặc hết giờ tự nộp) là `released` mức `full` như hôm nay; không ghi dòng công bố; luật mở đáp án 0046 vẫn áp nếu 0046 đã có.
@@ -165,7 +167,7 @@ Mỗi đường đọc ở bảng 5.5.5 là một FR con (G11-T04 yêu cầu), �
 - **FR-087:** Đường đọc `GET /api/quiz/mistakes` (`student_mistakes`): khi cổng `result_gate` áp và mức đã công bố thấp hơn mức cần, không có dòng của bài bị gate (đang dùng `_sealed_course_session_ids`, mở rộng hàm đó gọi `result_gate`).
 - **FR-088:** Đường đọc `GET /api/class/my-assignments`, `GET /api/class/me` (`_decorate`): khi cổng `result_gate` áp và mức đã công bố thấp hơn mức cần, `score`, `passed_at` = `null`; thêm khối `course_test` (5.5.6).
 - **FR-089:** Đường đọc `GET /api/student/today` (G07) (`services/student_today.py`): khi cổng `result_gate` áp và mức đã công bố thấp hơn mức cần, dùng khối `course_test`, không đọc `score` thô.
-- **FR-090:** Đường đọc `GET /api/me/kp-mastery`, `/api/me/roadmap` (`backend/routers/kp.py`): khi cổng `result_gate` áp và mức đã công bố thấp hơn mức cần, không ghi bằng chứng KP từ hàng của bài một lượt (0046 FR-019); CHƯA KIỂM nơi ghi: `grep -n "_record_quiz_kp_evidence" backend/services/quiz_service.py` (dòng 2961).
+- **FR-090:** Đường đọc `GET /api/me/kp-mastery`, `/api/me/roadmap` (`backend/routers/kp.py`): khi cổng `result_gate` áp và mức đã công bố thấp hơn mức cần, không ghi bằng chứng KP từ hàng của bài một lượt (0046 FR-019); CHƯA KIỂM nơi ghi: `grep -n "_record_quiz_kp_evidence" backend/services/quiz_service.py` (tìm theo tên hàm). Phạm vi sau khi công bố là câu hỏi mở #21; mặc định tạm: theo 0046 FR-019, **không ghi** cho mọi dòng của item `single_attempt`, không hoãn tới lúc công bố.
 
 Các yêu cầu thêm theo SA-2354-R1 (P2-1, P2-2):
 
@@ -175,6 +177,15 @@ Các yêu cầu thêm theo SA-2354-R1 (P2-1, P2-2):
 - **FR-094:** Hai học viên cùng bài `teacher_release` chưa công bố, một đậu và một trượt, nhận mã HTTP và JSON giống hệt nhau trên mọi đường đọc của học viên (sau khi bỏ trường định danh và giờ).
 - **FR-095:** Bảng `course_result_releases` bật và ép RLS, không có policy cho client, `anon`/`authenticated` không có quyền nào; migration 473 tự kiểm các điều này và dừng nếu sai.
 - **FR-096:** Bốn hàm của migration 474 là `SECURITY DEFINER` với `search_path` cố định, chỉ `service_role` gọi được; người thực hiện lấy từ JWT đã kiểm ở router, và hàm kiểm lại người đó là admin hoặc giáo viên của đúng lớp.
+
+Các yêu cầu thêm theo verifier độc lập 02/12/2026 (sửa đổi 1, phiếu H95):
+
+- **FR-097:** Xuất dữ liệu tài khoản (`POST/GET /api/account/data-export`, `account_export.collect_rows`): với dòng của item/phiên thuộc bài `teacher_release` mà học viên chưa được công bố đủ mức, bản xuất không chứa `score`, `mastery`, `is_correct`, `total_correct`, `total_wrong`, `accuracy`, bằng chứng KP; bản xuất ghi `withheld_until_released: true` cho các dòng đó. Dữ liệu khác của học viên vẫn xuất đủ.
+- **FR-098:** `POST /api/class/assignments/{item_id}/start`: khối trả `course_action`, `review_only`, `expiry_pending` tuân FR-091.
+- **FR-099:** `GET /api/student/assigned`: dùng `course_test.state` làm nguồn duy nhất của trạng thái bài kiểm tra; bài chưa công bố không rơi vào nhóm "đã trả bài" và không lộ đậu/trượt.
+- **FR-100:** `GET /api/quiz/banks/{bank_id}/resume` và `POST /api/quiz/sessions`: không trả `quiz_word_stats.correct_count`/`wrong_count` của phiên thuộc bài bị gate khi chưa công bố mức `score`.
+- **FR-101:** `GET /api/quiz/banks/{bank_id}/course-timer`: phản hồi không chứa trường điểm hay đúng/sai ở mọi trạng thái chưa công bố.
+- **FR-102:** `_decorate` và `_progress_summary` (`class_student.py`): `course_action`, bộ lọc danh sách theo `course_action` và số đếm đạt/chưa đạt không tách đậu/trượt của bài bị gate khi chưa công bố mức `score`.
 
 ## Acceptance scenarios
 
@@ -211,7 +222,7 @@ Bảng vướng mắc của gói (mục 7):
 | G09-T30 cần API phần E trước khi có | G09 báo dừng ở T30 | Ưu tiên T21 → T23; `tally` mở rộng nằm trong T23 | — |
 | Học viên có nhiều hồ sơ `students` | bộ đếm quá hạn thiếu/thừa | Gộp mọi hồ sơ theo `user_id` | Không rõ hồ sơ nào là "đang học" → hỏi |
 | Cổng kích hoạt chặn route thông báo | 403 cho người chưa kích hoạt | Thêm vào `ACTIVATION_EXEMPT_ROUTES` kèm lý do | Muốn miễn trừ route có ghi dữ liệu ngoài `read`/`read-all`/prefs → hỏi |
-| Cron chưa có trên Railway | thông báo không sinh, thư không đi | Chạy tay `python -m scripts.notification_sweep`; báo "đã có ở nhánh, chưa chạy định kỳ" | — |
+| Cron chưa có trên Railway | thông báo không sinh, thư không đi; với hẹn giờ công bố: `release-schedule` trả 409 `scheduler_not_running` (không im lặng) | Chạy tay `python -m scripts.notification_sweep`, và chạy tay job `course_release_schedule`; báo "đã có ở nhánh, chưa chạy định kỳ" | — |
 | hai phiên thực thi sửa `aver-chrome.js`, `next.config.ts`, `grammar_learning_blocks.py` | xung đột merge | Theo thứ tự 01 mục 3; phiên sau rebase | — |
 | Tờ thiết kế và yêu cầu 17/11 khác nhau | ví dụ dải nhắc giữa bài thi | Theo yêu cầu 17/11, ghi chỗ khác trong PR | Mục 10 có câu tương ứng chưa trả lời và hành vi khó đổi về sau → hỏi |
 | Test gọi mạng | `tests/test_suite_makes_no_live_calls.py` đỏ | Resend, Supabase qua giả | — |
@@ -242,3 +253,7 @@ Câu hỏi của gói (mục 10) thuộc phần này; mỗi câu có mặc đị
 | 16 | **ĐÃ TRẢ LỜI 17/11** — nộp trễ và làm bù/làm lại để đợt sau | — | T25, T26 hoãn |
 | 17 | Nhận xét khi công bố: một nhận xét chung cho các học viên được chọn hay từng người một? | Theo lần công bố (chung cho nhóm được chọn), sửa từng người bằng cách công bố riêng | Theo lần công bố |
 | 18 | Bài tập theo buổi (chế độ làm đến khi đạt) có cần chế độ công bố không? | Không | Không |
+| 19 | **Xoá tài khoản học viên đã được công bố điểm** (verifier C2) | — | **ĐÃ TRẢ LỜI 02/12 (08:08Z)** — "giữ ON DELETE RESTRICT, hàm xoá tài khoản xoá có thứ tự qua lối hẹp của service_role". Hợp đồng: khoá ngoại của `course_result_releases` giữ `ON DELETE RESTRICT`; `fn_account_erase_learner` xoá dòng công bố của học viên **trước** khi xoá item, qua một lối hẹp chỉ `service_role` dùng được (cơ chế có sẵn `fn_account_erasure_row_allowed`: chỉ giao dịch đang xoá đúng học viên đó, đóng dấu `erasing_xact`, qua được; không dựa vào biến phiên); trigger chỉ-ghi-thêm chừa đúng lối đó và vẫn chặn mọi UPDATE/DELETE/TRUNCATE khác (trừ UPDATE do khoá ngoại SET NULL sinh ra khi xoá nhân viên đã công bố, điều kiện ở plan.md 5.5.2); `student_id` = xoá; `released_by` là con trỏ nhân viên, không thuộc việc xoá học viên (chi tiết ở `plan.md` 5.5.2). Cần một migration mới sửa hàm xoá (SA bắt buộc; áp cần anh duyệt riêng) |
+| 20 | **Hẹn giờ công bố khi `notifications_enabled` tắt** (verifier C3) | — | **ĐÃ TRẢ LỜI 02/12 (08:08Z)** — "hẹn giờ công bố chạy bằng job riêng không phụ thuộc cờ thông báo, API từ chối lịch hẹn khi job ngừng quá 15 phút". Hợp đồng: job `course_release_schedule` **tách khỏi `notification_sweep`**, không đọc `notifications_enabled`; mỗi lần chạy ghi mốc chạy gần nhất; `PATCH …/release-schedule` trả `409 {"code":"scheduler_not_running"}` khi mốc đó cũ hơn 15 phút hoặc chưa có. Cron Railway cho job này là việc đổi cron/env, cần anh Andy duyệt lúc triển khai |
+| 21 | **Bằng chứng KP sau công bố** (verifier M5): FR-090 chỉ cấm ghi bằng chứng KP khi cổng áp, còn 0046 FR-019 cấm cho **mọi** dòng của item `single_attempt` và ghi rõ "không hoãn tới lúc công bố" (Q-10). Có ghi bổ sung sau khi công bố mức ≥ 2 không? Chọn: **(a)** theo 0046 FR-019: không ghi bao giờ cho bài một lượt; **(b)** ghi bổ sung một lần sau công bố (cần bước mới và chống ghi đôi) | **(a)**. Lý do: nhất quán với 0046 và đơn giản, không lệch giữa bài đã công bố và chưa; mất tín hiệu KP từ bài kiểm tra là cái giá chấp nhận được vì KP còn nhận từ bài luyện | **ĐÃ TRẢ LỜI 02/12 (11:30Z)** — "duyệt spec 0082 sửa đổi: #21 chọn (a), #22 như đề nghị": chọn (a), không ghi bằng chứng KP sau công bố cho bài một lượt (như ghi ở FR-090) |
+| 22 | Hai việc nhỏ chưa nói: lớp đã lưu trữ (CLASSARCHIVE-0030) có được công bố không; học viên đã rời lớp có được tính khi công bố cả lớp không? | Lớp lưu trữ: được công bố (chỉ ghi dòng công bố, không mở thêm quyền khác); học viên đã rời lớp: bỏ qua, đếm vào `skipped_not_in_class` | **ĐÃ TRẢ LỜI 02/12 (11:30Z)** — duyệt "như đề nghị": lớp lưu trữ được công bố; học viên đã rời lớp bị bỏ qua (`skipped_not_in_class`) |

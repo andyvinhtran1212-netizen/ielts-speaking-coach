@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { quizProgressCopy } from '../lib/quiz-progress-copy.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -49,7 +50,9 @@ describe('/vocabulary/practice — native React behavior', () => {
     assert.match(BEHAVIOR, /Không tải được danh sách bài luyện\. Vui lòng thử lại\./);
     assert.match(BEHAVIOR, /setReloadVersion\(\(value\) => value \+ 1\)/);
     assert.match(BEHAVIOR, /<button type="button"[\s\S]*?Thử lại/);
-    assert.match(BEHAVIOR, /href="\/quiz\/progress\?skill_area=vocab"/);
+    // K-D52-S092 (TESTPOLICY-0057): duplicate bottom `/quiz/progress?skill_area=vocab` link was
+    // removed from `vocab-practice-behavior.tsx`; rendered hero link in `page.tsx` is verified
+    // in `tests/react/vocab-workspace-dedup-s092.test.tsx`.
     assert.match(BEHAVIOR, /Đã thuộc \{mastered\}\/\{total\}/);
     assert.match(BEHAVIOR, /progress \? progress\.wordsMastered : '—'/);
     assert.doesNotMatch(BEHAVIOR, /result\.mastered \+=/);
@@ -76,10 +79,16 @@ describe('/vocabulary/practice — canonical navigation', () => {
       'app', '(authed-quiz-progress)', 'quiz', 'progress', 'quiz-progress-behavior.tsx',
     );
 
-    for (const source of [legacyHub, quiz, legacyProgress, nextProgress]) {
+    for (const source of [legacyHub, quiz, legacyProgress]) {
       assert.match(source, /\/vocabulary\/practice/);
+    }
+    for (const source of [legacyHub, quiz, legacyProgress, nextProgress]) {
       assert.doesNotMatch(source, /\/pages\/vocab-practice\.html/);
     }
+    // K-D52-S075 (TESTPOLICY-0057): quiz-progress-behavior.tsx delegates skill_area routing to quizProgressCopy;
+    // rendered DOM links for skill_area=vocab are verified in tests/react/quiz-progress-skill-area-s075.test.tsx.
+    assert.equal(quizProgressCopy('vocab').backHref, '/vocabulary/practice');
+    assert.equal(quizProgressCopy('vocab').practiceHref, '/vocabulary/practice');
     assert.match(nextHubBehavior, /href="\/vocabulary\/practice"/);
     assert.doesNotMatch(nextHub, /BODY\.replace|dangerouslySetInnerHTML/);
     assert.match(legacyPractice, /href="\/vocabulary\/hub"/);

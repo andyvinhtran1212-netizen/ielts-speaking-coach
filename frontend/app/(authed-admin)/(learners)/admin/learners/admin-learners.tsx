@@ -21,6 +21,7 @@ import {
 } from '@/lib/admin-learners-api';
 import {
   ATTENTION_OPTIONS,
+  BULK_ACTION_MAX,
   COURSES_PENDING_TEXT,
   CREDITS_OPTIONS,
   KIND_OPTIONS,
@@ -94,6 +95,20 @@ export function AdminLearners() {
       const out = await getLearnerDirectory(directoryApiQuery(s));
       if (id !== sequence.current) return false;
       setData(out);
+      if (out?.items?.length) {
+        setSelected((prev) => {
+          if (!prev.size) return prev;
+          let changed = false;
+          const next = new Map(prev);
+          for (const row of out.items) {
+            if (next.has(row.ref)) {
+              next.set(row.ref, row);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
       return true;
     } catch (caught) {
       if (id !== sequence.current) return false;
@@ -108,7 +123,13 @@ export function AdminLearners() {
   // Only the newest request fills the table (sequence guard in load); rows of
   // the previous query are cleared so they cannot be selected meanwhile.
   useEffect(() => { setDraftQ(state.q); setData(null); void load(state); }, [load, state]);
-  useEffect(() => { setSelected(new Map()); }, [state, admin.id]);
+  // Preserve multi-page selection across page turns and reloads; reset only
+  // when active filters or signed-in admin change.
+  const filterKey = useMemo(
+    () => `${directoryQueryString({ ...state, page: 1 })}|${admin.id ?? ''}`,
+    [state, admin.id],
+  );
+  useEffect(() => { setSelected(new Map()); }, [filterKey]);
   useEffect(() => {
     getAdminCohorts({ isActive: true })
       .then((out) => setCohorts(normalizeCohortPicker(out) as Cohort[]))
@@ -136,6 +157,9 @@ export function AdminLearners() {
   const items = data?.items ?? [];
   const pages = data ? Math.max(1, Math.ceil(data.total / (data.page_size || PAGE_SIZE))) : 1;
   const chosen = [...selected.values()];
+  const onPageSelectedCount = items.reduce((count, r) => count + (selected.has(r.ref) ? 1 : 0), 0);
+  const offPageCount = chosen.length - onPageSelectedCount;
+  const overBulkCap = chosen.length > BULK_ACTION_MAX;
   const allChecked = items.length > 0 && items.every((r) => selected.has(r.ref));
   const filtered = Boolean(state.q || state.cohort || state.status || state.attention || state.role !== 'user,student');
 
@@ -151,7 +175,7 @@ export function AdminLearners() {
   });
 
   const assign = async () => {
-    if (!bulkCohort || busy) return;
+    if (!bulkCohort || busy || overBulkCap) return;
     const { ids, skipped } = assignableIds(chosen);
     if (!ids.length) { setBanner({ kind: 'error', text: 'Không ai trong số đã chọn có hồ sơ học viên để thêm vào lớp.' }); return; }
     setBusy(true); setBanner(null);
@@ -165,9 +189,12 @@ export function AdminLearners() {
     } finally { setBusy(false); }
   };
 
+  const notifyBulkHref = notifyHref(chosen);
+  const quickNotifyHref = quick ? notifyHref([quick.row]) : null;
   const remind = () => {
+    if (!notifyBulkHref || overBulkCap) return;
     try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff(chosen)); } catch { /* names are a convenience */ }
-    router.push(notifyHref(chosen));
+    router.push(notifyBulkHref);
   };
 
   const importCsv = async (file: File | undefined) => {
@@ -217,7 +244,7 @@ export function AdminLearners() {
         <div className="la-header__actions">
           <input ref={csvInput} className="sr-only" type="file" accept=".csv,text/csv" aria-label="Chọn tệp CSV học viên"
             onChange={(e) => void importCsv(e.target.files?.[0])} />
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Import CSV</button>
+          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => csvInput.current?.click()}>Nhập CSV</button>
           <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => setDraft(studentDraft() as Draft)}>Thêm học viên</button>
         </div>
       </header>
@@ -260,7 +287,7 @@ export function AdminLearners() {
 
       <StatusBanner banner={banner} />
       {csvErrors.length ? (
-        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa import được</summary>
+        <details className="la-import-errors"><summary>{csvErrors.length} dòng CSV chưa nhập được</summary>
           <ol>{csvErrors.map((e, i) => <li key={`${i}-${e}`}>{e}</li>)}</ol></details>
       ) : null}
       {data?.sources_failed?.length ? (
@@ -276,16 +303,25 @@ export function AdminLearners() {
 
       {chosen.length ? (
         <div className="la-bulk" role="toolbar" aria-label="Thao tác với người đã chọn">
-          <strong>Đã chọn {chosen.length} người</strong>
+          <strong>
+            Đã chọn {chosen.length} người
+            {offPageCount > 0 ? ` (${offPageCount} người ở trang khác)` : ''}
+          </strong>
           <select aria-label="Lớp cần gán" value={bulkCohort} disabled={!cohorts || busy} onChange={(e) => setBulkCohort(e.target.value)}>
             <option value="">Gán vào lớp…</option>
             {(cohorts ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy} onClick={() => void assign()}>Gán</button>
-          <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+          <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy || overBulkCap} onClick={() => void assign()}>Gán</button>
+          {/* Hidden until /admin/notifications is live (GOI-11), so it never routes to a 404. */}
+          {notifyBulkHref ? (
+            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy || overBulkCap} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+          ) : null}
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled title={COURSES_PENDING_TEXT}>Gia hạn quyền luyện lại…</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => saveCsv(directoryCsv(chosen))}>Xuất danh sách (CSV)</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => setSelected(new Map())}>Bỏ chọn</button>
+          {overBulkCap ? (
+            <small role="status">Tối đa {BULK_ACTION_MAX} người mỗi lần</small>
+          ) : null}
           <small>Thu hồi quyền, gỡ khỏi lớp, khoá tài khoản: làm trong Vùng nguy hiểm của từng hồ sơ.</small>
         </div>
       ) : null}
@@ -368,8 +404,10 @@ export function AdminLearners() {
         actions={quick ? (
           <>
             <a className="adm-btn-primary" href={profileHref(quick.row.ref)}>Mở hồ sơ</a>
-            <a className="adm-btn-secondary" href={notifyHref([quick.row])}
-              onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
+            {quickNotifyHref ? (
+              <a className="adm-btn-secondary" href={quickNotifyHref}
+                onClick={() => { try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff([quick.row])); } catch { /* convenience */ } }}>Gửi nhắc</a>
+            ) : null}
             {quick.row.student_id && quick.row.cohorts?.length ? (
               <a className="adm-btn-secondary" href={assignmentHref({}, { studentId: quick.row.student_id })}>Giao bài…</a>
             ) : null}

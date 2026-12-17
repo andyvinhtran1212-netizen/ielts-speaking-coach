@@ -1,0 +1,9 @@
+# Tasks
+
+Mỗi nhiệm vụ là một PR riêng nhắm `staging`, chỉ triển khai mã/migration sau khi `CONTENTCODES-0107` (và `CONTENTBATCH-0087` cho T005) được anh Andy duyệt rõ ràng. PR hiện tại (`K-D29-3`) là T001 (thuần spec markdown).
+
+- [ ] T001 (`K-D29-3`, Tier 0 Spec) Soạn hoàn chỉnh `specs/0107-content-codes-registry/*` cho cả 4 kỹ năng (`RD/LS/SP/WT`) và cập nhật `specs/0087-content-import-batches/*` (`item_kind`, `item_id`), đăng ký vào `specs/README.md`, chờ anh Andy duyệt. `owns: specs/0107-content-codes-registry/**, specs/0087-content-import-batches/**, specs/README.md`
+- [ ] T002 (Tier 1/2 Backend & CI, `depends: T001 approved`) Tạo sổ đăng ký `backend/content/code_registry.json`, module validator dùng chung (tích hợp quy tắc `D-031`), kiểm tra CI và gắn bước kiểm mã vào `--dry-run` của các script nhập 4 kỹ năng.
+- [ ] T003 (Red Zone Production Data Cleanup `D-030`, `depends: T001 approved`) Soạn danh sách dòng cụ thể, giá trị trước/sau và phương án hoàn lại cho từng lô `D1, D2, D4, D6, D7` (đóng `D3` theo `D-031` và giữ `D5`/`D-032`), trình anh Andy duyệt từng lô rồi thực thi.
+- [ ] T004 (`03-BACKLOG.md` mục 10 việc 4 + `K-D29-2b` theo `D-034 A3`, Red Zone Migration, `depends: T002, T003`) Thêm cột `code` duy nhất toàn bảng (kể cả dòng đã cất/tắt), cột phân loại (`collection`, `primary_question_type`, `level`, `part`, `topic`, `window_start`, `window_end`, `display_order`, `parent_code`, `canonical_code`), bảng `content_code_aliases`, backfill mã cho toàn bộ mục hiện có, cùng `(c)` Speaking `sessions.topic_id` và `(d)` `POST /admin/topics/bulk` nguyên tử.
+- [ ] T005 (`03-BACKLOG.md` mục 10 việc 5–7, `depends: T004` & `CONTENTBATCH-0087 approved`) Hợp nhất hợp đồng ghi lô nhập cho mọi script (`449`, `450`), rồi triển khai giao diện Admin Kho đề và Chia mục học viên 4 kỹ năng (ẩn mã nội bộ, giữ nhãn trạng thái `CHUAN-ADMIN.md`).

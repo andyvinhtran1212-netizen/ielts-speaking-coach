@@ -49,12 +49,20 @@ Ràng buộc riêng của gói (mục 8):
 
 ## Data and contracts
 
-### Migration (gói 5.3, chỉ các số của spec này)
+### Migration (gói 5.3, chỉ các số của spec này — thuộc dải G09 `440–459` của `MIGNUM-0058`)
 
 | Số | File | Nội dung | Nhiệm vụ |
 |---|---|---|---|
-| 449 | `449_content_import_batches.sql` | `content_import_batches(id, code text UNIQUE, script text, skill text, environment text, mode text CHECK IN ('dry_run','import'), actor text, started_at, finished_at, created_count int, updated_count int, error_count int, status text, error_report_path text NULL)`; `content_import_batch_items(batch_id, item_kind text, item_id text, action text CHECK IN ('created','updated','error'), PRIMARY KEY (batch_id, item_kind, item_id))`. Dùng bảng nối thay vì thêm `batch_id` vào từng bảng nội dung. | T36 |
-| 450 | `450_content_review_items.sql` | `content_review_items(id, item_kind text, item_id text, question_ref text, status text CHECK IN ('open','checked','fixed'), checked_by, checked_at, fixed_version text NULL, note text NULL, UNIQUE (item_kind, item_id, question_ref))`. Lý do (báo lỗi N người, tỉ lệ sai) tính lúc đọc. | T36 |
+| 449 | `449_content_import_batches.sql` | `content_import_batches(id uuid PK, code text UNIQUE CHECK (code ~ '^BATCH-[0-9]{8}-[0-9]{2,}$'), script text, skill text CHECK (skill IN ('reading','listening','speaking','writing','vocab','grammar','course','library','mixed')), environment text, mode text CHECK IN ('dry_run','import'), actor text, started_at, finished_at, created_count int, updated_count int, error_count int, status text, error_report_path text NULL)`; `content_import_batch_items(batch_id uuid REFERENCES content_import_batches(id), item_kind text CHECK (item_kind IN ('reading_test','reading_passage','listening_test','listening_content','speaking_topic','speaking_lesson_set','writing_prompt','quiz_bank','vocab_card','writing_sample','speaking_sample')), item_id text NOT NULL, entity_uuid uuid NULL, action text CHECK IN ('created','updated','skipped','error'), PRIMARY KEY (batch_id, item_kind, item_id))`. Dùng bảng nối thay vì thêm `batch_id` vào từng bảng nội dung; `item_id` lưu **`code` chuẩn bất biến** theo `CONTENTCODES-0107` (với `vocab_card` = `<category>/<slug>`, `writing_sample` = `source_key`, `speaking_sample` = `source_id`). | T36 |
+| 450 | `450_content_review_items.sql` | `content_review_items(id uuid PK, item_kind text CHECK (...cùng tập 11 giá trị như 449...), item_id text NOT NULL, entity_uuid uuid NULL, question_ref text NOT NULL, status text CHECK IN ('open','checked','fixed'), checked_by, checked_at, fixed_version text NULL, note text NULL, UNIQUE (item_kind, item_id, question_ref))`. `item_id` là `code` chuẩn bất biến và `question_ref` ưu tiên `<item_code>#Q<NN>` (hoặc `q_num`/`qid` ánh xạ từ đề); lý do (báo lỗi N người, tỉ lệ sai) tính lúc đọc. | T36 |
+
+### Hợp đồng nhập chung (Backlog §10 việc 5, 4 kỹ năng)
+
+- Mọi script nhập (`import_writing_prompts.py`, `import_speaking_bank_admin.py`, `import_speaking_lesson_sets.py`, `import_reading_drills.py`, `reading_prose_import.py`, `import_ilr_rdg_001.py`, `import_cambridge_canonical_qa.py`, `import_listening_lessons.py`, `import_skill_drills.py`, `import_listening_content_package.py`, `import_course_exercise_bank.py`, `import_course_assessment_bank.py`, `import_grammar_banks.py`, `import_writing_samples.py`, `import_speaking_samples.py`) tuân theo một hợp đồng chung:
+  1. Mặc định chạy ở `--dry-run`, chỉ ghi DB khi có cờ thống nhất `--execute`; ghi lô `BATCH-YYYYMMDD-NN` cho cả hai chế độ (lỗi ghi lô bọc try/except, không làm hỏng lần nhập).
+  2. Chạy validator của `CONTENTCODES-0107` trước khi mở giao dịch DB (từ chối mã rác/`UNKNOWN`/trùng/nhồi metadata, tôn trọng `D-031`).
+  3. Khớp bản ghi hiện có theo `code` (hỗ trợ giải qua `content_code_aliases`), in diff tạo/cập nhật/bỏ qua theo `code`.
+  4. Không ghi đè nội dung đã tồn tại nếu thiếu cờ thay thế tường minh (và giữ nguyên chặn ghi đè bài đã giao/đã có bài làm theo `#2909`/`268`); không tự đổi trạng thái xuất bản đang có của bản ghi khi nhập lại.
 
 ### API (gói 5.4, các khối của spec này)
 

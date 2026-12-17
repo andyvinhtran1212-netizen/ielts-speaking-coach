@@ -78,8 +78,8 @@ describe('flag on: personal stack', () => {
     // CR #2597: the room sits in the av2 root with the font variables (LegacyRoomRoot).
     expect(view.container.querySelector('[data-exam-room]')?.closest('.av2-root.av2-font-test[data-legacy-room-root]')).not.toBeNull();
     expect(screen.getByText('Lật thẻ để chấm mức nhớ.')).toBeTruthy();
-    for (const name of ['Quên', 'Khó', 'Tốt', 'Dễ']) expect(rate(name).disabled).toBe(true);
-    fireEvent.click(rate('Tốt'));
+    for (const name of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) expect(rate(name).disabled).toBe(true);
+    fireEvent.click(rate('Nhớ'));
     fireEvent.keyDown(document.body, { key: '3' });
     await act(async () => {});
     expect(reviews).toHaveLength(0);
@@ -90,18 +90,18 @@ describe('flag on: personal stack', () => {
     expect(screen.getByText('Mặt sau của thẻ resilient').getAttribute('aria-live')).toBe('polite');
     // Turning back to the front does not lock rating again.
     fireEvent.click(screen.getByRole('button', { name: 'Xem mặt từ' }));
-    expect(rate('Tốt').disabled).toBe(false);
-    fireEvent.click(rate('Tốt'));
+    expect(rate('Nhớ').disabled).toBe(false);
+    fireEvent.click(rate('Nhớ'));
     await screen.findByText(/Thẻ 2 trên 2/);
     expect(reviews).toEqual([{ id: CARD_A, body: { rating: 'good', client_review_id: expect.any(String) } }]);
     // The next card starts on its front, rating locked.
     expect(screen.getByRole('button', { name: 'Lật thẻ' })).toBeTruthy();
-    expect(rate('Dễ').disabled).toBe(true);
+    expect(rate('Rất dễ').disabled).toBe(true);
     fireEvent.keyDown(document.body, { key: ' ' });
     fireEvent.keyDown(document.body, { key: '4' });
     await screen.findByText(/Xong bộ thẻ: 2 thẻ/);
     expect(reviews.map((r) => r.body.rating)).toEqual(['good', 'easy']);
-    expect(screen.getByText('Tốt').closest('div')?.textContent).toContain('1 thẻ');
+    expect(screen.getByText('Nhớ').closest('div')?.textContent).toContain('1 thẻ');
   });
 
   it('shows a source name or "Từ vựng cá nhân", never the internal code; the back scrolls inside', async () => {
@@ -125,7 +125,7 @@ describe('flag on: personal stack', () => {
     render(<FlashcardStudyPlayer />);
     await screen.findByText(/Thẻ 1 trên 2/);
     fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
-    fireEvent.click(rate('Khó'));
+    fireEvent.click(rate('Khó nhớ'));
     await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
     expect(document.body.textContent).not.toMatch(/HTTP 5\d\d|database timeout/);
     reviewResponse = (id) => new Response(JSON.stringify(receipt(id)), { status: 200 });
@@ -143,7 +143,7 @@ describe('flag on: personal stack', () => {
     await waitFor(() => expect(location.assign).toHaveBeenCalledWith('/vocabulary/flashcards'));
     location.assign.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
-    fireEvent.click(rate('Quên'));
+    fireEvent.click(rate('Chưa nhớ'));
     await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
     fireEvent.click(screen.getByRole('button', { name: /Thoát/ }));
     expect(await screen.findByText(/Còn 1 câu chưa lưu/)).toBeTruthy();
@@ -155,7 +155,7 @@ describe('flag on: personal stack', () => {
     render(<FlashcardStudyPlayer />);
     await screen.findByText(/Thẻ 1 trên 2/);
     fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
-    fireEvent.click(rate('Tốt'));
+    fireEvent.click(rate('Nhớ'));
     const box = (await screen.findByText('Phiên đăng nhập đã hết hạn')).closest('dialog')!;
     expect(location.replace).not.toHaveBeenCalled();
     expect(within(box).queryByRole('link', { name: 'Đăng nhập lại' })).toBeNull();
@@ -171,7 +171,7 @@ describe('flag on: personal stack', () => {
     render(<FlashcardStudyPlayer />);
     await screen.findByText(/Thẻ 1 trên 2/);
     fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
-    fireEvent.click(rate('Tốt'));
+    fireEvent.click(rate('Nhớ'));
     await screen.findByText('Phiên đăng nhập đã hết hạn');
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(reviews).toHaveLength(1);
@@ -189,7 +189,7 @@ describe('flag on: personal stack', () => {
     const reload = () => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
     expect(reload()).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Lật thẻ' }));
-    fireEvent.click(rate('Khó'));
+    fireEvent.click(rate('Khó nhớ'));
     await screen.findByText('Chưa lưu được đánh giá. Kiểm tra mạng rồi bấm Thử lưu lại.');
     expect(reload()).toBe(true);
     reviewResponse = (id) => { const done = new Response(JSON.stringify(receipt(id)), { status: 200 }); return new Promise<Response>((resolve) => { release = () => resolve(done); }) as unknown as Response; };
@@ -244,7 +244,8 @@ describe('flag off: the page as today', () => {
     await screen.findByText('1 / 2');
     expect(view.container.querySelector('[data-exam-room]')).toBeNull();
     expect(view.container.querySelector('.fcs-actions')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Tốt/ }));
+    for (const name of ['Chưa nhớ', 'Khó nhớ', 'Nhớ', 'Rất dễ']) expect(rate(name)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Nhớ/ }));
     await screen.findByText('2 / 2');
     expect(reviews).toHaveLength(1);
   });
@@ -273,4 +274,38 @@ it('the room hides the page header and site bar while shown and gives them back'
   expect(chrome.style.display).toBe('');
   expect(header.style.display).toBe('grid');
   chrome.remove(); header.remove(); css.remove();
+});
+
+it.each([true, false])('manual card shows saved-word context copy in source modal (drill=%s)', async (drillOn) => {
+  setFlag(drillOn);
+  const manualStack = {
+    stack_id: 'auto:due',
+    cards: [
+      {
+        id: CARD_A,
+        headword: 'mitigate',
+        definition_vi: 'giảm nhẹ',
+        example_sentence: 'Trees mitigate urban heat.',
+        context_sentence: 'Policies mitigate carbon emissions.',
+        source_type: 'manual',
+        review: null,
+      },
+    ],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/api/flashcards/stacks/')) return new Response(JSON.stringify(manualStack));
+    return new Response('{}', { status: 404 });
+  }));
+
+  render(<FlashcardStudyPlayer />);
+  fireEvent.click(await screen.findByRole('button', { name: drillOn ? 'Lật thẻ' : 'Lật thẻ xem nghĩa' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xem câu gốc' }));
+
+  const dialog = await screen.findByRole('dialog', { name: 'Câu bạn đã lưu' });
+  expect(within(dialog).getByText('Ngữ cảnh cá nhân')).toBeTruthy();
+  expect(within(dialog).getByText('Policies mitigate carbon emissions.')).toBeTruthy();
+  expect(
+    within(dialog).getByText('Câu được lưu cùng từ này. Nếu câu đến từ bài nói của bạn, câu có thể còn lỗi ngữ pháp.'),
+  ).toBeTruthy();
+  expect(dialog.textContent).not.toContain('chép lại từ bài nói');
 });

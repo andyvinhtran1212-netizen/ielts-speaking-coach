@@ -1,14 +1,14 @@
 ---
 id: EXAMWRITE-0068
 title: Learners write class Writing assignments in the shared practice room, with in-page submit checks, visible saving and draft recovery instead of browser dialogs
-status: draft
+status: approved
 risk: high
 owner: product
 ---
 
 # Bài Writing được giao chạy trong khung luyện chung, hỏi lại trong trang và không mất nháp
 
-Status: **draft**. Soạn ngày 23/11/2026 theo nhiệm vụ G08-T08 của
+Status: **approved** (anh Andy, 30/11/2026 14:12 giờ VN; nguyên văn trong [`approval-decision.md`](approval-decision.md)). Trước đó là **draft**. Soạn ngày 23/11/2026 theo nhiệm vụ G08-T08 của
 `docs/proposals/commercialization-2026-11/GOI-08-phong-thi-va-trinh-luyen.md`
 (spec S2; số 0068 theo sổ `01-KE-HOACH-TONG.md` mục 6, đã kiểm còn trống trong
 `specs/` và trong các PR đang mở). Chưa dòng mã nào chạy theo spec này. Chỉ anh Andy

@@ -1,10 +1,8 @@
 ---
-title: Present Continuous
+title: Present Continuous — Thì Hiện tại tiếp diễn
 slug: present-continuous
 category: tenses
-summary: 'Thì hiện tại tiếp diễn diễn tả hành động đang xảy ra lúc nói, tình huống tạm thời, và xu hướng đang thay đổi — đặc biệt hữu ích trong IELTS Speaking khi mô tả tranh hoặc nói về xu hướng xã hội.
-
-  '
+summary: 'Present Continuous (am/is/are + V-ing) diễn tả việc đang diễn ra lúc nói, tình huống tạm thời, xu hướng đang thay đổi và kế hoạch đã sắp xếp. Bài chỉ ra lỗi bỏ be, quên -ing, dùng tiếp diễn với động từ chỉ trạng thái, và cách dùng khi nói về xu hướng trong Speaking Part 3.'
 level: beginner
 tags:
 - tenses
@@ -26,7 +24,7 @@ compare_with:
 - present-simple
 order: 2
 status: complete
-last_updated: 2026-09-30
+last_updated: 2026-12-06
 difficulty: beginner
 band_relevance:
 - '5.0'
@@ -51,305 +49,252 @@ anchors:
     location: '## Cấu trúc'
     type: structure
   - id: present-continuous.usage.now
-    location: "### 1. Hành động đang xảy ra ngay lúc nói"
+    location: '### Việc đang diễn ra ngay lúc nói'
     type: section
   - id: present-continuous.usage.around-now
-    location: "### 2. Tình huống tạm thời (around now)"
+    location: '### Tình huống tạm thời quanh hiện tại'
     type: section
   - id: present-continuous.usage.future-arrangement
-    location: "### 4. Kế hoạch cố định trong tương lai gần"
+    location: '### Kế hoạch đã sắp xếp trong tương lai gần'
     type: section
   - id: present-continuous.stative-verbs.do-not-use-ing
-    location: "### Lỗi 3: Dùng stative verbs với Present Continuous"
+    location: '### Lỗi 3: Dùng động từ chỉ trạng thái ở dạng tiếp diễn'
     type: pitfall
   - id: present-continuous.compare-with.present-simple
-    location: "### Present Continuous vs Present Simple"
+    location: '## So sánh Present Continuous và Present Simple'
     type: compare-with
+learning_blocks:
+  - id: present-continuous-fig-timeline
+    type: figure
+    figure: timeline
+    title: Ngay lúc nói và quanh thời điểm hiện tại
+    caption_vi: cả hai việc đều chưa kết thúc, nhưng độ dài khác nhau
+    alt_vi: Trục thời gian có hai dòng. Dòng a là một điểm ngay tại hiện tại cho câu Look, it's raining, việc đang diễn ra lúc nói. Dòng b là một vạch bắt đầu từ quá khứ, đi qua hiện tại và còn để mở cho câu I'm staying with my aunt this month, tình huống tạm thời chưa kết thúc.
+    lang: en
+    bars:
+      - tense: Present Continuous
+        sentence: Look, it's raining.
+        kind: point
+        to: now
+        note_vi: đang diễn ra ngay lúc nói
+      - tense: Present Continuous
+        sentence: I'm staying with my aunt this month.
+        kind: span
+        to: ongoing
+        note_vi: tạm thời, chưa kết thúc
+  - id: present-continuous-fig-errors
+    type: figure
+    figure: error-pair
+    title: Hai lỗi hay gặp nhất
+    alt_vi: Hai cặp câu sai và đúng. She working in the garden sửa thành She is working in the garden. I am knowing the answer sửa thành I know the answer.
+    lang: en
+    pairs:
+      - wrong:
+          before: "She"
+          error: "working"
+          after: "in the garden."
+        right:
+          before: "She"
+          fix: "is working"
+          after: "in the garden."
+        reason_vi: Present Continuous cần đủ am/is/are và V-ing.
+      - wrong:
+          before: "I"
+          error: "am knowing"
+          after: "the answer."
+        right:
+          before: "I"
+          fix: "know"
+          after: "the answer."
+        reason_vi: Know chỉ trạng thái, dùng thì đơn.
+  - id: present-continuous-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Đang làm ngay lúc nói
+    prompt: Can I call you back later? I ___ dinner right now.
+    options:
+      - text: am having
+        feedback: Đúng. Việc ăn tối đang diễn ra lúc nói. Have ở đây nghĩa là ăn, không phải sở hữu, nên dùng tiếp diễn được.
+      - text: have
+        feedback: Chưa phù hợp. Hiện tại đơn nói thói quen; câu này nói việc đang làm ngay lúc này.
+      - text: having
+        feedback: Sai hình thức. Thiếu am trước V-ing.
+    correct_index: 0
+    kp_anchor: present-continuous.usage.now
+  - id: present-continuous-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Tình huống tạm thời
+    prompt: I ___ with my aunt this month while my flat is being repaired.
+    options:
+      - text: stays
+        feedback: Sai. Chủ ngữ I không đi với động từ thêm -s.
+      - text: am staying
+        feedback: Đúng. Việc ở nhờ chỉ kéo dài trong tháng này, là tình huống tạm thời.
+      - text: stay
+        feedback: Chưa phù hợp. I stay with my aunt nghe như thói quen lâu dài, trong khi câu nói rõ chỉ trong tháng này.
+    correct_index: 1
+    kp_anchor: present-continuous.usage.around-now
+  - id: present-continuous-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Động từ chỉ trạng thái
+    prompt: Oh, now I ___ what you mean.
+    options:
+      - text: am understanding
+        feedback: Sai. Understand chỉ trạng thái hiểu, thường không dùng tiếp diễn.
+      - text: understanding
+        feedback: Sai hình thức. Câu thiếu động từ chia theo chủ ngữ.
+      - text: understand
+        feedback: Đúng. Có now nhưng understand là động từ chỉ trạng thái nên dùng thì đơn.
+    correct_index: 2
+    kp_anchor: present-continuous.stative-verbs.do-not-use-ing
 ---
 
 <!-- anchor: present-continuous.overview -->
 ## Tóm tắt
 
-Present Continuous diễn tả những gì **đang xảy ra ngay lúc này**, những tình huống **tạm thời**, và những xu hướng **đang thay đổi** trong thời điểm hiện tại.
+Đọc bài này khi bạn hay nói *She working* hoặc *I am knowing*. Tiếng Việt chỉ thêm "đang", còn tiếng Anh cần **am/is/are + V-ing**. Present Continuous nói việc đang diễn ra, tình huống tạm thời và xu hướng đang thay đổi, rất hay dùng trong Speaking Part 1 và Part 3.
 
-## Tại sao quan trọng
-
-Trong IELTS Speaking, Present Continuous xuất hiện nhiều trong:
-
-- **Part 1:** Mô tả những gì bạn đang làm gần đây / hiện tại
-- **Part 2:** Nếu đề bài hỏi về điều bạn đang trải qua
-- **Part 3:** Nói về xu hướng xã hội đang thay đổi: "More and more people **are working** from home..."
-
-Người học Việt Nam thường bỏ "be" hoặc quên thêm "-ing" vì tiếng Việt không có cấu trúc tương đương.
-
-## Định nghĩa
-
-Present Continuous dùng để diễn tả:
-
-1. Hành động đang xảy ra **ngay lúc nói** (right now)
-2. Hành động xảy ra **xung quanh thời điểm hiện tại** (around now — tạm thời)
-3. **Xu hướng đang thay đổi** (changing trends)
-4. Kế hoạch đã **sắp xếp cố định** trong tương lai gần
-5. Hành động lặp lại kèm thái độ người nói (với always; có thể bực bội hoặc ngưỡng mộ)
+<!-- learning-block: present-continuous-fig-timeline -->
 
 <!-- anchor: present-continuous.structure.am-is-are-ving -->
 ## Cấu trúc
 
-### Câu khẳng định
 ```
-Subject + am/is/are + V-ing
+Khẳng định   S + am/is/are + V-ing          She is working.
+Phủ định     S + am/is/are + not + V-ing    She isn't working.
+Câu hỏi      Am/Is/Are + S + V-ing ...?     Is she working?
 ```
 
-| Chủ ngữ | Khẳng định | Phủ định | Nghi vấn |
-|---------|-----------|---------|---------|
-| I | am studying | am not studying | Am I studying? |
-| He / She / It | is working | is not working | Is he/she/it working? |
-| You / We / They | are preparing | are not preparing | Are you/we/they preparing? |
+I đi với **am**; he/she/it đi với **is**; you/we/they đi với **are**.
 
-**Ví dụ:**
-
-- I **am studying** English right now.
-- She **is working** from home this week.
-- They **are preparing** for the IELTS exam.
-
-### Câu phủ định
-```
-Subject + am/is/are + not + V-ing
-```
-- I **am not watching** TV right now.
-- She **isn't working** today — she's off sick.
-- They **aren't sleeping** — they're studying.
-
-### Câu hỏi
-```
-Am/Is/Are + Subject + V-ing ...?
-```
-- **Are** you **listening** to me?
-- **Is** she **coming** to the party tonight?
-- **What are** they **doing** in the library?
-
-### Quy tắc thêm -ing
+Quy tắc thêm -ing:
 
 | Trường hợp | Quy tắc | Ví dụ |
 |-----------|---------|-------|
-| Hầu hết động từ | + ing | work → work**ing** |
-| Tận cùng bằng -e câm | Thường bỏ -e, thêm -ing | make → making; giữ e trong seeing, dyeing |
-| Nguyên âm đơn + phụ âm cuối, âm tiết cuối có trọng âm | Thường nhân đôi phụ âm, trừ w/x/y | sit → sitting, begin → beginning; row → rowing, fix → fixing |
-| Tận cùng -ie | Đổi -ie → -y + ing | lie → ly**ing**, die → dy**ing** |
-| Nguyên âm đơn + -l (British) | Thường nhân đôi l kể cả âm tiết không nhấn | travel → travelling; không suy mọi từ cuối l đều nhân đôi |
+| Hầu hết động từ | + ing | work → working |
+| Tận cùng -e câm | bỏ e, + ing | make → making, write → writing |
+| Một âm tiết, phụ âm + nguyên âm + phụ âm | nhân đôi phụ âm cuối (trừ w, x, y) | sit → sitting, run → running; fix → fixing |
+| Hai âm tiết, trọng âm ở âm cuối | nhân đôi phụ âm cuối | begin → beginning; nhưng open → opening |
+| Tận cùng -ie | đổi ie thành y, + ing | lie → lying, die → dying |
 
-**Ngoại lệ phổ biến:** open → opening (không nhân đôi vì 2 âm tiết, nhấn ở âm đầu)
+Lưu ý: *see → seeing, be → being* giữ nguyên e. Tiếng Anh Anh viết *travelling*, tiếng Anh Mỹ viết *traveling*.
 
-## Cách dùng phổ biến
+## Năm cách dùng
 
 <!-- anchor: present-continuous.usage.now -->
-### 1. Hành động đang xảy ra ngay lúc nói
+### Việc đang diễn ra ngay lúc nói
 
-Đây là cách dùng cơ bản nhất và dễ nhận biết nhất.
-
-- Hold on, I**'m talking** to someone. — Khoan đã, tôi đang nói chuyện với ai đó.
-- Look! The children **are playing** in the park.
-- Why **are** you **laughing**? — Bạn đang cười gì vậy?
+- *Hold on, I**'m talking** to someone.*
+- *Look! The children **are playing** in the rain.*
+- *Why **are** you **laughing**?*
 
 <!-- anchor: present-continuous.usage.around-now -->
-### 2. Tình huống tạm thời (around now)
+### Tình huống tạm thời quanh hiện tại
 
-Hành động không nhất thiết phải xảy ra đúng lúc nói, nhưng chỉ xảy ra trong thời gian hiện tại (tuần này, tháng này, giai đoạn này).
+Việc không nhất thiết đang diễn ra đúng lúc nói, nhưng chỉ kéo dài trong giai đoạn này (tuần này, học kỳ này):
 
-- I**'m living** with my parents this month while I look for an apartment.
-  *(Tôi đang sống với bố mẹ tháng này — tạm thời, không phải thường xuyên)*
-- She**'s studying** at RMIT this semester.
-- He**'s working** extra hours because of a big project.
+- *I**'m living** with my parents while I look for a flat.*
+- *She's **studying** at a language centre this semester.*
 
-**Khác với Present Simple:**
+So sánh: *I **live** with my parents* (tình trạng lâu dài) và *I'm **living** with my parents* (tạm thời).
 
-- "I **live** with my parents." → Tôi sống với bố mẹ (thường xuyên, tình trạng cố định)
-- "I**'m living** with my parents." → Tôi đang sống với bố mẹ (tạm thời thôi)
+### Xu hướng đang thay đổi
 
-### 3. Xu hướng đang thay đổi (changing trends)
-
-Rất quan trọng cho IELTS Part 3 — nói về xã hội đang biến đổi.
-
-- More and more people **are choosing** to work remotely.
-- The climate **is getting** warmer every year.
-- Young Vietnamese **are becoming** more globally connected.
-- Traditional values **are changing** as urbanisation increases.
+- *More and more people **are choosing** to work from home.*
+- *Traditional values **are changing** as cities grow.*
 
 <!-- anchor: present-continuous.usage.future-arrangement -->
-### 4. Kế hoạch cố định trong tương lai gần
+### Kế hoạch đã sắp xếp trong tương lai gần
 
-Phải có sự sắp xếp cụ thể từ trước, không phải kế hoạch mơ hồ.
+Việc đã hẹn, đã đặt, thường có thời gian cụ thể. Xem thêm bài [Future Forms](/grammar/tenses/future-forms).
 
-- I**'m meeting** my IELTS tutor tomorrow at 3 PM. *(đã hẹn cụ thể)*
-- They**'re flying** to Singapore next week. *(đã mua vé)*
-- She**'s starting** a new job on Monday. *(đã xác nhận)*
+- *I'm **meeting** my tutor at 3 tomorrow.*
+- *She's **starting** a new job on Monday.*
 
-### 5. Hành động lặp lại và thái độ (với "always/constantly/forever")
+### Việc lặp lại kèm thái độ, với always
 
-Present Continuous + always nhấn mạnh sự lặp lại và thái độ. Có thể phàn nàn, nhưng cũng có thể ngưỡng mộ: **She is always helping other people**.
+*Always* đi với tiếp diễn nhấn mạnh việc lặp lại và cảm xúc của người nói, thường là bực bội:
 
-- He**'s always leaving** the lights on! *(bực mình — anh ta cứ để đèn hoài)*
-- She**'s constantly checking** her phone during dinner. *(khó chịu)*
-- My neighbour**'s always playing** loud music late at night.
-
-## Dấu hiệu nhận biết
-
-| Dấu hiệu | Ví dụ |
-|----------|-------|
-| now, right now | She **is** working **right now**. |
-| at the moment | I**'m** studying **at the moment**. |
-| currently | He **is currently** living in Da Nang. |
-| at present | They **are** not **at present** accepting applications. |
-| this week/month/year | She**'s** taking an online course **this month**. |
-| nowadays, these days | More people **are working** from home **nowadays**. |
-| Look! Listen! | **Look!** It**'s raining**! |
-| tonight/tomorrow (kế hoạch) | We**'re having** dinner **tomorrow**. |
-
-## Ví dụ
-
-### Ví dụ cơ bản
-- I**'m reading** a book about Vietnamese history.
-- The sun **is shining** and the birds **are singing**.
-- **Are** you **enjoying** the course so far?
-
-### Ví dụ giao tiếp (tự nhiên)
-- A: What **are** you **doing** this weekend?
-- B: I**'m visiting** my grandparents in the countryside. What about you?
-- A: Nothing special — I**'m just catching up** on some reading.
-
-### Ví dụ IELTS
-
-**(Speaking Part 1)** "These days I**'m spending** a lot of time preparing for my IELTS exam, so I**'m not going out** as much as usual."
-
-**(Speaking Part 3)** "I think attitudes toward education **are changing** rapidly. More and more students **are looking** for practical skills rather than just academic knowledge."
-
-**(Writing Task 1 — describing a trend)** "The graph shows that the number of people using online banking **is increasing** steadily."
-
-## Lỗi thường gặp
-
-### Lỗi 1: Bỏ "be" — lỗi phổ biến nhất của người Việt
-
-- ❌ SAI: She **working** in the garden.
-- ✅ ĐÚNG: She **is working** in the garden.
-- **TẠI SAO:** Tiếng Việt nói **Cô ấy đang làm vườn**, không có trợ động từ tương đương be. Cấu trúc Present Continuous tiếng Anh cần be + V-ing.
-
-### Lỗi 2: Quên thêm -ing
-
-- ❌ SAI: I am study English now.
-- ✅ ĐÚNG: I am **studying** English now.
-- **TẠI SAO:** Trong **Present Continuous**, am/is/are đi với V-ing. Các cách dùng khác như **She is a teacher/happy** không cần V-ing.
-
-<!-- anchor: present-continuous.stative-verbs.do-not-use-ing -->
-### Lỗi 3: Dùng stative verbs với Present Continuous
-
-- ❌ SAI: I **am knowing** the answer.
-- ✅ ĐÚNG: I **know** the answer.
-- **Sở thích nói chung:** She **loves** coffee.
-- **TẠI SAO:** Khi diễn tả trạng thái nói chung, stative verbs (know, believe, love, hate, want, need, own, contain, seem...) thường dùng thì đơn, không dùng tiếp diễn.
-- **Lưu ý về ngữ cảnh:** *I'm loving this coffee!* có thể dùng trong lời nói thân mật để nhấn mạnh trải nghiệm hiện tại. Một số động từ cũng đổi nghĩa khi dùng tiếp diễn: *I think it's good* (ý kiến) nhưng *I'm thinking about it* (đang suy nghĩ). Không gắn mọi dạng -ing của stative verbs là sai.
-
-### Lỗi 4: Nhầm -ing spelling
-
-- ❌ SAI: runming, siteing
-- ✅ ĐÚNG: **runn**ing, **sitti**ng
-- **TẠI SAO:** Sit/run có nguyên âm đơn + phụ âm cuối nên nhân đôi; không nhân đôi w/x/y (rowing/fixing). Từ nhiều âm tiết có trọng âm cuối như begin cũng có thể nhân đôi.
-
-### Lỗi 5: Dùng Present Continuous thay Present Simple cho thói quen
-
-- Thói quen ổn định: **I drink coffee every morning**.
-- Thói quen tạm thời trong giai đoạn đang nói: **I am drinking coffee every morning** có thể phù hợp. Every morning không tự loại tiếp diễn dù this week/lately chưa được viết trong câu.
-
-## So sánh với
+- *He's **always leaving** the lights on!*
+- *She's **always helping** other people.* (ở đây là khen)
 
 <!-- anchor: present-continuous.compare-with.present-simple -->
-### Present Continuous vs Present Simple
+## So sánh Present Continuous và Present Simple
 
-| | Present Simple | Present Continuous |
+| Present Simple | Present Continuous | Khác nhau |
 |---|---|---|
-| **Dùng cho** | Thói quen, sự thật, lịch trình | Đang xảy ra, tạm thời, xu hướng |
-| **Dấu hiệu** | always, usually, every day | now, at the moment, currently |
-| **Stative verbs** | Thường dùng để nói trạng thái nói chung | Thường tránh; có ngoại lệ theo nghĩa và ngữ cảnh |
-| **Ví dụ** | I **work** at a hospital. | I**'m working** from home this week. |
-| **Câu hỏi** | **Do** you **live** here? | **Are** you **living** here now? |
+| *She **teaches** English.* | *She's **teaching** a class right now.* | nghề và việc đang làm |
+| *I **live** in Hanoi.* | *I'm **living** with friends for now.* | lâu dài và tạm thời |
+| *Water **boils** at 100°C.* | *The water **is boiling**. Turn it off!* | sự thật và việc đang diễn ra |
+| *He **talks** loudly.* | *He's **always talking** loudly!* | nhận xét và phàn nàn |
 
-### Ví dụ cặp so sánh
+Dấu hiệu như *now, at the moment, these days* thường đi với tiếp diễn, nhưng không phải luôn luôn: *Now I **understand**.* vẫn dùng thì đơn vì understand chỉ trạng thái.
 
-| Present Simple | Present Continuous | Sự khác biệt |
-|---|---|---|
-| She **teaches** English. | She**'s teaching** a class right now. | Nghề vs. đang làm |
-| I **live** in Hanoi. | I**'m living** with friends temporarily. | Cố định vs. tạm thời |
-| He **always talks** loudly. | He**'s always talking** loudly! | Thói quen vs. lặp lại kèm thái độ theo ngữ cảnh |
-| Water **boils** at 100°C. | The water **is boiling** — turn it off! | Sự thật vs. đang xảy ra |
+## Lỗi người Việt hay gặp
 
-## Lưu ý cho người học Việt Nam
+### Lỗi 1: Bỏ be
 
-Tiếng Việt dùng phó từ thời gian ("đang", "vừa", "sắp") để diễn tả thời gian của hành động — không thay đổi động từ. Tiếng Anh thì ngược lại: **thay đổi cấu trúc động từ** (am/is/are + V-ing).
+- **Sai:** *She working in the garden.*
+- **Đúng:** *She **is working** in the garden.*
+- **Vì sao:** "Cô ấy đang làm vườn" không có từ nào ứng với is. Tiếng Anh bắt buộc có am/is/are trước V-ing.
 
-**Mẹo nhớ công thức:** Khi định dùng "đang" trong tiếng Việt → Chuyển sang am/is/are + V-ing trong tiếng Anh.
+<!-- learning-block: present-continuous-fig-errors -->
 
-- "Tôi đang học" → **I am studying**
-- "Cô ấy đang nói chuyện" → **She is talking**
-- "Họ đang chờ" → **They are waiting**
+### Lỗi 2: Quên -ing
 
-**Nhưng cẩn thận:** Không phải lúc nào "đang" cũng cần Present Continuous. "Tôi đang ổn" → "I **am** fine" (không phải "I am being fine").
+- **Sai:** *I am study English now.*
+- **Đúng:** *I am **studying** English now.*
+- **Vì sao:** Trong thì này, am/is/are luôn đi với V-ing.
 
-## Ứng dụng trong IELTS
+<!-- anchor: present-continuous.stative-verbs.do-not-use-ing -->
+### Lỗi 3: Dùng động từ chỉ trạng thái ở dạng tiếp diễn
 
-### IELTS Speaking
-- **Part 1:** "Nowadays I**'m spending** more time studying online than going to classes."
-- **Part 2:** "At the time I **was visiting** the museum, it **was undergoing** renovations." *(Past Continuous)*
-- **Part 3:** "Society **is changing** rapidly, and young people **are facing** challenges that previous generations never encountered."
+- **Sai:** *I am knowing the answer.* / *He is owning a red car.*
+- **Đúng:** *I **know** the answer.* / *He **owns** a red car.*
+- **Vì sao:** Các động từ chỉ trạng thái như know, believe, want, need, own, seem thường dùng thì đơn, kể cả khi tiếng Việt có "đang": "Tôi đang cần tiền" là *I **need** money*. Một số động từ có thêm nghĩa hành động thì dùng tiếp diễn được: *I think it's good* (ý kiến) nhưng *I'm thinking about it* (đang cân nhắc); *I have a car* nhưng *I'm having lunch*.
 
-### IELTS Writing
-- **Task 1 (graphs):** "The number of users **is growing** steadily..." / "Sales **are declining** in this sector."
-- **Task 2:** "An increasing number of families **are choosing** to homeschool their children."
+### Lỗi 4: Viết sai đuôi -ing
 
-## Bài tập luyện
+- **Sai:** *runing, siting, writeing*
+- **Đúng:** *running, sitting, writing*
+- **Vì sao:** Run, sit kết thúc bằng phụ âm + nguyên âm + phụ âm nên nhân đôi phụ âm cuối; write kết thúc bằng e câm nên bỏ e.
 
-### Điền vào chỗ trống
-1. Look! The sun _____ (shine) through the clouds.
-2. She _____ (not study) right now — she's on her phone.
-3. These days, more people _____ (work) from home.
-4. _____ you _____ (enjoy) the Grammar Wiki so far?
-5. My sister _____ (apply) for a scholarship this semester.
+### Lỗi 5: Dùng tiếp diễn cho thói quen lâu dài
 
-### Viết lại câu dùng Present Continuous
-1. She is a temporary resident. (live / with her aunt / this month)
-2. The world changes quickly. (technology / reshape / the way we communicate)
-3. My teacher gets annoyed. (I / always arrive / late)
+- **Kém tự nhiên:** *I'm drinking coffee every morning.* (khi nói thói quen đã nhiều năm)
+- **Đúng:** *I **drink** coffee every morning.*
+- **Vì sao:** Thói quen ổn định dùng Present Simple. Nếu chỉ là thói quen tạm thời trong giai đoạn này, tiếp diễn vẫn dùng được: *I'm getting up early this week.*
 
-### Tìm và sửa lỗi
-1. I am know the answer to this question.
-2. She studying very hard for her exam.
-3. They are always go to bed late — it's so annoying!
-4. He is owning a red car. (Nói việc sở hữu.)
+## Dùng trong IELTS
 
-### Đáp án
+### Speaking Part 1 · việc bạn đang làm dạo này
 
-**Điền từ:**
+- *These days I'm **spending** a lot of time preparing for my exam, so I'm not **going out** much.*
 
-1. is shining
-2. isn't studying
-3. are working
-4. Are you enjoying
-5. is applying
+### Speaking Part 3 · xu hướng xã hội
 
-**Viết lại:**
+- *Attitudes towards education **are changing**. More students **are looking** for practical skills.*
+- *Young people **are facing** challenges that their parents never had.*
 
-1. She is living with her aunt this month.
-2. Technology is reshaping the way we communicate.
-3. I'm always arriving late (— my teacher gets annoyed).
+### Writing Task 2 · nêu bối cảnh
 
-**Sửa lỗi:**
+- *An increasing number of families **are choosing** to send their children abroad.*
 
-1. I **know** (stative verb — không dùng continuous)
-2. She **is studying** (thiếu "is")
-3. They are always **going** (V-ing, không phải V nguyên thể)
-4. He **owns** a red car. (own với nghĩa sở hữu thường dùng thì đơn)
+## Tự kiểm tra
 
-## Tóm tắt nhanh
-1. Cấu trúc: Subject + **am/is/are** + **V-ing**
-2. Dùng cho: hành động đang xảy ra / tình huống tạm thời / xu hướng thay đổi / kế hoạch cố định
-3. Stative verbs thường dùng thì đơn khi nói trạng thái nói chung; kiểm nghĩa và ngữ cảnh trước khi chọn tiếp diễn.
-4. Nhớ điều kiện -ing: bỏ e câm (có ngoại lệ), nhân đôi phụ âm sau nguyên âm đơn khi phù hợp trọng âm (trừ w/x/y), đổi ie→y
-5. Phân biệt với Present Simple: tạm thời vs. cố định; đang xảy ra vs. thói quen
+<!-- learning-block: present-continuous-check-1 -->
+
+<!-- learning-block: present-continuous-check-2 -->
+
+<!-- learning-block: present-continuous-check-3 -->
+
+**Câu 4. Sửa lỗi trong câu sau, viết ra giấy trước rồi mới đọc đáp án.**
+
+*Look! The children play in the rain, and their mother shouting at them.*
+
+Đáp án: *Look! The children **are playing** in the rain, and their mother **is shouting** at them.* Hai việc đang diễn ra lúc nói, nên cả hai cần am/is/are + V-ing.

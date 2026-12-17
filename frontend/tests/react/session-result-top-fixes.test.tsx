@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { SessionResultBehavior } from '@/app/(authed-session-result)/result/session-result-behavior';
@@ -128,10 +128,341 @@ it.each([
   expect(screen.queryByText(ESTIMATE)).toBeNull();
 });
 
+it('shows the partial grading notice when only x/y questions were graded', async () => {
+  api.session = session(
+    [practiceResponse('q1', { strengths: ['Rõ ràng'], overall_band: 6 }, { overall_band: 6 })],
+    {
+      questions: ['q1', 'q2', 'q3', 'q4', 'q5'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText(/tính trên 1\/5 câu/);
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+});
+
+it('omits "tính trên x/y câu" when partial session has no overall band yet', async () => {
+  api.session = session(
+    [practiceResponse('q1', { strengths: ['Rõ ràng'], overall_band: 6 }, { overall_band: 6 })],
+    {
+      status: 'in_progress',
+      overall_band: null,
+      questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/3 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/tính trên/)).toBeNull();
+});
+
+it('omits "điểm đang tính trên 1/2 câu" when a missing-status response still contributes a band', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+      practiceResponse('q2', { strengths: ['Tốt'], overall_band: 9 }, { grading_status: null, overall_band: 9 }),
+    ],
+    {
+      status: 'completed',
+      overall_band: 7,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
+it('omits "điểm đang tính trên 1/2 câu" when an orphan question response contributes to overall band', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 5 }, { grading_status: 'completed', overall_band: 5 }),
+      practiceResponse('q-orphan', { strengths: ['Tốt'], overall_band: 9 }, { grading_status: 'completed', overall_band: 9 }),
+    ],
+    {
+      status: 'completed',
+      overall_band: 7,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
+it('falls back to the short notice when feedback contains Python NaN or ambiguous numeric values', async () => {
+  api.session = session(
+    [
+      practiceResponse('q1', { strengths: ['Ổn'], overall_band: 6, band_fc: 6 }, { grading_status: 'completed', overall_band: 6 }),
+      { id: 'r-q2', question_id: 'q2', grading_status: 'failed', overall_band: null, feedback: '{"band_fc": 6, "x": NaN}' },
+    ],
+    {
+      status: 'completed',
+      overall_band: 6,
+      questions: ['q1', 'q2'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  const notice = await screen.findByText('Phiên này mới chấm 1/2 câu.');
+  expect(notice.closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+});
+
+it('renders purged 1/3 session banner and retained card band cleanly without false failure', async () => {
+  for (const sessionOverall of [6, null]) {
+    cleanup();
+    api.session = session(
+      [
+        { id: 'r-q1', question_id: 'q1', grading_status: 'completed', overall_band: 6, feedback: null },
+        { id: 'r-q2', question_id: 'q2', grading_status: 'failed', overall_band: null, feedback: null },
+      ],
+      {
+        status: 'completed',
+        overall_band: sessionOverall,
+        content_purged_at: '2026-10-01T00:00:00Z',
+        questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
+          id,
+          question_text: `Q${idx + 1}`,
+        })),
+      },
+    );
+    render(<SessionResultBehavior />);
+
+    const notice = await screen.findByText('Phiên này mới chấm 1/3 câu.');
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByText(/điểm đang tính trên/)).toBeNull();
+
+    const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+    const q1Button = within(q1Card).getByRole('button');
+    expect(q1Button.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(q1Button);
+    expect(q1Button.getAttribute('aria-expanded')).toBe('true');
+
+    expect(within(q1Card).getByText(/Band:\s*6\.0/)).toBeTruthy();
+    expect(within(q1Card).getByText('Đã xoá nhận xét (hết hạn lưu trữ)')).toBeTruthy();
+    expect(within(q1Card).getByText(/xoá theo chính sách lưu trữ/)).toBeTruthy();
+    expect(within(q1Card).queryByText('Chấm điểm không thành công')).toBeNull();
+    expect(within(q1Card).queryByText('Chưa có câu trả lời')).toBeNull();
+
+    const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
+    expect(within(q2Card).getByText('Chấm điểm không thành công')).toBeTruthy();
+
+    const q3Card = screen.getByText('Q3').closest('.card') as HTMLElement;
+    expect(within(q3Card).getByText('Chưa có câu trả lời')).toBeTruthy();
+  }
+});
+
+it('renders retained Band on scored "{}" feedback card and neutral empty-feedback copy without test-mode mislabeling', async () => {
+  api.session = session(
+    [
+      { id: 'r-q1', question_id: 'q1', grading_status: 'completed', overall_band: 6, final_band_p: null, feedback: '{}' },
+      { id: 'r-q2', question_id: 'q2', grading_status: 'completed', overall_band: null, final_band_p: null, feedback: '{}' },
+    ],
+    {
+      mode: 'practice',
+      status: 'completed',
+      overall_band: 6,
+      questions: ['q1', 'q2', 'q3'].map((id, idx) => ({
+        id,
+        question_text: `Q${idx + 1}`,
+      })),
+    },
+  );
+  render(<SessionResultBehavior />);
+
+  await screen.findByText('Overall Band Score');
+
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  expect(within(q1Card).getByText(/Band:\s*6\.0/)).toBeTruthy();
+  expect(within(q1Card).queryByText('Chưa có câu trả lời')).toBeNull();
+  expect(within(q1Card).queryByText('Chấm điểm không thành công')).toBeNull();
+  const q1Button = within(q1Card).getByRole('button');
+  fireEvent.click(q1Button);
+  expect(q1Button.getAttribute('aria-expanded')).toBe('true');
+  expect(within(q1Card).getByText('Chưa có nhận xét chi tiết cho câu trả lời này.')).toBeTruthy();
+  expect(within(q1Card).queryByText(/Chế độ thi thử/)).toBeNull();
+
+  const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
+  expect(within(q2Card).getByText('Đã ghi nhận câu trả lời')).toBeTruthy();
+  expect(within(q2Card).queryByText('Chưa có câu trả lời')).toBeNull();
+  const q2Button = within(q2Card).getByRole('button');
+  fireEvent.click(q2Button);
+  expect(q2Button.getAttribute('aria-expanded')).toBe('true');
+  expect(within(q2Card).getByText('Chưa có nhận xét chi tiết cho câu trả lời này.')).toBeTruthy();
+  expect(within(q2Card).queryByText(/Chế độ thi thử/)).toBeNull();
+
+  const q3Card = screen.getByText('Q3').closest('.card') as HTMLElement;
+  expect(within(q3Card).getByText('Chưa có câu trả lời')).toBeTruthy();
+});
+
+it('renders per-question speaking rate when words_per_minute is present and omits it when null', async () => {
+  for (const mode of ['practice', 'test_part'] as const) {
+    cleanup();
+    api.session = session(
+      [
+        practiceResponse('q1', { strengths: ['Rõ ràng'] }, { words_per_minute: 118.4, duration_seconds: 42.2 }),
+        practiceResponse('q2', { strengths: ['Ngắn'] }, { words_per_minute: null, duration_seconds: 2.0 }),
+      ],
+      { mode },
+    );
+    render(<SessionResultBehavior />);
+
+    await screen.findByText('Overall Band Score');
+    const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+    expect(within(q1Card).getByText('Tốc độ nói: 118 từ/phút (cả câu trả lời, 42 giây)')).toBeTruthy();
+
+    const q2Card = screen.getByText('Q2').closest('.card') as HTMLElement;
+    expect(within(q2Card).queryByText(/Tốc độ nói:/)).toBeNull();
+  }
+});
+
 it('the teacher-graded Mock result page never labels its band as an AI estimate', () => {
   const source = readFileSync(resolve(
     process.cwd(),
-    'app/(authed-speaking-result)/speaking/result/speaking-result-behavior.tsx',
+    'app/(authed-speaking-result)/tests/mock/speaking-report/speaking-result-behavior.tsx',
   ), 'utf8');
   expect(source).not.toMatch(/ước tính/);
+});
+
+it('fetches /api/grammar/exercises once and adds non-nested Luyện tập links when a bank matches', async () => {
+  const patchMock = vi.fn(async () => ({ ok: true }));
+  const getWithMock = vi.fn(async (path: string) => {
+    if (path === '/api/grammar/exercises') {
+      return {
+        banks: [
+          { id: 'bank-articles', category: 'foundations', slug: 'articles', words_count: 8 },
+          { id: 'bank-articles-dup', category: 'foundations', slug: 'articles', words_count: 10 },
+        ],
+      };
+    }
+    return [];
+  });
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { base: '', getWith: getWithMock, get: vi.fn(async () => []), post: vi.fn(), patch: patchMock },
+  });
+
+  api.session = session([
+    practiceResponse('q1', {
+      grammar_issues: ['Thiếu mạo từ', 'Sai thì tương lai'],
+      grammar_recommendations: [
+        {
+          issue: 'Thiếu mạo từ',
+          slug: 'articles',
+          category: 'foundations',
+          title: 'Articles (a / an / the)',
+          anchor: 'sec-1',
+          rec_id: 'rec-art',
+        },
+        {
+          issue: 'Sai thì tương lai',
+          slug: 'future-forms',
+          category: 'tenses',
+          title: 'Future Forms',
+          anchor: '',
+          rec_id: 'rec-fut',
+        },
+      ],
+    }),
+  ]);
+
+  const { container } = render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+
+  // Top-level GrammarResources: articles has sibling Luyện tập link; future-forms has none.
+  const grammarSection = container.querySelector('.result-grammar-section') as HTMLElement;
+  expect(grammarSection).toBeTruthy();
+  const resourcePracticeLinks = await within(grammarSection).findAllByRole('link', { name: 'Luyện tập' });
+  expect(resourcePracticeLinks).toHaveLength(1);
+  expect(resourcePracticeLinks[0].getAttribute('href')).toBe(
+    '/quiz?bank=bank-articles&return_to=%2Fgrammar%2Ffoundations%2Farticles',
+  );
+  // Ensure <a> is NOT nested inside <a class="result-grammar-card"> in GrammarResources.
+  const resourceCards = Array.from(grammarSection.querySelectorAll('a.result-grammar-card'));
+  expect(resourceCards).toHaveLength(2);
+  for (const cardEl of resourceCards) {
+    expect(cardEl.querySelector('a')).toBeNull();
+    expect(cardEl.contains(resourcePracticeLinks[0])).toBe(false);
+  }
+  fireEvent.click(resourcePracticeLinks[0]);
+  expect(patchMock).toHaveBeenCalledWith('/api/grammar/recommendations/rec-art/clicked', {});
+
+  // Expand Q1 accordion to inspect GrammarIssues.
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(q1Card).getByRole('button'));
+  const issuePracticeLinks = within(q1Card).getAllByRole('link', { name: 'Luyện tập' });
+  expect(issuePracticeLinks).toHaveLength(1);
+  expect(issuePracticeLinks[0].getAttribute('href')).toBe(
+    '/quiz?bank=bank-articles&return_to=%2Fgrammar%2Ffoundations%2Farticles',
+  );
+
+  // Clicking Luyện tập in GrammarIssues also records the recommendation click via PATCH.
+  patchMock.mockClear();
+  fireEvent.click(issuePracticeLinks[0]);
+  expect(patchMock).toHaveBeenCalledWith('/api/grammar/recommendations/rec-art/clicked', {});
+
+  // Exactly 1 call to /api/grammar/exercises even when both GrammarResources and GrammarIssues have recs.
+  const exerciseCalls = getWithMock.mock.calls.filter(([url]) => url === '/api/grammar/exercises');
+  expect(exerciseCalls).toHaveLength(1);
+});
+
+it('omits Luyện tập links when no grammar bank matches or when /api/grammar/exercises fails', async () => {
+  for (const exercisesBehavior of ['empty', 'error'] as const) {
+    cleanup();
+    const getWithMock = vi.fn(async (path: string) => {
+      if (path === '/api/grammar/exercises') {
+        if (exercisesBehavior === 'error') throw new Error('network down');
+        return { banks: [{ id: 'bank-other', category: 'tenses', slug: 'past-simple' }] };
+      }
+      return [];
+    });
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { base: '', getWith: getWithMock, get: vi.fn(async () => []), post: vi.fn(), patch: vi.fn(async () => ({})) },
+    });
+
+    api.session = session([
+      practiceResponse('q1', {
+        grammar_issues: ['Thiếu mạo từ'],
+        grammar_recommendations: [
+          {
+            issue: 'Thiếu mạo từ',
+            slug: 'articles',
+            category: 'foundations',
+            title: 'Articles',
+            rec_id: 'rec-art',
+          },
+        ],
+      }),
+    ]);
+
+    render(<SessionResultBehavior />);
+    await screen.findByText('Overall Band Score');
+    await waitFor(() => {
+      expect(getWithMock.mock.calls.some(([url]) => url === '/api/grammar/exercises')).toBe(true);
+    });
+    expect(screen.getByText('Grammar Resources')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Luyện tập' })).toBeNull();
+  }
 });

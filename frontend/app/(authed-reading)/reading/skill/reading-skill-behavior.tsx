@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { readingSkillContext, readingSkillHref, readingSkillArticleHref } from '@/lib/reading-skill-context.mjs';
 import { safeImageUrl } from '@/lib/reading-detail-model.mjs';
+import { readingTopicLabel } from '@/lib/reading-topic-label.mjs';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -117,7 +118,7 @@ function normalizeTotal(payload: unknown, shown: number): number {
     : shown;
 }
 
-export function ReadingSkillBehavior() {
+export function ReadingSkillBehavior({ embedded = false }: { embedded?: boolean } = {}) {
   const { status, user } = useAuth();
 
   useEffect(() => {
@@ -125,10 +126,10 @@ export function ReadingSkillBehavior() {
   }, [status]);
 
   const accountKey = status === 'signed-in' && user?.id ? user.id : null;
-  return <ReadingSkillLibrary accountKey={accountKey} key={accountKey || status} />;
+  return <ReadingSkillLibrary accountKey={accountKey} key={accountKey || status} embedded={embedded} />;
 }
 
-function ReadingSkillLibrary({ accountKey }: { accountKey: string | null }) {
+function ReadingSkillLibrary({ accountKey, embedded }: { accountKey: string | null; embedded: boolean }) {
   const params = useSearchParams();
   const context = readingSkillContext(params || undefined);
   const { difficulty, skill, q, batches } = context;
@@ -234,7 +235,7 @@ function ReadingSkillLibrary({ accountKey }: { accountKey: string | null }) {
   const hasFilters = Boolean(difficulty || skill || q);
 
   return (
-    <ReadingSkillShell focusCount={focusCount ?? '—'} totalCount={total ?? '—'}>
+    <ReadingSkillShell focusCount={focusCount ?? '—'} totalCount={total ?? '—'} embedded={embedded}>
       <section className="rv-library" aria-labelledby="rv-library-title">
         <header className="rv-library__toolbar">
           <div>
@@ -323,7 +324,7 @@ function ReadingSkillLibrary({ accountKey }: { accountKey: string | null }) {
                     {exercise.skillLabel ? <span className="rv-pill is-brand">{exercise.skillLabel}</span> : null}
                     {difficulty ? <span className="rv-pill">{difficulty}</span> : null}
                     {exercise.wordCount ? <span className="rv-pill">{exercise.wordCount} từ</span> : null}
-                    {exercise.topic ? <span className="rv-pill">{exercise.topic}</span> : null}
+                    {exercise.topic ? <span className="rv-pill">{readingTopicLabel(exercise.topic)}</span> : null}
                   </div>
                   <div className="rv-card__footer">
                     <span className="rv-card__code">ĐỌC + CÂU HỎI</span>

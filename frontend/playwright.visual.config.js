@@ -28,7 +28,7 @@ module.exports = defineConfig({
     locale: 'vi-VN',
     timezoneId: 'Asia/Ho_Chi_Minh',
     // CI leaves this unset and uses the pinned Playwright Chromium (Chrome for
-    // Testing 148.0.7778.96, chromium v1223 at the time of writing). Regenerate
+    // Testing 159.0.8154.6, chromium v1255 at the time of writing). Regenerate
     // baselines with that exact build, e.g. its chrome-headless-shell from
     // storage.googleapis.com/chrome-for-testing-public, passed here.
     launchOptions: process.env.UI_LIBRARY_CHROMIUM ? { executablePath: process.env.UI_LIBRARY_CHROMIUM } : {},

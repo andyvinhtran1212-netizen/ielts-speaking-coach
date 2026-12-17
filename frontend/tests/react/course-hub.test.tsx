@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CourseHubPage } from '@/app/(authed-v2-course)/course/course-hub';
 import CoursePage from '@/app/(authed-v2-course)/course/page';
+import { normalizeCourse, selectedCourse } from '@/lib/course-hub-model.mjs';
 import { documentNavigation } from '@/lib/tree-replace';
 
 const learnerMe = vi.hoisted(() => ({ current: { status: 'loading', me: null } as { status: string; me: Record<string, unknown> | null } }));
@@ -115,8 +116,8 @@ it('cards: n = 0 shows no number, n > 0 shows it, the class card is hidden witho
     class: { name: 'A1', teacher_name: 'Cô Lan', course_title: 'IELTS 6.5', repractice: [] } }));
   const again = await screen.findByRole('navigation', { name: 'Lộ trình' });
   expect(within(again).getByRole('link', { name: 'Bài được giao (3)' })).toBeTruthy();
-  // /course/class is not live yet, so its card is not drawn either.
-  expect(within(again).queryByText('Buổi học và tài liệu lớp')).toBeNull();
+  // /course/class is live since G07-T30c: with a class, the third card links there.
+  expect(within(again).getByRole('link', { name: 'Buổi học và tài liệu lớp' }).getAttribute('href')).toBe('/course/class');
   expect(screen.getByText('Lớp A1 · giáo viên Cô Lan · IELTS 6.5')).toBeTruthy();
 });
 
@@ -128,8 +129,9 @@ it('online row: days left, this grant\'s own credits, lessons by stage with text
   await within(lessons).findByText('Bài 1. Thì hiện tại');
   expect(within(lessons).getByText('Đã xong')).toBeTruthy();
   expect(within(lessons).getByText('Tiếp theo')).toBeTruthy();
-  // /course/learn/... is not live: the lesson is text, not a link.
-  expect(within(lessons).queryByRole('link')).toBeNull();
+  // COURSELESSON-0064 T19b: /course/learn/... is live, so each lesson is a link to its page.
+  expect(within(lessons).getByRole('link', { name: 'Bài 2. Thì quá khứ' }).getAttribute('href')).toBe('/course/learn/G1/b2');
+  expect(within(lessons).getAllByRole('link')).toHaveLength(2);
   expect(getWith).toHaveBeenCalledWith('/api/course/G1/lessons', undefined, expect.anything());
 });
 
@@ -164,7 +166,8 @@ it('expired course: "Đã hết hạn", no renewal with commerce off, no lesson 
   expect(getWith).not.toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything());
 });
 
-it('eligible expired courses link to the public catalogue when commerce is on (FR-037)', async () => {
+// Intentional D-150 contract update: "Đăng ký lại" now links directly to `/courses/<slug>/enroll`.
+it('eligible expired courses link to their course enroll page when commerce is on (FR-037, D-150)', async () => {
   vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   mount(payload({
     online: [
@@ -175,8 +178,18 @@ it('eligible expired courses link to the public catalogue when commerce is on (F
     has_online: true,
   }));
 
-  expect((await screen.findByRole('link', { name: 'Đăng ký lại' })).getAttribute('href')).toBe('/courses');
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại' })).getAttribute('href')).toBe('/courses/old/enroll');
   expect(screen.getByRole('link', { name: 'Xem khoá' }).getAttribute('href')).toBe('/courses/unowned-course');
+});
+
+it('D-150: expired course without product slug falls back "Đăng ký lại" to /courses when commerce is on', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload({
+    online: [online('OLD', { state: 'expired', can_renew: true, product_slug: null })],
+    has_online: true,
+  }));
+
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại' })).getAttribute('href')).toBe('/courses');
 });
 
 it('switching to an expired course drops the pending lessons of the previous one (FR-037)', async () => {
@@ -201,16 +214,69 @@ it('switching to an expired course drops the pending lessons of the previous one
   expect(screen.queryByText('Bài 2. Thì quá khứ')).toBeNull();
 });
 
-it('no course, no class: two empty groups; buy and activation links hidden while not live', async () => {
+it('no course, no class: empty online state exposes live library and account links without dead /login activation or "dự kiến"', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
   mount(payload());
   const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
   expect(within(onlineGroup).getByText(/Bạn chưa đăng ký khoá online nào/)).toBeTruthy();
-  expect(screen.getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
-  expect(screen.queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
-  expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(onlineGroup.textContent).not.toContain('dự kiến');
+  expect(within(onlineGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  const libLink = within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' });
+  const accLink = within(onlineGroup).getByRole('link', { name: 'Khoá học và lượt AI' });
+  expect(libLink.getAttribute('href')).toBe('/library');
+  expect(accLink.getAttribute('href')).toBe('/account');
+  expect(fireEvent.click(libLink)).toBe(true);
+  expect(fireEvent.click(accLink)).toBe(true);
+  expect(within(onlineGroup).queryByRole('link', { name: 'Xem các khoá' })).toBeNull();
+  const classGroup = screen.getByRole('region', { name: 'Khoá của lớp' });
+  expect(within(classGroup).getByText(/Bạn chưa vào lớp nào/)).toBeTruthy();
+  expect(classGroup.textContent).not.toContain('nhập mã');
+  expect(within(classGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(within(classGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(within(classGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  expect(within(classGroup).getByRole('link', { name: 'Xem trợ giúp' }).getAttribute('href')).toBe('/help');
+  expect(document.body.textContent).not.toContain('cấp mã');
+  expect(screen.getByText(/do giáo viên hoặc quản trị viên mở cho bạn/)).toBeTruthy();
   expect(screen.queryByText('Khoá online khác · dự kiến')).toBeNull();
   expect(replace).not.toHaveBeenCalled();
   expect(docReplace).not.toHaveBeenCalled();
+});
+
+it('exposes live shortcuts to Grammar Wiki, Từ vựng, Luyện tập, and Tiến độ on /course (K-D52-S060)', async () => {
+  mount(payload({ online: [online('G1')], has_online: true, selected: 'G1' }));
+  const resources = await screen.findByRole('region', { name: 'Tài nguyên và luyện tập bổ trợ' });
+  const links = within(resources).getAllByRole('link');
+  expect(links.map((link) => link.querySelector('span')?.textContent)).toEqual([
+    'Grammar Wiki',
+    'Từ vựng',
+    'Luyện tập',
+    'Tiến độ',
+  ]);
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/grammar',
+    '/vocabulary',
+    '/practice',
+    '/progress',
+  ]);
+  expect(resources.textContent).not.toContain('kho từ cá nhân');
+});
+
+it('no course with commerce enabled keeps "Xem các khoá" alongside live library and account links', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mount(payload());
+  const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(onlineGroup).queryByRole('link', { name: 'Nhập mã kích hoạt' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  expect(within(onlineGroup).getByRole('link', { name: 'Khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(within(onlineGroup).getByRole('link', { name: 'Xem các khoá' }).getAttribute('href')).toBe('/courses');
+});
+
+it('omits "Xem khoá" links for other_products when AVER_PUBLIC_COMMERCE is off', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '');
+  mount(payload({ other_products: [{ slug: 'writing-course', title: 'Writing', status: 'open' }] }));
+  const onlineGroup = await screen.findByRole('region', { name: 'Khoá online của bạn' });
+  expect(within(onlineGroup).queryByRole('link', { name: 'Xem khoá' })).toBeNull();
+  expect(within(onlineGroup).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
 });
 
 it('?course= picks a course on the page; "Xem bài học" replaces the query', async () => {
@@ -226,6 +292,7 @@ it('a failed page load shows one notice with a retry', async () => {
   Object.defineProperty(window, 'api', { configurable: true, value: { getWith, post: vi.fn() } });
   render(<CourseHubPage accountId="learner-1" />);
   expect(await screen.findByText('Chưa tải được Lộ trình')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Tài nguyên và luyện tập bổ trợ' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
   expect(await screen.findByRole('region', { name: 'Khoá online của bạn' })).toBeTruthy();
 });
@@ -308,4 +375,35 @@ it('signing out in another tab removes the open learner page and sends this tab 
   expect(docReplace).toHaveBeenCalledExactlyOnceWith('/login');
   expect(replace).not.toHaveBeenCalled();
   expect(getWith).toHaveBeenCalledTimes(1);
+});
+
+it('D-150: ?product=<slug> opens the bought course over server selected; ?course= still wins; unmatched ?product= falls back to selected', async () => {
+  const two = payload({
+    online: [
+      online('OLD', { product_slug: 'old-slug' }),
+      online('NEW', { product_slug: 'new-slug' }),
+    ],
+    has_online: true,
+    selected: 'OLD',
+  });
+  const hub = normalizeCourse(two)!;
+  expect(selectedCourse(hub, null)).toBe('OLD');
+  expect(selectedCourse(hub, null, 'new-slug')).toBe('NEW');
+  expect(selectedCourse(hub, null, 'missing-slug')).toBe('OLD');
+  expect(selectedCourse(hub, 'OLD', 'new-slug')).toBe('OLD');
+
+  search.value = 'product=new-slug';
+  mount(two);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/NEW/lessons', undefined, expect.anything()));
+  expect(getWith).not.toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything());
+  cleanup();
+
+  search.value = 'product=unknown-slug';
+  mount(two);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything()));
+  cleanup();
+
+  search.value = 'course=OLD&product=new-slug';
+  mount(two);
+  await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything()));
 });

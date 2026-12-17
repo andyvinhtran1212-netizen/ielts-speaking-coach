@@ -113,7 +113,8 @@ it.each(['', null, undefined, ' \n '])('labels an unanswered submitted item with
   expect(view.container.querySelector('#listening-review-q-27')).toBeTruthy();
   expect(view.container.querySelector('#listening-review-q-28')).toBeTruthy();
   expect(JSON.stringify(raw)).toBe(before);
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([path]) => String(path).includes('/review'))).toHaveLength(1);
+  expect(getWith.mock.calls.every(([path]) => String(path).includes('/review') || String(path).startsWith('/api/listening/tests?test_type='))).toBe(true);
 });
 
 it('keeps an admin preview scoreless and does not label its empty sample answers as outcomes', async () => {
@@ -157,7 +158,8 @@ it('filters unanswered apart from incorrect and keeps palette jumps in the match
   expect(shown()).toEqual(['27', '28']);
 
   expect(JSON.stringify(raw)).toBe(before);
-  expect(getWith).toHaveBeenCalledTimes(1);
+  expect(getWith.mock.calls.filter(([path]) => String(path).includes('/review'))).toHaveLength(1);
+  expect(getWith.mock.calls.every(([path]) => String(path).includes('/review') || String(path).startsWith('/api/listening/tests?test_type='))).toBe(true);
 });
 
 
@@ -186,4 +188,46 @@ it.each([unscored, blank, revealed])('renders report-only fixture $attempt_id ne
     expect(screen.queryByRole('alert')).toBeNull();
     view.unmount();
   }
+});
+
+it.each([
+  {
+    name: 'only incorrect',
+    review: [
+      { q_num: 1, correct: false, user_answer: 'A', expected: 'B', section: '1', solution: { skills: 'K2' } },
+      { q_num: 2, correct: true, user_answer: 'C', expected: 'C', section: '1' },
+    ],
+    expectedSummary: '1 câu sai · 0 câu bỏ trống · 1 câu đúng. Bắt đầu từ các câu sai, nghe lại rồi mở lời giải.',
+    expectedEyebrow: 'TỪ CÁC CÂU SAI',
+  },
+  {
+    name: 'only unanswered',
+    review: [
+      { q_num: 1, correct: false, user_answer: '', expected: 'B', section: '1', solution: { skills: 'K2' } },
+      { q_num: 2, correct: true, user_answer: 'C', expected: 'C', section: '1' },
+    ],
+    expectedSummary: '0 câu sai · 1 câu bỏ trống · 1 câu đúng. Bắt đầu từ các câu bỏ trống, nghe lại rồi mở lời giải.',
+    expectedEyebrow: 'TỪ CÁC CÂU BỎ TRỐNG',
+  },
+  {
+    name: 'both incorrect and unanswered',
+    review: [
+      { q_num: 1, correct: false, user_answer: 'A', expected: 'B', section: '1', solution: { skills: 'K2' } },
+      { q_num: 2, correct: false, user_answer: '', expected: 'C', section: '1', solution: { skills: 'K2' } },
+    ],
+    expectedSummary: '1 câu sai · 1 câu bỏ trống · 0 câu đúng. Bắt đầu từ các câu sai và câu bỏ trống, nghe lại rồi mở lời giải.',
+    expectedEyebrow: 'TỪ CÁC CÂU SAI VÀ BỎ TRỐNG',
+  },
+])('D-133 aligns summary copy and skills panel eyebrow for $name', async ({ review, expectedSummary, expectedEyebrow }) => {
+  getWith.mockResolvedValue({
+    ...response(),
+    score: review.filter((item) => item.correct).length,
+    max_score: review.length,
+    review,
+  });
+  const view = render(<ListeningReviewWorkspace />);
+  await screen.findByText('BÀN CHỮA BÀI');
+  expect(view.container.querySelector('.lr-review-header__copy')?.textContent).toBe(expectedSummary);
+  expect(view.container.querySelector('.lr-skills-panel__eyebrow')?.textContent).toBe(expectedEyebrow);
+  view.unmount();
 });

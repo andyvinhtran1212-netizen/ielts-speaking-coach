@@ -1,0 +1,25 @@
+{
+  "shared-memory-reminder": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/session-start-memory.py",
+        "timeout": 5
+      }
+    ]
+  },
+  "safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/pre-tool-safety-guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

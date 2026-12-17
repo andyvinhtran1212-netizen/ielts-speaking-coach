@@ -18,7 +18,8 @@ import { getSessionHistory } from '@/lib/session-api';
 import { destroyCharts, observeThemeFlip, renderCharts } from './speaking-charts';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import {
-  MODE_BADGE, escHtml, fmtRelTime, historyHasActiveFilters, roundHalf,
+  buildFullTestP1Map, escHtml, fmtRelTime,
+  historyHasActiveFilters, modeBadgeForSession, resolveSpeakingHistoryAction, roundHalf,
 } from '@/lib/speaking-stats.mjs';
 
 const $ = (id: string) => document.getElementById(id);
@@ -66,6 +67,34 @@ function renderStats(summary: any) {
   $('charts-section')?.classList.toggle('hidden', none);
 }
 
+function showStatsError(hasCache: boolean) {
+  const errEl = $('stats-error');
+  if (hasCache) {
+    if (errEl) {
+      errEl.setAttribute('role', 'status');
+      errEl.classList.remove('hidden');
+      errEl.textContent = 'Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.';
+    }
+    return;
+  }
+
+  for (const id of ['stat-band', 'stat-total', 'stat-last-date', 'stat-streak']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  for (const id of ['stat-band-sub', 'stat-last-topic']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  $('dashboard-empty')?.classList.add('hidden');
+  $('charts-section')?.classList.add('hidden');
+  if (errEl) {
+    errEl.setAttribute('role', 'alert');
+    errEl.classList.remove('hidden');
+    errEl.textContent = 'Không tải được số liệu. Kiểm tra kết nối rồi tải lại trang.';
+  }
+}
+
 // ── Lịch sử ─────────────────────────────────────────────────────────────────
 
 function renderHistory(sessions: any[], total: number | undefined, st: HistoryState) {
@@ -99,6 +128,7 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
 
   const tbody = $('history-tbody');
   if (!tbody) return;
+  const p1ByAttempt = buildFullTestP1Map(sessions);
   tbody.innerHTML = visible
     .slice()
     .sort((a, b) => +new Date(b.started_at) - +new Date(a.started_at))
@@ -106,25 +136,34 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
       const date = new Date(s.started_at)
         .toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
       const retentionChip = RW ? RW.chipHtml(s.retention) : '';
-      const isPending = s.status === 'submitted'
-        || (s.status === 'completed' && s.overall_band == null && s.mode === 'test_full');
-      const isFailed = s.status === 'analysis_failed';
-      const band = s.overall_band != null
+      const action = resolveSpeakingHistoryAction(s, p1ByAttempt);
+      const isPending = action.kind === 'pending';
+      const isFailed = action.kind === 'failed';
+      const isSealed = action.kind === 'sealed';
+      const band = !isSealed && s.overall_band != null
         ? `<span style="color:var(--av-primary);font-weight:700;">${roundHalf(s.overall_band).toFixed(1)}</span>`
-        : isPending
-          ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-warning-soft);color:var(--av-warning);font-weight:600;white-space:nowrap;">Đang phân tích</span>'
-          : isFailed
-            ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-error-soft);color:var(--av-error);font-weight:600;white-space:nowrap;">Lỗi phân tích</span>'
-            : '<span style="color:var(--av-text-faint);">—</span>';
+        : isSealed
+          ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-surface-sunken);color:var(--av-text-muted);font-weight:600;white-space:nowrap;">Chờ công bố</span>'
+          : isPending
+            ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-warning-soft);color:var(--av-warning);font-weight:600;white-space:nowrap;">Đang phân tích</span>'
+            : isFailed
+              ? '<span style="font-size:10px;padding:2px 8px;border-radius:999px;background:var(--av-error-soft);color:var(--av-error);font-weight:600;white-space:nowrap;">Lỗi phân tích</span>'
+              : '<span style="color:var(--av-text-faint);">—</span>';
       // Bản legacy gắn `onmouseover`/`onmouseout` nội tuyến ở nút "Xem lại".
       // Bỏ: hiệu ứng hover thuộc về CSS, và vỏ Next không mang handler nội tuyến.
-      const viewBtn = s.id
-        ? (isPending || isFailed)
-          ? `<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">${isFailed ? 'Xem lại' : 'Chờ kết quả'}</span>`
-          : `<a href="/result?id=${encodeURIComponent(s.id)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">Xem lại</a>`
-        : '—';
+      const viewBtn = action.kind === 'empty'
+        ? '—'
+        : isFailed
+          ? '<span class="inline-flex flex-wrap items-center justify-center gap-1.5"><span class="text-xs font-medium" style="color:var(--av-error);">Chấm lỗi</span><a href="/help#cham-loi-mat-luot" aria-label="Chấm lỗi — mở trợ giúp hoàn lượt" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);white-space:nowrap;">Trợ giúp</a></span>'
+          : isSealed
+            ? (action.href
+              ? `<a href="${escHtml(action.href)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);white-space:nowrap;">Chờ công bố</a>`
+              : '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;white-space:nowrap;">Chờ công bố</span>')
+            : isPending
+              ? '<span class="text-xs px-3 py-1.5 rounded-lg font-medium" style="color:var(--av-text-muted);border:1px solid var(--av-border-subtle);cursor:default;">Chờ kết quả</span>'
+              : `<a href="${escHtml(action.href)}" class="text-xs px-3 py-1.5 rounded-lg transition font-medium" style="color:var(--av-primary);border:1px solid var(--av-primary-border);">${escHtml(action.label)}</a>`;
       const mode = s.mode || 'practice';
-      const badge = (MODE_BADGE as any)[mode] || (MODE_BADGE as any).practice;
+      const badge = modeBadgeForSession(s);
       const modeBadge = `<span style="font-size:11px;padding:2px 8px;border-radius:999px;background:${badge.bg};color:${badge.fg};font-weight:600;">${badge.label || mode}</span>`;
       return `
             <tr class="session-row" style="border-bottom:1px solid var(--av-border-subtle);">
@@ -369,6 +408,12 @@ export function SpeakingStats() {
   const ranRef = useRef(false);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.hash === '#history') {
+      document.getElementById('history')?.scrollIntoView?.();
+    }
+  }, []);
+
+  useEffect(() => {
     if (status !== 'signed-in' || ranRef.current) return;
     ranRef.current = true;
 
@@ -409,21 +454,32 @@ export function SpeakingStats() {
       // Khu ngữ pháp fetch riêng — hỏng nó không được kéo sập số liệu.
       loadGrammarDashboard(api, isDead);
 
+      const hasCache = Boolean(cached?.summary);
       try {
         const agg = await api.get('/api/dashboard/init');
         if (dead) return;
         if (agg?.summary) {
+          const errEl = $('stats-error');
+          if (errEl) {
+            errEl.classList.add('hidden');
+            errEl.textContent = '';
+          }
           renderStats(agg.summary);
           renderCharts(agg.sessions || []);
           writeDashCache(uid, agg);
+        } else if (agg !== null) {
+          showStatsError(hasCache);
         }
+        // agg === null (401): api.js đã mở hộp phiên hết hạn tại chỗ hoặc chuyển trang.
       } catch {
-        // Không có số liệu ⇒ vẫn phải giải quyết khung xương, nếu không nó
-        // nhấp nháy mãi. `{}` cho mọi ô về '—'/0 và mở khối "chưa có gì".
-        if (!dead) renderStats({});
+        // Không gọi renderStats({}) — giữ cache nếu có hoặc hiện trạng thái lỗi thay vì giả người mới.
+        if (!dead) showStatsError(hasCache);
       }
 
       await loadHistory(st, isDead);
+      if (!dead && typeof window !== 'undefined' && window.location.hash === '#history') {
+        document.getElementById('history')?.scrollIntoView?.();
+      }
 
       // ── Lọc + phân trang ────────────────────────────────────────────────
       on($('hf-apply'), 'click', () => {

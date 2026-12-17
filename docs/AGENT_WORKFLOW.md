@@ -172,22 +172,29 @@ and stashes. Verify the final working-tree status and report any retained work.
 ## Maintaining agent files
 
 `AGENTS.md` owns shared rules; `CLAUDE.md` provides project context;
+`GEMINI.md` provides Gemini/Antigravity orchestration notes;
 `frontend/AGENTS.md` owns frontend-specific guidance. Keep those roles distinct.
-Shared skills and templates live in `backend/scripts/agent-config/`. The legacy local
-paths `.agents/`, `.claude/` and `frontend/CLAUDE.md` remain ignored and are
-never adopted as tracked files, so checkout/pull preserves local customizations.
+Shared agents, rules, skills, hooks, MCP config, and templates live in
+`backend/scripts/agent-config/`. The legacy local paths `.agents/`, `.claude/`
+and `frontend/CLAUDE.md` remain ignored and are never adopted as tracked files,
+so checkout/pull preserves local customizations.
 
 Run `python3 backend/scripts/agent-config/install.py` explicitly from a prepared checkout.
-It first moves every displaced target into a unique ignored
-`.agent-config-backups/install-*/` directory, then links both skills directories
-to the shared source and copies the launcher/frontend guide. It preserves
-unrelated settings and does nothing on an unchanged repeat run. Inspect backed
+It preflights every target, hook script, and config before mutating anything, then
+preserves active hooks (never displacing an existing `.agents/hooks/` directory or
+custom hook scripts, symlinking only missing shared hook scripts inside it, and
+backing up then non-destructively merging `.agents/hooks.json` via temp-file replace
+while refusing conflicting shared hook groups or invalid JSON). For other displaced
+targets it moves originals into `.agent-config-backups/install-*/` only when needed,
+links `.agents/{agents,rules,skills}` and `.claude/skills` (plus `.agents/hooks` when
+absent), and copies `mcp_config.json`, `launch.json`, and `frontend/CLAUDE.md`. It
+preserves unrelated settings and does nothing on an unchanged repeat run. Inspect backed
 up differences before reapplying personal customizations. To restore a prior
 file, move its saved copy back to the original path after removing only the
 installed replacement. Keep backups until those differences are reconciled.
 
-The installer refuses symlinked target parents or backup directories instead of
-writing through them. Resolve such a local layout explicitly before installing.
+The installer refuses symlinked or non-directory target parents and backup directories
+instead of writing through them. Resolve such a local layout explicitly before installing.
 The launcher assumes the backend venv is prepared using `README.md`. Before
 starting Next it generates runtime config with the canonical staging Supabase
 preset, local API and test environment; the generator rejects known production

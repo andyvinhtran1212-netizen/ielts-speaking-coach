@@ -784,7 +784,11 @@ async def test_bg_grade_essay_passes_band_trajectory_to_grader():
                       return_value=trajectory) as mock_traj:
         await essay_service._bg_grade_essay(_ESSAY_ID, _JOB_ID)
 
-    mock_traj.assert_called_once_with(_STUDENT_ID)
+    mock_traj.assert_called_once_with(
+        _STUDENT_ID,
+        task_type="task2",
+        exclude_essay_id=_ESSAY_ID,
+    )
     assert captured["config"].trajectory == trajectory
 
 
@@ -1210,6 +1214,7 @@ def _reaper_responses(job_overrides=None, essay_overrides=None):
     essay.update(essay_overrides or {})
     return {
         ("writing_jobs", "select"):   [job],
+        ("writing_jobs", "update"):   [{"id": _JOB_ID, "status": "queued"}],
         ("writing_essays", "select"): [essay],
     }
 

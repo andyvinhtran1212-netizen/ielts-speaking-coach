@@ -1,0 +1,42 @@
+// RESULTSHEET-0065 FR-052: the progress steps of a Writing essay that is not
+// delivered yet. Pure. Nothing here ever carries a band or feedback text.
+
+const AI_WORKING = new Set(['pending', 'grading']);
+const TEACHER_WAITING = new Set(['graded', 'reviewed']);
+
+export const AI_GRADING_NOTE = 'AI đang chấm bài, thường xong trong vài phút.';
+export const TEACHER_REVIEW_NOTE = 'Bạn sẽ nhận thông báo khi có kết quả.';
+
+/**
+ * input: `{status, reviewMode?}`; `reviewMode: undefined` is "the backend sent no
+ * value" and, like `ai_instant`, claims no teacher step while the AI is still
+ * working; `teacher_review` and `null` (the class/admin flow) do.
+ * `graded`/`reviewed` mean the AI is done and a teacher holds the essay, whatever
+ * the mode field says.
+ * -> `{steps: [{key, label}], currentIndex, note}` | null (not a waiting state).
+ */
+export function pendingProgress(input) {
+  const row = input && typeof input === 'object' ? input : {};
+  const status = typeof row.status === 'string' ? row.status : '';
+  const viaTeacher = row.reviewMode === 'teacher_review' || row.reviewMode === null;
+
+  if (AI_WORKING.has(status)) {
+    const steps = [{ key: 'submitted', label: 'Đã nộp' }, { key: 'ai', label: 'AI đang chấm' }];
+    if (viaTeacher) steps.push({ key: 'teacher', label: 'Giáo viên đang duyệt' });
+    steps.push({ key: 'delivered', label: 'Trả kết quả' });
+    return { steps, currentIndex: 1, note: AI_GRADING_NOTE };
+  }
+  if (TEACHER_WAITING.has(status)) {
+    return {
+      steps: [
+        { key: 'submitted', label: 'Đã nộp' },
+        { key: 'ai', label: 'AI đã chấm' },
+        { key: 'teacher', label: 'Giáo viên đang duyệt' },
+        { key: 'delivered', label: 'Trả kết quả' },
+      ],
+      currentIndex: 2,
+      note: TEACHER_REVIEW_NOTE,
+    };
+  }
+  return null;
+}

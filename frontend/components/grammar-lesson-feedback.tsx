@@ -17,7 +17,13 @@ export function GrammarText({ value }: { value: string }) {
     : <div className="agl-text agl-prewrap">{value}</div>;
 }
 
-export function GrammarLessonFeedback({ question, educator = false }: { question: GrammarLessonQuestion; educator?: boolean }) {
+export function GrammarLessonFeedback({ question, educator = false, wikiHref = null, wikiLabel = null, quizHref = null }: {
+  question: GrammarLessonQuestion;
+  educator?: boolean;
+  wikiHref?: string | null;
+  wikiLabel?: string | null;
+  quizHref?: string | null;
+}) {
   if (question.type === 'writing') {
     if (question.answer_text == null) return null;
     const feedback = question.writing_feedback;
@@ -35,6 +41,7 @@ export function GrammarLessonFeedback({ question, educator = false }: { question
     </div>;
   }
   if (question.selected_index == null) return null;
+  const showStudyLinks = !educator && question.is_correct === false && Boolean(wikiHref || quizHref);
   return <div className={`agl-feedback ${question.is_correct ? 'is-correct' : 'is-incorrect'}`}>
     <strong>{question.is_correct ? 'Đúng' : 'Cần sửa'}</strong>
     <p>Đáp án: {question.correct_index != null ? question.options[question.correct_index] : '—'}</p>
@@ -42,5 +49,11 @@ export function GrammarLessonFeedback({ question, educator = false }: { question
     {question.distractor_explanations && <details><summary>Vì sao các lựa chọn khác chưa phù hợp?</summary>
       {question.distractor_explanations.map((value, index) => value.trim() && index !== question.correct_index ? <div key={index}><strong>{String.fromCharCode(65 + index)}.</strong><GrammarText value={value} /></div> : null)}
     </details>}
+    {showStudyLinks && (
+      <div className="agl-feedback__links">
+        {wikiHref && <a href={wikiHref}>{wikiLabel || 'Ôn lại trong Grammar Wiki'}</a>}
+        {quizHref && <a href={quizHref}>Luyện quiz ngữ pháp</a>}
+      </div>
+    )}
   </div>;
 }

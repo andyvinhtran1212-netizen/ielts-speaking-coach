@@ -71,7 +71,11 @@ processing also requires `ffmpeg`; production additionally needs
 `backend/nixpacks.toml` lists those packages for the legacy Nixpacks builder,
 but Railpack does not read it — the Railway service configuration must provide
 them. Verify in the Railway dashboard, not from this file, before relying on
-them.
+them. For the same reason the spaCy model `en_core_web_sm` (lemmatizer) is
+installed by pip from the wheel pinned in `backend/requirements.txt`, not by the
+`spacy download` step in `nixpacks.toml`; the lemmatizer logs a WARNING when it
+cannot load, and a staging log line `[lemmatizer] loaded en_core_web_sm` after a
+real lookup confirms the model is present.
 
 Configure a development or staging Supabase project and the provider keys
 needed for the flow you are exercising. Keep service credentials in ignored

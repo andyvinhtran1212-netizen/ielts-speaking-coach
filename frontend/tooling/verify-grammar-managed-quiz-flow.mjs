@@ -160,7 +160,19 @@ async function fixture(selected, options = {}) {
     if (method === 'PATCH' && url.pathname === `/api/quiz/sessions/${selected.start.session_id}`) {
       const actual = selected.rows.find((row) => row.method === 'PATCH' && row.status === 200 && row.response.id === selected.start.session_id);
       if (!actual) throw new Error('No actual owned end ACK for this fixture');
-      entry.response = 'end'; return json(actual.response);
+      entry.response = 'end';
+      const base = clone(actual.response);
+      if (options.end === 'paused') return json({ ...base, ended_by: 'paused' });
+      const req = entry.body || {};
+      return json({
+        ...base,
+        ended_by: req.ended_by ?? base.ended_by,
+        total_questions: req.total_questions ?? base.total_questions,
+        total_correct: req.total_correct ?? base.total_correct,
+        total_wrong: req.total_wrong ?? base.total_wrong,
+        words_mastered: req.words_mastered ?? base.words_mastered,
+        words_carried_over: req.words_carried_over ?? base.words_carried_over,
+      });
     }
     if (method === 'POST' && url.pathname.endsWith('/reset')) {
       if (options.reset === 'lost') return route.abort('connectionfailed');
@@ -293,6 +305,11 @@ try {
   const ended = run.trace.find((row) => row.method === 'PATCH');
   check('actual engine finish sends its derived totals/frozen owned end and confirms save', ended?.body.total_questions === summary.total_questions && ended.body.total_correct === summary.total_correct && !await run.page.locator(DRILL ? 'text=Chưa xác nhận lưu hết tiến độ.' : '.qz-save-warning').count());
   await closeRun('ordinary completion', run);
+
+  const pausedEnd = await fixture(ordinary, { end: 'paused' }); await pausedEnd.page.locator(PROMPT).waitFor();
+  await complete(pausedEnd, ordinary); await heading(pausedEnd.page, '🎉 Hoàn tất phiên!').waitFor();
+  check('paused end ACK retains save warning until ended_by=completed', await pausedEnd.page.locator(DRILL ? 'text=Chưa xác nhận lưu hết tiến độ.' : '.qz-save-warning').count() > 0);
+  await closeRun('paused end warning', pausedEnd);
 
   const exact = flow('test_real_stored_map_requires_ack_in_both_arities_before_insert[G-tenses-present-simple]');
   const unauthorized = await fixture(exact, { start: 'unauthorized' });

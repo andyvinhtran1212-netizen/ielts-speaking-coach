@@ -2,7 +2,7 @@
 
 Mỗi task một PR vào `staging`, nhánh `codex/<task>`, lớp `high-risk` (spec `risk: high`, validator đòi, dù PR không chạm `*.sql`), `Spec: MIGNUM-0058`, sau khi spec `approved`. G10-T22 là chính PR spec này.
 
-- [ ] T023 (G10-T23) Thêm hàng `block` và kiểm dải. `depends: G01-T06, spec approved`
+- [x] T023 (G10-T23) Thêm hàng `block` và kiểm dải (đã merge `#2867` `7b8518e31`). `depends: G01-T06, spec approved`
 
 Chi tiết (gói mục 6, chép nguyên):
 

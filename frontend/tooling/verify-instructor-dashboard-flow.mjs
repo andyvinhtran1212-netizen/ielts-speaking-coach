@@ -87,6 +87,7 @@ const fixtures = {
     { essay_id: 'e1', student_email: 'student@example.com', task_type: 'task2', submitted_at: '2026-10-28T07:05:00Z', review: { id: 'r1', status: 'queued' } },
     { essay_id: 'ad8db313-3c59-4ffe-a665-1fe0fbc87804', student_email: 'student@example.com', task_type: 'task2', submitted_at: '2026-10-28T09:30:00Z', review: { id: 'r2', status: 'claimed' } },
   ],
+  '/instructor/repeat-errors': { classes: [] },
 };
 
 const page = await context.newPage();
@@ -174,11 +175,23 @@ await page.route('**/*', async (route) => {
   return json({});
 });
 
+const repeatErrorsLoaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/instructor/repeat-errors'));
 await page.goto(`${BASE}/instructor?as_instructor=teacher%2Fid`, { waitUntil: 'domcontentloaded' });
 await page.getByRole('heading', { name: 'Học viên của tôi' }).waitFor({ state: 'visible' });
+await repeatErrorsLoaded;
 
+const expectedOwnerPaths = [
+  '/instructor/cohorts',
+  '/instructor/students',
+  '/instructor/prompts',
+  '/instructor/codes',
+  '/instructor/assignments',
+  '/instructor/reviews/queue',
+  '/instructor/repeat-errors',
+];
 const ownerReads = requests.filter((item) => item.method === 'GET' && item.path.startsWith('/instructor/'));
-check('đọc đủ 6 collection owner-scoped', new Set(ownerReads.map((item) => item.path)).size === 6, ownerReads.map((item) => item.path).join(', '));
+const seenOwnerPaths = new Set(ownerReads.map((item) => item.path));
+check('đọc đủ 7 collection owner-scoped', expectedOwnerPaths.every((p) => seenOwnerPaths.has(p)) && seenOwnerPaths.size === expectedOwnerPaths.length, ownerReads.map((item) => item.path).join(', '));
 check('mọi request instructor mang đúng as_instructor', ownerReads.every((item) => new URLSearchParams(item.search).get('as_instructor') === instructorId));
 check('hiển thị roster và banner impersonation', await page.getByText('An <script>alert(1)</script>', { exact: true }).count() === 1 && await page.getByText(/Đang xem như giảng viên/).count() === 1);
 check('nội dung độc hại được React escape', await page.locator('.ins-main script, .ins-main img, .ins-main iframe').count() === 0);

@@ -148,10 +148,40 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
 }
 .acd-toolbar {
   display: grid;
-  grid-template-columns: minmax(155px, .65fr) minmax(210px, .9fr) minmax(260px, 1.4fr) auto auto;
+  grid-template-columns: minmax(135px, .6fr) minmax(175px, .8fr) minmax(175px, .85fr) minmax(200px, 1.2fr) auto auto;
   align-items: end;
   gap: var(--av-space-3);
 }
+.acd-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--av-space-2);
+}
+.acd-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  padding: 5px 10px;
+  border: 1px solid var(--av-primary-border);
+  border-radius: 999px;
+  background: var(--av-primary-soft);
+  color: var(--av-primary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+}
+.acd-filter-chip button {
+  padding: 2px 8px;
+  border: 1px solid var(--av-primary-border);
+  border-radius: 999px;
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font: inherit;
+  font-size: var(--av-fs-xs);
+  cursor: pointer;
+}
+.acd-filter-chip button:hover { background: var(--av-surface-sunken); }
+.acd-filter-chip button:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
 .acd-toolbar > button { min-height: 40px; }
 .acd-field { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .acd-field > span {
@@ -173,6 +203,7 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
   font: inherit;
   font-size: var(--av-fs-sm);
 }
+.acx-roster-toolbar .acd-field select { min-height: 44px; }
 .acd-field textarea { resize: vertical; }
 .acd-field small { color: var(--av-text-secondary); font-size: var(--av-fs-xs); line-height: 1.45; }
 .acd-field input:focus-visible, .acd-field select:focus-visible, .acd-field textarea:focus-visible {
@@ -259,7 +290,8 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
   font-family: var(--av-font-mono);
   font-size: var(--av-fs-xs);
 }
-.acd-class-cell, .acd-course-cell, .acd-roster-cell { display: flex; flex-direction: column; gap: 4px; }
+.acd-class-cell, .acd-course-cell, .acd-roster-cell, .acd-status-cell { display: flex; flex-direction: column; gap: 4px; }
+.acd-status-cell { align-items: flex-start; }
 .acd-class-cell { min-width: 220px; }
 .acd-class-cell a { width: fit-content; color: var(--av-primary); font-weight: var(--av-fw-semibold); text-underline-offset: 3px; }
 .acd-class-cell span, .acd-course-cell small { max-width: 280px; color: var(--av-text-secondary); font-size: var(--av-fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
@@ -321,7 +353,7 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
 
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-@media (max-width: 1120px) {
+@media (max-width: 1360px) {
   .acd-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .acd-toolbar > button { width: 100%; }
 }

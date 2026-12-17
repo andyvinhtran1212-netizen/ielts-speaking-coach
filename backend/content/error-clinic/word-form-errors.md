@@ -2,13 +2,7 @@
 title: Word Form Errors — Sai dạng từ
 slug: word-form-errors
 category: error-clinic
-summary: 'Word form errors (lỗi sai dạng từ) xảy ra khi dùng sai từ loại: viết "beauty"
-  (danh từ) thay vì "beautiful" (tính từ), hoặc "success" thay vì "successful". Người
-  Việt hay mắc lỗi này vì tiếng Việt không biến đổi dạng từ theo chức năng ngữ pháp.
-  Đây là lỗi cực kỳ phổ biến, ảnh hưởng đến cả Lexical Resource lẫn Grammatical Accuracy
-  trong IELTS Writing và Speaking.
-
-  '
+summary: 'Lỗi sai dạng từ là dùng đúng gốc từ nhưng sai từ loại cho vị trí trong câu, như a success programme thay vì a successful programme. Bài chỉ cách nhận từ loại qua đuôi từ, cách chọn từ loại theo vị trí, các họ từ hay dùng trong IELTS và sáu lỗi người Việt hay mắc.'
 level: intermediate
 tags:
 - error-clinic
@@ -36,7 +30,7 @@ related_pages:
 compare_with: []
 order: 5
 status: complete
-last_updated: 2026-04-18
+last_updated: 2026-12-06
 difficulty: intermediate
 band_relevance:
 - '6.0'
@@ -58,329 +52,247 @@ anchors:
     location: '## Tóm tắt'
     type: overview
   - id: word-form-errors.phan-1-suffixes-thuong-gap-nhan-dien-tu-loai
-    location: '## Phần 1: Suffixes thường gặp — nhận diện từ loại'
+    location: '## Đuôi từ cho biết từ loại'
     type: section
   - id: word-form-errors.phan-2-word-families-quan-trong-nhat-cho-ielts
-    location: '## Phần 2: Word Families quan trọng nhất cho IELTS'
+    location: '## Họ từ hay dùng trong IELTS'
     type: section
   - id: word-form-errors.phan-3-loi-thuong-gap
-    location: '## Phần 3: Lỗi thường gặp'
+    location: '## Lỗi người Việt hay gặp'
     type: pitfall
   - id: word-form-errors.phan-4-tu-loai-sau-cac-cau-truc-quan-trong
-    location: '## Phần 4: Từ loại sau các cấu trúc quan trọng'
+    location: '## Chọn từ loại theo vị trí trong câu'
     type: structure
   - id: word-form-errors.ung-dung-trong-ielts
-    location: '## Ứng dụng trong IELTS'
+    location: '## Dùng trong IELTS'
     type: section
   - id: word-form-errors.tom-tat-nhanh
     location: '## Tóm tắt nhanh'
     type: overview
+learning_blocks:
+  - id: word-form-fig-slot
+    type: figure
+    figure: word-slot
+    title: Ô trống trước danh từ cần tính từ
+    alt_vi: Câu This is a, ô trống, programme. Ô trống đứng trước danh từ programme nên cần tính từ. Ba lựa chọn là success (danh từ), successful (tính từ, đúng) và successfully (trạng từ).
+    lang: en
+    parts:
+      - text: "This is a"
+      - blank: true
+        need_vi: cần tính từ
+      - text: "programme."
+        label_vi: danh từ
+        clue: true
+    options:
+      - text: success
+        pos_vi: danh từ
+      - text: successful
+        pos_vi: tính từ
+        correct: true
+      - text: successfully
+        pos_vi: trạng từ
+  - id: word-form-fig-pairs
+    type: figure
+    figure: error-pair
+    title: Ba lỗi dạng từ hay gặp
+    alt_vi: Ba cặp câu sai và đúng. The environmental is getting worse sửa thành The environment is getting worse. She speaks English fluent sửa thành She speaks English fluently. Exercise makes you healthily sửa thành Exercise makes you healthy.
+    lang: en
+    pairs:
+      - wrong:
+          before: "The"
+          error: "environmental"
+          after: "is getting worse."
+        right:
+          before: "The"
+          fix: "environment"
+          after: "is getting worse."
+        reason_vi: Vị trí chủ ngữ ở đây cần danh từ environment, không dùng tính từ environmental.
+      - wrong:
+          before: "She speaks English"
+          error: "fluent"
+        right:
+          before: "She speaks English"
+          fix: "fluently"
+        reason_vi: Bổ nghĩa cho động từ speaks cần trạng từ.
+      - wrong:
+          before: "Exercise makes you"
+          error: "healthily"
+        right:
+          before: "Exercise makes you"
+          fix: "healthy"
+        reason_vi: Sau make + tân ngữ, từ miêu tả trạng thái của tân ngữ là tính từ.
+  - id: word-form-check-1
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 1
+    title: Trước danh từ
+    prompt: The government needs to take ___ action on climate change.
+    options:
+      - text: effect
+        feedback: Chưa đúng. Effect là danh từ; trước danh từ action cần tính từ.
+      - text: effective
+        feedback: Đúng. Effective là tính từ, bổ nghĩa cho danh từ action.
+      - text: effectively
+        feedback: Chưa đúng. Trạng từ không đứng ngay trước danh từ để bổ nghĩa cho nó.
+    correct_index: 1
+    kp_anchor: word-form-errors.phan-4-tu-loai-sau-cac-cau-truc-quan-trong
+  - id: word-form-check-2
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 2
+    title: Bổ nghĩa cho động từ
+    prompt: She speaks English ___.
+    options:
+      - text: fluent
+        feedback: Chưa đúng. Fluent là tính từ (a fluent speaker). Bổ nghĩa cho speaks cần trạng từ.
+      - text: fluency
+        feedback: Chưa đúng. Fluency là danh từ.
+      - text: fluently
+        feedback: Đúng. Trạng từ fluently cho biết cô ấy nói như thế nào.
+    correct_index: 2
+    kp_anchor: word-form-errors.phan-3-loi-thuong-gap
+  - id: word-form-check-3
+    type: check
+    kind: microcheck
+    eyebrow: Tự kiểm tra · câu 3
+    title: Họ từ economy
+    prompt: ___ growth has slowed this year.
+    options:
+      - text: Economic
+        feedback: Đúng. Economic là tính từ nghĩa "thuộc về kinh tế", đứng trước danh từ growth.
+      - text: Economy
+        feedback: Chưa đúng. Economy là danh từ; ở đây cần tính từ đứng trước growth.
+      - text: Economical
+        feedback: Chưa đúng. Economical nghĩa là tiết kiệm, không phải "thuộc về kinh tế".
+    correct_index: 0
+    kp_anchor: word-form-errors.phan-2-word-families-quan-trong-nhat-cho-ielts
 ---
 
 <!-- anchor: word-form-errors.tom-tat -->
 ## Tóm tắt
 
-Mỗi từ trong tiếng Anh thường có nhiều dạng tương ứng với các từ loại khác nhau:
+Đọc bài này khi bài chấm báo "word form" hoặc bạn hay viết *a success programme*, *she is very beauty*. Tiếng Việt dùng một từ cho nhiều vị trí, còn tiếng Anh đổi dạng từ theo chức năng. Trước khi viết một từ, hãy hỏi: vị trí này cần danh từ, động từ, tính từ hay trạng từ?
 
-| Noun | Verb | Adjective | Adverb |
-|------|------|-----------|--------|
-| success | succeed | successful | successfully |
-| beauty | beautify | beautiful | beautifully |
-| education | educate | educational | educationally |
-| economy | economise | economic / economical | economically |
-
-Lỗi word form = dùng đúng từ nhưng sai dạng (sai từ loại cho vị trí đó trong câu).
-
-## Tại sao quan trọng
-
-Trong IELTS:
-
-- **Lexical Resource (LR):** Dùng đúng word form = biết dùng từ chính xác và linh hoạt
-- **Grammatical Accuracy (GRA):** Sai word form thường kéo theo sai cấu trúc câu
-- **Band 7+:** Yêu cầu ít lỗi word form, và biết dùng đa dạng word families
-
-## Nguyên tắc xác định từ loại cần dùng
-
-Trước khi chọn dạng từ, hỏi: **"Vị trí này trong câu cần từ loại gì?"**
-
-| Vị trí | Từ loại cần | Ví dụ |
-|--------|------------|-------|
-| Trước danh từ | Adjective | a **beautiful** city |
-| Bổ ngữ miêu tả sau linking verb | Thường adjective; còn có She is a doctor / is here; look carefully là nghĩa hành động | She seems **happy** |
-| Chủ ngữ, tân ngữ | Noun | **Education** is important |
-| Sau động từ | Adverb (nếu bổ nghĩa V) | She sings **beautifully** |
-| Vị ngữ (hành động) | Verb | They **succeed** every time |
+<!-- learning-block: word-form-fig-slot -->
 
 <!-- anchor: word-form-errors.phan-1-suffixes-thuong-gap-nhan-dien-tu-loai -->
-## Phần 1: Suffixes thường gặp — nhận diện từ loại
+## Đuôi từ cho biết từ loại
 
-### Noun suffixes (đuôi tạo danh từ):
+| Từ loại | Đuôi hay gặp | Ví dụ |
+|---------|--------------|-------|
+| Danh từ | -tion, -ment, -ness, -ity, -ance, -ence | *pollution*, *development*, *awareness*, *quality* |
+| Tính từ | -ful, -less, -ous, -al, -ive, -ic, -able | *harmful*, *dangerous*, *effective*, *sustainable* |
+| Trạng từ | tính từ + -ly | *quickly*, *significantly* |
+| Động từ | -ise/-ize, -ify, -en, -ate | *modernise*, *simplify*, *strengthen*, *create* |
 
-| Suffix | Ví dụ |
-|--------|-------|
-| -tion / -sion | education, pollution, decision, conclusion |
-| -ment | development, achievement, government, improvement |
-| -ness | happiness, awareness, effectiveness, kindness |
-| -ity / -ty | ability, creativity, equality, poverty, quality |
-| -ence / -ance | importance, evidence, independence, significance |
-| -er / -or | teacher, worker, investor, competitor |
-| -ist | economist, environmentalist, scientist |
-| -ism | capitalism, environmentalism, socialism |
-| -al (noun) | proposal, approval, refusal, arrival |
-| -age | advantage, shortage, coverage |
-| -ship | leadership, relationship, friendship |
-
-### Adjective suffixes (đuôi tạo tính từ):
-
-| Suffix | Ví dụ |
-|--------|-------|
-| -ful | successful, beautiful, powerful, harmful, useful |
-| -less | harmless, jobless, homeless, careless, hopeless |
-| -ous / -ious | dangerous, famous, serious, obvious, ambitious |
-| -al | educational, environmental, economic, national |
-| -ive | effective, creative, productive, competitive |
-| -ic | economic, scientific, dramatic, academic |
-| -able / -ible | sustainable, comparable, responsible, visible |
-| -ent / -ant | significant, independent, relevant, important |
-| -ing / -ed | interesting/interested, boring/bored, challenging |
-
-### Adverb suffixes:
-
-Hầu hết trạng từ = tính từ + **-ly**:
-
-- quick → **quickly** | economic → **economically** | significant → **significantly**
-- Ngoại lệ: fast, hard, well, late, early (không thêm -ly hoặc có dạng riêng)
-
-### Verb suffixes:
-
-| Suffix | Ví dụ |
-|--------|-------|
-| -ise / -ize | modernise, globalise, emphasise, realise |
-| -ify | simplify, justify, clarify, qualify |
-| -en | strengthen, widen, broaden, deepen, shorten |
-| -ate | educate, create, evaluate, communicate |
+Một số trạng từ không thêm -ly: *fast*, *hard*, *late*, *early*, *well* (của *good*).
 
 <!-- anchor: word-form-errors.phan-2-word-families-quan-trong-nhat-cho-ielts -->
-## Phần 2: Word Families quan trọng nhất cho IELTS
+## Họ từ hay dùng trong IELTS
 
-### Nhóm 1: Education / Economics / Environment
-
-| Noun | Verb | Adjective | Adverb |
-|------|------|-----------|--------|
-| education | educate | educational, educated | educationally |
-| economy | economise | economic, economical | economically |
-| environment | — | environmental | environmentally |
-| development | develop | developed, developing | — |
-| employment | employ | employed, unemployed | — |
-| significance | — | significant | significantly |
-| achievement | achieve | achievable | — |
-| improvement | improve | improved | — |
-| investment | invest | invested | — |
-
-### Nhóm 2: Success / Challenge / Effect
-
-| Noun | Verb | Adjective | Adverb |
-|------|------|-----------|--------|
+| Danh từ | Động từ | Tính từ | Trạng từ |
+|---------|---------|---------|----------|
 | success | succeed | successful | successfully |
-| failure | fail | failed | — |
-| challenge | challenge | challenging, challenged | — |
-| effect | affect | effective, affected | effectively |
-| benefit | benefit | beneficial | beneficially |
-| danger | endanger | dangerous | dangerously |
-| harm | harm | harmful, harmless | harmfully |
-| strength | strengthen | strong | strongly |
-| creativity | create | creative | creatively |
+| economy | economise | economic, economical | economically |
+| environment | | environmental | environmentally |
+| significance | | significant | significantly |
+| benefit | benefit | beneficial | |
+| education | educate | educational | |
+| effectiveness | | effective | effectively |
+| efficiency | | efficient | efficiently |
 
-### Nhóm 3: Society / Health / Technology
+Ô trống nghĩa là từ loại đó không có dạng thông dụng; đừng tự tạo từ.
 
-| Noun | Verb | Adjective | Adverb |
-|------|------|-----------|--------|
-| society | socialise | social, societal | socially |
-| health | — | healthy, unhealthy | — |
-| technology | — | technological | technologically |
-| communication | communicate | communicative | — |
-| population | populate | populated | — |
-| poverty | — | poor, impoverished | poorly |
-| equality | equalise | equal, unequal | equally |
-| innovation | innovate | innovative | innovatively |
-
-<!-- anchor: word-form-errors.phan-3-loi-thuong-gap -->
-## Phần 3: Lỗi thường gặp
-
-### Lỗi 1: Dùng danh từ thay tính từ
-
-- ❌ This is a **success** programme. (success = noun)
-- ✅ This is a **successful** programme. (successful = adjective)
-- ❌ She is very **beauty**.
-- ✅ She is very **beautiful**.
-- ❌ The policy has **significance** impact.
-- ✅ The policy has **significant** impact.
-- ❌ This is an **economy** decision.
-- ✅ This is an **economic** decision. (liên quan đến kinh tế)
-- ✅ This is an **economical** decision. (tiết kiệm tiền)
-
-### Lỗi 2: Dùng tính từ thay danh từ
-
-- ❌ The **educational** of children is important.
-- ✅ The **education** of children is important.
-- ❌ **Successful** requires hard work.
-- ✅ **Success** requires hard work.
-- ❌ The **environmental** is getting worse.
-- ✅ The **environment** is getting worse.
-
-### Lỗi 3: Dùng tính từ thay trạng từ
-
-- ❌ She speaks English **fluent**.
-- ✅ She speaks English **fluently**.
-- ❌ The economy has grown **rapid**.
-- ✅ The economy has grown **rapidly**.
-- ❌ He performed **extreme** well.
-- ✅ He performed **extremely** well.
-- ❌ This **significant** affects students.
-- ✅ This **significantly** affects students.
-
-### Lỗi 4: Nhầm "economic" và "economical"
-
-- **economic** = thuộc về kinh tế (relating to the economy)
-  - **economic** growth, **economic** development, **economic** policy
-- **economical** = tiết kiệm, không lãng phí (cost-effective)
-  - an **economical** car, an **economical** approach
-
-- ❌ She drives an **economic** car.
-- ✅ She drives an **economical** car.
-- ❌ The country's **economical** performance improved.
-- ✅ The country's **economic** performance improved.
-
-### Lỗi 5: Nhầm "affect" (verb) và "effect" (noun)
-
-- **affect** = động từ "ảnh hưởng đến"
-- **effect** = danh từ "tác động, kết quả"
-
-- ❌ Pollution **effects** our health.
-- ✅ Pollution **affects** our health.
-- ❌ The **affect** of pollution on health is serious.
-- ✅ The **effect** of pollution on health is serious.
-
-**Cách nhớ:** "affect" = Action (verb), "effect" = End result (noun)
-
-**Ngoại lệ:** "effect" đôi khi dùng như verb nghĩa "thực hiện": to **effect** change = to bring about change (rất trang trọng, ít dùng).
-
-### Lỗi 6: Nhầm "effective" và "efficient"
-
-- **effective** = có tác dụng (produces the desired result)
-- **efficient** = hiệu quả về thời gian/năng lượng/chi phí (minimises waste)
-
-- A treatment can be **effective** (chữa được bệnh) but not **efficient** (tốn kém quá).
-- Solar panels are becoming more **efficient** (tạo ra nhiều điện hơn với ít chi phí hơn).
-- This new law is **effective** in reducing crime.
-
-### Lỗi 7: Nhầm "historic" và "historical"
-
-- **historic** = có tầm quan trọng lịch sử (significant in history)
-- **historical** = thuộc về lịch sử, liên quan đến quá khứ (relating to history)
-
-- This is a **historic** moment. (khoảnh khắc đáng nhớ trong lịch sử)
-- She is reading a **historical** novel. (tiểu thuyết có bối cảnh lịch sử)
-
-### Lỗi 8: Quên biến đổi sau "make/keep/find + object"
-
-Trong các ví dụ miêu tả trạng thái O dưới đây cần adjective. Các động từ còn cho mẫu khác: “They made her captain” (NP), “Keep the key here” (chỉ vị trí); không suy chỉ từ động từ.
-
-- ❌ Exercise makes you **healthily**.
-- ✅ Exercise makes you **healthy**.
-- ❌ She finds the work **challenge**.
-- ✅ She finds the work **challenging**.
-- ❌ The government should keep prices **stability**.
-- ✅ The government should keep prices **stable**.
+Đừng nhầm *effective* với *efficient*: *effective* là có hiệu quả, đạt kết quả mong muốn (*an **effective** treatment*); *efficient* là hiệu suất cao, ít tốn thời gian, tiền, sức (*an **efficient** engine*).
 
 <!-- anchor: word-form-errors.phan-4-tu-loai-sau-cac-cau-truc-quan-trong -->
-## Phần 4: Từ loại sau các cấu trúc quan trọng
+## Chọn từ loại theo vị trí trong câu
 
-| Cấu trúc | Từ loại tiếp theo | Ví dụ |
-|----------|------------------|-------|
-| Linking be/seem/look/feel/become/appear | Bổ ngữ miêu tả thường adjective; NP hoặc vị trí tùy nghĩa | She seems **confident**; She became a doctor |
-| very/quite/rather/extremely | **Adjective / Adverb** | very **important** / very **quickly** |
-| make/keep/find + O | **Adjective** | find it **difficult** |
-| a/an/the + __ + noun | **Adjective** | a **significant** change |
-| verb + __ | **Adverb** (modifies verb) | works **efficiently** |
-| Chủ ngữ / tân ngữ | **Noun** | **Education** matters |
-| despite / because of + | **Noun/Gerund** | despite **failing** |
-| is/are/was/were | **Noun hoặc Adjective** | She is **a teacher** / is **intelligent** |
+| Vị trí | Cần | Ví dụ |
+|--------|-----|-------|
+| Trước danh từ | tính từ | *a **significant** change* |
+| Chủ ngữ, tân ngữ, vị trí cuối cụm a/the (không còn danh từ khác theo sau), sau giới từ | danh từ | ***Education** matters.* / *the **importance** of sleep* |
+| Bổ nghĩa cho động từ | trạng từ | *She works **efficiently**.* |
+| Trước tính từ hoặc trạng từ khác | trạng từ | ***extremely** important* |
+| Sau be, seem, become (miêu tả) | tính từ | *She seems **confident**.* |
+| make, keep, find + tân ngữ + … | tính từ | *I find it **difficult**.* |
+
+Sau be cũng có thể là danh từ khi nói ai là gì: *She is **a teacher**.*
+
+<!-- anchor: word-form-errors.phan-3-loi-thuong-gap -->
+## Lỗi người Việt hay gặp
+
+<!-- learning-block: word-form-fig-pairs -->
+
+### Lỗi 1: Danh từ thay cho tính từ
+
+- **Sai:** *This is a success programme.* / *She is very beauty.*
+- **Đúng:** *This is a **successful** programme.* / *She is very **beautiful**.*
+- **Vì sao:** Trước danh từ và sau very cần tính từ.
+
+### Lỗi 2: Tính từ thay cho danh từ
+
+- **Sai:** *Successful requires hard work.*
+- **Đúng:** ***Success** requires hard work.*
+- **Vì sao:** Chủ ngữ phải là danh từ.
+
+### Lỗi 3: Tính từ thay cho trạng từ
+
+- **Sai:** *The economy has grown rapid.* / *This significant affects students.*
+- **Đúng:** *The economy has grown **rapidly**.* / *This **significantly** affects students.*
+- **Vì sao:** Bổ nghĩa cho động từ cần trạng từ.
+
+### Lỗi 4: Sai dạng sau make, keep, find
+
+- **Sai:** *The government should keep prices stability.* / *She finds the work challenge.*
+- **Đúng:** *The government should keep prices **stable**.* / *She finds the work **challenging**.*
+- **Vì sao:** Từ miêu tả trạng thái của tân ngữ ở đây là tính từ.
+
+### Lỗi 5: Nhầm affect và effect
+
+- **Sai:** *Pollution effects our health.*
+- **Đúng:** *Pollution **affects** our health.* / *Pollution has a serious **effect** on our health.*
+- **Vì sao:** Affect thường là động từ, effect thường là danh từ. Xem thêm [Affect vs Effect](/grammar/error-clinic/affect-vs-effect).
+
+### Lỗi 6: Nhầm economic và economical
+
+- **Sai:** *The country's economical performance improved.*
+- **Đúng:** *The country's **economic** performance improved.*
+- **Vì sao:** Economic là thuộc về kinh tế; economical là tiết kiệm (*an economical car*). Xem [Economic vs Economical](/grammar/error-clinic/economic-vs-economical). Cặp tương tự: [Historic vs Historical](/grammar/error-clinic/historic-vs-historical).
 
 <!-- anchor: word-form-errors.ung-dung-trong-ielts -->
-## Ứng dụng trong IELTS
+## Dùng trong IELTS
 
-### Writing Task 2 — ví dụ sửa lỗi:
+### Writing Task 2
 
-**Trước khi sửa (nhiều lỗi word form):**
-> *"In today's society, **technology** has become **importance** for **economy** development. Many people believe that **technological** can help solve problems like **pollute** and **unemploy**."*
+Lỗi dạng từ thường đi thành chùm trong một câu. So sánh:
 
-**Sau khi sửa:**
-> *"In today's society, **technology** has become **important** for **economic** development. Many people believe that **technology** can help solve problems like **pollution** and **unemployment**."*
+- **Sai:** *Technology has become importance for economy development, and it can help solve problems like pollute.*
+- **Đúng:** *Technology has become **important** for **economic** development, and it can help solve problems like **pollution**.*
 
-### Đoạn văn Band 7+ — word forms đúng:
+### Speaking Part 3
 
-> The **environmental** impact of rapid **industrialisation** has been **significant**. As economies **develop**, they tend to produce more carbon emissions, which **adversely** affects global temperatures. However, **innovative** solutions such as renewable energy are becoming increasingly **economical**, suggesting that **sustainable** development is not only **achievable** but also **economically** viable in the long term.
+- *I think **education** is really **important** for **economic** growth.*
+- *Technology has **significantly** changed the way people **communicate**.*
 
-### Speaking Part 3 — sử dụng đúng word form:
+## Tự kiểm tra
 
-- "I think **education** is really **important** for **economic** development..."
-- "The **environmental** problems we face are **increasingly** **serious**..."
-- "**Technology** has **significantly** changed the way people **communicate**..."
+<!-- learning-block: word-form-check-1 -->
 
-## Bài tập luyện
+<!-- learning-block: word-form-check-2 -->
 
-### Chọn dạng từ đúng
+<!-- learning-block: word-form-check-3 -->
 
-1. The government needs to take (effect/effective/effectively) action on climate change.
-2. She is a very (success/successful/successfully) businesswoman.
-3. (Economic/Economy/Economical) growth has slowed significantly.
-4. Pollution (affects/effect/effective) millions of people worldwide.
-5. He speaks very (fluent/fluency/fluently) in three languages.
-6. The results were (significance/significant/significantly) better than expected.
-7. We need to find an (economy/economic/economical) solution to reduce waste.
-8. The company has made a huge (invest/investment/investor) in renewable energy.
+**Câu 4. Sửa lỗi dạng từ trong hai câu sau.**
 
-### Sửa lỗi word form
+*He is very talent and creativity. / This policy has been extreme beneficial for poor families.*
 
-1. She works very hard and achieves many success in her career.
-2. The environment damage caused by factories is a serious concern.
-3. He is very talent and creativity in his approach to problem-solving.
-4. The govern should provide more support for unemployed people.
-5. This policy has been extreme beneficial for low-income families.
-
-### Đáp án
-
-**Chọn dạng từ:**
-
-1. effective | 2. successful | 3. Economic | 4. affects | 5. fluently | 6. significantly | 7. economical | 8. investment
-
-**Sửa lỗi:**
-
-1. She works very hard and achieves many **successes** in her career. (hoặc: achieves **great success**)
-2. The **environmental** damage caused by factories is a serious concern.
-3. He is very **talented** and **creative** in his approach to problem-solving.
-4. The **government** should provide more support for **unemployed** people.
-5. This policy has been **extremely** beneficial for low-income families.
+Đáp án: *He is very **talented** and **creative**.* (sau very và be cần tính từ) / *This policy has been **extremely** beneficial for poor families.* (trước tính từ beneficial cần trạng từ)
 
 <!-- anchor: word-form-errors.tom-tat-nhanh -->
 ## Tóm tắt nhanh
 
-**Cách xác định word form cần dùng:**
-
-1. Vị trí **trước noun** → cần **adjective**
-2. Vị trí **chủ ngữ/tân ngữ** → cần **noun**
-3. Vị trí **sau verb** (bổ nghĩa verb) → cần **adverb**
-4. Vị trí **vị ngữ** (hành động) → cần **verb**
-5. Sau **be/seem/look/feel/become** → cần **adjective**
-6. Sau **make/keep/find + object** → cần **adjective**
-
-**Cặp từ hay nhầm:**
-
-- affect (V) vs effect (N)
-- economic (thuộc kinh tế) vs economical (tiết kiệm)
-- effective (có tác dụng) vs efficient (hiệu quả về chi phí/thời gian)
-- historic (đáng nhớ) vs historical (thuộc lịch sử)
-- success (N) vs successful (Adj) vs successfully (Adv)
-
-**Quy tắc vàng:** Trước khi điền từ, hỏi: "Vị trí này trong câu cần DANH TỪ, ĐỘNG TỪ, TÍNH TỪ hay TRẠNG TỪ?" — rồi mới chọn dạng từ phù hợp.
+- Trước danh từ, sau be (miêu tả), sau make/keep/find + tân ngữ: tính từ.
+- Chủ ngữ, tân ngữ, đứng cuối cụm a/the (khi không còn danh từ khác phía sau) và sau giới từ: danh từ.
+- Bổ nghĩa cho động từ, tính từ: trạng từ.
+- Cặp hay nhầm: affect và effect, economic và economical, historic và historical.

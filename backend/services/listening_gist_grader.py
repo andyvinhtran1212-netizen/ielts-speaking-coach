@@ -171,6 +171,8 @@ def grade_gist_response(
             "keyword_matches": [],
             "ai_used":         False,
         }
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("listening_gist")
     if not settings.ANTHROPIC_API_KEY:
         # Test environments + dev without key → fallback path.
         return _keyword_fallback_score(

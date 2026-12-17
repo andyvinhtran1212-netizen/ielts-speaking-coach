@@ -184,7 +184,10 @@ def test_download(env):
     assert signed[0][0].startswith(f"{U1}/{job}/") and signed[0][1] == 60
     j = env.client.get(f"/api/account/data-export/{job}/download",
                        headers={**_h("t1"), "Accept": "application/json"}, follow_redirects=False)
-    assert j.status_code == 200 and j.headers["cache-control"] == "no-store" and j.headers["vary"] == "Accept"
+    assert j.status_code == 200 and j.headers["cache-control"] == "no-store"
+    # starlette >= 1.7 adds ``Vary: Origin`` to every CORS response, so the
+    # header is a list; the route must still vary on Accept.
+    assert "Accept" in {token.strip() for token in j.headers["vary"].split(",")}
     assert j.json() == {"url": "https://storage.example/signed?token=x", "expires_in_seconds": 60}
     other = env.client.get(f"/api/account/data-export/{job}/download", headers=_h("t2"), follow_redirects=False)
     assert other.status_code == 404 and other.json()["detail"]["error_code"] == "export_not_found"

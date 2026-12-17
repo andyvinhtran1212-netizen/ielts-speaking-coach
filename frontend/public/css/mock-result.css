@@ -11,6 +11,8 @@
 .trf-state p { color: var(--av-text-secondary); max-width: 460px; margin: 0 auto;
   line-height: var(--av-lh-relaxed); }
 .trf-state--error { color: var(--av-error); }
+.trf-state__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--av-space-3); margin-top: var(--av-space-6); }
+.trf-state__btn { min-height: 44px; text-decoration: none; }
 
 .trf-back { display: inline-flex; align-items: center; gap: var(--av-space-1);
   color: var(--av-text-muted); font-size: var(--av-fs-sm); text-decoration: none;
@@ -34,6 +36,8 @@
   gap: var(--av-space-4); padding: var(--av-space-4) var(--av-space-6);
   background: var(--av-surface-sunken); border-bottom: 1px solid var(--av-border-subtle); }
 .trf-stamp { text-align: right; font-size: var(--av-fs-xs); color: var(--av-text-muted); }
+.trf-head-actions { display: flex; flex-direction: column; align-items: flex-end;
+  gap: var(--av-space-2); }
 .trf-card__body { display: grid; grid-template-columns: 168px 1fr;
   gap: var(--av-space-6); padding: var(--av-space-6); align-items: center; }
 .trf-card__foot { padding: var(--av-space-3) var(--av-space-6);
@@ -136,6 +140,20 @@
 .trf-foot { margin-top: var(--av-space-8); font-size: var(--av-fs-xs);
   color: var(--av-text-muted); line-height: var(--av-lh-relaxed); }
 
+.trf-next-hints { display: grid; gap: var(--av-space-2); margin-top: var(--av-space-4);
+  padding: var(--av-space-3) var(--av-space-4); background: var(--av-surface-card);
+  border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg);
+  font-size: var(--av-fs-sm); color: var(--av-text-secondary); line-height: var(--av-lh-relaxed); }
+.trf-next-hints p { margin: 0; }
+.trf-next-hints__compare { color: var(--av-text-secondary); font-variant-numeric: tabular-nums; }
+.trf-next-hints__weakest { color: var(--av-text-primary); font-variant-numeric: tabular-nums; }
+.trf-next-hints__link { display: inline-flex; align-items: center; min-height: 44px;
+  color: var(--av-primary); font-weight: var(--av-fw-semibold); text-decoration: underline;
+  text-underline-offset: 0.15em; }
+.trf-next-hints__link:hover { color: var(--av-primary-hover); }
+.trf-next-hints__link:focus-visible { outline: none; box-shadow: var(--av-shadow-focus);
+  border-radius: var(--av-radius-sm); }
+
 @media (prefers-reduced-motion: reduce) {
   .trf-review { transition: none; }
   .trf-review:hover { transform: none; }
@@ -146,6 +164,7 @@
      sẽ CẮT mất thanh với con số (Codex #875). */
   .trf-card__head { flex-direction: column; }
   .trf-stamp { text-align: left; }
+  .trf-head-actions { align-items: flex-start; }
   .trf-card__body { grid-template-columns: 1fr; justify-items: center;
     gap: var(--av-space-4); }
   .trf-ring { width: 132px; height: 132px; }
@@ -153,4 +172,49 @@
   .trf-ring b { font-size: 32px; }
   .trf-skills { width: 100%; }
   .trf-sk { grid-template-columns: 80px 1fr 40px; }
+  .trf-state__actions { flex-direction: column; align-items: stretch; }
+  .trf-state__btn { width: 100%; }
+}
+
+@media print {
+  /* Print stylesheet exception: explicit white paper / dark slate ink and navy
+     accent keep printed TRF sheets legible even when dark theme is active
+     (using rgb() so hex-budget A4 ratchet stays at zero raw hex). */
+  aver-chrome, .av-theme-toggle, .trf-noprint { display: none !important; }
+  html, body, .trf-wrap, .trf-card, .trf-card__head, .trf-box, .trf-note,
+  .trf-overall-none, .trf-gap, .trf-retest {
+    background: rgb(255, 255, 255) !important;
+    color: rgb(17, 24, 39) !important;
+    box-shadow: none !important;
+  }
+  .trf-wrap { max-width: 100%; padding: 0; }
+  .trf-card { border-color: rgb(209, 213, 219) !important; }
+  .trf-card__head { border-bottom-color: rgb(229, 231, 235) !important; }
+  .trf-card__foot { border-top-color: rgb(209, 213, 219) !important; color: rgb(75, 85, 99) !important; }
+  .trf-released, .trf-eyebrow, .trf-stamp, .trf-sk__name, .trf-sk--empty .trf-sk__val,
+  .trf-note__body, .trf-spk-metrics th, .trf-spk-metrics td, .trf-foot,
+  .trf-ring span, .trf-overall-none span, .trf-gap__detail, .trf-retest__detail {
+    color: rgb(55, 65, 81) !important;
+  }
+  .trf-h1, .trf-h2, .trf-ring b, .trf-sk__val, .trf-note__skill, .trf-overall-none b,
+  .trf-gap__title, .trf-retest__title { color: rgb(17, 24, 39) !important; }
+  .trf-ring {
+    --av-primary: rgb(26, 53, 97);
+    --av-border-subtle: rgb(229, 231, 235);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trf-ring > div { background: rgb(255, 255, 255) !important; }
+  .trf-sk__bar {
+    background: rgb(229, 231, 235) !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trf-sk__bar > i {
+    background: rgb(26, 53, 97) !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .trf-h2 { border-left-color: rgb(26, 53, 97) !important; }
+  .trf-card, .trf-note, .trf-gap, .trf-retest, .trf-overall-none { break-inside: avoid; }
 }

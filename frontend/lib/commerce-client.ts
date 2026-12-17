@@ -103,3 +103,15 @@ export async function createEnrollmentOrder(productSlug: string, requestKey: str
   }
   return { order: response.order };
 }
+
+/**
+ * The same preview read with the session token, only to learn `learner_href` (the learner already has the
+ * course and is sent to the lesson page). Null when there is none; a failed read is just "no link".
+ */
+export async function fetchPreviewLearnerHref(slug: string, lessonCode: string): Promise<string | null> {
+  await transportReady();
+  const path = `/api/courses/${encodeURIComponent(slug)}/preview/${encodeURIComponent(lessonCode)}`;
+  const response = await getBrowserJsonAt('/api/courses/{slug}/preview/{lesson_code}', path, undefined, { noRedirect: true });
+  if (!isRecord(response) || typeof response.learner_href !== 'string') return null;
+  return response.learner_href.startsWith('/course/learn/') ? response.learner_href : null;
+}

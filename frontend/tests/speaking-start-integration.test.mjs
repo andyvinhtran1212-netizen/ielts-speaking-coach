@@ -6,6 +6,8 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createSpeakingStartController } from '../lib/speaking-start-intent.mjs';
 import { coreOperationHeaders } from '../lib/core-operation-intent.mjs';
+import { speakingRateLimitNotice } from '../lib/speaking-error-notice.mjs';
+import { learnerErrorMessage } from '../lib/learner-error-message.mjs';
 
 const source = readFileSync(new URL('../app/(authed-speaking)/speaking/speaking-behavior.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('behavior.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -34,15 +36,17 @@ function harness() {
   const rows = new Map();
   const store = { getItem: key => rows.get(key) ?? null, setItem: (key, value) => rows.set(key, String(value)), removeItem: key => rows.delete(key) };
   const elements = new Map();
-  const element = id => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', disabled: false,
+  const element = id => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', href: '', style: {}, disabled: false,
     children: [], appendChild(child) { this.children.push(child); } }); return elements.get(id); };
   const account = { user: { id: randomUUID() }, access_token: 'test-only-token' };
   const window = { sessionStorage: store, location: { href: '' },
     getSupabase: () => ({ auth: { getSession: async () => ({ data: { session: account } }) } }) };
-  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', compiled)(
+  const handlers = new Function('window', 'document', 'sessionStorage', 'createSpeakingStartController', 'admitCorePlayer', 'coreOperationHeaders', 'speakingRateLimitNotice', 'learnerErrorMessage', compiled)(
     window, { getElementById: element, createElement: () => element(Symbol()) }, store, createSpeakingStartController,
     (surface, params) => `/practice?session_id=${params.session_id}`,
     coreOperationHeaders,
+    speakingRateLimitNotice,
+    learnerErrorMessage,
   );
   return { handlers, window, element, rows, account, state: () => ({ dead: false, starter: null }) };
 }
@@ -67,6 +71,21 @@ test('actual topic handler retries lost create acknowledgement across remount an
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(h.window.location.href, `/practice?session_id=${calls[0].client_session_id}`);
   assert.equal(h.rows.size, 0);
+});
+
+test('showStartError translates Failed to fetch and HTTP 500 into Vietnamese copy', async () => {
+  const h = harness();
+  const apiNet = { postWith: async () => { throw new TypeError('Failed to fetch'); } };
+  await h.handlers.startFromTopic({
+    topic: 'Library', mode: 'practice', part: 1, errorId: 'error', btn: h.element('button'), idleLabel: 'Start', api: apiNet, st: h.state(),
+  });
+  assert.equal(h.element('error').textContent, 'Lỗi: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.');
+
+  const api500 = { postWith: async () => { throw Object.assign(new Error('HTTP 500'), { status: 500, ref: 'SPK-99' }); } };
+  await h.handlers.startFromTopic({
+    topic: 'Library', mode: 'practice', part: 1, errorId: 'error', btn: h.element('button'), idleLabel: 'Start', api: api500, st: h.state(),
+  });
+  assert.equal(h.element('error').textContent, 'Lỗi: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút. Mã lỗi: SPK-99');
 });
 
 test('actual recovery button discards only on explicit click and never automatically creates a new session', async () => {
@@ -185,4 +204,29 @@ test('actual api.js cannot replace the pinned account token during its own auth 
   assert.equal(h.window.location.href, '');
   assert.match(h.element('error').textContent, /đăng nhập đã thay đổi/);
   assert.equal(h.rows.size, 1);
+});
+
+test('actual topic handler shows server message and recovery links on HTTP 429', async () => {
+  const h = harness();
+  const err429 = Object.assign(new Error('Bạn đã dùng hết 5 lượt của mã kích hoạt.'), {
+    status: 429,
+    detail: 'Bạn đã dùng hết 5 lượt của mã kích hoạt.',
+  });
+  await h.handlers.startFromTopic({
+    topic: 'Library',
+    mode: 'practice',
+    part: 1,
+    errorId: 'error',
+    btn: h.element('button'),
+    idleLabel: 'Start',
+    api: { postWith: async () => { throw err429; } },
+    st: h.state(),
+  });
+  const errEl = h.element('error');
+  assert.equal(errEl.children[0].textContent, 'Bạn đã dùng hết 5 lượt của mã kích hoạt. ');
+  const anchors = errEl.children.filter((child) => Boolean(child.href));
+  assert.deepEqual(anchors.map((a) => [a.href, a.textContent]), [
+    ['/account', 'Khoá học và lượt AI'],
+    ['/help', 'Trợ giúp'],
+  ]);
 });

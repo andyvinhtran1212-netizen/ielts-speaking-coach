@@ -194,8 +194,14 @@ def test_no_other_migration_drops_or_bypasses_the_332_guards():
     # 364 (SVCPRIV-0042 FR-001) names staff_security_audit only in the read-only
     # priority list of its privilege postcondition; the rest of the file is
     # still checked like any other migration.
+    # 371 (FREETRIAL-0047 T001) reads staff_security_audit once, read-only, as one
+    # branch of its activation-evidence view (an account an admin activated);
+    # nothing in it writes, drops or disables the table or its guards.
     name_lists = {"364_service_role_table_maintenance_revoke.sql":
-                  r"priority_relations CONSTANT text\[\] := ARRAY\[[^\]]*\];"}
+                  r"priority_relations CONSTANT text\[\] := ARRAY\[[^\]]*\];",
+                  "371_free_trial.sql":
+                  r"UNION SELECT target_user_id FROM public\.staff_security_audit\s+"
+                  r"WHERE event = 'active_changed' AND \(after ->> 'is_active'\) = 'true'"}
     for path in sorted(MIGRATIONS.glob("*.sql")):
         if path.name == NAME:
             continue

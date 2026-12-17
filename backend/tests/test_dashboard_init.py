@@ -47,6 +47,7 @@ class _Builder:
         self._table = table
         self._predicates: list = []
         self._order_calls: list = []
+        self._range_call: tuple[int, int] | None = None
         self._limit_call: int | None = None
         self._count_mode: str | None = None
         self._head: bool = False
@@ -77,6 +78,9 @@ class _Builder:
     def order(self, col, desc=False):
         self._order_calls.append((col, bool(desc))); return self
 
+    def range(self, lo, hi):
+        self._range_call = (lo, hi); return self
+
     def limit(self, n):
         self._limit_call = n; return self
 
@@ -102,6 +106,9 @@ class _Builder:
                 reverse=desc,
             )
         full_count = len(out)
+        if self._range_call is not None:
+            lo, hi = self._range_call
+            out = out[lo : hi + 1]
         if self._limit_call is not None:
             out = out[: self._limit_call]
 
@@ -450,3 +457,59 @@ def test_concurrent_partial_error_isolation(monkeypatch):
     assert payload["recent_updates"] is None        # the failing one
     assert "recent_updates" in payload["_errors"]
     assert "simulated outage" in payload["_errors"]["recent_updates"]
+
+
+def test_dashboard_sealed_sitting_redacts_charts_and_avg_band_and_unseals_on_release():
+    def _configure(c):
+        c.rows["sessions"] = [
+            {**_session("s-regular", overall_band=6.0, started_at=_days_ago_iso(2)), "band_fc": 6.0},
+            {**_session("s-mock", overall_band=8.0, started_at=_days_ago_iso(1)), "band_fc": 8.0, "sitting_id": "sit-1"},
+        ]
+
+    # Sealed: mock sitting excluded from avg_band_30d and redacted on chart rows
+    factory_sealed, _ = _make_factory(_configure)
+    sealed_payload = _run(
+        dashboard_aggregator.get_dashboard_payload_concurrent(
+            factory_sealed,
+            "u-1",
+            sealed_sittings_loader=lambda ids: {"sit-1"} if "sit-1" in ids else set(),
+        )
+    )
+    assert sealed_payload["summary"]["avg_band_30d"] == 6.0
+    by_id = {row["id"]: row for row in sealed_payload["sessions"]}
+    assert by_id["s-mock"]["results_sealed"] is True
+    assert by_id["s-mock"]["overall_band"] is None
+    assert by_id["s-mock"]["band_fc"] is None
+    assert by_id["s-regular"]["overall_band"] == 6.0
+
+    # Fail-closed: if loader is omitted or raises for a linked sitting, keep sealed
+    c_no_loader = _Client()
+    _configure(c_no_loader)
+    no_loader_payload = dashboard_aggregator.get_dashboard_payload(c_no_loader, "u-1")
+    assert no_loader_payload["summary"]["avg_band_30d"] == 6.0
+    assert {r["id"]: r for r in no_loader_payload["sessions"]}["s-mock"]["overall_band"] is None
+
+    def _boom_loader(_ids):
+        raise RuntimeError("db timeout")
+
+    c_err = _Client()
+    _configure(c_err)
+    err_payload = dashboard_aggregator.get_dashboard_payload(
+        c_err, "u-1", sealed_sittings_loader=_boom_loader,
+    )
+    assert err_payload["summary"]["avg_band_30d"] == 6.0
+    assert {r["id"]: r for r in err_payload["sessions"]}["s-mock"]["overall_band"] is None
+
+    # Released (unsealed): scores and avg_band_30d include the mock sitting
+    factory_open, _ = _make_factory(_configure)
+    open_payload = _run(
+        dashboard_aggregator.get_dashboard_payload_concurrent(
+            factory_open,
+            "u-1",
+            sealed_sittings_loader=lambda _ids: set(),
+        )
+    )
+    assert open_payload["summary"]["avg_band_30d"] == 7.0
+    open_by_id = {row["id"]: row for row in open_payload["sessions"]}
+    assert open_by_id["s-mock"].get("results_sealed") is None
+    assert open_by_id["s-mock"]["overall_band"] == 8.0

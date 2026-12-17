@@ -1,0 +1,429 @@
+// EXAMWRITE-0068 T002: the Writing exam room with the real controller and a
+// fake API. Covers FR-002, FR-004, FR-005, FR-007..FR-010: no window.confirm,
+// the short-essay box before the submit box, one submit, recovery question,
+// and the close box that never promises a copy it could not read back.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { createWritingRoomController, type RoomHost } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room-controller';
+import { WritingExamRoom } from '@/app/(authed-writing)/writing/dashboard/writing-exam-room';
+import { signOutDisplaced } from '@/lib/auth/displaced-sign-out';
+import { resetDraftSavers, saveAllDrafts } from '@/lib/auth/draft-savers.mjs';
+import { takeDisplaced } from '@/lib/auth/session-claim.mjs';
+import { readWritingCopy, writeWritingCopy } from '@/lib/writing-exam-room-model.mjs';
+
+const A = 'asg-1';
+const ACCOUNT = 'user-1';
+const base = (text: string, timer: Record<string, unknown> = { is_timed: false }) => ({
+  assignment: { id: A, name: 'Bài thử', writing_prompts: { task_type: 'task2', title: 'Đề', prompt_text: 'Viết.' } },
+  draft: { draft_text: text, updated_at: '2026-11-30T08:00:00Z' },
+  timer,
+});
+
+let api: { patchWith: ReturnType<typeof vi.fn>; postWith: ReturnType<typeof vi.fn>; getWith: ReturnType<typeof vi.fn> };
+let notices: string[];
+const rooms: Array<{ dispose: () => void }> = [];
+
+function setup(opts: { server?: string; storage?: Storage | null; data?: any; gate?: Promise<unknown> } = {}) {
+  const host: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => { await opts.gate; return ({ kind: 'ready', data: opts.data ?? base(opts.server ?? ''), timer: null }); },
+    reconcile: async () => null,
+    refreshLists: async () => {},
+    pageNotice: (_k, m) => { notices.push(m); },
+    runSpellCheck: async () => [],
+    storage: () => (opts.storage === undefined ? window.localStorage : opts.storage),
+  };
+  const controller = createWritingRoomController(host, A, () => {});
+  render(<WritingExamRoom controller={controller} />);
+  controller.start();
+  rooms.push(controller);
+  return controller;
+}
+const area = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+// The frame's one-tab guard grants the write right a moment after mount.
+const writable = async () => { await screen.findByRole('textbox'); await waitFor(() => expect(area().readOnly).toBe(false)); };
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  resetDraftSavers();
+  notices = [];
+  api = {
+    patchWith: vi.fn(async () => ({ assignment_id: A })),
+    postWith: vi.fn(async () => ({ assignment_id: A, status: 'submitted' })),
+    getWith: vi.fn(async () => ({})),
+  };
+  (window as any).WritingSubmitReceipt = {
+    read: () => null,
+    begin: (_a: string, _b: string, text: string) => ({ essayText: text, requestId: '11111111-1111-4111-8111-111111111111' }),
+    normalizeAck: (raw: any) => (raw && raw.assignment_id === A ? { isFlagged: false } : null),
+    remove: () => {},
+  };
+  vi.spyOn(window, 'confirm').mockImplementation(() => { throw new Error('confirm() must not be used'); });
+  vi.spyOn(window, 'alert').mockImplementation(() => { throw new Error('alert() must not be used'); });
+  // jsdom has no <dialog> modal API.
+  HTMLDialogElement.prototype.showModal = function showModal() { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+});
+afterEach(() => { cleanup(); window.localStorage.clear(); rooms.splice(0).forEach((room) => room.dispose()); resetDraftSavers(); });
+
+it('FR-004 / FR-002: counter uses the open Task target and keeps the legacy ids', async () => {
+  setup();
+  await writable();
+  expect(document.getElementById('modal-essay-textarea')).toBe(area());
+  expect(screen.getByText('0 từ · cần ít nhất 250')).toBeTruthy();
+  expect(screen.getByText('Cảnh báo')).toBeTruthy();
+  fireEvent.change(area(), { target: { value: 'one two three' } });
+  expect(screen.getByText('3 từ · cần ít nhất 250')).toBeTruthy();
+});
+
+it('FR-005: short essay → short box → submit box → exactly one submit, no confirm()', async () => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: 'a short essay of seven words' } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  const keepWriting = await screen.findByRole('button', { name: 'Viết tiếp' });
+  expect(screen.getByRole('dialog', { name: /Nộp chấm khi bài mới có 6 từ\?/ })).toBeTruthy();
+  fireEvent.click(keepWriting);
+  expect(api.postWith).not.toHaveBeenCalled();
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  fireEvent.click(await screen.findByRole('button', { name: 'Vẫn nộp chấm' }));
+  expect(screen.getByText('Sau khi nộp bạn không sửa được bài.')).toBeTruthy();
+  expect(api.postWith).not.toHaveBeenCalled();
+  fireEvent.click(document.querySelector('[data-exam-room-submit-confirm]')!);
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  const [path, body] = api.postWith.mock.calls[0];
+  expect(path).toBe('/api/writing/my-assignments/asg-1/submit');
+  expect(body.essay_text).toBe('a short essay of seven words');
+  expect(api.postWith.mock.calls[0][3]).toEqual({ noRedirect: true });
+});
+
+it('FR-005: a long enough essay skips the short box', async () => {
+  setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: Array.from({ length: 250 }, (_, i) => `w${i}`).join(' ') } });
+  fireEvent.click(document.getElementById('modal-btn-submit')!);
+  await screen.findByText('Sau khi nộp bạn không sửa được bài.');
+  expect(screen.queryByRole('button', { name: 'Viết tiếp' })).toBeNull();
+});
+
+it('FR-009: the server text moved on → asks, and keeps both until a choice', async () => {
+  const storage = window.localStorage;
+  expect(writeWritingCopy(storage, { ownerKey: ACCOUNT, assignmentId: A, text: 'local words here', baseText: 'old server' })).toBe(true);
+  setup({ server: 'newer server text' });
+  expect(await screen.findByText('Viết tiếp bản nháp còn trên máy này?')).toBeTruthy();
+  expect(api.patchWith).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Dùng bản trên máy này' }));
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'local words here' });
+  expect(area().value).toBe('local words here');
+});
+
+it('FR-006/FR-009: timer expired while two different texts wait for a choice → nothing submitted or deleted until the pick, then the pick is submitted', async () => {
+  const copy = { ownerKey: ACCOUNT, assignmentId: A };
+  expect(writeWritingCopy(window.localStorage, { ...copy, text: 'local words here', baseText: 'old server' })).toBe(true);
+  const expired = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true };
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  setup({ data: base('newer server text', expired) });
+  expect(await screen.findByText('Đã hết giờ. Bạn chọn bản nào thì bản đó được nộp ngay.')).toBeTruthy();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(api.postWith).not.toHaveBeenCalled();
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('local words here');
+  fireEvent.click(screen.getByRole('button', { name: 'Dùng bản trên máy này' }));
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe('local words here');
+});
+
+it('FR-008: closing or reloading while the assignment is still loading leaves the device copy untouched', async () => {
+  const copy = { ownerKey: ACCOUNT, assignmentId: A };
+  expect(writeWritingCopy(window.localStorage, { ...copy, text: 'unsaved local essay', baseText: 'base' })).toBe(true);
+  let release: () => void = () => {};
+  const controller = setup({ server: 'base', gate: new Promise<void>((r) => { release = r; }) });
+  window.dispatchEvent(new Event('pagehide'));
+  expect(controller.flushCopy()).toBe(false);
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('unsaved local essay');
+  expect(await controller.requestClose()).toEqual({ kind: 'closed' });
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('unsaved local essay');
+  release();
+});
+
+it('FR-006: a confirmed timed submit is final; the countdown reaching zero sends no second POST', async () => {
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 2, is_expired: false };
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  const controller = setup({ data: base('x', timed) });
+  await writable();
+  fireEvent.change(area(), { target: { value: Array.from({ length: 250 }, (_, i) => `w${i}`).join(' ') } });
+  await controller.submit();
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 3200));
+  expect(api.postWith).toHaveBeenCalledTimes(1);
+});
+
+it('FR-013/FR-009: takeover after the other tab saved newer text asks instead of uploading the older restored copy', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older local copy', baseText: 'base' })).toBe(true);
+  // No view: this tab never holds the write right until the test grants it, like a second tab.
+  const host: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'ready', data: base('base'), timer: null }),
+    reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+    storage: () => window.localStorage,
+  };
+  const controller = createWritingRoomController(host, A, () => {});
+  rooms.push(controller);
+  controller.start();
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  expect(controller.getText()).toBe('older local copy');
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'newer from other tab', updated_at: '2026-12-01T08:00:00Z' } });
+  await controller.reloadFromServer();
+  controller.setWriteRight(true);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().recovery?.local.text).toBe('older local copy');
+  expect(controller.getSnapshot().text).toBe('newer from other tab');
+  expect(readWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A })?.text).toBe('older local copy');
+});
+
+function bare(data: any) {
+  const host: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'ready', data, timer: null }),
+    reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+    storage: () => window.localStorage,
+  };
+  const controller = createWritingRoomController(host, A, () => {});
+  rooms.push(controller);
+  controller.start();
+  return controller;
+}
+
+it('FR-006: expired timer while offline spends no retries and resubmits once when the network returns', async () => {
+  api.postWith.mockRejectedValue(new TypeError('Failed to fetch'));
+  const controller = bare(base('essay text', { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true }));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  window.dispatchEvent(new Event('offline'));
+  controller.setWriteRight(true);
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  await new Promise((r) => setTimeout(r, 6000));
+  expect(api.postWith).toHaveBeenCalledTimes(1);
+  expect(controller.getSnapshot().outcome).toBe('unconfirmed');
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  window.dispatchEvent(new Event('online'));
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(controller.getSnapshot().outcome).toBe('confirmed'));
+  expect(api.postWith.mock.calls[1][1].request_id).toBe(api.postWith.mock.calls[0][1].request_id);
+}, 20000);
+
+it('FR-006: a manual submit still in flight when time runs out stays locked and is retried as an automatic submit', async () => {
+  let fail: (e: unknown) => void = () => {};
+  api.postWith.mockImplementationOnce(() => new Promise((_res, rej) => { fail = rej; }));
+  const controller = bare(base('essay text', { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false }));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  controller.setWriteRight(true);
+  void controller.submit();
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  void controller.expire();
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  fail(new TypeError('Failed to fetch'));
+  await waitFor(() => expect(controller.getSnapshot().locked).toBe(true));
+  expect(controller.getSnapshot().outcome).not.toBe('idle');
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(2), { timeout: 8000 });
+}, 20000);
+
+it('FR-006/FR-013: time runs out before takeover and the server moved on → no POST and no copy removed until the pick, then exactly one POST', async () => {
+  const copy = { ownerKey: ACCOUNT, assignmentId: A };
+  expect(writeWritingCopy(window.localStorage, { ...copy, text: 'older local copy', baseText: 'base' })).toBe(true);
+  api.postWith.mockResolvedValue({ assignment_id: A, essay_id: 'e1', status: 'submitted' });
+  const controller = bare(base('base', { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 0, is_expired: true }));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  await waitFor(() => expect(controller.getSnapshot().locked).toBe(true));
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'newer from other tab', updated_at: '2026-12-01T08:00:00Z' } });
+  await controller.reloadFromServer();
+  controller.setWriteRight(true);
+  await new Promise((r) => setTimeout(r, 100));
+  expect(controller.getSnapshot().recovery).not.toBeNull();
+  expect(api.postWith).not.toHaveBeenCalled();
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(readWritingCopy(window.localStorage, copy)?.text).toBe('older local copy');
+  controller.chooseRecovery('local');
+  await waitFor(() => expect(api.postWith).toHaveBeenCalledTimes(1));
+  expect(api.postWith.mock.calls[0][1].essay_text).toBe('older local copy');
+});
+
+it('FR-013: a failed takeover reload rejects (the guard stays stuck) and nothing is uploaded', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older local copy', baseText: 'base' })).toBe(true);
+  const controller = bare(base('base'));
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  api.getWith.mockRejectedValue(Object.assign(new Error('unavailable'), { status: 503 }));
+  await expect(controller.reloadFromServer()).rejects.toThrow();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(api.patchWith).not.toHaveBeenCalled();
+  expect(api.postWith).not.toHaveBeenCalled();
+});
+
+it('FR-013: first write with a device copy and `draft: null` on the server is not blocked: the copy is kept and uploaded', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'never saved text', baseText: '' })).toBe(true);
+  const controller = bare({ ...base(''), draft: null });
+  await waitFor(() => expect(controller.getSnapshot().phase).toBe('ready'));
+  expect(controller.getText()).toBe('never saved text');
+  api.getWith.mockResolvedValue({ draft: null });
+  await controller.reloadFromServer();
+  controller.setWriteRight(true);
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toEqual({ draft_text: 'never saved text' });
+  expect(controller.getSnapshot().recovery).toBeNull();
+});
+
+it('FR-009: a pending choice offers the server text read at takeover, not the one from the open', async () => {
+  expect(writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'older local copy', baseText: 'old server' })).toBe(true);
+  const controller = bare(base('server at open'));
+  await waitFor(() => expect(controller.getSnapshot().recovery).not.toBeNull());
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'newer server text', updated_at: '2026-12-01T08:00:00Z' } });
+  await controller.reloadFromServer();
+  expect(controller.getSnapshot().recovery?.server.text).toBe('newer server text');
+  controller.setWriteRight(true);
+  controller.chooseRecovery('server');
+  expect(controller.getText()).toBe('newer server text');
+});
+
+it('FR-009: server unchanged since the copy → copy is used without asking and uploaded', async () => {
+  writeWritingCopy(window.localStorage, { ownerKey: ACCOUNT, assignmentId: A, text: 'typed offline', baseText: 'base' });
+  api.getWith.mockResolvedValue({ draft: { draft_text: 'base' } }); // the takeover reload sees the same server text
+  setup({ server: 'base' });
+  await waitFor(() => expect(area().value).toBe('typed offline'));
+  expect(screen.queryByText('Viết tiếp bản nháp còn trên máy này?')).toBeNull();
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+});
+
+it('FR-010: saved → closes at once; unsaved with a readable copy → keep button; unwritable copy → only stay', async () => {
+  api.patchWith.mockRejectedValue(Object.assign(new Error('net'), { status: 500 }));
+  const c = setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: 'unsaved words' } });
+  fireEvent.click(document.getElementById('modal-close')!);
+  // The PATCH retries with backoff; the close flow waits for it, so wait until the dialog is actually open (showModal ran).
+  await waitFor(() => expect(screen.getByRole('dialog', { name: 'Bài còn phần chưa lưu' })).toBeTruthy(), { timeout: 20000 });
+  expect(screen.getByRole('button', { name: 'Đóng, giữ bản trên máy này' })).toBeTruthy();
+  expect(screen.getByText('Bản trên máy này chỉ mở lại được trên trình duyệt này.')).toBeTruthy();
+  c.dispose();
+}, 30000);
+
+it('FR-010: no copy could be written → no keep button, says what is lost', async () => {
+  api.patchWith.mockRejectedValue(Object.assign(new Error('net'), { status: 500 }));
+  const c = setup({ storage: null });
+  await writable();
+  fireEvent.change(area(), { target: { value: 'unsaved words' } });
+  fireEvent.click(document.getElementById('modal-close')!);
+  await waitFor(() => expect(screen.getByRole('dialog', { name: 'Bài còn phần chưa lưu' })).toBeTruthy(), { timeout: 20000 });
+  expect(screen.queryByRole('button', { name: 'Đóng, giữ bản trên máy này' })).toBeNull();
+  expect(screen.getByText(/chưa được lưu ở đâu cả/)).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Thử lưu lại' }).length).toBeGreaterThan(0);
+  c.dispose();
+}, 30000);
+
+it('FR-007: typing during a running save sends only one PATCH at a time', async () => {
+  const releases: Array<() => void> = [];
+  api.patchWith.mockImplementation(() => new Promise((resolve) => { releases.push(() => resolve({ assignment_id: A })); }));
+  const c = setup();
+  await writable();
+  fireEvent.change(area(), { target: { value: 'one' } });
+  act(() => c.saveNow());
+  fireEvent.change(area(), { target: { value: 'one two' } });
+  act(() => c.saveNow());
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  await act(async () => { releases[0](); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+  expect(api.patchWith.mock.calls[1][1]).toEqual({ draft_text: 'one two' });
+  await act(async () => { releases[1](); });
+});
+
+it('FR-008 / FR-011 / ENROLL-0060: registered draft saver flushes last keystrokes inside 1s coalesce window before displaced redirect', async () => {
+  const scope = { ownerKey: ACCOUNT, assignmentId: A };
+  const c = setup({ server: 'First para.' });
+  await writable();
+
+  // Type and immediately displace before the 1s coalesce timer or 3s autosave fires.
+  fireEvent.change(area(), { target: { value: 'First para. Final words inside 1s window.' } });
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+
+  let copiedAtRedirect: ReturnType<typeof readWritingCopy> = null;
+  let memoAtRedirect: ReturnType<typeof takeDisplaced> | null = null;
+  const navigate = vi.fn(() => {
+    copiedAtRedirect = readWritingCopy(window.localStorage, scope);
+    memoAtRedirect = takeDisplaced(window);
+  });
+
+  await signOutDisplaced({
+    client: { auth: { signOut: vi.fn(async () => undefined) } },
+    email: 'learner@example.com',
+    displacedAt: '2026-12-06T00:00:00Z',
+    navigate,
+  });
+
+  expect(navigate).toHaveBeenCalledWith('/login?notice=displaced');
+  expect(copiedAtRedirect).toMatchObject({
+    text: 'First para. Final words inside 1s window.',
+    baseText: 'First para.',
+    ownerKey: ACCOUNT,
+    attemptKey: A,
+  });
+  expect(memoAtRedirect).toMatchObject({ email: 'learner@example.com', draftsSaved: true });
+
+  // Closing/disposing the room unregisters its saver cleanly.
+  c.dispose();
+  expect(await saveAllDrafts()).toBe(0);
+});
+
+it('FR-008 / FR-011: registered draft saver returns 0 and leaves storage untouched when clean, read-only, pending recovery, confirmed, or storage refuses writes', async () => {
+  const scope = { ownerKey: ACCOUNT, assignmentId: A };
+
+  // 1) Clean room (no unsaved edits): does not write a redundant copy or claim saved.
+  const cleanRoom = setup({ server: 'Saved on server.' });
+  await writable();
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+  cleanRoom.dispose();
+
+  // 2) Pending recovery choice: does not overwrite the unchosen local copy.
+  expect(writeWritingCopy(window.localStorage, { ...scope, text: 'older local copy', baseText: 'old server' })).toBe(true);
+  const recoveryRoom = setup({ server: 'newer server text' });
+  await screen.findByText('Viết tiếp bản nháp còn trên máy này?');
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)?.text).toBe('older local copy');
+  recoveryRoom.dispose();
+  window.localStorage.clear();
+
+  // 3) Read-only archived room: stays silent.
+  const archivedHost: RoomHost = {
+    api, accountId: ACCOUNT, isDead: () => false,
+    preflight: async () => ({ kind: 'archived', data: base('Archived essay.') }),
+    reconcile: async () => null, refreshLists: async () => {}, pageNotice: () => {}, runSpellCheck: async () => [],
+    storage: () => window.localStorage,
+  };
+  const archivedRoom = createWritingRoomController(archivedHost, A, () => {});
+  rooms.push(archivedRoom);
+  archivedRoom.start();
+  await waitFor(() => expect(archivedRoom.getSnapshot().phase).toBe('ready'));
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+  archivedRoom.dispose();
+
+  // 4) Timed room after confirmed submit: does not recreate a cleared local copy.
+  const timed = { is_timed: true, time_limit_minutes: 40, time_remaining_seconds: 600, is_expired: false };
+  const timedRoom = bare(base('Initial.', timed));
+  await waitFor(() => expect(timedRoom.getSnapshot().phase).toBe('ready'));
+  timedRoom.setWriteRight(true);
+  timedRoom.setText('Final submitted essay.');
+  await timedRoom.submit();
+  await waitFor(() => expect(timedRoom.getSnapshot().outcome).toBe('confirmed'));
+  expect(await saveAllDrafts()).toBe(0);
+  expect(readWritingCopy(window.localStorage, scope)).toBeNull();
+  timedRoom.dispose();
+
+  // 5) Unwritable storage when dirty: reports 0 saved rather than claiming success.
+  const noStorageRoom = setup({ server: 'Base.', storage: null });
+  await writable();
+  fireEvent.change(area(), { target: { value: 'Base. Unsaved edit.' } });
+  expect(await saveAllDrafts()).toBe(0);
+  noStorageRoom.dispose();
+});

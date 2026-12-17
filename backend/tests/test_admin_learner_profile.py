@@ -55,10 +55,10 @@ def test_the_overview_has_every_block_and_nothing_failed(db):
     out = _overview(f"u-{U_LAN}")
     assert set(out) == {"alerts", "goal", "continuity", "assigned", "scores", "side", "sources_failed"}
     assert out["sources_failed"] == []
-    # Alerts: the one attention function's reason, with its action; inactive was checked and is off.
+    # Alerts: the one attention function's reason, with its action; inactive and band_drop were checked and off.
     assert out["alerts"] == {"open": [{"code": "late_streak", "text": "trễ 2 bài liên tiếp",
                                        "action": "Xem bài được giao"}],
-                             "checked_off": ["inactive"], "undecided": []}
+                             "checked_off": ["inactive", "band_drop"], "undecided": []}
     # No booked care work: []. No source yet (G04): null, never 0.
     assert out["side"] == {"due_notes": [], "courses": None, "credits_left": None, "credits_carried": None}
 
@@ -155,6 +155,27 @@ def test_a_streak_longer_than_the_grid_is_counted_in_full(db):
     assert all(v is not False for week in c["weeks"] for v in week)    # every past day lit
 
 
+def test_continuity_reads_student_study_sources_including_writing_assignments(db):
+    db.rows["sessions"] = []
+    db.rows["class_assignment_items"] = [
+        {"id": "ca-1", "student_id": S_LAN, "submitted_at": _vn_day(1)},
+    ]
+    db.rows["writing_assignments"] = [
+        {"id": "wa-1", "student_id": S_LAN, "submitted_at": _vn_day(0)},
+        {"id": "wa-unsubmitted", "student_id": S_LAN, "submitted_at": None},
+        {"id": "wa-other", "student_id": S_OFFLINE, "submitted_at": _vn_day(2)},
+    ]
+    c = _overview(f"u-{U_LAN}")["continuity"]
+    assert c["streak_days"] == 2
+    today = NOW.astimezone(profile.VN).date()
+    today_cell = c["weeks"][-1][today.weekday()]
+    yesterday_week = c["weeks"][-1] if today.weekday() > 0 else c["weeks"][-2]
+    yesterday_idx = today.weekday() - 1 if today.weekday() > 0 else 6
+    assert today_cell is True
+    assert yesterday_week[yesterday_idx] is True
+    assert sum(1 for week in c["weeks"] for cell in week if cell is True) == 2
+
+
 def test_scores_over_time(db):
     db.rows["quiz_banks"] = [{"id": "b-g", "skill_area": "grammar", "lesson_no": 4},
                              {"id": "b-v", "skill_area": "vocab", "lesson_no": None}]
@@ -184,7 +205,8 @@ def test_scores_over_time(db):
 def test_one_failed_block_keeps_the_others(db):
     db.fail.add("writing_essays")
     out = _overview(f"u-{U_LAN}")
-    assert out["scores"] is None and out["sources_failed"] == ["scores"]
+    assert out["scores"] is None and out["sources_failed"] == ["scores", "writing"]
+    assert out["alerts"]["undecided"] == ["band_drop"]
     assert out["assigned"]["missing"] == 2 and out["goal"] is not None
 
 
@@ -197,7 +219,7 @@ def test_unreadable_thresholds_fail_the_alerts_block_not_the_page(db, monkeypatc
 def test_a_profile_without_an_account(db):
     out = _overview(f"s-{S_OFFLINE}")
     assert out["sources_failed"] == []
-    assert out["alerts"]["checked_off"] == ["late_streak"]       # no account: inactivity is not checked
+    assert out["alerts"]["checked_off"] == ["late_streak", "band_drop"]  # no account: inactivity is not checked
     assert out["goal"]["estimated_band"] is None
     assert out["scores"]["speaking"] == [] and out["scores"]["grammar"] == []
 

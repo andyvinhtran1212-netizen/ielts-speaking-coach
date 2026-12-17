@@ -3,8 +3,8 @@
 Mỗi task là một PR vào `staging`, nhánh `codex/<task>`, lớp `high-risk`, `Spec: CONTENTBATCH-0087`, chỉ sau khi spec này
 `approved`. Số task = số nhiệm vụ trong gói (T008 = G09-T08). G09-T21 là chính PR spec này.
 
-- [ ] T036 (G09-T36) Lô nhập và Câu cần kiểm: migration 449, 450, helper cho script, API đọc — MỚI. `depends: spec approved; xem mục 6.0`
-- [ ] T037 (G09-T37) Ba trang Nội dung bốn thẻ; ẩn nhập thủ công — MỚI (2 PR). `depends: spec approved; xem mục 6.0`
+- [ ] T036 (G09-T36 / Backlog §10 việc 5) Lô nhập và Câu cần kiểm: migration 449, 450 (`item_kind`, `item_id` theo `code` của `CONTENTCODES-0107`), helper `import_batch_log.py`, hợp đồng chung `--dry-run`/`--execute` + diff theo `code` cho mọi script 4 kỹ năng, API đọc. `depends: 0087 & 0107 approved; 0107 Step 4 migration`
+- [ ] T037 (G09-T37b) Nối thẻ Lô nhập (`?tab=batches`, chỉ đọc theo `AD-32`, không ô chọn file hay nút Nhập thật) và Câu cần kiểm (`?tab=review`) vào 6 trang `ContentSkillPage` (phần vỏ shell/4-tab `ADMINIA-0074` đã merge ở `#2889`). `depends: T036`
 
 Chi tiết từng nhiệm vụ (gói mục 6, chép nguyên):
 

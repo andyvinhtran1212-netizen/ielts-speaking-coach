@@ -79,7 +79,14 @@ for (const [label, impl] of IMPLS) {
     assert.equal(w.primary.value, '6.5');
     assert.equal(w.primary.unit, 'band');
     assert.match(w.sub, /3 bài đã nộp/);
-    assert.match(w.sub, /1 đang chờ/);
+    assert.match(w.sub, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"[^>]*>.*1 đang chờ<\/a>/);
+    assert.doesNotMatch(w.sub, /mới/);
+    const wNew = M.writing({ last_band: 7.0, essays_count: 4, essays_in_progress: 1, new_feedback_count: 2 });
+    assert.match(wNew.sub, /4 bài đã nộp/);
+    assert.match(wNew.sub, /2 mới/);
+    assert.match(wNew.sub, /href="\/writing\/dashboard\?tab=essays&amp;filter=pending"[^>]*>.*1 đang chờ<\/a>/);
+    const wNoPending = M.writing({ last_band: 7.0, essays_count: 2, essays_in_progress: 0 });
+    assert.equal(wNoPending.sub, '2 bài đã nộp');
     assert.deepEqual(plain(M.writing({})), { primary: { value: '—', unit: 'band' }, sub: 'Chưa có bài nào' });
 
     const s = M.speaking({ last_band: 6.0, sessions_count: 12 });
@@ -127,7 +134,13 @@ for (const [label, impl] of IMPLS) {
 // ── Chốt chặn thật: hai bản phải TRÙNG trên cùng đầu vào ────────────────────
 test('hai bản cho kết quả TRÙNG KHỚP trên mọi ca', () => {
   const CASES = {
-    writing: [{}, { last_band: 6.5, essays_count: 3, essays_in_progress: 1 }, { essays_count: 2 }],
+    writing: [
+      {},
+      { last_band: 6.5, essays_count: 3, essays_in_progress: 1 },
+      { last_band: 7.0, essays_count: 4, essays_in_progress: 1, new_feedback_count: 2 },
+      { new_feedback_count: 1 },
+      { essays_count: 2 },
+    ],
     speaking: [{}, { last_band: 7.5, sessions_count: 1 }],
     grammar: [{}, { lessons_viewed: 0 }, { lessons_viewed: 99 },
       { catalogue_total: 137 }, { lessons_viewed: 7, catalogue_total: 137 }],
@@ -179,3 +192,107 @@ test('mockOverallReady — Overall only once enough skills are banded', () => {
   assert.equal(f({ overall: 6.5, banded_skill_count: 4 }), true, 'threshold defaults to four');
   assert.equal(f(null), false);
 });
+
+test('latestReleasedOverall — selects newest by released_at and requires backend readiness', () => {
+  const f = next.latestReleasedOverall;
+  assert.equal(f(null), null);
+  assert.equal(f([]), null);
+  assert.equal(f([{ sitting_id: 's0', released: true, overall: 6.5, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' }]), null);
+  assert.equal(f([{ sitting_id: 's1', released: false, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' }]), null);
+
+  const picked = f([
+    { sitting_id: 'created-later-released-earlier', title: 'Đề B', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-08T10:00:00Z' },
+    { sitting_id: 'created-earlier-released-later', title: 'Đề A', released: true, overall: 7.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T10:00:00Z' },
+    { sitting_id: 'newer-but-incomplete', title: 'Đề C', released: true, overall: 8.0, banded_skill_count: 2, overall_min_skills: 4, released_at: '2026-12-11T10:00:00Z' },
+  ]);
+  assert.equal(picked?.sitting_id, 'created-earlier-released-later');
+  assert.equal(picked?.overall, 7.0);
+});
+
+test('K-D52-S067: countOpenSkills & openSkillsLabel map API permissions (Writing + 3 Speaking modes) and coming_soon', () => {
+  const fullPerms = {
+    writing: true,
+    speaking_practice_single: true,
+    speaking_practice_part: true,
+    speaking_practice_full: true,
+    is_admin_override: false,
+  };
+  assert.equal(next.countOpenSkills({}, fullPerms), 6);
+  assert.equal(next.countOpenSkills({}, { ...fullPerms, writing: false }), 5);
+  assert.equal(
+    next.countOpenSkills({}, {
+      ...fullPerms,
+      speaking_practice_single: false,
+      speaking_practice_part: false,
+      speaking_practice_full: false,
+    }),
+    5,
+    'Speaking is excluded when all three speaking modes are denied',
+  );
+  assert.equal(
+    next.countOpenSkills({}, {
+      ...fullPerms,
+      speaking_practice_single: false,
+      speaking_practice_part: true,
+      speaking_practice_full: false,
+    }),
+    6,
+    'Speaking counts as 1 skill when at least one mode is granted',
+  );
+  assert.equal(
+    next.countOpenSkills(
+      { reading: { status: 'coming_soon' }, listening: { status: 'coming_soon' } },
+      {
+        writing: false,
+        speaking_practice_single: false,
+        speaking_practice_part: false,
+        speaking_practice_full: false,
+        is_admin_override: false,
+      },
+    ),
+    2,
+  );
+  assert.equal(
+    next.countOpenSkills({}, {
+      writing: false,
+      speaking_practice_single: false,
+      speaking_practice_part: false,
+      speaking_practice_full: false,
+      is_admin_override: true,
+    }),
+    6,
+  );
+  assert.equal(next.countOpenSkills({}, null), 6);
+  assert.equal(next.openSkillsLabel(5, true), '5 kỹ năng đang mở');
+  assert.equal(next.openSkillsLabel(6, true), '6 kỹ năng đang mở');
+  assert.equal(next.openSkillsLabel(5, false), '5 kỹ năng');
+});
+
+for (const [label, impl] of IMPLS) {
+  test(`${label} — readOnboardingTopic & withoutFirstTopicUrl (K-D52-S017 / D-103)`, () => {
+    // D-103 (ONBOARDING-PROMISE-COPY-1): banner copy points to /speaking without
+    // claiming the topic is pre-loaded or ready inside /speaking.
+    const workTopic = plain(impl.readOnboardingTopic('?first_topic=work'));
+    assert.deepEqual(workTopic, {
+      key: 'work',
+      label: 'Công việc & Nghề nghiệp',
+      title: 'Chủ đề mở đầu bạn đã chọn',
+      body: 'Vào Speaking và chọn một đề thuộc chủ đề Công việc & Nghề nghiệp để bắt đầu buổi đầu tiên.',
+      ctaLabel: 'Vào luyện Speaking →',
+      href: '/speaking',
+    });
+    assert.equal(workTopic.body.includes(workTopic.label), true);
+    const techTopic = plain(impl.readOnboardingTopic('?utm=1&first_topic=%20Technology%20'));
+    assert.equal(techTopic.key, 'technology');
+    assert.equal(techTopic.body.includes(techTopic.label), true);
+    const eduTopic = plain(impl.readOnboardingTopic('?first_topic=education'));
+    assert.equal(eduTopic.label, 'Giáo dục & Học tập');
+    assert.equal(eduTopic.body.includes(eduTopic.label), true);
+    for (const bad of ['', '?foo=bar', '?first_topic=', '?first_topic=other', '?first_topic=%E0%A4%A', '?first_topic=<script>']) {
+      assert.equal(impl.readOnboardingTopic(bad), null, `reject ${bad}`);
+    }
+    assert.equal(impl.withoutFirstTopicUrl('/home', '?first_topic=work', ''), '/home');
+    assert.equal(impl.withoutFirstTopicUrl('/home', '?foo=1&first_topic=work&bar=2', '#sec'), '/home?foo=1&bar=2#sec');
+    assert.equal(impl.withoutFirstTopicUrl('//evil.example', '?first_topic=work', 'javascript:alert(1)'), '/home');
+  });
+}

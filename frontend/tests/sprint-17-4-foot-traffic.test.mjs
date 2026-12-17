@@ -22,7 +22,7 @@ const PAGE_VIEW_BRIDGE = front('components', 'next-page-view-beacon.tsx');
 const AUTHED_SHELL = front('components', 'authed-shell.tsx');
 const PUBLIC_CONTENT = front('app', '(public-content)', 'layout.tsx');
 const PUBLIC_AUTH = front('app', '(public-auth)', 'layout.tsx');
-const MARKETING = front('app', '(marketing)', 'landing-behavior.tsx');
+const MARKETING = front('app', '(marketing)', 'layout.tsx');
 
 
 describe('Sprint 17.4 — page-view beacon', () => {
@@ -66,17 +66,11 @@ describe('Sprint 17.4 — beacon installed on core journey pages', () => {
 });
 
 describe('Sprint 17.4 — beacon installed on native route families', () => {
-  test('authenticated, public-content and public-auth layouts load the shared beacon', () => {
-    for (const source of [AUTHED_SHELL, PUBLIC_CONTENT, PUBLIC_AUTH]) {
+  test('authenticated, public-content, public-auth and marketing layouts load the shared beacon', () => {
+    for (const source of [AUTHED_SHELL, PUBLIC_CONTENT, PUBLIC_AUTH, MARKETING]) {
       assert.match(source, /<NextPageViewBeacon \/>/);
     }
     assert.match(PAGE_VIEW_BRIDGE, /<Script[\s\S]*?src="\/js\/analytics-beacon\.js"[\s\S]*?strategy="afterInteractive"/);
-  });
-
-  test('lean marketing route records the same page_view contract directly', () => {
-    assert.match(MARKETING, /event_name:\s*'page_view'/);
-    assert.match(MARKETING, /path:\s*location\.pathname/);
-    assert.match(MARKETING, /\/api\/analytics\/events/);
   });
 });
 

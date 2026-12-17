@@ -281,6 +281,7 @@ def _pre_320() -> str:
             status text NOT NULL DEFAULT 'pending' CHECK (status IN (
                 'pending', 'grading', 'graded', 'reviewed', 'delivered', 'failed')),
             error_message text, current_version integer NOT NULL DEFAULT 1,
+            task_type text NOT NULL DEFAULT 'task2',
             grading_tier_metadata jsonb, updated_at timestamptz NOT NULL DEFAULT now());
         CREATE TABLE writing_feedback (
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -293,6 +294,9 @@ def _pre_320() -> str:
             version integer NOT NULL DEFAULT 1, source text, parent_version integer, provenance jsonb,
             CONSTRAINT writing_feedback_essay_id_version_key UNIQUE (essay_id, version),
             CONSTRAINT writing_feedback_version_range_chk CHECK (version BETWEEN 1 AND 3));
+        -- 155: runtime_flags (480 seeds two rows; the snapshot trigger reads it).
+        CREATE TABLE runtime_flags (key text PRIMARY KEY, enabled boolean NOT NULL DEFAULT true,
+            note text, updated_at timestamptz NOT NULL DEFAULT now(), updated_by uuid);
         CREATE TABLE writing_jobs (
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             essay_id uuid NOT NULL REFERENCES writing_essays(id) ON DELETE CASCADE,
@@ -401,6 +405,15 @@ def _pre_320() -> str:
             AS $$ BEGIN RETURN NEW; END $$;
         CREATE TRIGGER zz_grammar_quiz_bank_guard BEFORE INSERT OR UPDATE OR DELETE ON quiz_banks
             FOR EACH ROW EXECUTE FUNCTION grammar_quiz_guard_bank();
+        CREATE FUNCTION grammar_quiz_guard_session() RETURNS trigger LANGUAGE plpgsql
+            SET search_path = public, pg_temp
+            AS $$
+        BEGIN
+            IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER grammar_quiz_session_guard BEFORE INSERT OR UPDATE OR DELETE ON quiz_sessions
+            FOR EACH ROW EXECUTE FUNCTION grammar_quiz_guard_session();
         CREATE FUNCTION grammar_quiz_validate_receipt_envelope(jsonb, uuid, uuid) RETURNS void
             LANGUAGE plpgsql AS $$ BEGIN END $$;
         -- 501 grants service_role EXECUTE on 309/314's quiz_banks CHECK predicate.
@@ -466,7 +479,43 @@ def _pre_320_history() -> str:
                       m331._schema_sql(m331.SQL_228, "public"),
                       "SET search_path = public, pg_temp;",
                       (MIGRATIONS / "198_class_action_log.sql").read_text(encoding="utf-8"),
-                      (MIGRATIONS / "116_writing_grade_ratings.sql").read_text(encoding="utf-8")))
+                      (MIGRATIONS / "116_writing_grade_ratings.sql").read_text(encoding="utf-8"),
+                      _trial_evidence_shape()))
+
+
+def _trial_evidence_shape() -> str:
+    """What migration 371 (FREETRIAL-0047) reads: the hand-written evidence
+    allowlist names about thirty older tables this reduced shape does not carry.
+    Each is created with only the columns the view touches, or has them added."""
+    user_tables = ("sessions", "quiz_sessions", "quiz_attempts", "vocabulary_exercise_attempts",
+                   "vocabulary_set_sessions", "vocab_unit_attempts", "advanced_vocab_question_attempts",
+                   "flashcard_reviews", "listening_test_attempts", "listening_attempts", "listening_sessions",
+                   "exam_attempts", "mock_exam_sittings", "mock_exam_assignments", "dictation_sessions",
+                   "grammar_diagnostic_sessions", "grammar_lesson_attempts", "course_writing_submissions",
+                   "course_section_submissions", "course_pronunciation_submissions",
+                   "user_code_assignments", "reading_test_attempts", "students")
+    student_tables = ("student_cohort_memberships", "class_assignment_items", "writing_essays",
+                      "writing_drafts", "writing_assignments", "essay_regrade_requests")
+    statements = ["SET search_path = public, pg_temp;"]
+    for table in user_tables:
+        statements.append(f"CREATE TABLE IF NOT EXISTS {table} (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid);")
+        statements.append(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS user_id uuid;")
+    for table in student_tables:
+        statements.append(f"CREATE TABLE IF NOT EXISTS {table} (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), student_id uuid);")
+        statements.append(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS student_id uuid;")
+    statements += [
+        "ALTER TABLE reading_test_attempts ADD COLUMN IF NOT EXISTS share_token text;",
+        "ALTER TABLE access_codes ADD COLUMN IF NOT EXISTS used_by uuid;",
+        "CREATE TABLE IF NOT EXISTS access_code_audit (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), "
+        "target_user_id uuid, action text);",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS access_code_used text;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions text[];",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at timestamptz;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS role text;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT false;",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();",
+    ]
+    return "\n".join(statements)
 
 
 def _instructor_give_shape() -> str:

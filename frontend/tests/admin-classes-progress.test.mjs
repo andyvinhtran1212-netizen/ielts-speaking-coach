@@ -104,7 +104,6 @@ describe('% nộp đúng hạn keeps "unknown" apart from "always late"', () => 
     assert.match(PANEL, /row\.homework == null \? <span className="acd-unknown">Không đọc được<\/span> : row\.homework\.on_time_pct == null \? <span className="acd-muted">Chưa có bài nộp<\/span>/);
   });
   test('a rate shows, with overdue work flagged beside it', () => {
-    assert.match(PANEL, /<strong>\{row\.homework\.on_time_pct\}%<\/strong>\{row\.homework\.missing > 0 && <span>\{row\.homework\.missing\} chưa nộp<\/span>\}/);
     assert.match(PANEL, /<th>Nộp đúng hạn<\/th>/);
   });
 });

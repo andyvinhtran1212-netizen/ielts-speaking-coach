@@ -470,6 +470,8 @@ async def grade(
     """
     if not items:
         return [], None
+    from services.rate_limit import enforce_ai_kill_switch
+    enforce_ai_kill_switch("course_writing", work_saved=True)
     async def resilient(batch: List[Dict[str, Any]]):
         """Chỉ gọi lại những câu chưa đọc được; mẻ hỏng cả cụm thì chẻ đôi.
 

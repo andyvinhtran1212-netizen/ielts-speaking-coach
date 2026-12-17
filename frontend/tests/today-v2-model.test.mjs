@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  assignedRows, creditRows, goalCopy, headingCopy, lessonActionCopy, normalizeToday, safePath, todayCount,
+  assignedRows, creditRows, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -60,4 +60,109 @@ test('overdue uses the server rule: missing or past deadline (FR-022)', () => {
     null,
   ], now);
   assert.deepEqual(rows.map((r) => r.overdue), [true, true, false]);
+});
+
+test('completed_course normalizes safely and hides when next_lesson is present', () => {
+  const done = normalizeToday({
+    ...base,
+    next_lesson: null,
+    completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: 'https://evil.example' },
+  });
+  assert.deepEqual(done.completedCourse, {
+    courseCode: 'W1', courseName: 'Khoá Writing nền tảng', lessonCount: 12, href: '/course',
+  });
+  const active = normalizeToday({
+    ...base,
+    next_lesson: { title: 'Bài 1', href: '/course/learn/C2/B01' },
+    completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
+  });
+  assert.equal(active.completedCourse, null);
+});
+
+test('noCourseLead selects copy matching only live routes (TODAY-NOCOURSE-COPY-1)', () => {
+  assert.equal(
+    noCourseLead({ courses: true, activate: true, practice: true, library: true }),
+    'Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.',
+  );
+  assert.equal(
+    noCourseLead({ courses: true, activate: false, practice: true, library: true }),
+    'Bắt đầu một khoá để có lộ trình và lượt chấm AI.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: true, practice: true, library: true }),
+    'Nếu giáo viên đã gửi mã kích hoạt, nhập mã để mở khoá học của lớp.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: true, library: true }),
+    'Trong lúc này, bạn vẫn luyện tập được và đọc thư viện miễn phí.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: true, library: false }),
+    'Trong lúc này, bạn vẫn luyện tập được.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: false, library: true }),
+    'Trong lúc này, bạn vẫn đọc thư viện miễn phí được.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: false, library: false }),
+    null,
+  );
+});
+
+test('assigned_overdue_old defaults to 0 and rejects negative integers (TODAY-OVERDUE-OLD-1)', () => {
+  assert.equal(normalizeToday({ ...base }).overdueOld, 0);
+  assert.equal(normalizeToday({ ...base, assigned_overdue_old: -2 }).overdueOld, 0);
+  assert.equal(normalizeToday({ ...base, assigned_overdue_old: 4 }).overdueOld, 4);
+});
+
+test('hasAssignedWork and emptyDay cover empty class vs real/degraded/non-learning states (TODAY-EMPTY-DAY-ACTIONS-1)', () => {
+  const emptyLearning = normalizeToday({
+    ...base,
+    assigned: [{ bad: 'row-without-id-or-skill' }],
+  });
+  assert.equal(hasAssignedWork(emptyLearning), false);
+  assert.equal(emptyDay(emptyLearning), true);
+  assert.equal(emptyDay(normalizeToday({ ...base, state: 'first_day' })), true);
+
+  assert.equal(emptyDay(normalizeToday({ ...base, next_lesson: { title: 'B1', href: '/course/1' } })), false);
+  assert.equal(emptyDay(normalizeToday({
+    ...base,
+    completed_course: { course_code: 'W1', course_name: 'Writing', lesson_count: 8, href: '/course' },
+  })), false);
+
+  const withValidAssigned = normalizeToday({
+    ...base,
+    assigned: [{
+      item_id: 'item-1',
+      state: 'assigned',
+      submitted_at: null,
+      score: null,
+      passed_at: null,
+      is_late: false,
+      is_missing: false,
+      writing_expected: null,
+      assignment: {
+        id: 'a-1',
+        cohort_id: 'c-1',
+        title: 'Speaking Part 1',
+        skill: 'speaking',
+        due_at: null,
+        content_config: {},
+      },
+    }],
+  });
+  assert.equal(hasAssignedWork(withValidAssigned), true);
+  assert.equal(emptyDay(withValidAssigned), false);
+
+  assert.equal(hasAssignedWork(normalizeToday({ ...base, assigned_due_later: 2 })), true);
+  assert.equal(emptyDay(normalizeToday({ ...base, assigned_due_later: 2 })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, assigned_overdue_old: 1 })), false);
+  assert.equal(emptyDay(normalizeToday({
+    ...base,
+    mock_exams: [{ title: 'Thi thử 1', href: '/mock/1', state: 'open' }],
+  })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, degraded: ['assigned'] })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, state: 'no_course' })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, state: 'order_pending' })), false);
 });

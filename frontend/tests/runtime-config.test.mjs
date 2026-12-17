@@ -44,6 +44,7 @@ describe('committed default', () => {
     for (const field of ['environment', 'apiBase', 'supabaseUrl', 'supabaseAnonKey']) {
       assert.match(src, new RegExp(`"${field}": null`), `${field} must be null in the committed copy`);
     }
+    assert.match(src, /"fullTestMinViewportPx": 768/);
   });
 
   test('committed copy is byte-identical to a no-env generator run', () => {

@@ -101,7 +101,7 @@ export function AdminFootTraffic() {
 
   const partial = payload?.status === 'partial';
   return <main className="aft-shell">
-    <header className="aft-header"><div><p className="aft-eyebrow">Vận hành · Phân tích</p><h1>Lưu lượng truy cập</h1><p className="aft-subtitle">Theo dõi lượt xem trang, khách đăng nhập và lưu lượng ẩn danh. Đây là event traffic, không phải số phiên học.</p></div><button className="btn-secondary" type="button" onClick={() => void load(urlFrom, urlTo, urlRoute)} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></header>
+    <header className="aft-header"><div><p className="aft-eyebrow">Vận hành · Phân tích</p><h1>Lưu lượng truy cập</h1><p className="aft-subtitle">Theo dõi lượt xem trang, khách đăng nhập và lưu lượng ẩn danh. Đây là số lượt xem trang theo sự kiện, không phải số phiên học.</p></div><button className="btn-secondary" type="button" onClick={() => void load(urlFrom, urlTo, urlRoute)} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></header>
 
     <section className="aft-filters" aria-label="Bộ lọc lưu lượng">
       <label>Từ ngày<input aria-label="Từ ngày" type="date" max={defaults.to} value={from} onChange={(event) => setFrom(event.target.value)} /></label>
@@ -112,7 +112,7 @@ export function AdminFootTraffic() {
 
     {error && <div className="aft-banner is-error" role="alert"><div><strong>{payload ? 'Không thể làm mới — đang giữ số liệu trước đó.' : 'Không tải được lưu lượng.'}</strong><span>{error}</span></div><button className="btn-secondary" type="button" onClick={apply} disabled={loading}>Thử lại</button></div>}
     {loading && !payload && <div className="aft-state" role="status">Đang tổng hợp lượt xem…</div>}
-    {payload?.status === 'unavailable' && <div className="aft-state is-error" role="alert"><strong>Số liệu hiện không khả dụng</strong><span>Nguồn analytics không đọc được; dấu — không có nghĩa là 0 lượt xem.</span></div>}
+    {payload?.status === 'unavailable' && <div className="aft-state is-error" role="alert"><strong>Số liệu hiện không khả dụng</strong><span>Nguồn thống kê không đọc được; dấu — không có nghĩa là 0 lượt xem.</span></div>}
 
     {payload && payload.status !== 'unavailable' && <>
       {partial && <div className="aft-banner is-warning" role="status"><div><strong>Số liệu chưa đầy đủ.</strong><span>Khoảng này chạm giới hạn đọc hoặc gián đoạn giữa chừng. Các tổng được hiển thị với dấu ≥; hãy thu hẹp khoảng ngày.</span></div></div>}
@@ -125,7 +125,7 @@ export function AdminFootTraffic() {
       <p className="aft-context">{payload.route ? <>Đang lọc chính xác <code>{payload.route}</code> · </> : 'Toàn bộ đường dẫn · '}Dữ liệu UTC đến {formatTrafficDate(payload.effectiveTo)}</p>
       <section className="aft-panel"><div className="aft-panel-head"><div><p>Xu hướng</p><h2>Lượt xem theo ngày (UTC)</h2></div><span>{payload.daily.length} ngày có dữ liệu</span></div><DailyChart rows={payload.daily} partial={partial} /></section>
       <section className="aft-panel"><div className="aft-panel-head"><div><p>Xếp hạng</p><h2>Trang xem nhiều nhất</h2></div><span>Tối đa 10 đường dẫn</span></div>
-        {payload.topPages.length ? <div className="aft-table-wrap" role="region" aria-label="Bảng trang xem nhiều nhất" tabIndex={0}><table className="aft-table"><thead><tr><th scope="col">Đường dẫn</th><th scope="col">Lượt xem</th><th scope="col">Tỷ trọng</th></tr></thead><tbody>{payload.topPages.map((row) => <tr key={row.path}><td data-label="Đường dẫn"><code>{row.path}</code></td><td data-label="Lượt xem" className="is-number">{formatTrafficCount(row.views, partial)}</td><td data-label="Tỷ trọng"><div className="aft-share"><span style={{ width: `${payload.totalViews ? Math.min(100, row.views / payload.totalViews * 100) : 0}%` }} /></div></td></tr>)}</tbody></table></div> : <div className="aft-empty"><strong>Chưa có đường dẫn nào</strong><span>Không có page-view phù hợp với bộ lọc hiện tại.</span></div>}
+        {payload.topPages.length ? <div className="aft-table-wrap" role="region" aria-label="Bảng trang xem nhiều nhất" tabIndex={0}><table className="aft-table"><thead><tr><th scope="col">Đường dẫn</th><th scope="col">Lượt xem</th><th scope="col">Tỷ trọng</th></tr></thead><tbody>{payload.topPages.map((row) => <tr key={row.path}><td data-label="Đường dẫn"><code>{row.path}</code></td><td data-label="Lượt xem" className="is-number">{formatTrafficCount(row.views, partial)}</td><td data-label="Tỷ trọng"><div className="aft-share"><span style={{ width: `${payload.totalViews ? Math.min(100, row.views / payload.totalViews * 100) : 0}%` }} /></div></td></tr>)}</tbody></table></div> : <div className="aft-empty"><strong>Chưa có đường dẫn nào</strong><span>Không có lượt xem trang phù hợp với bộ lọc hiện tại.</span></div>}
       </section>
     </>}
   </main>;

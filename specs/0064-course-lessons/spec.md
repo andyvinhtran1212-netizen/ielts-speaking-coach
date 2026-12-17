@@ -47,7 +47,7 @@ Khoá online (G04, `course_products.kind = 'online'`) bán được nhưng chưa
 
 - Không soạn nội dung bài giảng, không nạp dữ liệu thật của sáu khoá, không đụng dây chuyền Hermes.
 - Không khoá bài theo thứ tự (FR-07-043 đã bỏ).
-- Không mở khối luyện tập trong bài: nút "Bắt đầu luyện" ẩn theo câu hỏi mở 2. Đường tự học có kiểm quyền là spec riêng, vì đụng chấm bài.
+- Không mở bài giao cá nhân từ bài giảng hay kiểm tra quyền khoá bên trong trình quiz: khối `"Luyện tập · N câu"` mở trình quiz có sẵn khi bài có bộ câu mở được (đã xuất bản, không phải loại `course`, cập nhật ngày 03/12/2026 theo `D-022`); kiểm quyền ngay trong quiz (phương án C) để sau. Đường tự học có kiểm quyền (viết/chấm bài) là spec riêng.
 - Không làm máy chủ video riêng: chỉ YouTube chạy (câu hỏi mở 3).
 - Không thêm `course_lesson_id` vào `class_lessons`; bài của lớp offline giữ luồng hiện có (gói câu 5).
 - Không dựng trang Lộ trình `/course` (LEARNERCORE, G07-T15). Spec này chỉ cấp API và trạng thái "sắp có".
@@ -67,7 +67,7 @@ Khoá online (G04, `course_products.kind = 'online'`) bán được nhưng chưa
   - mục lục "Trong bài này" dựng từ tiêu đề của bài đọc;
   - video (nếu bài có);
   - bài đọc Markdown, render bằng chuỗi `marked` + DOMPurify hiện có, không cho HTML thô;
-  - khối luyện tập (ẩn khi `practice` là `null`, câu hỏi mở 2);
+  - khối luyện tập (`"Luyện tập · N câu"` theo tờ `BaiGiang.dc.html` và `HanhTrinhHocConLai.dc.html` mục 2.1 Phương án B, câu hỏi mở 2 `D-022`; ẩn khi `practice` là `null` — chỉ trả `practice` gồm mã bộ, số câu, điểm lần gần nhất khi bộ câu đã xuất bản và không phải loại `course`): hiện `"Bắt đầu luyện"` mở trình quiz có sẵn khi chưa làm, hoặc `"Lần gần nhất: x/N"` và `"Luyện lại"` khi đã có điểm; mở từ bài giảng thì màn tổng kết quiz có đường dẫn nội bộ `"Về bài giảng"`; bài không có video hoàn thành một lượt luyện được ghi `"Đã học"`; Hôm nay chỉ đếm `"N câu luyện"` khi bộ câu mở được;
   - nút "Bài trước" và "Bài sau" theo thứ tự chặng rồi số bài, trong số các bài `is_published`.
 
   `courseCode` là `courses.code`; `lessonCode` là `course_lessons.lesson_code`. Trang nằm trong `LearnerShell`, mục Lộ trình (LEARNERNAV-0062 registry `/course/learn/...`, kind `child`, parent `/course`).
@@ -214,7 +214,7 @@ Cả 6 câu đã chốt theo đề xuất: anh Andy gõ "duyệt 0064 Q1–Q6 �
 | # | Câu hỏi | Đề xuất | Mặc định tạm |
 |---|---|---|---|
 | 1 | Học viên lớp offline có cùng `course_id` với một khoá online có xem được bài giảng online không? `has_course_access` của G04 gồm quyền suy ra từ thành viên lớp | Có: dùng đúng `has_course_access` như G04 định ("dùng để mở nội dung"), một quy tắc quyền cho cả nền tảng | **Đã chốt 23/11 13:21Z** (anh Andy duyệt theo đề xuất): Dùng `has_course_access` |
-| 2 | (gói câu 6) Khối luyện tập trong bài: đi đường tự học mới có kiểm quyền G04 hay tạo "bài giao cá nhân"? | Đường tự học mới, spec riêng (đụng chấm bài) | **Đã chốt 23/11 13:21Z** (anh Andy duyệt theo đề xuất): Ẩn nút "Bắt đầu luyện" |
+| 2 | (gói câu 6) Khối luyện tập trong bài: mở luyện qua trình quiz có sẵn hay tạo bài giao / kiểm quyền trong quiz? | Đường tự học/kiểm quyền để spec riêng; Phương án B mở trình quiz có sẵn cho bộ câu đã xuất bản không phải loại `course` (`D-022`) | **Đã cập nhật 03/12/2026** (Andy duyệt `D-022`, phương án B, thay quyết định 23/11): Hiện khối `"Luyện tập · N câu"` với `"Bắt đầu luyện"` / `"Lần gần nhất: x/N"` + `"Luyện lại"` cho bộ câu đã xuất bản không phải `course`; mở trình quiz có sẵn kèm `"Về bài giảng"` nội bộ; bài không có video luyện xong ghi `"Đã học"`; ẩn khi `practice` là `null`; Hôm nay chỉ đếm bộ câu mở được |
 | 3 | (gói câu 10) Máy chủ video riêng là dịch vụ nào (origin, cách ký URL)? | Bản này tắt `private_host` ở backend, không trả `ref`; spec riêng khi chọn dịch vụ (quyền tại nguồn, URL ngắn hạn do server cấp, chính sách video bài thử) | **Đã chốt 23/11 13:21Z** (anh Andy duyệt theo đề xuất): Chỉ YouTube chạy |
 | 4 | (gói câu 15) Bài kiểm tra giữa chặng có giữ điều kiện "học xong chặng" không? | Không giữ ở đợt đầu | **Đã chốt 23/11 13:21Z** (anh Andy duyệt theo đề xuất): Không giữ |
 | 5 | Trang bài học thử có cho máy tìm kiếm lập chỉ mục không? | `noindex` tới khi nội dung thật ổn định | **Đã chốt 23/11 13:21Z** (anh Andy duyệt theo đề xuất): `noindex` |

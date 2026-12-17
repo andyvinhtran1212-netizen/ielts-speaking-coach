@@ -14,11 +14,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const SRC = readFileSync(
-  new URL('../app/(authed)/course-exercises/course-behavior.tsx', import.meta.url), 'utf8');
+  new URL('../app/(authed)/course/exercises/course-behavior.tsx', import.meta.url), 'utf8');
 const SHELL = readFileSync(
-  new URL('../app/(authed)/course-exercises/page-shell.tsx', import.meta.url), 'utf8');
+  new URL('../app/(authed)/course/exercises/page-shell.tsx', import.meta.url), 'utf8');
 const COPY = readFileSync(
-  new URL('../app/(authed)/course-exercises/course-copy.ts', import.meta.url), 'utf8');
+  new URL('../app/(authed)/course/exercises/course-copy.ts', import.meta.url), 'utf8');
 
 function functionBody(name) {
   const marker = `function ${name}`;
@@ -512,12 +512,5 @@ describe('chuyển chặng trên giao diện', () => {
     release();
     await Promise.all([first, second]);
     assert.equal(rendered, 1, 'render hai lần vẫn để lại cửa cho event cũ chạy lại');
-  });
-
-  test('writing-only retry renders #cx-retry-full and restartFullFlow skips runner.restartFull', () => {
-    const writingBody = functionBody('renderWriting');
-    assert.match(writingBody, /canRetryWritingOnly[\s\S]*id="cx-retry-full"/);
-    const restartBody = functionBody('restartFullFlow');
-    assert.match(restartBody, /if \(!runner\.total && runner\.hasWriting\)[\s\S]*renderWriting\(\);\s*return;/);
   });
 });

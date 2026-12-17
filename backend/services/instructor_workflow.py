@@ -42,7 +42,7 @@ from uuid import UUID
 
 from database import supabase_admin
 from services.core_writing_observation import note_writing_mutation
-from services import writing_assignment_status_sync
+from services import writing_assignment_status_sync, writing_score_pairs
 from models.instructor_review import (
     InstructorQueueItem,
     InstructorReview,
@@ -61,6 +61,10 @@ class InstructorWorkflowError(Exception):
 
 class ConflictError(InstructorWorkflowError):
     """Atomic claim lost the race (or status didn't allow the transition)."""
+
+    def __init__(self, message: str, *, code: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class NotFoundError(InstructorWorkflowError):
@@ -263,6 +267,47 @@ def deliver(
     identical retry may resume steps 2-3 after step 1 already committed; it
     never rewrites the audit note or repeats the state transition.
     """
+    # Pre-Step-1 ownership + mock-seal gate (`D-246`): verify review existence,
+    # claimant ownership, optional essay binding, and mock sitting seal BEFORE
+    # mutating `instructor_reviews` so a sealed mock essay never leaves
+    # `instructor_reviews` delivered while `writing_essays` stays undelivered.
+    existing_pre = supabase_admin.table("instructor_reviews").select(
+        "*",
+    ).eq("id", str(review_id)).limit(1).execute()
+    if not existing_pre.data:
+        raise NotFoundError(f"Review {review_id} not found")
+    pre_current = existing_pre.data[0]
+    if pre_current.get("claimed_by") != str(instructor_id):
+        raise PermissionError(
+            f"Review {review_id} cannot be delivered by instructor "
+            f"{instructor_id} (current claimed_by="
+            f"{pre_current.get('claimed_by')!r}, status={pre_current['status']!r}). "
+            f"Only the current claimant can deliver."
+        )
+    if expected_essay_id is not None and pre_current.get("essay_id") != str(expected_essay_id):
+        raise ConflictError("Review không khớp với bài viết đang mở.")
+
+    target_essay_id = str(pre_current.get("essay_id") or "")
+    if target_essay_id:
+        from services import mock_exam_service
+
+        essay_lookup = (
+            supabase_admin.table("writing_essays")
+            .select("id, sitting_id")
+            .eq("id", target_essay_id)
+            .limit(1)
+            .execute()
+        )
+        essay_rows = essay_lookup.data if isinstance(getattr(essay_lookup, "data", None), list) else []
+        if essay_rows and isinstance(essay_rows[0], dict):
+            sitting_id = essay_rows[0].get("sitting_id")
+            if sitting_id is not None and str(sitting_id).strip():
+                if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
+                    raise ConflictError(
+                        "Bài thi thử chưa công bố, giao qua nút Công bố kết quả.",
+                        code="mock_sealed",
+                    )
+
     # Step 1: mark the review delivered (auth filter inside the WHERE).
     review_query = supabase_admin.table("instructor_reviews").update({
         "status":          InstructorReviewStatus.DELIVERED.value,
@@ -346,6 +391,22 @@ def deliver(
     # 'delivered' (+ delivered_at, graded_at back-filled). Best-effort and
     # idempotent, so the identical-retry path above is safe too.
     writing_assignment_status_sync.mark_assignment_delivered(delivered.essay_id)
+
+    # SCOREPAIR-0102 — record AI vs released-teacher score pair before Step 3
+    # mutates prompt_version. Best-effort and flag-gated; never breaks deliver.
+    try:
+        writing_score_pairs.record_delivery(
+            delivered.essay_id,
+            reviewer_id=instructor_id,
+            reviewer_role=None,
+            delivery_path=writing_score_pairs.DELIVERY_PATH_INSTRUCTOR_REVIEW,
+            delivery_key=writing_score_pairs.review_delivery_key(
+                delivered.id, delivered.delivered_at,
+            ),
+            delivered_at=delivered.delivered_at,
+        )
+    except Exception as exc:  # noqa: BLE001 — FR-004: never break delivery
+        logger.warning("[score-pair] failed essay=%s: %s", delivered.essay_id, exc)
 
     # Step 3: stamp the feedback row. Idempotent — fetch current
     # version, append '-instructor' if missing.

@@ -81,6 +81,44 @@
   color: var(--av-text-muted);
 }
 
+.cr-axis__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2) var(--av-space-3);
+  padding: 0 var(--av-space-1) var(--av-space-3);
+}
+.cr-hero__actions {
+  padding: var(--av-space-2) 0 0;
+}
+.cr-axis-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  color: var(--av-primary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  text-decoration: none;
+}
+.cr-axis-link:hover { border-color: var(--av-primary); background: var(--av-primary-soft); }
+.cr-axis-link:focus-visible { outline: 2px solid var(--av-border-focus); outline-offset: 2px; }
+.cr-review-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+  padding: var(--av-space-3) var(--av-space-4);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-lg);
+  background: var(--av-surface-sunken);
+}
+.cr-review-next span { color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
+.cr-review-next .cr-axis__actions { padding: 0; }
+
 /* ── Số liệu: một dải im lặng, không phải bốn thẻ to ─────────────────────── */
 .cr-stats {
   display: flex;

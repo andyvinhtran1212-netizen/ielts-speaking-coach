@@ -22,6 +22,7 @@ class AdminWritingQueueRowOut(_StrictOut):
     delivered_at: datetime | None = None
     error_message: str | None = None
     sitting_id: str | None = None
+    is_self_practice: bool = False
     grading_skipped_at: datetime | None = None
     student_full_name: str | None = None
     student_code: str | None = None

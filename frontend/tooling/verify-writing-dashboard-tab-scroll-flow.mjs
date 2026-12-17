@@ -62,6 +62,7 @@ try {
             if (url.pathname === '/api/writing/my-essays') return route.fulfill(json({ student: {}, essays: [] }));
             if (url.pathname === '/api/student/permissions') return route.fulfill(json({ writing: true }));
             if (url.pathname === '/api/writing/prompt-bank') return route.fulfill(json({ enabled: true, prompts }));
+            if (url.pathname === '/api/writing/self-practice/eligibility') return route.fulfill(json({ enabled: false, eligible: false, limit: 3, used: 0, remaining: 3 }));
             if (url.pathname === '/api/writing/tips') { tipReads++; return route.fulfill(json({ tips })); }
           }
         }

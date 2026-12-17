@@ -337,13 +337,28 @@ def _cohort_student_essays_sync(cohort_id: UUID, student_id: UUID):
     ):
         raise HTTPException(404, "Học viên không thuộc lớp này.")
 
-    essays = (
-        supabase_admin.table("writing_essays")
-        .select("id, task_type, status, is_flagged, created_at")
-        .eq("student_id", str(student_id))
-        .order("created_at", desc=True)
-        .execute()
-    ).data or []
+    try:
+        essays = (
+            supabase_admin.table("writing_essays")
+            .select("id, task_type, status, is_flagged, created_at")
+            .eq("student_id", str(student_id))
+            .eq("is_self_practice", False)
+            .is_("deleted_at", "null")
+            .order("created_at", desc=True)
+            .execute()
+        ).data or []
+    except Exception as exc:
+        from services.writing_self_practice import is_missing_column_error
+        if not is_missing_column_error(exc, "is_self_practice"):
+            raise
+        essays = (
+            supabase_admin.table("writing_essays")
+            .select("id, task_type, status, is_flagged, created_at")
+            .eq("student_id", str(student_id))
+            .is_("deleted_at", "null")
+            .order("created_at", desc=True)
+            .execute()
+        ).data or []
     # Band lives on writing_feedback, not writing_essays — merge it in.
     bands = _fetch_bands_by_essay_ids([e["id"] for e in essays])
     for e in essays:

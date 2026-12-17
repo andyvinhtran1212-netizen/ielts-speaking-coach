@@ -77,7 +77,7 @@ async function installReadingHarness(page, {
   page.on('pageerror', (error) => pageErrors.push(error.message));
   if (apiBase === API) await page.route(`${ORIGIN}/js/runtime-config.js`, route => route.fulfill({
     contentType: 'application/javascript',
-    body: `window.__AVER_RUNTIME_CONFIG__=Object.freeze(${JSON.stringify({ environment: 'test', apiBase })});`,
+    body: `window.__AVER_RUNTIME_CONFIG__=Object.freeze(${JSON.stringify({ environment: 'test', apiBase, examRoomSurfaces: process.env.READING_EXAM_ROOM_FLAG === 'on' ? ['reading'] : [] })});`,
   }));
   await page.addInitScript(({ owner, signedIn, authStateKey }) => {
     window.__READING_NATIVE_AUTH_LISTENERS__ = [];
@@ -159,4 +159,47 @@ async function installReadingHarness(page, {
   return { calls, pageErrors };
 }
 
-module.exports = { API, ATTEMPT, completionBundle, cors, installReadingHarness, testBundle };
+// EXAMREAD-0067: with the `reading` exam-room flag on (READING_EXAM_ROOM_FLAG=on) the
+// same journeys run in the new room, whose buttons are named differently. These
+// helpers keep each spec's assertions and only pick the control for the active branch.
+const ROOM_ON = process.env.READING_EXAM_ROOM_FLAG === 'on';
+
+async function resumeTest(page) {
+  await page.getByRole('button', { name: ROOM_ON ? 'Continue' : 'Resume test', exact: true }).click();
+}
+
+async function submitAnswers(page) {
+  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  if (ROOM_ON) {
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: 'Submit answers', exact: true }).click();
+  }
+}
+
+// Bring question `q` of passage `passageOrder` into the questions pane. Old player: the
+// Part palette; room: the Passage chip, then the question strip (wide) or the Review sheet
+// (narrow, where the room splits into two cards). The explicit "Questions" card click is
+// kept only for the narrow branch of layout specs that are not about card switching; the
+// frame's own jump-to-card behaviour is covered by the cam19 specs (see H100).
+async function showQuestion(page, width, passageOrder, q) {
+  if (!ROOM_ON) {
+    await page.getByRole('navigation', { name: 'Question palette' }).getByRole('button', { name: new RegExp(`^Part ${passageOrder}\\b`) }).click();
+    await page.locator(`.exam-palette button[data-q="${q}"]`).click();
+    return;
+  }
+  if (width >= 1024) {
+    await page.locator('button[data-q]').first().waitFor();
+    const chip = page.getByRole('button', { name: new RegExp(`^Passage ${passageOrder}\\b`) });
+    if (await chip.count()) await chip.first().click();
+    await page.locator(`button[data-q="${q}"]`).click();
+    return;
+  }
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
+  await page.getByRole('dialog').locator(`button[data-q="${q}"]`).click();
+  const tab = page.getByRole('tab', { name: 'Questions' });
+  if (await tab.count()) await tab.click();
+  await page.evaluate((n) => document.getElementById(`q-${n}`).scrollIntoView({ block: 'center' }), q);
+}
+
+module.exports = { API, ATTEMPT, ROOM_ON, completionBundle, cors, installReadingHarness, resumeTest, showQuestion, submitAnswers, testBundle };

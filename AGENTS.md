@@ -240,6 +240,14 @@ Before claiming a fix is complete:
 - For Grammar Wiki: verify that all referenced slugs exist as files before merging.
 - For feedback-quality: verify false-positive suppression does not suppress real issues.
 
+### New tests
+
+Write tests that check behaviour (TESTPOLICY-0057).
+
+- **Do:** call a route or function with a fake database (pattern: `monkeypatch.setattr(<module>, "supabase_admin", fake)`); import `frontend/lib/*.mjs` and call the function; render React through `frontend/tests/react` (vitest + Testing Library); Playwright journeys with fixtures; visual baseline screenshots; read JSON, YAML or TSV with a parser to check data or configuration.
+- **Do not:** read a `.py`, `.ts`, `.tsx`, `.js`, `.mjs`, `.css` or `.md` file and then `assert.match` / `in` on its text.
+- **Existing source-reading tests stay.** When a behaviour change breaks one, replace it with a behaviour test in the same PR and record the change in `docs/TEST_INVARIANT_LEDGER.md` (`docs/adr/ADR-005-test-retirement.md`).
+
 ---
 
 ## Repo hygiene
@@ -257,7 +265,8 @@ Before claiming a fix is complete:
 ## Parallel work
 
 If explicitly asked to use multiple agents/subagents:
-- Assign one owner, scope and definition of done to each PR or dependency chain. Escalate difficult trade-offs to the coordinating agent with evidence and a recommendation.
+- Assign one owner, scope of work (SOW), and definition of done (DoD) to each PR or dependency chain. Escalate difficult trade-offs to the orchestrating advisor with evidence and a recommendation; escalate user-gated decisions via a concise Decision Brief.
+- Canonical team roles (`planner`, `implementer`, `verifier` using Codex `gpt-6.2-sol` medium effort, `motion-designer`), rules, hooks, and skills live under `backend/scripts/agent-config/` (installed via `install.py`). Gemini/Antigravity notes live in `GEMINI.md`.
 - Use the team and model assignments in the current handoff.
 - Split work by domain: backend / frontend / content / migrations
 - Avoid overlapping edits to the same file

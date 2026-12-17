@@ -8,7 +8,7 @@ vi.mock('@/lib/auth/auth-provider', () => ({
 }));
 
 const rateLimitMessage = 'Bạn đã mở bài đọc quá nhiều lần. Vui lòng thử lại sau 1 phút.';
-const genericMessage = 'Unable to start the test. Check your connection and try again.';
+const genericMessage = 'Không thể bắt đầu bài thi. Kiểm tra kết nối và thử lại.';
 let postWith: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {

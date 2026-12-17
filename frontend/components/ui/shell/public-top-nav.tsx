@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 import { Button } from '../button';
 import { cx } from '../cx';
@@ -22,6 +22,13 @@ export type PublicTopNavProps = {
    * trial is open. Not passed: the menu has no empty row.
    */
   mobileExtraItem?: PublicNavItem;
+  /**
+   * PUBLICSITE-0059 G05-T03 (TrangChuCongKhai §3): the home page for a signed-in
+   * visitor. The right side becomes this account button plus one primary
+   * "Vào học" (Hôm nay); "Đăng nhập", "Xem các khoá" and the theme menu (which
+   * the account menu carries) leave the bar. Not passed: the guest bar.
+   */
+  account?: ReactNode;
 };
 
 const SECTIONS: readonly (PublicNavItem & { id: PublicSection })[] = [
@@ -30,6 +37,7 @@ const SECTIONS: readonly (PublicNavItem & { id: PublicSection })[] = [
 ];
 
 const CTA = 'Xem các khoá';
+const ENTER_LEARNING = { label: 'Vào học', href: '/home' } as const;
 
 /**
  * Top bar of the public area (UIBASE-0056 FR-011, KhungTrang §4): Thư viện ·
@@ -37,7 +45,8 @@ const CTA = 'Xem các khoá';
  * Below 768px "Đăng nhập" stays on the bar and the rest moves into a menu.
  * No bottom bar, no AI credits, no account button: guests only.
  */
-export function PublicTopNav({ active, mobileExtraItem }: PublicTopNavProps) {
+export function PublicTopNav({ active, mobileExtraItem, account }: PublicTopNavProps) {
+  const cta = account ? ENTER_LEARNING : { label: CTA, href: PUBLIC_HREF.courses };
   const [open, setOpen] = useState(false);
   const bar = useRef<HTMLElement>(null);
   const menuId = useId();
@@ -89,9 +98,9 @@ export function PublicTopNav({ active, mobileExtraItem }: PublicTopNavProps) {
         </nav>
 
         <div className={styles.actions}>
-          <ThemeMenu className={styles.wideOnly} />
-          <a href={PUBLIC_HREF.login} className={styles.login}>Đăng nhập</a>
-          <Button href={PUBLIC_HREF.courses} variant="primary" size="md" className={styles.wideOnly}>{CTA}</Button>
+          {account ?? <ThemeMenu className={styles.wideOnly} />}
+          {account ? null : <a href={PUBLIC_HREF.login} className={styles.login}>Đăng nhập</a>}
+          <Button href={cta.href} variant="primary" size="md" className={styles.wideOnly}>{cta.label}</Button>
           <IconButton
             data-menu-trigger=""
             icon="menu"
@@ -114,8 +123,8 @@ export function PublicTopNav({ active, mobileExtraItem }: PublicTopNavProps) {
               ) : null}
             </ul>
           </nav>
-          <Button href={PUBLIC_HREF.courses} variant="primary" size="lg" className={styles.menuCta}>{CTA}</Button>
-          <ThemeChoiceGroup className={styles.menuTheme} />
+          <Button href={cta.href} variant="primary" size="lg" className={styles.menuCta}>{cta.label}</Button>
+          {account ? null : <ThemeChoiceGroup className={styles.menuTheme} />}
         </div>
       ) : null}
     </header>

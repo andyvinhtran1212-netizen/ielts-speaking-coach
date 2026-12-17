@@ -69,14 +69,32 @@ def test_init_options(monkeypatch):
     assert options["dsn"] == DSN
     assert options["environment"] == "staging"
     assert options["release"] == "abc123"
-    assert options["send_default_pii"] is False
-    assert options["include_local_variables"] is False
+    # SDK 3.x removed these options; passing one raises TypeError and would
+    # silently leave Sentry off (init_sentry swallows it).
+    assert "send_default_pii" not in options and "include_local_variables" not in options
+    assert "before_send_transaction" not in options
+    dc = options["data_collection"]
+    assert dc["user_info"] is False and dc["http_bodies"] == []
+    assert dc["cookies"] == {"mode": "off"} and dc["url_query_params"] == {"mode": "off"}
+    assert dc["stack_frame_variables"] is False and dc["database_query_data"] is False
+    assert dc["http_headers"]["request"]["mode"] == "allowlist"
+    assert set(dc["http_headers"]["request"]["terms"]) == sentry_setup.ALLOWED_REQUEST_HEADERS
+    assert options["attach_stacktrace"] is False
+    # No separate Sentry Logs stream (SDK 3.x ``level``): only breadcrumbs and
+    # events, which before_breadcrumb / before_send filter.
+    [logging_integration] = [i for i in options["integrations"]
+                             if type(i).__name__ == "LoggingIntegration"]
+    assert logging_integration._logs_handler is None
+    assert logging_integration._breadcrumb_handler.level == logging.WARNING
+    assert logging_integration._event_handler.level == logging.ERROR
     assert options["max_request_body_size"] == "never"
     assert 0 < options["traces_sample_rate"] <= 0.05
     assert "profiles_sample_rate" not in options and "profiles_sampler" not in options
     assert options["auto_enabling_integrations"] is False
     assert options["before_send"] is before_send
-    assert options["before_send_transaction"] is before_send
+    assert options["before_send_span"] is sentry_setup.before_send_span
+    assert options["before_send_log"]({"body": "a@b.co"}) is None
+    assert options["before_send_metric"]({"name": "x"}) is None
     assert options["before_breadcrumb"] is before_breadcrumb
     # The SDK's own background-thread transport, never a custom blocking one.
     assert "transport" not in options
@@ -485,13 +503,20 @@ _CAPTURE_SCRIPT = textwrap.dedent(r'''
     from services import sentry_setup
 
     captured = []
+    spans = []
+    item_types = set()
 
     class Capture(Transport):
         def capture_envelope(self, envelope):
+            item_types.update(item.type for item in envelope.items)
             captured.extend(item.payload.json for item in envelope.items if item.type == "event")
+            for item in envelope.items:
+                if item.type == "span":
+                    spans.extend(item.payload.json["items"])
 
     real_init = sentry_sdk.init
-    sentry_sdk.init = lambda **kw: real_init(transport=Capture, **kw)
+    # Sample every trace so the span path is exercised (production keeps 5%).
+    sentry_sdk.init = lambda **kw: real_init(transport=Capture, **{**kw, "traces_sample_rate": 1.0})
     assert sentry_setup.init_sentry(sys.argv[1], {"RAILWAY_ENVIRONMENT_NAME": "staging"})
 
     app = FastAPI()
@@ -542,7 +567,8 @@ _CAPTURE_SCRIPT = textwrap.dedent(r'''
         client.post("/duplicate", headers=headers).status_code,
     ]
     sentry_sdk.flush()
-    print(json.dumps({"statuses": statuses, "events": captured}))
+    print(json.dumps({"statuses": statuses, "events": captured, "spans": spans,
+                      "item_types": sorted(item_types)}))
 ''')
 
 
@@ -574,3 +600,47 @@ def test_fastapi_error_reaches_sentry_scrubbed(tmp_path):
     for secret in ("hunter2", "AUTHTOKEN", "COOKIEVAL", "READINGPW", "SHARETOKEN123", "QTOKEN",
                    "learner@example.com", USER_ID, "Nguyen", "0901234567"):
         assert secret not in blob, secret
+    # Every envelope item type: no Sentry Logs / metrics stream bypasses the filters
+    # (the other logger's WARNING/ERROR records above must send nothing).
+    assert set(out["item_types"]) <= {"event", "span", "session", "sessions"}, out["item_types"]
+    # SDK 3.x sends traces as streamed spans (no transaction event): same bar.
+    spans = out["spans"]
+    assert spans, "no span reached the transport"
+    span_blob = json.dumps(spans)
+    for secret in ("hunter2", "AUTHTOKEN", "COOKIEVAL", "READINGPW", "SHARETOKEN123", "QTOKEN",
+                   "learner@example.com", USER_ID, "Nguyen", "0901234567"):
+        assert secret not in span_blob, secret
+    for span in spans:
+        for key in span.get("attributes", {}):
+            assert key not in sentry_setup._SPAN_DROP_KEYS
+            if key.startswith("http.request.header."):
+                assert key.removeprefix("http.request.header.") in sentry_setup.ALLOWED_REQUEST_HEADERS
+
+
+def test_before_send_span_scrubs_name_and_attributes():
+    span = {"name": "POST /api/reading/test/share/SHARETOKEN123/boot", "attributes": {
+        "url.full": "https://x.test/p?token=QTOKEN#frag",
+        "url.query": "token=QTOKEN", "client.address": "1.2.3.4", "user.email": "a@b.co",
+        "http.request.header.authorization": ["Bearer AUTHTOKEN"],
+        "http.request.header.user-agent": ["ua"],
+        "note": "call 0901234567 " + USER_ID, "http.response.status_code": 200}}
+    out = sentry_setup.before_send_span(span)
+    assert "SHARETOKEN123" not in out["name"]
+    attrs = out["attributes"]
+    assert attrs["url.full"] == "https://x.test/p"
+    assert set(attrs) == {"url.full", "http.request.header.user-agent", "note",
+                          "http.response.status_code"}
+    assert "0901234567" not in attrs["note"] and USER_ID not in attrs["note"]
+    assert attrs["http.response.status_code"] == 200
+
+
+def test_before_send_span_listening_keeps_a_fixed_envelope():
+    out = sentry_setup.before_send_span(
+        {"name": "GET /api/Listening/attempts", "attributes": {"url.path": "/x", "a": "learner text"}})
+    assert out["name"] == "Listening request" and out["attributes"] == {}
+
+
+def test_before_send_span_never_returns_unscrubbed_on_failure(monkeypatch):
+    monkeypatch.setattr(sentry_setup, "scrub_text", lambda _t: 1 / 0)
+    out = sentry_setup.before_send_span({"name": "secret", "attributes": {"a": "secret"}})
+    assert out["name"] == "redacted" and out["attributes"] == {}

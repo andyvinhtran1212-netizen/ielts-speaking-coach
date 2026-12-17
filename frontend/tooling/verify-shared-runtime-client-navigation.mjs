@@ -223,7 +223,7 @@ libraryPage.on('pageerror', (error) => libraryErrors.push(String(error)));
 await libraryPage.goto(`${BASE}/reading/vocab`, { waitUntil: 'domcontentloaded' });
 await libraryPage.locator('.rv-libnav').waitFor();
 await libraryPage.evaluate(() => { window.__libraryNavigationSentinel = 'survived'; });
-await libraryPage.getByRole('link', { name: 'Skill Practice', exact: true }).click();
+await libraryPage.getByRole('link', { name: 'Luyện theo dạng', exact: true }).click();
 await libraryPage.waitForURL(`${BASE}/reading/skill`);
 check('Reading library switcher dùng App Router',
   await libraryPage.evaluate(() => window.__libraryNavigationSentinel) === 'survived');
@@ -249,10 +249,15 @@ await publicPage.getByRole('link', { name: 'Đăng nhập', exact: true }).first
 await publicPage.waitForURL(`${BASE}/login`);
 await publicPage.getByRole('heading', { name: 'Bắt đầu luyện tập' }).waitFor();
 const publicSentinel = await publicPage.evaluate(() => window.__publicNavigationSentinel);
-check('CTA public dùng App Router thay vì nạp lại document', publicSentinel === 'survived');
+// PUBLICSITE-0059 G05-T03: the public top bar is shared with pages whose
+// neighbours are still v1, so by FR-015 (legal-pages.test) its links are plain
+// anchors and leave through a full document load. The old landing used its own
+// Link; the new home does not. What must hold: the click lands on /login and
+// back returns to `/`, with no JavaScript error.
+check('CTA public đưa tới /login bằng nạp document (FR-015 của shell công khai)', publicSentinel !== 'survived');
 await publicPage.goBack();
 await publicPage.waitForURL(`${BASE}/`);
-check('back/forward giữ đúng URL sau soft navigation public', await publicPage.evaluate(() => window.__publicNavigationSentinel) === 'survived');
+check('back giữ đúng URL sau khi rời trang chủ công khai', publicPage.url() === `${BASE}/`);
 check('soft navigation public không phát sinh lỗi JavaScript', publicErrors.length === 0, publicErrors[0] || '');
 await publicPage.close();
 
