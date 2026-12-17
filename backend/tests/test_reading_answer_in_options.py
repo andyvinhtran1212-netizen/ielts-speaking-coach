@@ -303,4 +303,3 @@ Body text of the passage.
     assert "'F'" in msgs
     assert "NOT GIVEN" in msgs
     mock_db.table.return_value.insert.assert_not_called()
-

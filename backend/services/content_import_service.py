@@ -616,9 +616,9 @@ def validate_reading_questions(questions: Any) -> list[dict]:
             allowed_trio = _READING_CANONICAL_BINARY_ANSWERS[qtype]
             allowed_norm = {normalize_answer(v) for v in allowed_trio}
             if not isinstance(ans, str) or normalize_answer(ans) not in allowed_norm:
-                err(f"{label}: '{qtype}' cần 'answer:' thuộc bộ "
-                    f"{', '.join(allowed_trio)} (viết đầy đủ \"NOT GIVEN\", "
-                    f"không viết tắt \"NG\"); nhận {ans!r}.")
+                err(f"{label}: '{qtype}' cần 'answer:' là chuỗi trong dấu ngoặc kép thuộc bộ "
+                    f"{', '.join(allowed_trio)} (vd: answer: \"{allowed_trio[0]}\", viết đầy đủ "
+                    f"\"NOT GIVEN\", không viết tắt \"NG\"); nhận {ans!r}.")
 
         if q.get("skill_tag") not in SKILL_TAGS:
             err(f"{label}: 'skill_tag' phải là một trong "
