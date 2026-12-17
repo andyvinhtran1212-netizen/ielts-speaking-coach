@@ -25,6 +25,7 @@ from typing import Any, Optional
 import yaml
 
 from services import reading_solution
+from services.listening_test_grader import normalize_answer
 from services.mock_response_policy import ResponsePolicyError, policy_answer_matches, validate_response_policy
 
 CONTENT_TYPES = ("tip", "knowledge", "sample", "outline")
@@ -94,6 +95,10 @@ _READING_QUESTION_TYPES_REQUIRE_OPTIONS = (
     # Sprint 20.14b — Phase B types with shared option banks:
     "mcq_multi", "matching_features", "matching_sentence_endings",
 )
+_READING_CANONICAL_BINARY_ANSWERS: dict[str, tuple[str, str, str]] = {
+    "true_false_not_given": ("TRUE", "FALSE", "NOT GIVEN"),
+    "yes_no_not_given":     ("YES", "NO", "NOT GIVEN"),
+}
 
 _READING_AUTHORED_INSTRUCTION_FIELDS = ("instruction", "word_limit")
 
@@ -501,13 +506,16 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # shape (`{answer: "B", alternatives: []}`) and would double-nest
         # at build time, breaking every student attempt.
         ans = q.get("answer")
+        ans_missing_or_nested = False
         if isinstance(ans, dict):
+            ans_missing_or_nested = True
             err(f"{label}: 'answer:' phải là chuỗi (vd: answer: \"B\"), "
                 "không phải dict {answer, alternatives}. Đó là cấu trúc lưu "
                 "trữ DB — đặt 'alternatives:' riêng ở cấp câu hỏi. "
                 "Xem reading_content_format_v2.md §4.")
         elif ans is None or (isinstance(ans, str) and not ans.strip()) or \
                 (isinstance(ans, list) and not ans):
+            ans_missing_or_nested = True
             err(f"{label}: thiếu 'answer'.")
 
         # `alternatives:` (when present) must be a list. The builder silently
@@ -539,19 +547,78 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # F2 — options-list questions need a non-empty `options:` of
         # {label, text} entries. (Other Phase 1 types — T/F/NG, Y/N/NG,
         # *_completion, short_answer — don't need options.)
+        opts = q.get("options")
+        has_valid_options = False
+        option_labels_display: list[str] = []
+        option_labels_norm: set[str] = set()
         if qtype in _READING_QUESTION_TYPES_REQUIRE_OPTIONS:
-            opts = q.get("options")
             if not isinstance(opts, list) or not opts:
                 err(f"{label}: '{qtype}' bắt buộc có 'options:' "
                     "là danh sách không rỗng các mục {label, text} ở cấp "
                     "câu hỏi. Xem reading_content_format_v2.md §4.2.")
             else:
+                bad_opt = False
                 for j, opt in enumerate(opts):
                     if not isinstance(opt, dict) or \
                             not _as_str(opt.get("label")) or \
                             not _as_str(opt.get("text")):
                         err(f"{label}: options[{j}] cần 'label' và 'text'.")
+                        bad_opt = True
                         break  # one option-shape error per question is enough
+                if not bad_opt:
+                    has_valid_options = True
+        elif (
+            qtype not in _READING_CANONICAL_BINARY_ANSWERS
+            and isinstance(opts, list)
+            and opts
+            and all(
+                isinstance(opt, dict) and _as_str(opt.get("label")) and _as_str(opt.get("text"))
+                for opt in opts
+            )
+        ):
+            has_valid_options = True
+
+        # READING-ANSWER-IN-OPTIONS-1 (D-244):
+        # 1. Option-carrying questions: `answer` and `alternatives` must match
+        #    one of the authored option `label`s under `normalize_answer` (the
+        #    exact normaliser `reading_test_grader` uses). List-valued `answer`
+        #    (`mcq_multi`) checks each element; string-valued `mcq_multi` is
+        #    left to READING-MCQ-MULTI-STRING-1.
+        # 2. T/F/NG and Y/N/NG: only the primary `answer` must belong to the
+        #    canonical trio (suggesting full "NOT GIVEN"); `alternatives` may
+        #    retain shorthand aliases such as "F", "NG", "Y".
+        if has_valid_options:
+            assert isinstance(opts, list)
+            option_labels_display = [_as_str(opt.get("label")) or "" for opt in opts]
+            option_labels_norm = {
+                norm for raw_lbl in option_labels_display
+                if (norm := normalize_answer(raw_lbl))
+            }
+            labels_joined = ", ".join(option_labels_display)
+            if not ans_missing_or_nested:
+                if isinstance(ans, list):
+                    for item in ans:
+                        if not isinstance(item, str) or normalize_answer(item) not in option_labels_norm:
+                            err(f"{label}: 'answer:' chứa mục {item!r} không nằm trong "
+                                f"danh sách label của 'options:' ({labels_joined}).")
+                elif qtype == "mcq_multi" and isinstance(ans, str):
+                    pass
+                elif not isinstance(ans, str) or normalize_answer(ans) not in option_labels_norm:
+                    err(f"{label}: 'answer:' ({ans!r}) không nằm trong "
+                        f"danh sách label của 'options:' ({labels_joined}).")
+            if isinstance(alts, list):
+                for alt in alts:
+                    if not isinstance(alt, str) or normalize_answer(alt) not in option_labels_norm:
+                        err(f"{label}: 'alternatives:' chứa mục {alt!r} không nằm trong "
+                            f"danh sách label của 'options:' ({labels_joined}).")
+
+        if qtype in _READING_CANONICAL_BINARY_ANSWERS and not ans_missing_or_nested:
+            allowed_trio = _READING_CANONICAL_BINARY_ANSWERS[qtype]
+            allowed_norm = {normalize_answer(v) for v in allowed_trio}
+            if not isinstance(ans, str) or normalize_answer(ans) not in allowed_norm:
+                err(f"{label}: '{qtype}' cần 'answer:' thuộc bộ "
+                    f"{', '.join(allowed_trio)} (viết đầy đủ \"NOT GIVEN\", "
+                    f"không viết tắt \"NG\"); nhận {ans!r}.")
 
         if q.get("skill_tag") not in SKILL_TAGS:
             err(f"{label}: 'skill_tag' phải là một trong "
