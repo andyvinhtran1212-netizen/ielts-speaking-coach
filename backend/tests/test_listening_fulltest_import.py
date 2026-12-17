@@ -663,3 +663,140 @@ def test_full_commit_accepts_long_audio(monkeypatch):
     out = _commit_with_mini(monkeypatch, mini=False, duration_s=1657)
     assert out["test_id"] == "ILR-LIS-001"
     assert out["audio"]["duration_seconds"] == 1657
+
+
+# ── LISTENING-ANSWER-IN-OPTIONS-1 (D-243) ─────────────────────────────────
+
+def test_answer_outside_options_priority_and_splitting():
+    # Priority is strictly match_options -> letter_options -> options (first non-empty wins, never unioned).
+    meta_both = {
+        "match_options": [{"letter": "A", "text": "a"}, {"letter": "B", "text": "b"}],
+        "letter_options": list("ABCDEFGH"),
+    }
+    q_opts = [{"letter": "A", "text": "a"}, {"letter": "B", "text": "b"}, {"letter": "C", "text": "c"}]
+    assert imp.option_letters_for_question(options=q_opts, metadata=meta_both) == ["A", "B"]
+    assert imp.answer_outside_options("C", [], options=q_opts, metadata=meta_both) == ["C"]
+
+    meta_letter_only = {"match_options": [], "letter_options": ["A", "B", "C", "D"]}
+    assert imp.option_letters_for_question(options=q_opts, metadata=meta_letter_only) == ["A", "B", "C", "D"]
+    assert imp.answer_outside_options("d", ["a / b"], options=q_opts, metadata=meta_letter_only) == []
+    assert imp.answer_outside_options("E", ["B, F"], options=q_opts, metadata=meta_letter_only) == ["E", "B, F"]
+
+    # No option set (gap-fill / het-block short-answer) -> skipped.
+    assert imp.answer_outside_options("community programmes", ["12"], options=None, metadata={}) == []
+
+
+def test_clean_ilr_lis_001_emits_zero_option_errors_or_qak_solution_warnings():
+    qp, sol, tim = _load()
+    r = imp.parse_fulltest(qp, sol, tim)
+    assert r.ok, r.errors
+    assert r.warnings == []
+
+
+@pytest.mark.parametrize("bad_answer", ["F", "Z", "CD", "community programmes"])
+def test_mcq_q11_answer_outside_options_is_hard_error(bad_answer):
+    qp, sol, tim = _load()
+    broken_sol = sol.replace("**11.** C", f"**11.** {bad_answer}", 1)
+    r = imp.parse_fulltest(qp, broken_sol, tim)
+    assert not r.ok
+    assert any("Q11" in err and "A/B/C" in err for err in r.errors), r.errors
+
+
+def test_plan_label_q16_letter_outside_a_to_h_is_hard_error():
+    qp, sol, tim = _load()
+    broken_sol = sol.replace("**16.** C", "**16.** I", 1)
+    r = imp.parse_fulltest(qp, broken_sol, tim)
+    assert not r.ok
+    assert any("Q16" in err and '"I"' in err and "A/B/C/D/E/F/G/H" in err for err in r.errors), r.errors
+
+
+def test_qak_vs_solution_mismatch_warns_only_for_letter_questions():
+    qp, sol, tim = _load()
+    # Replace ### Q11's **Answer / Đáp án:** **C** with **A** (QAK remains C) AND ### Q1's
+    # **Answer / Đáp án:** **Brighton** with **Brighton city** (gap-fill must NOT warn on QAK-vs-Solution).
+    import re
+    mutated, n_q11 = re.subn(
+        r"(### Q11\b[\s\S]*?\*\*Answer[^*]*:\*\*[ \t]*)\*\*C\*\*",
+        r"\1**A**",
+        sol,
+        count=1,
+    )
+    mutated, n_q1 = re.subn(
+        r"(### Q1\b[\s\S]*?\*\*Answer[^*]*:\*\*[ \t]*)\*\*Brighton\*\*",
+        r"\1**Brighton city**",
+        mutated,
+        count=1,
+    )
+    assert n_q11 == 1 and n_q1 == 1
+    r = imp.parse_fulltest(qp, mutated, tim)
+    assert r.ok, r.errors
+    q11_warnings = [w for w in r.warnings if "Q11" in w and "Quick Answer Key" in w and "Solution" in w]
+    assert len(q11_warnings) == 1, r.warnings
+    assert not any("Q1:" in w and "Quick Answer Key" in w for w in r.warnings), r.warnings
+
+
+def _mini_multi_and_matching_pack(*, q1_ans="B", q2_ans="D", q3_ans="C", q4_ans="A", q5_ans="E"):
+    qp = (
+        "# Test ID: ILR-LIS-MINI-OPT\n"
+        "# Title: Synthetic Multi + Matching\n\n"
+        "## SECTION 1\n\n"
+        "### Questions 1-5\n"
+        "**List of steps:**\n"
+        "   - **A** run a small pilot study\n"
+        "   - **B** set quotas for age groups\n"
+        "   - **C** give participants an information sheet\n"
+        "   - **D** check the scoring against the manual\n"
+        "   - **E** report results as a confidence interval\n\n"
+        "> **Questions 1 and 2**\n"
+        "> Choose **TWO** letters, A-E.\n"
+        "> Which **TWO** steps do the students take **before** collecting data?\n\n"
+        "**1.** ___________\n"
+        "**2.** ___________\n\n"
+        "> **Questions 3, 4 and 5**\n"
+        "> Choose the correct step (A-E) for each stage. Write the correct letter, A-E.\n\n"
+        "**3.** Stage one ___________\n"
+        "**4.** Stage two ___________\n"
+        "**5.** Stage three ___________\n"
+    )
+    qak_rows = "\n".join(
+        f"| **{idx}.** {ans} |"
+        for idx, ans in [(1, q1_ans), (2, q2_ans), (3, q3_ans), (4, q4_ans), (5, q5_ans)]
+    )
+    sol_blocks = "\n\n".join(
+        f"### Q{idx}\n"
+        f"**Answer:** {ans}\n"
+        f"**🔊 Re-listen:** [Nghe](audio://full_test.mp3?start={idx * 10}.0&end={idx * 10 + 5}.0&q={idx}&section=S1)\n"
+        f"**Vì sao đúng:** Giải thích câu {idx}.\n"
+        f"**📜 Script:** Speaker says (Q{idx})."
+        for idx, ans in [(1, q1_ans), (2, q2_ans), (3, q3_ans), (4, q4_ans), (5, q5_ans)]
+    )
+    transcript = "\n\n".join(f"**Speaker:** Paragraph for (Q{idx})." for idx in range(1, 6))
+    sol = f"## Quick Answer Key\n\n| Section 1 |\n|---|\n{qak_rows}\n\n{sol_blocks}\n\n# Transcript (bản đọc)\n\n## SECTION 1\n\n{transcript}\n"
+    tim = {
+        "full_test": {"section_offsets": {"S1": 0.0}},
+        "sections": [{
+            "id": "S1",
+            "questions": {str(idx): {"start": float(idx * 10), "end": float(idx * 10 + 5)} for idx in range(1, 6)},
+            "turns": [{"start": float(idx * 10), "end": float(idx * 10 + 5)} for idx in range(1, 6)],
+        }],
+    }
+    return qp, sol, tim
+
+
+def test_matching_and_mcq_multi_fulltest_fixture_validates_shared_bank():
+    # Clean pack with mcq_multi (B, D) and matching (C, A, E) against bank A-E passes.
+    qp, sol, tim = _mini_multi_and_matching_pack(q1_ans="B, D", q2_ans="D", q3_ans="C", q4_ans="A", q5_ans="E")
+    clean = imp.parse_fulltest(qp, sol, tim)
+    assert clean.ok, clean.errors
+
+    # Matching answer G outside bank A-E fails on Q3.
+    qp, sol_bad_match, tim = _mini_multi_and_matching_pack(q3_ans="G")
+    bad_match = imp.parse_fulltest(qp, sol_bad_match, tim)
+    assert not bad_match.ok
+    assert any("Q3" in e and '"G"' in e and "A/B/C/D/E" in e for e in bad_match.errors), bad_match.errors
+
+    # mcq_multi answer "B, F" outside bank A-E fails on Q1.
+    qp, sol_bad_multi, tim = _mini_multi_and_matching_pack(q1_ans="B, F")
+    bad_multi = imp.parse_fulltest(qp, sol_bad_multi, tim)
+    assert not bad_multi.ok
+    assert any("Q1" in e and '"B, F"' in e and "A/B/C/D/E" in e for e in bad_multi.errors), bad_multi.errors
