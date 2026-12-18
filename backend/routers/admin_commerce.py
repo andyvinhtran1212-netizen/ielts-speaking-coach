@@ -34,6 +34,7 @@ from routers.admin import require_admin
 from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services import learner_email
 from services import staff_guard
 
 logger = logging.getLogger(__name__)
@@ -361,6 +362,20 @@ def _detail(order: dict) -> dict:
     return view
 
 
+def order_config_status() -> dict:
+    """Names only — never a setting value."""
+    try:
+        enabled: Optional[bool] = eo.orders_enabled()
+    except eo.OrdersUnavailable:
+        enabled = None
+    return {
+        "orders_enabled": enabled,
+        "orders_missing": list(eo.enrollment_config().missing),
+        "email_missing": list(learner_email.transport().missing),
+        "site_url_problem": learner_email.site_url_problem(),
+    }
+
+
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 
@@ -381,7 +396,8 @@ async def list_orders(
     def read():
         rows = search_orders(status, q, late, limit, cursor)
         shown, next_cursor = eo.page(rows, limit)
-        return {"items": _admin_views(shown), "next_cursor": next_cursor}
+        return {"items": _admin_views(shown), "next_cursor": next_cursor,
+                "config_status": order_config_status()}
 
     try:
         return await asyncio.to_thread(read)

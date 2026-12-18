@@ -2255,3 +2255,65 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
 });
+
+describe('AdminEnrollments config strips', () => {
+  type ConfigStatusPayload = Record<string, unknown> | undefined;
+
+  function serveConfigStatus(current: { value: ConfigStatusPayload }) {
+    const base = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      const res = await base(path, ...rest);
+      if (path.startsWith('/admin/enrollment-orders?') && current.value !== undefined) {
+        return { ...res, config_status: current.value };
+      }
+      return res;
+    });
+  }
+
+  const READY = { orders_enabled: true, orders_missing: [], email_missing: [], site_url_problem: null };
+
+  it('renders neither strip when everything is ready', async () => {
+    serveConfigStatus({ value: READY });
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(view.container.querySelector('[data-config-strip]')).toBeNull();
+  });
+
+  it('shows the paused strip when the orders flag is off', async () => {
+    serveConfigStatus({ value: { ...READY, orders_enabled: false } });
+    render(<AdminEnrollments />);
+    expect(await screen.findByText('Nhận đơn đang tắt')).toBeTruthy();
+    expect(screen.getByText(/cờ enrollment_orders tắt/)).toBeTruthy();
+  });
+
+  it('names missing order variables and clears the strip on refresh once ready', async () => {
+    const current: { value: ConfigStatusPayload } = {
+      value: { ...READY, orders_missing: ['ENROLL_BANK_ACCOUNT_NO', 'ENROLL_BANK_NAME'] },
+    };
+    serveConfigStatus(current);
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByText(/ENROLL_BANK_ACCOUNT_NO, ENROLL_BANK_NAME/)).toBeTruthy();
+
+    current.value = READY;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-config-strip="orders"]')).toBeNull();
+    });
+  });
+
+  it('shows the learner email strip for missing variables and site URL problems', async () => {
+    const current: { value: ConfigStatusPayload } = {
+      value: { ...READY, email_missing: ['RESEND_API_KEY', 'LEARNER_EMAIL_FROM'], site_url_problem: 'missing' },
+    };
+    serveConfigStatus(current);
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByText('Email học viên chưa gửi được')).toBeTruthy();
+    expect(screen.getByText(/RESEND_API_KEY, LEARNER_EMAIL_FROM/)).toBeTruthy();
+    expect(screen.getByText(/bị bỏ link/)).toBeTruthy();
+
+    current.value = { ...READY, site_url_problem: 'invalid' };
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText(/PUBLIC_SITE_URL không phải https/)).toBeTruthy();
+    expect(view.container.querySelector('[data-config-strip="email"]')).not.toBeNull();
+  });
+});
