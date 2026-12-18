@@ -101,9 +101,11 @@ def test_no_class_no_course(monkeypatch):
 
 
 def test_class_only_uses_todays_count(monkeypatch):
-    rows = [{"assignment": {"due_at": "2026-11-30T00:00:00Z"}, "item_id": "a"},
-            {"assignment": {"due_at": None}, "item_id": "b"},
-            {"assignment": {"due_at": None}, "item_id": "c", "submitted_at": "2026-11-20T00:00:00Z"}]
+    rows = [{"assignment": {"due_at": "2026-11-30T00:00:00Z", "skill": "reading"}, "item_id": "a"},
+            {"assignment": {"due_at": None, "skill": "reading"}, "item_id": "b"},
+            {"assignment": {"due_at": None, "skill": "reading"}, "item_id": "c", "submitted_at": "2026-11-20T00:00:00Z"},
+            {"assignment": {"due_at": "2026-11-20T00:00:00Z", "skill": "reading"}, "item_id": "closed_overdue", "is_missing": True},
+            {"assignment": {"due_at": "2026-11-01T00:00:00Z", "skill": "writing"}, "item_id": "old_overdue", "state": "pending", "is_missing": True}]
     def assigned(user_id, account_name, now, *, read_only):
         assert user_id == "u-1" and read_only is True
         return True, rows, False
@@ -357,6 +359,9 @@ def test_course_route_counts_hand_ins_without_writing_any_ledgers(monkeypatch, c
     from test_student_assigned import _two_student_ledger_db
 
     db, finished = _two_student_ledger_db()
+    future_due = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    for row in db.tables["class_assignments"]:
+        row["due_at"] = future_due
     next(row for row in db.tables["class_assignment_items"] if row["id"] == "course-s1")["passed_at"] = finished
     db.tables["reading_test_attempts"] = db.tables["reading_test_attempts"][:1]
     db.tables["course_writing_submissions"] = db.tables["course_writing_submissions"][:1]

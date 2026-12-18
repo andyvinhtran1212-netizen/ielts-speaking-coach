@@ -302,13 +302,13 @@ export function AdminClassesDirectory() {
 
       <section className="acd-kpis" aria-label="Tổng quan lớp học">
         <div className="acd-kpi"><span>Lớp đang hoạt động</span><strong>{hasCohortSnapshot ? `${summary.active.toLocaleString('vi-VN')} / ${summary.total.toLocaleString('vi-VN')}` : <span className="acd-unknown">Chưa đọc được</span>}</strong></div>
-        <div className="acd-kpi"><span>Học viên trong lớp active</span><strong><Count value={hasCohortSnapshot ? summary.students : null} /></strong></div>
+        <div className="acd-kpi"><span>Học viên trong lớp đang hoạt động</span><strong><Count value={hasCohortSnapshot ? summary.students : null} /></strong></div>
         <div className="acd-kpi"><span>Chưa kích hoạt</span><strong><Count value={hasCohortSnapshot ? summary.unactivated : null} /></strong></div>
       </section>
 
       <StatusBanner banner={banner} />
       {payload.rollup_failed && !loadError && <div className="acd-warning" role="alert">Không đọc được sĩ số các lớp. Các ô sĩ số được giữ ở trạng thái “không đọc được”, không thay bằng 0.</div>}
-      {payload.course_lookup_failed && !loadError && <div className="acd-warning" role="alert">Backend không đối chiếu được khóa học của lớp. Các liên kết khóa hiện tại được giữ nguyên.</div>}
+      {payload.course_lookup_failed && !loadError && <div className="acd-warning" role="alert">Máy chủ không đối chiếu được khóa học của lớp. Các liên kết khóa hiện tại được giữ nguyên.</div>}
       {coursesError && <div className="acd-warning" role="alert">Không tải được danh mục khóa học: {coursesError}. Bộ lọc khóa và lựa chọn khóa trong form tạm khóa.</div>}
 
       <section className="acd-workspace" aria-label="Danh sách lớp">

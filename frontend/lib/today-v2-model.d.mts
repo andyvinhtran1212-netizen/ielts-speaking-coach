@@ -29,6 +29,7 @@ export type Today = {
   assigned: unknown[];
   dueSoon: number;
   dueLater: number;
+  overdueOld: number;
   resume: TodayResume[];
   credits: TodayCredits | null;
   orders: TodayOrder[];
@@ -64,3 +65,5 @@ export function noCourseLead(routes: {
   practice: boolean;
   library: boolean;
 }): string | null;
+export function hasAssignedWork(today: Today | null | undefined): boolean;
+export function emptyDay(today: Today | null | undefined): boolean;

@@ -1,0 +1,112 @@
+[
+  {
+    "name": "empty_string",
+    "text": "",
+    "expected": 0
+  },
+  {
+    "name": "whitespace_only",
+    "text": "   \t\n\r  ",
+    "expected": 0
+  },
+  {
+    "name": "bom_and_zwsp_only",
+    "text": "\ufeff\u200b \ufeff",
+    "expected": 0
+  },
+  {
+    "name": "bom_and_zwsp_split_tokens",
+    "text": "\ufeffHello\u200bworld",
+    "expected": 2
+  },
+  {
+    "name": "standalone_punctuation_only",
+    "text": ", . - – — • … / () ! ?",
+    "expected": 0
+  },
+  {
+    "name": "spaced_commas_and_period",
+    "text": "shows , in 2010 , a rise .",
+    "expected": 5
+  },
+  {
+    "name": "em_dash_between_words",
+    "text": "rose—sharply",
+    "expected": 2
+  },
+  {
+    "name": "chained_em_dashes",
+    "text": "rose—sharply—in",
+    "expected": 3
+  },
+  {
+    "name": "em_dash_between_numbers",
+    "text": "2010—2015",
+    "expected": 2
+  },
+  {
+    "name": "spaced_em_dash",
+    "text": "2010 — 2015",
+    "expected": 2
+  },
+  {
+    "name": "en_dash_between_letters_splits",
+    "text": "well–known",
+    "expected": 2
+  },
+  {
+    "name": "chained_en_dashes_between_letters_single_char_middle",
+    "text": "A–B–C north–south–east",
+    "expected": 6
+  },
+  {
+    "name": "en_dash_between_digits_kept_as_one_word",
+    "text": "2010–2015",
+    "expected": 1
+  },
+  {
+    "name": "en_dash_percentage_range_kept_as_one_word",
+    "text": "10–20%",
+    "expected": 1
+  },
+  {
+    "name": "spaced_en_dash_dropped",
+    "text": "2010 – 2015",
+    "expected": 2
+  },
+  {
+    "name": "leading_hyphen_bullet_dropped",
+    "text": "- item one\n- item two",
+    "expected": 4
+  },
+  {
+    "name": "unicode_bullet_and_ellipsis_dropped",
+    "text": "• first point … next ?",
+    "expected": 3
+  },
+  {
+    "name": "hyphen_contraction_number_abbreviation_percent_kept",
+    "text": "well-known It's 1,000 e.g. 3.5%",
+    "expected": 5
+  },
+  {
+    "name": "hyphen_date_range_kept_as_one_word",
+    "text": "2010-2015",
+    "expected": 1
+  },
+  {
+    "name": "vietnamese_letters_with_en_dash_and_decomposed_nfd",
+    "text": "Việt–Nam Vie\u0323\u0302t–Nam",
+    "expected": 4
+  },
+  {
+    "name": "standalone_vulgar_fraction_dropped",
+    "text": "half ½ quarter ¼",
+    "expected": 2
+  },
+  {
+    "name": "ielts_letter_salutation_and_signoff",
+    "text": "Dear Sir or Madam,\nI am writing — with urgency — regarding 2024–2025 fees .\nYours faithfully,\nAn",
+    "expected": 15
+  }
+]

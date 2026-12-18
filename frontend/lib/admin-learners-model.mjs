@@ -5,6 +5,7 @@
 import { routeFor } from './route-registry.mjs';
 
 export const PAGE_SIZE = 25;
+export const BULK_ACTION_MAX = 500;
 export const ROLE_OPTIONS = Object.freeze([
   { value: 'user,student', label: 'Học viên' },
   { value: 'instructor', label: 'Giáo viên' },
@@ -23,6 +24,7 @@ export const ATTENTION_OPTIONS = Object.freeze([
   { value: 'any', label: 'Có ít nhất một lý do' },
   { value: 'late_streak', label: 'Trễ liên tiếp' },
   { value: 'inactive', label: 'Không hoạt động' },
+  { value: 'band_drop', label: 'Điểm tụt' },
   { value: 'expiring', label: 'Khoá sắp hết hạn', needsCourses: true },
   { value: 'low_credits', label: 'Còn ít lượt chấm', needsCourses: true },
 ]);
@@ -147,11 +149,18 @@ export function lastActiveText(iso, now = new Date()) {
   return formatDay(iso);
 }
 
+/** "dd/mm/yyyy" in Asia/Ho_Chi_Minh for CSV export; "Chưa hoạt động" when never seen/invalid. */
+export function lastActiveCsv(iso) {
+  if (!iso) return 'Chưa hoạt động';
+  const day = formatDay(iso);
+  return day === '—' ? 'Chưa hoạt động' : day;
+}
+
 /** FR-035: CSV of the visible columns only, for the selected rows. */
 export const CSV_COLUMNS = Object.freeze([
   ['Học viên', (r) => r.name], ['Email', (r) => r.email || ''], ['Mã học viên', (r) => r.student_code || ''],
   ['Dạng', kindText], ['Khoá và hạn', coursesText], ['Lớp', cohortsText],
-  ['Lượt chấm còn', creditsText], ['Hoạt động gần nhất', (r) => lastActiveText(r.last_active_at)],
+  ['Lượt chấm còn', creditsText], ['Hoạt động gần nhất', (r) => lastActiveCsv(r.last_active_at)],
   ['Cần chú ý', attentionText],
 ]);
 

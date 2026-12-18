@@ -779,6 +779,7 @@ class ParsedReadingTest:
     # → row dropped). Surfaced to the admin preview as a red banner so nothing
     # is ever dropped/graded silently.
     warnings:           list = field(default_factory=list)
+    time_limit_minutes_explicit: bool = False
 
     @property
     def library(self) -> Optional[str]:
@@ -816,23 +817,61 @@ class ParsedReadingTest:
         }
 
 
+def _count_reading_questions(passages: list) -> int:
+    total = 0
+    for pas in passages:
+        if isinstance(pas, dict) and isinstance(pas.get("questions"), list):
+            total += len(pas["questions"])
+    return total
+
+
+def default_reading_time_limit_minutes(question_count: int) -> int:
+    """1.5 min/question rounded up to the nearest multiple of 5, minimum 10 min."""
+    if question_count <= 0:
+        return 10
+    return max(10, ((3 * question_count + 9) // 10) * 5)
+
+
+def _effective_reading_totals(p: ParsedReadingTest) -> tuple[int, int]:
+    counted = _count_reading_questions(p.passages)
+    total_questions = p.total_questions if p.total_questions is not None else counted
+    time_limit_minutes = (
+        p.time_limit_minutes
+        if p.time_limit_minutes is not None
+        else default_reading_time_limit_minutes(total_questions)
+    )
+    return total_questions, time_limit_minutes
+
+
 def parse_reading_test(text: str) -> ParsedReadingTest:
     """Parse an L3 full-test markdown file (YAML-only frontmatter). The body of
     the .md is unused for L3 — all test data lives in frontmatter."""
     fm, _body = _split_frontmatter(text)
     raw_passages = fm.get("passages")
+    passages = raw_passages if isinstance(raw_passages, list) else []
+    total_questions = _as_opt_int(fm.get("total_questions"))
+    raw_time_limit = _as_opt_int(fm.get("time_limit_minutes"))
+    effective_total = (
+        total_questions if total_questions is not None else _count_reading_questions(passages)
+    )
+    time_limit_minutes = (
+        raw_time_limit
+        if raw_time_limit is not None
+        else default_reading_time_limit_minutes(effective_total)
+    )
     return ParsedReadingTest(
         content_type       = _as_str(fm.get("content_type")),
         test_id            = _as_str(fm.get("test_id")),
         title              = _as_str(fm.get("title")),
         module             = _as_str(fm.get("module")) or "academic",
-        time_limit_minutes = _as_opt_int(fm.get("time_limit_minutes")) or 60,
+        time_limit_minutes = time_limit_minutes,
         passage_count      = _as_opt_int(fm.get("passage_count")) or 3,
-        total_questions    = _as_opt_int(fm.get("total_questions")) or 40,
+        total_questions    = total_questions,
         band_target        = _as_opt_float(fm.get("band_target")),
         published          = bool(fm.get("published", False)),
-        passages           = raw_passages if isinstance(raw_passages, list) else [],
+        passages           = passages,
         raw_frontmatter    = fm,
+        time_limit_minutes_explicit = raw_time_limit is not None,
     )
 
 
@@ -856,13 +895,14 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
         err("title", "Bắt buộc, tối thiểu 2 ký tự.")
     elif len(p.title) > 200:
         err("title", "Tối đa 200 ký tự.")
+    effective_total, effective_time = _effective_reading_totals(p)
     if p.module not in READING_TEST_MODULES:
         err("module", f"Phải là một trong: {', '.join(READING_TEST_MODULES)}.")
-    if not isinstance(p.time_limit_minutes, int) or p.time_limit_minutes <= 0:
+    if not isinstance(effective_time, int) or effective_time <= 0:
         err("time_limit_minutes", "Phải là số nguyên dương (phút).")
     if not isinstance(p.passage_count, int) or not (1 <= p.passage_count <= 3):
         err("passage_count", "Phải là 1–3.")
-    if not isinstance(p.total_questions, int) or not (1 <= p.total_questions <= 40):
+    if not isinstance(effective_total, int) or not (1 <= effective_total <= 40):
         err("total_questions", "Phải là 1–40.")
     if p.band_target is not None and not (1.0 <= p.band_target <= 9.0):
         err("band_target", "band_target phải nằm trong 1.0–9.0 (hoặc bỏ trống).")
@@ -923,10 +963,10 @@ def validate_reading_test(p: ParsedReadingTest) -> list[dict]:
         dups = {n for n in all_q_nums if all_q_nums.count(n) > 1}
         if dups:
             err("passages", f"q_num bị trùng giữa các passages: {sorted(dups)}.")
-        if len(all_q_nums) != p.total_questions:
+        if len(all_q_nums) != effective_total:
             err("passages",
-                f"Tổng số câu hỏi ({len(all_q_nums)}) khác total_questions ({p.total_questions}).")
-        expected_q_nums = list(range(1, p.total_questions + 1))
+                f"Tổng số câu hỏi ({len(all_q_nums)}) khác total_questions ({effective_total}).")
+        expected_q_nums = list(range(1, effective_total + 1))
         if sorted(set(all_q_nums)) != expected_q_nums:
             err(
                 "passages",
@@ -946,13 +986,14 @@ def build_reading_test_payloads(p: ParsedReadingTest) -> dict:
       • passage_questions — list of (slug, [question_row_without_passage_id])
                        tuples so the router can fan questions out by passage.
     """
+    effective_total, effective_time = _effective_reading_totals(p)
     test_row = {
         "test_id":            p.test_id,
         "title":              p.title,
         "module":             p.module or "academic",
-        "time_limit_minutes": p.time_limit_minutes or 60,
+        "time_limit_minutes": effective_time,
         "passage_count":      p.passage_count or len(p.passages),
-        "total_questions":    p.total_questions or sum(len(pas.get("questions") or []) for pas in p.passages),
+        "total_questions":    effective_total,
         "band_target":        p.band_target,
         "status":             "published" if p.published else "draft",
     }

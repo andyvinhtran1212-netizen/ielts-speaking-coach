@@ -79,6 +79,14 @@ See [wave 7 mapping and evidence](audits/GATE_F_PRICING_RETIREMENT_REHEARSAL_202
 See [wave 3 asset audit](audits/GATE_F_ASSET_AUDIT_2026-09-10.md) for the current
 read-only inventory; it grants no deletion approval.
 
+## WR-WORD-COUNT-RULE-1 (D-221) — 2026-12-15
+
+Unifies Writing word counting on `frontend/lib/writing-word-count.mjs` (`countWords`) and re-exports it from `frontend/lib/writing-draft-recovery.mjs`. Replaces the `readFileSync` `'import '` source-text check in `frontend/tests/writing-draft-recovery.test.mjs` with a runtime behavioral purity test (`TESTPOLICY-0057`).
+
+| Test file | Retired / updated check | Covered by |
+|---|---|---|
+| `frontend/tests/writing-draft-recovery.test.mjs` | Replaced `readFileSync('../lib/writing-draft-recovery.mjs')` substring check (`document`, `window`, `localStorage`, `sessionStorage`, `fetch(`, `setTimeout`, `Date.now`, `import `) with runtime execution of `countWords`, `isUsableCopy`, `verifyLocalCopy`, `decideRecovery`, and `applyChoice` while throwing traps guard `document`, `window`, `localStorage`, `sessionStorage`, `fetch`, `setTimeout`, and `Date.now`. | `frontend/tests/writing-draft-recovery.test.mjs` + `frontend/tests/writing-word-count.test.mjs` |
+
 ## K-REMOVE-OLD-HOME-STREAK (#2982, D-062 #2) — 2026-12-07
 
 Removes the old `"chuỗi ngày"` (`#hero-streak`) stat card from the `/home` hero (`HomeShell`, `HomeBehavior`, `frontend/public/js/home.js`, `frontend/public/css/home.css`) without touching `.home-pending-link` or `/progress` streak, and replaces the two broken source-text test checks with behavioral tests (`TESTPOLICY-0057`).
@@ -1205,3 +1213,47 @@ Under `SPK-MIC-CHECK-1` (`D-190`), `frontend/app/(authed-speaking)/speaking/page
 | Retired source check (`speaking-shell-fidelity.test.mjs:79`) | Replacement (renders `<SpeakingShell />` and `<MicCheck />` via React Testing Library) |
 |---|---|
 | `visibleText` parity for `'Kiểm tra microphone trước khi bắt đầu'` | `frontend/tests/react/mic-check.test.tsx` renders `<SpeakingShell />` (verifying `'🎙 Thử micro 5 giây'`, iPhone note, enabled `#ft-start`, and removal of the static checklist string) alongside interactive `MicCheck` controller, level-meter, playback, `release()`, `revokeObjectURL`, silent/unmeasured, and `permission_denied` tests |
+
+## Listening library title & code-chip cleanup — 2026-12-11 (LIS-TITLE-CODE-1 / D-122)
+
+Under `LIS-TITLE-CODE-1` (`D-122`), `/listening/tests` replaces the legacy `"Cambridge IELTS Full Tests — Aver Learning"` `<title>` with `"Đề Listening đầy đủ — Aver Learning"`, Full and Mini library cards render fixed `"FULL TEST"` / `"MINI TEST"` chips instead of internal `catalogId` codes in `.lt-card-code`, and `miniLessonTitle` is consolidated in `frontend/lib/next-library-item.mjs` so code-like mini test IDs (`MN-1`, `MINI-01`) map to `"Mini test · Đề <N>"` rather than exposing raw codes. Per `TESTPOLICY-0057`, archived HTML fixtures remain immutable and intentional test expectations were updated:
+
+| Test file | Updated expectation | Covered behavior |
+|---|---|---|
+| `frontend/tests/metadata-title-matches-legacy.test.mjs` | Added `'/pages/listening-tests.html': 'Đề Listening đầy đủ — Aver Learning'` to `TITLE_EQUALITY_EXCEPTIONS` | Pins `frontend/app/(authed-listening)/listening/tests/page.tsx` `metadata.title` while keeping archived legacy HTML unchanged |
+| `frontend/tests/react/listening-library-loading-navigation.test.tsx` | Replaced `.lt-card-code` `ILR-LIS-*` order check with `data-test-id` natural-order check (`foundation, test1, test2, test30`) + `'MINI TEST'` chip checks and absence of raw `ILR-LIS-*` codes | Verifies natural lesson ordering and verifies raw catalog codes do not leak onto Mini cards |
+| `frontend/tests/react/listening-w5b-behavior.test.tsx` & `frontend/tooling/verify-listening-mini-test-flow.mjs` | Updated `'Mini test · MN-1'` / `'Mini test · MINI-01'` fallback assertions to `'Mini test · Đề 1'` and added `'FULL TEST'` / `'MINI TEST'` `.lt-card-code` checks without raw `FT-1` / `MN-1` / `MN-2` codes | Verifies single-source `miniLessonTitle` naming and fixed card chips across React and browser flow gates |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired stale source-reading regex `assert.match(BEHAVIOR, /: 'Mini Listening Test'/)` after moving `miniLessonTitle` to `frontend/lib/next-library-item.mjs` (`TESTPOLICY-0057`) | Replaced by `next-library-item.test.mjs` `miniLessonTitle` unit assertions + `listening-w5b-behavior.test.tsx` DOM rendering of `'Mini Listening Test'` for empty/missing `test_id` |
+
+## Listening Mini & Full card facts/score consolidation — 2026-12-11 (LIS-MINI-CARD-FACTS-1 / D-123)
+
+Under `LIS-MINI-CARD-FACTS-1` (`D-123`), `frontend/lib/listening-card-facts.mjs` centralizes `listeningCardItemText`, `listeningCardScoreText`, and `splitListeningCardScore` so both `ListeningMiniTestBehavior` and `ListeningTestsBehavior` render canonical question-count chips (`"N câu"` / `"M câu chấm điểm"` when non-self-check) and score/self-check lines (`"Điểm tốt nhất N/M"`, `"Đã làm · Tự đối chiếu"`, `"· K câu tự đối chiếu"` for `mixed` mode). Per `TESTPOLICY-0057`, two stale source-reading regexes were retired cleanly and replaced by executable unit + RTL rendering tests:
+
+| Test file | Retired regex / updated assertion | Replacement behavioral coverage |
+|---|---|---|
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất:[\s\S]*điểm/)` | `frontend/tests/listening-card-facts.test.mjs` (7+ model cases) + `listening-w5b-behavior.test.tsx` rendered Mini cards (`Điểm tốt nhất 8`, `10 câu`, `7/10`, `Đã làm · Tự đối chiếu`, `mixed`) + `verify-listening-mini-test-flow.mjs` (`Điểm tốt nhất 8`) |
+| `frontend/tests/listening-tests-next-behavior.test.mjs` | Retired `assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất/)` | `frontend/tests/react/listening-score-display.test.tsx` rendered Full cards (`Đã làm · Tự đối chiếu`, `Điểm tốt nhất 36/36 · 4 câu tự đối chiếu`, `40 câu`, no chip when unknown) |
+
+## Admin Vocab Quick-Check Quiz one-shot write warning behavioral replacement — 2026-12-15 (S076-VOCAB-ADMIN-DOD-1)
+
+Under `S076-VOCAB-ADMIN-DOD-1`, `frontend/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import.tsx` localized the one-shot write failure notice (`"Không xác nhận được thao tác lưu: ... Không tự động thử lại thao tác ghi này."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/admin-vocab-topics-quiz-next-behavior.test.mjs:52` was retired and replaced by an executable React Testing Library test in `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx`:
+
+| Retired source regex | Replacement (renders `<AdminVocabQuizImport />` and rejects `dry_run=false` upload) |
+|---|---|
+| `admin-vocab-topics-quiz-next-behavior.test.mjs:52`: `assert.match(QUIZ, /Không tự động thử lại thao tác ghi này/)` | `frontend/tests/react/admin-vocab-quiz-labels-s076.test.tsx` renders `<AdminVocabQuizImport />`, completes dry-run validation, triggers `"Lưu vào hệ thống"` with a rejecting `dry_run=false` upload, and asserts the rendered `role="alert"` Vietnamese warning and a single write request (`commitCalls === 1`) |
+
+## Admin Listening Audit failure & GET-only retry behavioral replacement — 2026-12-15 (ADMIN-LABELS-LEFTOVER-1 / D-239 / PR #3305)
+
+Under `ADMIN-LABELS-LEFTOVER-1` (`D-239`), `frontend/app/(authed-admin-listening)/admin/listening/audit/admin-listening-audit.tsx` localized the lookup failure pill (`"Không tra được"`) and failed-items retry button (`"Thử lại N mục lỗi"`). Per `TESTPOLICY-0057`, the two stale `.tsx` UI-string source-reading regexes in `frontend/tests/admin-listening-audit-next-behavior.test.mjs:154-155` were retired (while keeping the GET-only negative write-method guard) and replaced by an executable React Testing Library test in `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx`:
+
+| Retired source regex (`admin-listening-audit-next-behavior.test.mjs:154-155`) | Replacement (renders `<AdminListeningAudit />` and retries failed audit GET) |
+|---|---|
+| `assert.match(component, /Lookup failed/)` / `assert.match(component, /Retry \{failedTests\.length\} lookup failed/)` | `frontend/tests/react/admin-listening-audit-labels-s076.test.tsx` renders `<AdminListeningAudit />` with a failing `/audit` GET (`503 fixture lookup`), asserts `'Không tra được'` (not `'0 lỗi · 0 cảnh báo'`), clicks `'Thử lại 1 mục lỗi'`, and verifies only the failed test is re-fetched via GET with zero `post`/`patch`/`delete` calls until recovery (`'1 lỗi · 0 cảnh báo'`) |
+
+## Speaking session-result unmount audio cleanup behavioral replacement — 2026-12-15 (SPK-WEAK-WORD-PLAYBACK-1 / D-221)
+
+Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result)/result/session-result-behavior.tsx` consolidated unmount audio cleanup into `stopActiveAudio()` (`current.pause()`, clearing `current.src = ''`). Per `TESTPOLICY-0057`, the stale `audioRef.current?.pause()` source-reading regex in `frontend/tests/speaking-session-result-native-route.test.mjs:68` was retired and replaced by executable React Testing Library assertions in `frontend/tests/react/session-result-weak-word-playback.test.tsx`:
+
+| Retired source regex | Replacement (executes `<SessionResultBehavior />` with mocked `Audio` in RTL) |
+|---|---|
+| `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |

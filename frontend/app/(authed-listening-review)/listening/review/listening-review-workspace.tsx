@@ -296,7 +296,9 @@ function QuestionCard({ item, expanded, selected, preview, attemptId, webExplana
       color: 'var(--av-text-primary)',
       fontSize: 'var(--av-fs-xs)',
       lineHeight: 'var(--av-lh-normal)',
-    }}><strong>Viết gần giống đáp án (lệch 1 chữ cái)</strong> · IELTS vẫn tính sai.</p> : null}
+    }}>{nearMiss === 'one_letter'
+      ? <><strong>Gần giống đáp án.</strong> Câu này chưa khớp đáp án của bài trên web.</>
+      : <><strong>Viết gần giống đáp án (lệch 1 chữ cái)</strong> · IELTS vẫn tính sai.</>}</p> : null}
     {item.unordered_answer_group && !webExplanation ? <p className="lr-sol__group">Câu {item.unordered_answer_group.question_numbers.join('–')}: chọn đủ {item.unordered_answer_group.accepted_answers.length} chữ cái khác nhau; chấp nhận mọi thứ tự.</p> : null}
     {win ? <div className="lr-card__tsrow"><button type="button" className="lr-card__ts" onClick={onLocate}><span aria-hidden="true">▶</span> Nghe đoạn {timestamp}</button><button type="button" className="lr-card__ts" onClick={onListenContinuously}>Nghe tiếp từ {clock(win.start)}</button></div> : null}
     <div className="lr-card__detail" hidden={!expanded}>
@@ -750,7 +752,7 @@ export function ListeningReviewWorkspace() {
         </section>
       </MainTag>
       <footer className="lr-bottombar" role="navigation" aria-label="Phát lại + chọn câu">
-        <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} /></div>
+        <div className="lr-bottombar__player"><audio-player ref={(node) => { audioRef.current = node as AudioPlayerElement | null; }} compact="" src={data.audioUrl || undefined} duration-hint={data.audioDuration || undefined} refetch-url={reviewDataUrl} media-title={data.title || undefined} /></div>
         <span className="lr-player-label">Bấm mốc thời gian ở mỗi câu để nghe lại đúng đoạn đáp án</span>
         <div className="lr-palette-strip" role="group" aria-label={`${data.review.length} câu — chọn để chữa`}>{data.review.map((item: any, index: number) => {
           const section = listeningReviewSection(item);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getAdminUsers } from '@/lib/admin-users-api';
-import { normalizeUsersPayload, selectUsers, validateCodeDraft } from '@/lib/admin-users-model.mjs';
+import { normalizeUsersPayload, selectUsers, validateCodeDraft, vnEndOfDayIso } from '@/lib/admin-users-model.mjs';
 import { patchBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 
 import { AdminSecurityHistory } from './admin-security-history';
@@ -83,6 +83,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
   const [staffNotice, setStaffNotice] = useState<StaffNotice>(null);
   const [staffPendingId, setStaffPendingId] = useState<string | null>(null);
   const [historyUser, setHistoryUser] = useState<AdminUser | null>(null);
+  const expiresInputRef = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
 
   const loadUsers = useCallback(async (silent = false) => {
@@ -304,6 +305,16 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
       setGenerate({ ...generate, error: validation.error || 'Dữ liệu mã không hợp lệ.' });
       return;
     }
+    let expiresAt: string | null = null;
+    try {
+      if (expiresInputRef.current?.validity?.badInput) {
+        throw new RangeError('Ngày hết hạn không hợp lệ.');
+      }
+      expiresAt = vnEndOfDayIso(generate.expiresAt);
+    } catch (caught) {
+      setGenerate({ ...generate, error: messageOf(caught) });
+      return;
+    }
     setMutationBusy(true);
     try {
       const response = await window.api.post<{ code?: string }>('/admin/access-codes/generate-and-assign', {
@@ -312,7 +323,7 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
         code_type: generate.codeType,
         cohort_id: generate.cohortId || null,
         session_limit: validation.sessionLimit,
-        expires_at: generate.expiresAt ? new Date(generate.expiresAt).toISOString() : null,
+        expires_at: expiresAt,
       });
       const reloaded = await loadUsers(true);
       setGenerate(null);
@@ -533,7 +544,19 @@ export function AdminUsersPanel({ profileId, cohorts, cohortsError }: {
           <PermissionsPicker value={generate.permissions} onChange={(permissions) => setGenerate({ ...generate, permissions, error: '' })} />
           <div className="au-form-grid">
             <Field label="Giới hạn lượt" hint="Để trống nếu không giới hạn."><input type="number" min="1" value={generate.sessionLimit} onChange={(event) => setGenerate({ ...generate, sessionLimit: event.target.value, error: '' })} /></Field>
-            <Field label="Ngày hết hạn" hint="Để trống nếu không hết hạn."><input type="date" value={generate.expiresAt} onChange={(event) => setGenerate({ ...generate, expiresAt: event.target.value, error: '' })} /></Field>
+            <Field label="Ngày hết hạn" hint="Để trống nếu không hết hạn; hết hạn cuối ngày (giờ VN).">
+              <input
+                ref={expiresInputRef}
+                type="date"
+                value={generate.expiresAt}
+                onChange={(event) => setGenerate((current) => (
+                  current ? { ...current, expiresAt: event.target.value, error: '' } : current
+                ))}
+                onInput={() => setGenerate((current) => (
+                  current && current.error ? { ...current, error: '' } : current
+                ))}
+              />
+            </Field>
           </div>
           {generate.error && <div className="au-inline-error" role="alert">{generate.error}</div>}
         </>}

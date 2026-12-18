@@ -313,7 +313,7 @@ export function AdminVocabEditorial() {
 
   return <main className="avv-shell avv-console-shell avv-editorial-shell">
     <header className="avv-stats-hero">
-      <div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Vận hành nội dung biên soạn</p><h1>Biên tập học liệu từ vựng</h1><p>Hộp chờ duyệt, xem trước và so sánh các phiên bản bất biến. Chỉ báo thay đổi thành công sau khi đối chiếu dữ liệu đã lưu.</p></div>
+      <div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Vận hành nội dung biên soạn</p><h1>Biên tập học liệu từ vựng</h1><p>Hộp chờ duyệt, xem trước và so sánh các phiên bản bất biến. Chỉ báo thay đổi thành công sau khi đối chiếu dữ liệu đã lưu.</p></div>
       <div className="avv-console-count"><span>Trang hiện tại</span><strong>{catalogPhase === 'ready' ? `${visibleUnits.length}/${units.length}` : '—'}</strong><small>{catalogPhase === 'ready' ? `${total} unit toàn catalog` : catalogPhase === 'unavailable' ? 'Chưa khả dụng trên môi trường này' : catalogPhase === 'error' ? 'Chưa đọc được catalog' : 'Đang xác nhận catalog'}</small></div>
     </header>
 

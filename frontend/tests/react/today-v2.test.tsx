@@ -122,7 +122,7 @@ it('repeat_error renders distinct-session frequency, review link, and hides when
   expect(within(block).getByText('Hiện tại hoàn thành vs Quá khứ đơn')).toBeTruthy();
   expect(within(block).getByText('Gặp ở 1 trên 4 bài gần đây.')).toBeTruthy();
   expect(within(block).getByRole('link', { name: 'Ôn 10 phút' }).getAttribute('href')).toBe('/grammar/tenses/present-perfect-vs-past');
-  expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/progress');
+  expect(within(block).getByRole('link', { name: 'Xem cả 2 lỗi' }).getAttribute('href')).toBe('/grammar?mode=learning#diem-can-cung-co');
   view.unmount();
 
   mount(payload({ repeat_error: null }));
@@ -162,6 +162,19 @@ it('assigned: overdue first with a text label, later count, exact item opened (F
   Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, assign } });
   fireEvent.click(within(items[1]).getByRole('button', { name: 'Làm bài' }));
   await waitFor(() => expect(post).toHaveBeenCalledWith('/api/class/assignments/soon/start'));
+});
+
+it('assigned renders Bài quá hạn cũ: N link to /course/assigned when overdue > 14d exist and hides when 0 (TODAY-OVERDUE-OLD-1)', async () => {
+  const view = mount(payload({ assigned_overdue_old: 3 }));
+  const block = await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  const link = within(block).getByRole('link', { name: 'Bài quá hạn cũ: 3' });
+  expect(link.getAttribute('href')).toBe('/course/assigned');
+  expect(document.body.textContent).not.toMatch(/0 việc/);
+  view.unmount();
+
+  mount(payload({ assigned_overdue_old: 0 }));
+  await screen.findByRole('heading', { level: 1 });
+  expect(screen.queryByRole('link', { name: /Bài quá hạn cũ/ })).toBeNull();
 });
 
 it('a broken part fails only its own block (FR-026)', async () => {
@@ -442,6 +455,56 @@ it('unmount aborts the pending Today read', async () => {
   await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
   view.unmount();
   expect(signal?.aborted).toBe(true);
+});
+
+it('TODAY-EMPTY-DAY-ACTIONS-1: shows EmptyDay actions for empty class, hides when assigned/degraded, and demotes Luyện tập when resume exists', async () => {
+  const view = mount(payload());
+  const block = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  expect(within(block).getByText('Trong lúc chờ, bạn vẫn luyện tập được.')).toBeTruthy();
+  const practice = within(block).getByRole('link', { name: 'Luyện tập' });
+  expect(practice.getAttribute('href')).toBe('/practice');
+  expect(practice.className).toMatch(/primary/);
+  expect(within(block).getByRole('link', { name: 'Bài được giao' }).getAttribute('href')).toBe('/course/assigned');
+  expect(within(block).getByRole('link', { name: 'Đọc thư viện miễn phí' }).getAttribute('href')).toBe('/library');
+  view.unmount();
+
+  const assignedView = mount(payload({ assigned_due_soon: 1, assigned: [row('a1', { due: '2026-11-23T10:00:00Z' })] }));
+  await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  assignedView.unmount();
+
+  const degradedView = mount(payload({ degraded: ['assigned'] }));
+  await screen.findByRole('region', { name: 'Bài được giao, hạn hôm nay và ngày mai' });
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  degradedView.unmount();
+
+  mount(payload({
+    resume: [{ kind: 'reading', title: 'Đọc hiểu bài 2', href: '/reading?id=r2', progress: { done: 2, total: 10 } }],
+  }));
+  const resumeEmptyBlock = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  const secondaryPractice = within(resumeEmptyBlock).getByRole('link', { name: 'Luyện tập' });
+  expect(secondaryPractice.className).toMatch(/secondary/);
+});
+
+it('TODAY-EMPTY-DAY-ACTIONS-1: hides EmptyDay completely when PRACTICE, ASSIGNED, and LIBRARY are all null', async () => {
+  vi.resetModules();
+  try {
+    vi.doMock('@/components/ui/shell/learner-sections', async () => {
+      const actual = await vi.importActual<typeof import('@/components/ui/shell/learner-sections')>(
+        '@/components/ui/shell/learner-sections',
+      );
+      return { ...actual, liveHref: () => null };
+    });
+    const { TodayV2: TodayNoLiveRoutes } = await import('@/app/(authed-home)/home/today-v2');
+    get = vi.fn(async () => payload());
+    post = vi.fn(async () => undefined);
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith: get, post } });
+    render(<TodayNoLiveRoutes accountId="learner-1" />);
+    await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' });
+    expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  } finally {
+    vi.resetModules();
+  }
 });
 
 // ── /home switch (FR-075) ─────────────────────────────────────────────────────

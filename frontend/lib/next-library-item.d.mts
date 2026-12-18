@@ -102,3 +102,5 @@ export function fetchListeningReviewNextSteps(input: {
   classItem?: string | null;
   signal?: AbortSignal;
 }): Promise<ListeningReviewNextSteps & { error: boolean }>;
+
+export function miniLessonTitle(catalogId?: string | null): string;

@@ -23,5 +23,5 @@ export function CuratedAvailabilityBadge() {
     })();
     return () => controller.abort();
   }, []);
-  return <span role="status">{state === 'unavailable' ? 'Chưa khả dụng' : state === 'error' ? 'Không kiểm tra được khả dụng' : 'PILOT'}</span>;
+  return <span role="status">{state === 'unavailable' ? 'Chưa khả dụng' : state === 'error' ? 'Không kiểm tra được khả dụng' : 'THÍ ĐIỂM'}</span>;
 }

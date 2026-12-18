@@ -318,7 +318,7 @@ function ProgressContent({ accountId }: { accountId: string }) {
           </div>
         ) : null}
         <p className={styles.hint}>
-          Band chỉ hiện khi có bài Speaking, Writing hoặc đề Reading đầy đủ đã chấm có band. Các bài luyện Nghe, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
+          Band chỉ hiện khi có bài Speaking, Writing, hoặc đề Listening/Reading đầy đủ đã chấm có band. Đề rút gọn, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
         </p>
       </section>
 

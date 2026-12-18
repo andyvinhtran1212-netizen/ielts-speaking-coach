@@ -33,6 +33,7 @@ export function normalizeRosterPayload(value, cohortId) {
       name: text(row.name) || 'Học viên chưa đặt tên',
       user_id: nullableText(row.user_id),
       sessions: nullableNumber(row.sessions),
+      sessions_completed: nullableNumber(row.sessions_completed),
       last_active: nullableText(row.last_active),
       ai_cost_usd: nullableNumber(row.ai_cost_usd),
     };

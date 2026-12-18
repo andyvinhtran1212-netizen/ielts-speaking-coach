@@ -235,6 +235,121 @@ describe('SpeakingSubmissionController', () => {
     }
   });
 
+  test('credit exhaustion and no_entitlement classify before status, skip reconcile, and clear unconfirmed', async () => {
+    const classErr = Object.assign(new Error('HTTP 402'), {
+      status: 402,
+      detail: {
+        error_code: 'insufficient_credits',
+        credit_source: 'class',
+        message: 'Bạn đã dùng hết lượt chấm AI.',
+        balance: 0,
+      },
+    });
+    let classReads = 0;
+    const classCtrl = controller({
+      upload: async () => { throw classErr; },
+      getSession: async () => { classReads += 1; return { responses: [] }; },
+    });
+    await assert.rejects(
+      classCtrl.submit({ sessionId: 's', questionId: 'q', blob: {} }),
+      (error) => (
+        error.code === 'credits_exhausted'
+        && error.message === 'Bạn đã hết lượt chấm AI. Liên hệ giáo viên để được cấp thêm. Bản ghi vẫn còn trên máy này.'
+      ),
+    );
+    assert.equal(classReads, 1);
+    assert.equal(classCtrl.unconfirmed.size, 0);
+
+    const onlineErr = Object.assign(new Error('HTTP 402'), {
+      status: 402,
+      detail: {
+        error_code: 'insufficient_credits',
+        credit_source: 'online',
+        message: 'Bạn đã dùng hết lượt chấm AI.',
+        balance: 0,
+      },
+    });
+    let onlineReads = 0;
+    const onlineCtrl = controller({
+      upload: async () => { throw onlineErr; },
+      getSession: async () => { onlineReads += 1; return { responses: [] }; },
+    });
+    await assert.rejects(
+      onlineCtrl.submit({ sessionId: 's', questionId: 'q', blob: {} }),
+      (error) => (
+        error.code === 'credits_exhausted'
+        && error.message === 'Bạn đã hết lượt chấm AI. Xem khoá học và lượt AI trong Tài khoản. Bản ghi vẫn còn trên máy này.'
+      ),
+    );
+    assert.equal(onlineReads, 1);
+    assert.equal(onlineCtrl.unconfirmed.size, 0);
+
+    const bare402 = Object.assign(new Error('HTTP 402'), { status: 402 });
+    let bare402Reads = 0;
+    await assert.rejects(
+      controller({
+        upload: async () => { throw bare402; },
+        getSession: async () => { bare402Reads += 1; return { responses: [] }; },
+      }).submit({ sessionId: 's', questionId: 'q', blob: {} }),
+      (error) => error.code === 'ambiguous_commit',
+    );
+    assert.equal(bare402Reads, 2);
+
+    const noEntErr = Object.assign(new Error('Tài khoản chưa có khoá học dùng được cho phần này.'), {
+      status: 403,
+      detail: {
+        error_code: 'no_entitlement',
+        credit_source: 'online',
+        message: 'Tài khoản chưa có khoá học dùng được cho phần này.',
+      },
+    });
+    let noEntReads = 0;
+    const noEntCtrl = controller({
+      upload: async () => { throw noEntErr; },
+      getSession: async () => { noEntReads += 1; return { responses: [] }; },
+    });
+    await assert.rejects(
+      noEntCtrl.submit({ sessionId: 's', questionId: 'q', blob: {} }),
+      (error) => (
+        error.code === 'no_entitlement'
+        && error.message === 'Tài khoản chưa có khoá học dùng được cho phần này.'
+      ),
+    );
+    assert.equal(noEntReads, 1);
+    assert.equal(noEntCtrl.unconfirmed.size, 0);
+
+    const bare403 = Object.assign(new Error('HTTP 403'), { status: 403 });
+    let bare403Reads = 0;
+    await assert.rejects(
+      controller({
+        upload: async () => { throw bare403; },
+        getSession: async () => { bare403Reads += 1; return { responses: [] }; },
+      }).submit({ sessionId: 's', questionId: 'q', blob: {} }),
+      (error) => error.code === 'submission_forbidden',
+    );
+    assert.equal(bare403Reads, 1);
+
+    for (const [status, errorCode] of [
+      [409, 'grading_in_progress'],
+      [409, 'already_graded'],
+      [503, 'credits_unavailable'],
+    ]) {
+      let replayReads = 0;
+      const err = Object.assign(new Error(`HTTP ${status}`), {
+        status,
+        detail: { error_code: errorCode, message: 'retry' },
+      });
+      await assert.rejects(
+        controller({
+          upload: async () => { throw err; },
+          getSession: async () => { replayReads += 1; return { responses: [] }; },
+        }).submit({ sessionId: 's', questionId: 'q', blob: {} }),
+        (caught) => caught.code === 'ambiguous_commit',
+      );
+      assert.equal(replayReads, 2);
+    }
+  });
+
   test('timeout, conflict and throttling statuses reconcile because commit may be ambiguous', async () => {
     for (const status of [408, 409, 425, 429]) {
       let reads = 0;

@@ -20,6 +20,7 @@ export type Member = {
   name: string;
   user_id: string | null;
   sessions: number | null;
+  sessions_completed: number | null;
   last_active: string | null;
   ai_cost_usd: number | null;
 };

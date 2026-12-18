@@ -4,6 +4,11 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import {
+  listeningCardItemText,
+  listeningCardScoreText,
+  splitListeningCardScore,
+} from '@/lib/listening-card-facts.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
@@ -22,6 +27,7 @@ interface RawListeningTest {
   user_best_score?: unknown;
   max_score?: unknown;
   score_mode?: unknown;
+  self_check_count?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
   user_has_resumable_attempt?: unknown;
@@ -39,6 +45,7 @@ interface ListeningTest {
   bestScore: string | null;
   maxScore: string | null;
   scoreMode: string;
+  selfCheckCount: number;
   attemptCount: number;
   submittedAttemptCount: number;
   hasResumableAttempt: boolean;
@@ -90,6 +97,7 @@ function normalizeTests(items: unknown[]): ListeningTest[] {
       bestScore: raw?.user_best_score == null ? null : displayValue(raw.user_best_score),
       maxScore: displayValue(raw?.max_score),
       scoreMode: textValue(raw?.score_mode),
+      selfCheckCount: nonNegativeInteger(raw?.self_check_count),
       attemptCount: nonNegativeInteger(raw?.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw?.user_submitted_attempt_count),
       hasResumableAttempt: raw?.user_has_resumable_attempt === true,
@@ -237,6 +245,8 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                 doneStatus: 'Đã làm',
                 startLabel: 'Bắt đầu test',
               });
+              const itemFact = listeningCardItemText(test);
+              const scoreSegments = splitListeningCardScore(listeningCardScoreText(test));
               return (
                 <article
                   className="lt-card"
@@ -245,7 +255,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                   key={test.key}
                 >
                   <div className="lt-card__head">
-                    <div className="lt-card-code">{test.catalogId || 'FULL TEST'}</div>
+                    <div className="lt-card-code">FULL TEST</div>
                     <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
                       {cardCopy.statusLabel}
                     </span>
@@ -253,16 +263,18 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                   <h3 className="lt-card-title">{test.title}</h3>
                   <div className="lt-card-facts" aria-label="Cấu trúc đề thi">
                     <span>4 sections</span>
-                    {test.sourceItemCount != null ? <span>{test.sourceItemCount} câu</span> :
-                      test.maxScore != null && test.scoreMode !== 'self_check_only' ? <span>{test.maxScore} câu chấm điểm</span> : null}
+                    {itemFact ? <span>{itemFact}</span> : null}
                     <span>~30 phút</span>
                     {test.bandTarget ? <span>Band {test.bandTarget}</span> : null}
                   </div>
                   {test.themes ? <p className="lt-card-theme">{test.themes}</p> : null}
                   <div className="lt-card-stats">
-                    {test.scoreMode === 'self_check_only' ? <span>Đã làm · Tự đối chiếu</span> : test.bestScore != null ? (
-                      <span>Điểm tốt nhất <strong>{test.bestScore}{test.maxScore == null ? '' : `/${test.maxScore}`}
-</strong></span>
+                    {scoreSegments ? (
+                      <span>
+                        {scoreSegments.prefix}
+                        {scoreSegments.highlight ? <strong>{scoreSegments.highlight}</strong> : null}
+                        {scoreSegments.suffix}
+                      </span>
                     ) : null}
                     {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
                     {test.submittedAttemptCount > 0 ? (

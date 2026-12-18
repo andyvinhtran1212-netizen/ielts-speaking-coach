@@ -7,6 +7,7 @@ import {
   fetchNextReadingPractice,
   fetchNextReadingTest,
   listeningReviewNextStepsFromList,
+  miniLessonTitle,
   nextListeningItemFromList,
   nextReadingItemFromList,
   nextReadingPracticeItemFromList,
@@ -88,6 +89,17 @@ describe('nextListeningItemFromList / fetchNextListeningTest', () => {
         href: '/core-player/launch?surface=listening_test&id=uuid-10&from=mini',
       },
     );
+  });
+
+  test('miniLessonTitle formats lesson, foundation, numbered test, and fallback titles without raw codes', () => {
+    assert.equal(miniLessonTitle('ILR-LIS-LSN-L03'), 'Mini test · Bài 3');
+    assert.equal(miniLessonTitle('ILR-LIS-FND-LESSON-L02'), 'Nền tảng · Mini test · Bài 2');
+    assert.equal(miniLessonTitle('MN-1'), 'Mini test · Đề 1');
+    assert.equal(miniLessonTitle('MINI-01'), 'Mini test · Đề 1');
+    assert.equal(miniLessonTitle('ILR-LIS-CUSTOM'), 'Mini Listening Test');
+    assert.equal(miniLessonTitle(''), 'Mini Listening Test');
+    assert.equal(miniLessonTitle(null), 'Mini Listening Test');
+    assert.notEqual(miniLessonTitle('MN-1'), miniLessonTitle('ILR-LIS-LSN-L01'));
   });
 
   test('orders practice tests by practice_group and trap-group size, returning /listening/practice-run link', () => {

@@ -4,7 +4,7 @@ import { AdminAccessGate } from '@/components/admin-access-gate';
 import { AdminVocabStats } from './admin-vocab-stats';
 
 export const metadata: Metadata = {
-  title: 'Vocabulary stats · Admin',
+  title: 'Thống kê Từ vựng · Quản trị',
   robots: { index: false, follow: false },
 };
 

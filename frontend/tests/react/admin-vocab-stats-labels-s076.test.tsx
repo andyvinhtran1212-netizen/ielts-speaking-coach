@@ -16,6 +16,7 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 
 import { AdminVocabStats } from '@/app/(authed-admin)/(vocab)/admin/vocab/stats/admin-vocab-stats';
+import { metadata as statsMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/stats/page';
 
 beforeEach(() => {
   nav.search = 'days=30';
@@ -58,10 +59,12 @@ it('localizes metric tiles and section headings in Vietnamese while keeping flow
   const { container } = render(<AdminVocabStats />);
   expect(await screen.findByText('Báo lỗi sai')).toBeTruthy();
 
-  expect(screen.getByRole('heading', { level: 1, name: 'Vocab + Flashcards Stats' })).toBeTruthy();
+  expect(statsMetadata.title).toBe('Thống kê Từ vựng · Quản trị');
+  expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
+  expect(screen.getByRole('heading', { level: 1, name: 'Thống kê Từ vựng & Flashcards' })).toBeTruthy();
   expect(screen.getByText('Manual stacks')).toBeTruthy();
   expect(screen.getByText('Lifetime reviews')).toBeTruthy();
-  expect(screen.getByText('Users enabled')).toBeTruthy();
+  expect(screen.getByText('Người dùng đã bật')).toBeTruthy();
 
   for (const label of [
     'Ngân hàng từ vựng',
@@ -87,6 +90,8 @@ it('localizes metric tiles and section headings in Vietnamese while keeping flow
   const text = container.textContent || '';
   for (const forbidden of [
     'Vocab bank',
+    'Vocab + Flashcards Stats',
+    'Users enabled',
     'FP reports',
     'FP rate',
     'vocab_fp_reported',

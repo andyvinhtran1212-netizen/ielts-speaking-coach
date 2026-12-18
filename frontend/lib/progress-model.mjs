@@ -63,7 +63,7 @@ function skillHubRow(raw, skill, skillLabel) {
       : done
         ? `${done} bài đã làm`
         : hub.history.length > 0
-          ? 'Chưa làm bài công khai nào'
+          ? 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác'
           : 'Chưa làm bài nào',
     result: latest ? resultCopy(latest.result) : null,
   };

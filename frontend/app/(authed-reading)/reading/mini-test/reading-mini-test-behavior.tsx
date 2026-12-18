@@ -216,7 +216,6 @@ function ReadingMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
                 {test.moduleLabel ? <span className="rv-pill is-brand">{test.moduleLabel}</span> : null}
               </div>
               <h3>{test.title}</h3>
-              <small className="rv-card__code">{test.testId}</small>
               <div className="rv-card__facts" aria-label="Cấu trúc mini test">
                 <span><strong>{test.passageCount}</strong> đoạn văn</span>
                 <span><strong>{test.totalQuestions ?? '—'}</strong> câu hỏi</span>

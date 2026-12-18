@@ -39,6 +39,7 @@ from services.file_extract_service import (
     extract_text,
 )
 from services.storage_limits import aread_upload_capped
+from services.writing_word_count import writing_word_count
 from services.access_code_permissions import (
     get_student_access_code_permissions,
     has_writing_permission,
@@ -175,13 +176,41 @@ def _deliver_essay(
     Returns a structured outcome instead of raising for status/not-found, so the
     bulk caller can skip+report and the single caller can map to 404/409:
         {"essay_id", "ok": bool, "status": <current|'delivered'|None>,
-         "reason": None | 'not_found' | 'not_reviewed'}
-    Only `reviewed` → `delivered` is allowed (mirrors the immutable state machine);
-    on success it stamps delivered_at/delivery_method/status, persists the
-    hide_subbands flag (T3·1 — default False = show the 4 sub-bands, the legacy
-    behaviour), and closes any accepted regrade request. Raises only on a real DB
-    failure (HTTPException 500).
+         "reason": None | 'not_found' | 'not_reviewed' | 'mock_sealed'}
+    Only `reviewed` → `delivered` is allowed (mirrors the immutable state machine),
+    and mock-exam essays linked to a sealed sitting cannot be delivered before
+    mock release (`D-246`); on success it stamps delivered_at/delivery_method/status,
+    persists the hide_subbands flag (T3·1 — default False = show the 4 sub-bands,
+    the legacy behaviour), and closes any accepted regrade request. Raises only
+    on a real DB failure (HTTPException 500).
     """
+    from services import mock_exam_service
+
+    try:
+        pre_resp = (
+            supabase_admin.table("writing_essays")
+            .select("status, sitting_id")
+            .eq("id", essay_id)
+            .is_("deleted_at", "null")
+            .limit(1)
+            .execute()
+        )
+    except Exception as exc:
+        _logger.error("[writing-delivery] pre-deliver lookup failed essay=%s: %s", essay_id, exc)
+        raise HTTPException(500, "Database delivery update failed")
+    raw_pre_rows = getattr(pre_resp, "data", None)
+    if isinstance(raw_pre_rows, list) and raw_pre_rows and isinstance(raw_pre_rows[0], dict):
+        essay_row = raw_pre_rows[0]
+        sitting_id = essay_row.get("sitting_id")
+        if sitting_id is not None and str(sitting_id).strip():
+            if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
+                return {
+                    "essay_id": essay_id,
+                    "ok": False,
+                    "status": essay_row.get("status"),
+                    "reason": "mock_sealed",
+                }
+
     try:
         raw = supabase_admin.rpc("fn_deliver_writing_essay", {
             "p_essay_id": essay_id,
@@ -545,6 +574,12 @@ async def grade_ratings_summary(authorization: str | None = Header(None)):
 _EDITS_INVALID_MESSAGE = "Edits không đúng schema"
 
 
+def _normalize_positive_version(raw) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return None
+    return raw
+
+
 @router.post("/essays/{essay_id}/review-start")
 async def mark_essay_review_start(
     essay_id: UUID,
@@ -593,6 +628,7 @@ async def update_feedback(
     essay_id: UUID,
     edits: dict,
     review_active_seconds: Annotated[Optional[int], Query(ge=0, le=86400)] = None,
+    base_version: Annotated[Optional[int], Query(ge=1)] = None,
     authorization: str | None = Header(None),
 ):
     """Persist admin edits over the AI feedback.
@@ -678,6 +714,17 @@ async def update_feedback(
             ),
         )
 
+    current_version = _normalize_positive_version(review_meta.get("current_version"))
+    if base_version is not None and current_version != base_version:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "stale_version",
+                "message": "Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. Vui lòng tải lại bài trước khi lưu.",
+                "current_version": current_version,
+            },
+        )
+
     blind_mode_active = bool(review_meta.get("blind_grading_active"))
     if blind_mode_active and not essay_service.has_explicit_four_criterion_bands(edits):
         raise HTTPException(
@@ -738,6 +785,7 @@ async def update_feedback(
     )
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
+    resulting_version = current_version
     if edited:
         upsert_kwargs: dict = {"edited_by": admin["id"]}
         if active_seconds is not None:
@@ -747,7 +795,12 @@ async def update_feedback(
                 "review_active_seconds": active_seconds,
                 "review_minutes": round(active_seconds / 60.0, 2),
             }
-        essay_service.upsert_composed_version(str(essay_id), validated, **upsert_kwargs)
+        new_version = essay_service.upsert_composed_version(
+            str(essay_id), validated, **upsert_kwargs
+        )
+        normalized_new = _normalize_positive_version(new_version)
+        if normalized_new is not None:
+            resulting_version = normalized_new
 
     # Audit/badge fields stay on writing_essays (orthogonal to the version):
     # is_manually_edited drives the "✏ Đã sửa thủ công" badge; last_edited_*
@@ -803,6 +856,7 @@ async def update_feedback(
         "essay_id":           str(essay_id),
         "status":             "reviewed",
         "is_manually_edited": edited or bool(r.data[0].get("is_manually_edited")),
+        "current_version":    resulting_version,
     }
     if active_seconds is not None:
         resp["review_active_seconds"] = active_seconds
@@ -841,6 +895,15 @@ async def mark_delivered(
     )
     if outcome["reason"] == "not_found":
         raise HTTPException(404, "Essay not found")
+    if outcome["reason"] == "mock_sealed":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mock_sealed",
+                "error_code": "mock_sealed",
+                "message": "Bài thi thử chưa công bố, giao qua nút Công bố kết quả.",
+            },
+        )
     if outcome["reason"] == "not_reviewed":
         raise HTTPException(
             status_code=409,
@@ -1556,7 +1619,7 @@ async def extract_essay_file(
 
     return {
         "extracted_text": text,
-        "word_count":     len(text.split()),
+        "word_count":     writing_word_count(text),
         "file_metadata":  {"filename": filename, "size_bytes": len(file_bytes)},
         "warnings":       warnings,
     }

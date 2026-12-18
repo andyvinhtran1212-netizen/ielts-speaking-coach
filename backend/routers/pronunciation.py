@@ -456,7 +456,7 @@ async def assess_full_test_pronunciation(
     try:
         s_res = (
             supabase_admin.table("sessions")
-            .select("id, mode, class_assignment_item_id")
+            .select("id, mode, class_assignment_item_id, sitting_id")
             .in_("id", all_session_ids)
             .eq("user_id", user_id)
             .execute()
@@ -469,6 +469,13 @@ async def assess_full_test_pronunciation(
     found_ids = set(owned)
     if session_id not in found_ids:
         raise HTTPException(404, "Session không tồn tại hoặc không có quyền truy cập")
+    sitting_ids = sorted(
+        {str(r["sitting_id"]) for r in owned.values() if r.get("sitting_id")}
+    )
+    if sitting_ids:
+        from services import mock_exam_service
+        if await asyncio.to_thread(mock_exam_service.sealed_sitting_ids, sitting_ids):
+            raise HTTPException(409, "Kết quả thi thử chưa công bố.")
     require_speaking_entitlement(user_id, owned[session_id])
 
     # ── 2. Load responses from ALL sessions + questions (join in Python) ──────
