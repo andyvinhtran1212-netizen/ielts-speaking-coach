@@ -133,18 +133,54 @@ export function parseOptionalVnd(raw) {
   return { ok: true, value: n };
 }
 
-export function validateConfirmDraft(order, draft) {
-  const parsed = parseOptionalVnd(draft?.receivedVndRaw);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
-  const note = String(draft?.note ?? '').trim();
-  if (note.length > 500) return { ok: false, error: 'Ghi chú tối đa 500 ký tự.' };
+// ORDER-RECEIVED-TOTAL-LABEL-1 (D-296): `enrollment_orders` keeps ONE received_vnd
+// column and the backend reads it as the TOTAL received for the order (an
+// overpayment needs a note, an underpayment letter prints it), so both boxes ask
+// for the total, including top-up transfers, with the same label and hint.
+export const RECEIVED_TOTAL_LABEL = 'Tổng số tiền đã nhận cho đơn này';
+export const RECEIVED_TOTAL_HINT = 'Cộng cả các lần chuyển bù.';
+
+/**
+ * Where a typed total stands against the order's tuition: 'empty' | 'invalid' |
+ * 'below' | 'equal' | 'above' (with the parsed `value`). Drives the live warning
+ * and the note requirement in the confirm box.
+ */
+export function receivedAgainstTuition(order, raw) {
+  const parsed = parseOptionalVnd(raw);
+  if (!parsed.ok) return { state: 'invalid', value: null };
+  if (parsed.value === null) return { state: 'empty', value: null };
   const tuition = typeof order?.tuition_vnd === 'number' ? order.tuition_vnd : 0;
-  if (parsed.value !== null && parsed.value > tuition && !note) {
-    return { ok: false, error: 'Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.' };
-  }
+  if (parsed.value < tuition) return { state: 'below', value: parsed.value };
+  if (parsed.value > tuition) return { state: 'above', value: parsed.value };
+  return { state: 'equal', value: parsed.value };
+}
+
+export function belowTuitionWarning(order) {
+  const tuition = typeof order?.tuition_vnd === 'number' ? order.tuition_vnd : 0;
+  return `Thấp hơn học phí ${formatAdminVnd(tuition)}: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`;
+}
+
+export function validateConfirmDraft(order, draft) {
+  // The expired-order gate comes first: it says why the box cannot be used at all.
   const allowExpired = Boolean(draft?.allowExpired);
   if (order?.status === 'expired' && !allowExpired) {
     return { ok: false, error: 'Đơn đã hết hạn: cần đánh dấu cho phép mở lại đơn hết hạn.' };
+  }
+  const parsed = parseOptionalVnd(draft?.receivedVndRaw);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  // Required (the backend keeps it optional, so only this box can insist): an
+  // empty box left received_vnd NULL on most confirmed orders.
+  if (parsed.value === null) {
+    return { ok: false, error: `Nhập ${RECEIVED_TOTAL_LABEL.toLowerCase()} (cộng cả các lần chuyển bù).` };
+  }
+  const note = String(draft?.note ?? '').trim();
+  if (note.length > 500) return { ok: false, error: 'Ghi chú tối đa 500 ký tự.' };
+  const tuition = typeof order?.tuition_vnd === 'number' ? order.tuition_vnd : 0;
+  if (parsed.value < tuition && !note) {
+    return { ok: false, error: `${belowTuitionWarning(order)} Cần ghi chú lý do.` };
+  }
+  if (parsed.value > tuition && !note) {
+    return { ok: false, error: 'Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.' };
   }
   return {
     ok: true,

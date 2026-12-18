@@ -87,10 +87,17 @@ export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | u
 export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canCancelOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function parseOptionalVnd(raw: unknown): { ok: true; value: number | null } | { ok: false; error: string };
+export const RECEIVED_TOTAL_LABEL: string;
+export const RECEIVED_TOTAL_HINT: string;
+export function receivedAgainstTuition(
+  order: Pick<AdminOrderView, 'tuition_vnd'> | null | undefined,
+  raw: unknown,
+): { state: 'empty' | 'invalid' | 'below' | 'equal' | 'above'; value: number | null };
+export function belowTuitionWarning(order: Pick<AdminOrderView, 'tuition_vnd'> | null | undefined): string;
 export function validateConfirmDraft(
   order: Pick<AdminOrderView, 'status' | 'tuition_vnd'>,
   draft: { note?: string; allowExpired?: boolean; receivedVndRaw?: string },
-): { ok: true; body: { note: string | null; allow_expired: boolean; received_vnd: number | null } } | { ok: false; error: string };
+): { ok: true; body: { note: string | null; allow_expired: boolean; received_vnd: number } } | { ok: false; error: string };
 export function validateRequestInfoDraft(
   order: Pick<AdminOrderView, 'tuition_vnd'>,
   draft: { infoKind?: string; receivedVndRaw?: string; message?: string },

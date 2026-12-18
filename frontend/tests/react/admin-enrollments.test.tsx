@@ -85,6 +85,15 @@ let countsState: AdminOrderCounts;
 let detailsById: Record<string, AdminOrderDetail>;
 const api = { getWith: vi.fn(), post: vi.fn() };
 
+// ORDER-RECEIVED-TOTAL-LABEL-1: the confirm box now requires the total received.
+// Most flows below are about something else (refresh, focus, locks), so they use
+// the "Đúng bằng học phí" helper button when the box is still empty, then confirm.
+function submitConfirm(dialog: HTMLElement) {
+  const input = within(dialog).getByLabelText(/Tổng số tiền đã nhận cho đơn này/) as HTMLInputElement;
+  if (!input.value) fireEvent.click(within(dialog).getByRole('button', { name: /Đúng bằng học phí/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+}
+
 function filterButton(pattern: RegExp): HTMLElement {
   const group = screen.getByRole('group', { name: 'Bộ lọc trạng thái đơn đăng ký' });
   return within(group).getByRole('button', { name: pattern });
@@ -240,13 +249,13 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
 
     const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText(/Số tiền thực nhận/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Tổng số tiền đã nhận cho đơn này/), {
       target: { value: '2.600.000' },
     });
     fireEvent.change(within(dialog).getByLabelText(/Ghi chú nội bộ/i), {
       target: { value: 'Khớp sao kê VCB' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
 
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.getByText('Chuyển dư')).toBeTruthy();
@@ -261,7 +270,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
 
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     expect(
       await within(dialog).findByText(/Đơn đã hết hạn: cần đánh dấu cho phép mở lại đơn hết hạn\./i),
     ).toBeTruthy();
@@ -349,7 +358,7 @@ describe('AdminEnrollments', () => {
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => {
         detailsById[ORDER_1_ID] = makeDetail(
-          makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+          makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000 }),
         );
         throw { status: 409, detail: { message: 'Đơn đã được xử lý trước đó.' } };
       });
@@ -359,14 +368,14 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
 
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     expect(await within(dialog).findByText(/AAL2/i)).toBeTruthy();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     expect(await within(dialog).findByText(/24 giờ/i)).toBeTruthy();
 
     // api.js resolves null on 401 redirect: rejected instead of reaching success banner, and locks dialog.
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     expect(await within(dialog).findByText(/Phiên đăng nhập đã hết hạn/i)).toBeTruthy();
     expect(screen.queryByText('Đã xác nhận đơn AVER-AB12CD.')).toBeNull();
     await waitFor(() => {
@@ -378,14 +387,14 @@ describe('AdminEnrollments', () => {
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Đóng' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog2 = screen.getByRole('dialog');
-    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog2);
     expect(await within(dialog2).findByText(/Đơn đã được xử lý trước đó\./i)).toBeTruthy();
     await waitFor(() => {
       expect(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }).textContent).toBe('Xác nhận kích hoạt');
     });
     expect((within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }) as HTMLButtonElement).disabled).toBe(true);
     const postCountAfter409 = api.post.mock.calls.length;
-    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog2);
     expect(api.post).toHaveBeenCalledTimes(postCountAfter409);
     fireEvent.click(within(dialog2).getAllByRole('button', { name: 'Đóng' })[0]);
     expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
@@ -425,7 +434,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
     holdNextOrder1Detail = true;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
 
     resolveConfirm({ status: 'confirmed' });
     await waitFor(() => {
@@ -474,7 +483,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
     holdNextList = true;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
 
     await waitFor(() => {
       expect(typeof resolveDeferredList).toBe('function');
@@ -505,7 +514,7 @@ describe('AdminEnrollments', () => {
     let failSecondPageRefresh = false;
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_1_ID] = makeDetail(
-        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000 }),
       );
       return { status: 'confirmed' };
     });
@@ -542,7 +551,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
 
     expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
@@ -602,7 +611,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
 
     const confirmDialog = screen.getByRole('dialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(confirmDialog);
     const alert503 = await within(confirmDialog).findByRole('alert');
     expect(alert503.textContent).toContain('Chưa xác minh được kết quả');
     expect(alert503.textContent).not.toContain('Chưa xác nhận đơn');
@@ -651,7 +660,7 @@ describe('AdminEnrollments', () => {
     let holdNextOrder1Detail = false;
     const staleOrder1 = detailsById[ORDER_1_ID];
     const freshOrder1 = makeDetail(
-      makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+      makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000 }),
     );
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_1_ID] = freshOrder1;
@@ -683,7 +692,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
     holdNextOrder1Detail = true;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
 
     await waitFor(() => {
       expect(typeof resolveStaleOrder1Detail).toBe('function');
@@ -708,7 +717,7 @@ describe('AdminEnrollments', () => {
     let resolveDeferredList!: (value: { items: AdminOrderDetail[]; next_cursor: string | null }) => void;
     let holdNextList = false;
     const freshOrder1 = makeDetail(
-      makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+      makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000 }),
     );
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_1_ID] = freshOrder1;
@@ -740,7 +749,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
     holdNextList = true;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
 
     // Post-action loadDetail(A) resolves immediately ('ok') while loadOrders() is still pending.
     expect(await screen.findByText(/không còn thao tác thay đổi/i)).toBeTruthy();
@@ -801,7 +810,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(rowABtn);
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const confirmDialog = screen.getByRole('dialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(confirmDialog);
 
     await waitFor(() => {
       expect(typeof rejectPendingPost).toBe('function');
@@ -816,6 +825,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_1_ID,
         order_code: 'AVER-AB12CD',
         status: 'confirmed',
+        received_vnd: 2500000,
         confirmed_at: '2026-12-15T06:00:00Z',
       }),
       {
@@ -986,7 +996,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(rowABtn);
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog1 = screen.getByRole('dialog');
-    fireEvent.click(within(dialog1).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog1);
 
     await waitFor(() => {
       expect(within(dialog1).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
@@ -1047,6 +1057,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_1_ID,
         order_code: 'AVER-AB12CD',
         status: 'confirmed',
+        received_vnd: 2500000,
       }),
       {
         events: [
@@ -1112,6 +1123,7 @@ describe('AdminEnrollments', () => {
       ...origOrder1,
       id: ORDER_2_ID,
       status: 'confirmed',
+      received_vnd: 2500000,
       events: [
         ...origOrder1.events,
         {
@@ -1125,7 +1137,7 @@ describe('AdminEnrollments', () => {
         },
       ],
     };
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     await waitFor(() => {
       expect(within(dialog).getByRole('alert').textContent).toContain('không khớp đơn AVER-AB12CD');
     });
@@ -1166,6 +1178,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_1_ID,
         order_code: 'AVER-AB12CD',
         status: 'confirmed',
+        received_vnd: 2500000,
       }),
       {
         events: [
@@ -1198,7 +1211,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const dialog2 = screen.getByRole('dialog');
     holdNextOrder1Verify = true;
-    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog2);
     await waitFor(() => {
       expect(typeof resolveDeferredVerify).toBe('function');
     });
@@ -1301,7 +1314,7 @@ describe('AdminEnrollments', () => {
     failOrder1GetOnce = true;
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const confirmDialog = screen.getByRole('dialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(confirmDialog);
     await waitFor(() => {
       expect(within(confirmDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
     });
@@ -1555,7 +1568,7 @@ describe('AdminEnrollments', () => {
     failOrder1GetOnce = true;
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const confirmDialog1 = screen.getByRole('dialog');
-    fireEvent.click(within(confirmDialog1).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(confirmDialog1);
     await waitFor(() => {
       expect(within(confirmDialog1).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
     });
@@ -1568,6 +1581,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_1_ID,
         order_code: 'AVER-AB12CD',
         status: 'confirmed',
+        received_vnd: 2500000,
         confirmed_at: '2026-12-15T06:20:00Z',
       }),
       {
@@ -1606,7 +1620,7 @@ describe('AdminEnrollments', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const confirmDialog2 = screen.getByRole('dialog');
-    fireEvent.click(within(confirmDialog2).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(confirmDialog2);
     await waitFor(() => {
       expect(within(confirmDialog2).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
     });
@@ -1616,6 +1630,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_2_ID,
         order_code: 'AVER-EF34GH',
         status: 'confirmed',
+        received_vnd: 2500000,
         confirmed_at: '2026-12-15T06:30:00Z',
       }),
       {
@@ -1792,6 +1807,7 @@ describe('AdminEnrollments', () => {
           id: ORDER_1_ID,
           order_code: 'AVER-AB12CD',
           status: 'confirmed',
+          received_vnd: 2500000,
           confirmed_at: '2026-12-15T06:00:00Z',
         }),
       );
@@ -1820,7 +1836,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     const confirmDialog = screen.getByRole('dialog');
     interceptOrder1Details = 1;
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(confirmDialog);
 
     await waitFor(() => {
       expect(holdOrder1DetailQueue).toHaveLength(1);
@@ -1887,7 +1903,7 @@ describe('AdminEnrollments', () => {
     failVerifyGetOnce = true;
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     const retryVerifyBtn = await within(dialog).findByRole('button', { name: 'Kiểm tra lại' });
 
     // 2) Start an older manual "Làm mới" whose loadDetail hangs on a pre-commit snapshot (bumping detailSeqRef & refreshSeqRef).
@@ -1904,6 +1920,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_1_ID,
         order_code: 'AVER-AB12CD',
         status: 'confirmed',
+        received_vnd: 2500000,
         confirmed_at: '2026-12-15T06:00:00Z',
       }),
       {
@@ -1979,12 +1996,12 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_1_ID] = makeDetail(
-        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000 }),
       );
       return { status: 'confirmed' };
     });
     holdPostConfirmList = true;
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(screen.getByRole('dialog'));
 
     await waitFor(() => {
       expect(typeof resolvePostConfirmList).toBe('function');
@@ -2025,12 +2042,12 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_1_ID] = makeDetail(
-        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000 }),
       );
       return { status: 'confirmed' };
     });
     holdCounts = true;
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(screen.getByRole('dialog'));
     await waitFor(() => {
       expect(heldCountsList.length).toBe(1);
     });
@@ -2047,11 +2064,11 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
     api.post.mockImplementationOnce(async () => {
       detailsById[ORDER_2_ID] = makeDetail(
-        makeOrder({ id: ORDER_2_ID, order_code: 'AVER-EF34GH', status: 'confirmed' }),
+        makeOrder({ id: ORDER_2_ID, order_code: 'AVER-EF34GH', status: 'confirmed', received_vnd: 2500000 }),
       );
       return { status: 'confirmed' };
     });
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(screen.getByRole('dialog'));
 
     expect(
       await screen.findByText('Đã xác nhận đơn AVER-AB12CD. · Đã xác nhận đơn AVER-EF34GH.'),
@@ -2124,7 +2141,7 @@ describe('AdminEnrollments', () => {
     api.post.mockRejectedValueOnce({ status: 503, detail: 'Upstream timeout' });
     failOrder1VerifyOnce = true;
     const dialog = screen.getByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    submitConfirm(dialog);
     const retryVerifyBtn = await within(dialog).findByRole('button', { name: 'Kiểm tra lại' });
 
     // 2) Switch selection behind the dialog to ORDER_2_ID and trigger "Làm mới" on ORDER_2_ID while holding ORDER_2_ID's loadDetail.
@@ -2143,6 +2160,7 @@ describe('AdminEnrollments', () => {
         id: ORDER_1_ID,
         order_code: 'AVER-AB12CD',
         status: 'confirmed',
+        received_vnd: 2500000,
         confirmed_at: '2026-12-15T06:00:00Z',
       }),
       {
@@ -2253,5 +2271,121 @@ describe('AdminEnrollments', () => {
     expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
+  });
+});
+
+
+// ORDER-RECEIVED-TOTAL-LABEL-1 (D-296): both boxes ask for the TOTAL received
+// (top-up transfers included). The confirm box makes it required, never prefills
+// the tuition, and the backend stays unchanged (received_vnd is still optional there).
+describe('AdminEnrollments: tổng số tiền đã nhận (ORDER-RECEIVED-TOTAL-LABEL-1)', () => {
+  const LABEL = /Tổng số tiền đã nhận cho đơn này/;
+  const TUITION_BUTTON = /Đúng bằng học phí \(2\.500\.000 đ\)/;
+
+  async function openConfirm(): Promise<HTMLElement> {
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    return screen.getByRole('dialog');
+  }
+
+  function serverConfirms(received: number, note: string | null) {
+    api.post.mockImplementationOnce(async (path: string) => {
+      expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/confirm`);
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: received, confirmed_at: '2026-12-15T06:00:00Z' }),
+        {
+          events: [{
+            at: '2026-12-15T06:00:00Z', action: 'confirm', from_status: 'transfer_reported', to_status: 'confirmed',
+            actor_kind: 'admin', actor_id: 'admin-1', note,
+          }],
+        },
+      );
+      return { status: 'confirmed' };
+    });
+  }
+
+  const received = (dialog: HTMLElement) => within(dialog).getByLabelText(LABEL) as HTMLInputElement;
+  const submit = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+  it('starts empty and required (no tuition prefilled); an empty box sends nothing', async () => {
+    const dialog = await openConfirm();
+    expect(received(dialog).value).toBe('');
+    expect(received(dialog).getAttribute('placeholder')).toBeNull();
+    expect(received(dialog).hasAttribute('required')).toBe(true);
+    expect(within(dialog).getByText('Cộng cả các lần chuyển bù.')).toBeTruthy();
+    submit(dialog);
+    expect(await within(dialog).findByText(/Nhập tổng số tiền đã nhận cho đơn này/)).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.change(received(dialog), { target: { value: '   ' } });
+    submit(dialog);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('"Đúng bằng học phí (X đ)" fills the box; confirm sends exactly that received_vnd', async () => {
+    serverConfirms(2500000, null);
+    const dialog = await openConfirm();
+    fireEvent.click(within(dialog).getByRole('button', { name: TUITION_BUTTON }));
+    expect(received(dialog).value).toBe('2500000');
+    submit(dialog);
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post.mock.calls[0][1]).toEqual({ note: null, allow_expired: false, received_vnd: 2500000 });
+  });
+
+  it('below the tuition: warns, asks for a note, blocks without one, sends with one', async () => {
+    const dialog = await openConfirm();
+    fireEvent.change(received(dialog), { target: { value: '2.000.000' } });
+    expect(within(dialog).getByText(/Thấp hơn học phí 2\.500\.000 đ: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do \(giảm giá\/miễn\)/)).toBeTruthy();
+    expect(within(dialog).getByLabelText(/Ghi chú nội bộ \(bắt buộc\)/)).toBeTruthy();
+    submit(dialog);
+    expect(await within(dialog).findAllByText(/Cần ghi chú lý do/)).toHaveLength(1);
+    expect(api.post).not.toHaveBeenCalled();
+
+    serverConfirms(2000000, 'Giảm giá 20% theo chương trình');
+    fireEvent.change(within(dialog).getByLabelText(/Ghi chú nội bộ/), { target: { value: 'Giảm giá 20% theo chương trình' } });
+    submit(dialog);
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(api.post.mock.calls[0][1]).toEqual({ note: 'Giảm giá 20% theo chương trình', allow_expired: false, received_vnd: 2000000 });
+  });
+
+  it('above the tuition: blocks without a note, sends with one; equal needs none', async () => {
+    const dialog = await openConfirm();
+    fireEvent.change(received(dialog), { target: { value: '2600000' } });
+    expect(within(dialog).queryByText(/Thấp hơn học phí/)).toBeNull();
+    expect(within(dialog).getByLabelText(/Ghi chú nội bộ \(bắt buộc\)/)).toBeTruthy();
+    submit(dialog);
+    expect(await within(dialog).findByText(/lớn hơn học phí: cần ghi chú cách xử lý phần thừa/)).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.change(received(dialog), { target: { value: '2500000' } });
+    expect(within(dialog).queryByText(/Thấp hơn học phí/)).toBeNull();
+    expect(within(dialog).getByLabelText(/Ghi chú nội bộ \(tuỳ chọn\)/)).toBeTruthy();
+    serverConfirms(2500000, null);
+    submit(dialog);
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(api.post.mock.calls[0][1]).toEqual({ note: null, allow_expired: false, received_vnd: 2500000 });
+  });
+
+  it('the confirm box and the Hỏi thêm box use the same label and hint', async () => {
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog = screen.getByRole('dialog');
+    const confirmField = within(confirmDialog).getByLabelText(LABEL).closest('label') as HTMLElement;
+    expect(confirmField.textContent).toContain('Tổng số tiền đã nhận cho đơn này');
+    expect(confirmField.textContent).toContain('Cộng cả các lần chuyển bù.');
+    fireEvent.click(within(confirmDialog).getAllByRole('button', { name: 'Đóng' }).at(-1) as HTMLElement);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    const infoField = within(infoDialog).getByLabelText(LABEL).closest('label') as HTMLElement;
+    expect(infoField.textContent).toContain('Tổng số tiền đã nhận cho đơn này');
+    expect(infoField.textContent).toContain('Cộng cả các lần chuyển bù.');
+    expect(infoField.textContent).toContain('Bắt buộc nhập số tiền nhỏ hơn 2.500.000 đ.');
+    // underpaid keeps its own rule: the amount is still required and below the tuition.
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    expect(await within(infoDialog).findByText(/Cần nhập số tiền đã nhận khi đánh dấu chuyển thiếu/)).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
   });
 });
