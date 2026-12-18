@@ -1643,4 +1643,213 @@ describe('AdminEnrollments', () => {
     expect(countsCalls).toBe(countsBeforeWorkspaceRefresh + 1);
     expect(listCalls).toBe(listBeforeWorkspaceRefresh + 1);
   });
+
+  it('preserves confirmed success banner when filter or search changes mid-refresh, and clears it on the next filter change', async () => {
+    let failOrder1GetOnce = false;
+    let holdNextTransferList = false;
+    let resolveHeldTransferList!: (value: { items: AdminOrderDetail[]; next_cursor: string | null }) => void;
+    let heldTransferListSignal: AbortSignal | undefined;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}` && failOrder1GetOnce) {
+        failOrder1GetOnce = false;
+        return Promise.reject({ status: 503, detail: 'Upstream read timeout' });
+      }
+      if (path.startsWith('/admin/enrollment-orders?') && holdNextTransferList && path.includes('status=transfer_reported')) {
+        holdNextTransferList = false;
+        heldTransferListSignal = opts?.signal;
+        return new Promise((resolve) => {
+          resolveHeldTransferList = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+    // 1) Create an unresolved ambiguous request_info on ORDER_1_ID, close dialog, and deselect via row switch.
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Service Unavailable' });
+    fireEvent.click(rowABtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hỏi thêm' }));
+    const infoDialog = screen.getByRole('dialog');
+    fireEvent.change(within(infoDialog).getByLabelText(/Loại vấn đề/i), { target: { value: 'not_found' } });
+    fireEvent.change(within(infoDialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    failOrder1GetOnce = true;
+    fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    await waitFor(() => {
+      expect(within(infoDialog).getByRole('button', { name: 'Kiểm tra lại' })).toBeTruthy();
+    });
+    fireEvent.click(within(infoDialog).getAllByRole('button', { name: 'Đóng' })[0]);
+
+    // Switch to "Cần bổ sung" to select ORDER_2_ID, then back to "Đã báo chuyển" before server commit reflects in list.
+    fireEvent.click(filterButton(/Cần bổ sung/i));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-EF34GH' }));
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    fireEvent.click(filterButton(/Đã báo chuyển/i));
+    const rowABtnAgain = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+    // Server commits request_info on ORDER_1_ID. Selecting row A triggers loadDetail -> confirms pending action -> starts counts+list pass.
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'needs_info',
+        info_kind: 'not_found',
+        admin_message: 'Chưa thấy giao dịch trên sao kê.',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:10:00Z',
+            action: 'request_info',
+            from_status: 'transfer_reported',
+            to_status: 'needs_info',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: 'not_found',
+          },
+        ],
+      },
+    );
+    countsState = { ...countsState, transfer_reported: 0, needs_info: 2 };
+    holdNextTransferList = true;
+    fireEvent.click(rowABtnAgain);
+
+    await waitFor(() => {
+      expect(typeof resolveHeldTransferList).toBe('function');
+    });
+    expect(heldTransferListSignal?.aborted).toBe(false);
+
+    // Admin switches filter tab to "Cần bổ sung" BEFORE the post-confirm transfer_reported list refresh resolves!
+    fireEvent.click(filterButton(/Cần bổ sung/i));
+    expect(heldTransferListSignal?.aborted).toBe(true);
+
+    // Resolving the aborted stale list request must NOT drop or overwrite the confirmed banner; the new tab pass surfaces it!
+    resolveHeldTransferList({ items: [], next_cursor: null });
+    expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+
+    // Once shown, a subsequent filter switch clears the consumed banner as normal.
+    fireEvent.click(filterButton('Tất cả'));
+    await waitFor(() => {
+      expect(screen.queryByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeNull();
+    });
+  });
+
+  it('guards overlapping refreshWorkspace calls against duplicate counts/list passes and stale null-banner overwrites, and moves focus to detail heading when focused selected row leaves filtered list', async () => {
+    let countsCalls = 0;
+    let listCalls = 0;
+    let holdOrder1DetailQueue: Array<{
+      resolve: (detail: AdminOrderDetail) => void;
+      signal?: AbortSignal;
+    }> = [];
+    let interceptOrder1Details = 0;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        countsCalls += 1;
+        return Promise.resolve({ ...countsState });
+      }
+      if (path.startsWith('/admin/enrollment-orders?')) {
+        listCalls += 1;
+        return baseGetWith(path);
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}` && interceptOrder1Details > 0) {
+        interceptOrder1Details -= 1;
+        return new Promise<AdminOrderDetail>((resolve) => {
+          holdOrder1DetailQueue.push({ resolve, signal: opts?.signal });
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    const rowABtn = await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    fireEvent.click(rowABtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-AB12CD' })).toBeTruthy();
+
+    // (a) Slow manual "Làm mới" (#1) overlapped by search resubmit (#2):
+    // #1's stale detail completion must NOT fire a second counts/list pass.
+    interceptOrder1Details = 1;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(holdOrder1DetailQueue).toHaveLength(1);
+    });
+    const staleRefreshDetail = holdOrder1DetailQueue[0];
+    expect(staleRefreshDetail.signal?.aborted).toBe(false);
+
+    api.post.mockImplementationOnce(async () => {
+      countsState = { ...countsState, transfer_reported: 0, confirmed: 1 };
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({
+          id: ORDER_1_ID,
+          order_code: 'AVER-AB12CD',
+          status: 'confirmed',
+          confirmed_at: '2026-12-15T06:00:00Z',
+        }),
+      );
+      return { status: 'confirmed' };
+    });
+
+    // Resolving the aborted #1 loadDetail AFTER #2 has already completed triggers 0 extra counts/list passes:
+    const countsBeforeOverlap1 = countsCalls;
+    const listBeforeOverlap1 = listCalls;
+    fireEvent.submit(screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i).closest('form')!);
+    expect(staleRefreshDetail.signal?.aborted).toBe(true);
+
+    // Unblock the aborted #1 loadDetail AFTER #2 has already completed:
+    await waitFor(() => {
+      expect(countsCalls).toBe(countsBeforeOverlap1 + 1);
+      expect(listCalls).toBe(listBeforeOverlap1 + 1);
+    });
+    staleRefreshDetail.resolve(detailsById[ORDER_1_ID]);
+    await Promise.resolve();
+    expect(countsCalls).toBe(countsBeforeOverlap1 + 1);
+    expect(listCalls).toBe(listBeforeOverlap1 + 1);
+
+    // (b) Post-confirm refreshWorkspace (#1, successText="Đã xác nhận đơn AVER-AB12CD.") overlapped by manual "Làm mới" (#2) while #1's loadDetail is in flight:
+    // Only 1 counts+list pass runs, #2 displays the queued success banner, AND when row A had focus and leaves the filtered list, focus moves to detailHeadingRef instead of body.
+    holdOrder1DetailQueue = [];
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog = screen.getByRole('dialog');
+    interceptOrder1Details = 1;
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    await waitFor(() => {
+      expect(holdOrder1DetailQueue).toHaveLength(1);
+    });
+    const postActionDetail = holdOrder1DetailQueue[0];
+    const countsBeforeOverlap2 = countsCalls;
+    const listBeforeOverlap2 = listCalls;
+
+    // Focus the selected row A button before "Làm mới" refreshes the transfer_reported list and removes confirmed row A!
+    const currentRowABtn = screen.getByRole('button', { name: 'AVER-AB12CD' });
+    currentRowABtn.focus();
+    expect(document.activeElement).toBe(currentRowABtn);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(postActionDetail.signal?.aborted).toBe(true);
+
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(countsCalls).toBe(countsBeforeOverlap2 + 1);
+    expect(listCalls).toBe(listBeforeOverlap2 + 1);
+
+    // Row A was removed from the "Đã báo chuyển" table while remaining selected -> keyboard focus moved to "Chi tiết đơn" heading instead of body!
+    expect(screen.queryByRole('button', { name: 'AVER-AB12CD' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Chi tiết đơn' }));
+
+    // Late resolution of #1's aborted loadDetail triggers 0 extra counts/list passes and does NOT clear the success banner.
+    postActionDetail.resolve(detailsById[ORDER_1_ID]);
+    await Promise.resolve();
+    expect(countsCalls).toBe(countsBeforeOverlap2 + 1);
+    expect(listCalls).toBe(listBeforeOverlap2 + 1);
+    expect(screen.getByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+  });
 });

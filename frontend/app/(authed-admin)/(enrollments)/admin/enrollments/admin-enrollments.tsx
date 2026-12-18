@@ -147,6 +147,14 @@ export function AdminEnrollments() {
   });
 
   const mountedRef = useRef(true);
+  const workspaceListSeqRef = useRef(0);
+  const workspaceListAbortRef = useRef<AbortController | null>(null);
+  const refreshSeqRef = useRef(0);
+  const refreshDetailAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const pendingConfirmedBannerRef = useRef<string | null>(null);
+  const shouldFocusDetailAfterRowRemovalRef = useRef(false);
+  const dialogOpenRef = useRef(false);
   const listSeqRef = useRef(0);
   const countsSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
@@ -170,17 +178,39 @@ export function AdminEnrollments() {
   activeSearchRef.current = appliedSearch;
   selectedIdRef.current = selectedId;
   loadedQueryRef.current = loadedQueryKey;
+  dialogOpenRef.current = Boolean(dialogKind && dialogOrder);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      workspaceListAbortRef.current?.abort();
+      workspaceListAbortRef.current = null;
+      refreshDetailAbortRef.current?.abort();
+      refreshDetailAbortRef.current = null;
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
       verifyAbortRef.current?.abort();
       verifyAbortRef.current = null;
       activeVerifyTargetRef.current = null;
       dialogVerifyingRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!shouldFocusDetailAfterRowRemovalRef.current) return;
+    shouldFocusDetailAfterRowRemovalRef.current = false;
+    if (
+      !dialogOpenRef.current &&
+      selectedIdRef.current &&
+      typeof document !== 'undefined' &&
+      (document.activeElement === document.body ||
+        document.activeElement === null ||
+        !document.activeElement.isConnected)
+    ) {
+      detailHeadingRef.current?.focus();
+    }
+  }, [orders]);
 
   useEffect(() => {
     if (!profile) return;
@@ -272,6 +302,16 @@ export function AdminEnrollments() {
         const resolvedPages = Math.max(1, pagesFetched);
         displayedPagesRef.current = resolvedPages;
         loadedPageCountRef.current = resolvedPages;
+        const activeEl = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+        const focusedOrderId = activeEl?.dataset?.orderId ?? null;
+        if (
+          focusedOrderId &&
+          focusedOrderId === selectedIdRef.current &&
+          !seenIds.has(focusedOrderId) &&
+          !dialogOpenRef.current
+        ) {
+          shouldFocusDetailAfterRowRemovalRef.current = true;
+        }
         setOrders(collected);
         setNextCursor(cursor);
         setLoadedQueryKey(key);
@@ -286,6 +326,16 @@ export function AdminEnrollments() {
         if (pagesFetched > 0) {
           displayedPagesRef.current = pagesFetched;
           loadedPageCountRef.current = Math.max(targetPages, pagesFetched);
+          const activeEl = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+          const focusedOrderId = activeEl?.dataset?.orderId ?? null;
+          if (
+            focusedOrderId &&
+            focusedOrderId === selectedIdRef.current &&
+            !seenIds.has(focusedOrderId) &&
+            !dialogOpenRef.current
+          ) {
+            shouldFocusDetailAfterRowRemovalRef.current = true;
+          }
           setOrders(collected);
           setNextCursor(cursor);
           setLoadedQueryKey(key);
@@ -306,19 +356,50 @@ export function AdminEnrollments() {
     [],
   );
 
-  const refreshCountsAndOrdersAfterConfirm = useCallback(
-    async (confirmedSuccessText: string): Promise<void> => {
+  const runCountsAndOrdersPass = useCallback(
+    async (
+      opts: {
+        filter?: string;
+        search?: string;
+        keepExistingRows?: boolean;
+        preserveExistingBanner?: boolean;
+      } = {},
+    ): Promise<boolean> => {
+      const passSeq = ++workspaceListSeqRef.current;
+      workspaceListAbortRef.current?.abort();
+      const ac = new AbortController();
+      workspaceListAbortRef.current = ac;
+      loadMoreAbortRef.current?.abort();
+      loadMoreAbortRef.current = null;
+
+      const targetFilter = opts.filter ?? activeFilterRef.current;
+      const targetSearch = opts.search ?? activeSearchRef.current;
       const [countsOk, listOk] = await Promise.all([
-        loadCounts(),
-        loadOrders(activeFilterRef.current, activeSearchRef.current, {
+        loadCounts(ac.signal),
+        loadOrders(targetFilter, targetSearch, {
+          signal: ac.signal,
           preserveBanner: true,
-          keepExistingRows: true,
+          keepExistingRows: opts.keepExistingRows,
         }),
       ]);
-      if (!mountedRef.current) return;
-      if (countsOk && listOk) {
-        setPageBanner({ kind: 'success', text: confirmedSuccessText });
+      if (workspaceListAbortRef.current === ac) {
+        workspaceListAbortRef.current = null;
       }
+      if (!mountedRef.current || ac.signal.aborted || passSeq !== workspaceListSeqRef.current) {
+        return false;
+      }
+      if (countsOk && listOk) {
+        const pendingSuccess = pendingConfirmedBannerRef.current;
+        if (pendingSuccess) {
+          pendingConfirmedBannerRef.current = null;
+          setPageBanner({ kind: 'success', text: pendingSuccess });
+        } else if (!opts.preserveExistingBanner) {
+          setPageBanner(null);
+        }
+        return true;
+      }
+      pendingConfirmedBannerRef.current = null;
+      return false;
     },
     [loadCounts, loadOrders],
   );
@@ -351,6 +432,7 @@ export function AdminEnrollments() {
         if (pending && isOrderActionConfirmed(pending.submission, pending.order, next)) {
           confirmedPending = pending;
           ambiguousTargetsByOrderRef.current.delete(orderId);
+          pendingConfirmedBannerRef.current = pending.successText;
           if (activeVerifyTargetRef.current === pending) {
             verifyAbortRef.current?.abort();
             verifyAbortRef.current = null;
@@ -370,7 +452,7 @@ export function AdminEnrollments() {
         setDetail(next);
         setDetailLoading(false);
         if (confirmedPending && !opts.deferConfirmRefresh) {
-          void refreshCountsAndOrdersAfterConfirm(confirmedPending.successText);
+          void runCountsAndOrdersPass({ keepExistingRows: true });
         }
         return { status: 'ok', confirmedPending };
       } catch (caught) {
@@ -384,24 +466,25 @@ export function AdminEnrollments() {
         return { status: 'error', confirmedPending: null };
       }
     },
-    [refreshCountsAndOrdersAfterConfirm],
+    [runCountsAndOrdersPass],
   );
 
   useEffect(() => {
     if (!apiReady) return;
-    const ac = new AbortController();
-    void (async () => {
-      const [countsOk, listOk] = await Promise.all([
-        loadCounts(ac.signal),
-        loadOrders(filterKey, appliedSearch, { signal: ac.signal, preserveBanner: true }),
-      ]);
-      if (!mountedRef.current || ac.signal.aborted) return;
-      if (countsOk && listOk) {
-        setPageBanner(null);
-      }
-    })();
-    return () => ac.abort();
-  }, [apiReady, filterKey, appliedSearch, loadCounts, loadOrders]);
+    refreshSeqRef.current += 1;
+    if (!pendingConfirmedBannerRef.current) {
+      setPageBanner(null);
+    }
+    void runCountsAndOrdersPass({
+      filter: filterKey,
+      search: appliedSearch,
+      keepExistingRows: false,
+    });
+    return () => {
+      workspaceListAbortRef.current?.abort();
+      workspaceListAbortRef.current = null;
+    };
+  }, [apiReady, filterKey, appliedSearch, runCountsAndOrdersPass]);
 
   useEffect(() => {
     if (!apiReady || !selectedId) {
@@ -421,25 +504,39 @@ export function AdminEnrollments() {
       successText?: string,
       opts: { preserveBanner?: boolean } = {},
     ): Promise<LoadDetailResult> => {
-      const detailOutcome: LoadDetailOutcome = targetOrderId
-        ? await loadDetail(targetOrderId, undefined, { deferConfirmRefresh: true })
-        : { status: 'ok', confirmedPending: null };
-      if (!mountedRef.current) return 'superseded';
-      const currentFilter = activeFilterRef.current;
-      const currentSearch = activeSearchRef.current;
-      const [countsOk, listOk] = await Promise.all([
-        loadCounts(),
-        loadOrders(currentFilter, currentSearch, { preserveBanner: true, keepExistingRows: true }),
-      ]);
-      if (!mountedRef.current) return 'superseded';
-      const resolvedSuccessText = successText ?? detailOutcome.confirmedPending?.successText;
-      if (opts.preserveBanner && !detailOutcome.confirmedPending) return detailOutcome.status;
-      if (countsOk && listOk && detailOutcome.status !== 'error') {
-        setPageBanner(resolvedSuccessText ? { kind: 'success', text: resolvedSuccessText } : null);
+      const rSeq = ++refreshSeqRef.current;
+      if (successText) {
+        pendingConfirmedBannerRef.current = successText;
       }
+      workspaceListSeqRef.current += 1;
+      workspaceListAbortRef.current?.abort();
+      workspaceListAbortRef.current = null;
+      refreshDetailAbortRef.current?.abort();
+      let detailOutcome: LoadDetailOutcome = { status: 'ok', confirmedPending: null };
+      if (targetOrderId) {
+        const detailAc = new AbortController();
+        refreshDetailAbortRef.current = detailAc;
+        detailOutcome = await loadDetail(targetOrderId, detailAc.signal, { deferConfirmRefresh: true });
+        if (refreshDetailAbortRef.current === detailAc) {
+          refreshDetailAbortRef.current = null;
+        }
+      }
+      if (!mountedRef.current) return 'superseded';
+      if (rSeq !== refreshSeqRef.current) {
+        if (detailOutcome.confirmedPending && refreshDetailAbortRef.current === null) {
+          const sameLoadedQuery =
+            loadedQueryRef.current === queryKeyFor(activeFilterRef.current, activeSearchRef.current);
+          void runCountsAndOrdersPass({ keepExistingRows: sameLoadedQuery });
+        }
+        return 'superseded';
+      }
+      await runCountsAndOrdersPass({
+        keepExistingRows: true,
+        preserveExistingBanner: Boolean(opts.preserveBanner),
+      });
       return detailOutcome.status;
     },
-    [loadCounts, loadDetail, loadOrders],
+    [loadDetail, runCountsAndOrdersPass],
   );
 
   const currentQueryKey = queryKeyFor(filterKey, appliedSearch);
@@ -449,11 +546,24 @@ export function AdminEnrollments() {
     const keyAtStart = currentQueryKey;
     if (loadedQueryRef.current !== keyAtStart) return;
     const seq = listSeqRef.current;
+    loadMoreAbortRef.current?.abort();
+    const ac = new AbortController();
+    loadMoreAbortRef.current = ac;
     setLoadingMore(true);
-    setPageBanner(null);
+    if (!pendingConfirmedBannerRef.current) {
+      setPageBanner(null);
+    }
     try {
-      const res = await listEnrollmentOrders(adminOrdersQuery(filterKey, appliedSearch, nextCursor));
-      if (!mountedRef.current || seq !== listSeqRef.current || loadedQueryRef.current !== keyAtStart) {
+      const res = await listEnrollmentOrders(
+        adminOrdersQuery(filterKey, appliedSearch, nextCursor),
+        ac.signal,
+      );
+      if (
+        !mountedRef.current ||
+        ac.signal.aborted ||
+        seq !== listSeqRef.current ||
+        loadedQueryRef.current !== keyAtStart
+      ) {
         return;
       }
       displayedPagesRef.current += 1;
@@ -464,10 +574,13 @@ export function AdminEnrollments() {
       });
       setNextCursor(res.next_cursor ?? null);
     } catch (caught) {
-      if (!mountedRef.current || seq !== listSeqRef.current) return;
+      if (!mountedRef.current || ac.signal.aborted || seq !== listSeqRef.current) return;
       const { text } = adminOrderErrorText(caught, 'tải thêm đơn');
       setPageBanner({ kind: 'error', text });
     } finally {
+      if (loadMoreAbortRef.current === ac) {
+        loadMoreAbortRef.current = null;
+      }
       if (mountedRef.current && seq === listSeqRef.current) setLoadingMore(false);
     }
   }
@@ -572,23 +685,15 @@ export function AdminEnrollments() {
       }
       if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
         ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
+        pendingConfirmedBannerRef.current = successText;
         activeDialogAmbiguousTargetRef.current = null;
         setDialogKind(null);
         setDialogOrder(null);
         setDialogLockedAfterAmbiguousError(false);
         setDialogAmbiguousTarget(null);
         setDialogError(null);
-        const [countsOk, listOk] = await Promise.all([
-          loadCounts(),
-          loadOrders(activeFilterRef.current, activeSearchRef.current, {
-            preserveBanner: true,
-            keepExistingRows: true,
-          }),
-        ]);
-        if (!mountedRef.current || ac.signal.aborted) return;
-        if (countsOk && listOk) {
-          setPageBanner({ kind: 'success', text: successText });
-        }
+        await runCountsAndOrdersPass({ keepExistingRows: true });
+        if (!mountedRef.current) return;
         if (
           selectionRevisionAtStart !== undefined &&
           selectedIdRef.current === targetOrder.id &&
@@ -598,13 +703,10 @@ export function AdminEnrollments() {
         }
         return;
       }
-      void Promise.all([
-        loadCounts(),
-        loadOrders(activeFilterRef.current, activeSearchRef.current, {
-          preserveBanner: true,
-          keepExistingRows: true,
-        }),
-      ]);
+      void runCountsAndOrdersPass({
+        keepExistingRows: true,
+        preserveExistingBanner: true,
+      });
       setDialogError({
         kind: 'error',
         text:
@@ -932,6 +1034,7 @@ export function AdminEnrollments() {
                           <button
                             type="button"
                             className="eo-order-btn"
+                            data-order-id={order.id}
                             aria-pressed={isSelected}
                             onClick={() => selectOrder(order.id)}
                           >
