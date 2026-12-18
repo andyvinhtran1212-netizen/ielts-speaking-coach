@@ -88,6 +88,16 @@ class _DB:
         self.writes: list = []
         self.fail = False
 
+    def rpc(self, name, *_a, **_k):
+        db = self
+
+        class _Rpc:
+            def execute(self_inner):
+                db.reads.append(f"rpc:{name}")
+                return _Result([{"total": 0, "items": []}])
+
+        return _Rpc()
+
     def table(self, name):
         return _Query(self, name)
 
@@ -120,8 +130,13 @@ def app(live_activation_gate, monkeypatch):
     db = _DB()
     flag = {"on": True}
     monkeypatch.setattr(settings, "USE_ASYNC_DB", False, raising=False)
+    from routers import me_access
+    from services import entitlements as ent
+
     monkeypatch.setattr(activation_gate, "supabase_admin", db)
     monkeypatch.setattr(auth_module, "supabase_admin", db)
+    monkeypatch.setattr(ent, "supabase_admin", db)
+    monkeypatch.setattr(me_access, "supabase_admin", db)
     monkeypatch.setattr(auth_module, "_get_auth_http_client", lambda: _AuthClient())
     monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
     monkeypatch.setattr(feature_flags, "is_learner_v2_enabled",

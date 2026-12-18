@@ -263,6 +263,98 @@ it('three banners: out of credits, expiring, expired (FR-029)', async () => {
   }
 });
 
+it('TODAY-ACCESS-RENEW-1: expiring & expired banners show course title, VN dd/mm date, +N courses, and Đăng ký lại CTA', async () => {
+  // 1) Expiring banner with 17:30Z (-> 29/11 VN next day), backend days_left, soonest course + "và 1 khoá khác", and renew link.
+  const expiringView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Speaking 7.0', product_slug: 'speaking-70',
+        expires_at: '2026-12-02T10:00:00Z', days_left: 9, can_renew: true,
+      },
+      {
+        kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65',
+        expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true,
+      },
+      {
+        kind: 'online', state: 'revoked', title: 'Khoá hoàn tiền', product_slug: 'refunded',
+        expires_at: '2026-11-24T05:00:00Z', days_left: 1, can_renew: true,
+      },
+    ],
+  }));
+  expect(
+    await screen.findByText('Khoá Writing 6.5 hết hạn ngày 29/11 (còn 6 ngày) và 1 khoá khác.'),
+  ).toBeTruthy();
+  const expiringRenew = screen.getByRole('link', { name: 'Đăng ký lại' });
+  expect(expiringRenew.getAttribute('href')).toBe('/courses/writing-65/enroll');
+  expiringView.unmount();
+
+  // 2) Expired banner under state='no_course' (online-only learner whose course expired) shows title, VN date, and renew link.
+  const expiredView = mount(payload({
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      {
+        kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: 'ielts-6',
+        expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khoá IELTS 6.0 đã hết hạn ngày 21/11.')).toBeTruthy();
+  const expiredRenew = screen.getByRole('link', { name: 'Đăng ký lại' });
+  expect(expiredRenew.getAttribute('href')).toBe('/courses/ielts-6/enroll');
+  expiredView.unmount();
+
+  // 3) Missing product_slug -> omits button while keeping the banner copy.
+  const noSlugView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Ngữ pháp nền tảng', product_slug: null,
+        expires_at: '2026-11-27T08:00:00Z', days_left: 4, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khoá Ngữ pháp nền tảng hết hạn ngày 27/11 (còn 4 ngày).')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  noSlugView.unmount();
+
+  // 4) Revoked or can_renew=false -> omits renew button.
+  const revokedOnlyView = mount(payload({
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      {
+        kind: 'online', state: 'revoked', title: 'Khoá đã thu hồi', product_slug: 'revoked-slug',
+        expires_at: '2026-11-20T08:00:00Z', days_left: 0, can_renew: true,
+      },
+    ],
+  }));
+  await screen.findByText('Khoá học của bạn đã hết hạn.');
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText(/Khoá đã thu hồi/)).toBeNull();
+  revokedOnlyView.unmount();
+
+  // 5) 'access' in degraded -> hides banner completely without page error.
+  mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    degraded: ['access'],
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65',
+        expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
+  expect(screen.queryByText(/hết hạn/)).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText('Chưa tải được việc hôm nay')).toBeNull();
+});
+
 it('first_day renders the learning layout from the server state (FR-019)', async () => {
   mount(payload({ state: 'first_day' }));
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
