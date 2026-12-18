@@ -122,7 +122,6 @@ describe('queue.html — bulk-deliver (reviewed-only, partial-success, refetch)'
     assert.deepEqual(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [{ id: 'b' }], delivered_count: 1, skipped_count: 1 }, ['a', 'b']),
       { delivered: ['a'], skipped: [{ id: 'b', status: null, reason: null }] });
     assert.equal(Q.normalizeBulkDelivery({ delivered: ['a'], skipped: [], delivered_count: 2, skipped_count: 0 }, ['a']), null);
-    assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị hệ thống bỏ qua/);
   });
   test('select-all + per-row checkbox feed a selection Set', () => {
     assert.match(HTML, /id="q-select-all"/);

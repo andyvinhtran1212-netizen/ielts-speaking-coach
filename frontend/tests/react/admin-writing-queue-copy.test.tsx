@@ -117,6 +117,8 @@ describe('AdminWritingQueue Vietnamese copy (D-171)', () => {
     expect(dialog.textContent).not.toContain('Backend');
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Trả bài đã chọn' }));
-    expect(await screen.findByText(/1 bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt\./)).toBeTruthy();
+    expect(
+      await screen.findByText('Đã trả 1 bài; 1 bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt.'),
+    ).toBeTruthy();
   });
 });
