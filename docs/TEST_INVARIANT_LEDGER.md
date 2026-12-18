@@ -1264,3 +1264,11 @@ Under `SPK-WEAK-WORD-PLAYBACK-1` (`D-221`), `frontend/app/(authed-session-result
 | Retired source regex | Replacement (executes `<SessionResultBehavior />` with mocked `Audio` in RTL) |
 |---|---|
 | `frontend/tests/speaking-session-result-native-route.test.mjs:68`: `assert.match(BEHAVIOR, /audioRef\.current\?\.pause\(\)/)` | `frontend/tests/react/session-result-weak-word-playback.test.tsx` plays a weak-word clip, unmounts `<SessionResultBehavior />`, and asserts `audio.pause()` was invoked on unmount with `audio.src === ''` (alongside `audio.src === ''` on non-`NotAllowedError` playback failures) |
+
+## Admin Writing Queue partial-success bulk-deliver banner behavioral replacement — 2026-12-18 (MOCK-EMBED-MFA-BANNER-1 / D-171 / PR #3336)
+
+Under `MOCK-EMBED-MFA-BANNER-1` (`D-171`), `frontend/app/(authed-admin-writing-queue)/admin/writing/queue/admin-writing-queue.tsx` localized the partial-success bulk-delivery banner (`"Đã trả N bài; M bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt."`). Per `TESTPOLICY-0057`, the stale `.tsx` source-reading regex in `frontend/tests/grade-queue.test.mjs:125` was retired (while keeping the `Q.normalizeBulkDelivery` behavioral model assertions) and replaced by executable React Testing Library assertions in `frontend/tests/react/admin-writing-queue-copy.test.tsx`:
+
+| Retired source regex (`grade-queue.test.mjs:125`) | Replacement (executes `normalizeBulkDelivery` + renders `<AdminWritingQueue />` in RTL) |
+|---|---|
+| `assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị backend bỏ qua/)` | `frontend/tests/grade-queue.test.mjs` retains `Q.normalizeBulkDelivery` partial-success and count-mismatch checks, and `frontend/tests/react/admin-writing-queue-copy.test.tsx` renders `<AdminWritingQueue />`, executes bulk delivery with `{ delivered: ['essay-1'], skipped: [{ id: 'essay-2' }] }`, and asserts the rendered banner `'Đã trả 1 bài; 1 bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt.'` |
