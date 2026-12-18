@@ -584,3 +584,64 @@ def test_two_active_courses_preselects_the_one_with_most_recent_progress(monkeyp
     assert body["online"][0]["progress"] == {"done": 1, "total": 2}
     assert body["online"][1]["progress"] == {"done": 1, "total": 2}
     assert body["selected"] == "C2"
+
+
+def test_multi_entitlement_and_duplicate_course_codes_batch_lesson_progress_reads(monkeypatch):
+    # 3 distinct courses (C1, C2, C3) + 1 renewal entitlement duplicating C1 = 4 online rows.
+    # Progress decoration must run at most 3 total DB queries (1 courses, 1 course_lessons, 1 course_lesson_progress).
+    base_db = _DB({
+        "courses": [
+            {"id": "cid-1", "code": "C1"},
+            {"id": "cid-2", "code": "C2"},
+            {"id": "cid-3", "code": "C3"},
+        ],
+        "course_lessons": [
+            _lesson_row("c1-l1", "cid-1", 1),
+            _lesson_row("c1-l2", "cid-1", 2),
+            _lesson_row("c2-l1", "cid-2", 1),
+            _lesson_row("c3-l1", "cid-3", 1),
+        ],
+        "course_lesson_progress": [
+            {
+                "user_id": "u-1",
+                "lesson_id": "c1-l1",
+                "video_position_seconds": 10,
+                "max_position_seconds": 10,
+                "opened_at": "2026-11-20T10:00:00Z",
+                "completed_at": "2026-11-20T11:00:00Z",
+            },
+            {
+                "user_id": "u-1",
+                "lesson_id": "c3-l1",
+                "video_position_seconds": 20,
+                "max_position_seconds": 20,
+                "opened_at": "2026-11-21T10:00:00Z",
+                "completed_at": "2026-11-21T11:00:00Z",
+            },
+        ],
+    })
+    queried_tables: list[str] = []
+
+    class _CountingDB:
+        def table(self, name: str):
+            queried_tables.append(name)
+            return base_db.table(name)
+
+    body = _run_with_lesson_db(
+        monkeypatch,
+        _CountingDB(),
+        items=[
+            _item("C1", days=10),
+            _item("C1", state="expired", expires="2026-10-01T00:00:00Z"),
+            _item("C2", days=20),
+            _item("C3", days=30),
+        ],
+    )
+    assert body["degraded"] == []
+    assert queried_tables == ["courses", "course_lessons", "course_lesson_progress"]
+    by_pair = {(row["course_code"], row["state"]): row["progress"] for row in body["online"]}
+    assert by_pair[("C1", "active")] == {"done": 1, "total": 2}
+    assert by_pair[("C1", "expired")] == {"done": 1, "total": 2}
+    assert by_pair[("C2", "active")] == {"done": 0, "total": 1}
+    assert by_pair[("C3", "active")] == {"done": 1, "total": 1}
+    assert body["selected"] == "C3"
