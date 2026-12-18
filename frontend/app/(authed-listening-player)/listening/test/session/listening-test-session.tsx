@@ -671,6 +671,7 @@ export function ListeningTestSession() {
   const nonRoomCanEditRef = useRef(true);
   const nonRoomCanPersistRef = useRef<() => boolean>(() => true);
   const nonRoomCanSubmitRef = useRef<() => boolean>(() => true);
+  const nonRoomSubmittingRef = useRef(false);
   const stopNonRoomTabGuardRef = useRef<() => Promise<void>>(async () => {});
   // LISTENLEASE-0105: the guarded save's token and state (FR-004 to FR-006).
   const leaseRef = useRef<{ guarded: boolean; token: string | null; ttl: number; lost: boolean }>({ guarded: false, token: null, ttl: 60, lost: false });
@@ -1466,39 +1467,48 @@ export function ListeningTestSession() {
       setSubmitOpen(false);
       return;
     }
-    setSubmitOpen(false); setSubmitBlocked(''); setPhase('submitting');
-    const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-    if (!clean) {
-      setPhase('inprogress');
-      setSubmitBlocked('Some answers have not been saved. Check your connection, select “Retry”, then submit again to avoid losing answers.');
-      return;
-    }
+    nonRoomSubmittingRef.current = true;
     try {
-      if (testData?.skill_drill_homework) {
-        audioRef.current?.pause();
-        await drillPlayback.current().catch(() => {});
-      }
-      const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
-      // This endpoint reads saved answers and has no body. Include the local
-      // answer snapshot in the hint identity so edited work is not a retry of
-      // the earlier submit. The server still verifies canonical ownership/input.
-      const response = await coreOperationRequest({
-        accountId: user?.id, method: 'POST', path,
-        input: [...answersRef.current].sort(([a], [b]) => a - b),
-        acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
-      }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
-      audioRef.current?.pause();
-      const hook = (window as any).MockHook;
-      if (hook?.isSealedResponse?.(response)) {
-        setPhase('sealed');
-        if (!params?.mockEmbed) hook.showSealedAndReturn('listening');
+      setSubmitOpen(false); setSubmitBlocked(''); setPhase('submitting');
+      const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
+      if (!clean) {
+        setPhase('inprogress');
+        setSubmitBlocked('Some answers have not been saved. Check your connection, select “Retry”, then submit again to avoid losing answers.');
         return;
       }
-      if (response?.post_test_capture_required) {
-        setResult(response); setPhase('capture'); return;
+      if (!examRoomRef.current && !nonRoomCanSubmitRef.current()) {
+        setPhase('inprogress');
+        return;
       }
-      setResult(response); setPhase('results');
-    } catch (caught: any) { setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
+      try {
+        if (testData?.skill_drill_homework) {
+          audioRef.current?.pause();
+          await drillPlayback.current().catch(() => {});
+        }
+        const path = `/api/listening/tests/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
+        // This endpoint reads saved answers and has no body. Include the local
+        // answer snapshot in the hint identity so edited work is not a retry of
+        // the earlier submit. The server still verifies canonical ownership/input.
+        const response = await coreOperationRequest({
+          accountId: user?.id, method: 'POST', path,
+          input: [...answersRef.current].sort(([a], [b]) => a - b),
+          acknowledged: (reply: any) => reply?.attempt_id === attempt.attempt_id || (reply?.received === true && reply?.sealed === true),
+        }, (headers: Record<string, string>) => window.api.postWith(path, {}, headers));
+        audioRef.current?.pause();
+        const hook = (window as any).MockHook;
+        if (hook?.isSealedResponse?.(response)) {
+          setPhase('sealed');
+          if (!params?.mockEmbed) hook.showSealedAndReturn('listening');
+          return;
+        }
+        if (response?.post_test_capture_required) {
+          setResult(response); setPhase('capture'); return;
+        }
+        setResult(response); setPhase('results');
+      } catch (caught: any) { setError('Không thể nộp bài Listening. Kiểm tra kết nối và thử lại.'); setPhase('error'); }
+    } finally {
+      nonRoomSubmittingRef.current = false;
+    }
   }, [attempt, drillPlayback, flagApi.flush, params?.mockEmbed, phase, testData?.skill_drill_homework, user?.id]);
 
   useEffect(() => {
@@ -2134,8 +2144,12 @@ export function ListeningTestSession() {
   const nonRoomTabGuard = useListeningTabGuard({
     enabled: nonRoomGuardEnabled,
     attemptKey: attempt?.attempt_id || '',
-    flush: () => flushListeningCoordinatorForHandover(coordinatorRef.current),
+    flush: () => {
+      if (nonRoomSubmittingRef.current) return Promise.resolve({ secured: false, unsaved: 1 });
+      return flushListeningCoordinatorForHandover(coordinatorRef.current);
+    },
     reloadFromServer: reloadNonRoomFromServer,
+    onBeforeStop: () => coordinatorRef.current?.flush?.({ keepalive: true }),
     onLoseWriteRight: () => {
       audioRef.current?.pause();
       setPlaying(false);

@@ -424,4 +424,52 @@ describe('LISTENING-TAB-GUARD-1 (D-282): single-writer tab guard outside ExamRoo
     expect(roomTabB.container.querySelector('.listening-next-tab-notice')).toBeNull();
     expect(roomTabB.container.textContent).toContain(EXAM_ROOM_STRINGS_EN.otherTab);
   });
+
+  it('flushes a pending debounced answer with keepalive on unmount before releasing the guard', async () => {
+    const tabA = await mountTab(false);
+    const inputA = tabA.tab.getByLabelText('Answer 1') as HTMLInputElement;
+    fireEvent.change(inputA, { target: { value: 'departing-answer' } });
+    // Unmount immediately before the debounce timer fires (simulating client-side navigation away).
+    cleanup();
+    await flushMicrotasks();
+
+    // The pending answer must have been PATCHed to the server before the guard stopped.
+    expect(server.answers.get(1)).toBe('departing-answer');
+    const keepaliveCall = api.patchWith.mock.calls.find(
+      (call: any[]) => call[1]?.q_num === 1 && call[1]?.user_answer === 'departing-answer' && call[3]?.keepalive === true,
+    );
+    expect(keepaliveCall).toBeDefined();
+  });
+
+  it('refuses handover while Tab A has an outstanding submit request so Tab B cannot become writer underneath it', async () => {
+    const tabA = await mountTab(false);
+    const tabB = await mountTab(false);
+
+    let resolveSubmit!: (value: any) => void;
+    const submitPromise = new Promise<any>((resolve) => { resolveSubmit = resolve; });
+    const basePostWith = api.postWith.getMockImplementation();
+    api.postWith.mockImplementation(async (path: string, body: any, headers: any) => {
+      if (path.endsWith('/submit')) return submitPromise;
+      return basePostWith ? basePostWith(path, body, headers) : {};
+    });
+
+    // Tab A opens submit confirmation and confirms submission (now awaiting delayed /submit POST).
+    fireEvent.click(tabA.tab.getByRole('button', { name: 'Submit answers' }));
+    const dialog = tabA.tab.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit answers' }));
+    await flushMicrotasks();
+
+    // While Tab A's submit is in flight, Tab B attempts to take over.
+    fireEvent.click(tabB.tab.getByRole('button', { name: EXAM_ROOM_STRINGS_EN.useThisTab }));
+    await flushMicrotasks();
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+    // Handover must be refused: Tab B stays read-only/stuck and cannot edit while Tab A submits.
+    expect((tabB.tab.getByLabelText('Answer 1') as HTMLInputElement).disabled).toBe(true);
+    expect(tabB.container.querySelector('[data-room-tab-notice="stuck"]')).not.toBeNull();
+
+    // Finish Tab A submit cleanly.
+    resolveSubmit({ attempt_id: server.attemptId, score: 1, total: 2, band_estimate: 6.5, answers: [] });
+    await flushMicrotasks();
+  });
 });

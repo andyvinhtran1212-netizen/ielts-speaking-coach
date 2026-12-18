@@ -27,6 +27,7 @@ function actualHandler(file, name, scope) {
     closedElsewhereRef: { current: false },
     examRoomRef: { current: false },
     nonRoomCanSubmitRef: { current: () => true },
+    nonRoomSubmittingRef: { current: false },
     ...scope,
   };
   const source = readFileSync(new URL(files[file], import.meta.url), 'utf8');

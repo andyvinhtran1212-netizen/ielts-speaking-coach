@@ -43,12 +43,14 @@ export function useListeningTabGuard({
   flush,
   reloadFromServer,
   onLoseWriteRight,
+  onBeforeStop,
 }: {
   enabled: boolean;
   attemptKey: string;
   flush: () => Promise<{ secured: boolean; unsaved?: number }>;
   reloadFromServer: () => Promise<unknown>;
   onLoseWriteRight?: () => void;
+  onBeforeStop?: () => Promise<unknown> | void;
 }) {
   const active = Boolean(enabled && attemptKey);
   const [state, setState] = useState<ListeningTabState>(active ? 'pending' : 'unsupported');
@@ -62,6 +64,8 @@ export function useListeningTabGuard({
   reloadRef.current = reloadFromServer;
   const loseRef = useRef(onLoseWriteRight);
   loseRef.current = onLoseWriteRight;
+  const beforeStopRef = useRef(onBeforeStop);
+  beforeStopRef.current = onBeforeStop;
 
   const stopNow = useCallback(async () => {
     const current = controllerRef.current;
@@ -112,15 +116,22 @@ export function useListeningTabGuard({
     setRefused(controller.refused);
     return () => {
       const wasActive = controllerRef.current === controller;
-      if (wasActive) controllerRef.current = null;
-      controller.stop();
-      if (wasActive && hadActiveLockRef.current) {
-        hadActiveLockRef.current = false;
-        setReleasingToExamRoom(true);
-        Promise.resolve().then(() => Promise.resolve()).then(() => {
-          setReleasingToExamRoom(false);
-        });
+      const finishStop = () => {
+        if (controllerRef.current === controller) controllerRef.current = null;
+        controller.stop();
+        if (wasActive && hadActiveLockRef.current) {
+          hadActiveLockRef.current = false;
+          setReleasingToExamRoom(true);
+          Promise.resolve().then(() => Promise.resolve()).then(() => {
+            setReleasingToExamRoom(false);
+          });
+        }
+      };
+      if (wasActive && controller.canPersist() && beforeStopRef.current) {
+        void Promise.resolve(beforeStopRef.current()).catch(() => {}).finally(finishStop);
+        return;
       }
+      finishStop();
     };
   }, [active, attemptKey]);
 
