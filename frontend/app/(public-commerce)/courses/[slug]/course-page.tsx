@@ -22,7 +22,16 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchContentVisibleUntil, fetchCourseForViewer } from '@/lib/commerce-client';
 import {
-  carryOverSentence, courseRowLabel, courseRowState, creditScopeText, enrollHref, formatViDate, formatVnd, internalHref, orderHref,
+  ORDERS_PAUSED_MESSAGE,
+  carryOverSentence,
+  courseRowLabel,
+  courseRowState,
+  creditScopeText,
+  enrollHref,
+  formatViDate,
+  formatVnd,
+  internalHref,
+  orderHref,
 } from '@/lib/commerce-model.mjs';
 import type { CourseChapter, CourseDetail } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
@@ -32,6 +41,7 @@ import styles from './course.module.css';
 
 /** Where "Vào học" goes once `/course` is live, with `/home` fallback. */
 const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
+const CONTACT_HREF = liveHref({ href: '/contact', today: null });
 const CONTINUE_PAYMENT = 'Tiếp tục thanh toán';
 const PAY_NOTE = 'Thanh toán bằng chuyển khoản, mở khoá sau khi xác nhận.';
 const PANEL_ID = 'dang-ky';
@@ -136,17 +146,23 @@ function WhatYouGet({ course }: { course: CourseDetail }) {
 
 type Primary = { label: string; href: string } | null;
 
-function primaryAction(course: CourseDetail, state: PanelState, signedIn: boolean): Primary {
+function primaryAction(
+  course: CourseDetail,
+  state: PanelState,
+  signedIn: boolean,
+  ordersOpen?: boolean | null,
+): Primary {
   switch (state) {
     case 'open':
+      if (ordersOpen === false) return null;
       return { label: accessActionLabel('can_enroll') ?? COURSE_ACCESS_ACTIONS.enroll, href: enrollHref(course.slug, signedIn) };
     case 'open_order':
       return { label: CONTINUE_PAYMENT, href: orderHref(course.viewer.open_order_code ?? '') };
     case 'learning':
       return { label: accessActionLabel('enrolled') ?? COURSE_ACCESS_ACTIONS.continue, href: LEARN_HREF };
     case 'expired':
-      // Only while the course takes enrolments (CR #2623): otherwise there is nothing to sign up for.
-      if (course.status !== 'open') return null;
+      // Only while the course takes enrolments (CR #2623, D-269): otherwise there is nothing to sign up for.
+      if (course.status !== 'open' || ordersOpen === false) return null;
       return { label: accessActionLabel('expired') ?? COURSE_ACCESS_ACTIONS.renew, href: enrollHref(course.slug, signedIn) };
     default:
       return null;
@@ -154,19 +170,24 @@ function primaryAction(course: CourseDetail, state: PanelState, signedIn: boolea
 }
 
 function RegistrationPanel({
-  course, state, signedIn, visibleUntil, onAlertAvailabilityChange,
+  course, state, signedIn, visibleUntil, ordersOpen, onAlertAvailabilityChange,
 }: {
   course: CourseDetail;
   state: PanelState;
   signedIn: boolean;
   visibleUntil: string | null;
+  ordersOpen?: boolean | null;
   onAlertAvailabilityChange: (unavailable: boolean) => void;
 }) {
-  const primary = primaryAction(course, state, signedIn);
+  const ordersPaused = ordersOpen === false;
+  const primary = primaryAction(course, state, signedIn, ordersOpen);
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
   const preview = state === 'upcoming' ? null : firstPreviewHref(course);
-  const label = state === 'open_order' ? courseRowLabel({ status: course.status, viewer: null }) : courseRowLabel(course);
+  const label = state === 'open_order'
+    ? courseRowLabel({ status: course.status, viewer: null }, { ordersOpen })
+    : courseRowLabel(course, { ordersOpen });
   const badge = state === 'open_order' ? 'open' : state;
+  const showPausedBlock = ordersPaused && (state === 'open' || (state === 'expired' && course.status === 'open'));
 
   return (
     <aside className={styles.panel} id={PANEL_ID} aria-label="Đăng ký khoá học">
@@ -183,20 +204,35 @@ function RegistrationPanel({
         </div>
       ) : null}
 
-      {state === 'upcoming' || (state === 'expired' && !primary) ? (
+      {showPausedBlock ? (
+        <>
+          <p className={styles.note}>{ORDERS_PAUSED_MESSAGE}</p>
+          {CONTACT_HREF ? (
+            <div className={styles.primary}>
+              <Button href={CONTACT_HREF} variant="secondary">Liên hệ</Button>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
+      {state === 'upcoming' || (state === 'expired' && course.status !== 'open') ? (
         <OpenAlertToggle slug={course.slug} variant="page" onAvailabilityChange={onAlertAvailabilityChange} />
       ) : null}
 
       {state === 'expired' ? (
         <>
-          {primary ? <p className={styles.note}>{carryOverSentence(course)}</p> : <p className={styles.note}>Khoá này hiện chưa mở đăng ký lại.</p>}
+          {primary ? (
+            <p className={styles.note}>{carryOverSentence(course)}</p>
+          ) : course.status !== 'open' ? (
+            <p className={styles.note}>Khoá này hiện chưa mở đăng ký lại.</p>
+          ) : null}
           {visibleUntil ? (
             <p className={styles.note}>Bài đã nộp và nhận xét vẫn xem được trong Tiến độ đến {visibleUntil}.</p>
           ) : null}
         </>
       ) : null}
 
-      {state === 'learning' && course.viewer?.can_renew ? (
+      {state === 'learning' && course.viewer?.can_renew && !ordersPaused ? (
         <div className={styles.renew}>
           <a href={enrollHref(course.slug, signedIn)}>{COURSE_ACCESS_ACTIONS.renew}</a>
           <p className={styles.note}>{carryOverSentence(course)}</p>
@@ -222,14 +258,22 @@ function RegistrationPanel({
 
 /** Below 1024px the panel's one action sits in a bar at the bottom (CSS decides which is shown). */
 function BottomBar({
-  course, state, signedIn, alertUnavailable,
-}: { course: CourseDetail; state: PanelState; signedIn: boolean; alertUnavailable: boolean }) {
+  course, state, signedIn, alertUnavailable, ordersOpen,
+}: {
+  course: CourseDetail;
+  state: PanelState;
+  signedIn: boolean;
+  alertUnavailable: boolean;
+  ordersOpen?: boolean | null;
+}) {
   const primary = state === 'upcoming'
     ? (alertUnavailable ? null : { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` })
-    : primaryAction(course, state, signedIn);
-  const fee = state === 'open' ? formatVnd(course.tuition_vnd) : null;
+    : primaryAction(course, state, signedIn, ordersOpen);
+  const fee = state === 'open' && ordersOpen !== false ? formatVnd(course.tuition_vnd) : null;
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
-  const label = state === 'open_order' ? courseRowLabel({ status: course.status, viewer: null }) : courseRowLabel(course);
+  const label = state === 'open_order'
+    ? courseRowLabel({ status: course.status, viewer: null }, { ordersOpen })
+    : courseRowLabel(course, { ordersOpen });
   return (
     <div className={styles.bar} data-course-bar="">
       <div className={styles.barText}>
@@ -377,7 +421,13 @@ function Faq({ course }: { course: CourseDetail }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────
 
-export function CoursePage({ course: initial }: { course: CourseDetail }) {
+export function CoursePage({
+  course: initial,
+  ordersOpen = null,
+}: {
+  course: CourseDetail;
+  ordersOpen?: boolean | null;
+}) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
@@ -463,10 +513,17 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
           state={state}
           signedIn={signedIn}
           visibleUntil={visibleUntil}
+          ordersOpen={ordersOpen}
           onAlertAvailabilityChange={setAlertUnavailable}
         />
       </div>
-      <BottomBar course={course} state={state} signedIn={signedIn} alertUnavailable={alertUnavailable} />
+      <BottomBar
+        course={course}
+        state={state}
+        signedIn={signedIn}
+        alertUnavailable={alertUnavailable}
+        ordersOpen={ordersOpen}
+      />
     </div>
   );
 }
