@@ -30,9 +30,11 @@ import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { createEnrollmentOrder, fetchCourseForViewer } from '@/lib/commerce-client';
 import {
+  COURSE_ROW_LABELS,
   ORDERS_PAUSED_LABEL,
   ORDERS_PAUSED_MESSAGE,
   carryOverSentence,
+  courseRowLabel,
   courseRowState,
   enrollErrorView,
   enrollHref,
@@ -255,12 +257,23 @@ function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
   const courseHref = `/courses/${encodeURIComponent(initial.slug)}`;
 
   if (blocked) {
+    const blockedLabel = blocked === 'learning'
+      ? courseRowLabel(course)
+      : course.status === 'coming_soon'
+        ? COURSE_ROW_LABELS.upcoming
+        : COURSE_ROW_LABELS.closed;
+    const blockedTitle = blocked === 'learning'
+      ? 'Bạn đang học khoá này'
+      : course.status === 'coming_soon'
+        ? 'Khoá này sắp mở đăng ký'
+        : 'Khoá này đang tạm đóng đăng ký';
     return (
       <div className={styles.page}>
         {crumb}
         <PageState
           kind="empty"
-          title={blocked === 'learning' ? 'Bạn đang học khoá này' : 'Khoá này chưa mở đăng ký'}
+          label={blockedLabel}
+          title={blockedTitle}
           body={blocked === 'learning'
             ? 'Bạn đăng ký lại được khi khoá gần hết hạn.'
             : 'Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.'}
