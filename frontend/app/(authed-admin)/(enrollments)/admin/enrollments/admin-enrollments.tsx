@@ -157,7 +157,10 @@ export function AdminEnrollments() {
   const workspaceListSeqRef = useRef(0);
   const workspaceListAbortRef = useRef<AbortController | null>(null);
   const refreshSeqRef = useRef(0);
-  const refreshDetailAbortRef = useRef<AbortController | null>(null);
+  const detailReqCounterRef = useRef(0);
+  const activeLoadDetailRef = useRef<{ orderId: string; seq: number; reqSeq: number } | null>(null);
+  const committedDetailReqRef = useRef<{ orderId: string; reqSeq: number } | null>(null);
+  const refreshDetailMetaRef = useRef<{ orderId: string; reqSeq: number; ac: AbortController } | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
   const pendingConfirmedBannersRef = useRef<string[]>([]);
   const bannerEpochRef = useRef(0);
@@ -195,8 +198,9 @@ export function AdminEnrollments() {
       mountedRef.current = false;
       workspaceListAbortRef.current?.abort();
       workspaceListAbortRef.current = null;
-      refreshDetailAbortRef.current?.abort();
-      refreshDetailAbortRef.current = null;
+      refreshDetailMetaRef.current?.ac.abort();
+      refreshDetailMetaRef.current = null;
+      activeLoadDetailRef.current = null;
       loadMoreAbortRef.current?.abort();
       loadMoreAbortRef.current = null;
       verifyAbortRef.current?.abort();
@@ -441,9 +445,11 @@ export function AdminEnrollments() {
     async (
       orderId: string,
       signal?: AbortSignal,
-      opts: { deferConfirmRefresh?: boolean } = {},
+      opts: { deferConfirmRefresh?: boolean; reqSeq?: number } = {},
     ): Promise<LoadDetailOutcome> => {
       const seq = ++detailSeqRef.current;
+      const reqSeq = opts.reqSeq ?? ++detailReqCounterRef.current;
+      activeLoadDetailRef.current = { orderId, seq, reqSeq };
       setDetailLoading(true);
       setDetailError(null);
       try {
@@ -451,7 +457,11 @@ export function AdminEnrollments() {
         if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
           return { status: 'superseded', confirmedPending: null };
         }
+        if (activeLoadDetailRef.current?.seq === seq) {
+          activeLoadDetailRef.current = null;
+        }
         if (!next || next.id !== orderId) {
+          committedDetailReqRef.current = null;
           setDetail(null);
           setDetailError({
             kind: 'error',
@@ -482,7 +492,14 @@ export function AdminEnrollments() {
             setDialogError(null);
           }
         }
-        setDetail(next);
+        const committed = committedDetailReqRef.current;
+        if (
+          selectedIdRef.current === orderId &&
+          (!committed || committed.orderId !== orderId || reqSeq >= committed.reqSeq)
+        ) {
+          committedDetailReqRef.current = { orderId, reqSeq };
+          setDetail(next);
+        }
         setDetailLoading(false);
         if (confirmedPending && !opts.deferConfirmRefresh) {
           void runCountsAndOrdersPass({ keepExistingRows: true });
@@ -492,11 +509,24 @@ export function AdminEnrollments() {
         if (!mountedRef.current || signal?.aborted || seq !== detailSeqRef.current) {
           return { status: 'superseded', confirmedPending: null };
         }
+        if (activeLoadDetailRef.current?.seq === seq) {
+          activeLoadDetailRef.current = null;
+        }
+        const committed = committedDetailReqRef.current;
+        if (committed && committed.orderId === orderId && committed.reqSeq > reqSeq) {
+          setDetailLoading(false);
+          return { status: 'superseded', confirmedPending: null };
+        }
         const { text } = adminOrderErrorText(caught, 'tải chi tiết đơn');
+        committedDetailReqRef.current = null;
         setDetail(null);
         setDetailError({ kind: 'error', text });
         setDetailLoading(false);
         return { status: 'error', confirmedPending: null };
+      } finally {
+        if (activeLoadDetailRef.current?.seq === seq) {
+          activeLoadDetailRef.current = null;
+        }
       }
     },
     [enqueueConfirmedBanner, runCountsAndOrdersPass],
@@ -521,10 +551,15 @@ export function AdminEnrollments() {
 
   useEffect(() => {
     if (!apiReady || !selectedId) {
+      committedDetailReqRef.current = null;
+      activeLoadDetailRef.current = null;
       setDetail(null);
       setDetailError(null);
       setDetailLoading(false);
       return;
+    }
+    if (committedDetailReqRef.current && committedDetailReqRef.current.orderId !== selectedId) {
+      committedDetailReqRef.current = null;
     }
     const ac = new AbortController();
     void loadDetail(selectedId, ac.signal);
@@ -541,22 +576,28 @@ export function AdminEnrollments() {
       if (successText) {
         enqueueConfirmedBanner(successText);
       }
+      const bannerEpochAtRefreshStart = bannerEpochRef.current;
       workspaceListSeqRef.current += 1;
       workspaceListAbortRef.current?.abort();
       workspaceListAbortRef.current = null;
-      refreshDetailAbortRef.current?.abort();
+      refreshDetailMetaRef.current?.ac.abort();
+      refreshDetailMetaRef.current = null;
       let detailOutcome: LoadDetailOutcome = { status: 'ok', confirmedPending: null };
       if (targetOrderId) {
         const detailAc = new AbortController();
-        refreshDetailAbortRef.current = detailAc;
-        detailOutcome = await loadDetail(targetOrderId, detailAc.signal, { deferConfirmRefresh: true });
-        if (refreshDetailAbortRef.current === detailAc) {
-          refreshDetailAbortRef.current = null;
+        const detailReqSeq = ++detailReqCounterRef.current;
+        refreshDetailMetaRef.current = { orderId: targetOrderId, reqSeq: detailReqSeq, ac: detailAc };
+        detailOutcome = await loadDetail(targetOrderId, detailAc.signal, {
+          deferConfirmRefresh: true,
+          reqSeq: detailReqSeq,
+        });
+        if (refreshDetailMetaRef.current?.ac === detailAc) {
+          refreshDetailMetaRef.current = null;
         }
       }
       if (!mountedRef.current) return 'superseded';
       if (rSeq !== refreshSeqRef.current) {
-        if (detailOutcome.confirmedPending && refreshDetailAbortRef.current === null) {
+        if (detailOutcome.confirmedPending && refreshDetailMetaRef.current === null) {
           const sameLoadedQuery =
             loadedQueryRef.current === queryKeyFor(activeFilterRef.current, activeSearchRef.current);
           void runCountsAndOrdersPass({ keepExistingRows: sameLoadedQuery });
@@ -565,7 +606,8 @@ export function AdminEnrollments() {
       }
       await runCountsAndOrdersPass({
         keepExistingRows: true,
-        preserveExistingBanner: Boolean(opts.preserveBanner),
+        preserveExistingBanner:
+          Boolean(opts.preserveBanner) || bannerEpochRef.current !== bannerEpochAtRefreshStart,
       });
       return detailOutcome.status;
     },
@@ -634,6 +676,9 @@ export function AdminEnrollments() {
   }
 
   function selectOrder(id: string) {
+    if (selectedIdRef.current !== id) {
+      committedDetailReqRef.current = null;
+    }
     selectionRevisionRef.current += 1;
     selectedIdRef.current = id;
     setSelectedId(id);
@@ -699,7 +744,7 @@ export function AdminEnrollments() {
     dialogVerifyingRef.current = true;
     setDialogVerifying(true);
     const { order: targetOrder, submission, successText } = target;
-    const detailSeqAtStart = detailSeqRef.current;
+    const verifyReqSeq = ++detailReqCounterRef.current;
     try {
       const fresh = await getEnrollmentOrder(targetOrder.id, ac.signal);
       if (!mountedRef.current || ac.signal.aborted) return;
@@ -710,16 +755,36 @@ export function AdminEnrollments() {
         });
         return;
       }
-      if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
-        refreshSeqRef.current += 1;
-        refreshDetailAbortRef.current?.abort();
-        refreshDetailAbortRef.current = null;
-        if (selectedIdRef.current === targetOrder.id) {
-          detailSeqRef.current += 1;
+      const commitVerifiedDetailIfNewer = () => {
+        if (selectedIdRef.current !== targetOrder.id) return;
+        const committed = committedDetailReqRef.current;
+        if (!committed || committed.orderId !== targetOrder.id || verifyReqSeq >= committed.reqSeq) {
+          committedDetailReqRef.current = { orderId: targetOrder.id, reqSeq: verifyReqSeq };
           setDetail(fresh);
           setDetailError(null);
+        }
+        const activeLoad = activeLoadDetailRef.current;
+        const newerLoadStillPending =
+          activeLoad !== null &&
+          activeLoad.orderId === targetOrder.id &&
+          activeLoad.reqSeq > verifyReqSeq;
+        if (!newerLoadStillPending) {
+          detailSeqRef.current += 1;
+          activeLoadDetailRef.current = null;
           setDetailLoading(false);
         }
+      };
+      if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
+        if (
+          refreshDetailMetaRef.current &&
+          refreshDetailMetaRef.current.orderId === targetOrder.id &&
+          refreshDetailMetaRef.current.reqSeq < verifyReqSeq
+        ) {
+          refreshSeqRef.current += 1;
+          refreshDetailMetaRef.current.ac.abort();
+          refreshDetailMetaRef.current = null;
+        }
+        commitVerifiedDetailIfNewer();
         ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
         enqueueConfirmedBanner(successText);
         activeDialogAmbiguousTargetRef.current = null;
@@ -741,12 +806,7 @@ export function AdminEnrollments() {
         }
         return;
       }
-      if (selectedIdRef.current === targetOrder.id && detailSeqRef.current === detailSeqAtStart) {
-        detailSeqRef.current += 1;
-        setDetail(fresh);
-        setDetailError(null);
-        setDetailLoading(false);
-      }
+      commitVerifiedDetailIfNewer();
       void runCountsAndOrdersPass({
         keepExistingRows: true,
         preserveExistingBanner: true,

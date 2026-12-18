@@ -2088,4 +2088,170 @@ describe('AdminEnrollments', () => {
       chromeEl.remove();
     }
   });
+
+  it('does not abort selected order B refreshWorkspace when order A confirms via Kiểm tra lại, and preserves A banner after B finishes loading (R2-M1)', async () => {
+    let failOrder1VerifyOnce = false;
+    let holdOrder2RefreshDetail = false;
+    let resolveOrder2RefreshDetail!: (detail: AdminOrderDetail) => void;
+    let order2RefreshSignal: AbortSignal | undefined;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}` && failOrder1VerifyOnce) {
+        failOrder1VerifyOnce = false;
+        return Promise.reject({ status: 503, detail: 'Read timeout' });
+      }
+      if (path === `/admin/enrollment-orders/${ORDER_2_ID}` && holdOrder2RefreshDetail) {
+        holdOrder2RefreshDetail = false;
+        order2RefreshSignal = opts?.signal;
+        return new Promise<AdminOrderDetail>((resolve) => {
+          resolveOrder2RefreshDetail = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    await screen.findByRole('button', { name: 'AVER-AB12CD' });
+    fireEvent.click(filterButton(/Tất cả/i));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tải thêm' }));
+    const rowBBtn = await screen.findByRole('button', { name: 'AVER-EF34GH' });
+
+    // 1) Ambiguous 503 on ORDER_1_ID confirm + failed initial verify so locked dialog stays open with "Kiểm tra lại".
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Upstream timeout' });
+    failOrder1VerifyOnce = true;
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    const retryVerifyBtn = await within(dialog).findByRole('button', { name: 'Kiểm tra lại' });
+
+    // 2) Switch selection behind the dialog to ORDER_2_ID and trigger "Làm mới" on ORDER_2_ID while holding ORDER_2_ID's loadDetail.
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    holdOrder2RefreshDetail = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(typeof resolveOrder2RefreshDetail).toBe('function');
+    });
+    expect(screen.getByText('Đang tải chi tiết đơn…')).toBeTruthy();
+
+    // 3) Server commits ORDER_1_ID confirm; admin clicks "Kiểm tra lại" on ORDER_1_ID dialog.
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'confirmed',
+        confirmed_at: '2026-12-15T06:00:00Z',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:00:00Z',
+            action: 'confirm',
+            from_status: 'transfer_reported',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
+    );
+    fireEvent.click(retryVerifyBtn);
+
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    // ORDER_2_ID's in-flight loadDetail was NOT aborted!
+    expect(order2RefreshSignal?.aborted).toBe(false);
+
+    // 4) Resolve ORDER_2_ID's loadDetail -> ORDER_2_ID exits loading cleanly and preserves ORDER_1_ID's confirmation banner.
+    resolveOrder2RefreshDetail(detailsById[ORDER_2_ID]);
+    await waitFor(() => {
+      expect(screen.queryByText('Đang tải chi tiết đơn…')).toBeNull();
+    });
+    expect(screen.getByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    expect(screen.getByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+  });
+
+  it('prevents a slow verifyOrderAfterAmbiguousOutcome response from overwriting a newer detail snapshot requested after verify started (R2-M2)', async () => {
+    let holdNextOrder1Get = false;
+    let resolveSlowVerifyGet!: (detail: AdminOrderDetail) => void;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}` && holdNextOrder1Get) {
+        holdNextOrder1Get = false;
+        return new Promise<AdminOrderDetail>((resolve) => {
+          resolveSlowVerifyGet = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    const origOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByRole('heading', { name: 'AVER-AB12CD' })).toBeTruthy();
+
+    // 1) Submit "Hỏi thêm" -> 503 ambiguous error -> automatic verifyOrderAfterAmbiguousOutcome starts FIRST and hangs.
+    fireEvent.click(screen.getByRole('button', { name: 'Hỏi thêm' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Loại vấn đề/i), { target: { value: 'not_found' } });
+    fireEvent.change(within(dialog).getByLabelText(/Lời nhắn gửi học viên/i), {
+      target: { value: 'Chưa thấy giao dịch trên sao kê.' },
+    });
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Gateway timeout' });
+    holdNextOrder1Get = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
+    await waitFor(() => {
+      expect(typeof resolveSlowVerifyGet).toBe('function');
+    });
+
+    const verifyNeedsInfoSnapshot = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'needs_info',
+        info_kind: 'not_found',
+        admin_message: 'Chưa thấy giao dịch trên sao kê.',
+        learner_note: 'Em da CK qua VCB',
+      }),
+      {
+        events: [
+          ...origOrder1.events,
+          {
+            at: '2026-12-15T06:05:00Z',
+            action: 'request_info',
+            from_status: 'transfer_reported',
+            to_status: 'needs_info',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: 'not_found',
+          },
+        ],
+      },
+    );
+
+    // 2) Before slow verify resolves, learner replies with a newer supplement and a newer "Làm mới" (born AFTER verify) loads it:
+    const newerSupplementSnapshot = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'transfer_reported',
+        learner_note: 'Em da chuyen bu 200k',
+      }),
+    );
+    detailsById[ORDER_1_ID] = newerSupplementSnapshot;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới', hidden: true }));
+    expect(await screen.findByText('Em da chuyen bu 200k')).toBeTruthy();
+
+    // 3) Now the older verify GET finally resolves with its stale needs_info snapshot:
+    // It confirms the pending request_info lock and announces the banner, WITHOUT overwriting the newer supplement detail!
+    resolveSlowVerifyGet(verifyNeedsInfoSnapshot);
+    expect(await screen.findByText('Đã gửi yêu cầu bổ sung cho đơn AVER-AB12CD.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
+  });
 });
