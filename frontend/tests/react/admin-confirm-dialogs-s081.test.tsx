@@ -257,7 +257,7 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
 
     render(<AdminVocabStats />);
     const input = await screen.findByLabelText('User ID');
-    await screen.findByText('Users enabled');
+    await screen.findByText('Người dùng đã bật');
 
     fireEvent.change(input, { target: { value: 'invalid-uuid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tắt Vocab' }));

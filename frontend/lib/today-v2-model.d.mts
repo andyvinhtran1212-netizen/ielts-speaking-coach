@@ -65,3 +65,5 @@ export function noCourseLead(routes: {
   practice: boolean;
   library: boolean;
 }): string | null;
+export function hasAssignedWork(today: Today | null | undefined): boolean;
+export function emptyDay(today: Today | null | undefined): boolean;

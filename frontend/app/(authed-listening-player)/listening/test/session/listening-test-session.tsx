@@ -35,6 +35,7 @@ import {
   normalizeListeningTest,
   validListeningQNum,
 } from '@/lib/listening-test-controller.mjs';
+import { clockOffsetMs } from '@/lib/server-clock.mjs';
 import {
   addDivergence, classifyLeaseError, conflictIsHarmless, guardedSaveBody, leaseBody, planInitialLeaseRetry, planLeaseReplay,
   removeDivergence, renewIntervalMs, resolveDivergence,
@@ -61,7 +62,7 @@ import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from 
 type ListeningPhase = 'loading' | 'error' | 'prestart' | 'inprogress' | 'submitting' | 'capture' | 'results' | 'sealed';
 type AnswerMap = Map<number, string>;
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
-type Attempt = { attempt_id: string; started_at: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
+type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
 type Divergence = { q: number; stored: string | null; pending: string };
 type ListeningTest = any;
 
@@ -700,6 +701,7 @@ export function ListeningTestSession() {
   const coordinatorRef = useRef<any>(null);
   const collectionFrozenRef = useRef(false);
   const bootKeyRef = useRef<string | null>(null);
+  const clockOffsetMsRef = useRef(0);
   const autoEnteredMockRef = useRef(false);
   const audioDialogRef = useRef<HTMLElement>(null);
   const audioPlayRef = useRef<HTMLButtonElement>(null);
@@ -782,16 +784,27 @@ export function ListeningTestSession() {
     if (!params) return;
     const ready = await whenGlobalReady(() => !!window.api?.get, 'window.api (Listening test)');
     if (!ready) throw new Error('Unable to connect. Please try again.');
-    const [testPayload, resumePayload] = params.adminPreview
+    const readInProgress = async () => {
+      const sentAt = Date.now();
+      const payload = await window.api.get(resumePath(params));
+      const receivedAt = Date.now();
+      return { payload, sentAt, receivedAt };
+    };
+    const [testPayload, resumeSample] = params.adminPreview
       ? [await window.api.get(`/admin/listening/tests/${encodeURIComponent(params.testId)}/player-preview`), null]
       : await Promise.all([
         window.api.get(withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [
           ['class_item', params.classItem], ['sitting_id', params.sittingId],
         ])),
-        window.api.get(resumePath(params)),
+        readInProgress(),
       ]);
     const normalizedTest = normalizeListeningTest(testPayload);
-    const normalizedAttempt = normalizeListeningResume(resumePayload);
+    const normalizedAttempt = normalizeListeningResume(resumeSample?.payload);
+    if (normalizedAttempt && resumeSample) {
+      clockOffsetMsRef.current = clockOffsetMs(
+        normalizedAttempt.server_now, resumeSample.sentAt, resumeSample.receivedAt, clockOffsetMsRef.current,
+      );
+    }
     const firstSection = Number(normalizedTest.sections[0]?.section_num || 1);
     const firstQuestion = Number(listeningQuestions(normalizedTest)[0]?.question?.q_num || 0);
     setTestData(normalizedTest);
@@ -849,6 +862,7 @@ export function ListeningTestSession() {
     const key = `${params.testId}:${params.classItem || ''}:${params.sittingId || ''}:${user.id}`;
     if (bootKeyRef.current === key) return;
     bootKeyRef.current = key;
+    clockOffsetMsRef.current = 0;
     void bootWithRecovery();
   }, [bootWithRecovery, params, status, user?.id]);
 
@@ -889,10 +903,13 @@ export function ListeningTestSession() {
     }
     // FR-004: only a fresh read of exactly this attempt is the canonical answer set.
     // An empty or foreign reply is never replayed against and never deletes the copy.
+    const sentAt = Date.now();
     const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const receivedAt = Date.now();
     if (stale()) throw new LeaseStale();
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== target.attempt_id) throw new Error('lease-readback-unverified');
+    clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
     // 404 is "legacy" only for an attempt the server never marked guarded.
     if ((notFound || !token) && (target.write_guarded || canonical.write_guarded)) throw new Error('lease-unavailable-for-guarded-attempt');
     const stored = listeningAnswersFromRows(canonical.answers);
@@ -1154,7 +1171,7 @@ export function ListeningTestSession() {
       return hook.sectionElapsedSeconds('listening');
     }
     if (nextTest && !isPracticeListeningTest(nextTest)) {
-      return listeningResumeOffsetSeconds(nextAttempt.started_at);
+      return listeningResumeOffsetSeconds(nextAttempt.started_at, Date.now(), clockOffsetMsRef.current);
     }
     return null;
   }, [params?.sittingId]);
@@ -1251,12 +1268,21 @@ export function ListeningTestSession() {
       }, (headers: Record<string, string>) => window.api.postWith(path, body, headers));
       const affinity = await claimNextRenderer(String(started.attempt_id));
       if (!affinity) return;
-      const [resumePayload, testPayload] = await Promise.all([
-        window.api.get(resumePath(params)),
+      const readInProgress = async () => {
+        const sentAt = Date.now();
+        const payload = await window.api.get(resumePath(params));
+        const receivedAt = Date.now();
+        return { payload, sentAt, receivedAt };
+      };
+      const [resumeSample, testPayload] = await Promise.all([
+        readInProgress(),
         window.api.get(withQuery(`/api/listening/tests/${encodeURIComponent(params.testId)}`, [['class_item', params.classItem], ['sitting_id', params.sittingId]])),
       ]);
-      const canonical = normalizeListeningResume(resumePayload);
+      const canonical = normalizeListeningResume(resumeSample.payload);
       if (!canonical || canonical.attempt_id !== String(started.attempt_id)) throw new Error('Unable to confirm the new attempt.');
+      clockOffsetMsRef.current = clockOffsetMs(
+        canonical.server_now, resumeSample.sentAt, resumeSample.receivedAt, clockOffsetMsRef.current,
+      );
       const confirmedTest = normalizeListeningTest(testPayload);
       setTestData(confirmedTest); setAdmissionRequired(false);
       const ownedAttempt = { ...canonical, renderer_affinity: affinity };
@@ -1722,7 +1748,9 @@ export function ListeningTestSession() {
     }
     if (!Object.keys(entries).length) return true;
     const started = Date.parse(attempt.started_at);
-    const expiresAt = localCopyExpiry({ deadline: Number.isFinite(started) ? started + ROOM_RESUME_WINDOW_MS : null });
+    const expiresAt = localCopyExpiry({
+      deadline: Number.isFinite(started) ? started + ROOM_RESUME_WINDOW_MS - clockOffsetMsRef.current : null,
+    });
     return writeLocalCopy(roomStorage(), { ...roomScope, answers: entries as any, expiresAt });
   }, [attempt, roomScope]);
 
@@ -1838,9 +1866,12 @@ export function ListeningTestSession() {
   // FR-015: a read-only tab reloads the canonical answers and stays silent.
   const reloadRoomFromServer = useCallback(async () => {
     if (!params || !attempt) return;
+    const sentAt = Date.now();
     const payload = await window.api.getWith<any>(resumePath(params), {}, { noRedirect: true });
+    const receivedAt = Date.now();
     const canonical = normalizeListeningResume(payload);
     if (!canonical || canonical.attempt_id !== attempt.attempt_id) return;
+    clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
     const restored = listeningAnswersFromRows(canonical.answers);
     if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
     ackedRef.current = new Map(restored);

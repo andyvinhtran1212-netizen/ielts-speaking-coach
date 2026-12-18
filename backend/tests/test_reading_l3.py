@@ -12,6 +12,7 @@ DB + auth patched (no real DB), matching test_reading_l1 / test_reading_l2.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -675,7 +676,10 @@ def test_l3_boot_returns_test_and_resume_payload_without_answer_keys():
     assert body["test"]["questions"][0]["passage_order"] == 1
     assert all("answer" not in q for q in body["test"]["questions"])
     assert all("explanation" not in q for q in body["test"]["questions"])
-    assert body["in_progress"] == {
+    in_progress = dict(body["in_progress"])
+    server_now = datetime.fromisoformat(in_progress.pop("server_now"))
+    assert server_now.tzinfo == timezone.utc
+    assert in_progress == {
         "attempt_purpose": None,
         "mock_sitting_id": None,
         "paper_revision": None,

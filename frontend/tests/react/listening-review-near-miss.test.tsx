@@ -112,6 +112,43 @@ describe('ListeningReviewWorkspace near-miss spelling UI (D-105)', () => {
     expect(view.container.querySelectorAll('.lr-card__near-miss')).toHaveLength(2);
   });
 
+  it('shows web-only near-miss notice without claiming IELTS rules for one_letter yogurt/yoghurt (D-228)', async () => {
+    getWith.mockImplementation(async (path: string) => {
+      if (path.includes('/review')) {
+        return buildPayload({
+          score: 0,
+          max_score: 1,
+          review: [
+            {
+              q_num: 1,
+              correct: false,
+              user_answer: 'yogurt',
+              expected: 'yoghurt',
+              alternatives: [],
+              question_type: 'dictation_gap_fill',
+              section: '1',
+            },
+          ],
+        });
+      }
+      return { items: [] };
+    });
+
+    const view = render(<ListeningReviewWorkspace />);
+    const summary = await screen.findByText(/1 câu viết gần giống đáp án — kiểm lại chính tả và nghe lại/);
+    expect(summary).toBeTruthy();
+
+    const card = view.container.querySelector('#listening-review-q-1') as HTMLElement;
+    expect(card.dataset.correct).toBe('false');
+    expect(within(card).getByText('✗ Sai')).toBeTruthy();
+
+    const note = within(card).getByRole('note');
+    expect(note.textContent).toBe('Gần giống đáp án. Câu này chưa khớp đáp án của bài trên web.');
+    expect(note.textContent).not.toMatch(/IELTS/i);
+    expect(note.textContent).not.toContain('vẫn tính sai');
+    expect(view.container.querySelector('.lr-summary')?.textContent).toContain('0/1 câu');
+  });
+
   it('hides near-miss summary and badges in admin preview mode', async () => {
     getWith.mockImplementation(async (path: string) => {
       if (path.includes('/preview')) return buildPayload({ preview: true, attempt_id: null, score: null });

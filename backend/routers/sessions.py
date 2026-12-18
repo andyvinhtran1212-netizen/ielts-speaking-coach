@@ -893,8 +893,8 @@ async def list_sessions(
     # endpoint stays backwards-compatible when the caller passes none of them.
     search: Optional[str] = Query(default=None, max_length=200, description="Substring match on sessions.topic (ILIKE)."),
     sort: str = Query(default="newest", pattern="^(newest|oldest|score_desc|score_asc)$"),
-    date_from: Optional[str] = Query(default=None, description="ISO date/datetime; sessions.started_at >= date_from"),
-    date_to: Optional[str] = Query(default=None,   description="ISO date/datetime; sessions.started_at <= date_to"),
+    date_from: Optional[str] = Query(default=None, description="ISO date (YYYY-MM-DD, Vietnam 00:00:00+07:00) or ISO-8601 datetime; sessions.started_at >= bound"),
+    date_to: Optional[str] = Query(default=None,   description="ISO date (YYYY-MM-DD, exclusive < next Vietnam midnight) or ISO-8601 datetime (inclusive <=)"),
     page: Optional[int] = Query(default=None, ge=1, description="1-based page index (omit to disable pagination)"),
     page_size: int = Query(default=20, ge=5, le=100),
     include_hidden: bool = Query(default=False, description="Sprint 16.2.1 — include content-purged (>60d inactive) sessions. Default false hides them from the history list; true powers a future 'Show hidden' view."),
@@ -910,6 +910,9 @@ async def list_sessions(
     """
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
+    from services.study_day import vn_day_bounds
+
+    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
     # COURSEACCESS-0055 plan 5.14: the caller's content window (one lookup per
     # request; flag off or lookup error → today's 60-day rule).
     window = await asyncio.to_thread(retention_policy.content_window, user_id)
@@ -948,10 +951,12 @@ async def list_sessions(
             q = q.eq("part", part)
         if search and search.strip():
             q = q.ilike("topic", f"%{search.strip()}%")
-        if date_from:
-            q = q.gte("started_at", date_from)
-        if date_to:
-            q = q.lte("started_at", date_to)
+        if gte_at:
+            q = q.gte("started_at", gte_at)
+        if lt_at:
+            q = q.lt("started_at", lt_at)
+        if lte_at:
+            q = q.lte("started_at", lte_at)
 
         if not include_hidden:
             q = _apply_history_visibility_filter(q, window, now=now)
@@ -1287,6 +1292,9 @@ async def get_session(
         results_sealed = mock_exam_service.is_sealed(session["sitting_id"])
         if results_sealed:
             responses = []
+            mock_exam_service.redact_sealed_session_rows(
+                [session], {str(session["sitting_id"])}
+            )
 
     await attach_playback_urls(supabase_admin, responses)
 
@@ -2252,6 +2260,31 @@ def _record_class_submission(session: dict, *, archive_gated: bool = False) -> b
         return False
 
 
+async def _finalize_complete_session_response(row: dict) -> dict:
+    """Build complete_session payload while fail-closed redacting sealed mock sittings."""
+    out = {**row, "session_id": row["id"]}
+    sitting_id = out.get("sitting_id")
+    if sitting_id:
+        from services import mock_exam_service
+
+        sid = str(sitting_id)
+        try:
+            sealed = sid in await asyncio.to_thread(
+                mock_exam_service.sealed_sitting_ids, {sid}
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[complete_session] seal lookup failed; failing closed session=%s sitting=%s: %s",
+                out.get("id"), sitting_id, exc,
+            )
+            sealed = True
+        if sealed:
+            mock_exam_service.redact_sealed_session_rows([out], {sid})
+            for diag_key in ("error_message", "error_code", "failed_step"):
+                out.pop(diag_key, None)
+    return out
+
+
 @router.patch("/{session_id}/complete")
 @observe_operation("speaking", "finalize", correlate_by=("session_id",))
 async def complete_session(
@@ -2301,7 +2334,7 @@ async def complete_session(
         # never handed in, permanently. _record_class_submission is a no-op once
         # the item already carries a submitted_at.
         _record_class_submission(session)
-        return {**session, "session_id": session["id"]}
+        return await _finalize_complete_session_response(session)
     if session["status"] == "completed":
         # Already completed but band is null (e.g. prior DB save failure) — fall through to recompute.
         logger.info("[complete_session] re-computing band for already-completed session=%s (overall_band was null)", session_id)
@@ -2408,11 +2441,11 @@ async def complete_session(
         fresh = fresh_result.data[0]
         if fresh.get("status") == "completed":
             _record_class_submission(fresh)
-            return {**fresh, "session_id": fresh["id"]}
+            return await _finalize_complete_session_response(fresh)
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         raise HTTPException(409, "Session đã thay đổi; hãy tải lại trạng thái.")
 
     completed = result.data[0]
     _record_class_submission(completed)
-    return {**completed, "session_id": completed["id"]}
+    return await _finalize_complete_session_response(completed)

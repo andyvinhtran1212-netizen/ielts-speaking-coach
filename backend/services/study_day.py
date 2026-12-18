@@ -12,9 +12,12 @@ supabase_admin) can share the same implementation.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +141,142 @@ def vn_next_midnight(now: Optional[datetime] = None) -> datetime:
     """Next 00:00:00 in Asia/Ho_Chi_Minh (reset_at for daily quotas)."""
     day = vn_today(now) + timedelta(days=1)
     return datetime.combine(day, time.min, VN_TZ)
+
+
+_PURE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
+_TZ_OFFSET_RE = r"(?:[Zz]|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?)"
+_EXTENDED_DATETIME_RE = re.compile(
+    rf"^\d{{4}}-\d{{2}}-\d{{2}}[Tt ]\d{{2}}:\d{{2}}(?::\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$",
+    re.ASCII,
+)
+_BASIC_DATETIME_RE = re.compile(
+    rf"^\d{{8}}[Tt](\d{{4}})(\d{{2}}(?:\.\d{{1,9}})?)?{_TZ_OFFSET_RE}?$",
+    re.ASCII,
+)
+_MAX_PG_TZ_OFFSET = timedelta(hours=15, minutes=59)
+_VN_FIXED_TZ = timezone(timedelta(hours=7))
+
+
+class VnDayBounds(NamedTuple):
+    """Canonical PostgREST timestamp bounds for `date_from` / `date_to` filters."""
+
+    gte: Optional[str]
+    lt: Optional[str]
+    lte: Optional[str]
+
+
+_INVALID_DATE_MSG: dict[str, str] = {
+    "date_from": "date_from không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
+    "date_to": "date_to không hợp lệ (cần ngày YYYY-MM-DD hoặc ISO-8601).",
+}
+_INVALID_TZ_MSG: dict[str, str] = {
+    "date_from": "date_from có múi giờ không hợp lệ (hỗ trợ từ -15:59 đến +15:59).",
+    "date_to": "date_to có múi giờ không hợp lệ (hỗ trợ từ -15:59 đến +15:59).",
+}
+_BAD_FORMAT_MSG: dict[str, str] = {
+    "date_from": "date_from không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+    "date_to": "date_to không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+}
+
+
+def _parse_filter_date_or_datetime(raw: str, param_name: str) -> tuple[Optional[date], Optional[str]]:
+    """Parse strict `YYYY-MM-DD` or ISO-8601 datetime, raising HTTP 400 (VN) on invalid input."""
+    if _PURE_DATE_RE.fullmatch(raw):
+        try:
+            return date.fromisoformat(raw), None
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=_INVALID_DATE_MSG[param_name],
+            ) from None
+
+    ext_match = _EXTENDED_DATETIME_RE.fullmatch(raw)
+    basic_match = None if ext_match else _BASIC_DATETIME_RE.fullmatch(raw)
+    if ext_match or basic_match:
+        normalized = f"{raw[:-1]}Z" if raw.endswith("z") else raw
+        probe = normalized
+        if "." in probe:
+            head, tail = probe.split(".", 1)
+            frac_end = 0
+            while frac_end < len(tail) and "0" <= tail[frac_end] <= "9":
+                frac_end += 1
+            if frac_end > 6:
+                probe = f"{head}.{tail[:6]}{tail[frac_end:]}"
+        try:
+            parsed = datetime.fromisoformat(probe)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=_INVALID_DATE_MSG[param_name],
+            ) from None
+        offset = parsed.utcoffset()
+        if offset is not None and abs(offset) > _MAX_PG_TZ_OFFSET:
+            raise HTTPException(
+                status_code=400,
+                detail=_INVALID_TZ_MSG[param_name],
+            )
+        # Basic ISO-8601 without seconds (YYYYMMDDTHHMM) is normalized to extended ISO-8601
+        # so PostgreSQL timestamptz always parses it cleanly.
+        if basic_match and basic_match.group(2) is None:
+            return None, parsed.isoformat()
+        return None, normalized
+
+    raise HTTPException(
+        status_code=400,
+        detail=_BAD_FORMAT_MSG[param_name],
+    )
+
+
+def vn_day_bounds(
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> VnDayBounds:
+    """Convert optional `date_from` / `date_to` filters into Vietnam-day (`+07:00`) timestamp bounds.
+
+    - Pure date `YYYY-MM-DD`:
+      - `date_from` -> `gte = YYYY-MM-DDT00:00:00+07:00`
+      - `date_to`   -> `lt  = (date_to + 1 day)T00:00:00+07:00`
+    - Full ISO-8601 datetime string:
+      - `date_from` -> `gte = <datetime>`
+      - `date_to`   -> `lte = <datetime>` (preserves inclusive caller semantics)
+    - Invalid format or impossible calendar date -> HTTP 400 with Vietnamese detail.
+    """
+    gte_bound: Optional[str] = None
+    lt_bound: Optional[str] = None
+    lte_bound: Optional[str] = None
+
+    if date_from is not None and date_from != "":
+        if not isinstance(date_from, str):
+            raise HTTPException(
+                status_code=400,
+                detail="date_from không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+            )
+        pure_from, dt_from = _parse_filter_date_or_datetime(date_from, "date_from")
+        if pure_from is not None:
+            gte_bound = datetime.combine(pure_from, time.min, _VN_FIXED_TZ).isoformat()
+        else:
+            gte_bound = dt_from
+
+    if date_to is not None and date_to != "":
+        if not isinstance(date_to, str):
+            raise HTTPException(
+                status_code=400,
+                detail="date_to không đúng định dạng ngày (YYYY-MM-DD hoặc ISO-8601).",
+            )
+        pure_to, dt_to = _parse_filter_date_or_datetime(date_to, "date_to")
+        if pure_to is not None:
+            try:
+                next_day = pure_to + timedelta(days=1)
+            except OverflowError:
+                raise HTTPException(
+                    status_code=400,
+                    detail="date_to vượt quá giới hạn ngày hợp lệ.",
+                ) from None
+            lt_bound = datetime.combine(next_day, time.min, _VN_FIXED_TZ).isoformat()
+        else:
+            lte_bound = dt_to
+
+    return VnDayBounds(gte=gte_bound, lt=lt_bound, lte=lte_bound)
 
 
 def is_missing_relation_error(exc: Exception) -> bool:

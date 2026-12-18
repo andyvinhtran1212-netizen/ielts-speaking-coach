@@ -8,6 +8,7 @@ import {
   filterUsageRows,
   formatUsageCost,
   formatUsageCount,
+  formatUsageSessionsPair,
   normalizeCodeUsagePayload,
   normalizeUsageUsersPayload,
   sortUsageRows,
@@ -52,15 +53,15 @@ describe('/admin/usage native contract', () => {
     assert.match(CLIENT, /window\.history\.replaceState/);
     assert.match(CSS, /@media\(max-width:768px\)/);
     assert.match(CSS, /\.aus-table td::before\{content:attr\(data-label\)/);
-    assert.match(CLIENT, /className="aus-mobile-label">Tổng phiên/);
+    assert.match(CLIENT, /className="aus-mobile-label">Phiên nói \(xong \/ mở\)/);
     assert.match(CSS, /\.aus-mobile-label\{position:absolute;width:1px/);
   });
 });
 
 describe('admin usage payload truth', () => {
   const users = normalizeUsageUsersPayload([
-    { user_id: 'u1', name: 'An', email: 'a@example.com', role: 'student', sessions: 3, last_active: '2026-08-12T08:00:00Z', ai_cost_usd: 0.25 },
-    { user_id: 'u2', name: 'Bình', sessions: null, last_active: null, ai_cost_usd: null },
+    { user_id: 'u1', name: 'An', email: 'a@example.com', role: 'student', sessions: 3, sessions_completed: 2, last_active: '2026-08-12T08:00:00Z', ai_cost_usd: 0.25 },
+    { user_id: 'u2', name: 'Bình', sessions: null, sessions_completed: null, last_active: null, ai_cost_usd: null },
     { user_id: 'u1', sessions: 9, last_active: null, ai_cost_usd: 1 },
     { user_id: '', sessions: 1, last_active: null, ai_cost_usd: 0 },
   ]);
@@ -69,9 +70,19 @@ describe('admin usage payload truth', () => {
     assert.ok(users);
     assert.equal(users.rows.length, 2);
     assert.equal(users.malformedCount, 2);
-    assert.deepEqual(summarizeUsageRows(users.rows), { users: 2, activeUsers: null, sessions: null, aiCostUsd: null, degradedRows: 1 });
+    assert.deepEqual(summarizeUsageRows(users.rows), {
+      users: 2,
+      activeUsers: null,
+      sessions: null,
+      sessionsCompleted: null,
+      aiCostUsd: null,
+      degradedRows: 1,
+    });
     assert.equal(formatUsageCount(null), '—');
     assert.equal(formatUsageCost(null), '—');
+    assert.equal(formatUsageSessionsPair(2, 3), '2 xong / 3 đã mở');
+    assert.equal(formatUsageSessionsPair(null, 3), '— xong / 3 đã mở');
+    assert.equal(formatUsageSessionsPair(null, null), '—');
   });
 
   test('filters identities and sorts unknown metrics last', () => {
@@ -82,11 +93,12 @@ describe('admin usage payload truth', () => {
   test('validates code identity and preserves null aggregate metrics', () => {
     const payload = normalizeCodeUsagePayload({
       code: { id: 'c1', code: 'ABC', session_limit: null, code_type: 'mass', cohort_id: null },
-      assigned_users: [{ user_id: 'u1', sessions: null, last_active: null, ai_cost_usd: 0.5 }],
-      aggregate: { assigned_user_count: 1, total_sessions: null, total_ai_cost_usd: 0.5 },
+      assigned_users: [{ user_id: 'u1', sessions: null, sessions_completed: null, last_active: null, ai_cost_usd: 0.5 }],
+      aggregate: { assigned_user_count: 1, total_sessions: null, total_sessions_completed: null, total_ai_cost_usd: 0.5 },
     });
     assert.ok(payload);
     assert.equal(payload.aggregate.totalSessions, null);
+    assert.equal(payload.aggregate.totalSessionsCompleted, null);
     assert.equal(payload.aggregate.totalAiCostUsd, 0.5);
     assert.equal(normalizeCodeUsagePayload({ code: {}, assigned_users: [], aggregate: {} }), null);
   });

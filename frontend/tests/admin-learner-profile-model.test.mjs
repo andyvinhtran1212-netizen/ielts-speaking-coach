@@ -36,9 +36,9 @@ describe('tabs in the URL (FR-023)', () => {
 describe('Tổng quan blocks (FR-024)', () => {
   it('alerts: open ones, those checked off and those a read cannot decide', () => {
     const v = alertsView({ open: [{ code: 'inactive', text: 'Không hoạt động 9 ngày', action: 'Gửi nhắc' }],
-      checked_off: ['course_expiring', 'low_credits'], undecided: ['late_streak'] });
+      checked_off: ['course_expiring', 'low_credits', 'band_drop'], undecided: ['late_streak'] });
     assert.equal(v?.open.length, 1);
-    assert.equal(v?.off, 'Không bật: quyền khoá sắp hết hạn · sắp hết lượt chấm.');
+    assert.equal(v?.off, 'Không bật: quyền khoá sắp hết hạn · sắp hết lượt chấm · điểm tụt.');
     assert.equal(v?.undecided, 'Chưa xác định được: nộp trễ liên tiếp.');
     assert.equal(alertsView(null), null);
   });

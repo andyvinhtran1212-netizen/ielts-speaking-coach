@@ -504,7 +504,7 @@ def test_bg_grade_essay_pauses_cleanly_without_retry_or_losing_essay(monkeypatch
 
     monkeypatch.setattr(essay_service, "supabase_admin", _StubDB())
     monkeypatch.setattr(essay_service, "get_recurring_patterns", lambda _s: None)
-    monkeypatch.setattr(essay_service, "get_band_trajectory", lambda _s: None)
+    monkeypatch.setattr(essay_service, "get_band_trajectory", lambda _s, **_kw: None)
     monkeypatch.setattr(essay_service, "get_sentence_structure_history", lambda _s: None)
     monkeypatch.setattr(essay_service, "resolve_prompt_facts_for_grading", lambda *_a: None)
     monkeypatch.setattr(essay_service, "get_grader", lambda: grader)

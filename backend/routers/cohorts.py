@@ -430,7 +430,7 @@ def _archive_preview_sync(cohort_id: str) -> dict:
     return {"cohort_id": cohort_id, "counts": counts}
 
 
-_ZERO_USAGE = {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0}
+_ZERO_USAGE = {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0}
 
 
 @router.get("/{cohort_id}/members")

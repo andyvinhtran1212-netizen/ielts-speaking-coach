@@ -154,8 +154,14 @@ function primaryAction(course: CourseDetail, state: PanelState, signedIn: boolea
 }
 
 function RegistrationPanel({
-  course, state, signedIn, visibleUntil,
-}: { course: CourseDetail; state: PanelState; signedIn: boolean; visibleUntil: string | null }) {
+  course, state, signedIn, visibleUntil, onAlertAvailabilityChange,
+}: {
+  course: CourseDetail;
+  state: PanelState;
+  signedIn: boolean;
+  visibleUntil: string | null;
+  onAlertAvailabilityChange: (unavailable: boolean) => void;
+}) {
   const primary = primaryAction(course, state, signedIn);
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
   const preview = state === 'upcoming' ? null : firstPreviewHref(course);
@@ -177,7 +183,9 @@ function RegistrationPanel({
         </div>
       ) : null}
 
-      {state === 'upcoming' || (state === 'expired' && !primary) ? <OpenAlertToggle slug={course.slug} /> : null}
+      {state === 'upcoming' || (state === 'expired' && !primary) ? (
+        <OpenAlertToggle slug={course.slug} variant="page" onAvailabilityChange={onAlertAvailabilityChange} />
+      ) : null}
 
       {state === 'expired' ? (
         <>
@@ -213,9 +221,11 @@ function RegistrationPanel({
 }
 
 /** Below 1024px the panel's one action sits in a bar at the bottom (CSS decides which is shown). */
-function BottomBar({ course, state, signedIn }: { course: CourseDetail; state: PanelState; signedIn: boolean }) {
+function BottomBar({
+  course, state, signedIn, alertUnavailable,
+}: { course: CourseDetail; state: PanelState; signedIn: boolean; alertUnavailable: boolean }) {
   const primary = state === 'upcoming'
-    ? { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` }
+    ? (alertUnavailable ? null : { label: 'Báo cho tôi khi mở', href: `#${PANEL_ID}` })
     : primaryAction(course, state, signedIn);
   const fee = state === 'open' ? formatVnd(course.tuition_vnd) : null;
   const opensOn = state === 'upcoming' ? formatViDate(course.expected_open_on) : null;
@@ -372,6 +382,7 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
   const [viewerRead, setViewerRead] = useState<ViewerRead | null>(null);
+  const [alertUnavailable, setAlertUnavailable] = useState(false);
   const generation = useRef(0);
   const slug = initial.slug;
 
@@ -395,6 +406,10 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
       () => { if (gen === generation.current) setViewerRead({ accountId: id, slug, status: 'error' }); },
     );
   }, [slug]);
+
+  useEffect(() => {
+    setAlertUnavailable(false);
+  }, [accountId, slug]);
 
   useEffect(() => {
     const gen = ++generation.current;
@@ -443,9 +458,15 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
           {/* Slot "Học viên khoá này nói gì" (spec 0059 mục 10 câu 18): drawn only when real reviews exist. */}
           <Faq course={course} />
         </div>
-        <RegistrationPanel course={course} state={state} signedIn={signedIn} visibleUntil={visibleUntil} />
+        <RegistrationPanel
+          course={course}
+          state={state}
+          signedIn={signedIn}
+          visibleUntil={visibleUntil}
+          onAlertAvailabilityChange={setAlertUnavailable}
+        />
       </div>
-      <BottomBar course={course} state={state} signedIn={signedIn} />
+      <BottomBar course={course} state={state} signedIn={signedIn} alertUnavailable={alertUnavailable} />
     </div>
   );
 }

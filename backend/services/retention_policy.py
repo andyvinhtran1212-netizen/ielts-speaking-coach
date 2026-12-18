@@ -90,7 +90,12 @@ def window_from_access(items: Iterable[ent.AccessItem], now: datetime,
 # ── One learner (read time) ───────────────────────────────────────────────
 
 
-def content_window(user_id, now: Optional[datetime] = None) -> ContentWindow:
+def content_window(
+    user_id,
+    now: Optional[datetime] = None,
+    *,
+    strict: bool = False,
+) -> ContentWindow:
     now = now or datetime.now(timezone.utc)
     try:
         if not enabled():
@@ -99,8 +104,10 @@ def content_window(user_id, now: Optional[datetime] = None) -> ContentWindow:
         if window.mode != "open" and ent.fetch_membership_course_ids(str(user_id)):
             return OPEN_WINDOW
         return window
-    except Exception as exc:  # noqa: BLE001 — read time degrades to today's rule
+    except Exception as exc:  # noqa: BLE001 — read time degrades to today's rule unless strict
         logger.warning("[retention] window lookup failed user=%s: %s", user_id, type(exc).__name__)
+        if strict:
+            raise
         return DEFAULT_WINDOW
 
 

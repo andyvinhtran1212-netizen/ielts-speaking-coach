@@ -27,7 +27,7 @@ export function shouldRedirectToAssigned(course: CourseHub): boolean;
 export function assignedCardLabel(count: number): string;
 export function onlineMeta(row: CourseOnlineRow): string;
 export function classMeta(klass: CourseClass): string;
-export function selectedCourse(course: CourseHub, requested: string | null): string | null;
+export function selectedCourse(course: CourseHub, requested: string | null, requestedProduct?: string | null): string | null;
 export function lessonStateCopy(state: string): string | null;
 export function normalizeLessons(value: unknown): CourseLessons | null;
 export function lessonsFailure(caught: unknown): 'expired' | 'soon' | 'error';
