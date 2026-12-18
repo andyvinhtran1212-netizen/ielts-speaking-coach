@@ -125,14 +125,58 @@ def test_has_course_access_ignores_expired_and_not_started(monkeypatch):
 
 
 def test_a_live_membership_still_opens_the_course_beside_an_ended_entitlement(monkeypatch):
-    """Codex P2 on #2571: ``build_access`` hides the derived membership row
-    once any entitlement names the course; the access check must not."""
+    """D-235 / Codex P2 on #2571: ``build_access`` only hides the derived
+    membership row when an active, started entitlement exists for the course;
+    beside an expired or not-yet-started entitlement, ``list_access`` keeps
+    both rows and ``has_course_access`` remains True."""
     for row in (_row(CLASS, expires=-1), _row(CLASS, starts=2, expires=40)):
         _patch(monkeypatch, rows=[row], memberships=[COURSE])
         assert ent.has_course_access("u", COURSE) is True
-        assert [i.source for i in ent.list_access("u") if i.course_id == COURSE] == [row["source"]]
+        # D-235 contract change: non-live (expired / future) entitlement no longer hides class_membership.
+        assert [i.source for i in ent.list_access("u") if i.course_id == COURSE] == [
+            row["source"], "class_membership",
+        ]
     _patch(monkeypatch, rows=[_row(CLASS, expires=-1)])
     assert ent.has_course_access("u", COURSE) is False
+
+
+def test_build_access_keeps_live_class_unless_active_started_entitlement():
+    # (1) active & started entitlement + class membership -> 1 row (deduplicated)
+    active_items = ent.build_access([_row(ONLINE, starts=-1, expires=10)], {"p-online": ONLINE}, [COURSE], [], NOW)
+    assert [(i.source, i.status) for i in active_items] == [("enrollment_order", "active")]
+
+    # (2) expired entitlement + class membership -> 2 rows, class membership is active
+    expired_items = ent.build_access([_row(ONLINE, expires=-1)], {"p-online": ONLINE}, [COURSE], [], NOW)
+    assert [(i.source, i.status) for i in expired_items] == [
+        ("enrollment_order", "expired"),
+        ("class_membership", "active"),
+    ]
+
+    # (3) revoked entitlement + class membership -> 2 rows
+    revoked_items = ent.build_access([_row(ONLINE, status="revoked")], {"p-online": ONLINE}, [COURSE], [], NOW)
+    assert [(i.source, i.status) for i in revoked_items] == [
+        ("enrollment_order", "revoked"),
+        ("class_membership", "active"),
+    ]
+
+    # (4) future starts_at entitlement + class membership -> 2 rows
+    future_items = ent.build_access([_row(ONLINE, starts=2, expires=40)], {"p-online": ONLINE}, [COURSE], [], NOW)
+    assert [(i.source, i.status) for i in future_items] == [
+        ("enrollment_order", "active"),
+        ("class_membership", "active"),
+    ]
+
+
+def test_build_my_courses_includes_active_class_beside_expired_entitlement():
+    from routers import me_access
+
+    items = ent.build_access([_row(ONLINE, expires=-1)], {"p-online": ONLINE}, [COURSE], [], NOW)
+    courses = {COURSE: {"id": COURSE, "code": "IELTS-6", "name": "IELTS 6.0"}}
+    payload = me_access.build_my_courses(items, {"items": [], "total": 0}, courses, {}, NOW)
+    assert [(row["source"], row["state"]) for row in payload["items"]] == [
+        ("enrollment_order", "expired"),
+        ("class_membership", "active"),
+    ]
 
 
 def test_resolve_review_mode(monkeypatch):
