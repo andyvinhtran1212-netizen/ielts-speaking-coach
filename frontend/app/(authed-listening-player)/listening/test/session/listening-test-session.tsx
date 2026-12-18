@@ -18,6 +18,7 @@ import {
   listeningSubmitOutcome,
   listeningTemplateCoversQuestions,
   listeningTemplateRenderedQNums,
+  LISTENING_ABANDONED_MESSAGE,
   LISTENING_NOTHING_SAVED_CHECK_MS,
   listeningAnswersFromRows,
   listeningDictationHref,
@@ -63,7 +64,11 @@ type AnswerMap = Map<number, string>;
 type SaveMap = Map<number, 'pending' | 'retrying' | 'failed'>;
 type Attempt = { attempt_id: string; started_at: string; server_now?: string; answers?: any[]; renderer_affinity?: 'legacy' | 'next' | null; attempt_purpose?: string | null; mock_sitting_id?: string | null; write_guarded?: boolean };
 type Divergence = { q: number; stored: string | null; pending: string };
+type ClosedElsewhereState = { message: string; resultsHref: string | null };
 type ListeningTest = any;
+
+const LISTENING_SUBMITTED_ELSEWHERE_MESSAGE = 'This test was submitted in another tab or device.';
+const LISTENING_CLOSED_ELSEWHERE_MESSAGE = 'This test was closed in another tab or device.';
 
 function withQuery(path: string, pairs: Array<[string, string | null]>) {
   const query = new URLSearchParams();
@@ -129,8 +134,8 @@ function InlineText({ text, gap }: { text: any; gap?: ReactNode }) {
   })}</>;
 }
 
-function GapInput({ qNum, value, onAnswer, ariaLabel }: {
-  qNum: number; value: string; onAnswer(qNum: number, value: string): void; ariaLabel?: string;
+function GapInput({ qNum, value, onAnswer, ariaLabel, disabled = false }: {
+  qNum: number; value: string; onAnswer(qNum: number, value: string): void; ariaLabel?: string; disabled?: boolean;
 }) {
   return <input
     className="ft-q-input ielts-gap-input"
@@ -138,31 +143,32 @@ function GapInput({ qNum, value, onAnswer, ariaLabel }: {
     aria-label={ariaLabel || `Answer ${qNum}`}
     autoComplete="off"
     spellCheck={false}
+    disabled={disabled}
     value={value}
     onChange={(event) => onAnswer(qNum, event.target.value)}
   />;
 }
 
-function GapWithNumber({ qNum, value, onAnswer, prefix = '', suffix = '' }: {
-  qNum: number; value: string; onAnswer(qNum: number, value: string): void; prefix?: string; suffix?: string;
+function GapWithNumber({ qNum, value, onAnswer, prefix = '', suffix = '', disabled = false }: {
+  qNum: number; value: string; onAnswer(qNum: number, value: string): void; prefix?: string; suffix?: string; disabled?: boolean;
 }) {
   return <span className="listening-next-gap" id={`q-${qNum}`} data-q-num={qNum}>
     {prefix ? <span><InlineText text={prefix} /> </span> : null}
     <span className="ielts-question-num">{qNum}</span>
-    <GapInput qNum={qNum} value={value} onAnswer={onAnswer} />
+    <GapInput qNum={qNum} value={value} onAnswer={onAnswer} disabled={disabled} />
     {suffix ? <span> <InlineText text={suffix} /></span> : null}
   </span>;
 }
 
-function Segment({ segment, answers, onAnswer }: { segment: any; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
+function Segment({ segment, answers, onAnswer, disabled = false }: { segment: any; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean }) {
   if (segment == null) return null;
   if (typeof segment !== 'object') return <InlineText text={String(segment)} />;
   const qNum = validListeningQNum(segment.q_num);
   if (qNum === null) return <InlineText text={String(segment.text || '')} />;
-  return <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={segment.prefix || ''} suffix={segment.suffix || ''} />;
+  return <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={segment.prefix || ''} suffix={segment.suffix || ''} disabled={disabled} />;
 }
 
-function FormTemplate({ template, answers, onAnswer }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
+function FormTemplate({ template, answers, onAnswer, disabled = false }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean }) {
   const rows = Array.isArray(template?.rows) ? template.rows : [];
   return <div className="ielts-form-container">
     {template?.heading ? <div className="ielts-form-heading"><InlineText text={template.heading} /></div> : null}
@@ -172,15 +178,15 @@ function FormTemplate({ template, answers, onAnswer }: { template: any; answers:
       return <div className="ielts-form-row" key={index}>
         {row.label ? <span className="ielts-form-label"><InlineText text={row.label} />:</span> : null}
         {row.example != null ? <span className="ielts-form-example"><InlineText text={row.example} /> (Example)</span>
-          : Array.isArray(row.segments) ? row.segments.map((segment: any, part: number) => <Segment key={part} segment={segment} answers={answers} onAnswer={onAnswer} />)
-            : qNum !== null ? <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={row.prefix || ''} suffix={row.suffix || ''} />
+          : Array.isArray(row.segments) ? row.segments.map((segment: any, part: number) => <Segment key={part} segment={segment} answers={answers} onAnswer={onAnswer} disabled={disabled} />)
+            : qNum !== null ? <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={row.prefix || ''} suffix={row.suffix || ''} disabled={disabled} />
               : <span><InlineText text={row.text || ''} /></span>}
       </div>;
     })}</div>
   </div>;
 }
 
-function TableTemplate({ template, answers, onAnswer }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
+function TableTemplate({ template, answers, onAnswer, disabled = false }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean }) {
   const headers = Array.isArray(template?.headers) ? template.headers : [];
   const rows = Array.isArray(template?.rows) ? template.rows : [];
   return <div className="ielts-table-container">
@@ -188,15 +194,15 @@ function TableTemplate({ template, answers, onAnswer }: { template: any; answers
     <table className="ielts-table"><thead><tr>{headers.map((header: any, index: number) => <th key={index}><InlineText text={String(header ?? '')} /></th>)}</tr></thead>
       <tbody>{rows.map((row: any, rowIndex: number) => <tr key={rowIndex}>{(Array.isArray(row) ? row : []).map((cell: any, cellIndex: number) => <td key={cellIndex}>
         {Array.isArray(cell) ? listeningTableCellLines(cell).map((line: any[], lineIndex: number) => <div className="ielts-table-line" key={lineIndex}>
-          {line.map((segment, part) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} /></Fragment>)}
+          {line.map((segment, part) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} disabled={disabled} /></Fragment>)}
         </div>)
-          : <Segment segment={cell} answers={answers} onAnswer={onAnswer} />}
+          : <Segment segment={cell} answers={answers} onAnswer={onAnswer} disabled={disabled} />}
       </td>)}</tr>)}</tbody>
     </table>
   </div>;
 }
 
-function NotesTemplate({ template, answers, onAnswer }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
+function NotesTemplate({ template, answers, onAnswer, disabled = false }: { template: any; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean }) {
   const groups = Array.isArray(template?.groups) ? template.groups : [];
   const items = (rows: any[]): ReactNode => <ul className="ielts-notes-list">{rows.map((item: any, index: number) => {
     if (!item || typeof item !== 'object') return null;
@@ -204,7 +210,7 @@ function NotesTemplate({ template, answers, onAnswer }: { template: any; answers
     const hasNested = Array.isArray(item.items) && item.items.length > 0;
     if (qNum === null && !String(item.text || '').trim() && !hasNested) return null;
     return <li key={index}>
-      {qNum !== null ? <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={item.prefix || ''} suffix={item.suffix || ''} /> : <InlineText text={String(item.text || '')} />}
+      {qNum !== null ? <GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={item.prefix || ''} suffix={item.suffix || ''} disabled={disabled} /> : <InlineText text={String(item.text || '')} />}
       {hasNested ? items(item.items) : null}
     </li>;
   })}</ul>;
@@ -215,7 +221,7 @@ function NotesTemplate({ template, answers, onAnswer }: { template: any; answers
       const headingSegments = Array.isArray(group.heading_segments) && group.heading_segments.length ? group.heading_segments : null;
       return <div className="ielts-notes-group" key={index}>
         {headingSegments || group.heading ? <div className="ielts-notes-group-heading">
-          {headingSegments ? headingSegments.map((segment: any, part: number) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} /></Fragment>) : <InlineText text={group.heading} />}
+          {headingSegments ? headingSegments.map((segment: any, part: number) => <Fragment key={part}>{part ? ' ' : null}<Segment segment={segment} answers={answers} onAnswer={onAnswer} disabled={disabled} /></Fragment>) : <InlineText text={group.heading} />}
         </div> : null}
         {items(noteTemplateTree(group.items || []))}
       </div>;
@@ -223,55 +229,55 @@ function NotesTemplate({ template, answers, onAnswer }: { template: any; answers
   </div>;
 }
 
-function SummaryTemplate({ template, questions, answers, onAnswer }: {
-  template: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function SummaryTemplate({ template, questions, answers, onAnswer, disabled = false }: {
+  template: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   const paragraph = String(template?.paragraph || '');
   const pieces = paragraph.split(/(\{\{Q\d+\}\})/);
-  if (!paragraph) return <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} />;
+  if (!paragraph) return <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
   return <div className="ielts-summary-paragraph">{pieces.map((piece, index) => {
     const match = /^\{\{Q(\d+)\}\}$/.exec(piece);
     if (!match) return <span key={index}><InlineText text={piece} /></span>;
     const qNum = Number(match[1]);
-    return <GapWithNumber key={index} qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} />;
+    return <GapWithNumber key={index} qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} disabled={disabled} />;
   })}</div>;
 }
 
-function SentenceTemplate({ template, questions, answers, onAnswer }: {
-  template: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function SentenceTemplate({ template, questions, answers, onAnswer, disabled = false }: {
+  template: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   const sentences = Array.isArray(template?.sentences) ? template.sentences : [];
-  if (!sentences.length) return <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} />;
+  if (!sentences.length) return <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
   return <>{sentences.map((sentence: any) => {
     const qNum = validListeningQNum(sentence?.q_num);
     if (qNum === null) return null;
-    return <div className="ielts-sentence-row" key={qNum}><GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={sentence.prefix || ''} suffix={sentence.suffix || ''} /></div>;
+    return <div className="ielts-sentence-row" key={qNum}><GapWithNumber qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} prefix={sentence.prefix || ''} suffix={sentence.suffix || ''} disabled={disabled} /></div>;
   })}</>;
 }
 
-function QuestionRows({ questions, answers, onAnswer }: { questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
+function QuestionRows({ questions, answers, onAnswer, disabled = false }: { questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean }) {
   return <>{questions.map((question) => {
     const qNum = Number(question.q_num);
     const prompt = String(question.prompt || '');
     return <div className="ielts-short-row" id={`q-${qNum}`} key={qNum}>
       <span className="ielts-question-num">{qNum}</span><span className="ielts-gap-prompt">
-        <InlineText text={prompt} gap={<GapInput qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} />} />
+        <InlineText text={prompt} gap={<GapInput qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} disabled={disabled} />} />
       </span>
     </div>;
   })}</>;
 }
 
-function McqTemplate({ questions, answers, onAnswer }: { questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void }) {
+function McqTemplate({ questions, answers, onAnswer, disabled = false }: { questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean }) {
   return <>{questions.map((question) => {
     const qNum = Number(question.q_num);
     const options = Array.isArray(question.options) ? question.options : [];
-    if (!options.length) return <QuestionRows key={qNum} questions={[question]} answers={answers} onAnswer={onAnswer} />;
+    if (!options.length) return <QuestionRows key={qNum} questions={[question]} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
     return <div className="ielts-mcq-question" id={`q-${qNum}`} key={qNum}>
       <div className="ielts-mcq-stem"><span className="ielts-question-num">{qNum}</span><InlineText text={question.prompt || ''} /></div>
       <div className="ielts-mcq-options">{options.map((option: any) => {
         const value = optionValue(option);
         return <label className="ielts-mcq-option" key={value}>
-          <input className="ft-q-input" data-q-num={qNum} type="radio" name={`q-${qNum}`} value={value} checked={answers.get(qNum) === value} onChange={() => onAnswer(qNum, value)} />
+          <input className="ft-q-input" data-q-num={qNum} type="radio" name={`q-${qNum}`} value={value} disabled={disabled} checked={answers.get(qNum) === value} onChange={() => onAnswer(qNum, value)} />
           <strong>{value}</strong><span className="ielts-mcq-option-text"><InlineText text={optionText(option)} /></span>
         </label>;
       })}</div>
@@ -279,8 +285,8 @@ function McqTemplate({ questions, answers, onAnswer }: { questions: any[]; answe
   })}</>;
 }
 
-function SelectTemplate({ payload, questions, answers, onAnswer, plan }: {
-  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; plan?: boolean;
+function SelectTemplate({ payload, questions, answers, onAnswer, plan, disabled = false }: {
+  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; plan?: boolean; disabled?: boolean;
 }) {
   const metadata = payload?.metadata || {};
   const bank = Array.isArray(metadata.match_options) ? metadata.match_options : [];
@@ -301,7 +307,7 @@ function SelectTemplate({ payload, questions, answers, onAnswer, plan }: {
       const qNum = Number(question.q_num);
       return <div className={plan ? 'ielts-plan-row' : 'ielts-match-row'} id={`q-${qNum}`} key={qNum}>
         <span className="ielts-question-num">{qNum}</span><span><InlineText text={question.prompt || ''} /></span>
-        <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
+        <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} disabled={disabled} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
           <option value="">—</option>{letters.map((letter: string) => <option value={letter} key={letter}>{letter}</option>)}
         </select>
       </div>;
@@ -309,8 +315,8 @@ function SelectTemplate({ payload, questions, answers, onAnswer, plan }: {
   </div>;
 }
 
-function MultiSelectTemplate({ payload, questions, answers, onAnswer }: {
-  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function MultiSelectTemplate({ payload, questions, answers, onAnswer, disabled = false }: {
+  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   const options = Array.isArray(payload?.metadata?.match_options) ? payload.metadata.match_options : [];
   const slots = questions.map((question) => Number(question.q_num));
@@ -321,7 +327,7 @@ function MultiSelectTemplate({ payload, questions, answers, onAnswer }: {
       const value = optionValue(option);
       const checked = selected.includes(value);
       return <label className="ielts-mc-opt" key={value}>
-        <input type="checkbox" data-q-num={slots[0]} value={value} checked={checked} disabled={!checked && selected.length >= choose} onChange={(event) => {
+        <input type="checkbox" data-q-num={slots[0]} value={value} checked={checked} disabled={disabled || (!checked && selected.length >= choose)} onChange={(event) => {
           const next = event.target.checked ? [...selected, value] : selected.filter((item) => item !== value);
           slots.forEach((slot, index) => onAnswer(slot, next[index] || ''));
         }} />
@@ -331,11 +337,11 @@ function MultiSelectTemplate({ payload, questions, answers, onAnswer }: {
   </div>;
 }
 
-function MatchingMatrixTemplate({ payload, questions, answers, onAnswer }: {
-  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function MatchingMatrixTemplate({ payload, questions, answers, onAnswer, disabled = false }: {
+  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   const bank = Array.isArray(payload?.metadata?.match_options) ? payload.metadata.match_options : [];
-  if (!bank.length) return <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
+  if (!bank.length) return <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
   return <div className="listening-next-match-layout">
     <div className="listening-next-match-table-wrap"><table className="listening-next-match-table">
       <thead><tr><th scope="col">Item</th>{bank.map((option: any) => <th scope="col" key={optionValue(option)}>{optionValue(option)}</th>)}</tr></thead>
@@ -345,7 +351,7 @@ function MatchingMatrixTemplate({ payload, questions, answers, onAnswer }: {
           <th scope="row"><span className="ielts-question-num">{qNum}</span><InlineText text={question.prompt || ''} /></th>
           {bank.map((option: any) => {
             const value = optionValue(option);
-            return <td key={value}><label aria-label={`Question ${qNum}: ${value}`}><input data-q-num={qNum} type="radio" name={`q-${qNum}`} value={value} checked={answers.get(qNum) === value} onChange={() => onAnswer(qNum, value)} /></label></td>;
+            return <td key={value}><label aria-label={`Question ${qNum}: ${value}`}><input data-q-num={qNum} type="radio" name={`q-${qNum}`} value={value} disabled={disabled} checked={answers.get(qNum) === value} onChange={() => onAnswer(qNum, value)} /></label></td>;
           })}
         </tr>;
       })}</tbody>
@@ -354,8 +360,8 @@ function MatchingMatrixTemplate({ payload, questions, answers, onAnswer }: {
   </div>;
 }
 
-function FlowChartTemplate({ payload, questions, answers, onAnswer }: {
-  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function FlowChartTemplate({ payload, questions, answers, onAnswer, disabled = false }: {
+  payload: any; questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   const template = payload.template;
   const bank = Array.isArray(payload?.metadata?.match_options) ? payload.metadata.match_options : [];
@@ -380,9 +386,9 @@ function FlowChartTemplate({ payload, questions, answers, onAnswer }: {
         {qNum !== null ? <div className="listening-next-flow-step" id={`q-${qNum}`}>
           <span className="ielts-question-num">{qNum}</span>
           <InlineText text={step.prefix || ''} />
-          {letters.length ? <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
+          {letters.length ? <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} disabled={disabled} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
             <option value="">—</option>{letters.map((letter: string) => <option key={letter} value={letter}>{letter}</option>)}
-          </select> : <GapInput qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} />}
+          </select> : <GapInput qNum={qNum} value={answers.get(qNum) || ''} onAnswer={onAnswer} disabled={disabled} />}
           <InlineText text={step.suffix || ''} />
         </div> : <div className="listening-next-flow-step"><InlineText text={step.text || ''} /></div>}
         {index < renderableSteps.length - 1 ? <span className="listening-next-flow-arrow" aria-hidden="true">↓</span> : null}
@@ -393,17 +399,17 @@ function FlowChartTemplate({ payload, questions, answers, onAnswer }: {
         const qNum = Number(question.q_num);
         return <div className="ielts-match-row" id={`q-${qNum}`} key={qNum}>
           <span className="ielts-question-num">{qNum}</span><span><InlineText text={question.prompt || ''} /></span>
-          <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
+          <select className="ft-q-input ielts-gap-input" data-q-num={qNum} aria-label={`Answer ${qNum}`} disabled={disabled} value={answers.get(qNum) || ''} onChange={(event) => onAnswer(qNum, event.target.value)}>
             <option value="">—</option>{letters.map((letter: string) => <option key={letter} value={letter}>{letter}</option>)}
           </select>
         </div>;
-      })}</div> : <QuestionRows questions={missingQuestions} answers={answers} onAnswer={onAnswer} />
+      })}</div> : <QuestionRows questions={missingQuestions} answers={answers} onAnswer={onAnswer} disabled={disabled} />
     ) : null}
   </div>;
 }
 
-function KeepChangeTemplate({ questions, answers, onAnswer }: {
-  questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void;
+function KeepChangeTemplate({ questions, answers, onAnswer, disabled = false }: {
+  questions: any[]; answers: AnswerMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   return <div className="listening-keep-change">{questions.map((question) => {
     const qNum = Number(question.q_num);
@@ -411,20 +417,20 @@ function KeepChangeTemplate({ questions, answers, onAnswer }: {
     return <fieldset key={qNum} id={`q-${qNum}`} data-q-num={qNum}>
       <legend><span className="ielts-question-num">{qNum}</span> <InlineText text={question.printed_value ?? question.prompt} /></legend>
       <div className="listening-keep-change-choices">{['KEEP', 'CHANGE'].map((choice) => <label key={choice}>
-        <input type="radio" name={`keep-change-${qNum}`} value={choice} checked={answer.choice === choice}
+        <input type="radio" name={`keep-change-${qNum}`} value={choice} disabled={disabled} checked={answer.choice === choice}
           aria-label={`${choice} — Question ${qNum}`}
           onChange={() => onAnswer(qNum, choice === 'KEEP' ? 'KEEP' : 'CHANGE: ')} /> {choice}
       </label>)}</div>
       <label htmlFor={`keep-change-text-${qNum}`}>Corrected value — Question {qNum}</label>
       <input type="text" id={`keep-change-text-${qNum}`} className="ft-q-input" data-q-num={qNum}
-        autoComplete="off" spellCheck={false} disabled={answer.choice !== 'CHANGE'} required={answer.choice === 'CHANGE'}
+        autoComplete="off" spellCheck={false} disabled={disabled || answer.choice !== 'CHANGE'} required={answer.choice === 'CHANGE'}
         value={answer.text} onChange={(event) => onAnswer(qNum, `CHANGE: ${event.target.value}`)} />
     </fieldset>;
   })}</div>;
 }
 
-function Exercise({ exercise, answers, saveStates, onAnswer }: {
-  exercise: any; answers: AnswerMap; saveStates: SaveMap; onAnswer(q: number, v: string): void;
+function Exercise({ exercise, answers, saveStates, onAnswer, disabled = false }: {
+  exercise: any; answers: AnswerMap; saveStates: SaveMap; onAnswer(q: number, v: string): void; disabled?: boolean;
 }) {
   const payload = exercise?.payload || {};
   const questions = Array.isArray(payload.questions) ? payload.questions : (Array.isArray(payload.items) ? payload.items : []);
@@ -445,20 +451,20 @@ function Exercise({ exercise, answers, saveStates, onAnswer }: {
     || (Array.isArray(payload.metadata?.letter_options) && payload.metadata.letter_options.length),
   );
   let content: ReactNode;
-  if (kind === 'keep_change') content = <KeepChangeTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'form_completion' && templateCoversQuestions) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'table_completion' && templateCoversQuestions) content = <TableTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'notes_completion' && templateCoversQuestions) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'summary_completion' && templateCoversQuestions) content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'sentence_completion' && templateCoversQuestions) content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'flow_chart_completion' && flowHasRenderableSteps) content = <FlowChartTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'flow_chart_completion' && hasFlowOptionsBank) content = <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'mcq_3option') content = <McqTemplate questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'mcq_multi') content = <MultiSelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (kind === 'matching') content = <MatchingMatrixTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} />;
-  else if (['mcq_letter_label', 'plan_label'].includes(kind)) content = <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} plan />;
-  else content = <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} />;
-  const affected = questions.map((question: any) => Number(question.q_num)).filter((qNum: number) => saveStates.has(qNum));
+  if (kind === 'keep_change') content = <KeepChangeTemplate questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'form_completion' && templateCoversQuestions) content = <FormTemplate template={template} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'table_completion' && templateCoversQuestions) content = <TableTemplate template={template} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'notes_completion' && templateCoversQuestions) content = <NotesTemplate template={template} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'summary_completion' && templateCoversQuestions) content = <SummaryTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'sentence_completion' && templateCoversQuestions) content = <SentenceTemplate template={template} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'flow_chart_completion' && flowHasRenderableSteps) content = <FlowChartTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'flow_chart_completion' && hasFlowOptionsBank) content = <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'mcq_3option') content = <McqTemplate questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'mcq_multi') content = <MultiSelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (kind === 'matching') content = <MatchingMatrixTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  else if (['mcq_letter_label', 'plan_label'].includes(kind)) content = <SelectTemplate payload={payload} questions={questions} answers={answers} onAnswer={onAnswer} plan disabled={disabled} />;
+  else content = <QuestionRows questions={questions} answers={answers} onAnswer={onAnswer} disabled={disabled} />;
+  const affected = disabled ? [] : questions.map((question: any) => Number(question.q_num)).filter((qNum: number) => saveStates.has(qNum));
   const supportingVisual = !['mcq_letter_label', 'plan_label'].includes(kind)
     ? String(payload.map_image_url || '')
     : '';
@@ -644,6 +650,14 @@ export function ListeningTestSession() {
   const [roomSession, setRoomSession] = useState<ExamRoomSession>('active');
   const [roomSubmit, setRoomSubmit] = useState<{ outcome: ListeningRoomSubmit['outcome']; message: string | null }>({ outcome: 'idle', message: null });
   const [roomNotice, setRoomNotice] = useState('');
+  const [closedElsewhere, setClosedElsewhere] = useState<ClosedElsewhereState | null>(null);
+  const closedElsewhereRef = useRef<ClosedElsewhereState | null>(null);
+  closedElsewhereRef.current = closedElsewhere;
+  const saveRereadRef = useRef<{ attemptId: string; promise: Promise<boolean> } | null>(null);
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+  const examRoomRef = useRef(examRoom);
+  examRoomRef.current = examRoom;
   const ackedRef = useRef<Map<number, string>>(new Map());
   const replayRef = useRef<Array<{ q: string; value: string; server: string }>>([]);
   const ackedForRef = useRef<string | null>(null);
@@ -959,10 +973,10 @@ export function ListeningTestSession() {
   }, [attempt, leaseRequest, markLeaseLost]);
 
   useEffect(() => {
-    if (!attempt || !leaseGuarded || leaseLost || phase === 'results' || phase === 'sealed') return undefined;
+    if (!attempt || !leaseGuarded || leaseLost || closedElsewhere || phase === 'results' || phase === 'sealed') return undefined;
     const timer = setInterval(() => { void renewLease().catch(() => {}); }, renewIntervalMs(leaseRef.current.ttl));
     return () => clearInterval(timer);
-  }, [attempt, leaseGuarded, leaseLost, phase, renewLease]);
+  }, [attempt, closedElsewhere, leaseGuarded, leaseLost, phase, renewLease]);
 
   const saveAnswer = useCallback(async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
     if (!attempt) return null;
@@ -1034,22 +1048,122 @@ export function ListeningTestSession() {
     });
   }, [attempt, saveAnswer, saveGuarded, user?.id]);
 
+  const clearRoomRetry = useCallback(() => {
+    const pending = roomRetryRef.current;
+    if (pending.timer) clearTimeout(pending.timer);
+    if (pending.online) window.removeEventListener('online', pending.online);
+    roomRetryRef.current = {};
+  }, []);
+
+  const readAttemptStatus = useCallback(async (attemptId: string): Promise<{ status?: string; signin?: boolean; httpStatus?: number }> => {
+    const path = `/api/listening/tests/attempts/${encodeURIComponent(attemptId)}`;
+    try {
+      if (typeof window.api?.getWith === 'function') {
+        return await window.api.getWith<any>(path, {}, { noRedirect: true });
+      }
+      return await window.api.get<any>(path);
+    } catch (caught: any) {
+      const httpStatus = Number(caught?.status);
+      if (httpStatus === 401) {
+        setRoomSession('expired');
+        return { status: 'unknown', signin: true, httpStatus: 401 };
+      }
+      return Number.isFinite(httpStatus) ? { status: 'unknown', httpStatus } : { status: 'unknown' };
+    }
+  }, []);
+
   useEffect(() => {
     coordinatorRef.current?.dispose?.();
-    if (!attempt || phase === 'results' || phase === 'sealed') return undefined;
+    if (!attempt || phase === 'results' || phase === 'sealed' || closedElsewhere) return undefined;
     let active = true;
     const innerSave = examRoom ? saveAnswerInRoom : saveAnswer;
-    const trackedSave = (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+    let coordinator: ReturnType<typeof createListeningSaveCoordinator> | null = null;
+    const applyClosedElsewhere = (nextClosed: ClosedElsewhereState) => {
+      closedElsewhereRef.current = nextClosed;
+      collectionFrozenRef.current = true;
+      canWriteRef.current = false;
+      coordinator?.dispose();
+      coordinatorRef.current?.dispose?.();
+      clearRoomRetry();
+      audioRef.current?.pause();
+      setPlaying(false);
+      stopBuffering();
+      setAudioPromptOpen(false);
+      if (examRoomRef.current && user?.id) {
+        clearLocalCopy(roomStorage(), { surface: 'listening', ownerKey: user.id, attemptKey: attempt.attempt_id });
+      }
+      setSaveStates(new Map());
+      setNothingSavedVisible(false);
+      setSubmitBlocked('');
+      setRoomNotice('');
+      setSubmitOpen(false);
+      setClosedElsewhere(nextClosed);
+    };
+    const handleSave422 = (caught: any): Promise<boolean> => {
+      if (closedElsewhereRef.current) return Promise.resolve(true);
+      if (saveRereadRef.current?.attemptId === attempt.attempt_id) {
+        return saveRereadRef.current.promise;
+      }
+      const promise = (async () => {
+        const truth = await readAttemptStatus(attempt.attempt_id);
+        if (!active) return false;
+        const currentParams = paramsRef.current;
+        const sittingId = attempt.mock_sitting_id || currentParams?.sittingId || null;
+        const outcome = listeningSubmitOutcome({
+          attemptId: attempt.attempt_id,
+          sittingId,
+          reply: null,
+          error: { status: 422 },
+          reread: truth,
+        });
+        if (outcome.next === 'results') {
+          applyClosedElsewhere({
+            message: LISTENING_SUBMITTED_ELSEWHERE_MESSAGE,
+            resultsHref: sittingId
+              ? null
+              : listeningReviewHref(attempt.attempt_id, currentParams?.from || null, { classItem: currentParams?.classItem || null }),
+          });
+          return true;
+        }
+        if (outcome.next === 'back') {
+          applyClosedElsewhere({
+            message: outcome.message || LISTENING_ABANDONED_MESSAGE,
+            resultsHref: null,
+          });
+          return true;
+        }
+        const rawDetail = caught?.detail ?? caught?.payload?.detail;
+        const hasString422Detail = typeof rawDetail === 'string' && rawDetail.trim().length > 0;
+        if (Boolean(sittingId) && truth?.httpStatus === 403 && hasString422Detail) {
+          applyClosedElsewhere({
+            message: LISTENING_CLOSED_ELSEWHERE_MESSAGE,
+            resultsHref: null,
+          });
+          return true;
+        }
+        return false;
+      })();
+      saveRereadRef.current = { attemptId: attempt.attempt_id, promise };
+      return promise;
+    };
+    const trackedSave = async (qNum: number, value: string, options: { keepalive?: boolean; signal?: AbortSignal }) => {
+      if (closedElsewhereRef.current) return null;
       if (triedSaveAtRef.current === null) triedSaveAtRef.current = Date.now();
-      return Promise.resolve(innerSave(qNum, value, options)).then((reply: any) => {
-        if (active) {
+      try {
+        const reply: any = await Promise.resolve(innerSave(qNum, value, options));
+        if (active && !closedElsewhereRef.current) {
           serverHasOneRef.current = true;
           setNothingSavedVisible(false);
         }
         return reply;
-      });
+      } catch (caught: any) {
+        if (active && Number(caught?.status) === 422) {
+          await handleSave422(caught);
+        }
+        throw caught;
+      }
     };
-    const coordinator = createListeningSaveCoordinator({ save: trackedSave });
+    coordinator = createListeningSaveCoordinator({ save: trackedSave });
     coordinator.seed(answersRef.current);
     if (examRoom && ackedForRef.current !== attempt.attempt_id) {
       // FR-014 `baseValue`: what the server holds for this attempt right now.
@@ -1124,11 +1238,12 @@ export function ListeningTestSession() {
   }, [examRoom]);
 
   useEffect(() => {
-    if (!attempt || params?.adminPreview || !['inprogress', 'submitting'].includes(phase)) {
+    if (!attempt || params?.adminPreview || closedElsewhere || !['inprogress', 'submitting'].includes(phase)) {
       setNothingSavedVisible(false);
       return undefined;
     }
     const tick = () => {
+      if (closedElsewhereRef.current) return;
       const overdue = isListeningNothingSavedOverdue({
         triedSaveAt: triedSaveAtRef.current,
         serverHasOne: serverHasOneRef.current,
@@ -1145,7 +1260,7 @@ export function ListeningTestSession() {
     };
     const timer = setInterval(tick, LISTENING_NOTHING_SAVED_CHECK_MS);
     return () => clearInterval(timer);
-  }, [attempt, params?.adminPreview, phase, reportNothingSaved]);
+  }, [attempt, closedElsewhere, params?.adminPreview, phase, reportNothingSaved]);
 
   const resolveAudioOffset = useCallback(async (nextAttempt: Attempt, nextTest: ListeningTest | null) => {
     const hook = (window as any).MockHook;
@@ -1191,6 +1306,11 @@ export function ListeningTestSession() {
       if (nextAttempt.write_guarded) setExamRoom(true);
     } else leaseStateRef.current = 'idle';
     answersRef.current = restored;
+    collectionFrozenRef.current = false;
+    canWriteRef.current = true;
+    closedElsewhereRef.current = null;
+    setClosedElsewhere(null);
+    saveRereadRef.current = null;
     triedSaveAtRef.current = null;
     nothingReportedRef.current = false;
     // Seed from the resume payload: existing server answers prove the server
@@ -1322,7 +1442,7 @@ export function ListeningTestSession() {
   }, [setDivergenceList]);
 
   const submit = useCallback(async () => {
-    if (!attempt || ['submitting', 'results', 'sealed'].includes(phase)) return;
+    if (!attempt || closedElsewhereRef.current || ['submitting', 'results', 'sealed'].includes(phase)) return;
     setSubmitOpen(false); setSubmitBlocked(''); setPhase('submitting');
     const [clean] = await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
     if (!clean) {
@@ -1406,7 +1526,7 @@ export function ListeningTestSession() {
   const practice = !!testData && isPracticeListeningTest(testData);
   const startAudio = useCallback(async () => {
     const audio = audioRef.current;
-    if (!audio || (!practice && (playing || audio.ended || audioEnded))) return;
+    if (!audio || closedElsewhereRef.current || (!practice && (playing || audio.ended || audioEnded))) return;
     const alreadyStarted = playbackStarted;
     try {
       await audio.play();
@@ -1563,12 +1683,6 @@ export function ListeningTestSession() {
   // ---- EXAMLISTENT-0070 exam room (flag on only) ------------------------
   const roomScope = useMemo(() => (attempt && user?.id
     ? { surface: 'listening', ownerKey: user.id, attemptKey: attempt.attempt_id } : null), [attempt, user?.id]);
-  const clearRoomRetry = useCallback(() => {
-    const pending = roomRetryRef.current;
-    if (pending.timer) clearTimeout(pending.timer);
-    if (pending.online) window.removeEventListener('online', pending.online);
-    roomRetryRef.current = {};
-  }, []);
   const submitGeneration = useRef(0);
   useLayoutEffect(() => () => {
     submitGeneration.current += 1;
@@ -1619,13 +1733,7 @@ export function ListeningTestSession() {
     }
     const online = typeof navigator === 'undefined' ? true : navigator.onLine;
     let state = listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply, error, autoRetries, online });
-    const reread = async () => {
-      try { return await window.api.getWith<any>(`/api/listening/tests/attempts/${id}`, {}, { noRedirect: true }); }
-      catch (caught: any) {
-        if (caught?.status === 401) { setRoomSession('expired'); return { status: 'unknown', signin: true }; }
-        return { status: 'unknown' };
-      }
-    };
+    const reread = () => readAttemptStatus(attempt.attempt_id);
     if (state.next === 'reread') state = listeningSubmitOutcome({ attemptId: attempt.attempt_id, sittingId, reply, error, autoRetries, online, reread: await reread() });
     if (generation !== submitGeneration.current) return;
     if (error?.status === 401) setRoomSession('expired');
@@ -1676,10 +1784,10 @@ export function ListeningTestSession() {
       }
     };
     schedule(autoRetries, state.waitFor);
-  }, [attempt, clearRoomRetry, finishRoomSubmit, leaseUnsettled, markLeaseLost, params?.sittingId, roomScope, user?.id]);
+  }, [attempt, clearRoomRetry, finishRoomSubmit, leaseUnsettled, markLeaseLost, params?.sittingId, readAttemptStatus, roomScope, user?.id]);
 
   const submitRoom = useCallback(async () => {
-    if (!attempt || ['submitting', 'results', 'sealed'].includes(phase)) return;
+    if (!attempt || closedElsewhereRef.current || ['submitting', 'results', 'sealed'].includes(phase)) return;
     setSubmitBlocked('');
     if (leaseUnsettled()) { setSubmitBlocked(LEASE_UNSETTLED_MESSAGE); return; }
     if (leaseRef.current.lost) { setSubmitBlocked('Another tab is editing this test. Select “Use this tab” before submitting.'); return; }
@@ -1704,7 +1812,7 @@ export function ListeningTestSession() {
 
   const roomFlush = useCallback(async () => {
     const coordinator = coordinatorRef.current;
-    if (!coordinator) return { unsaved: 0 };
+    if (!coordinator || closedElsewhereRef.current) return { unsaved: 0 };
     const clean = await coordinator.flush?.();
     const blocked = leaseBlockers();
     return { unsaved: (clean ? 0 : Math.max(1, coordinator.snapshot?.().size ?? 1)) + blocked };
@@ -1712,7 +1820,7 @@ export function ListeningTestSession() {
 
   // FR-014: write every answer the server has not acked yet, read it back.
   const saveRoomLocalCopy = useCallback(() => {
-    if (!roomScope || !attempt) return false;
+    if (!roomScope || !attempt || closedElsewhereRef.current) return false;
     void coordinatorRef.current?.flush?.({ keepalive: true });
     const entries: Record<string, { value: string; baseValue?: string | null }> = {};
     const keys = new Set<number>([...answersRef.current.keys(), ...ackedRef.current.keys(), ...divergenceBaseRef.current.keys()]);
@@ -1876,6 +1984,7 @@ export function ListeningTestSession() {
     if (divergences.length || leaseLost) saveRoomLocalCopy();
   }, [divergences, leaseLost, saveRoomLocalCopy]);
   const onRoomWriteRight = useCallback((canWrite: boolean) => {
+    if (closedElsewhereRef.current) return;
     canWriteRef.current = canWrite;
     if (!canWrite) { audioRef.current?.pause(); setPlaying(false); return; }
     if (leaseStateRef.current === 'pending') void applyLease(true);
@@ -2029,6 +2138,7 @@ export function ListeningTestSession() {
       attemptId={attempt?.attempt_id || null}
       ownerKey={user?.id || ''}
       backHref={backHref}
+      closedElsewhere={closedElsewhere}
       sectionNums={sections.map((section: any) => Number(section.section_num))}
       activeSection={activeSection}
       questionsBySection={questionsBySection}
@@ -2056,7 +2166,7 @@ export function ListeningTestSession() {
         retrying: audioRetrying,
         needsGesture: audioPromptOpen,
         element: audioElement,
-        onPlay: () => { if (canWriteRef.current) void startAudio(); },
+        onPlay: () => { if (canWriteRef.current && !closedElsewhereRef.current) void startAudio(); },
         onPause: () => { if (policy === 'practice') { audioRef.current?.pause(); setPlaying(false); } },
         onSeek: (seconds: number) => { if (policy === 'practice' && audioRef.current) { audioRef.current.currentTime = seconds; setCurrentTime(seconds); } },
         onRetry: () => { void retryAudio(); },
@@ -2073,7 +2183,7 @@ export function ListeningTestSession() {
         if (qNum) setCurrentQuestion(qNum);
       }}>{sections.filter((section: any) => Number(section.section_num) === sectionNum).map((section: any) => <section className="ielts-section" key={section.section_num}>
         <div className="ielts-section-label">PART {section.section_num}</div><h2 className="ielts-section-title">{questionRange(section)}</h2>
-        {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} onAnswer={(q: number, v: string) => { if (canWriteRef.current) updateAnswer(q, v); }} />)}
+        {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} disabled={Boolean(closedElsewhere)} onAnswer={(q: number, v: string) => { if (canWriteRef.current && !closedElsewhereRef.current) updateAnswer(q, v); }} />)}
       </section>)}</div>}
       onStartFresh={() => { void startFreshIfAllowed(); }}
       onResume={resume}
@@ -2200,8 +2310,8 @@ export function ListeningTestSession() {
           </> : <div className="listening-next-full-audio-copy"><span className="listening-next-headphones" aria-hidden="true">◉</span><span><strong>{audioEnded ? 'Audio has ended' : playing ? 'Audio is Playing' : playbackStarted ? 'Audio paused by the browser' : 'Audio ready'}</strong><small>{audioEnded ? 'Continue answering before you submit.' : 'The recording cannot be rewound or restarted.'}</small></span></div>}
           {audioError ? <div className="ft-audio-error" role="alert"><span>{audioError}</span><button className="ft-control-btn ghost" type="button" onClick={() => void retryAudio()} disabled={audioRetrying}>{audioRetrying ? 'Reloading…' : 'Reload audio'}</button></div> : null}
           <div className="ft-audio-controls">
-            {practice ? <><button className="ft-control-btn" type="button" onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} value={currentTime} onChange={(event) => { const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
-              : !audioPromptOpen && !playing && !audioEnded ? <button className="ft-control-btn" type="button" onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
+            {practice ? <><button className="ft-control-btn" type="button" disabled={Boolean(closedElsewhere)} onClick={toggleAudio}>{playing ? 'Pause' : '▶ Play'}</button><input aria-label="Audio progress" type="range" min="0" max={Math.max(1, duration)} disabled={Boolean(closedElsewhere)} value={currentTime} onChange={(event) => { const next = Number(event.target.value); if (audioRef.current) audioRef.current.currentTime = next; setCurrentTime(next); }} /></>
+              : !audioPromptOpen && !playing && !audioEnded && !closedElsewhere ? <button className="ft-control-btn" type="button" onClick={startAudio}>{playbackStarted ? 'Resume' : '▶ Play'}</button> : null}
             <label>Volume <input aria-label="Volume" type="range" min="0" max="100" value={Math.round(volume * 100)} onChange={(event) => { const next = Math.min(1, Math.max(0, Number(event.target.value) / 100)); if (audioRef.current) audioRef.current.volume = next; setVolume(next); }} /></label>
             <label className="listening-next-text-size"><span>Text size</span> <select value={textSize} onChange={(event) => changeTextSize(event.target.value)}>
               <option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option>
@@ -2215,7 +2325,7 @@ export function ListeningTestSession() {
           if (qNum) setCurrentQuestion(qNum);
         }}>{sections.filter((section: any) => Number(section.section_num) === activeSection).map((section: any) => <section className="ielts-section" key={section.section_num}>
           <div className="ielts-section-label">PART {section.section_num}</div><h2 className="ielts-section-title">{questionRange(section)}</h2>
-          {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} onAnswer={updateAnswer} />)}
+          {(section.exercises || []).map((exercise: any, index: number) => <Exercise key={exercise.id || index} exercise={exercise} answers={answers} saveStates={saveStates} disabled={Boolean(closedElsewhere)} onAnswer={updateAnswer} />)}
         </section>)}</div>
         <footer className="listening-next-palette" role="navigation" aria-label="Question palette">
           <div className="listening-next-palette-groups">{sections.map((section: any) => {
@@ -2229,11 +2339,21 @@ export function ListeningTestSession() {
               })}</div>
             </div>;
           })}</div>
-          {saveStates.size ? <p className="ft-unsaved-note" role="status">{unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}{unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}{unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}{unsavedFailed ? <button className="ft-unsaved-retry" type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}</p> : null}
-          {nothingSavedVisible ? <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab. <button className="ft-unsaved-retry" type="button" onClick={resendEverything}>Gửi lại toàn bộ</button></p> : null}
-          {submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}</p> : null}
-          {!params?.adminPreview ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
-          <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={() => moveQuestion(-1)}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={() => moveQuestion(1)}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting'} onClick={() => setSubmitOpen(true)}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
+          {closedElsewhere ? (
+            <div className="ft-nothing-saved" role="alert" data-closed-elsewhere>
+              <span>{closedElsewhere.message}</span>
+              {closedElsewhere.resultsHref ? (
+                <a className="listening-next-nav-btn" href={closedElsewhere.resultsHref} style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', marginLeft: 8 }}>View results</a>
+              ) : !params?.mockEmbed ? (
+                <a className="listening-next-nav-btn" href={backHref} style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', marginLeft: 8 }}>Back</a>
+              ) : null}
+            </div>
+          ) : null}
+          {!closedElsewhere && saveStates.size ? <p className="ft-unsaved-note" role="status">{unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}{unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}{unsavedFailed ? `${unsavedFailed} answers have not been saved to the server.` : 'Keep this tab open until saving finishes.'}{unsavedFailed ? <button className="ft-unsaved-retry" type="button" onClick={() => coordinatorRef.current?.retryFailed?.()}>Retry</button> : null}</p> : null}
+          {!closedElsewhere && nothingSavedVisible ? <p className="ft-nothing-saved" id="ft-nothing-saved" role="alert" aria-live="assertive">⚠ MÁY CHỦ CHƯA NHẬN ĐƯỢC CÂU TRẢ LỜI NÀO của bạn. Nếu để nguyên, bài này sẽ bị chấm 0. BÁO GIÁM THỊ NGAY và đừng đóng tab. <button className="ft-unsaved-retry" type="button" onClick={resendEverything}>Gửi lại toàn bộ</button></p> : null}
+          {!closedElsewhere && submitBlocked ? <p className="ft-nothing-saved" role="alert">{submitBlocked}</p> : null}
+          {!params?.adminPreview && !closedElsewhere ? <AttemptReviewFlagStatus ready={flagApi.ready} states={flagApi.states} error={flagApi.error} onRetry={flagApi.retry} /> : null}
+          <div className="listening-next-submit-row"><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions[0]?.question?.q_num)} onClick={() => moveQuestion(-1)}>‹ Previous</button><label className="listening-next-review"><input type="checkbox" checked={currentQuestion != null && reviewQuestions.has(currentQuestion)} disabled={Boolean(closedElsewhere) || currentQuestion == null || phase !== 'inprogress' || (!params?.adminPreview && !flagApi.ready)} onChange={() => { if (currentQuestion != null) toggleFlag(currentQuestion); }} /> Review</label><button className="listening-next-nav-btn" type="button" disabled={currentQuestion === Number(allQuestions.at(-1)?.question?.q_num)} onClick={() => moveQuestion(1)}>Next ›</button>{params?.adminPreview ? <a className="btn-submit-final" href={`/listening/review?admin_test_id=${encodeURIComponent(testData.id)}`}>Review answers</a> : !closedElsewhere && !params?.mockEmbed ? <button className="btn-submit-final" id="btn-submit" type="button" disabled={phase === 'submitting'} onClick={() => setSubmitOpen(true)}>{phase === 'submitting' ? 'Submitting…' : 'Submit answers'}</button> : null}</div>
         </footer>
       </> : null}
       {phase === 'sealed' ? <section className="ft-prestart"><p>Listening answers collected. Waiting for the next section…</p></section> : null}
