@@ -21,11 +21,13 @@ import {
   adminGradeActionState,
   adminGradeRequestKey,
   adminGradeTaskLabel,
+  applyCriterionText,
   applyHumanCriterionBands,
   canEditMistakeCards,
   classifyInstructorReview,
   computeIeltsOverallFromCriteria,
   extractCriterionBands,
+  extractCriterionTexts,
   formatReviewMinutesLabel,
   formatReviewTimer,
   isBlindGradingIncomplete,
@@ -236,6 +238,52 @@ function CriterionBandPickers({
   );
 }
 
+/** WR-GRADE-CRITERION-FEEDBACK-1: one comment box per criterion, written to `criteriaFeedback[slot].feedback` only. */
+function CriterionTextFields({
+  criteriaFeedback,
+  disabled,
+  onChange,
+}: {
+  criteriaFeedback: unknown;
+  disabled: boolean;
+  onChange: (slot: string, value: string) => void;
+}) {
+  const fields = extractCriterionTexts(criteriaFeedback) as { slot: string; label: string; text: string }[];
+  if (!fields.length) return null;
+  return (
+    <div id="criteria-text-fields" style={{ marginBottom: '0.875rem' }}>
+      <details className="aw-subtitle text-xs" style={{ marginBottom: '0.5rem' }}>
+        <summary>Giải thích</summary>
+        <p style={{ marginTop: '0.375rem' }}>
+          Nhận xét ở đây là phần học viên đọc dưới từng tiêu chí. Sửa chữ không đổi band từng tiêu chí hay Overall;
+          phần giải thích và tiêu đề của tiêu chí giữ nguyên (cần sửa thì dùng Sửa JSON).
+        </p>
+      </details>
+      <div className="blind-grading-panel__grid">
+        {fields.map(({ slot, label, text }) => {
+          const empty = !text.trim();
+          return (
+            <label key={slot} className="blind-criterion-field">
+              <span>Nhận xét · {label}</span>
+              <textarea
+                aria-label={`Nhận xét ${label}`}
+                aria-invalid={empty || undefined}
+                disabled={disabled}
+                rows={4}
+                value={text}
+                onChange={(event) => onChange(slot, event.target.value)}
+              />
+              {empty ? (
+                <span className="edit-error" role="status">Nhận xét đang trống: học viên sẽ thấy ô trống ở tiêu chí này.</span>
+              ) : null}
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function FeedbackSection({
   section,
   value,
@@ -246,9 +294,12 @@ function FeedbackSection({
   mistakeEntries,
   mistakeCardEdit,
   criterionBands,
+  criteriaFeedback,
+  showCriterionText,
   humanOverall,
   criteriaJsonDirty,
   onChangeCriterionBand,
+  onChangeCriterionText,
   onOpen,
   onRaw,
   onSave,
@@ -271,9 +322,12 @@ function FeedbackSection({
   mistakeEntries: MistakeDraftEntry[];
   mistakeCardEdit: MistakeCardInlineEdit | null;
   criterionBands: Record<string, string>;
+  criteriaFeedback: unknown;
+  showCriterionText: boolean;
   humanOverall: number | null;
   criteriaJsonDirty: boolean;
   onChangeCriterionBand: (slot: string, value: string) => void;
+  onChangeCriterionText: (slot: string, value: string) => void;
   onOpen: () => void;
   onRaw: (value: string) => void;
   onSave: () => void;
@@ -307,6 +361,13 @@ function FeedbackSection({
             disabled={criteriaJsonDirty}
             onChange={onChangeCriterionBand}
           />
+          {showCriterionText ? (
+            <CriterionTextFields
+              criteriaFeedback={criteriaFeedback}
+              disabled={criteriaJsonDirty}
+              onChange={onChangeCriterionText}
+            />
+          ) : null}
           {criteriaJsonDirty ? (
             <p className="aw-subtitle text-xs" style={{ marginTop: '0.5rem' }} role="status">Lưu hoặc huỷ phần JSON đang sửa trước</p>
           ) : null}
@@ -1273,6 +1334,16 @@ export function AdminWritingGradeBehavior({
     }));
   };
 
+  const setCriterionText = (slot: string, value: string) => {
+    if (blindActive || criteriaJsonDirty) return;
+    setEditing((current) => (current === 'criteria' ? null : current));
+    updateWorkspace((current) => ({
+      ...current,
+      dirty: true,
+      feedback: applyCriterionText(current.feedback, slot, value),
+    }));
+  };
+
   return (
     <div id="state-ready">
       {notice ? <div id="alert-area" className={`aw-alert aw-alert--${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
@@ -1374,9 +1445,12 @@ export function AdminWritingGradeBehavior({
                 mistakeEntries={mistakeEntries}
                 mistakeCardEdit={mistakeCardEdit}
                 criterionBands={criterionBands}
+                criteriaFeedback={(feedback as any).criteriaFeedback}
+                showCriterionText={!blindActive}
                 humanOverall={humanOverall}
                 criteriaJsonDirty={criteriaJsonDirty}
                 onChangeCriterionBand={setCriterionBand}
+                onChangeCriterionText={setCriterionText}
                 onOpen={() => openEditor(section)}
                 onRaw={setEditRaw}
                 onSave={() => saveDraft(section)}
