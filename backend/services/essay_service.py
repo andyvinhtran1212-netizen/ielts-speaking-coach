@@ -29,6 +29,7 @@ from fastapi import HTTPException
 
 from config import settings
 from database import supabase_admin
+from services.writing_word_count import writing_word_count
 from models.writing_feedback import (
     GraderConfig,
     GradingResult,
@@ -344,7 +345,7 @@ def _now() -> str:
 
 
 def _word_count(text: str) -> int:
-    return len(text.split())
+    return writing_word_count(text)
 
 
 def _ensure_student_exists(student_id: str) -> None:
@@ -706,10 +707,21 @@ def _settle_writing_credit_after_grade(
             credits.commit_for_resource(WRITING_CREDIT_RESOURCE, essay_id)
 
         rows = (
-            supabase_admin.table("writing_essays").select("review_mode")
+            supabase_admin.table("writing_essays").select("review_mode, sitting_id")
             .eq("id", essay_id).limit(1).execute()
         ).data or []
         if rows and rows[0].get("review_mode") == "ai_instant":
+            sitting_id = rows[0].get("sitting_id")
+            if sitting_id is not None and str(sitting_id).strip():
+                from services import mock_exam_service
+
+                if mock_exam_service.is_sitting_sealed_fail_closed(sitting_id, db=supabase_admin):
+                    logger.info(
+                        "[credits] skipping ai_instant delivery for sealed mock essay=%s sitting=%s (reason=mock_sealed)",
+                        essay_id,
+                        sitting_id,
+                    )
+                    return
             if credits.deliver_writing_essay_instant(essay_id) == "delivered":
                 writing_assignment_status_sync.mark_assignment_delivered(essay_id)
     except Exception as exc:  # noqa: BLE001
@@ -1151,7 +1163,11 @@ async def _bg_grade_essay(
         #   • the lookup itself raised (defensive — grading must not
         #     fail because history is unavailable)
         recurring_patterns  = get_recurring_patterns(essay["student_id"])
-        band_trajectory     = get_band_trajectory(essay["student_id"])
+        band_trajectory     = get_band_trajectory(
+            essay["student_id"],
+            task_type=essay.get("task_type"),
+            exclude_essay_id=essay_id,
+        )
         sentence_structure  = get_sentence_structure_history(essay["student_id"])
 
         # ai_usage_logs.user_id references users.id, while writing_essays owns
@@ -2273,6 +2289,46 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
         from services.writing_self_practice import fetch_self_practice_flags_by_essay_ids
         sp_map = fetch_self_practice_flags_by_essay_ids([str(eid) for eid in essay_ids])
 
+    # WR-WORD-COUNT-RULE-1 (Codex P2): pre-existing pending essays whose stored
+    # word_count was inflated by standalone punctuation are held by the auto-grade
+    # gate (writing_meets_min_words recounts essay_text). Recount pending rows so
+    # the admin queue shows the accurate count and exposes "Bỏ qua", while keeping
+    # delivered/graded historical counts untouched.
+    pending_word_counts: dict[str, int] = {}
+    pending_lookup_ids: list[str] = []
+    for e in rows:
+        if e.get("status") != "pending" or not e.get("id"):
+            continue
+        eid_str = str(e["id"])
+        if isinstance(e.get("essay_text"), str):
+            pending_word_counts[eid_str] = _word_count(e["essay_text"])
+        else:
+            pending_lookup_ids.append(eid_str)
+    if pending_lookup_ids:
+        try:
+            pr = (
+                supabase_admin.table("writing_essays")
+                .select("id, essay_text")
+                .in_("id", pending_lookup_ids)
+                .execute()
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[essays] pending word_count refresh lookup failed", exc_info=True)
+            raise HTTPException(
+                503,
+                "Không đọc được nội dung bài chờ chấm để xác minh số từ. Vui lòng thử lại.",
+            ) from exc
+        for prow in (pr.data or []):
+            peid = prow.get("id")
+            ptext = prow.get("essay_text")
+            if peid and isinstance(ptext, str):
+                pending_word_counts[str(peid)] = _word_count(ptext)
+        if any(eid not in pending_word_counts for eid in pending_lookup_ids):
+            raise HTTPException(
+                503,
+                "Không xác minh được đầy đủ số từ bài chờ chấm. Vui lòng tải lại.",
+            )
+
     has_unreviewed_mock = any(
         e.get("sitting_id") is not None and e.get("status") == "graded"
         for e in rows
@@ -2280,6 +2336,9 @@ def _enrich_essay_queue_rows(rows: list[dict], *, scope_snapshot: bool = False) 
     hide_unreviewed_mock_band = is_mock_blind_trial_active() if has_unreviewed_mock else False
 
     for e in rows:
+        eid_str = str(e["id"])
+        if e.get("status") == "pending" and eid_str in pending_word_counts:
+            e["word_count"] = pending_word_counts[eid_str]
         stu = students_map.get(e["student_id"]) or {}
         if not scope_snapshot:
             e["student_full_name"] = stu.get("full_name")
@@ -2672,7 +2731,7 @@ def get_essay_review_meta(
     try:
         rows = (
             client.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at, self_practice_committed")
+            .select("id, status, sitting_id, admin_review_started_at, current_version, self_practice_committed")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
@@ -2683,7 +2742,7 @@ def get_essay_review_meta(
             raise
         rows = (
             client.table("writing_essays")
-            .select("id, status, sitting_id, admin_review_started_at")
+            .select("id, status, sitting_id, admin_review_started_at, current_version")
             .eq("id", essay_id)
             .is_("deleted_at", "null")
             .limit(1)
@@ -2755,6 +2814,8 @@ def get_essay_with_feedback(essay_id: str) -> dict:
     essay = dict(er.data[0])
     if essay.get("self_practice_committed") is False:
         raise HTTPException(404, "Essay not found")
+    if essay.get("status") == "pending" and isinstance(essay.get("essay_text"), str):
+        essay["word_count"] = _word_count(essay["essay_text"])
 
     # Legacy rows created before image snapshotting may borrow the source
     # prompt's current image. Once a snapshot exists it is immutable evidence:

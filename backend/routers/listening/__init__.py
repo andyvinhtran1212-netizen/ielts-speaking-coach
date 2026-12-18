@@ -46,7 +46,9 @@ from . import _common
 from ._common import *  # noqa: F401,F403 — _reexport below also brings names starting with "_"
 _reexport(_common)
 
-from services import cambridge_access_gate
+from datetime import timedelta
+from services import cambridge_access_gate, study_day
+from services.supabase_paging import fetch_all
 
 
 def _require_listening_content_cohort(parent_test_id: str | None, user_id: str | None) -> None:
@@ -1741,7 +1743,6 @@ async def get_listening_analytics(
             422, f"range must be one of {sorted(_ANALYTICS_RANGES)}",
         )
 
-    from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc)
     if time_range == "7d":
         cutoff = now - timedelta(days=7)
@@ -1750,25 +1751,33 @@ async def get_listening_analytics(
     else:
         cutoff = None
 
-    q = (
-        supabase_admin.table("listening_test_attempts")
-        .select(
-            "id,test_id,status,score,grading_details,created_at,submitted_at,"
-            "scoring_policy,result_summary"
+    def _build_attempts_query():
+        q = (
+            supabase_admin.table("listening_test_attempts")
+            .select(
+                "id,test_id,status,score,grading_details,created_at,submitted_at,"
+                "scoring_policy,result_summary"
+            )
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .order("id", desc=True)
         )
-        .eq("user_id", user_id)
-        .order("created_at", desc=True)
+        if cutoff is not None:
+            q = q.gte("created_at", cutoff.isoformat())
+        return q
+
+    attempts_raw = await run_in_threadpool(fetch_all, _build_attempts_query, label="listening_analytics")
+    assisted_attempt_ids = await run_in_threadpool(
+        _assisted_programme_attempt_ids,
+        [
+            str(row["id"]) for row in attempts_raw
+            if row.get("scoring_policy") == "report_only"
+        ],
     )
-    if cutoff is not None:
-        q = q.gte("created_at", cutoff.isoformat())
-    attempts_raw = q.execute().data or []
-    assisted_attempt_ids = _assisted_programme_attempt_ids([
-        str(row["id"]) for row in attempts_raw
-        if row.get("scoring_policy") == "report_only"
-    ])
 
     # Resolve test_type + title theo lô (không dùng relational select).
-    tests = _rows_by_id(
+    tests = await run_in_threadpool(
+        _rows_by_id,
         "listening_tests",
         [r.get("test_id") for r in attempts_raw],
         "id,test_id,title,test_type",
@@ -1798,7 +1807,7 @@ async def get_listening_analytics(
             "accuracy":   acc,
             "score":      r.get("score"),
             "total_questions": scored_count if gd else None,
-            "created_at": r["created_at"],
+            "created_at": r.get("created_at"),
         })
 
     # First-attempt rule per test (giữ tinh thần Sprint 11.5.1): canonical cho
@@ -1849,24 +1858,27 @@ async def get_listening_analytics(
     ]
     weakest_mode = min(candidates, key=lambda t2: t2[1])[0] if candidates else None
 
-    # by_day — bin vào 14 ngày gần nhất (UTC), mọi lượt.
+    # by_day — bin vào 14 ngày gần nhất theo giờ VN (Asia/Ho_Chi_Minh), mọi lượt.
+    today = study_day.vn_today(now)
+    rows_by_vn_day: dict[Any, list[dict]] = {}
+    for r in flat:
+        try:
+            attempt_day = study_day.vn_day(r.get("created_at"))
+        except (ValueError, OverflowError):
+            attempt_day = None
+        if attempt_day is not None:
+            rows_by_vn_day.setdefault(attempt_day, []).append(r)
+
     by_day: list[dict] = []
-    for day_offset in range(14):
-        day_start = (now - timedelta(days=day_offset)).replace(
-            hour=0, minute=0, second=0, microsecond=0,
-        )
-        day_end = day_start + timedelta(days=1)
-        day_rows = [
-            r for r in flat
-            if day_start.isoformat() <= r["created_at"] < day_end.isoformat()
-        ]
+    for day_offset in range(13, -1, -1):  # oldest first for chart rendering
+        bucket_day = today - timedelta(days=day_offset)
+        day_rows = rows_by_vn_day.get(bucket_day, ())
         day_accs = [r["accuracy"] for r in day_rows if r["accuracy"] is not None]
         by_day.append({
-            "date":      day_start.date().isoformat(),
+            "date":      bucket_day.isoformat(),
             "count":     len(day_rows),
             "avg_score": round(sum(day_accs) / len(day_accs), 4) if day_accs else None,
         })
-    by_day.reverse()  # oldest first for chart rendering
 
     # EXAMLISTENT-0070 FR-012: an abandoned attempt (the exam room's "Abandon
     # test" or the old "start over") is not part of the learner's history.

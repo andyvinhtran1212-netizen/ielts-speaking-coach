@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminVocabQuizImport } from '@/app/(authed-admin)/(vocab)/admin/vocab/quiz/admin-vocab-quiz-import';
+import { metadata as quizMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/quiz/page';
 
 const params = vi.hoisted(() => new URLSearchParams());
 vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
@@ -42,6 +43,10 @@ describe('AdminVocabQuizImport Vietnamese labels (K-D52-S076)', () => {
     const { container } = render(<AdminVocabQuizImport />);
 
     expect(screen.getByRole('heading', { name: 'Quick‑Check Quiz', exact: true })).toBeTruthy();
+    expect(quizMetadata.title).toBe('Kiểm tra nhanh Từ vựng · Quản trị');
+    expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
+    expect(screen.getByText('Chưa chọn tệp')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Xóa tệp' })).toBeTruthy();
     expect(screen.getByText('01 · Kiểm tra')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Nhập một ngân hàng câu hỏi' })).toBeTruthy();
     expect(screen.getByText('02 · Xem trước')).toBeTruthy();
@@ -84,5 +89,56 @@ describe('AdminVocabQuizImport Vietnamese labels (K-D52-S076)', () => {
     fireEvent.change(fileInput, { target: { files: [new File(['bad'], 'L02-bad.md', { type: 'text/markdown' })] } });
     expect(await screen.findByText('Cần sửa')).toBeTruthy();
     expect(screen.queryByText('needs fix')).toBeNull();
+  });
+
+  it('surfaces localized one-shot write warning with a single commit request when quiz import rejects', async () => {
+    const get = vi.fn(async (path: string) => {
+      if (path.startsWith('/admin/content-topics')) {
+        return [{ id: topicId, slug: 'work', title: 'Work', skill_area: 'vocab', title_vi: null, description: null, order: 1, is_published: true }];
+      }
+      if (path.startsWith('/admin/quiz/banks')) {
+        return [];
+      }
+      throw new Error(`Unexpected GET: ${path}`);
+    });
+    const upload = vi.fn(async (path: string) => {
+      if (path.includes('dry_run=true')) {
+        return {
+          dry_run: true,
+          meta: { code: 'L02', title: 'Work Bank', skill_area: 'vocab' },
+          questions: [{ index: 0, qid: 'Q1', item_key: 'work', type: 'mcq', skill: 'vocab', validation_errors: [] }],
+          validation_errors: [],
+          summary: { words: 15, questions: 1, errors: 0, pools: 1 },
+          committed_bank_id: null,
+        };
+      }
+      if (path.includes('dry_run=false')) {
+        throw new Error('máy chủ quá tải');
+      }
+      throw new Error(`Unexpected upload: ${path}`);
+    });
+
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(), patch: vi.fn(), delete: vi.fn(), upload } });
+
+    render(<AdminVocabQuizImport />);
+    expect(await screen.findByText('0 ngân hàng')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Chủ đề (topic)'), { target: { value: topicId } });
+    const fileInput = screen.getByText('File Markdown').closest('label')!.querySelector('input')!;
+    fireEvent.change(fileInput, { target: { files: [new File(['# L02'], 'L02.md', { type: 'text/markdown' })] } });
+
+    expect(await screen.findByText('Hợp lệ')).toBeTruthy();
+    const saveButton = screen.getByRole('button', { name: 'Lưu vào hệ thống' }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+
+    fireEvent.click(saveButton);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Không xác nhận được thao tác lưu: máy chủ quá tải Không tự động thử lại thao tác ghi này.');
+    expect(screen.queryByText(/Không tự động retry write này/)).toBeNull();
+
+    const commitCalls = upload.mock.calls.filter(([path]) => String(path).includes('dry_run=false'));
+    expect(commitCalls).toHaveLength(1);
+    expect(commitCalls[0][0]).toBe(`/admin/quiz/import?dry_run=false&topic_id=${encodeURIComponent(topicId)}`);
   });
 });

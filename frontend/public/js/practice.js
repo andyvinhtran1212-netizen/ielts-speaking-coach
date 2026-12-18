@@ -1280,12 +1280,20 @@
         return false;
       }
       _roomMicSettled(started, micBefore);
-      if (started && _roomStartLost(nativeRecorder)) return false;
+      if (started && _roomStartLost(nativeRecorder)) {
+        if (!nativeRecorder.isStarting() && typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+          window.__averClearSpeakingVocabHintVeto('prep');
+        }
+        return false;
+      }
       if (!started) {
         // A concurrent click may still own the pending permission request; a
         // sheet slot may also deliberately cancel it. Neither is a mic error.
         var cancelled = nativeRecorder.isStarting()
           || (_sheetActive() && _sheet.recIdx === -1);
+        if (!nativeRecorder.isStarting() && typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+          window.__averClearSpeakingVocabHintVeto('prep');
+        }
         if (!cancelled) {
           _showRecError('Không thể bắt đầu ghi âm. Hãy kiểm tra microphone rồi thử lại.');
         }
@@ -1297,6 +1305,9 @@
       return true;
     } catch (err) {
       if (!_playerActive || generation !== _playerGeneration) return false;
+      if (!nativeRecorder.isStarting() && typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+        window.__averClearSpeakingVocabHintVeto('prep');
+      }
       _roomMic(_roomMicFromError(err, micBefore));
       _showRecError(err && err.message ? err.message : 'Không thể mở microphone.');
       return false;
@@ -1306,6 +1317,9 @@
   async function startRecording() {
     if (_recSubState === 'recording') return false;
     if (_roomReadOnly()) return false;
+    if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+      window.__averStopSpeakingVocabHintAudio('prep');
+    }
     _stopAITts();
     _cancelSpeech();
     _clearRecError();
@@ -1315,10 +1329,16 @@
 
     // Check API availability
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+        window.__averClearSpeakingVocabHintVeto('prep');
+      }
       _showRecError('Trình duyệt không hỗ trợ ghi âm. Hãy dùng Chrome, Firefox hoặc Edge phiên bản mới.');
       return false;
     }
     if (typeof MediaRecorder === 'undefined') {
+      if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+        window.__averClearSpeakingVocabHintVeto('prep');
+      }
       _showRecError('Trình duyệt không hỗ trợ MediaRecorder. Hãy dùng Chrome, Firefox hoặc Edge phiên bản mới.');
       return false;
     }
@@ -1330,6 +1350,9 @@
           return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         });
       } catch (err) {
+        if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+          window.__averClearSpeakingVocabHintVeto('prep');
+        }
         var msg;
         if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
           msg = 'Bạn đã từ chối quyền microphone. Hãy cho phép trong thanh địa chỉ trình duyệt rồi thử lại.';
@@ -1359,7 +1382,12 @@
       _analyser = null;
     }
 
-    if (_roomStartLost(null)) return false;
+    if (_roomStartLost(null)) {
+      if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+        window.__averClearSpeakingVocabHintVeto('prep');
+      }
+      return false;
+    }
 
     // Pick supported MIME type (engine-aware — see _mimeCandidates)
     var mimeType = '';
@@ -3888,6 +3916,9 @@
 
   async function _startP2Speaking() {
     if (_roomReadOnly()) return;
+    if (typeof window !== 'undefined' && typeof window.__averStopSpeakingVocabHintAudio === 'function') {
+      window.__averStopSpeakingVocabHintAudio('p2');
+    }
     var generation = _playerGeneration;
     // Part 2 has its own recorder entry point, so clear any previous take even
     // when the native controller owns the device lifecycle.
@@ -3914,11 +3945,19 @@
           return;
         }
         _roomMicSettled(started, micBefore);
-        if (started && _roomStartLost(nativeRecorder)) return;
+        if (started && _roomStartLost(nativeRecorder)) {
+          if (!nativeRecorder.isStarting() && typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+            window.__averClearSpeakingVocabHintVeto('p2');
+          }
+          return;
+        }
         if (!started) {
           // A concurrent start is still in charge and should stay silent. Any
           // settled false result otherwise needs a visible recovery path.
           if (!nativeRecorder.isStarting()) {
+            if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+              window.__averClearSpeakingVocabHintVeto('p2');
+            }
             showError('Không thể bắt đầu ghi âm. Hãy kiểm tra microphone rồi thử lại.');
           }
           return;
@@ -3927,6 +3966,9 @@
         _analyser = nativeRecorder.getAnalyser();
       } catch (err) {
         if (!_playerActive || generation !== _playerGeneration) return;
+        if (!nativeRecorder.isStarting() && typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+          window.__averClearSpeakingVocabHintVeto('p2');
+        }
         _roomMic(_roomMicFromError(err, micBefore));
         // Exam room: a known mic case stays on the preparation screen, whose
         // mic box shows the steps and "Thử lại"; "Bắt đầu nói ngay" starts again.
@@ -3936,6 +3978,9 @@
       }
     } else {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+        window.__averClearSpeakingVocabHintVeto('p2');
+      }
       showError('Trình duyệt không hỗ trợ ghi âm.');
       return;
     }
@@ -3946,6 +3991,9 @@
           return navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         });
       } catch (err) {
+        if (typeof window !== 'undefined' && typeof window.__averClearSpeakingVocabHintVeto === 'function') {
+          window.__averClearSpeakingVocabHintVeto('p2');
+        }
         showError('Không thể mở microphone: ' + err.message);
         return;
       }
@@ -6504,6 +6552,11 @@
       var classItemId = (classTask && classTask.item_id)
         || (_sessionData && _sessionData.class_assignment_item_id);
       _updateNativeView('frame', {
+        sessionPart: _sessionData ? (_sessionData.part || null) : null,
+        sessionMode: _sessionData && _sessionData.mode ? _sessionData.mode : 'practice',
+        sessionTopic: _sessionData && _sessionData.topic ? _sessionData.topic : '',
+        sittingId: _sittingId || (_sessionData && _sessionData.sitting_id) || null,
+        isClassAssignment: Boolean(classItemId),
         returnHref: classItemId ? '/course/assigned' : '/speaking',
         returnLabel: classItemId ? 'Về lớp học' : 'Quay lại',
         contextLabel: classItemId ? 'Bài tập theo buổi' : 'Speaking',

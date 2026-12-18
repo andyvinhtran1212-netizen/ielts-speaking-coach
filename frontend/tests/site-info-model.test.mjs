@@ -2,7 +2,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { contactRows, emptySiteInfo, normalizeSiteInfo, siteText } from '../lib/site-info-model.mjs';
+import {
+  AVER_FALLBACK_CONTACT_EMAIL,
+  contactRows,
+  emptySiteInfo,
+  normalizeSiteInfo,
+  resolveContactEmail,
+  siteText,
+} from '../lib/site-info-model.mjs';
 
 test('a failed or missing answer is every field null and every flag false', () => {
   const empty = {
@@ -40,4 +47,29 @@ test('contact rows keep the fixed order and skip empty lines', () => {
   assert.deepEqual(rows.map((r) => r.key), ['email', 'zalo', 'reply_hours']);
   assert.equal(rows[1].href, null);
   assert.deepEqual(contactRows(undefined), []);
+});
+
+test('resolveContactEmail prefers non-empty site-info email and falls back to AVER_FALLBACK_CONTACT_EMAIL', () => {
+  assert.equal(AVER_FALLBACK_CONTACT_EMAIL, 'hello@averlearning.com');
+  assert.equal(resolveContactEmail({ contact: { email: '  support@averlearning.com ' } }), 'support@averlearning.com');
+  assert.equal(resolveContactEmail({ contact: { email: '' } }), AVER_FALLBACK_CONTACT_EMAIL);
+  assert.equal(resolveContactEmail({ contact: { email: 'contact@XXX.test' } }), AVER_FALLBACK_CONTACT_EMAIL);
+  assert.equal(resolveContactEmail(emptySiteInfo()), AVER_FALLBACK_CONTACT_EMAIL);
+  assert.equal(resolveContactEmail(null), AVER_FALLBACK_CONTACT_EMAIL);
+  for (const bad of [
+    'ops@aver.vn?subject=override',
+    'ops@aver.vn#fragment',
+    'ops@aver.vn&body=hi',
+    'a b@aver.vn',
+    'nodomain',
+    'a@@b.com',
+    'a@localhost',
+    'a..b@example.com',
+    'ops@-aver..vn',
+    'ops@aver.vn,other.vn',
+    '.a@example.com',
+    'a@example-.com',
+  ]) {
+    assert.equal(resolveContactEmail({ contact: { email: bad } }), AVER_FALLBACK_CONTACT_EMAIL, bad);
+  }
 });

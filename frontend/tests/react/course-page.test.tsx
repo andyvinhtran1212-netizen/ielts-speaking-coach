@@ -26,6 +26,9 @@ function viewer(course: CourseDetail, patch: Partial<CourseDetail['viewer']>, ex
 let calls: string[];
 let detail: Record<string, unknown>;
 let mine: Record<string, unknown>;
+let openAlertsAnswer: unknown;
+let openAlertsHold: Promise<void> | null;
+let openAlertsGetCount: number;
 let detailHolds: Record<string, Promise<void>>;
 let detailRequests: [string, unknown][];
 
@@ -34,6 +37,9 @@ beforeEach(() => {
   calls = [];
   detail = {};
   mine = {};
+  openAlertsAnswer = { slugs: [] };
+  openAlertsHold = null;
+  openAlertsGetCount = 0;
   detailHolds = {};
   detailRequests = [];
   auth.status = 'signed-out';
@@ -42,7 +48,12 @@ beforeEach(() => {
     getWith: async (path: string, _headers: unknown, options: unknown) => {
       const who = auth.id;
       calls.push(`GET ${path}`);
-      if (path === '/api/me/open-alerts') return { slugs: [] };
+      if (path === '/api/me/open-alerts') {
+        openAlertsGetCount += 1;
+        if (openAlertsHold) await openAlertsHold;
+        if (openAlertsAnswer instanceof Error) throw openAlertsAnswer;
+        return openAlertsAnswer;
+      }
       if (path === '/api/me/courses') return mine[who] ?? { items: [], content_visible_until: null };
       detailRequests.push([who, options]);
       if (detailHolds[who]) await detailHolds[who];
@@ -66,10 +77,40 @@ it('guest, open course: one primary "Đăng ký khoá này" through login, the f
   const get = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement);
   const points = get.getAllByRole('listitem');
   expect(points).toHaveLength(3);
-  expect(points[1].textContent).toMatch(/40 lượt chấm AI/);
+  expect(points[1].textContent).toMatch(/40 lượt chấm AI, Writing và Speaking của khoá này dùng chung lượt/);
+  expect(points[1].textContent).toContain('(Dùng trong 180 ngày kể từ ngày mở khoá)');
   expect(points[2].textContent).toMatch(/toàn bộ lượt chưa dùng/);
   expect(points[2].textContent).toMatch(/60 ngày/);
+  expect(document.body.textContent).not.toContain('hạn dùng:');
   expect(calls).toEqual([]);
+});
+
+it('D-101: renders accurate credit-scope copy across single-skill, 0-credit, and empty-features courses while preserving 3 WhatYouGet points', () => {
+  // Single skill (Writing) -> chỉ dùng cho Writing, no duplicate "hạn dùng:"
+  render(<CoursePage course={{ ...OPEN, features: ['writing'], credits_expire_note: 'Dùng trong 180 ngày kể từ ngày mở khoá' }} />);
+  let points = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement).getAllByRole('listitem');
+  expect(points).toHaveLength(3);
+  expect(points[1].textContent).toBe('40 lượt chấm AI, chỉ dùng cho Writing (Dùng trong 180 ngày kể từ ngày mở khoá).');
+  const creditSection = screen.getByRole('heading', { name: 'Lượt chấm AI dùng vào đâu' }).parentElement as HTMLElement;
+  expect(creditSection.textContent).toContain('chỉ dùng cho Writing');
+  expect(creditSection.textContent).toContain('(Dùng trong 180 ngày kể từ ngày mở khoá)');
+  expect(document.body.textContent).not.toContain('hạn dùng:');
+
+  // 0 credits -> never claims shared Writing+Speaking pool, keeps 3 FR-024 points
+  cleanup();
+  render(<CoursePage course={{ ...OPEN, ai_credits: 0, features: ['reading', 'grammar'] }} />);
+  points = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement).getAllByRole('listitem');
+  expect(points).toHaveLength(3);
+  expect(points[1].textContent).toBe('Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.');
+  expect(screen.queryByRole('heading', { name: 'Lượt chấm AI dùng vào đâu' })).toBeNull();
+
+  // Missing/empty features with credits -> does not assert Writing or Speaking
+  cleanup();
+  render(<CoursePage course={{ ...OPEN, features: [] }} />);
+  points = within(panel().getByRole('heading', { name: 'Đăng ký khoá này bạn có gì' }).parentElement as HTMLElement).getAllByRole('listitem');
+  expect(points).toHaveLength(3);
+  expect(points[1].textContent).toBe('40 lượt chấm AI (Dùng trong 180 ngày kể từ ngày mở khoá).');
+  expect(points[1].textContent).not.toMatch(/Writing|Speaking/);
 });
 
 it('guest: chapters 1 and 2 open, buttons toggle with aria-expanded, only "Học thử" lessons are links', () => {
@@ -269,4 +310,37 @@ it('the mail unsubscribe strip is mounted on the course page', async () => {
   render(<CoursePage course={OPEN} />);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(window.location.hash).toBe('');
+});
+
+it('D-173 upcoming course + 503 open_alerts_unavailable: omits BottomBar CTA link across fresh-initial rerender and pending retry until recovery', async () => {
+  auth.status = 'signed-in';
+  const upcoming: CourseDetail = { ...OPEN, status: 'upcoming', expected_open_on: '2027-01-15' };
+  detail['learner-a'] = upcoming;
+  openAlertsAnswer = Object.assign(new Error('503'), {
+    status: 503,
+    detail: { error_code: 'open_alerts_unavailable', message: 'table missing' },
+  });
+
+  const view = render(<CoursePage course={upcoming} />);
+  await screen.findByText('Tính năng nhận báo khi mở chưa dùng được lúc này.');
+
+  const bar = view.container.querySelector('[data-course-bar]') as HTMLElement;
+  expect(bar).toBeTruthy();
+  await waitFor(() => expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull());
+
+  // Re-rendering with a fresh `initial` object for the same slug must keep `alertUnavailable` true.
+  view.rerender(<CoursePage course={{ ...upcoming }} />);
+  expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull();
+  expect(screen.getByText('Tính năng nhận báo khi mở chưa dùng được lúc này.')).toBeTruthy();
+
+  let releaseRetry!: () => void;
+  openAlertsHold = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  openAlertsAnswer = { slugs: [] };
+  fireEvent.click(panel().getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => expect(openAlertsGetCount).toBe(2));
+  expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull();
+
+  openAlertsHold = null;
+  await act(async () => { releaseRetry(); });
+  expect((await within(bar).findByRole('link', { name: 'Báo cho tôi khi mở' })).getAttribute('href')).toBe('#dang-ky');
 });

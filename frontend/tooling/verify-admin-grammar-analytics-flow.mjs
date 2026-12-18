@@ -42,7 +42,7 @@ await page.route('**/*', async (route) => {
 await stubAdminMfaStatus(page);
 
 await page.goto(`${BASE}/admin/grammar/analytics?days=14`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Analytics snapshot', exact: true }).waitFor({ state: 'visible' });
+await page.getByRole('heading', { name: 'Thống kê sử dụng', exact: true }).waitFor({ state: 'visible' });
 const analyticsTable = page.locator('.gax-table-wrap table').first();
 await analyticsTable.waitFor({ state: 'visible' });
 check('admin gate và canonical days query chạy', requests.some((value) => value === 'GET /auth/me') && requests.some((value) => value === 'GET /admin/grammar/analytics?days=14'));
@@ -68,7 +68,7 @@ check('views lỗi là unknown, không phải zero', await page.getByText('Ngu�
 unavailableViews = false;
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.reload({ waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Analytics snapshot', exact: true }).waitFor({ state: 'visible' });
+await page.getByRole('heading', { name: 'Thống kê sử dụng', exact: true }).waitFor({ state: 'visible' });
 await analyticsTable.waitFor({ state: 'visible' });
 check('desktop dùng table và không tràn ngang', await analyticsTable.evaluate((table) => getComputedStyle(table).display === 'table') && await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
