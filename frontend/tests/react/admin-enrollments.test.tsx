@@ -214,6 +214,41 @@ describe('AdminEnrollments', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
+  it('ADMIN-SALES-MOBILE-390-1: learner note sits right under the money facts; the action bar and its reserved room exist only while an action is possible', async () => {
+    const factLabels = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('.eo-facts dt')).map((dt) => dt.textContent);
+
+    const first = render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Em da CK qua VCB', { selector: 'dd' })).toBeTruthy();
+    let labels = factLabels(first.container);
+    expect(labels[labels.indexOf('Ghi chú học viên') - 1]).toBe('Đã nhận');
+    const actions = first.container.querySelector('.eo-actions') as HTMLElement;
+    expect(actions.classList.contains('eo-actions--bar')).toBe(true);
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual(['Xác nhận', 'Hỏi thêm', 'Huỷ đơn']);
+    expect(first.container.querySelector('section[aria-label="Chi tiết đơn đăng ký"]')?.classList.contains('eo-panel--has-bar')).toBe(true);
+    cleanup();
+
+    // A confirmed order with an overpayment: the note follows "Chuyển dư", and no bar is reserved.
+    detailsById[ORDER_1_ID] = makeDetail(makeOrder({
+      id: ORDER_1_ID,
+      order_code: 'AVER-AB12CD',
+      status: 'confirmed',
+      received_vnd: 2600000,
+      overpaid_vnd: 100000,
+      confirmed_at: '2026-12-15T06:00:00Z',
+    }));
+    const second = render(<AdminEnrollments />);
+    fireEvent.click(filterButton('Tất cả'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Chuyển dư')).toBeTruthy();
+    labels = factLabels(second.container);
+    expect(labels[labels.indexOf('Ghi chú học viên') - 1]).toBe('Chuyển dư');
+    expect(second.container.querySelector('.eo-actions--bar')).toBeNull();
+    expect(second.container.querySelector('.eo-panel--has-bar')).toBeNull();
+    expect(screen.getByText('Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.')).toBeTruthy();
+  });
+
   it('confirms an order and reloads counts, list, and detail from API instead of mutating optimistically', async () => {
     api.post.mockImplementationOnce(async (path: string) => {
       expect(path).toBe(`/admin/enrollment-orders/${ORDER_1_ID}/confirm`);
