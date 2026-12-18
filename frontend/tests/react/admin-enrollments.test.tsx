@@ -2272,6 +2272,52 @@ describe('AdminEnrollments', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
+
+  // D-293 / TRANSFER-WRONG-MEMO-NOTE-1-ADMIN: the buyer's own words, shown to the admin as plain text.
+  describe('learner note on the order detail', () => {
+    const noteBlock = () => screen.queryByText('Ghi chú của học viên')?.closest('div') ?? null;
+
+    it('shows the exact note under "Ghi chú của học viên"', async () => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', learner_note: 'Em ghi nham noi dung: AVER AB12CD luc 21:05' }),
+      );
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('heading', { name: 'AVER-AB12CD' });
+      const block = noteBlock();
+      expect(block).not.toBeNull();
+      expect(within(block as HTMLElement).getByText('Em ghi nham noi dung: AVER AB12CD luc 21:05')).toBeTruthy();
+      expect(screen.queryByText('Ghi chú học viên')).toBeNull();
+    });
+
+    it('renders HTML-looking text as escaped text, never as markup', async () => {
+      const hostile = '<img src=x onerror="window.__noteXss = 1"> <b>dam</b> **chu** [link](https://evil.test)';
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', learner_note: hostile }),
+      );
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('heading', { name: 'AVER-AB12CD' });
+      const block = noteBlock() as HTMLElement;
+      expect(block).not.toBeNull();
+      const dd = block.querySelector('dd') as HTMLElement;
+      expect(dd.textContent).toBe(hostile);
+      expect(dd.children).toHaveLength(0);
+      expect(block.querySelector('img, b, a')).toBeNull();
+      expect((window as unknown as { __noteXss?: number }).__noteXss).toBeUndefined();
+    });
+
+    it.each([null, '', '   \n '])('has no block when the order has no note (%j)', async (value) => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', learner_note: value }),
+      );
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('heading', { name: 'AVER-AB12CD' });
+      expect(screen.queryByText('Ghi chú của học viên')).toBeNull();
+      expect(screen.queryByText('Ghi chú học viên')).toBeNull();
+    });
+  });
 });
 
 

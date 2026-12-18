@@ -1287,10 +1287,13 @@ export function AdminEnrollments() {
                     <dd>{formatAdminDateTime(detail.cancelled_at)}</dd>
                   </div>
                 )}
-                <div>
-                  <dt>Ghi chú học viên</dt>
-                  <dd>{detail.learner_note || '—'}</dd>
-                </div>
+                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
+                  <div>
+                    <dt>Ghi chú của học viên</dt>
+                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
+                    <dd className="eo-learner-note">{detail.learner_note}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>Phản hồi quản trị</dt>
                   <dd>
