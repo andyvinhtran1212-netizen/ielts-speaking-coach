@@ -971,6 +971,7 @@ def upsert_composed_version(
         if _is_unique_violation(exc):
             raise _stale_version_conflict(cur) from None
         raise
+    note_writing_mutation(essay_id)
     # advance the pointer LAST under current_version CAS so a concurrent writer
     # or GC cannot leave a dangling pointer or silently clobber a newer version.
     ptr_q = (
@@ -988,7 +989,6 @@ def upsert_composed_version(
             "essay_id", essay_id
         ).eq("version", row["version"]).execute()
         raise _stale_version_conflict(None)
-    note_writing_mutation(essay_id)
     return row["version"]
 
 
