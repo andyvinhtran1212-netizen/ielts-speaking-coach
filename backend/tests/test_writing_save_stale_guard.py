@@ -957,3 +957,66 @@ def test_d266_post_cas_missing_row_rolls_back_dangling_pointer_and_returns_409()
     assert db.store["writing_essays"][0]["current_version"] == 1
     assert db.store["writing_essays"][0]["status"] == "graded"
     assert [r["version"] for r in db.store["writing_feedback"]] == [1]
+
+
+def test_d266_pre_cas_monotonic_lease_expiry_cleans_up_row_without_pointer_advance():
+    """M-1: If INSERT takes >= _COMPOSE_POINTER_LEASE_SECONDS (60s monotonic)
+    before pointer CAS starts, upsert_composed_version deletes owned_row_id
+    without advancing writing_essays.current_version and raises 409 stale_version,
+    guaranteeing ptr_q.execute() (+ 120s HTTP timeout) never overlaps the 300s
+    orphan-GC grace window."""
+    base_essay = {
+        "id": _ESSAY_ID,
+        "student_id": "stu-1",
+        "task_type": "task2",
+        "status": "graded",
+        "sitting_id": None,
+        "deleted_at": None,
+        "admin_review_started_at": None,
+        "current_version": 1,
+        "is_manually_edited": False,
+        "self_practice_committed": True,
+    }
+    ai_v1 = {
+        "id": "00000000-0000-0000-0000-000000000101",
+        "essay_id": _ESSAY_ID,
+        "version": 1,
+        "parent_version": None,
+        "source": "ai_pro",
+        "prompt_version": "v2.1",
+        "model_used": "gemini-2.5-pro",
+        "overall_band_score": 6.5,
+        "feedback_json": {**_valid_feedback_edits(), "overallBandScoreSummary": "AI v1."},
+        "provenance": {"job_id": "job-1"},
+        "created_at": "2026-12-18T03:00:00+00:00",
+    }
+
+    mono_now = [1000.0]
+
+    def _advance_clock_past_lease(_db: _StatefulWritingDB) -> None:
+        mono_now[0] += 60.5
+
+    db = _StatefulWritingDB(
+        essay=base_essay,
+        feedback_rows=[ai_v1],
+        on_after_feedback_insert=_advance_clock_past_lease,
+    )
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch("services.essay_service.supabase_admin", db), \
+         patch("services.essay_service.time.monotonic", side_effect=lambda: mono_now[0]):
+        res = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            params={"base_version": 1},
+            json=_valid_feedback_edits(),
+            headers=_ADMIN_AUTH,
+        )
+
+    assert res.status_code == 409, res.text
+    assert res.json()["detail"]["error_code"] == "stale_version"
+    assert res.json()["detail"]["current_version"] == 1
+    assert db.essay_updates == []
+    assert db.store["writing_essays"][0]["current_version"] == 1
+    assert len(db.feedback_deletes) == 1
+    assert [r["version"] for r in db.store["writing_feedback"]] == [1]

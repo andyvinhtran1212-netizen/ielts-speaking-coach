@@ -21,6 +21,7 @@ import asyncio
 import copy
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
@@ -739,7 +740,8 @@ def _settle_writing_credit_after_grade(
 # so it can be GC'd without ever touching a kept version.
 
 MAX_VERSIONS = 3   # mirrors the DB CHECK(version BETWEEN 1 AND 3)
-_ORPHAN_GC_GRACE_SECONDS = 120
+_ORPHAN_GC_GRACE_SECONDS = 300
+_COMPOSE_POINTER_LEASE_SECONDS = 60
 
 
 def _read_current_version(essay_id: str) -> Any:
@@ -1030,6 +1032,7 @@ def upsert_composed_version(
         row["version"], row["parent_version"] = 1, None
     owned_row_id = str(uuid.uuid4())
     row["id"] = owned_row_id
+    insert_started_mono = time.monotonic()
     row["created_at"] = _now()
     try:
         ins_res = supabase_admin.table("writing_feedback").insert(row).execute()
@@ -1042,6 +1045,13 @@ def upsert_composed_version(
     ins_rows = ins_res.data or []
     if ins_rows and isinstance(ins_rows[0], dict) and ins_rows[0].get("id"):
         owned_row_id = str(ins_rows[0]["id"])
+    if time.monotonic() - insert_started_mono >= _COMPOSE_POINTER_LEASE_SECONDS:
+        # 60s pre-CAS cutoff + 120s PostgREST HTTP timeout = 180s << 300s GC
+        # grace window, ensuring ptr_q.execute() never overlaps orphan GC.
+        supabase_admin.table("writing_feedback").delete().eq(
+            "id", owned_row_id
+        ).eq("essay_id", essay_id).eq("version", row["version"]).execute()
+        raise _stale_version_conflict(_read_current_version(essay_id))
     note_writing_mutation(essay_id)
     # advance the pointer LAST under current_version CAS so a concurrent writer
     # or GC cannot leave a dangling pointer or silently clobber a newer version.
@@ -1076,7 +1086,7 @@ def upsert_composed_version(
     ).data or []
     if not still_there:
         supabase_admin.table("writing_essays").update(
-            {"current_version": raw_cur}
+            {"current_version": cur}
         ).eq("id", essay_id).eq("current_version", row["version"]).execute()
         raise _stale_version_conflict(_read_current_version(essay_id))
     return row["version"]
