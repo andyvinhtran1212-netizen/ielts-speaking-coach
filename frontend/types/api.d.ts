@@ -26706,6 +26706,8 @@ export interface components {
             login_code_enabled: boolean;
             /** Enroll Prelearn Chapter1 */
             enroll_prelearn_chapter1: boolean;
+            /** Orders Open */
+            orders_open?: boolean | null;
         };
         /** SkillHubAccess */
         SkillHubAccess: {

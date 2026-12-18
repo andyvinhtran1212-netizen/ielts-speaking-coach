@@ -8,7 +8,7 @@
 /**
  * @typedef {{ email: string | null, phone: string | null, zalo: string | null, reply_hours: string | null }} SiteContact
  * @typedef {{ office_hours: string | null, confirm_sla: string | null, escalate_after: string | null }} SiteEnroll
- * @typedef {{ contact: SiteContact, enroll: SiteEnroll, login_code_enabled: boolean, enroll_prelearn_chapter1: boolean }} SiteInfo
+ * @typedef {{ contact: SiteContact, enroll: SiteEnroll, login_code_enabled: boolean, enroll_prelearn_chapter1: boolean, orders_open: boolean | null }} SiteInfo
  */
 
 const PLACEHOLDER = /XXX/;
@@ -55,6 +55,7 @@ export function normalizeSiteInfo(raw) {
     },
     login_code_enabled: body.login_code_enabled === true,
     enroll_prelearn_chapter1: body.enroll_prelearn_chapter1 === true,
+    orders_open: typeof body.orders_open === 'boolean' ? body.orders_open : null,
   };
 }
 
