@@ -28,6 +28,9 @@ describe('directory URL state (FR-021)', () => {
     assert.deepEqual(s, { q: 'lan', cohort: C, status: 'archived', attention: 'late_streak', role: 'instructor', page: 2 });
     assert.equal(directoryApiQuery(s).toString(),
       `role=instructor&page=2&q=lan&cohort_id=${C}&status=archived&attention=late_streak`);
+    const bandDrop = parseDirectoryQuery('?attention=band_drop');
+    assert.equal(bandDrop.attention, 'band_drop');
+    assert.equal(directoryApiQuery(bandDrop).get('attention'), 'band_drop');
     const g04 = parseDirectoryQuery('?status=expiring&attention=low_credits&cohort=nope&page=0');
     assert.equal(g04.status, ''); assert.equal(g04.attention, ''); assert.equal(g04.cohort, ''); assert.equal(g04.page, 1);
   });

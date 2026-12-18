@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AdminVocabPilotMetrics } from '@/app/(authed-admin)/(vocab)/admin/vocab/pilot-metrics/admin-vocab-pilot-metrics';
+import { metadata as pilotMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/pilot-metrics/page';
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-s076' }) }));
@@ -79,6 +80,13 @@ describe('K-D52-S076 AdminVocabPilotMetrics Vietnamese labels', () => {
     render(<AdminVocabPilotMetrics />);
 
     expect(await screen.findByRole('heading', { name: 'Kiểm tra lại khoảng ngày 7' })).toBeTruthy();
+    expect(pilotMetadata.title).toBe('Đo lường thí điểm Từ vựng · Quản trị');
+    expect(screen.getByText('Từ vựng tinh chọn · Thí điểm')).toBeTruthy();
+    expect(screen.queryByText('Curated Vocab · Pilot')).toBeNull();
+    expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
+    expect(screen.getByText(/Ghi lượt làm/)).toBeTruthy();
+    expect(screen.getByText(/Đề xuất học/)).toBeTruthy();
+    expect(screen.getByText(/Chấm AI/)).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Kiểm tra ghi nhớ khoảng ngày 28' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Vòng đời đề xuất học' })).toBeTruthy();
     expect(screen.getByText('Speaking → Học từ vựng')).toBeTruthy();

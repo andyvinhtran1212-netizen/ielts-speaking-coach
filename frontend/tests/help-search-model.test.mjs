@@ -43,6 +43,13 @@ describe('help search model', () => {
     }
   });
 
+  test('mot-luot-la-gi states per-course skill scope instead of one global pool (D-101)', () => {
+    const item = HELP_GROUPS.flatMap((g) => g.items).find((it) => it.id === 'mot-luot-la-gi');
+    assert.ok(item);
+    assert.match(item.a, /Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung\./);
+    assert.doesNotMatch(item.a, /Writing và Speaking dùng chung một kho lượt/);
+  });
+
   test('nhap-ma-kich-hoat explains first-login activation without stale Account link', () => {
     const item = HELP_GROUPS.flatMap((g) => g.items).find((it) => it.id === 'nhap-ma-kich-hoat');
     assert.ok(item);

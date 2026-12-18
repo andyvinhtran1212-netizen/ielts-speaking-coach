@@ -165,11 +165,47 @@ test('without a scope no copy is trusted (fail closed)', () => {
   assert.equal(verifyLocalCopy({ inputText: 'x', readBack: copy('x', 'x') }).kept, false);
 });
 
-test('pure module: no DOM, storage, network or timers', async () => {
-  const { readFileSync } = await import('node:fs');
-  const src = readFileSync(new URL('../lib/writing-draft-recovery.mjs', import.meta.url), 'utf8')
-    .split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-  for (const word of ['document', 'window', 'localStorage', 'sessionStorage', 'fetch(', 'setTimeout', 'Date.now', 'import ']) {
-    assert.ok(!src.includes(word), `uses ${word}`);
+test('pure module: executes without touching DOM, storage, network, timers or Date.now', () => {
+  const forbiddenGlobals = ['document', 'window', 'localStorage', 'sessionStorage', 'fetch', 'setTimeout'];
+  const savedDescriptors = new Map();
+  for (const key of forbiddenGlobals) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      get() {
+        throw new Error(`unexpected access to ${key}`);
+      },
+    });
+  }
+  const origDateNow = Date.now;
+  Date.now = () => {
+    throw new Error('unexpected call to Date.now');
+  };
+  try {
+    assert.equal(countWords('rose—sharply , in 2010–2015 .'), 4);
+    const rec = copy('local — draft .', 'old base');
+    assert.equal(isUsableCopy(rec, scope), true);
+    assert.deepEqual(verifyLocalCopy({ scope, inputText: 'local — draft .', readBack: rec }), {
+      kept: true,
+      via: 'local',
+    });
+    const decision = decideRecovery({ scope, serverText: 'server — draft .', copy: rec });
+    assert.equal(decision.action, 'ask');
+    assert.equal(decision.local.wordCount, 2);
+    assert.equal(decision.server.wordCount, 2);
+    assert.deepEqual(applyChoice(decision, 'local'), {
+      text: 'local — draft .',
+      upload: true,
+      clearCopy: false,
+    });
+  } finally {
+    Date.now = origDateNow;
+    for (const [key, desc] of savedDescriptors.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete globalThis[key];
+      }
+    }
   }
 });

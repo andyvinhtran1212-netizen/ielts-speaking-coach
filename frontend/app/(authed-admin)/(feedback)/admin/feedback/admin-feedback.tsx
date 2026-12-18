@@ -40,7 +40,7 @@ function Stars({ value }: { value: number }) {
 
 function Identity({ item }: { item: FeedbackItem }) {
   if (item.identityKind === 'user') return <>Học viên đã đăng nhập</>;
-  if (item.identityKind === 'anonymous') return <>Ẩn danh qua share-link</>;
+  if (item.identityKind === 'anonymous') return <>Ẩn danh qua liên kết chia sẻ</>;
   return <>Không xác định danh tính</>;
 }
 
@@ -179,7 +179,7 @@ export function AdminFeedback() {
 
   return <main className="afd-shell">
     <header className="afd-header">
-      <div><p className="afd-eyebrow">Vận hành · Chất lượng nội dung</p><h1>Phản hồi người học</h1><p>Triage đánh giá, báo lỗi đề và flag bài giải từ Reading, Listening và Vocabulary.</p></div>
+      <div><p className="afd-eyebrow">Vận hành · Chất lượng nội dung</p><h1>Phản hồi người học</h1><p>Phân loại đánh giá, báo lỗi đề và báo sai bài giải từ Reading, Listening và Vocabulary.</p></div>
       <button className="btn-secondary" type="button" disabled={loading} onClick={() => void load(filters)}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button>
     </header>
 
@@ -205,9 +205,9 @@ export function AdminFeedback() {
 
     {inbox && inbox.status !== 'unavailable' && <>
       <section className="afd-summary" aria-label="Tổng quan phản hồi">
-        <div><span>Tổng trong bộ lọc</span><strong>{lowerBound}{inbox.count?.toLocaleString('vi-VN')}</strong><small>Snapshot UTC {new Date(inbox.snapshotTo).toLocaleString('vi-VN', { timeZone: 'UTC' })}</small></div>
+        <div><span>Tổng trong bộ lọc</span><strong>{lowerBound}{inbox.count?.toLocaleString('vi-VN')}</strong><small>Mốc dữ liệu UTC {new Date(inbox.snapshotTo).toLocaleString('vi-VN', { timeZone: 'UTC' })}</small></div>
         <div><span>Chưa xử lý</span><strong>{lowerBound}{newCount.toLocaleString('vi-VN')}</strong><small>Ưu tiên hành động</small></div>
-        <div><span>Báo lỗi & flag</span><strong>{lowerBound}{issueCount.toLocaleString('vi-VN')}</strong><small>Không gồm đánh giá sao</small></div>
+        <div><span>Báo lỗi & báo sai</span><strong>{lowerBound}{issueCount.toLocaleString('vi-VN')}</strong><small>Không gồm đánh giá sao</small></div>
         <div><span>Điểm đề trung bình</span><strong>{inbox.status === 'partial' || average == null ? '—' : `${average}/5`}</strong><small>{inbox.status === 'partial' ? 'Không kết luận từ dữ liệu thiếu' : 'Chỉ các mục đánh giá hợp lệ'}</small></div>
       </section>
 
@@ -223,7 +223,7 @@ export function AdminFeedback() {
           return <section className="afd-group" key={`${group.skill}:${group.testId || ''}`}>
             <header className="afd-group__header">
               <div><span className={`afd-skill is-${group.skill}`}>{SKILL_LABEL[group.skill as keyof typeof SKILL_LABEL]}</span><h3>{group.testId || 'Không rõ nội dung'}</h3></div>
-              <p>{[testAverage != null ? `Đề ${testAverage}★` : '', audioAverage != null ? `Audio ${audioAverage}★` : '', reports ? `${groupBound}${reports} báo lỗi` : '', flags ? `${groupBound}${flags} flag` : ''].filter(Boolean).join(' · ') || 'Chưa có thống kê phụ'}</p>
+              <p>{[testAverage != null ? `Đề ${testAverage}★` : '', audioAverage != null ? `Audio ${audioAverage}★` : '', reports ? `${groupBound}${reports} báo lỗi` : '', flags ? `${groupBound}${flags} báo sai bài giải` : ''].filter(Boolean).join(' · ') || 'Chưa có thống kê phụ'}</p>
               {!!group.newCount && <span className="afd-new-count">{groupBound}{group.newCount} mới</span>}
             </header>
             <div>{group.items.map((item: FeedbackItem) => <FeedbackRow key={item.id} item={item} pending={pending.has(item.id)} onToggle={toggleStatus} />)}</div>

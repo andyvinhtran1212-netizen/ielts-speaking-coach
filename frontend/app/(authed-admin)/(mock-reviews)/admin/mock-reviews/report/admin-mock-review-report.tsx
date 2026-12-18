@@ -25,12 +25,12 @@ export function AdminMockReviewReport({ reviewId, examId }: { reviewId: string; 
     let dead = false;
     const account = profile.id;
     setDetail(null); setError(''); setLoading(true);
-    if (!reviewId.trim()) { setError('Thiếu review_id; không thể xác định hồ sơ cần in.'); setLoading(false); return () => { dead = true; }; }
+    if (!reviewId.trim()) { setError('Thiếu mã hồ sơ duyệt; không thể xác định hồ sơ cần in.'); setLoading(false); return () => { dead = true; }; }
     (async () => {
       try {
         const normalized = normalizeReviewDetail(await window.api.get<unknown>(`/admin/mock-reviews/${encodeURIComponent(reviewId)}`)) as Detail | null;
         if (dead || accountRef.current !== account) return;
-        if (!normalized || normalized.review.id !== reviewId) throw new Error('Hồ sơ trả về sai contract hoặc sai review_id.');
+        if (!normalized || normalized.review.id !== reviewId) throw new Error('Dữ liệu hồ sơ không đúng định dạng hoặc không khớp mã hồ sơ.');
         setDetail(normalized);
       } catch (caught) {
         if (!dead && accountRef.current === account) setError(`Không tải được phiếu điểm: ${messageOf(caught)}`);
@@ -45,7 +45,7 @@ export function AdminMockReviewReport({ reviewId, examId }: { reviewId: string; 
   const skills = reportSkills(detail) as string[];
   return <main className="mrr-report-shell">
     <div className="mrr-report-actions"><a className="adm-btn-secondary" href={back}>← Quay lại bàn duyệt</a>{detail && !blocked && <button className="adm-btn-primary" type="button" onClick={() => window.print()}>In phiếu</button>}</div>
-    {loading && <div className="mrr-state" role="status">Đang tải dữ liệu canonical…</div>}
+    {loading && <div className="mrr-state" role="status">Đang tải phiếu báo điểm…</div>}
     {error && <div className="mrr-state is-error" role="alert">{error}</div>}
     {blocked && <div className="mrr-state is-warning" role="alert">Chưa nhập band cuối — chưa thể tạo phiếu báo điểm.</div>}
     {detail && !blocked && <article className="mrr-report-card">
@@ -56,7 +56,7 @@ export function AdminMockReviewReport({ reviewId, examId }: { reviewId: string; 
         {detail.review.finalBands.overall != null && <div className="mrr-report-score is-overall"><span>Overall</span><strong>{detail.review.finalBands.overall.toFixed(1)}</strong></div>}
       </div>
       {detail.review.examinerComment && <section className="mrr-report-comment"><h2>Nhận xét của giám khảo</h2><p>{detail.review.examinerComment}</p></section>}
-      <footer>Điểm trên phiếu đọc trực tiếp từ hồ sơ đã chốt trên backend.</footer>
+      <footer>Điểm trên phiếu đọc trực tiếp từ hồ sơ đã chốt trên máy chủ.</footer>
     </article>}
   </main>;
 }

@@ -14,7 +14,7 @@ import logging
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from sqlalchemy import text
 from storage3.exceptions import StorageApiError
@@ -323,6 +323,435 @@ def export_entries() -> list[inventory.Entry]:
     return [e for e in inventory.INVENTORY if e.export and e.action in ("delete", "anonymize", "keep")]
 
 
+_VOID_SITTING_NOTE = "Ca thi đã huỷ; dữ liệu xuất nguyên trạng, không phải kết quả chính thức"
+_SITTING_KEPT_TABLES = frozenset({"mock_exam_sittings"})
+_WITHHELD_SITTING_SAFE_FIELDS = frozenset({
+    "id",
+    "mock_exam_id",
+    "user_id",
+    "status",
+    "sealed",
+    "assigned_skills",
+    "retake_open_from",
+    "retake_open_until",
+    "lrw_started_at",
+    "listening_started_at",
+    "listening_submitted_at",
+    "reading_started_at",
+    "reading_submitted_at",
+    "writing_started_at",
+    "writing_submitted_at",
+    "speaking_completed_at",
+    "created_at",
+    "updated_at",
+})
+_SITTINGS_UNREADABLE_WITHHOLD_TABLES = frozenset({
+    "mock_exam_reviews",
+})
+_FK_BUCKET_BY_COL: dict[str, str] = {
+    "sitting_id": "sitting_id",
+    "session_id": "session_id",
+    "response_id": "response_id",
+    "source_response_id": "response_id",
+    "essay_id": "essay_id",
+    "provisional_essay_id": "essay_id",
+    "assignment_id": "assignment_id",
+    "reading_attempt_id": "reading_attempt_id",
+    "listening_attempt_id": "listening_attempt_id",
+    "item_attempt_id": "item_attempt_id",
+}
+_CHILD_ATTEMPT_BUCKET_BY_TABLE: dict[str, str] = {
+    "reading_attempt_answers": "reading_attempt_id",
+    "exercise_book_attempt_links": "listening_attempt_id",
+    "listening_programme_feedback_reveals": "listening_attempt_id",
+}
+_PRODUCED_BUCKET_BY_TABLE: dict[str, str] = {
+    "sessions": "session_id",
+    "responses": "response_id",
+    "writing_essays": "essay_id",
+    "writing_feedback": "writing_feedback_id",
+    "writing_assignments": "assignment_id",
+    "reading_test_attempts": "reading_attempt_id",
+    "listening_test_attempts": "listening_attempt_id",
+    "mock_item_attempts": "item_attempt_id",
+}
+
+
+def _norm_id(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    normalized = str(value).strip()
+    return normalized or None
+
+
+def _table_name(data_key: str) -> str:
+    return data_key.split(".", 1)[0]
+
+
+def _row_context(row: dict) -> Optional[dict]:
+    ctx = row.get("context")
+    if isinstance(ctx, dict):
+        return ctx
+    if isinstance(ctx, str):
+        try:
+            parsed = json.loads(ctx)
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            return None
+    return None
+
+
+def _is_valid_evidence_ids(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _all_recording_paths(row: dict) -> list[str]:
+    paths: list[str] = []
+    if row.get("audio_storage_path"):
+        storage_path = recording_path({"audio_storage_path": row.get("audio_storage_path")})
+        if storage_path:
+            paths.append(storage_path)
+    if row.get("audio_url"):
+        url_path = recording_path({"audio_url": row.get("audio_url")})
+        if url_path and url_path not in paths:
+            paths.append(url_path)
+    return paths
+
+
+def _is_confirmed_regular_attempt_child(
+    row: dict,
+    confirmed_regular_reading_ids: set[str],
+    confirmed_regular_listening_ids: set[str],
+) -> bool:
+    if _norm_id(row.get("sitting_id")) is not None:
+        return False
+    ra_id = _norm_id(row.get("reading_attempt_id"))
+    la_id = _norm_id(row.get("listening_attempt_id"))
+    if not ra_id and not la_id:
+        return False
+    if ra_id and ra_id not in confirmed_regular_reading_ids:
+        return False
+    if la_id and la_id not in confirmed_regular_listening_ids:
+        return False
+    return True
+
+
+def _add_to_bucket(buckets: dict[str, set[str]], all_ids: set[str], bucket: str, value: Any) -> bool:
+    norm = _norm_id(value)
+    if not norm:
+        return False
+    added = False
+    if norm not in all_ids:
+        all_ids.add(norm)
+        added = True
+    if norm not in buckets[bucket]:
+        buckets[bucket].add(norm)
+        added = True
+    return added
+
+
+def _seed_sitting_forward_links(row: dict, buckets: dict[str, set[str]], all_ids: set[str]) -> None:
+    _add_to_bucket(buckets, all_ids, "reading_attempt_id", row.get("reading_attempt_id"))
+    _add_to_bucket(buckets, all_ids, "listening_attempt_id", row.get("listening_attempt_id"))
+    _add_to_bucket(buckets, all_ids, "essay_id", row.get("essay_task1_id"))
+    _add_to_bucket(buckets, all_ids, "essay_id", row.get("essay_task2_id"))
+    raw_sids = row.get("speaking_session_ids")
+    if isinstance(raw_sids, str):
+        try:
+            raw_sids = json.loads(raw_sids)
+        except ValueError:
+            raw_sids = None
+    if isinstance(raw_sids, list):
+        for sid in raw_sids:
+            _add_to_bucket(buckets, all_ids, "session_id", sid)
+
+
+def _row_matches_withheld(
+    table: str,
+    row: dict,
+    buckets: dict[str, set[str]],
+    all_ids: set[str],
+    sittings_unreadable: bool,
+    unsealed_sittings: set[str],
+    void_sittings: set[str],
+    confirmed_regular_reading_ids: set[str],
+    confirmed_regular_listening_ids: set[str],
+    confirmed_regular_item_ids: set[str],
+) -> tuple[bool, bool]:
+    """Return ``(matched, unverified_context_sitting)`` for a row."""
+    if sittings_unreadable:
+        if table in _SITTINGS_UNREADABLE_WITHHOLD_TABLES:
+            return True, False
+        if table in ("mock_item_attempts", "mock_post_test_captures"):
+            if not _is_confirmed_regular_attempt_child(
+                row, confirmed_regular_reading_ids, confirmed_regular_listening_ids
+            ):
+                return True, False
+        elif table == "mock_correction_sessions":
+            item_id = _norm_id(row.get("item_attempt_id"))
+            if _norm_id(row.get("sitting_id")) is not None or not item_id or item_id not in confirmed_regular_item_ids:
+                return True, False
+    for col, bucket_name in _FK_BUCKET_BY_COL.items():
+        val = _norm_id(row.get(col))
+        if val and val in buckets[bucket_name]:
+            return True, False
+    own_bucket = _PRODUCED_BUCKET_BY_TABLE.get(table)
+    if own_bucket:
+        own_id = _norm_id(row.get("id"))
+        if own_id and own_id in buckets[own_bucket]:
+            return True, False
+    attempt_bucket = _CHILD_ATTEMPT_BUCKET_BY_TABLE.get(table)
+    if attempt_bucket:
+        attempt_val = _norm_id(row.get("attempt_id"))
+        if attempt_val and attempt_val in buckets[attempt_bucket]:
+            return True, False
+    if table == "user_feedback":
+        attempt_val = _norm_id(row.get("attempt_id"))
+        if attempt_val:
+            skill = str(row.get("skill") or "").strip().lower()
+            if skill == "reading":
+                if attempt_val in buckets["reading_attempt_id"]:
+                    return True, False
+            elif skill == "listening":
+                if attempt_val in buckets["listening_attempt_id"]:
+                    return True, False
+            elif attempt_val in buckets["reading_attempt_id"] or attempt_val in buckets["listening_attempt_id"]:
+                return True, False
+    if table == "vocab_unit_recommendations":
+        source_kind = str(row.get("source_kind") or "").strip().lower()
+        source_id = _norm_id(row.get("source_id"))
+        if source_id:
+            if source_kind == "speaking_feedback" and (
+                source_id in buckets["response_id"] or source_id in buckets["session_id"]
+            ):
+                return True, False
+            if source_kind == "writing_feedback" and (
+                source_id in buckets["essay_id"] or source_id in buckets["writing_feedback_id"]
+            ):
+                return True, False
+    ctx = _row_context(row)
+    if ctx is not None:
+        for col, bucket_name in _FK_BUCKET_BY_COL.items():
+            val = _norm_id(ctx.get(col))
+            if val and val in buckets[bucket_name]:
+                return True, False
+        if table == "kp_evidence":
+            ctx_sid = _norm_id(ctx.get("sitting_id"))
+            if ctx_sid and (
+                sittings_unreadable or (ctx_sid not in unsealed_sittings and ctx_sid not in void_sittings)
+            ):
+                return True, True
+    if table == "mock_error_hypotheses":
+        ev = row.get("evidence_ids")
+        if _is_valid_evidence_ids(ev):
+            ev_ids = {_norm_id(item) for item in ev}
+            ev_ids.discard(None)
+            if ev_ids & all_ids:
+                return True, False
+    return False, False
+
+
+def _partition_sealed_mock(
+    data: dict[str, list[dict]],
+    skipped: list[dict],
+) -> tuple[list[dict], set[str], set[str]]:
+    """Withhold unsealed/missing-sitting mock data in-place (fail-closed) and
+    return ``(manifest_left_out, withheld_session_ids, withheld_recording_paths)``.
+    """
+    sittings_skipped = any(item.get("table") == "mock_exam_sittings" for item in (skipped or []))
+    sittings_present = "mock_exam_sittings.user_id" in data
+    sittings_unreadable = sittings_skipped or not sittings_present
+
+    # Only trust canonical domain `sitting_id` columns for manifest `left_out`;
+    # never copy unvalidated caller-supplied `kp_evidence.context.sitting_id`.
+    referenced_sittings: set[str] = set()
+    for data_key, rows in data.items():
+        table = _table_name(data_key)
+        if table in _SITTING_KEPT_TABLES:
+            continue
+        for row in rows:
+            sid = _norm_id(row.get("sitting_id"))
+            if sid:
+                referenced_sittings.add(sid)
+
+    withheld_sittings: set[str] = set()
+    unsealed_sittings: set[str] = set()
+    void_sittings: set[str] = set()
+
+    if sittings_unreadable:
+        withheld_sittings.update(referenced_sittings)
+        for row in data.get("mock_exam_sittings.user_id", []):
+            sid = _norm_id(row.get("id"))
+            if sid:
+                withheld_sittings.add(sid)
+    else:
+        for row in data.get("mock_exam_sittings.user_id", []):
+            sid = _norm_id(row.get("id"))
+            if not sid:
+                continue
+            if row.get("status") == "void":
+                void_sittings.add(sid)
+            elif row.get("sealed") is False:
+                unsealed_sittings.add(sid)
+            else:
+                withheld_sittings.add(sid)
+        for ref_sid in referenced_sittings:
+            if ref_sid not in unsealed_sittings and ref_sid not in void_sittings:
+                withheld_sittings.add(ref_sid)
+
+    buckets: dict[str, set[str]] = {
+        "sitting_id": set(withheld_sittings),
+        "session_id": set(),
+        "response_id": set(),
+        "essay_id": set(),
+        "writing_feedback_id": set(),
+        "assignment_id": set(),
+        "reading_attempt_id": set(),
+        "listening_attempt_id": set(),
+        "item_attempt_id": set(),
+    }
+    all_ids: set[str] = set(withheld_sittings)
+    withheld_recording_paths: set[str] = set()
+
+    for data_key, rows in list(data.items()):
+        if _table_name(data_key) not in _SITTING_KEPT_TABLES:
+            continue
+        sanitized_sittings: list[dict] = []
+        for row in rows:
+            sid = _norm_id(row.get("id"))
+            is_withheld_sitting = (
+                sittings_unreadable
+                or (sid in withheld_sittings if sid else True)
+                or (row.get("status") != "void" and row.get("sealed") is not False)
+            )
+            if is_withheld_sitting:
+                _seed_sitting_forward_links(row, buckets, all_ids)
+                sanitized_sittings.append({
+                    k: v for k, v in row.items() if k in _WITHHELD_SITTING_SAFE_FIELDS
+                })
+            else:
+                sanitized_sittings.append(row)
+        data[data_key] = sanitized_sittings
+
+    confirmed_regular_reading_ids: set[str] = {
+        rid
+        for data_key, rows in data.items()
+        if _table_name(data_key) == "reading_test_attempts"
+        for row in rows
+        if _norm_id(row.get("sitting_id")) is None
+        and (rid := _norm_id(row.get("id"))) is not None
+    }
+    confirmed_regular_listening_ids: set[str] = {
+        lid
+        for data_key, rows in data.items()
+        if _table_name(data_key) == "listening_test_attempts"
+        for row in rows
+        if _norm_id(row.get("sitting_id")) is None
+        and (lid := _norm_id(row.get("id"))) is not None
+    }
+    confirmed_regular_item_ids: set[str] = {
+        iid
+        for data_key, rows in data.items()
+        if _table_name(data_key) == "mock_item_attempts"
+        for row in rows
+        if _is_confirmed_regular_attempt_child(
+            row, confirmed_regular_reading_ids, confirmed_regular_listening_ids
+        )
+        and (iid := _norm_id(row.get("id"))) is not None
+    }
+
+    unverified_kp_withheld = 0
+    changed = True
+    while changed:
+        changed = False
+        for data_key, rows in list(data.items()):
+            table = _table_name(data_key)
+            if table in _SITTING_KEPT_TABLES:
+                continue
+            kept_rows: list[dict] = []
+            for row in rows:
+                matched, unverified_ctx = _row_matches_withheld(
+                    table,
+                    row,
+                    buckets,
+                    all_ids,
+                    sittings_unreadable,
+                    unsealed_sittings,
+                    void_sittings,
+                    confirmed_regular_reading_ids,
+                    confirmed_regular_listening_ids,
+                    confirmed_regular_item_ids,
+                )
+                if matched:
+                    if unverified_ctx:
+                        unverified_kp_withheld += 1
+                    row_id = _norm_id(row.get("id"))
+                    if row_id and row_id not in all_ids:
+                        all_ids.add(row_id)
+                        changed = True
+                    prod_bucket = _PRODUCED_BUCKET_BY_TABLE.get(table)
+                    if prod_bucket and _add_to_bucket(buckets, all_ids, prod_bucket, row_id):
+                        changed = True
+                    if table == "writing_essays":
+                        if _add_to_bucket(buckets, all_ids, "assignment_id", row.get("assignment_id")):
+                            changed = True
+                    elif table == "writing_assignments":
+                        if _add_to_bucket(buckets, all_ids, "essay_id", row.get("essay_id")):
+                            changed = True
+                    if table == "responses":
+                        withheld_recording_paths.update(_all_recording_paths(row))
+                else:
+                    kept_rows.append(row)
+            data[data_key] = kept_rows
+
+    hypotheses_fail_closed = False
+    if buckets["sitting_id"] or sittings_unreadable:
+        hypothesis_keys = [k for k in data if _table_name(k) == "mock_error_hypotheses"]
+        has_unreadable_evidence = any(
+            not _is_valid_evidence_ids(row.get("evidence_ids"))
+            for key in hypothesis_keys
+            for row in data[key]
+        )
+        if has_unreadable_evidence:
+            for key in hypothesis_keys:
+                data[key] = []
+            hypotheses_fail_closed = True
+
+    left_out: list[dict] = [
+        {"part": "mock_exam", "sitting_id": sid, "reason": "results_not_published"}
+        for sid in sorted(withheld_sittings)
+    ]
+    left_out.extend(
+        {
+            "part": "mock_exam",
+            "sitting_id": sid,
+            "reason": "mock_exam_void",
+            "note": _VOID_SITTING_NOTE,
+        }
+        for sid in sorted(void_sittings)
+    )
+    if unverified_kp_withheld:
+        left_out.append({
+            "part": "kp_evidence",
+            "reason": "unverified_context_sitting_id",
+            "count": unverified_kp_withheld,
+        })
+    if hypotheses_fail_closed:
+        left_out.append({
+            "part": "mock_error_hypotheses",
+            "reason": "unreadable_evidence_ids_with_sealed_mock",
+        })
+    return left_out, buckets["session_id"], withheld_recording_paths
+
+
+def withhold_sealed_mock(data: dict[str, list[dict]], skipped: list[dict]) -> list[dict]:
+    """D-221 / MOCK-SEALED-EXPORT-1: remove rows linked to unsealed/missing-sitting
+    mock exams in-place and return manifest ``left_out`` entries.
+    """
+    left_out, _, _ = _partition_sealed_mock(data, skipped)
+    return left_out
+
+
 async def collect_rows(engine: Any, user_id: str) -> tuple[dict[str, list[dict]], list[dict]]:
     """Rows for exported entries, their child tables and the alert summary,
     read in one REPEATABLE READ snapshot.
@@ -466,19 +895,60 @@ async def speaking_pdfs(data: dict[str, list[dict]], render: Any = None) -> tupl
     return out, failed
 
 
-async def collect_recordings(engine: Any, storage: StorageAdapter, user_id: str,
-                             responses: list[dict]) -> tuple[dict[str, bytes], list[dict]]:
+async def collect_recordings(
+    engine: Any,
+    storage: StorageAdapter,
+    user_id: str,
+    responses: list[dict],
+    *,
+    excluded_session_ids: Iterable[str] = (),
+    excluded_paths: Iterable[str] = (),
+    listed_paths: Optional[Iterable[str]] = None,
+) -> tuple[dict[str, bytes], list[dict]]:
     """Archive retained objects after verifying their account prefix or Storage owner.
 
     Responses come from the owned-session query. Outside the account prefix,
     that association alone does not prove who owns the referenced object.
     """
     prefix = f"{user_id}/"
-    paths = {path for path in await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, user_id)
-             if path.startswith(prefix) and recording_path({"audio_storage_path": path})}
+    prefix_lower = prefix.lower()
+
+    def _norm_object_key(path: str) -> str:
+        stripped = path.strip()
+        if len(stripped) >= len(prefix) and stripped[:len(prefix)].lower() == prefix_lower:
+            return prefix_lower + stripped[len(prefix):]
+        return stripped
+
+    excluded_sids = {str(s).strip().lower() for s in excluded_session_ids if s}
+    excluded_obj_paths = {_norm_object_key(str(p)) for p in excluded_paths if p}
+
+    def _is_withheld_object(path: str) -> bool:
+        if _norm_object_key(path) in excluded_obj_paths:
+            return True
+        path_lower = path.strip().lower()
+        if path_lower.startswith(prefix_lower):
+            session_part = path_lower[len(prefix_lower):].split("/", 1)[0]
+            if session_part in excluded_sids:
+                return True
+        return False
+
+    raw_listed = (
+        await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, user_id)
+        if listed_paths is None
+        else listed_paths
+    )
+    paths = {
+        path for path in raw_listed
+        if path.startswith(prefix)
+        and recording_path({"audio_storage_path": path})
+        and not _is_withheld_object(path)
+    }
     references = [(row, recording_path(row)) for row in responses
                   if row.get("audio_storage_path") or row.get("audio_url")]
-    legacy_paths = {path for _, path in references if path and not path.startswith(prefix)}
+    legacy_paths = {
+        path for _, path in references
+        if path and not path.startswith(prefix) and not _is_withheld_object(path)
+    }
     if legacy_paths:
         async with engine.connect() as conn:
             owners = await current_recording_owners(conn, legacy_paths)
@@ -510,11 +980,29 @@ async def run_one(engine: Any, *, owner: str, storage: StorageAdapter, lease_sec
     now = now or datetime.now(timezone.utc)
     uploading = False
     try:
+        # List Storage before opening the DB snapshot so audio uploaded concurrently
+        # for a new sealed mock session after collect_rows cannot slip into the ZIP.
+        listed_paths = await asyncio.to_thread(storage.list_prefix, AUDIO_BUCKET, claim.user_id)
         data, skipped = await collect_rows(engine, claim.user_id)
+        mock_left_out, withheld_session_ids, withheld_recording_paths = _partition_sealed_mock(data, skipped)
         pdfs, pdf_skipped = await speaking_pdfs(data, render_pdf)
         audio, audio_skipped = await collect_recordings(
-            engine, storage, claim.user_id, data.get("responses.session_id", []))
-        blob = build_zip(data, pdfs, audio, skipped + pdf_skipped + audio_skipped, now=now, max_bytes=max_bytes)
+            engine,
+            storage,
+            claim.user_id,
+            data.get("responses.session_id", []),
+            excluded_session_ids=withheld_session_ids,
+            excluded_paths=withheld_recording_paths,
+            listed_paths=listed_paths,
+        )
+        blob = build_zip(
+            data,
+            pdfs,
+            audio,
+            skipped + mock_left_out + pdf_skipped + audio_skipped,
+            now=now,
+            max_bytes=max_bytes,
+        )
         if len(blob) > max_bytes:
             await fail(engine, claim, "package_too_large")
             return "failed:package_too_large"

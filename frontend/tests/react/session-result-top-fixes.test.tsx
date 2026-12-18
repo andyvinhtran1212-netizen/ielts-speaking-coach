@@ -742,3 +742,111 @@ it('enforces localService === true voice privacy: picks local en-US over remote 
   expect(within(c3).queryByRole('button', { name: '▶ Nghe bài mẫu' })).toBeNull();
   expect(speakUnknown).not.toHaveBeenCalled();
 });
+
+it('mutually cancels SampleAnswerSpeech, recording audio playback, and weak-word pronunciation speech', async () => {
+  await import('@/public/js/pronunciation-drilldown.js');
+  const audioInstances: Array<{ src: string; pause: ReturnType<typeof vi.fn>; play: ReturnType<typeof vi.fn> }> = [];
+  class FakeAudio {
+    src: string;
+    readyState = 4;
+    muted = false;
+    seeking = false;
+    currentTime = 0;
+    duration = 10;
+    onended: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    ontimeupdate: (() => void) | null = null;
+    play = vi.fn(() => Promise.resolve());
+    pause = vi.fn();
+    load = vi.fn();
+    addEventListener = vi.fn();
+    removeEventListener = vi.fn();
+    constructor(url: string) {
+      this.src = url;
+      audioInstances.push(this);
+    }
+  }
+  class FakeUtterance {
+    text: string;
+    voice: any = null;
+    lang = '';
+    rate = 1;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+  const speak = vi.fn();
+  const cancel = vi.fn();
+  const enGbVoice = { name: 'Daniel', lang: 'en-GB', default: true, localService: true } as SpeechSynthesisVoice;
+  vi.stubGlobal('Audio', FakeAudio as any);
+  vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance as any);
+  vi.stubGlobal('speechSynthesis', {
+    speak,
+    cancel,
+    getVoices: () => [enGbVoice],
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+
+  api.session = session([
+    practiceResponse(
+      'q1',
+      { sample_answer: 'I enjoy quiet cafes. They help me relax.' },
+      {
+        audio_url: 'https://cdn.test/q1.webm',
+        pronunciation_status: 'completed',
+        pronunciation_score: 68,
+        pronunciation_locale: 'en-GB',
+        pronunciation_sample_scope: 'full',
+        pronunciation_payload: {
+          NBest: [
+            {
+              PronScore: 68,
+              Words: [
+                {
+                  Word: 'schedule',
+                  Offset: 10_000_000,
+                  Duration: 4_000_000,
+                  PronunciationAssessment: { AccuracyScore: 42, ErrorType: 'Mispronunciation' },
+                  Phonemes: [{ Phoneme: 'sk', AccuracyScore: 38 }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ),
+  ]);
+
+  render(<SessionResultBehavior />);
+  await screen.findByText('Overall Band Score');
+  const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
+  fireEvent.click(within(q1Card).getByRole('button', { name: /Q1/ }));
+
+  // 1. Start sample speech -> starting recording audio cancels sample speech and resets button to idle.
+  fireEvent.click(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' }));
+  expect(within(q1Card).getByRole('button', { name: '■ Dừng' })).toBeTruthy();
+
+  cancel.mockClear();
+  fireEvent.click(within(q1Card).getByRole('button', { name: '▶ Nghe lại' }));
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' })).toBeTruthy();
+  expect(audioInstances).toHaveLength(1);
+  expect(audioInstances[0].play).toHaveBeenCalledTimes(1);
+
+  // 2. While recording audio is active, starting sample shadow pauses recording audio and resets Nghe lại.
+  fireEvent.click(within(q1Card).getByRole('button', { name: 'Nhại từng câu' }));
+  expect(audioInstances[0].pause).toHaveBeenCalled();
+  expect(within(q1Card).getByRole('button', { name: '▶ Nghe lại' })).toBeTruthy();
+  expect(within(q1Card).getByText('Câu 1/2')).toBeTruthy();
+
+  // 3. Starting weak-word sample speech resets SampleAnswerSpeech out of shadow mode to idle.
+  speak.mockClear();
+  fireEvent.click(within(q1Card).getByRole('button', { name: '▶ Nghe mẫu' }));
+  expect(within(q1Card).queryByText('Câu 1/2')).toBeNull();
+  expect(within(q1Card).getByRole('button', { name: '▶ Nghe bài mẫu' })).toBeTruthy();
+  expect(speak).toHaveBeenCalledTimes(1);
+  expect(speak.mock.calls[0][0].text).toBe('schedule');
+});

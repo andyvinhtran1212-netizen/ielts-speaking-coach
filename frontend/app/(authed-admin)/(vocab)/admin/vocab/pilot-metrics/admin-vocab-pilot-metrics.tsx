@@ -30,9 +30,9 @@ type Metrics = {
 const PERIODS = [['30', '30 ngày'], ['90', '90 ngày'], ['180', '180 ngày']] as const;
 const FLAG_LABELS: Record<string, string> = {
   vocab_units_read: 'Đọc unit',
-  vocab_unit_attempts_write: 'Ghi attempt',
-  vocab_unit_recommendations: 'Recommendation',
-  vocab_ai_scoring: 'AI scoring',
+  vocab_unit_attempts_write: 'Ghi lượt làm',
+  vocab_unit_recommendations: 'Đề xuất học',
+  vocab_ai_scoring: 'Chấm AI',
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const messageOf = (value: unknown) => value instanceof Error ? value.message : String(value || 'lỗi không xác định');
@@ -140,7 +140,7 @@ export function AdminVocabPilotMetrics() {
   };
 
   return <main className="avv-shell avv-stats-shell avv-pilot-shell">
-    <header className="avv-stats-hero"><div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Curated Vocab · Pilot</p><h1>Learning outcomes, không phải page views</h1><p>Đo completion tức thời, delayed check ngày 7 và retention ngày 28 từ các lượt làm bài đã lưu. Mẫu chưa đủ được giữ ở trạng thái “chưa kết luận”.</p></div><div className="avv-stats-actions"><label>Khoảng cohort<select value={days} disabled={loading} onChange={(event) => changeDays(event.target.value)}>{PERIODS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><button className="btn-secondary" disabled={loading} type="button" onClick={() => void load(days)}>{loading ? 'Đang tải…' : readPhase === 'error' || readPhase === 'unavailable' ? 'Thử lại số liệu' : 'Làm mới'}</button></div></header>
+    <header className="avv-stats-hero"><div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Từ vựng tinh chọn · Thí điểm</p><h1>Learning outcomes, không phải page views</h1><p>Đo completion tức thời, delayed check ngày 7 và retention ngày 28 từ các lượt làm bài đã lưu. Mẫu chưa đủ được giữ ở trạng thái “chưa kết luận”.</p></div><div className="avv-stats-actions"><label>Khoảng cohort<select value={days} disabled={loading} onChange={(event) => changeDays(event.target.value)}>{PERIODS.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><button className="btn-secondary" disabled={loading} type="button" onClick={() => void load(days)}>{loading ? 'Đang tải…' : readPhase === 'error' || readPhase === 'unavailable' ? 'Thử lại số liệu' : 'Làm mới'}</button></div></header>
     {error ? <div className="avv-banner is-error" role="alert"><strong>{readPhase === 'unavailable' ? 'Pilot Metrics chưa khả dụng trên môi trường này' : 'Chưa đọc được số liệu pilot'}</strong><p>{error}</p><span>Chưa thể kết luận số liệu hoặc thay đổi cohort cho tới khi đọc thành công.</span></div> : null}
     {notice ? <div className={`avv-banner is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
     {loading && !metrics ? <div className="avv-state" role="status">Đang tổng hợp dữ liệu học…</div> : null}

@@ -262,22 +262,28 @@ async def test_reviewed_ai_analysis_round_trips_to_learner_and_exports(case):
         # Release only the in-memory fixture; delivery itself is a separate path.
         essay["status"] = "delivered"
         learner = await writing_student.get_my_essay(EID, student=student)
-        assert learner["feedback"]["feedback_json"]["aiContentAnalysis"] == expected
+        assert "aiContentAnalysis" not in learner["feedback"]["feedback_json"]
         assert learner["feedback"]["band_source"] == "ai"
         clipboard = await admin_writing.render_essay_output(essay_id, authorization=auth)
         response = await writing_student.export_my_essay_docx(EID, student=student)
         doc = Document(BytesIO(b"".join([chunk async for chunk in response.body_iterator])))
         word = [p.text for p in doc.paragraphs]
 
-    for rendered in (clipboard["html"], clipboard["plain_text"], "\n".join(word)):
+    for rendered in (clipboard["html"], clipboard["plain_text"]):
         assert "Improved Essay" in rendered
         if expected is None:
             assert "Likelihood AI-generated:" not in rendered
             assert "AI Content Analysis" not in rendered
         else:
+            assert "Likelihood AI-generated:" in rendered
             assert "AI Content Analysis" in rendered
             assert f" {case}%" in rendered
             assert " 100%" not in rendered
+
+    student_word = "\n".join(word)
+    assert "Improved Essay" in student_word
+    assert "AI Content Analysis" not in student_word
+    assert "Likelihood AI-generated:" not in student_word
 
 
 # ── single source of truth: no admin_edits_json reader remains ────────

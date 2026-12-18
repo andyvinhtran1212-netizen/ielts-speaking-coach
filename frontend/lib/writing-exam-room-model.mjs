@@ -4,6 +4,7 @@
 // the ones the caller injects, so each rule is covered by `node --test`.
 
 import { localCopyKey, UNTIMED_TTL_MS } from './exam-room/local-copy.mjs';
+import { countWords } from './writing-word-count.mjs';
 
 /** FR-004: the word minimum of the Task open in the editor (never the assignment type). @param {unknown} taskType */
 export function wordTargetFor(taskType) {
@@ -190,10 +191,9 @@ export function writingCopyKey({ ownerKey, assignmentId }) {
 export function writeWritingCopy(storage, { ownerKey, assignmentId, text, baseText, baseSavedAt = null, now = Date.now() }) {
   if (!storage || !ownerKey || !assignmentId || typeof text !== 'string') return false;
   try {
-    const trimmed = text.trim();
     const record = {
       v: 1, surface: 'writing', ownerKey, attemptKey: assignmentId,
-      text, wordCount: trimmed ? trimmed.split(/\s+/).length : 0,
+      text, wordCount: countWords(text),
       savedAt: now, expiresAt: now + UNTIMED_TTL_MS, baseText, baseSavedAt,
     };
     const key = writingCopyKey({ ownerKey, assignmentId });

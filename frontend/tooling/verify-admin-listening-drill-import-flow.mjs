@@ -129,8 +129,8 @@ await chooseDirectory([
 ]);
 await page.getByText('5 bundle', { exact: true }).waitFor();
 check('inventory phân biệt audio-ready, metadata-only và audio thiếu timings',
-  await page.getByText('Audio-ready', { exact: true }).count() >= 2
-  && await page.getByText('Metadata-only', { exact: true }).count() >= 1
+  await page.getByText('Sẵn sàng audio', { exact: true }).count() >= 2
+  && await page.getByText('Chỉ có metadata', { exact: true }).count() >= 1
   && await page.getByText('Audio thiếu timings', { exact: true }).count() === 1);
 
 await page.getByRole('button', { name: 'Dry-run tất cả' }).evaluate((button) => { button.click(); button.click(); });
@@ -161,7 +161,7 @@ check('receipt nội bộ không hiện banner ambiguity khi queue đang khỏe'
 const progressSemantics = await page.getByRole('progressbar', { name: new RegExp(T1) }).evaluate((node) => ({ min: node.getAttribute('aria-valuemin'), max: node.getAttribute('aria-valuemax'), live: node.closest('[role="status"]') !== null }));
 await page.getByRole('heading', { name: `Lượt import ${T2} cần đối chiếu` }).waitFor();
 check('queue ghi T1 rồi dừng ở 503 của T2', commitRequests === 2 && canonicalRows.size === 2 && await page.getByText('Canonical GET đã xác nhận Draft.', { exact: true }).count() === 1);
-check('canonical card trước reload đọc đúng audio-ready truth', await page.locator('.aldi-results').getByText('Audio-ready', { exact: true }).count() === 1);
+check('canonical card trước reload đọc đúng audio-ready truth', await page.locator('.aldi-results').getByText('Sẵn sàng audio', { exact: true }).count() === 1);
 check('upload progress dùng progressbar hữu hạn và không spam live region', progressSemantics.min === '0' && progressSemantics.max === '100' && !progressSemantics.live);
 
 const beforeReconcile = commitRequests;

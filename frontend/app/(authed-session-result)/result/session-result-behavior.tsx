@@ -41,8 +41,17 @@ import {
   grammarPracticeIndex,
   roundHalf,
 } from '@/lib/speaking-session-result-model.mjs';
+import {
+  WEAK_WORD_AUDIO_UNAVAILABLE_COPY,
+  pickLocalSpeechVoice,
+  resolveRefreshedQuestionAudioUrl,
+  resolveWeakWordWindow,
+  type WeakWordWindow,
+} from '@/lib/speaking-weak-word-playback.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+
+const EMPTY_AUDIO_MAP: Record<string, string> = {};
 
 interface KeyedState<T> {
   key: string;
@@ -750,8 +759,89 @@ function PronunciationWordDetails({
   );
 }
 
-function PronunciationDrilldown({ payload }: { payload: unknown }) {
+function readSpeechSynthesisVoices(synth: SpeechSynthesis | null | undefined): SpeechSynthesisVoice[] {
+  if (!synth || typeof synth.speak !== 'function' || typeof synth.getVoices !== 'function') return [];
+  if (typeof SpeechSynthesisUtterance !== 'function') return [];
+  try {
+    const list = synth.getVoices();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+const speechVoiceListeners = new Set<() => void>();
+let detachSpeechVoicesSource: (() => void) | null = null;
+
+function subscribeSpeechSynthesisVoices(listener: () => void): () => void {
+  speechVoiceListeners.add(listener);
+  if (!detachSpeechVoicesSource && typeof window !== 'undefined') {
+    const synth = window.speechSynthesis;
+    const notify = () => {
+      speechVoiceListeners.forEach((cb) => cb());
+    };
+    if (synth && typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', notify);
+      detachSpeechVoicesSource = () => {
+        synth.removeEventListener?.('voiceschanged', notify);
+      };
+    } else if (synth && 'onvoiceschanged' in synth) {
+      const prev = synth.onvoiceschanged;
+      const handler: typeof synth.onvoiceschanged = function (event) {
+        if (typeof prev === 'function') prev.call(this, event);
+        notify();
+      };
+      synth.onvoiceschanged = handler;
+      detachSpeechVoicesSource = () => {
+        if (synth.onvoiceschanged === handler) synth.onvoiceschanged = prev ?? null;
+      };
+    }
+  }
+  return () => {
+    speechVoiceListeners.delete(listener);
+    if (speechVoiceListeners.size === 0 && detachSpeechVoicesSource) {
+      const detach = detachSpeechVoicesSource;
+      detachSpeechVoicesSource = null;
+      detach();
+    }
+  };
+}
+
+function useSpeechSynthesisVoices(): SpeechSynthesisVoice[] {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  useEffect(() => {
+    const sync = () => setVoices(
+      readSpeechSynthesisVoices(typeof window !== 'undefined' ? window.speechSynthesis : undefined),
+    );
+    sync();
+    return subscribeSpeechSynthesisVoices(sync);
+  }, []);
+  return voices;
+}
+
+function PronunciationDrilldown({
+  payload,
+  response,
+  questionId,
+  questionPart,
+  audioUrl,
+  activeAudio,
+  audioKeyPrefix,
+  onPlayWord,
+  onSpeakSample,
+}: {
+  payload: unknown;
+  response: any;
+  questionId: string;
+  questionPart: number | null;
+  audioUrl: string;
+  activeAudio: string;
+  audioKeyPrefix: string;
+  onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
+  onSpeakSample: (word: string, locale?: string) => void;
+}) {
   const [ready, setReady] = useState(false);
+  const voices = useSpeechSynthesisVoices();
   useEffect(() => {
     let disposed = false;
     whenGlobalReady(
@@ -764,6 +854,14 @@ function PronunciationDrilldown({ payload }: { payload: unknown }) {
   const drill = (window as any).PronunciationDrilldown;
   const extracted = drill.extractWeakWordsFromPayload(payload);
   if (!extracted?.legacy && !extracted?.weakWords?.length) return null;
+  const weakWords = Array.isArray(extracted.weakWords) ? extracted.weakWords : [];
+  const weakWordEntries = weakWords.map((word: any, wordIndex: number) => ({
+    word,
+    wordIndex,
+    window: resolveWeakWordWindow(response, word, { questionPart }),
+  }));
+  const hasPlayableWeakWord = weakWordEntries.some((entry: { window: WeakWordWindow | null }) => entry.window !== null);
+  const sampleVoice = pickLocalSpeechVoice(voices, response?.pronunciation_locale);
   return (
     <div className="result-pron-drilldown" style={{ marginTop: 10 }}>
       <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
@@ -776,53 +874,99 @@ function PronunciationDrilldown({ payload }: { payload: unknown }) {
       ) : (
         <div className="ds-accordion" data-drilldown-content>
           <p className="ds-accordion__hint">Bấm vào mỗi từ để xem chi tiết âm cần luyện.</p>
-          {extracted.weakWords.map((word: any, wordIndex: number) => {
+          {hasPlayableWeakWord && !audioUrl ? (
+            <p className="result-weak-word__notice" role="status">
+              {WEAK_WORD_AUDIO_UNAVAILABLE_COPY}
+            </p>
+          ) : null}
+          {weakWordEntries.map(({ word, wordIndex, window: wordWindow }: {
+            word: any;
+            wordIndex: number;
+            window: WeakWordWindow | null;
+          }) => {
             const phonemes = Array.isArray(word.phonemes)
               ? word.phonemes.slice().sort((a: any, b: any) => (a.score ?? 999) - (b.score ?? 999))
               : [];
             const weakCount = phonemes.filter((phoneme: any) => phoneme.score != null && phoneme.score < 70).length;
+            const wordText = String(word.word || '').trim();
+            const wordLabelId = `${audioKeyPrefix}-word-${wordIndex}`;
+            const audioKey = `${audioKeyPrefix}:${wordIndex}`;
+            const isPlaying = activeAudio === audioKey;
             return (
-              <PronunciationWordDetails
-                defaultExpanded={extracted.weakWords.length <= 1}
-                key={`${word.word}:${wordIndex}`}
-                word={String(word.word || '')}
-              >
-                <summary className="ds-accordion__head">
-                  <span className="ds-accordion__word">{word.word}</span>
-                  <span className="ds-accordion__count">
-                    {weakCount ? `${weakCount} âm cần luyện` : `${phonemes.length} âm`}
-                  </span>
-                </summary>
-                <div className="ds-accordion__body">
-                  {phonemes.length ? phonemes.map((phoneme: any, index: number) => {
-                    const ref = drill.PHONEME_REF?.[phoneme.symbol];
-                    const value = Number(phoneme.score);
-                    const percent = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
-                    const tier = value < 60 ? 'low' : value < 80 ? 'mid' : 'high';
-                    return (
-                      <div className="ds-phoneme" key={`${phoneme.symbol}:${index}`}>
-                        <div className="ds-phoneme__row">
-                          <span className="ds-phoneme__sym">
-                            {phoneme.symbol}{ref ? <span className="ds-phoneme__ipa"> /{ref.ipa}/</span> : null}
-                          </span>
-                          <span className={`ds-phoneme__score ds-phoneme__score--${tier}`}>
-                            {Number.isFinite(value) ? Math.round(value) : '—'}/100
-                          </span>
+              <div className="result-weak-word" key={`${word.word}:${wordIndex}`}>
+                <PronunciationWordDetails
+                  defaultExpanded={weakWordEntries.length <= 1}
+                  word={String(word.word || '')}
+                >
+                  <summary className="ds-accordion__head">
+                    <span className="ds-accordion__word" id={wordLabelId}>{word.word}</span>
+                    <span className="ds-accordion__count">
+                      {weakCount ? `${weakCount} âm cần luyện` : `${phonemes.length} âm`}
+                    </span>
+                  </summary>
+                  <div className="ds-accordion__body">
+                    {phonemes.length ? phonemes.map((phoneme: any, index: number) => {
+                      const ref = drill.PHONEME_REF?.[phoneme.symbol];
+                      const value = Number(phoneme.score);
+                      const percent = Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+                      const tier = value < 60 ? 'low' : value < 80 ? 'mid' : 'high';
+                      return (
+                        <div className="ds-phoneme" key={`${phoneme.symbol}:${index}`}>
+                          <div className="ds-phoneme__row">
+                            <span className="ds-phoneme__sym">
+                              {phoneme.symbol}{ref ? <span className="ds-phoneme__ipa"> /{ref.ipa}/</span> : null}
+                            </span>
+                            <span className={`ds-phoneme__score ds-phoneme__score--${tier}`}>
+                              {Number.isFinite(value) ? Math.round(value) : '—'}/100
+                            </span>
+                          </div>
+                          <div className="ds-phoneme__bar">
+                            <div className={`ds-phoneme__bar-fill ds-phoneme__bar-fill--${tier}`} style={{ width: `${percent}%` }} />
+                          </div>
+                          {ref ? (
+                            <>
+                              <p className="ds-phoneme__examples">Ví dụ: {ref.examples.join(', ')}</p>
+                              <p className="ds-phoneme__tip">{ref.tip_vn}</p>
+                            </>
+                          ) : <p className="ds-phoneme__tip">Hướng dẫn cho âm này đang được cập nhật.</p>}
                         </div>
-                        <div className="ds-phoneme__bar">
-                          <div className={`ds-phoneme__bar-fill ds-phoneme__bar-fill--${tier}`} style={{ width: `${percent}%` }} />
-                        </div>
-                        {ref ? (
-                          <>
-                            <p className="ds-phoneme__examples">Ví dụ: {ref.examples.join(', ')}</p>
-                            <p className="ds-phoneme__tip">{ref.tip_vn}</p>
-                          </>
-                        ) : <p className="ds-phoneme__tip">Hướng dẫn cho âm này đang được cập nhật.</p>}
-                      </div>
-                    );
-                  }) : <p className="ds-phoneme__tip">Không có dữ liệu âm vị cho từ này.</p>}
-                </div>
-              </PronunciationWordDetails>
+                      );
+                    }) : <p className="ds-phoneme__tip">Không có dữ liệu âm vị cho từ này.</p>}
+                  </div>
+                </PronunciationWordDetails>
+                {wordWindow || wordText ? (
+                  <div className="result-weak-word__actions">
+                    {wordWindow ? (
+                      <button
+                        aria-describedby={wordLabelId}
+                        aria-label={wordText ? `Nghe đoạn mình nói từ ${wordText}` : 'Nghe đoạn mình nói'}
+                        aria-pressed={isPlaying}
+                        className="result-weak-word__btn"
+                        disabled={!audioUrl}
+                        onClick={() => {
+                          if (audioUrl) onPlayWord(audioKey, questionId, audioUrl, wordWindow);
+                        }}
+                        type="button"
+                      >
+                        {isPlaying ? '■ Dừng' : '▶ Mình nói'}
+                      </button>
+                    ) : null}
+                    {wordText ? (
+                      <button
+                        aria-describedby={wordLabelId}
+                        className="result-weak-word__btn"
+                        disabled={!sampleVoice}
+                        onClick={() => {
+                          if (sampleVoice) onSpeakSample(wordText, response?.pronunciation_locale);
+                        }}
+                        type="button"
+                      >
+                        ▶ Nghe mẫu
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             );
           })}
         </div>
@@ -831,7 +975,25 @@ function PronunciationDrilldown({ payload }: { payload: unknown }) {
   );
 }
 
-function Pronunciation({ response }: { response: any }) {
+function Pronunciation({
+  response,
+  questionId,
+  questionPart,
+  audioUrl,
+  activeAudio,
+  audioKeyPrefix,
+  onPlayWord,
+  onSpeakSample,
+}: {
+  response: any;
+  questionId: string;
+  questionPart: number | null;
+  audioUrl: string;
+  activeAudio: string;
+  audioKeyPrefix: string;
+  onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
+  onSpeakSample: (word: string, locale?: string) => void;
+}) {
   if (response?.pronunciation_status !== 'completed' || response?.pronunciation_score == null) return null;
   const scores = [
     ['Overall', response.pronunciation_score],
@@ -870,7 +1032,17 @@ function Pronunciation({ response }: { response: any }) {
           </ul>
         ) : null}
       </div>
-      <PronunciationDrilldown payload={response.pronunciation_payload} />
+      <PronunciationDrilldown
+        activeAudio={activeAudio}
+        audioKeyPrefix={`weak:${audioKeyPrefix}`}
+        audioUrl={audioUrl}
+        onPlayWord={onPlayWord}
+        onSpeakSample={onSpeakSample}
+        payload={response.pronunciation_payload}
+        questionId={questionId}
+        questionPart={questionPart}
+        response={response}
+      />
     </>
   );
 }
@@ -909,6 +1081,8 @@ function releaseSampleSpeechOwner(owner: symbol): boolean {
   activeSampleSpeechOwner = null;
   return true;
 }
+
+const WEAK_WORD_SPEECH_OWNER = Symbol('weak-word-speech');
 
 function SampleAnswerSpeech({
   text,
@@ -1155,11 +1329,21 @@ function SampleAnswerSpeech({
 function QuestionFeedback({
   card,
   practiceMap,
+  sessionPart,
+  audioUrl,
+  activeAudio,
+  onPlayWord,
+  onSpeakSample,
   onSampleAnalytics,
   onBeforeSpeechPlay,
 }: {
   card: any;
   practiceMap: ReadonlyMap<string, string>;
+  sessionPart: number | null;
+  audioUrl: string;
+  activeAudio: string;
+  onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
+  onSpeakSample: (word: string, locale?: string) => void;
   onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
   onBeforeSpeechPlay?: () => void;
 }) {
@@ -1237,7 +1421,16 @@ function QuestionFeedback({
           Chưa có nhận xét chi tiết cho câu trả lời này.
         </p>
       ) : null}
-      <Pronunciation response={card.response} />
+      <Pronunciation
+        activeAudio={activeAudio}
+        audioKeyPrefix={card.key}
+        audioUrl={audioUrl}
+        onPlayWord={onPlayWord}
+        onSpeakSample={onSpeakSample}
+        questionId={String(card.questionId || card.response?.question_id || '')}
+        questionPart={sessionPart}
+        response={card.response}
+      />
     </>
   );
 }
@@ -1245,7 +1438,11 @@ function QuestionFeedback({
 function QuestionAccordion({
   cards,
   activeAudio,
+  refreshedAudioUrls,
+  sessionPart,
   onAudio,
+  onPlayWord,
+  onSpeakSample,
   onDownload,
   practiceMap,
   onSampleAnalytics,
@@ -1253,7 +1450,11 @@ function QuestionAccordion({
 }: {
   cards: any[];
   activeAudio: string;
-  onAudio: (key: string, url: string) => void;
+  refreshedAudioUrls: Record<string, string>;
+  sessionPart: number | null;
+  onAudio: (key: string, questionId: string, url: string) => void;
+  onPlayWord: (key: string, questionId: string, url: string, window: WeakWordWindow) => void;
+  onSpeakSample: (word: string, locale?: string) => void;
   onDownload: (url: string, filename: string) => void;
   practiceMap: ReadonlyMap<string, string>;
   onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
@@ -1263,6 +1464,9 @@ function QuestionAccordion({
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
   return cards.map((card) => {
     const isOpen = open.has(card.key);
+    const questionId = String(card.questionId || card.response?.question_id || '');
+    const hasOverride = Boolean(questionId && Object.prototype.hasOwnProperty.call(refreshedAudioUrls, questionId));
+    const effectiveAudioUrl = hasOverride ? refreshedAudioUrls[questionId] : card.audioUrl;
     return (
       <div className="card overflow-hidden" key={card.key}>
         <button
@@ -1304,18 +1508,22 @@ function QuestionAccordion({
           </span>
           <span className={`acc-chevron shrink-0 mt-0.5 ${isOpen ? 'rotated' : ''}`} aria-hidden="true">⌄</span>
         </button>
-        {card.audioUrl ? (
+        {effectiveAudioUrl ? (
           <div style={{ padding: '8px 20px', borderTop: '1px solid var(--av-border-subtle)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button className="btn-secondary" onClick={() => onAudio(card.key, card.audioUrl)} style={{ fontSize: 12, padding: '6px 12px' }} type="button">
+            <button className="btn-secondary" onClick={() => onAudio(card.key, questionId, effectiveAudioUrl)} style={{ fontSize: 12, padding: '6px 12px' }} type="button">
               {activeAudio === card.key ? '■ Dừng' : '▶ Nghe lại'}
             </button>
-            <button className="btn-secondary" onClick={() => onDownload(card.audioUrl, card.audioFilename)} style={{ fontSize: 12, padding: '6px 12px' }} type="button">
+            <button className="btn-secondary" onClick={() => onDownload(effectiveAudioUrl, card.audioFilename)} style={{ fontSize: 12, padding: '6px 12px' }} type="button">
               ↓ Tải audio
             </button>
           </div>
         ) : card.audioLookupFailed ? (
           <p role="status" className="px-5 py-2 text-sm av-text-muted">
             Tạm thời chưa tải được liên kết ghi âm. Hãy tải lại trang để thử lại; kết quả chấm vẫn được giữ nguyên.
+          </p>
+        ) : hasOverride ? (
+          <p role="status" className="px-5 py-2 text-sm av-text-muted">
+            {WEAK_WORD_AUDIO_UNAVAILABLE_COPY}
           </p>
         ) : null}
         <div className={`acc-body px-5 pb-5 space-y-3 ${isOpen ? 'open' : ''}`}>
@@ -1327,10 +1535,15 @@ function QuestionAccordion({
             </div>
           ) : null}
           <QuestionFeedback
+            activeAudio={activeAudio}
+            audioUrl={effectiveAudioUrl}
             card={card}
-            practiceMap={practiceMap}
-            onSampleAnalytics={onSampleAnalytics}
             onBeforeSpeechPlay={onBeforeSpeechPlay}
+            onPlayWord={onPlayWord}
+            onSampleAnalytics={onSampleAnalytics}
+            onSpeakSample={onSpeakSample}
+            practiceMap={practiceMap}
+            sessionPart={sessionPart}
           />
         </div>
       </div>
@@ -1340,11 +1553,13 @@ function QuestionAccordion({
 
 function ResultContent({
   view,
+  sessionId,
   requestKey,
   vocabBankEnabled,
   learnerV2Enabled,
 }: {
   view: any;
+  sessionId: string;
   requestKey: string;
   vocabBankEnabled: boolean;
   learnerV2Enabled: boolean;
@@ -1355,6 +1570,10 @@ function ResultContent({
   const [openingNext, setOpeningNext] = useState(false);
   const [retryRateLimit, setRetryRateLimit] = useState<SpeakingRateLimitNotice | null>(null);
   const [activeAudio, setActiveAudio] = useState('');
+  const [refreshedAudioState, setRefreshedAudioState] = useState<KeyedState<Record<string, string>> | null>(null);
+  const refreshedAudioUrls = refreshedAudioState?.key === requestKey ? refreshedAudioState.value : EMPTY_AUDIO_MAP;
+  const parsedPart = Number(view.part);
+  const sessionPart = Number.isInteger(parsedPart) && parsedPart > 0 ? parsedPart : null;
   const [classAssignmentsState, setClassAssignmentsState] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error';
     rows: any[] | null;
@@ -1371,6 +1590,9 @@ function ResultContent({
   ), [view]);
   const nextLesson = useTodayNextLesson(!view.isClassTask && learnerV2Enabled);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackSeqRef = useRef(0);
+  const activeCleanupRef = useRef<(() => void) | null>(null);
+  const readyAudioRef = useRef<{ key: string; url: string; audio: HTMLAudioElement } | null>(null);
   const blobUrls = useRef(new Set<string>());
   const actionControllers = useRef(new Set<AbortController>());
   const audioDownloads = useRef(new Set<string>());
@@ -1480,19 +1702,63 @@ function ResultContent({
     }
   }, [showToast]);
 
+  const stopSpeechSample = useCallback(() => {
+    if (activeSampleSpeechOwner !== null) {
+      claimSampleSpeechOwner(null);
+    }
+    if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {
+        /* speechSynthesis unavailable */
+      }
+    }
+  }, []);
+
+  const clearReadyAudio = useCallback(() => {
+    const ready = readyAudioRef.current;
+    readyAudioRef.current = null;
+    if (ready && ready.audio !== audioRef.current) {
+      ready.audio.onended = null;
+      ready.audio.onerror = null;
+      ready.audio.ontimeupdate = null;
+      ready.audio.pause();
+      ready.audio.src = '';
+    }
+  }, []);
+
+  const stopActiveAudio = useCallback(() => {
+    playbackSeqRef.current += 1;
+    const current = audioRef.current;
+    const cleanup = activeCleanupRef.current;
+    cleanup?.();
+    if (current) {
+      current.onended = null;
+      current.onerror = null;
+      current.ontimeupdate = null;
+      current.pause();
+      current.src = '';
+      if (audioRef.current === current) {
+        audioRef.current = null;
+      }
+    }
+  }, []);
+
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      audioRef.current?.pause();
-      if (audioRef.current) audioRef.current.src = '';
-      audioRef.current = null;
+      if (activeSampleSpeechOwner !== null) {
+        stopSpeechSample();
+      }
+      stopActiveAudio();
+      clearReadyAudio();
       actionControllers.current.forEach((controller) => controller.abort());
       actionControllers.current.clear();
       blobUrls.current.forEach((url) => URL.revokeObjectURL(url));
       blobUrls.current.clear();
     };
-  }, []);
+  }, [clearReadyAudio, stopActiveAudio, stopSpeechSample]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1501,41 +1767,315 @@ function ResultContent({
   }, [toast]);
 
   const pauseActiveAudio = useCallback(() => {
-    if (!audioRef.current) return;
-    audioRef.current.pause();
-    audioRef.current.src = '';
-    audioRef.current = null;
+    stopActiveAudio();
     setActiveAudio('');
-  }, []);
+  }, [stopActiveAudio]);
 
-  const toggleAudio = (key: string, url: string) => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.src = '';
-      audioRef.current = null;
+  const playAudio = useCallback((
+    key: string,
+    questionId: string,
+    initialUrl: string,
+    segment?: WeakWordWindow | null,
+  ) => {
+    stopSpeechSample();
+    if (audioRef.current || activeAudio === key) {
       const wasSame = activeAudio === key;
+      stopActiveAudio();
       setActiveAudio('');
       if (wasSame) return;
     }
-    if (activeSampleSpeechOwner !== null) {
-      claimSampleSpeechOwner(null);
-      window.speechSynthesis?.cancel?.();
-    }
-    const audio = new Audio(url);
-    audioRef.current = audio;
-    setActiveAudio(key);
-    audio.onended = () => {
-      if (audioRef.current === audio) audioRef.current = null;
-      if (alive.current) setActiveAudio('');
-    };
-    audio.play().catch(() => {
-      if (audioRef.current === audio) audioRef.current = null;
-      if (alive.current) {
-        setActiveAudio('');
-        showToast('Không phát được audio. Hãy thử tải file về máy.');
+
+    const attemptId = ++playbackSeqRef.current;
+
+    const startAttempt = (url: string, allowResign: boolean) => {
+      if (!alive.current || playbackSeqRef.current !== attemptId) return;
+      const reusable = readyAudioRef.current;
+      let audio: HTMLAudioElement;
+      if (reusable && reusable.key === key && reusable.url === url && reusable.audio.readyState >= 1) {
+        readyAudioRef.current = null;
+        audio = reusable.audio;
+      } else {
+        clearReadyAudio();
+        audio = new Audio(url);
       }
-    });
-  };
+      audioRef.current = audio;
+      setActiveAudio(key);
+
+      let failed = false;
+      let cleaned = false;
+      let playStarted = false;
+      let localTimer: number | null = null;
+      let metadataHandler: (() => void) | null = null;
+      let seekedHandler: (() => void) | null = null;
+
+      const isActiveAttempt = () => (
+        !cleaned && !failed && audioRef.current === audio && playbackSeqRef.current === attemptId
+      );
+
+      const clearLocalTimer = () => {
+        if (localTimer !== null) {
+          window.clearTimeout(localTimer);
+          localTimer = null;
+        }
+      };
+
+      const removeSeekListeners = () => {
+        if (typeof audio.removeEventListener === 'function') {
+          if (metadataHandler) audio.removeEventListener('loadedmetadata', metadataHandler);
+          if (seekedHandler) audio.removeEventListener('seeked', seekedHandler);
+        }
+        metadataHandler = null;
+        seekedHandler = null;
+      };
+
+      const cleanupHandlers = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearLocalTimer();
+        removeSeekListeners();
+        audio.onended = null;
+        audio.onerror = null;
+        audio.ontimeupdate = null;
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+        }
+        if (activeCleanupRef.current === cleanupHandlers) {
+          activeCleanupRef.current = null;
+        }
+      };
+      activeCleanupRef.current = cleanupHandlers;
+
+      const stopAtSegmentEnd = () => {
+        if (!isActiveAttempt()) return;
+        audio.pause();
+        cleanupHandlers();
+        if (alive.current) setActiveAudio('');
+      };
+
+      const abortSeekUnavailable = () => {
+        if (!isActiveAttempt()) return;
+        failed = true;
+        audio.pause();
+        audio.src = '';
+        cleanupHandlers();
+        if (alive.current) {
+          setActiveAudio('');
+          showToast('Không thể phát đúng đoạn từ này từ bản ghi.');
+        }
+      };
+
+      const handleFailure = (caught?: unknown) => {
+        if (failed) return;
+        failed = true;
+        const isNotAllowed = Boolean(
+          caught && typeof caught === 'object' && (caught as { name?: unknown }).name === 'NotAllowedError',
+        );
+        if (isNotAllowed) {
+          audio.pause();
+          cleanupHandlers();
+          if (!alive.current || playbackSeqRef.current !== attemptId) {
+            audio.src = '';
+            return;
+          }
+          clearReadyAudio();
+          readyAudioRef.current = { key, url, audio };
+          setActiveAudio('');
+          showToast('Trình duyệt chặn tự phát — hãy bấm lại để nghe đoạn này.');
+          return;
+        }
+        audio.pause();
+        audio.src = '';
+        cleanupHandlers();
+        if (!alive.current || playbackSeqRef.current !== attemptId) return;
+        if (!allowResign || !sessionId || !questionId) {
+          setActiveAudio('');
+          showToast('Không phát được audio. Hãy thử tải file về máy.');
+          return;
+        }
+        const controller = new AbortController();
+        actionControllers.current.add(controller);
+        void (async () => {
+          try {
+            const items = await getSessionAudioUrls(sessionId, controller.signal);
+            if (!alive.current || controller.signal.aborted || playbackSeqRef.current !== attemptId) return;
+            const refreshedUrl = resolveRefreshedQuestionAudioUrl(items, questionId);
+            setRefreshedAudioState((prev) => {
+              const current = prev?.key === requestKey ? prev.value : {};
+              return {
+                key: requestKey,
+                value: { ...current, [questionId]: refreshedUrl },
+              };
+            });
+            if (!refreshedUrl) {
+              setActiveAudio('');
+              showToast(WEAK_WORD_AUDIO_UNAVAILABLE_COPY);
+              return;
+            }
+            startAttempt(refreshedUrl, false);
+          } catch (refreshError) {
+            if (isAbort(refreshError) || controller.signal.aborted) return;
+            if (!alive.current || playbackSeqRef.current !== attemptId) return;
+            setActiveAudio('');
+            showToast('Không phát được audio. Hãy thử tải file về máy.');
+          } finally {
+            actionControllers.current.delete(controller);
+          }
+        })();
+      };
+
+      const beginAudiblePlay = () => {
+        if (!isActiveAttempt() || playStarted) return;
+        playStarted = true;
+        if (segment) {
+          audio.ontimeupdate = () => {
+            if (!isActiveAttempt()) return;
+            const now = Number(audio.currentTime || 0);
+            if (now >= segment.stopSeconds) {
+              stopAtSegmentEnd();
+              return;
+            }
+            const remaining = segment.stopSeconds - now;
+            if (now >= segment.startSeconds && remaining > 0 && remaining <= 0.25 && localTimer === null) {
+              localTimer = window.setTimeout(() => {
+                localTimer = null;
+                if (!isActiveAttempt()) return;
+                if (Number(audio.currentTime || 0) >= segment.stopSeconds) {
+                  stopAtSegmentEnd();
+                }
+              }, Math.ceil(remaining * 1000));
+            }
+          };
+        }
+        audio.muted = false;
+        try {
+          const playResult = audio.play();
+          if (playResult && typeof playResult.then === 'function') {
+            playResult.catch((err) => handleFailure(err));
+          }
+        } catch (err) {
+          handleFailure(err);
+        }
+      };
+
+      audio.onended = () => {
+        if (!isActiveAttempt()) return;
+        cleanupHandlers();
+        if (alive.current) setActiveAudio('');
+      };
+      audio.onerror = () => handleFailure();
+
+      if (segment && segment.startSeconds > 0 && Number.isFinite(segment.startSeconds)) {
+        const hasOutOfRangeDuration = () => (
+          Number.isFinite(audio.duration) && audio.duration < segment.startSeconds
+        );
+        const isSettledWithinWindow = (settled: number, target: WeakWordWindow) => (
+          Number.isFinite(settled)
+          && settled > 0
+          && Math.abs(settled - target.startSeconds) <= 0.1
+          && settled < target.stopSeconds
+        );
+        const verifySettledAndPlay = () => {
+          if (!isActiveAttempt()) return;
+          if (hasOutOfRangeDuration() || !isSettledWithinWindow(Number(audio.currentTime), segment)) {
+            abortSeekUnavailable();
+            return;
+          }
+          beginAudiblePlay();
+        };
+        const seekAfterMetadata = () => {
+          if (!isActiveAttempt()) return;
+          if (hasOutOfRangeDuration()) {
+            abortSeekUnavailable();
+            return;
+          }
+          if (!audio.seeking && isSettledWithinWindow(Number(audio.currentTime), segment)) {
+            beginAudiblePlay();
+            return;
+          }
+          let seekThrew = false;
+          try {
+            audio.currentTime = segment.startSeconds;
+          } catch (_) {
+            seekThrew = true;
+          }
+          if (seekThrew) {
+            abortSeekUnavailable();
+            return;
+          }
+          if (audio.seeking && typeof audio.addEventListener === 'function') {
+            seekedHandler = () => {
+              seekedHandler = null;
+              verifySettledAndPlay();
+            };
+            audio.addEventListener('seeked', seekedHandler, { once: true });
+            return;
+          }
+          verifySettledAndPlay();
+        };
+
+        audio.muted = true;
+        if (audio.readyState >= 1) {
+          seekAfterMetadata();
+        } else if (typeof audio.addEventListener === 'function') {
+          metadataHandler = () => {
+            metadataHandler = null;
+            seekAfterMetadata();
+          };
+          audio.addEventListener('loadedmetadata', metadataHandler, { once: true });
+          if (typeof audio.load === 'function') {
+            try {
+              audio.load();
+            } catch (_) {
+              /* load() optional in synthetic mocks */
+            }
+          }
+        } else {
+          seekAfterMetadata();
+        }
+        return;
+      }
+
+      beginAudiblePlay();
+    };
+
+    startAttempt(initialUrl, true);
+  }, [activeAudio, clearReadyAudio, requestKey, sessionId, showToast, stopActiveAudio, stopSpeechSample]);
+
+  const speakSample = useCallback((wordText: string, locale?: string) => {
+    const trimmed = wordText.trim();
+    if (!trimmed) return;
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
+    if (!synth || typeof synth.speak !== 'function' || typeof SpeechSynthesisUtterance !== 'function') {
+      showToast('Trình duyệt không hỗ trợ phát âm mẫu.');
+      return;
+    }
+    const localVoice = pickLocalSpeechVoice(readSpeechSynthesisVoices(synth), locale);
+    if (!localVoice) {
+      return;
+    }
+    stopActiveAudio();
+    setActiveAudio('');
+    claimSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
+    try {
+      synth.cancel?.();
+      const utterance = new SpeechSynthesisUtterance(trimmed);
+      utterance.voice = localVoice;
+      utterance.lang = localVoice.lang;
+      utterance.onend = () => {
+        releaseSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
+      };
+      utterance.onerror = (event) => {
+        releaseSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
+        const err = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+        if (err === 'canceled' || err === 'interrupted') return;
+        if (alive.current) showToast('Không phát được âm mẫu trên trình duyệt này.');
+      };
+      synth.speak(utterance);
+    } catch (_) {
+      releaseSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
+      showToast('Không phát được âm mẫu trên trình duyệt này.');
+    }
+  }, [showToast, stopActiveAudio]);
 
   const downloadAudio = async (url: string, filename: string) => {
     if (audioDownloads.current.has(url)) return;
@@ -1794,11 +2334,15 @@ function ResultContent({
           <QuestionAccordion
             activeAudio={activeAudio}
             cards={view.cards}
-            onAudio={toggleAudio}
-            onDownload={downloadAudio}
-            practiceMap={grammarPracticeMap}
-            onSampleAnalytics={reportSampleAnalytics}
+            onAudio={playAudio}
             onBeforeSpeechPlay={pauseActiveAudio}
+            onDownload={downloadAudio}
+            onPlayWord={playAudio}
+            onSampleAnalytics={reportSampleAnalytics}
+            onSpeakSample={speakSample}
+            practiceMap={grammarPracticeMap}
+            refreshedAudioUrls={refreshedAudioUrls}
+            sessionPart={sessionPart}
           />
         </div>
       </section>
@@ -2057,7 +2601,7 @@ export function SessionResultBehavior() {
       />
       {loading ? <LoadingFrame>Đang tải kết quả…</LoadingFrame> : null}
       {error ? <ErrorState message={error} /> : null}
-      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} view={result} vocabBankEnabled={vocabBankEnabled} learnerV2Enabled={learnerV2Enabled} /> : null}
+      {result ? <ResultContent key={requestKey || ''} requestKey={requestKey || ''} sessionId={sessionId} view={result} vocabBankEnabled={vocabBankEnabled} learnerV2Enabled={learnerV2Enabled} /> : null}
     </>
   );
 }

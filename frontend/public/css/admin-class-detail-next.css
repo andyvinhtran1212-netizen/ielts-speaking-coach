@@ -73,6 +73,11 @@
 
 .acx-roster-toolbar { display: grid; grid-template-columns: minmax(280px, 1.5fr) minmax(180px, .75fr) auto; align-items: end; gap: var(--av-space-3); }
 .acx-roster-toolbar > span { min-height: 40px; padding: 0 var(--av-space-2); color: var(--av-text-secondary); font-size: var(--av-fs-xs); display: flex; align-items: center; justify-content: flex-end; }
+.acx-roster-progress-note { margin: var(--av-space-2) 0 0; color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
+.acx-roster-progress-link { padding: 0; border: 0; background: none; color: var(--av-primary); font: inherit; font-weight: var(--av-fw-semibold); text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.acx-roster-progress-link:hover:not(:disabled) { text-decoration-thickness: 2px; }
+.acx-roster-progress-link:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
+.acx-roster-progress-link:disabled { opacity: .55; cursor: progress; }
 .acx-roster-table { min-width: 980px; }
 .acx-roster-table td:last-child { text-align: right; }
 .acx-person { min-width: 170px; display: flex; flex-direction: column; gap: 4px; }
@@ -97,6 +102,12 @@
 .acx-lesson-summary { padding: var(--av-space-3) var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); display: flex; align-items: center; gap: var(--av-space-4); }
 .acx-lesson-summary strong { color: var(--av-text-primary); }
 .acx-lesson-summary span { padding-left: var(--av-space-4); border-left: 1px solid var(--av-border-default); color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
+.acx-reminder-bar { flex-wrap: wrap; justify-content: space-between; }
+.acx-reminder-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--av-space-3); }
+.acx-reminder-fallback { align-items: stretch; text-align: left; gap: var(--av-space-2); }
+.acx-reminder-textarea { width: 100%; padding: var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; }
+.acx-reminder-textarea:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 1px; }
+.acx-reminder-fallback-actions { display: flex; justify-content: flex-end; }
 .acx-lessons { min-width: 0; display: flex; flex-direction: column; }
 .acx-lesson { min-width: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--av-space-4); }
 .acx-lesson-marker { position: relative; padding-top: calc(var(--av-space-4) + var(--av-space-1)); color: var(--av-primary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); text-align: right; }

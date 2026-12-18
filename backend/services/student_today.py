@@ -320,6 +320,7 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
                         .in_("student_id", student_ids)
                         .eq("status", "delivered")
                         .is_("deleted_at", "null")  # soft-deleted: its result page is a 404
+                        .is_("sitting_id", "null")
                         .gte("delivered_at", _iso(floor)),
                         flt,
                     )
@@ -346,6 +347,7 @@ def build_new_results(sb, user_id: str, now: datetime) -> Dict[str, Any]:
         .eq("user_id", user_id)
         .eq("status", "completed")
         .not_.is_("overall_band", "null")
+        .is_("sitting_id", "null")
         .gte("completed_at", _iso(floor))
         .order("completed_at")
         .limit(NEW_RESULTS_SCAN)

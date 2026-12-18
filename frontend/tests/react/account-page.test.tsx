@@ -119,7 +119,10 @@ describe('/account', () => {
     await mount();
     const block = screen.getByRole('region', { name: 'Lượt chấm AI còn lại' });
     expect(block.textContent).toContain('17 lượt');
-    expect(block.textContent).toContain('Dùng chung cho Writing và Speaking.');
+    expect(block.textContent).toContain(
+      'Lượt đến từ từng khoá học, và mỗi khoá có thể chỉ dùng cho một số kỹ năng. Xem chi tiết ở trang của từng khoá.',
+    );
+    expect(block.textContent).not.toContain('Dùng chung cho Writing và Speaking.');
     expect(block.textContent).toContain('Từ khoá online11 lượt');
     expect(block.textContent).toContain('Từ khoá của lớp6 lượt');
     expect(screen.getByText('Chưa có lượt nào được cộng hay dùng.')).toBeTruthy();

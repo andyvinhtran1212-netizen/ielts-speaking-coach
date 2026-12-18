@@ -61,6 +61,7 @@ type GradeWorkspace = {
   instructorNote: string;
   dirty: boolean;
   saveState?: 'pending' | 'refresh-failed';
+  staleConflict?: boolean;
   instructor: InstructorState;
   instructorWarning: string | null;
 };
@@ -76,12 +77,58 @@ type ConfirmAction =
   | { kind: 'revoke' }
   | { kind: 'instructor-deliver'; note: string }
   | { kind: 'instructor-release' }
-  | { kind: 'regrade-dirty' };
+  | { kind: 'regrade-dirty' }
+  | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
+const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'Có lỗi xảy ra.');
+}
+
+function isStaleVersionConflict(caught: unknown): caught is {
+  status: number;
+  detail: { error_code: 'stale_version'; message?: string; current_version?: number };
+} {
+  if (!caught || typeof caught !== 'object') return false;
+  const err = caught as { status?: unknown; detail?: unknown };
+  if (err.status !== 409) return false;
+  const detail = err.detail;
+  return Boolean(
+    detail
+    && typeof detail === 'object'
+    && (detail as { error_code?: unknown }).error_code === 'stale_version',
+  );
+}
+
+async function fetchGradeWorkspace(essayId: string, adminId: string): Promise<GradeWorkspace> {
+  const detail = await window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}`);
+  let instructor: InstructorState = { kind: 'missing' };
+  let instructorWarning: string | null = null;
+  if (String(detail.grading_tier || 'standard').toLowerCase() === 'instructor') {
+    const statuses = ['queued', 'claimed', 'edited', 'delivered'].map((status) => `status=${status}`).join('&');
+    try {
+      const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
+      instructor = classifyInstructorReview(items?.[0]?.review || null, adminId);
+      if (instructor.kind === 'missing') {
+        instructorWarning = 'Bài tier Instructor nhưng chưa có review row. Có thể cần regrade để tạo lại queue entry.';
+      }
+    } catch (caught) {
+      console.warn('[admin-writing-grade] instructor context failed', caught);
+      instructorWarning = `Không tải được trạng thái instructor: ${messageOf(caught)}. Bạn vẫn có thể chỉnh sửa bài, nhưng trạng thái queue chưa được xác minh.`;
+    }
+  }
+  const feedback = { ...((detail.feedback && detail.feedback.feedback_json) || {}) };
+  return {
+    detail,
+    feedback,
+    instructorNote: detail.instructor_note || '',
+    dirty: false,
+    staleConflict: false,
+    instructor,
+    instructorWarning,
+  };
 }
 
 function formatDate(value: string | null | undefined) {
@@ -471,6 +518,7 @@ export function AdminWritingGradeBehavior() {
   const essayId = params?.get('id') || params?.get('essay_id') || '';
   const requestKey = adminGradeRequestKey(admin.id, essayId);
   const [reloadToken, setReloadToken] = useState(0);
+  const [ratingReloadEpoch, setRatingReloadEpoch] = useState(0);
   const [gradeState, setGradeState] = useState<KeyedGradeView>({ key: '', value: { phase: 'loading' } });
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [editing, setEditing] = useState<string | null>(null);
@@ -486,6 +534,7 @@ export function AdminWritingGradeBehavior() {
   const [regradeOpen, setRegradeOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [promptImage, setPromptImage] = useState('');
   const [reviewSeconds, setReviewSeconds] = useState(0);
   const mutationRef = useRef(new Set<string>());
@@ -508,7 +557,7 @@ export function AdminWritingGradeBehavior() {
     }
     let dead = false;
     setGradeState({ key: requestKey, value: { phase: 'loading' } });
-    setEditing(null); setEditInitialRaw(''); setNotice(null); setLastSaved(''); setConfirmAction(null); setConfirmBusy(false); setRegradeOpen(false);
+    setEditing(null); setEditInitialRaw(''); setNotice(null); setLastSaved(''); setConfirmAction(null); setConfirmBusy(false); setReloading(false); setRegradeOpen(false);
     (async () => {
       const globalsReady = await whenGlobalReady(
         () => typeof window.api?.get === 'function' && Boolean(window.WritingRenderers),
@@ -520,25 +569,9 @@ export function AdminWritingGradeBehavior() {
         return;
       }
       try {
-        const detail = await window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}`);
+        const loaded = await fetchGradeWorkspace(essayId, admin.id);
         if (dead) return;
-        let instructor: InstructorState = { kind: 'missing' };
-        let instructorWarning: string | null = null;
-        if (String(detail.grading_tier || 'standard').toLowerCase() === 'instructor') {
-          const statuses = ['queued', 'claimed', 'edited', 'delivered'].map((status) => `status=${status}`).join('&');
-          try {
-            const items = await window.api.get<any[]>(`/admin/instructor/queue?${statuses}&essay_id=${encodeURIComponent(essayId)}`);
-            instructor = classifyInstructorReview(items?.[0]?.review || null, admin.id);
-            if (instructor.kind === 'missing') {
-              instructorWarning = 'Bài tier Instructor nhưng chưa có review row. Có thể cần regrade để tạo lại queue entry.';
-            }
-          } catch (caught) {
-            console.warn('[admin-writing-grade] instructor context failed', caught);
-            instructorWarning = `Không tải được trạng thái instructor: ${messageOf(caught)}. Bạn vẫn có thể chỉnh sửa bài, nhưng trạng thái queue chưa được xác minh.`;
-          }
-        }
-        if (dead) return;
-        const feedback = { ...((detail.feedback && detail.feedback.feedback_json) || {}) };
+        const { detail } = loaded;
         const initialImage = detail.task_type === 'task1_academic'
           ? detail.prompt_image_url || detail.prompt_image_url_fallback || ''
           : '';
@@ -554,17 +587,7 @@ export function AdminWritingGradeBehavior() {
         }
         setGradeState({
           key: requestKey,
-          value: {
-            phase: 'ready',
-            workspace: {
-              detail,
-              feedback,
-              instructorNote: detail.instructor_note || '',
-              dirty: false,
-              instructor,
-              instructorWarning,
-            },
-          },
+          value: { phase: 'ready', workspace: loaded },
         });
       } catch (caught) {
         if (!dead) setGradeState({ key: requestKey, value: { phase: 'error', message: messageOf(caught) } });
@@ -615,7 +638,7 @@ export function AdminWritingGradeBehavior() {
   }, []);
 
   const saveAll = useCallback(async () => {
-    if (!workspace || workspace.saveState || mutationRef.current.has('save')) return false;
+    if (!workspace || workspace.saveState || mutationRef.current.has('save') || mutationRef.current.has('reload')) return false;
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
@@ -633,17 +656,35 @@ export function AdminWritingGradeBehavior() {
       );
       const activeSecs = Math.max(0, Math.min(86400, Math.round(reviewSeconds)));
       const feedbackBaseUrl = `/admin/writing/essays/${encodeURIComponent(essayId)}/feedback`;
-      const feedbackUrl = trackTiming
-        ? `${feedbackBaseUrl}?review_active_seconds=${activeSecs}`
-        : feedbackBaseUrl;
+      const query = new URLSearchParams();
+      if (trackTiming) query.set('review_active_seconds', String(activeSecs));
+      const rawBaseVersion = workspace.detail.current_version;
+      const baseVersion = typeof rawBaseVersion === 'number'
+        && Number.isSafeInteger(rawBaseVersion)
+        && rawBaseVersion >= 1
+        ? rawBaseVersion
+        : null;
+      if (baseVersion !== null) query.set('base_version', String(baseVersion));
+      const qs = query.toString();
+      const feedbackUrl = qs ? `${feedbackBaseUrl}?${qs}` : feedbackBaseUrl;
       const detail = await runMutation('save', async () => {
-        await window.api.patch<any>(feedbackUrl, workspace.feedback);
+        const patchResult = await window.api.patch<any>(feedbackUrl, workspace.feedback);
         written = true;
         const canonical = await window.api.get<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}`);
         if (canonical?.id !== essayId || !canonical.feedback?.feedback_json) {
           throw new Error('Phản hồi tải lại bài không hợp lệ.');
         }
-        return canonical;
+        const rawCanonicalVersion = canonical.current_version;
+        const rawPatchVersion = patchResult?.current_version;
+        const rawFeedbackVersion = canonical.feedback?.version;
+        const nextVersion = typeof rawCanonicalVersion === 'number' && Number.isSafeInteger(rawCanonicalVersion) && rawCanonicalVersion >= 1
+          ? rawCanonicalVersion
+          : typeof rawPatchVersion === 'number' && Number.isSafeInteger(rawPatchVersion) && rawPatchVersion >= 1
+            ? rawPatchVersion
+            : rawFeedbackVersion;
+        return typeof nextVersion === 'number' && Number.isSafeInteger(nextVersion) && nextVersion >= 1 && canonical.current_version !== nextVersion
+          ? { ...canonical, current_version: nextVersion }
+          : canonical;
       });
       if (activeIdentity.current !== saveIdentity) return false;
       // The save response is an acknowledgement, not the canonical feedback.
@@ -651,11 +692,20 @@ export function AdminWritingGradeBehavior() {
       if (typeof detail.review_active_seconds === 'number') {
         setReviewSeconds(detail.review_active_seconds);
       }
-      updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined }));
+      updateWorkspace((current) => ({ ...current, detail, feedback: { ...detail.feedback.feedback_json }, dirty: false, saveState: undefined, staleConflict: false }));
       setLastSaved(`Lưu lúc ${new Date().toLocaleTimeString()}`);
       setMessage('success', 'Đã lưu chỉnh sửa.'); return true;
     } catch (caught) {
       if (activeIdentity.current !== saveIdentity) return false;
+      if (!written && isStaleVersionConflict(caught)) {
+        updateWorkspace((current) => ({ ...current, saveState: undefined, staleConflict: true }));
+        setMessage(
+          'warn',
+          caught.detail?.message
+            || 'Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. Vui lòng tải lại bài trước khi lưu.',
+        );
+        return false;
+      }
       updateWorkspace((current) => ({ ...current, saveState: written ? 'refresh-failed' : undefined }));
       setMessage('error', written
         ? `Đã lưu, nhưng chưa tải lại được kết quả. Tải lại kết quả trước khi tiếp tục: ${messageOf(caught)}`
@@ -664,13 +714,53 @@ export function AdminWritingGradeBehavior() {
     }
   }, [essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
 
+  const reloadLatestEssay = useCallback(async () => {
+    if (!essayId || mutationRef.current.has('reload') || mutationRef.current.has('save')) return;
+    setReloading(true);
+    try {
+      const loaded = await runMutation('reload', async () => {
+        const result = await fetchGradeWorkspace(essayId, admin.id);
+        if (result.detail?.id !== essayId || !result.detail.feedback?.feedback_json) {
+          throw new Error('Phản hồi tải lại bài không hợp lệ.');
+        }
+        return result;
+      });
+      if (activeIdentity.current !== saveIdentity) return;
+      const nextImage = loaded.detail.task_type === 'task1_academic'
+        ? loaded.detail.prompt_image_url || loaded.detail.prompt_image_url_fallback || ''
+        : '';
+      setPromptImage(nextImage);
+      setHideScores(Boolean(loaded.detail.hide_subbands));
+      setReviewSeconds(
+        typeof loaded.detail.review_active_seconds === 'number' ? loaded.detail.review_active_seconds : 0,
+      );
+      setEditing(null);
+      setEditRaw('');
+      setEditInitialRaw('');
+      setEditError('');
+      setMistakeEntries([]);
+      setMistakeCardEdit(null);
+      setLastSaved('');
+      setRatingReloadEpoch((value) => value + 1);
+      setGradeState({ key: requestKey, value: { phase: 'ready', workspace: loaded } });
+      setMessage('success', 'Đã tải lại bản nhận xét mới nhất.');
+    } catch (caught) {
+      if (activeIdentity.current !== saveIdentity) return;
+      setMessage('error', `Không tải lại được bài: ${messageOf(caught)}`);
+    } finally {
+      if (activeIdentity.current === saveIdentity) {
+        setReloading(false);
+      }
+    }
+  }, [admin.id, essayId, requestKey, runMutation, saveIdentity, setMessage]);
+
   if (!requestKey || view.phase === 'loading') return <AdminWritingGradeLoading />;
   if (view.phase === 'error') return <ErrorState message={view.message} returnHref={returnHref} />;
 
   const { detail, feedback, dirty, instructor, instructorWarning } = view.workspace;
   const baseActions = adminGradeActionState(detail.status);
   const instructorWritable = instructor.kind === 'missing' || instructor.kind === 'mine';
-  const saveBlocked = Boolean(view.workspace.saveState);
+  const saveBlocked = Boolean(view.workspace.saveState) || reloading;
   const actions = { ...baseActions, canSave: baseActions.canSave && instructorWritable && !saveBlocked, canDeliver: baseActions.canDeliver && !saveBlocked };
   const sectionKeyMap = window.WritingRenderers?.SECTION_KEYS || {};
   const queue = navigation.source === 'queue' ? readAdminGradeQueue(sessionStorage.getItem(QUEUE_KEY), essayId, {
@@ -834,12 +924,20 @@ export function AdminWritingGradeBehavior() {
     await executeDownloadDocx();
   };
   const executeDeliver = async () => {
+    if (workspace?.staleConflict) {
+      setMessage('warn', STALE_DELIVER_WARNING);
+      return;
+    }
     try {
       const result = await runMutation('deliver', () => window.api.post<any>(`/admin/writing/essays/${encodeURIComponent(essayId)}/mark-delivered`, { method: 'google_docs_paste', hide_subbands: hideScores }));
       updateWorkspace((current) => ({ ...current, detail: { ...current.detail, status: result.status, hide_subbands: hideScores } })); setMessage('success', 'Đã trả bài cho học viên.');
     } catch (caught) { setMessage('error', `Trả bài thất bại: ${messageOf(caught)}`); }
   };
   const deliver = () => {
+    if (workspace?.staleConflict) {
+      setMessage('warn', STALE_DELIVER_WARNING);
+      return;
+    }
     if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
     if (!actions.canDeliver) return;
     setConfirmAction({ kind: 'deliver' });
@@ -864,6 +962,10 @@ export function AdminWritingGradeBehavior() {
     } catch (caught) { return messageOf(caught); }
   };
   const executeInstructorDeliver = async (note: string) => {
+    if (view.workspace.staleConflict) {
+      setMessage('warn', STALE_DELIVER_WARNING);
+      return;
+    }
     const review = (instructor as any).review;
     if (!review || dirty || saveBlocked) return;
     try {
@@ -875,6 +977,10 @@ export function AdminWritingGradeBehavior() {
     }
   };
   const instructorDeliver = async (note: string) => {
+    if (view.workspace.staleConflict) {
+      setMessage('warn', STALE_DELIVER_WARNING);
+      return;
+    }
     const review = (instructor as any).review;
     if (!review || dirty || saveBlocked) return;
     setConfirmAction({ kind: 'instructor-deliver', note });
@@ -919,6 +1025,7 @@ export function AdminWritingGradeBehavior() {
       else if (action.kind === 'revoke') await executeRevoke();
       else if (action.kind === 'instructor-deliver') await executeInstructorDeliver(action.note);
       else if (action.kind === 'instructor-release') await executeInstructorRelease();
+      else if (action.kind === 'reload-stale') await reloadLatestEssay();
     } finally {
       if (activeIdentity.current === confirmIdentity) {
         setConfirmBusy(false);
@@ -951,6 +1058,24 @@ export function AdminWritingGradeBehavior() {
   const level = Number(detail.analysis_level) >= 1 && Number(detail.analysis_level) <= 5 ? Number(detail.analysis_level) : 3;
 
   const criteriaJsonDirty = editing === 'criteria' && editRaw !== editInitialRaw;
+  const hasOpenMistakeCardChanges =
+    editing === 'mistakes'
+    && mistakesMode === 'cards'
+    && (
+      mistakeCardEdit !== null
+      || mistakeEntries.some((entry) => entry.removed)
+      || JSON.stringify(mistakeEntries.map((entry) => entry.data))
+        !== JSON.stringify(
+          Array.isArray(feedback[sectionKeyMap.mistakes])
+            ? feedback[sectionKeyMap.mistakes]
+            : [],
+        )
+    );
+  const hasOpenTextEdit =
+    editing !== null
+    && !(editing === 'mistakes' && mistakesMode === 'cards')
+    && editRaw !== (editing === 'instructor-note' ? view.workspace.instructorNote : editInitialRaw);
+  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges;
   const setCriterionBand = (slot: string, value: string) => {
     if (!blindActive && criteriaJsonDirty) return;
     setEditing((current) => (current === 'criteria' ? null : current));
@@ -972,7 +1097,21 @@ export function AdminWritingGradeBehavior() {
     <div id="state-ready">
       {notice ? <div id="alert-area" className={`aw-alert aw-alert--${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.message}</div> : null}
       {view.workspace.saveState === 'refresh-failed' ? <button className="btn" type="button" onClick={() => setReloadToken((value) => value + 1)}>Tải lại kết quả</button> : null}
-      <fieldset disabled={saveBlocked} className="grade-fieldset" style={{ border: 0, padding: 0, margin: 0, minWidth: 0, width: '100%', maxWidth: '100%' }} aria-busy={view.workspace.saveState === 'pending'}>
+      {view.workspace.staleConflict ? (
+        <button
+          id="btn-reload-stale"
+          className="btn btn-warn"
+          type="button"
+          disabled={reloading}
+          onClick={() => {
+            if (hasUncommittedEdits) setConfirmAction({ kind: 'reload-stale' });
+            else void reloadLatestEssay();
+          }}
+        >
+          Tải lại bài
+        </button>
+      ) : null}
+      <fieldset disabled={saveBlocked} className="grade-fieldset" style={{ border: 0, padding: 0, margin: 0, minWidth: 0, width: '100%', maxWidth: '100%' }} aria-busy={view.workspace.saveState === 'pending' || reloading}>
       <header className="grade-header">
         <div className="header-left"><a href="/admin/writing" className="back-link" target={navigation.embed ? '_top' : undefined}>← Writing Coach</a><div className="essay-meta min-w-0"><h1 id="header-student">{student.student_code ? `${student.student_code} — ` : ''}{student.full_name || ''}</h1><p className="meta-line"><span>{adminGradeTaskLabel(detail.task_type)} · {formatDate(detail.created_at)}</span><span className="separator">·</span><span id="status-pill" className="pill" data-status={detail.status}>{detail.status || '—'}</span><span className="separator">·</span><span id="band-score" className="band-score">{bandLabel}</span>{detail.is_manually_edited ? <><span className="separator">·</span><span className="badge-manual">✏ Đã sửa</span></> : null}{detail.regrade_count ? <><span className="separator">·</span><span className="badge-regraded">🔄 Đã chấm lại{detail.regrade_count > 1 ? ` (×${detail.regrade_count})` : ''}</span></> : null}{tier !== 'standard' ? <><span className="separator">·</span><span className={`tier-badge tier-${tier}`}>{tier[0].toUpperCase() + tier.slice(1)}</span></> : null}{detail.analysis_level ? <><span className="separator">·</span><span className="tier-badge">L{detail.analysis_level}</span></> : null}{trackReviewTimer || detail.review_minutes != null ? <><span className="separator">·</span><span id="review-duration-badge" className="review-timer-pill" title="Thời gian chấm bài">⏱ {trackReviewTimer ? formatReviewTimer(reviewSeconds) : formatReviewMinutesLabel(detail.review_active_seconds ?? Math.round(detail.review_minutes * 60))}</span></> : null}</p></div></div>
         <div className="header-actions">
@@ -1028,7 +1167,7 @@ export function AdminWritingGradeBehavior() {
         </details>
       ) : null}
 
-      <RatingPanel key={`rating:${detail.id}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
+      <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
       <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
 
       <div className="grade-body">
@@ -1098,7 +1237,7 @@ export function AdminWritingGradeBehavior() {
       </fieldset>
       <ConfirmDialog
         open={confirmAction !== null}
-        tone={confirmAction && (confirmAction.kind === 'revoke' || confirmAction.kind === 'instructor-release' || confirmAction.kind === 'regrade-dirty') ? 'warning' : 'default'}
+        tone={confirmAction && (confirmAction.kind === 'revoke' || confirmAction.kind === 'instructor-release' || confirmAction.kind === 'regrade-dirty' || confirmAction.kind === 'reload-stale') ? 'warning' : 'default'}
         title={
           confirmAction?.kind === 'save-before'
             ? `Lưu thay đổi trước khi ${confirmAction.operation === 'copy' ? 'sao chép' : 'tải file'}?`
@@ -1110,7 +1249,9 @@ export function AdminWritingGradeBehavior() {
                   ? `Deliver bài cho ${student.full_name || student.student_code || 'học viên'}?`
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Release claim bài này?'
-                    : 'Tiếp tục chấm lại khi còn chỉnh sửa chưa lưu?'
+                    : confirmAction?.kind === 'reload-stale'
+                      ? 'Tải lại bản nhận xét mới nhất?'
+                      : 'Tiếp tục chấm lại khi còn chỉnh sửa chưa lưu?'
         }
         body={
           confirmAction?.kind === 'save-before'
@@ -1123,7 +1264,9 @@ export function AdminWritingGradeBehavior() {
                   ? (confirmAction.note ? `Ghi chú gửi học viên: "${confirmAction.note}"` : 'Học viên sẽ xem được bài chấm này ngay sau khi deliver.')
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Chỉnh sửa chưa lưu sẽ mất và bài quay lại hàng chờ.'
-                    : 'Regrade sẽ XÓA chỉnh sửa chưa lưu.'
+                    : confirmAction?.kind === 'reload-stale'
+                      ? 'Tải lại sẽ bỏ các chỉnh sửa chưa lưu ở tab hiện tại.'
+                      : 'Regrade sẽ XÓA chỉnh sửa chưa lưu.'
         }
         confirmLabel={
           confirmAction?.kind === 'save-before'
@@ -1136,7 +1279,9 @@ export function AdminWritingGradeBehavior() {
                   ? 'Deliver bài'
                   : confirmAction?.kind === 'instructor-release'
                     ? 'Release claim'
-                    : 'Tiếp tục chấm lại'
+                    : confirmAction?.kind === 'reload-stale'
+                      ? 'Tải lại bài'
+                      : 'Tiếp tục chấm lại'
         }
         busy={confirmBusy}
         onConfirm={() => void handleConfirmAction()}

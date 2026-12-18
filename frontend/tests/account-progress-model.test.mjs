@@ -49,6 +49,19 @@ describe('account model', () => {
     assert.equal(c.total, 3);
   });
 
+  test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
+    const c = normalizeMyCourses({
+      items: [
+        item({ course_code: null, short_title: null, title: '  ', kind: null, source: 'legacy_access_code' }),
+        item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order' }),
+        item({ course_code: 'I1', title: '  IELTS Foundation  ', kind: 'online' }),
+      ],
+    });
+    assert.equal(c.classes[0].title, 'Mã kích hoạt cũ');
+    assert.equal(c.online[0].title, 'Khoá học');
+    assert.equal(c.online[1].title, 'IELTS Foundation');
+  });
+
   test('time line, carry line and cut-off line print only what G04 sent', () => {
     const [a] = normalizeMyCourses({ items: [item({ days_left: 12 })] }).online;
     assert.equal(courseTimeLine(a), 'Còn 12 ngày');

@@ -13,7 +13,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-_CODE = Literal["late_streak", "inactive", "course_expiring", "low_credits"]
+_CODE = Literal["late_streak", "inactive", "band_drop", "course_expiring", "low_credits"]
 
 
 class _StrictOut(BaseModel):

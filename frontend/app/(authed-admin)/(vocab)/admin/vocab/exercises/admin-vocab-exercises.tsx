@@ -232,7 +232,7 @@ export function AdminVocabExercises() {
 
   return <main className="avv-shell avv-console-shell avv-exercises-console">
     <header className="avv-stats-hero">
-      <div><a href="/admin/vocab">← Vocabulary workspace</a><p className="avv-eyebrow">Kho bài tập chung · D1</p><h1>Vocab Exercises</h1><p>Duyệt bản nháp trước khi phát hành. Đây là kho chung, tách biệt với câu D1 cá nhân hoá trong phần Curation.</p></div>
+      <div><a href="/admin/vocab">← Không gian Từ vựng</a><p className="avv-eyebrow">Kho bài tập chung · D1</p><h1>Kho bài tập Từ vựng</h1><p>Duyệt bản nháp trước khi phát hành. Đây là kho chung, tách biệt với câu D1 cá nhân hoá trong phần Curation.</p></div>
       <div className="avv-exercises-hero-actions"><button className="btn-secondary" type="button" disabled={busy || loading} onClick={() => void loadSnapshot()}>↻ Làm mới</button><button className="btn-primary" type="button" disabled={busy || loading} onClick={openGenerate}>+ Generate batch</button></div>
     </header>
 

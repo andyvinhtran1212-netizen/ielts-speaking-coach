@@ -363,7 +363,7 @@ function AccountContent({ email }: { email: string | null }) {
               <p className={styles.total}>
                 <span className={styles.totalNumber}>{phase.courses.total}</span> lượt
               </p>
-              <p className={styles.muted}>Dùng chung cho Writing và Speaking.</p>
+              <p className={styles.muted}>Lượt đến từ từng khoá học, và mỗi khoá có thể chỉ dùng cho một số kỹ năng. Xem chi tiết ở trang của từng khoá.</p>
               {creditSourceLines(phase.courses).length ? (
                 <dl className={styles.sources}>
                   {creditSourceLines(phase.courses).map((line) => (

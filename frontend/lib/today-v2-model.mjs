@@ -5,6 +5,8 @@
 // The page never derives `state`/`banner` itself (FR-019): it reads what
 // `GET /api/student/today` returns and only turns it into copy.
 
+import { normalizeClassAssignment } from './my-class-model.mjs';
+
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
 const BANNERS = new Set(['expiring', 'expired', 'out_of_credits']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
@@ -292,4 +294,36 @@ export function noCourseLead({ courses, activate, practice, library }) {
     return 'Trong lúc này, bạn vẫn đọc thư viện miễn phí được.';
   }
   return null;
+}
+
+/**
+ * True when `Assigned` has at least one visible item, count, or mock exam.
+ * Malformed raw rows inside `assigned` are dropped by `normalizeClassAssignment`
+ * before checking.
+ */
+export function hasAssignedWork(today) {
+  if (!today) return false;
+  const rows = assignedRows(listOf(today.assigned).map(normalizeClassAssignment));
+  return (
+    rows.length > 0
+    || (today.dueLater || 0) > 0
+    || (today.overdueOld || 0) > 0
+    || listOf(today.mockExams).length > 0
+  );
+}
+
+/**
+ * True when a learning/first_day screen has no course lesson, completed
+ * course, or assigned work (and assigned data itself is not degraded), so the
+ * empty-day navigation fallback should appear.
+ */
+export function emptyDay(today) {
+  if (!today) return false;
+  return (
+    (today.state === 'learning' || today.state === 'first_day')
+    && !today.nextLesson
+    && !today.completedCourse
+    && !hasAssignedWork(today)
+    && !today.degraded?.has('assigned')
+  );
 }

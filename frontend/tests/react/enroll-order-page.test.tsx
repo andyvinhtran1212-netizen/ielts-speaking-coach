@@ -90,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   delete (window as any).api;
   Object.defineProperty(window, 'location', { configurable: true, value: original });
 });
@@ -312,8 +313,20 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
     expect(screen.getByText(/40 lượt · cộng vào số lượt bạn đang có; Writing và Speaking dùng chung/)).toBeTruthy();
     expect(screen.getByText('Chuyển từ kỳ trước: 7 lượt, dùng đến 30/12/2026')).toBeTruthy();
     expect(screen.getByText(/Đã kích hoạt\. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course');
+    // Intentional D-150 contract update: "Bắt đầu học" now includes `?product=<slug>`.
+    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course?product=writing-6');
     expect(screen.getByRole('link', { name: 'Xem đơn đăng ký của tôi' }).getAttribute('href')).toBe('/account/orders');
+  });
+
+  it('D-150: encodes product slug in "Bắt đầu học" href and falls back to /course when slug is missing', async () => {
+    current = confirmed({ product: { slug: 'khoa a/6', title: 'Khoá Writing for IELTS', short_title: 'Writing' } });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course?product=khoa%20a%2F6');
+    cleanup();
+
+    current = confirmed({ product: { slug: null, title: 'Khoá Writing for IELTS', short_title: 'Writing' } });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course');
   });
 
   it('carry_balance=0: no carry line and no "50%"', async () => {
@@ -345,6 +358,13 @@ describe('/enroll/[orderCode] screen 5 (expired, cancelled)', () => {
     expect(posts.map((p) => p.path)).toEqual([`${ORDER_PATH}/report-transfer`]);
     expect(screen.getByText('Đã ghi nhận bạn báo đã chuyển lúc 13:00, ngày 25/11/2026. Admin sẽ đối chiếu theo mã đơn.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Tôi đã chuyển cho đơn này' })).toBeNull();
+  });
+
+  it('D-150: expired order links "Tạo đơn mới" to /courses/<slug>/enroll when AVER_PUBLIC_COMMERCE is enabled', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    current = order({ status: 'expired' });
+    await mount();
+    expect(screen.getByRole('link', { name: 'Tạo đơn mới' }).getAttribute('href')).toBe('/courses/writing-6/enroll');
   });
 
   it('cancelled by admin: says so with the admin note verbatim, never the learner sentence', async () => {

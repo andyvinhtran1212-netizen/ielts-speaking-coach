@@ -213,4 +213,8 @@ it('teacher report separates objective accuracy from raw writing and reference f
   expect(screen.getByText('Learner text with an error.')).toBeTruthy();
   expect(await screen.findByText('Reference only.')).toBeTruthy();
   expect(screen.queryByText('Cần sửa')).toBeNull();
+  expect(screen.getByText('BÀI NGỮ PHÁP · BÁO CÁO GIÁO VIÊN')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'M30-B04 · Teacher report' })).toBeTruthy();
+  expect(screen.queryByText(/COURSE 5/)).toBeNull();
+  expect(screen.queryByText(/EDUCATOR VIEW/)).toBeNull();
 });
