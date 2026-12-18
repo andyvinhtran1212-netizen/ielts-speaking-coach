@@ -5,7 +5,7 @@ import { AdminAccessGate } from '@/components/admin-access-gate';
 import { AdminGrammarArticles } from './admin-grammar-articles';
 
 export const metadata: Metadata = {
-  title: 'Grammar articles · Admin',
+  title: 'Trình duyệt bài viết Grammar · Admin',
   description: 'Tra cứu nội dung canonical và tín hiệu sử dụng của Grammar Wiki.',
   robots: { index: false, follow: false },
 };

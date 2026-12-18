@@ -29,15 +29,18 @@ function normalizeUser(value) {
   if (!row) return null;
   const userId = text(row.user_id);
   const sessions = count(row.sessions, true);
+  const sessionsCompleted = row.sessions_completed === undefined ? null : count(row.sessions_completed, true);
   const lastActive = timestamp(row.last_active);
   const aiCostUsd = cost(row.ai_cost_usd, true);
-  if (!userId || sessions === undefined || lastActive === undefined || aiCostUsd === undefined) return null;
+  if (!userId || sessions === undefined || sessionsCompleted === undefined
+      || lastActive === undefined || aiCostUsd === undefined) return null;
   return {
     userId,
     email: text(row.email),
     name: text(row.name),
     role: text(row.role),
     sessions,
+    sessionsCompleted,
     lastActive,
     aiCostUsd,
   };
@@ -76,9 +79,13 @@ export function normalizeCodeUsagePayload(value) {
   const sessionLimit = count(codeRow.session_limit, true);
   const assignedUserCount = count(aggregate.assigned_user_count);
   const totalSessions = count(aggregate.total_sessions, true);
+  const totalSessionsCompleted = aggregate.total_sessions_completed === undefined
+    ? null
+    : count(aggregate.total_sessions_completed, true);
   const totalAiCostUsd = cost(aggregate.total_ai_cost_usd, true);
   if (!codeId || !codeValue || sessionLimit === undefined || assignedUserCount === undefined
-      || totalSessions === undefined || totalAiCostUsd === undefined) return null;
+      || totalSessions === undefined || totalSessionsCompleted === undefined
+      || totalAiCostUsd === undefined) return null;
 
   return {
     code: {
@@ -89,7 +96,7 @@ export function normalizeCodeUsagePayload(value) {
       sessionLimit,
     },
     rows: users.rows,
-    aggregate: { assignedUserCount, totalSessions, totalAiCostUsd },
+    aggregate: { assignedUserCount, totalSessions, totalSessionsCompleted, totalAiCostUsd },
     malformedCount: users.malformedCount,
   };
 }
@@ -125,6 +132,9 @@ export function summarizeUsageRows(rows) {
     users: list.length,
     activeUsers: list.some((row) => row.sessions == null) ? null : list.filter((row) => row.lastActive != null).length,
     sessions: list.some((row) => row.sessions == null) ? null : list.reduce((sum, row) => sum + row.sessions, 0),
+    sessionsCompleted: list.some((row) => row.sessions == null || row.sessionsCompleted == null)
+      ? null
+      : list.reduce((sum, row) => sum + row.sessionsCompleted, 0),
     aiCostUsd: list.some((row) => row.aiCostUsd == null) ? null : list.reduce((sum, row) => sum + row.aiCostUsd, 0),
     degradedRows: list.filter((row) => row.sessions == null || row.aiCostUsd == null).length,
   };
@@ -136,6 +146,14 @@ export function usageUserLabel(row) {
 
 export function formatUsageCount(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString('vi-VN') : '—';
+}
+
+export function formatUsageSessionsPair(completed, opened) {
+  if (!Number.isSafeInteger(opened) || opened < 0) return '—';
+  const doneLabel = Number.isSafeInteger(completed) && completed >= 0
+    ? completed.toLocaleString('vi-VN')
+    : '—';
+  return `${doneLabel} xong / ${opened.toLocaleString('vi-VN')} đã mở`;
 }
 
 export function formatUsageCost(value) {

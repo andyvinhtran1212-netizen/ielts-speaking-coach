@@ -55,10 +55,10 @@ def test_the_overview_has_every_block_and_nothing_failed(db):
     out = _overview(f"u-{U_LAN}")
     assert set(out) == {"alerts", "goal", "continuity", "assigned", "scores", "side", "sources_failed"}
     assert out["sources_failed"] == []
-    # Alerts: the one attention function's reason, with its action; inactive was checked and is off.
+    # Alerts: the one attention function's reason, with its action; inactive and band_drop were checked and off.
     assert out["alerts"] == {"open": [{"code": "late_streak", "text": "trễ 2 bài liên tiếp",
                                        "action": "Xem bài được giao"}],
-                             "checked_off": ["inactive"], "undecided": []}
+                             "checked_off": ["inactive", "band_drop"], "undecided": []}
     # No booked care work: []. No source yet (G04): null, never 0.
     assert out["side"] == {"due_notes": [], "courses": None, "credits_left": None, "credits_carried": None}
 
@@ -205,7 +205,8 @@ def test_scores_over_time(db):
 def test_one_failed_block_keeps_the_others(db):
     db.fail.add("writing_essays")
     out = _overview(f"u-{U_LAN}")
-    assert out["scores"] is None and out["sources_failed"] == ["scores"]
+    assert out["scores"] is None and out["sources_failed"] == ["scores", "writing"]
+    assert out["alerts"]["undecided"] == ["band_drop"]
     assert out["assigned"]["missing"] == 2 and out["goal"] is not None
 
 
@@ -218,7 +219,7 @@ def test_unreadable_thresholds_fail_the_alerts_block_not_the_page(db, monkeypatc
 def test_a_profile_without_an_account(db):
     out = _overview(f"s-{S_OFFLINE}")
     assert out["sources_failed"] == []
-    assert out["alerts"]["checked_off"] == ["late_streak"]       # no account: inactivity is not checked
+    assert out["alerts"]["checked_off"] == ["late_streak", "band_drop"]  # no account: inactivity is not checked
     assert out["goal"]["estimated_band"] is None
     assert out["scores"]["speaking"] == [] and out["scores"]["grammar"] == []
 

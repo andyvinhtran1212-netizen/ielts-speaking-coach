@@ -52,6 +52,19 @@ def _mock_db_returning(rows: list[dict] | None = None, *, raises: Exception | No
     return mock_db
 
 
+def _mock_trajectory_db(rows: list[dict] | None = None, *, raises: Exception | None = None):
+    """Fluent mock for get_band_trajectory's filtered query chain."""
+    mock_db = MagicMock()
+    chain = mock_db.table.return_value.select.return_value
+    for method in ("eq", "is_", "in_", "neq", "order", "limit"):
+        getattr(chain, method).return_value = chain
+    if raises is not None:
+        chain.execute.side_effect = raises
+    else:
+        chain.execute.return_value = MagicMock(data=rows or [])
+    return mock_db
+
+
 # ── Aggregator tests ─────────────────────────────────────────────────
 
 
@@ -198,7 +211,7 @@ def test_classify_trend_thresholds():
 def test_band_trajectory_returns_none_below_threshold():
     """3 rows < MIN_HISTORY_ESSAYS ⇒ None, no aggregation, no prompt."""
     rows = [_row(6.0)] * 3
-    with patch("services.writing_history.supabase_admin", _mock_db_returning(rows)):
+    with patch("services.writing_history.supabase_admin", _mock_trajectory_db(rows)):
         assert get_band_trajectory("student-uuid") is None
 
 
@@ -206,7 +219,7 @@ def test_band_trajectory_calculates_average():
     """5 essays with varying overall bands → correct rounded mean."""
     bands = [6.5, 6.0, 6.0, 5.5, 5.5]
     rows = [_row(b) for b in bands]
-    with patch("services.writing_history.supabase_admin", _mock_db_returning(rows)):
+    with patch("services.writing_history.supabase_admin", _mock_trajectory_db(rows)):
         result = get_band_trajectory("student-uuid")
 
     assert result is not None
@@ -220,7 +233,7 @@ def test_band_trajectory_classifies_improving():
     .order("created_at", desc=True) query, so the trajectory's
     "improving" label means recent essays are stronger than older ones."""
     rows = [_row(b) for b in (7.0, 6.5, 6.0, 5.5, 5.0)]
-    with patch("services.writing_history.supabase_admin", _mock_db_returning(rows)):
+    with patch("services.writing_history.supabase_admin", _mock_trajectory_db(rows)):
         result = get_band_trajectory("student-uuid")
 
     assert result["trend"] == "improving"
@@ -230,7 +243,7 @@ def test_band_trajectory_classifies_improving():
 def test_band_trajectory_classifies_declining():
     """Reverse of improving — newest essays are weaker."""
     rows = [_row(b) for b in (5.0, 5.5, 6.0, 6.5, 7.0)]
-    with patch("services.writing_history.supabase_admin", _mock_db_returning(rows)):
+    with patch("services.writing_history.supabase_admin", _mock_trajectory_db(rows)):
         result = get_band_trajectory("student-uuid")
 
     assert result["trend"] == "declining"
@@ -241,7 +254,7 @@ def test_band_trajectory_classifies_stable():
     """Identical bands ⇒ delta == 0 ⇒ stable. Guards against the
     threshold being mis-applied (e.g. > vs >=)."""
     rows = [_row(6.0)] * 5
-    with patch("services.writing_history.supabase_admin", _mock_db_returning(rows)):
+    with patch("services.writing_history.supabase_admin", _mock_trajectory_db(rows)):
         result = get_band_trajectory("student-uuid")
 
     assert result["trend"] == "stable"
@@ -260,7 +273,7 @@ def test_band_trajectory_per_criterion_breakdown():
         _row(6.0, mc=7.0, cc=6.0, lr=5.0, gra=6.0),
         _row(6.0, mc=7.0, cc=6.0, lr=5.0, gra=6.0),
     ]
-    with patch("services.writing_history.supabase_admin", _mock_db_returning(rows)):
+    with patch("services.writing_history.supabase_admin", _mock_trajectory_db(rows)):
         result = get_band_trajectory("student-uuid")
 
     breakdown = {c["criterion"]: c for c in result["criteria_breakdown"]}
@@ -282,7 +295,7 @@ def test_band_trajectory_db_failure():
     as get_recurring_patterns. A DB blip during history lookup must
     not block grading the current essay."""
     with patch("services.writing_history.supabase_admin",
-               _mock_db_returning(raises=RuntimeError("DB down"))):
+               _mock_trajectory_db(raises=RuntimeError("DB down"))):
         assert get_band_trajectory("student-uuid") is None
 
 
@@ -527,3 +540,162 @@ def test_format_history_with_all_three_aggregators():
     # while history block present") so Gemini doesn't combine shapes.
     assert "overrides" in out or "override" in out.lower()
     assert "sentenceUpgrades" in out  # mentioned in the override caveat
+
+
+# ── D-235 WR-TRAJECTORY-BY-TASK-1 ───────────────────────────────────
+
+
+def _joined_row(
+    essay_id: str,
+    overall: float,
+    *,
+    task_type: str = "task2",
+    student_id: str = "student-uuid",
+    sitting_id: str | None = None,
+    status: str = "delivered",
+    deleted_at: str | None = None,
+    created_at: str = "2026-12-10T00:00:00Z",
+) -> dict:
+    row = _row(overall)
+    row["essay_id"] = essay_id
+    row["created_at"] = created_at
+    row["writing_essays"] = {
+        "student_id": student_id,
+        "task_type": task_type,
+        "sitting_id": sitting_id,
+        "status": status,
+        "deleted_at": deleted_at,
+    }
+    return row
+
+
+class _FakeTrajectoryTable:
+    def __init__(self, rows: list[dict]):
+        self._rows = list(rows)
+        self.select_cols: str = ""
+
+    def select(self, cols: str):
+        self.select_cols = cols
+        return self
+
+    def _get(self, row: dict, field: str):
+        if field.startswith("writing_essays."):
+            key = field.split(".", 1)[1]
+            return (row.get("writing_essays") or {}).get(key)
+        return row.get(field)
+
+    def eq(self, field: str, value):
+        self._rows = [r for r in self._rows if self._get(r, field) == value]
+        return self
+
+    def neq(self, field: str, value):
+        self._rows = [r for r in self._rows if self._get(r, field) != value]
+        return self
+
+    def is_(self, field: str, value):
+        if value == "null":
+            self._rows = [r for r in self._rows if self._get(r, field) is None]
+        return self
+
+    def in_(self, field: str, vals):
+        allowed = set(vals)
+        self._rows = [r for r in self._rows if self._get(r, field) in allowed]
+        return self
+
+    def order(self, field: str, desc: bool = False):
+        self._rows.sort(key=lambda r: r.get(field) or "", reverse=desc)
+        return self
+
+    def limit(self, n: int):
+        self._rows = self._rows[:n]
+        return self
+
+    def execute(self):
+        return MagicMock(data=self._rows)
+
+
+class _FakeTrajectoryDB:
+    def __init__(self, rows: list[dict]):
+        self.rows = list(rows)
+        self.last_table: _FakeTrajectoryTable | None = None
+
+    def table(self, _name: str):
+        self.last_table = _FakeTrajectoryTable(self.rows)
+        return self.last_table
+
+
+def test_trajectory_returns_none_when_3_task1_and_2_task2_for_task2():
+    rows = (
+        [_joined_row(f"t1-{i}", 5.0, task_type="task1_academic") for i in range(3)]
+        + [_joined_row(f"t2-{i}", 6.5, task_type="task2") for i in range(2)]
+    )
+    db = _FakeTrajectoryDB(rows)
+    with patch("services.writing_history.supabase_admin", db):
+        assert get_band_trajectory("student-uuid", task_type="task2") is None
+    assert "task_type" in db.last_table.select_cols
+    assert "sitting_id" in db.last_table.select_cols
+    assert "status" in db.last_table.select_cols
+
+
+def test_trajectory_task1_combines_academic_and_general_and_uses_ta_label():
+    # 3 academic + 2 general ordered newest-first -> 5 Task 1 essays -> Task Achievement label.
+    bands = [7.0, 6.5, 6.0, 5.5, 5.0]
+    types = ["task1_academic", "task1_general", "task1_academic", "task1_general", "task1_academic"]
+    rows = [
+        _joined_row(
+            f"t1-{i}",
+            bands[i],
+            task_type=types[i],
+            created_at=f"2026-12-{15 - i:02d}T00:00:00Z",
+        )
+        for i in range(5)
+    ]
+    # Add Task 2 essays with higher bands that MUST NOT mix into Task 1.
+    rows += [_joined_row(f"t2-{i}", 8.5, task_type="task2", created_at=f"2026-12-{20 + i:02d}T00:00:00Z") for i in range(5)]
+
+    with patch("services.writing_history.supabase_admin", _FakeTrajectoryDB(rows)):
+        result = get_band_trajectory("student-uuid", task_type="task1_academic")
+
+    assert result is not None
+    assert result["essays_analyzed"] == 5
+    assert result["average_last_5"] == round(sum(bands) / 5, 2)  # 6.0, uncontaminated by 8.5
+    assert result["trend"] == "improving"
+    assert result["trend_delta"] == round(((7.0 + 6.5) / 2) - ((5.5 + 5.0) / 2), 2)
+    assert result["criteria_breakdown"][0]["criterion"] == "Task Achievement"
+
+
+def test_trajectory_task2_excludes_task1_sitting_undelivered_and_self():
+    rows = (
+        # 5 valid delivered self-practice Task 2 rows (6.5, 6.5, 6.0, 5.5, 5.5 -> mean 6.0)
+        [
+            _joined_row(
+                f"ok-{i}",
+                [6.5, 6.5, 6.0, 5.5, 5.5][i],
+                task_type="task2",
+                created_at=f"2026-12-{10 - i:02d}T00:00:00Z",
+            )
+            for i in range(5)
+        ]
+        # Excluded: Task 1, mock sitting, undelivered status, and self (exclude_essay_id)
+        + [_joined_row("t1-x", 4.0, task_type="task1_academic", created_at="2026-12-20T00:00:00Z")]
+        + [_joined_row("sit-x", 9.0, task_type="task2", sitting_id="sitting-1", created_at="2026-12-21T00:00:00Z")]
+        + [_joined_row("draft-x", 9.0, task_type="task2", status="graded", created_at="2026-12-22T00:00:00Z")]
+        + [_joined_row("self-essay", 9.0, task_type="task2", created_at="2026-12-23T00:00:00Z")]
+    )
+
+    with patch("services.writing_history.supabase_admin", _FakeTrajectoryDB(rows)):
+        result = get_band_trajectory(
+            "student-uuid",
+            task_type="task2",
+            exclude_essay_id="self-essay",
+        )
+
+    assert result is not None
+    assert result["essays_analyzed"] == 5
+    assert result["average_last_5"] == 6.0
+    assert result["criteria_breakdown"][0]["criterion"] == "Task Response"
+
+    # Also verify exclude_essay_id drops an active valid row so 5 -> 4 returns None.
+    only_five = [r for r in rows if r["essay_id"].startswith("ok-")]
+    with patch("services.writing_history.supabase_admin", _FakeTrajectoryDB(only_five)):
+        assert get_band_trajectory("student-uuid", task_type="task2", exclude_essay_id="ok-0") is None

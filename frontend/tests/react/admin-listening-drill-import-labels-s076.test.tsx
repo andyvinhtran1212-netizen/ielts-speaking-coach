@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AdminListeningDrillImport } from '@/app/(authed-admin-listening)/admin/listening/import-drills/admin-listening-drill-import';
+import { metadata as drillImportMetadata } from '@/app/(authed-admin-listening)/admin/listening/import-drills/page';
 import {
   buildDrillImportReceipt,
   drillImportReceiptKey,
@@ -44,6 +45,7 @@ describe('K-D52-S076 AdminListeningDrillImport Vietnamese labels', () => {
     render(<AdminListeningDrillImport />);
 
     const nav = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(drillImportMetadata.title).toBe('Nhập bài luyện kỹ năng · Admin Listening');
     expect(within(nav).getByText('Nhập bài luyện kỹ năng')).toBeTruthy();
     expect(screen.getByText('Listening · Nhập hàng loạt')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Mỗi drill đúng file, đúng bằng chứng' })).toBeTruthy();
@@ -63,11 +65,13 @@ describe('K-D52-S076 AdminListeningDrillImport Vietnamese labels', () => {
     expect(screen.getByText('Không đoán quan hệ file')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Dry-run tất cả' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Ghi 0 Draft đã chọn…' })).toBeTruthy();
-    expect(screen.getByText('Audio-ready')).toBeTruthy();
-    expect(screen.getByText('Metadata-only')).toBeTruthy();
+    expect(screen.getByText('Bản nháp chỉ có metadata')).toBeTruthy();
+    expect(screen.getByText('Sẵn sàng audio')).toBeTruthy();
+    expect(screen.getByText('Chỉ có metadata')).toBeTruthy();
 
     for (const replaced of [
       'Import skill drills',
+      'Import skill drills · Admin Listening',
       'Listening · Batch ingestion',
       'Inventory',
       'Dry-run',
@@ -76,6 +80,9 @@ describe('K-D52-S076 AdminListeningDrillImport Vietnamese labels', () => {
       '01 · File inventory',
       'Readiness gate',
       'Queue truth',
+      'Draft metadata-only',
+      'Audio-ready',
+      'Metadata-only',
     ]) {
       expect(screen.queryByText(replaced)).toBeNull();
     }
@@ -119,7 +126,8 @@ describe('K-D52-S076 AdminListeningDrillImport Vietnamese labels', () => {
     expect(screen.getByText('Âm thanh & tệp')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Mở trang quản lý' }).getAttribute('href')).toBe('/admin/listening/tests/drill-uuid-1');
     expect(screen.getByRole('button', { name: 'Nhập lô khác' })).toBeTruthy();
-    expect(screen.getAllByText('Audio-ready').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Sẵn sàng audio').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Audio-ready')).toBeNull();
 
     for (const replaced of [
       '04 · Canonical results',

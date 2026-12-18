@@ -23,11 +23,9 @@
  * @typedef {{ action: 'receipt' } | { action: 'use-server', text: string, clearCopy: boolean, reason: string } | { action: 'use-local', text: string, upload: true, clearCopy: false, reason: string } | { action: 'ask', local: DraftSide, server: DraftSide }} RecoveryDecision
  */
 
-/** Same counting as the Writing editor's word counter. @param {unknown} text */
-export function countWords(text) {
-  const trimmed = typeof text === 'string' ? text.trim() : '';
-  return trimmed ? trimmed.split(/\s+/).length : 0;
-}
+import { countWords } from './writing-word-count.mjs';
+
+export { countWords };
 
 /**
  * A stored record is usable only if it belongs to this account and this

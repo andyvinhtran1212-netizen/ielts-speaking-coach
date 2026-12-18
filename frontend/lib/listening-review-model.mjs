@@ -564,6 +564,33 @@ function isAdjacentSwap(a, b) {
   return false;
 }
 
+const VOWEL_RE = /[aeiou]/;
+
+function isMidWordOneLetterInsertion(shorter, longer) {
+  if (shorter.length < 5 || longer.length < 6 || longer.length !== shorter.length + 1) {
+    return false;
+  }
+  for (let i = 0; i < shorter.length; i += 1) {
+    if (shorter[i] !== longer[i]) {
+      return i >= 2 && longer.slice(0, i) + longer.slice(i + 1) === shorter;
+    }
+  }
+  return false;
+}
+
+function isMidWordSingleVowelSubstitution(a, b) {
+  if (a.length < 6 || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return i >= 2
+        && VOWEL_RE.test(a[i])
+        && VOWEL_RE.test(b[i])
+        && a.slice(i + 1) === b.slice(i + 1);
+    }
+  }
+  return false;
+}
+
 function singleWordNearMissKind(userWord, expectedWord) {
   if (!/^[a-z]{4,}$/.test(userWord) || !/^[a-z]{4,}$/.test(expectedWord)) return null;
   if (userWord === expectedWord) return null;
@@ -576,6 +603,11 @@ function singleWordNearMissKind(userWord, expectedWord) {
   }
   if (isAdjacentSwap(userWord, expectedWord)) {
     return 'swap';
+  }
+  if (isMidWordOneLetterInsertion(userWord, expectedWord)
+      || isMidWordOneLetterInsertion(expectedWord, userWord)
+      || isMidWordSingleVowelSubstitution(userWord, expectedWord)) {
+    return 'one_letter';
   }
   return null;
 }
@@ -621,15 +653,16 @@ function isExcludedQuestionShape(item, options) {
 
 /**
  * Detect whether an incorrect fill-in-the-blank Listening response differs from an
- * expected answer by one of three single-word spelling near-misses:
+ * expected answer by one of four single-word spelling near-misses:
  * missing/extra trailing 's' (`plural_s`), doubled/single letter (`double_letter`),
- * or adjacent letter transposition (`swap`). Returns `null` for non-fill-in items,
+ * adjacent letter transposition (`swap`), or a mid-word single missing/extra letter
+ * or single vowel substitution (`one_letter`). Returns `null` for non-fill-in items,
  * short (<4 letter) words, numbers/dates, proper nouns, or `L12-NAME_SPELLING`.
  *
  * @param {unknown} userAnswer
  * @param {unknown} expected
  * @param {{ item?: any; questionType?: string; questionContext?: any; errorSubtypes?: unknown; codes?: unknown; trapMechanisms?: unknown }} [options]
- * @returns {'plural_s' | 'double_letter' | 'swap' | null}
+ * @returns {'plural_s' | 'double_letter' | 'swap' | 'one_letter' | null}
  */
 export function nearMissSpelling(userAnswer, expected, options = {}) {
   const item = options?.item;
@@ -678,7 +711,7 @@ export function nearMissSpelling(userAnswer, expected, options = {}) {
  * changing canonical grades, totals, or answer state.
  *
  * @param {any} item
- * @returns {'plural_s' | 'double_letter' | 'swap' | null}
+ * @returns {'plural_s' | 'double_letter' | 'swap' | 'one_letter' | null}
  */
 export function listeningReviewNearMiss(item) {
   if (!item || typeof item !== 'object') return null;

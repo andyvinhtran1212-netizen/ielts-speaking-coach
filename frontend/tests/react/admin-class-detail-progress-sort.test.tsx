@@ -283,3 +283,120 @@ it('distinguishes load errors, degraded/stale homework filter states, and valid 
   expect((within(nextPanel).getByLabelText('Bài tập') as HTMLSelectElement).value).toBe('all');
   expect((within(nextPanel).getByLabelText('Sắp xếp') as HTMLSelectElement).value).toBe('default');
 });
+
+it('switches from roster tab to progress tab sorted by activity_asc with reset filter without fetching /progress on roster', async () => {
+  window.history.replaceState(null, '', '/admin/classes/cohort-p8');
+  const progressPayload = {
+    students: [
+      {
+        student_id: 'st-an',
+        student_code: 'HV01',
+        name: 'An',
+        activated: true,
+        target_band: 7,
+        skills: {
+          speaking: { attempts: 2, last_activity: '2026-12-02T10:00:00Z', recent_bands: [6.5] },
+          writing: { attempts: 0, last_activity: null, recent_bands: [] },
+          reading: { attempts: 0, last_activity: null, recent_bands: [] },
+          listening: { attempts: 0, last_activity: null, recent_bands: [] },
+        },
+        homework: { assigned: 2, submitted: 2, late: 0, missing: 0, on_time_pct: 100 },
+      },
+      {
+        student_id: 'st-binh',
+        student_code: 'HV02',
+        name: 'Bình',
+        activated: true,
+        target_band: 7,
+        skills: {
+          speaking: { attempts: 0, last_activity: null, recent_bands: [] },
+          writing: { attempts: 0, last_activity: null, recent_bands: [] },
+          reading: { attempts: 0, last_activity: null, recent_bands: [] },
+          listening: { attempts: 0, last_activity: null, recent_bands: [] },
+        },
+        homework: { assigned: 1, submitted: 0, late: 0, missing: 1, on_time_pct: null },
+      },
+      {
+        student_id: 'st-chi',
+        student_code: 'HV03',
+        name: 'Chi',
+        activated: true,
+        target_band: 7,
+        skills: {
+          speaking: { attempts: 1, last_activity: '2026-12-06T08:00:00Z', recent_bands: [7] },
+          writing: { attempts: 0, last_activity: null, recent_bands: [] },
+          reading: { attempts: 0, last_activity: null, recent_bands: [] },
+          listening: { attempts: 0, last_activity: null, recent_bands: [] },
+        },
+        homework: { assigned: 1, submitted: 1, late: 0, missing: 0, on_time_pct: 100 },
+      },
+      {
+        student_id: 'st-dung',
+        student_code: 'HV04',
+        name: 'Dũng',
+        activated: false,
+        target_band: 7,
+        skills: { speaking: null, writing: null, reading: null, listening: null },
+        homework: null,
+      },
+    ],
+    degraded: [],
+  };
+
+  const get = vi.fn(async (path: string) => {
+    if (path.endsWith('/members')) return ROSTER;
+    if (path.endsWith('/progress')) return progressPayload;
+    return {};
+  });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get } });
+
+  const { container } = render(<AdminClassDetail cohortId="cohort-p8" />);
+  const rosterPanel = await waitFor(() => {
+    const el = container.querySelector('#acx-panel-roster') as HTMLElement | null;
+    expect(el?.querySelector('tbody tr')).toBeTruthy();
+    return el!;
+  });
+
+  // 0 /progress calls while viewing the Roster tab.
+  expect(get.mock.calls.filter(([path]) => String(path).endsWith('/progress'))).toHaveLength(0);
+
+  const linkButton = within(rosterPanel).getByRole('button', {
+    name: 'Xem lần học gần nhất của cả 4 kỹ năng ở tab Tiến độ',
+  });
+  fireEvent.click(linkButton);
+
+  const progressPanel = await waitFor(() => {
+    const el = container.querySelector('#acx-panel-progress') as HTMLElement | null;
+    expect(el?.querySelector('tbody tr')).toBeTruthy();
+    return el!;
+  });
+  expect(new URLSearchParams(window.location.search).get('tab')).toBe('progress');
+  await waitFor(() => expect(document.activeElement?.id).toBe('acx-tab-progress'));
+  expect((within(progressPanel).getByLabelText('Sắp xếp') as HTMLSelectElement).value).toBe('activity_asc');
+  expect((within(progressPanel).getByLabelText('Bài tập') as HTMLSelectElement).value).toBe('all');
+  expect(rowNames(progressPanel)).toEqual(['Bình', 'An', 'Chi', 'Dũng']);
+
+  // Set non-default filter + sort, switch back to Roster, and click the link again -> resets filter to 'all' and sort to 'activity_asc'.
+  fireEvent.change(within(progressPanel).getByLabelText('Bài tập'), { target: { value: 'unsubmitted' } });
+  fireEvent.change(within(progressPanel).getByLabelText('Sắp xếp'), { target: { value: 'missing_desc' } });
+  expect(rowNames(progressPanel)).toEqual(['Bình']);
+
+  fireEvent.click(screen.getByRole('tab', { name: /Sổ điểm danh/ }));
+  const reopenedRoster = await waitFor(() => {
+    const el = container.querySelector('#acx-panel-roster') as HTMLElement | null;
+    expect(el?.querySelector('tbody tr')).toBeTruthy();
+    return el!;
+  });
+  fireEvent.click(within(reopenedRoster).getByRole('button', {
+    name: 'Xem lần học gần nhất của cả 4 kỹ năng ở tab Tiến độ',
+  }));
+
+  const reopenedProgress = await waitFor(() => {
+    const el = container.querySelector('#acx-panel-progress') as HTMLElement | null;
+    expect(el?.querySelector('tbody tr')).toBeTruthy();
+    return el!;
+  });
+  expect((within(reopenedProgress).getByLabelText('Sắp xếp') as HTMLSelectElement).value).toBe('activity_asc');
+  expect((within(reopenedProgress).getByLabelText('Bài tập') as HTMLSelectElement).value).toBe('all');
+  expect(rowNames(reopenedProgress)).toEqual(['Bình', 'An', 'Chi', 'Dũng']);
+});

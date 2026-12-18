@@ -72,7 +72,7 @@ export function AdminGrammarAnalytics() {
 
   const degraded = payload && Object.values(payload.status).some((value) => value === 'unavailable');
   return <main className="gax-shell">
-    <header className="gax-header"><div><p className="gax-eyebrow">Grammar · Tín hiệu sử dụng</p><h1>Analytics snapshot</h1><p className="gax-subtitle">Đọc số liệu tương tác canonical mà không biến lỗi truy vấn thành số 0.</p></div><div className="gax-actions"><a className="btn-secondary" href="/admin/grammar">← Grammar workspace</a><button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div></header>
+    <header className="gax-header"><div><p className="gax-eyebrow">Grammar · Tín hiệu sử dụng</p><h1>Thống kê sử dụng</h1><p className="gax-subtitle">Đọc số liệu tương tác canonical mà không biến lỗi truy vấn thành số 0.</p></div><div className="gax-actions"><a className="btn-secondary" href="/admin/grammar">← Grammar workspace</a><button className="btn-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Đang làm mới…' : 'Làm mới'}</button></div></header>
 
     <section className="gax-window" aria-label="Cửa sổ hoạt động"><div><span className="adm-status-pill is-readonly">Chỉ đọc</span><p><strong>Hoạt động gần đây</strong><small>Đếm record học viên–article có lần xem cuối trong cửa sổ; không phải số lượt xem phát sinh theo ngày.</small></p></div><label>Cửa sổ<select value={days} onChange={(event) => chooseDays(Number(event.target.value))}><option value="7">7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option><option value="90">90 ngày</option></select></label></section>
 
