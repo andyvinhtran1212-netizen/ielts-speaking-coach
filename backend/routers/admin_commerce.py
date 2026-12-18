@@ -42,6 +42,9 @@ router = APIRouter(prefix="/admin", tags=["admin", "enrollment"])
 
 _UUID = r"^[0-9a-fA-F-]{36}$"
 _UNAVAILABLE = "Chưa xử lý được đơn đăng ký. Vui lòng thử lại."
+_SAFE_MAIL_ERROR_RE = re.compile(r"^[a-z0-9_]+$")
+_EMAILS_STUCK_MINUTES = 30
+_ORDERS_OVERDUE_MINUTES = 15
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -72,6 +75,97 @@ class RequestInfo(BaseModel):
 class AdminCancel(BaseModel):
     message: str = Field(min_length=3, max_length=500)
     confirm_order_code: str = Field(min_length=6, max_length=20)
+
+
+class AdminOrderProduct(BaseModel):
+    slug: Optional[str] = None
+    title: Optional[str] = None
+    short_title: Optional[str] = None
+
+
+class AdminOrderTransfer(BaseModel):
+    bank_bin: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_no: str
+    account_name: Optional[str] = None
+    amount_vnd: int
+    memo: Optional[str] = None
+    vietqr_payload: Optional[str] = None
+    qr_image_url: Optional[str] = None
+
+
+class AdminOrderUser(BaseModel):
+    id: str
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+
+
+class AdminOrderEvent(BaseModel):
+    at: Optional[str] = None
+    action: Optional[str] = None
+    from_status: Optional[str] = None
+    to_status: Optional[str] = None
+    actor_kind: Optional[str] = None
+    actor_id: Optional[str] = None
+    note: Optional[str] = None
+
+
+class AdminOrderEmail(BaseModel):
+    template: str
+    status: str
+    attempts: int
+    last_error_code: Optional[str] = None
+    created_at: Optional[str] = None
+    sent_at: Optional[str] = None
+    next_attempt_at: Optional[str] = None
+
+
+class AdminEnrollmentOrderDetailResponse(BaseModel):
+    id: str
+    order_code: Optional[str] = None
+    status: Optional[str] = None
+    product: AdminOrderProduct
+    tuition_vnd: int
+    access_days: Optional[int] = None
+    ai_credits: Optional[int] = None
+    credit_valid_days: Optional[int] = None
+    pay_by: Optional[str] = None
+    created_at: Optional[str] = None
+    transfer_reported_at: Optional[str] = None
+    late_transfer_reported_at: Optional[str] = None
+    confirmed_at: Optional[str] = None
+    reopened_at: Optional[str] = None
+    info_kind: Optional[str] = None
+    received_vnd: Optional[int] = None
+    overpaid_vnd: Optional[int] = None
+    admin_message: Optional[str] = None
+    supplement_by: Optional[str] = None
+    cancel_reason: Optional[str] = None
+    cancel_note: Optional[str] = None
+    cancelled_at: Optional[str] = None
+    entitlement_expires_at: Optional[str] = None
+    credits_granted: Optional[int] = None
+    transfer: Optional[AdminOrderTransfer] = None
+    learner_note: Optional[str] = None
+    user: AdminOrderUser
+    events: list[AdminOrderEvent]
+    other_open_order_code: Optional[str] = None
+    emails: Optional[list[AdminOrderEmail]] = None
+    emails_lookup_failed: bool = False
+
+
+class AdminEnrollmentOrderCountsResponse(BaseModel):
+    awaiting_transfer: int
+    transfer_reported: int
+    needs_info: int
+    confirmed: int
+    expired: int
+    cancelled: int
+    expired_late_reported: int
+    emails_stuck: Optional[int] = None
+    emails_stuck_lookup_failed: bool = False
+    orders_overdue: Optional[int] = None
+    orders_overdue_lookup_failed: bool = False
 
 
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
@@ -129,13 +223,63 @@ def _count(**filters) -> int:
     return int(query.limit(1).execute().count or 0)
 
 
+def _sanitize_mail_error_code(raw: object) -> Optional[str]:
+    if raw is None:
+        return None
+    if isinstance(raw, str) and _SAFE_MAIL_ERROR_RE.fullmatch(raw):
+        return raw
+    return "other"
+
+
+def _outbox_order_count(build) -> int:
+    query = supabase_admin.table("learner_email_outbox").select("id", count="exact").like("dedupe_key", "order:%")
+    return int(build(query).limit(1).execute().count or 0)
+
+
+def _count_emails_stuck(now: datetime) -> int:
+    pending_cutoff = (now - timedelta(minutes=_EMAILS_STUCK_MINUTES)).isoformat()
+    failed = _outbox_order_count(lambda q: q.eq("status", "failed"))
+    skipped_total = _outbox_order_count(lambda q: q.eq("status", "skipped"))
+    skipped_benign = _outbox_order_count(lambda q: q.eq("status", "skipped").eq("last_error_code", "no_longer_applies"))
+    pending_stuck = _outbox_order_count(lambda q: q.eq("status", "pending").lt("next_attempt_at", pending_cutoff))
+    return failed + max(0, skipped_total - skipped_benign) + pending_stuck
+
+
+def _count_orders_overdue(now: datetime) -> int:
+    overdue_cutoff = (now - timedelta(minutes=_ORDERS_OVERDUE_MINUTES)).isoformat()
+    res = (
+        supabase_admin.table("enrollment_orders")
+        .select("id", count="exact")
+        .eq("status", "awaiting_transfer")
+        .lt("pay_by", overdue_cutoff)
+        .limit(1)
+        .execute()
+    )
+    return int(res.count or 0)
+
+
 def order_counts() -> dict:
-    counts = {status: _count(status=status) for status in eo.STATUSES}
+    now = datetime.now(timezone.utc)
+    counts: dict[str, object] = {status: _count(status=status) for status in eo.STATUSES}
     res = (
         supabase_admin.table("enrollment_orders").select("id", count="exact").eq("status", "expired")
         .not_.is_("late_transfer_reported_at", "null").limit(1).execute()
     )
     counts["expired_late_reported"] = int(res.count or 0)
+    try:
+        counts["emails_stuck"] = _count_emails_stuck(now)
+        counts["emails_stuck_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-280)
+        logger.warning("[admin-enroll] emails_stuck count failed: %s", type(exc).__name__)
+        counts["emails_stuck"] = None
+        counts["emails_stuck_lookup_failed"] = True
+    try:
+        counts["orders_overdue"] = _count_orders_overdue(now)
+        counts["orders_overdue_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-280)
+        logger.warning("[admin-enroll] orders_overdue count failed: %s", type(exc).__name__)
+        counts["orders_overdue"] = None
+        counts["orders_overdue_lookup_failed"] = True
     return counts
 
 
@@ -175,6 +319,30 @@ def _admin_views(orders: list[dict]) -> list[dict]:
     return views
 
 
+def fetch_order_emails(order_id: str) -> list[dict]:
+    prefix = f"order:{_like_literal(str(order_id))}:%"
+    res = (
+        supabase_admin.table("learner_email_outbox")
+        .select("template, status, attempts, last_error_code, created_at, sent_at, next_attempt_at")
+        .like("dedupe_key", prefix)
+        .order("created_at")
+        .order("id")
+        .execute()
+    )
+    return [
+        {
+            "template": str(r.get("template") or ""),
+            "status": str(r.get("status") or ""),
+            "attempts": int(r.get("attempts") or 0),
+            "last_error_code": _sanitize_mail_error_code(r.get("last_error_code")),
+            "created_at": eo.iso(r.get("created_at")),
+            "sent_at": eo.iso(r.get("sent_at")),
+            "next_attempt_at": eo.iso(r.get("next_attempt_at")),
+        }
+        for r in (res.data or [])
+    ]
+
+
 def _detail(order: dict) -> dict:
     view = _admin_views([order])[0]
     view["events"] = [{
@@ -183,6 +351,13 @@ def _detail(order: dict) -> dict:
         "actor_id": str(e["actor_id"]) if e.get("actor_id") else None, "note": e.get("note"),
     } for e in fetch_events(str(order["id"]))]
     view["other_open_order_code"] = fetch_other_open_order(order)
+    try:
+        view["emails"] = fetch_order_emails(str(order["id"]))
+        view["emails_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — detail stays 200 when outbox read fails (D-280)
+        logger.warning("[admin-enroll] order emails lookup failed: %s", type(exc).__name__)
+        view["emails"] = None
+        view["emails_lookup_failed"] = True
     return view
 
 
@@ -215,7 +390,7 @@ async def list_orders(
         raise _unavailable() from None
 
 
-@router.get("/enrollment-orders/counts")
+@router.get("/enrollment-orders/counts", response_model=AdminEnrollmentOrderCountsResponse)
 async def counts(authorization: Optional[str] = Header(None)):
     await require_admin(authorization)
     try:
@@ -225,7 +400,7 @@ async def counts(authorization: Optional[str] = Header(None)):
         raise _unavailable() from None
 
 
-@router.get("/enrollment-orders/{order_id}")
+@router.get("/enrollment-orders/{order_id}", response_model=AdminEnrollmentOrderDetailResponse)
 async def get_order(order_id: str = Path(pattern=_UUID), authorization: Optional[str] = Header(None)):
     await require_admin(authorization)
 
