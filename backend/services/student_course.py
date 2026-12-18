@@ -8,7 +8,8 @@ reflects the requesting learner’s accepted hand-ins without updating the ledge
 Private reads are scoped to the caller. The service-role reads run with one
 worker thread per part. A part that raises lands in `degraded` and keeps its
 empty default. Online access and the public catalogue reuse G04. Lesson
-progress remains optional until COURSELESSON-0064 provides it.
+progress reuses COURSELESSON-0064's published-lesson and progress readers;
+a missing table or failed progress read hides progress without hiding the course.
 """
 
 from __future__ import annotations
@@ -45,7 +46,49 @@ def _catalog_for() -> List[Dict[str, Any]]:
 
 def _lesson_progress_for(user_id: str, course_code: str) -> Optional[Dict[str, Any]]:
     """COURSELESSON-0064: {"done", "total", "last_at"} for one course."""
-    return None
+    if not user_id or not course_code:
+        return None
+    from services import course_outline
+
+    try:
+        crows = (
+            course_outline.supabase_admin.table("courses")
+            .select("id")
+            .eq("code", str(course_code))
+            .limit(1)
+            .execute()
+            .data
+        ) or []
+        course_id = crows[0].get("id") if crows else None
+        if not course_id:
+            return None
+        lessons = course_outline.fetch_published_lessons(str(course_id))
+        if not lessons:
+            return None
+        published_ids = [str(row["id"]) for row in lessons if row.get("id")]
+        if not published_ids:
+            return None
+        progress_by_lesson = course_outline.fetch_progress(str(user_id), published_ids)
+    except Exception as exc:  # noqa: BLE001
+        if course_outline.is_lessons_table_missing(exc):
+            return None
+        raise
+
+    done = 0
+    last_dt: Optional[datetime] = None
+    for lid in published_ids:
+        row = progress_by_lesson.get(lid) or {}
+        if row.get("completed_at"):
+            done += 1
+        for field in ("opened_at", "completed_at"):
+            ts = student_today._parse_ts(row.get(field))
+            if ts is not None and (last_dt is None or ts > last_dt):
+                last_dt = ts
+    return {
+        "done": done,
+        "total": len(published_ids),
+        "last_at": last_dt.isoformat() if last_dt is not None else None,
+    }
 
 
 # ── online group (FR-031, FR-037) ─────────────────────────────────────────────
@@ -224,7 +267,7 @@ async def get_course_concurrent(user_id: str, *, account_name: str = "",
     for outcome in outcomes:
         if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
             raise outcome
-    return assemble_course(dict(zip(parts, outcomes)), user_id=user_id)
+    return await asyncio.to_thread(assemble_course, dict(zip(parts, outcomes)), user_id=user_id)
 
 
 def assemble_course(results: Dict[str, Any], *, user_id: str) -> Dict[str, Any]:
