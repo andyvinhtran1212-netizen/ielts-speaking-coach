@@ -459,4 +459,29 @@ describe('/account: danger zone purchase warning (ACCOUNT-DELETE-PURCHASE-WARNIN
     expect(urls).not.toContain(ORDERS_PATH);
     expect(zone().textContent).not.toContain('đang chờ xác nhận');
   });
+
+  it('follows next_cursor across pages so 50 newer terminal orders do not hide an older unresolved order', async () => {
+    const fiftyTerminal = Array.from({ length: 50 }, (_, i) => order(i % 2 === 0 ? 'cancelled' : 'expired', `AVER-OLD${String(i).padStart(2, '0')}`));
+    const page2Path = `${ORDERS_PATH}&cursor=cur-page-2`;
+    getWith.mockImplementation(async (path: string, headers?: unknown) => {
+      if (path === ORDERS_PATH) {
+        urls.push(path);
+        return { items: fiftyTerminal, next_cursor: 'cur-page-2' };
+      }
+      if (path === page2Path) {
+        urls.push(path);
+        return { items: [order('transfer_reported', 'AVER-PAGE2A')], next_cursor: null };
+      }
+      if (path === '/api/me/courses') {
+        urls.push(path);
+        return courses;
+      }
+      return getWithImpl(path, headers);
+    });
+    await mount();
+    expect(urls).toContain(ORDERS_PATH);
+    expect(urls).toContain(page2Path);
+    expect(zone().textContent).toContain('Đơn AVER-PAGE2A đang chờ xác nhận.');
+    expect(within(zone()).getByRole('link', { name: 'Mở đơn AVER-PAGE2A' }).getAttribute('href')).toBe('/enroll/AVER-PAGE2A');
+  });
 });

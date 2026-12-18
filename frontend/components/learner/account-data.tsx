@@ -222,12 +222,32 @@ export function DeleteAccountZone({ email, role }: { email: string | null; role:
     const read = async (path: string): Promise<unknown> => {
       try { return await window.api.getWith<unknown>(path); } catch { return null; }
     };
+    const readAllOrders = async (): Promise<OpenOrder[]> => {
+      const seen = new Set<string>();
+      const collected: OpenOrder[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 20; page += 1) {
+        const path = cursor
+          ? `/api/enrollment-orders/me?limit=50&cursor=${encodeURIComponent(cursor)}`
+          : '/api/enrollment-orders/me?limit=50';
+        const raw = await read(path) as { next_cursor?: unknown } | null;
+        if (!alive || !raw) break;
+        collected.push(...openOrdersFrom(raw));
+        const next = typeof raw.next_cursor === 'string' && raw.next_cursor.trim()
+          ? raw.next_cursor.trim()
+          : null;
+        if (!next || seen.has(next)) break;
+        seen.add(next);
+        cursor = next;
+      }
+      return collected;
+    };
     void (async () => {
-      const [ordersRaw, coursesRaw] = await Promise.all([
-        read('/api/enrollment-orders/me?limit=50'),
+      const [openOrders, coursesRaw] = await Promise.all([
+        readAllOrders(),
         read('/api/me/courses'),
       ]);
-      if (alive) setPurchases({ orders: openOrdersFrom(ordersRaw), courses: onlineCoursesLeft(coursesRaw) });
+      if (alive) setPurchases({ orders: openOrders, courses: onlineCoursesLeft(coursesRaw) });
     })();
     return () => { alive = false; };
   }, [staff]);
