@@ -255,6 +255,7 @@ class _StatefulWritingDB:
         duplicate_insert_error: Exception | None = None,
         race_pointer_move_to: int | None = None,
         on_after_feedback_insert: object = None,
+        on_after_essay_pointer_update: object = None,
     ):
         self.store: dict[str, list[dict]] = {
             "writing_essays": [dict(essay)],
@@ -266,6 +267,7 @@ class _StatefulWritingDB:
         self.duplicate_insert_error = duplicate_insert_error
         self.race_pointer_move_to = race_pointer_move_to
         self.on_after_feedback_insert = on_after_feedback_insert
+        self.on_after_essay_pointer_update = on_after_essay_pointer_update
         self.or_clauses: list[str] = []
         self.essay_updates: list[dict] = []
         self.feedback_deletes: list[list[tuple[str, object]]] = []
@@ -400,6 +402,16 @@ class _StatefulQuery:
                 self.db.essay_updates.append(dict(self.payload))  # type: ignore[arg-type]
             for r in matched:
                 r.update(self.payload)  # type: ignore[arg-type]
+            if (
+                self.name == "writing_essays"
+                and matched
+                and isinstance(self.payload, dict)
+                and "current_version" in self.payload
+                and callable(self.db.on_after_essay_pointer_update)
+            ):
+                ptr_hook = self.db.on_after_essay_pointer_update
+                self.db.on_after_essay_pointer_update = None
+                ptr_hook(self.db)
             return MagicMock(data=[dict(r) for r in matched])
         if self.op == "delete":
             if self.name == "writing_feedback":
@@ -694,19 +706,14 @@ def test_d266_d_instructor_compose_stale_expected_current_version_returns_409():
         assert r_legacy.json()["version"] == 3
 
 
-def test_d266_interleaved_gc_insert_pointer_cas_preserves_winning_feedback_row():
-    """Regression for multi-worker interleaving between insert and pointer CAS:
-    1. Request A inserts composed v2 while writing_essays.current_version is still 1.
-    2. Before Request A runs its pointer CAS, Request B runs _gc_orphan_versions()
-       (removing A's unreferenced v2), inserts B's own v2, and advances
-       writing_essays.current_version to 2.
-    3. Request A's pointer CAS fails with 409 stale_version, and A's rollback
-       delete (fenced by A's row id) MUST NOT remove B's winning v2 feedback row.
-    4. Also verifies reverse GC reachability: _gc_orphan_versions called with a
-       stale live={1} snapshot after current_version already advanced to 2
-       preserves the live v2 row."""
-    from services import essay_service
-
+def test_d266_interleaved_fresh_inflight_row_protected_from_concurrent_gc():
+    """M1(a): When Request B inserts a fresh v2 row (created_at within < 120s
+    in-flight grace window) and concurrent Request A runs _gc_orphan_versions /
+    PATCH before B advances writing_essays.current_version:
+    - A's GC MUST NOT delete B's fresh in-flight v2 row;
+    - A hits (essay_id, version) 23505 -> 409 stale_version;
+    - B finishes pointer CAS -> 200 OK, and B's v2 row remains intact matching
+      current_version = 2."""
     base_essay = {
         "id": _ESSAY_ID,
         "student_id": "stu-1",
@@ -730,14 +737,103 @@ def test_d266_interleaved_gc_insert_pointer_cas_preserves_winning_feedback_row()
         "overall_band_score": 6.5,
         "feedback_json": {**_valid_feedback_edits(), "overallBandScoreSummary": "AI v1."},
         "provenance": {"job_id": "job-1"},
+        "created_at": "2026-12-18T03:00:00+00:00",
+    }
+
+    contender_results: list = []
+
+    def _interleave_contender_a(_db: _StatefulWritingDB) -> None:
+        # Request B just inserted its fresh v2 row (< 120s old), pointer still 1.
+        # Concurrent Request A runs full save; its GC must skip B's fresh row and
+        # A must get 409 stale_version on unique (essay_id, version).
+        r_a = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            params={"base_version": 1},
+            json={**_valid_feedback_edits(), "overallBandScoreSummary": "Request A contender."},
+            headers=_ADMIN_AUTH,
+        )
+        contender_results.append(r_a)
+
+    db = _StatefulWritingDB(
+        essay=base_essay,
+        feedback_rows=[ai_v1],
+        on_after_feedback_insert=_interleave_contender_a,
+    )
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch("services.essay_service.supabase_admin", db), \
+         patch("services.essay_service.attach_signed_image_urls"), \
+         patch("services.mock_review_workflow.sync_writing_band_for_essay"):
+        client = _client()
+        r_b = client.patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            params={"base_version": 1},
+            json={**_valid_feedback_edits(), "overallBandScoreSummary": "Request B in-flight winner."},
+            headers=_ADMIN_AUTH,
+        )
+
+        assert len(contender_results) == 1
+        r_a = contender_results[0]
+        assert r_a.status_code == 409, r_a.text
+        assert r_a.json()["detail"]["error_code"] == "stale_version"
+
+        assert r_b.status_code == 200, r_b.text
+        assert r_b.json()["current_version"] == 2
+        assert db.store["writing_essays"][0]["current_version"] == 2
+        assert db.feedback_deletes == []
+        assert sorted(r["version"] for r in db.store["writing_feedback"]) == [1, 2]
+        v2_row = next(r for r in db.store["writing_feedback"] if r["version"] == 2)
+        assert v2_row["feedback_json"]["overallBandScoreSummary"] == "Request B in-flight winner."
+
+
+def test_d266_expired_orphan_reclaimed_and_stalled_writer_rollback_preserves_winner():
+    """M1(b) + Codex P1 rollback-ownership regression:
+    1. Request A inserts v2 then stalls past the 120s grace window (10m old)
+       while writing_essays.current_version remains 1.
+    2. Request B runs _gc_orphan_versions() (reclaiming A's expired orphan v2),
+       inserts B's own v2, and advances writing_essays.current_version to 2.
+    3. Stalled Request A resumes, fails its pointer CAS with 409 stale_version
+       (reporting current_version=2), and A's row-id-fenced rollback delete
+       MUST NOT delete B's winning v2 row.
+    4. Also verifies _gc_orphan_versions never sweeps a live v2 row (even 10m
+       old) once current_version=2, and skips rows missing an id (L1)."""
+    from datetime import datetime, timedelta, timezone
+    from services import essay_service
+
+    expired_iso = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    base_essay = {
+        "id": _ESSAY_ID,
+        "student_id": "stu-1",
+        "task_type": "task2",
+        "status": "graded",
+        "sitting_id": None,
+        "deleted_at": None,
+        "admin_review_started_at": None,
+        "current_version": 1,
+        "is_manually_edited": False,
+        "self_practice_committed": True,
+    }
+    ai_v1 = {
+        "id": "00000000-0000-0000-0000-000000000101",
+        "essay_id": _ESSAY_ID,
+        "version": 1,
+        "parent_version": None,
+        "source": "ai_pro",
+        "prompt_version": "v2.1",
+        "model_used": "gemini-2.5-pro",
+        "overall_band_score": 6.5,
+        "feedback_json": {**_valid_feedback_edits(), "overallBandScoreSummary": "AI v1."},
+        "provenance": {"job_id": "job-1"},
+        "created_at": expired_iso,
     }
 
     winner_results: list = []
 
-    def _interleave_winner_b(_db: _StatefulWritingDB) -> None:
-        # At this exact point Request A has inserted its v2 row, while
-        # writing_essays.current_version is still 1. Request B now runs its full
-        # save (GC -> insert v2 -> pointer CAS 1->2).
+    def _stall_a_then_run_winner_b(_db: _StatefulWritingDB) -> None:
+        # Simulate Request A stalling > 120s after INSERT before its pointer CAS.
+        stalled_v2 = next(r for r in _db.store["writing_feedback"] if r["version"] == 2)
+        stalled_v2["created_at"] = expired_iso
         r_b = _client().patch(
             f"/admin/writing/essays/{_ESSAY_ID}/feedback",
             params={"base_version": 1},
@@ -749,7 +845,7 @@ def test_d266_interleaved_gc_insert_pointer_cas_preserves_winning_feedback_row()
     db = _StatefulWritingDB(
         essay=base_essay,
         feedback_rows=[ai_v1],
-        on_after_feedback_insert=_interleave_winner_b,
+        on_after_feedback_insert=_stall_a_then_run_winner_b,
     )
 
     with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
@@ -765,13 +861,13 @@ def test_d266_interleaved_gc_insert_pointer_cas_preserves_winning_feedback_row()
             headers=_ADMIN_AUTH,
         )
 
-        # Request B succeeded and published v2; Request A lost CAS with 409 stale_version.
         assert len(winner_results) == 1
         r_b = winner_results[0]
         assert r_b.status_code == 200, r_b.text
         assert r_b.json()["current_version"] == 2
         assert r_a.status_code == 409, r_a.text
         assert r_a.json()["detail"]["error_code"] == "stale_version"
+        assert r_a.json()["detail"]["current_version"] == 2
 
         # Request B's winning v2 feedback row MUST survive A's failed-CAS rollback.
         assert db.store["writing_essays"][0]["current_version"] == 2
@@ -781,13 +877,83 @@ def test_d266_interleaved_gc_insert_pointer_cas_preserves_winning_feedback_row()
         assert v2_rows[0]["feedback_json"]["overallBandScoreSummary"] == "Request B winning review."
         assert isinstance(v2_rows[0].get("id"), str) and v2_rows[0]["id"]
 
-        # Detail read via writing_feedback_current resolves B's live feedback intact.
         detail_r = client.get(f"/admin/writing/essays/{_ESSAY_ID}", headers=_ADMIN_AUTH)
         assert detail_r.status_code == 200, detail_r.text
         assert detail_r.json()["feedback"]["feedback_json"]["overallBandScoreSummary"] == "Request B winning review."
         assert detail_r.json()["current_revision"] == r_b.json()["current_revision"]
 
-        # Reverse reachability check: stale GC snapshot live={1} after pointer moved to 2 preserves live v2.
+        # Reverse reachability check: even if v2 is >10m old, stale live={1} GC preserves it when current_version=2.
+        v2_rows[0]["created_at"] = expired_iso
         essay_service._gc_orphan_versions(_ESSAY_ID, {1})
         assert sorted(r["version"] for r in db.store["writing_feedback"]) == [1, 2]
-        assert [r for r in db.store["writing_feedback"] if r["version"] == 2][0]["id"] == v2_rows[0]["id"]
+
+        # L1 check: an unreferenced row missing primary-key id is skipped (never unfenced-deleted).
+        db.store["writing_feedback"].append({
+            "essay_id": _ESSAY_ID,
+            "version": 3,
+            "parent_version": 1,
+            "source": "composed",
+            "created_at": expired_iso,
+        })
+        essay_service._gc_orphan_versions(_ESSAY_ID, {1, 2})
+        assert sorted(r["version"] for r in db.store["writing_feedback"]) == [1, 2, 3]
+
+
+def test_d266_post_cas_missing_row_rolls_back_dangling_pointer_and_returns_409():
+    """M1(c): Defense-in-depth — if owned_row_id disappears before the post-CAS
+    existence check, upsert_composed_version rolls writing_essays.current_version
+    back to its previous value under CAS and raises 409 stale_version so the
+    essay is never left with a dangling current_version."""
+    base_essay = {
+        "id": _ESSAY_ID,
+        "student_id": "stu-1",
+        "task_type": "task2",
+        "status": "graded",
+        "sitting_id": None,
+        "deleted_at": None,
+        "admin_review_started_at": None,
+        "current_version": 1,
+        "is_manually_edited": False,
+        "self_practice_committed": True,
+    }
+    ai_v1 = {
+        "id": "00000000-0000-0000-0000-000000000101",
+        "essay_id": _ESSAY_ID,
+        "version": 1,
+        "parent_version": None,
+        "source": "ai_pro",
+        "prompt_version": "v2.1",
+        "model_used": "gemini-2.5-pro",
+        "overall_band_score": 6.5,
+        "feedback_json": {**_valid_feedback_edits(), "overallBandScoreSummary": "AI v1."},
+        "provenance": {"job_id": "job-1"},
+        "created_at": "2026-12-18T03:00:00+00:00",
+    }
+
+    def _drop_v2_right_after_pointer_advance(_db: _StatefulWritingDB) -> None:
+        _db.store["writing_feedback"] = [
+            r for r in _db.store["writing_feedback"] if r.get("version") != 2
+        ]
+
+    db = _StatefulWritingDB(
+        essay=base_essay,
+        feedback_rows=[ai_v1],
+        on_after_essay_pointer_update=_drop_v2_right_after_pointer_advance,
+    )
+
+    with patch("routers.admin_writing.require_admin", new=AsyncMock(return_value=_ADMIN_USER)), \
+         patch("routers.admin_writing.supabase_admin", db), \
+         patch("services.essay_service.supabase_admin", db):
+        res = _client().patch(
+            f"/admin/writing/essays/{_ESSAY_ID}/feedback",
+            params={"base_version": 1},
+            json=_valid_feedback_edits(),
+            headers=_ADMIN_AUTH,
+        )
+
+    assert res.status_code == 409, res.text
+    assert res.json()["detail"]["error_code"] == "stale_version"
+    # Pointer was rolled back from 2 -> 1 (not left dangling at nonexistent v2), and essay stays graded.
+    assert db.store["writing_essays"][0]["current_version"] == 1
+    assert db.store["writing_essays"][0]["status"] == "graded"
+    assert [r["version"] for r in db.store["writing_feedback"]] == [1]

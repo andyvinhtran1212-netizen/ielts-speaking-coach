@@ -739,6 +739,37 @@ def _settle_writing_credit_after_grade(
 # so it can be GC'd without ever touching a kept version.
 
 MAX_VERSIONS = 3   # mirrors the DB CHECK(version BETWEEN 1 AND 3)
+_ORPHAN_GC_GRACE_SECONDS = 120
+
+
+def _read_current_version(essay_id: str) -> Any:
+    cvr = (
+        supabase_admin.table("writing_essays")
+        .select("current_version").eq("id", essay_id).limit(1).execute()
+    ).data or [{}]
+    return cvr[0].get("current_version")
+
+
+def _is_orphan_gc_eligible(created_at_raw: Any, *, now_dt: datetime) -> bool:
+    """Fail-closed age gate for orphan GC: only rows older than the in-flight
+    grace window may be reclaimed so a concurrent writer between INSERT and
+    pointer CAS can never have its row swept out from under it."""
+    if not isinstance(created_at_raw, str):
+        return False
+    text = created_at_raw.strip()
+    if not text:
+        return False
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        created_dt = datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    if created_dt.tzinfo is None:
+        created_dt = created_dt.replace(tzinfo=timezone.utc)
+    else:
+        created_dt = created_dt.astimezone(timezone.utc)
+    return (now_dt - created_dt).total_seconds() >= _ORPHAN_GC_GRACE_SECONDS
 
 
 def _reachable_versions_from_rows(rows: list[dict], current_version: Any) -> set[int]:
@@ -784,39 +815,40 @@ def live_version_count(essay_id: str) -> int:
 
 
 def _gc_orphan_versions(essay_id: str, live: set[int]) -> None:
-    """Delete writing_feedback rows NOT in the LIVE ancestor chain (orphans).
+    """Delete expired writing_feedback rows NOT in the LIVE ancestor chain.
     Frees version-number slots so max(LIVE)+1 stays ≤ MAX_VERSIONS. Reads
-    writing_essays.current_version AFTER writing_feedback and fences each delete
-    by primary-key id and fresh current-pointer reachability so a concurrent
-    writer whose pointer just advanced cannot have its live row swept."""
+    writing_essays.current_version AFTER writing_feedback, skips rows without
+    an id or within the in-flight grace window (< 120s), and fences each delete
+    by primary-key id and fresh current-pointer reachability."""
     # version-management: read ALL versions from base (incl orphans) to GC.
     rows = (
         supabase_admin.table("writing_feedback")
-        .select("id, version, parent_version").eq("essay_id", essay_id).execute()
+        .select("id, version, parent_version, created_at")
+        .eq("essay_id", essay_id).execute()
     ).data or []
     if not rows:
         return
-    cvr = (
-        supabase_admin.table("writing_essays")
-        .select("current_version").eq("id", essay_id).limit(1).execute()
-    ).data or [{}]
     protected = set(live) | _reachable_versions_from_rows(
-        rows, cvr[0].get("current_version")
+        rows, _read_current_version(essay_id)
     )
+    now_dt = datetime.now(timezone.utc)
     for r in [r for r in rows if r.get("version") not in protected]:
         ver = r.get("version")
+        row_id = r.get("id")
+        if row_id is None or (isinstance(row_id, str) and not row_id.strip()):
+            continue
+        if not _is_orphan_gc_eligible(r.get("created_at"), now_dt=now_dt):
+            continue
         if ver in _ancestor_versions(essay_id):
             continue
-        del_q = (
+        (
             supabase_admin.table("writing_feedback")
             .delete()
+            .eq("id", str(row_id))
             .eq("essay_id", essay_id)
             .eq("version", ver)
+            .execute()
         )
-        row_id = r.get("id")
-        if row_id is not None:
-            del_q = del_q.eq("id", row_id)
-        del_q.execute()
 
 
 def _source_for_tier(grading_tier) -> str:
@@ -983,8 +1015,10 @@ def upsert_composed_version(
     row["model_used"] = "composed"
     live = _ancestor_versions(essay_id)
     if live:
-        _gc_orphan_versions(essay_id, live)          # reclaim slots first
+        _gc_orphan_versions(essay_id, live)          # reclaim expired orphans first
         live = _ancestor_versions(essay_id)
+        if not live:
+            raise _stale_version_conflict(_read_current_version(essay_id))
         if len(live) >= MAX_VERSIONS:
             raise HTTPException(
                 409,
@@ -996,13 +1030,14 @@ def upsert_composed_version(
         row["version"], row["parent_version"] = 1, None
     owned_row_id = str(uuid.uuid4())
     row["id"] = owned_row_id
+    row["created_at"] = _now()
     try:
         ins_res = supabase_admin.table("writing_feedback").insert(row).execute()
     except HTTPException:
         raise
     except Exception as exc:
         if _is_unique_violation(exc):
-            raise _stale_version_conflict(cur) from None
+            raise _stale_version_conflict(_read_current_version(essay_id) or cur) from None
         raise
     ins_rows = ins_res.data or []
     if ins_rows and isinstance(ins_rows[0], dict) and ins_rows[0].get("id"):
@@ -1022,13 +1057,28 @@ def upsert_composed_version(
     ptr_res = ptr_q.execute()
     if not ptr_res.data:
         # Fence cleanup strictly by row ownership (`id = owned_row_id`): if a
-        # concurrent save GC'd our unreferenced row, inserted its own row at the
+        # concurrent save GC'd our expired row, inserted its own row at the
         # same (essay_id, version), and won the pointer CAS, deleting by
         # (essay_id, version) alone would wipe the winner's live feedback row.
         supabase_admin.table("writing_feedback").delete().eq(
             "id", owned_row_id
         ).eq("essay_id", essay_id).eq("version", row["version"]).execute()
-        raise _stale_version_conflict(None)
+        raise _stale_version_conflict(_read_current_version(essay_id))
+    # version-management: post-CAS existence check ensuring our promoted row
+    # still backs current_version (defense against extreme process-pause races).
+    still_there = (
+        supabase_admin.table("writing_feedback")
+        .select("id")
+        .eq("id", owned_row_id)
+        .eq("essay_id", essay_id)
+        .limit(1)
+        .execute()
+    ).data or []
+    if not still_there:
+        supabase_admin.table("writing_essays").update(
+            {"current_version": raw_cur}
+        ).eq("id", essay_id).eq("current_version", row["version"]).execute()
+        raise _stale_version_conflict(_read_current_version(essay_id))
     return row["version"]
 
 
@@ -1517,6 +1567,8 @@ async def _bg_grade_essay(
                 version, parent = cur + 1, cur
             else:
                 version, parent = 1, None
+            feedback_row.setdefault("id", str(uuid.uuid4()))
+            feedback_row.setdefault("created_at", _now())
             feedback_row["version"]        = version
             feedback_row["source"]         = _source_for_tier(result.grading_tier)
             feedback_row["parent_version"] = parent
