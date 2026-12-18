@@ -21,6 +21,7 @@
 // HỢP ĐỒNG: component này phải phát ra markup Y HỆT bản chép tay trước đó —
 // `tests/authed-shell.test.mjs` ghim điều đó, và bản refactor đã được kiểm bằng
 // cách so BYTE HTML của `/profile` và `/home` trước/sau.
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import { MaintenanceGate } from '@/components/maintenance-gate';
 import { SessionExpiredGate } from '@/components/session-expired-gate';
 import type { ReactNode } from 'react';
@@ -180,7 +181,7 @@ export async function AuthedShell({
   // <aver-admin-chrome> to render only its slot; off → nothing changes.
   // The class and the wrapper are applied to the props themselves so the
   // markup below (pinned by tests) is the same element tree either way.
-  if (design === 'v1' && chrome === 'admin' && process.env.ADMIN_FRAME_V2 === '1') {
+  if (design === 'v1' && chrome === 'admin' && isAdminFrameV2()) {
     bodyClass = `${bodyClass} av-admin-frame-v2`;
     children = <AdminFrameLoader>{children}</AdminFrameLoader>;
   }

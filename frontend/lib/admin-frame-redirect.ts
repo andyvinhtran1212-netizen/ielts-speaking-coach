@@ -7,8 +7,17 @@ import { notFound, redirect } from 'next/navigation';
 
 import { adminRouteFor } from '@/lib/admin-nav-registry.mjs';
 
+/**
+ * The one place that reads ADMIN_FRAME_V2 (ADMIN-FRAME-V2-GATE-1, D-310), per
+ * request. Server only: a client component gets the answer as a prop; the
+ * variable is never NEXT_PUBLIC_ (that would freeze it at build time).
+ */
+export function isAdminFrameV2(): boolean {
+  return process.env.ADMIN_FRAME_V2 === '1';
+}
+
 export function redirectUnderAdminFrameV2(pattern: string, keep: Record<string, string | undefined> = {}): void {
-  if (process.env.ADMIN_FRAME_V2 !== '1') return;
+  if (!isAdminFrameV2()) return;
   const target = adminRouteFor(pattern)?.redirectTo;
   if (!target) return;
   const url = new URL(target, 'http://admin.local');
@@ -18,5 +27,5 @@ export function redirectUnderAdminFrameV2(pattern: string, keep: Record<string, 
 
 /** A page of the new frame (G09-T16 inbox, G09-T10 directory): 404 while ADMIN_FRAME_V2 is off. */
 export function requireAdminFrameV2(): void {
-  if (process.env.ADMIN_FRAME_V2 !== '1') notFound();
+  if (!isAdminFrameV2()) notFound();
 }

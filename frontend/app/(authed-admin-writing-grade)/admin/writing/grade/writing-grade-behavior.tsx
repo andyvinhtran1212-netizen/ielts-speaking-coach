@@ -37,6 +37,7 @@ import {
   validateMistakeEntry,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { liveHref } from '@/lib/admin-todo-model.mjs';
+import { adminLearnerProfileHref } from '@/lib/admin-profile-link-model.mjs';
 import {
   buildLearnerWritingContextView,
   learnerRefForDetail,
@@ -530,9 +531,11 @@ type LearnerContextState =
 function LearnerWritingContextPanel({
   detail,
   resolveLiveHref = liveHref,
+  frameV2 = true,
 }: {
   detail: any;
   resolveLiveHref?: (href: string | null) => string | null;
+  frameV2?: boolean;
 }) {
   const [state, setState] = useState<LearnerContextState>({ phase: 'idle' });
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
@@ -552,7 +555,10 @@ function LearnerWritingContextPanel({
   const visible = shouldShowLearnerWritingContext(detail);
   const learnerRef = learnerRefForDetail(detail);
   const attemptsPath = learnerWritingAttemptsPath(detail);
-  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref });
+  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref })
+    // D-310: the profile page 404s while ADMIN_FRAME_V2 is off; search the old roster instead.
+    ?? (frameV2 ? null : adminLearnerProfileHref(
+      { email: detail?.student?.email, name: detail?.student?.full_name }, { frameV2: false }));
 
   const fetchContext = useCallback(async (manualRetry = false) => {
     if (!attemptsPath || inFlightRef.current || loadedRef.current) return;
@@ -689,10 +695,17 @@ function LearnerWritingContextPanel({
 }
 
 export function AdminWritingGradeBehavior({
-  resolveLiveHref = liveHref,
+  resolveLiveHref,
+  frameV2 = true,
 }: {
   resolveLiveHref?: (href: string | null) => string | null;
+  /** ADMIN_FRAME_V2, read on the server (page.tsx) and passed down. */
+  frameV2?: boolean;
 } = {}) {
+  const resolveHref = useMemo(
+    () => resolveLiveHref ?? ((href: string | null) => liveHref(href, { frameV2 })),
+    [resolveLiveHref, frameV2],
+  );
   const admin = useAdminProfile();
   const params = useSearchParams();
   const essayId = params?.get('id') || params?.get('essay_id') || '';
@@ -1381,7 +1394,7 @@ export function AdminWritingGradeBehavior({
 
       <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
       <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
-      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveLiveHref} />
+      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveHref} frameV2={frameV2} />
 
       <div className="grade-body">
         {!blindActive ? (
