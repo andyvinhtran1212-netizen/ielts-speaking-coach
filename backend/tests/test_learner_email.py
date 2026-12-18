@@ -427,3 +427,110 @@ def test_send_direct_warns_after_config_missing_without_pii(monkeypatch, caplog)
     messages = [rec.getMessage() for rec in caplog.records]
     assert any("learner_email_transport_unconfigured" in msg for msg in messages)
     assert not any("learner_email_site_url_" in msg for msg in messages)
+
+
+# ── CREDIT-WINDOW-ENROLL-AND-MAIL-1 (D-299) ──────────────────────────────────
+
+
+def test_template_fields_order_confirmed_credit_expiry_cases():
+    base_confirmed = dict(PAYLOADS["order_confirmed"])  # NOW + 180d -> 15/05/2027 VN, 40 credits
+
+    # 1. Different Vietnam day (including UTC->VN midnight rollover: 18:30Z on 15/01 -> 01:30 16/01 VN)
+    diff_payload = {**base_confirmed, "credits_expire_at": "2027-01-15T18:30:00Z"}
+    diff_fields = le.template_fields("order_confirmed", diff_payload, USER)
+    assert diff_fields["expires_on"] == "15/05/2027"
+    assert diff_fields["credits_line"] == "đã cộng 40 lượt, dùng tới hết ngày 16/01/2027"
+    rendered = le.render("order_confirmed", diff_payload, USER)
+    assert "Lượt chấm AI: đã cộng 40 lượt, dùng tới hết ngày 16/01/2027" in rendered.text
+    stripped = rendered.subject + "\n" + rendered.text
+    for allowed in FORBIDDEN_EXCEPTIONS:
+        stripped = stripped.replace(allowed, "")
+    assert FORBIDDEN.search(stripped) is None
+
+    # 2. Same Vietnam day (different UTC dates that map to the same 15/05/2027 Vietnam date) -> old sentence
+    same_vn_day_payload = {
+        **base_confirmed,
+        "expires_at": "2027-05-15T15:00:00Z",         # 22:00 15/05/2027 VN
+        "credits_expire_at": "2027-05-14T18:00:00Z",  # 01:00 15/05/2027 VN
+    }
+    assert le.template_fields("order_confirmed", same_vn_day_payload, USER)["credits_line"] == "đã cộng 40 lượt"
+
+    # 3. Missing data (missing credits_expire_at, or missing expires_at) -> old sentence
+    assert le.template_fields("order_confirmed", base_confirmed, USER)["credits_line"] == "đã cộng 40 lượt"
+    assert le.template_fields(
+        "order_confirmed",
+        {**base_confirmed, "credits_expire_at": None},
+        USER,
+    )["credits_line"] == "đã cộng 40 lượt"
+    assert le.template_fields(
+        "order_confirmed",
+        {**base_confirmed, "expires_at": None, "credits_expire_at": "2027-01-15T18:30:00Z"},
+        USER,
+    )["credits_line"] == "đã cộng 40 lượt"
+
+    # 4. Zero credits -> "khoá này không kèm lượt chấm AI"
+    zero_fields = le.template_fields(
+        "order_confirmed",
+        {**base_confirmed, "ai_credits": 0, "credits_expire_at": "2027-01-15T18:30:00Z"},
+        USER,
+    )
+    assert zero_fields["credits_line"] == "khoá này không kèm lượt chấm AI"
+
+
+def test_dispatch_order_confirmed_enriches_payload_copy_with_credit_expiry(world):
+    ent_id = "0e000000-0000-0000-0000-000000000099"
+    world["db"].tables["enrollment_orders"][0]["entitlement_id"] = ent_id
+    world["db"].tables["entitlements"] = [
+        {"id": ent_id, "credits_expire_at": (NOW + timedelta(days=60)).isoformat()},
+    ]
+    original_payload = dict(PAYLOADS["order_confirmed"])
+    world["outbox"].append(_row("r-conf-1", template="order_confirmed", payload=original_payload))
+
+    summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    assert world["outbox"][0]["status"] == "sent"
+    # Must copy payload rather than mutating the outbox row payload dict in place.
+    assert "credits_expire_at" not in original_payload
+    assert "credits_expire_at" not in world["outbox"][0]["payload"]
+    expected_vn = le.vn_date((NOW + timedelta(days=60)).isoformat())
+    assert f"Lượt chấm AI: đã cộng 40 lượt, dùng tới hết ngày {expected_vn}" in world["sent"][0]["body"]["text"]
+
+
+def test_dispatch_order_confirmed_read_failure_sends_fallback_without_backoff(world, monkeypatch, caplog):
+    def boom(_order_id: str):
+        raise RuntimeError("entitlements PostgREST 503")
+
+    monkeypatch.setattr(le, "fetch_credit_expiry", boom)
+    world["outbox"].append(_row("r-conf-err", template="order_confirmed", payload=dict(PAYLOADS["order_confirmed"])))
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    assert (world["outbox"][0]["status"], world["outbox"][0]["attempts"]) == ("sent", 1)
+    assert "Lượt chấm AI: đã cộng 40 lượt\n" in world["sent"][0]["body"]["text"]
+    assert "dùng tới hết ngày" not in world["sent"][0]["body"]["text"]
+    assert any("credit expiry read failed: RuntimeError" in rec.getMessage() for rec in caplog.records)
+    assert USER["email"] not in "\n".join(rec.getMessage() for rec in caplog.records)
+
+
+def test_dispatch_order_confirmed_zero_credits_skips_credit_expiry_read(world, monkeypatch):
+    called = []
+
+    def spy_fetch(order_id: str):
+        called.append(order_id)
+        return "2027-01-15T00:00:00Z"
+
+    monkeypatch.setattr(le, "fetch_credit_expiry", spy_fetch)
+    zero_payload = {**PAYLOADS["order_confirmed"], "ai_credits": 0}
+    world["outbox"].append(_row("r-conf-zero", template="order_confirmed", payload=zero_payload))
+    world["db"].calls.clear()
+
+    summary = world["dispatch"]()
+
+    assert summary.sent == 1
+    assert called == []
+    assert ("entitlements", "select") not in world["db"].calls
+    assert ("enrollment_orders", "select") not in world["db"].calls
+    assert "Lượt chấm AI: khoá này không kèm lượt chấm AI" in world["sent"][0]["body"]["text"]
