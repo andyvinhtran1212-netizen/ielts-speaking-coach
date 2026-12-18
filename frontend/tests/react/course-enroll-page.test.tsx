@@ -10,9 +10,16 @@ import type { CourseDetail } from '@/lib/commerce-types';
 
 import openCourse from '../fixtures/commerce/course-detail-open.json';
 
-const auth = vi.hoisted(() => ({ status: 'signed-in' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a', email: 'a@example.test' }));
+const auth = vi.hoisted(() => ({
+  status: 'signed-in' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a', email: 'a@example.test',
+  signOut: (async () => undefined) as () => Promise<void>,
+}));
 vi.mock('@/lib/auth/auth-provider', () => ({
-  useAuth: () => ({ status: auth.status, user: auth.status === 'signed-in' ? { id: auth.id, email: auth.email } : null }),
+  useAuth: () => ({
+    status: auth.status,
+    user: auth.status === 'signed-in' ? { id: auth.id, email: auth.email } : null,
+    signOut: () => auth.signOut(),
+  }),
 }));
 vi.mock('@/lib/auth-api', () => ({ getCurrentUser: async () => ({ display_name: 'Học viên Giả' }) }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
@@ -37,6 +44,7 @@ function apiError(status: number, error_code: string) {
 beforeEach(() => {
   auth.status = 'signed-in';
   auth.id = 'learner-a';
+  auth.signOut = async () => undefined;
   viewerAnswer = viewer({});
   posts = [];
   postAnswer = async () => ({ order: { order_code: 'AVER-K7QM2X' } });
@@ -257,4 +265,64 @@ it.each(['signed-in', 'signed-out'] as const)('clears the form on the first %s c
   await act(async () => { finish({ order: { order_code: 'OLD-ORDER' } }); });
   expect(replace).not.toHaveBeenCalledWith('/enroll/OLD-ORDER');
   if (status === 'signed-in') expect((await screen.findByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+});
+
+// ENROLL-SESSION-EXPIRED-LOGIN-1 (D-288): a 401 at "T\u1ea1o \u0111\u01a1n" means the session ended and
+// no order exists. The button signs out first (a live session at /login bounces
+// straight back to `next`), then opens the login link; a failed sign-out still moves on.
+const LOGIN_HREF = '/login?next=%2Fcourses%2Fkhoa-a%2Fenroll';
+
+it('401 at T\u1ea1o \u0111\u01a1n: shows the session-ended notice; \u0110\u0103ng nh\u1eadp l\u1ea1i signs out BEFORE opening login, and the signed-out redirect stays off meanwhile', async () => {
+  postAnswer = async () => { throw Object.assign(new Error('Unauthorized'), { status: 401 }); };
+  const calls: string[] = [];
+  let finishSignOut!: () => void;
+  auth.signOut = () => new Promise<void>((resolve) => {
+    calls.push('signOut');
+    finishSignOut = resolve;
+  });
+  assign.mockImplementation(() => { calls.push('assign'); });
+  const view = render(<EnrollPage course={OPEN} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(button());
+  expect(await screen.findByText('Phi\u00ean \u0111\u0103ng nh\u1eadp \u0111\u00e3 h\u1ebft. B\u1ea1n \u0111\u0103ng nh\u1eadp l\u1ea1i r\u1ed3i b\u1ea5m T\u1ea1o \u0111\u01a1n l\u1ea7n n\u1eefa.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'V\u1ec1 trang kho\u00e1' })).toBeNull();
+  expect((button() as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' }));
+  await vi.waitFor(() => expect(calls).toEqual(['signOut']));
+  // signOut() flips the provider to signed-out before its revoke resolves: the
+  // page must not navigate in the middle of it.
+  auth.status = 'signed-out';
+  view.rerender(<EnrollPage course={OPEN} />);
+  expect(replace).not.toHaveBeenCalled();
+  expect(assign).not.toHaveBeenCalled();
+  await act(async () => { finishSignOut(); });
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(LOGIN_HREF));
+  expect(calls).toEqual(['signOut', 'assign']);
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it('401 at T\u1ea1o \u0111\u01a1n: a failing sign-out still moves to the login link (the button never traps)', async () => {
+  postAnswer = async () => { throw Object.assign(new Error('Unauthorized'), { status: 401 }); };
+  auth.signOut = async () => { throw new Error('revoke failed'); };
+  render(<EnrollPage course={OPEN} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(button());
+  fireEvent.click(await screen.findByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' }));
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(LOGIN_HREF));
+});
+
+it('403 sign_in_again keeps its own wording and has no \u0110\u0103ng nh\u1eadp l\u1ea1i button; a 503 stays a plain retry', async () => {
+  postAnswer = async () => { throw apiError(403, 'sign_in_again'); };
+  render(<EnrollPage course={OPEN} />);
+  fireEvent.click(await screen.findByRole('checkbox'));
+  fireEvent.click(button());
+  expect(await screen.findByText('Vui l\u00f2ng \u0111\u0103ng nh\u1eadp l\u1ea1i b\u1eb1ng Google ho\u1eb7c m\u00e3 g\u1eedi qua email.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' })).toBeNull();
+  expect((button() as HTMLButtonElement).disabled).toBe(false);
+
+  postAnswer = async () => { throw apiError(503, 'orders_unavailable'); };
+  fireEvent.click(button());
+  expect(await screen.findByText(/Ch\u01b0a t\u1ea1o \u0111\u01b0\u1ee3c \u0111\u01a1n \u0111\u0103ng k\u00fd/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' })).toBeNull();
 });
