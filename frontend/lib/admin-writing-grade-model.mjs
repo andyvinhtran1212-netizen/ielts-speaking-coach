@@ -157,6 +157,38 @@ export function applyHumanCriterionBands(feedback, criterionBands, options = {})
   return base;
 }
 
+/**
+ * The per-criterion comment boxes (WR-GRADE-CRITERION-FEEDBACK-1). A slot gets a
+ * box only when its criteria entry is an object whose `feedback` is a string (or
+ * absent); anything else (array, number, missing entry) stays JSON-only.
+ * @returns {{ slot: string, label: string, text: string }[]}
+ */
+export function extractCriterionTexts(criteriaFeedback) {
+  const src = criteriaFeedback && typeof criteriaFeedback === 'object' ? criteriaFeedback : {};
+  const out = [];
+  for (const [slot, label] of CRITERION_BAND_SLOTS) {
+    const entry = src[slot];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    if (entry.feedback != null && typeof entry.feedback !== 'string') continue;
+    out.push({ slot, label, text: entry.feedback ?? '' });
+  }
+  return out;
+}
+
+/**
+ * Writes only `criteriaFeedback[slot].feedback`. bandScore, title, explanation,
+ * the other three criteria and overallBandScore stay as they are (it never calls
+ * applyHumanCriterionBands, which recomputes overall). A slot that has no object
+ * is not created; an unknown slot or a non-string value returns `feedback` as is.
+ */
+export function applyCriterionText(feedback, slot, value) {
+  if (!CRITERION_BAND_SLOTS.some(([key]) => key === slot) || typeof value !== 'string') return feedback;
+  const criteria = feedback && typeof feedback === 'object' ? feedback.criteriaFeedback : null;
+  const entry = criteria && typeof criteria === 'object' ? criteria[slot] : null;
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return feedback;
+  return { ...feedback, criteriaFeedback: { ...criteria, [slot]: { ...entry, feedback: value } } };
+}
+
 export function formatReviewTimer(seconds) {
   const safe = Math.max(0, Math.floor(Number(seconds) || 0));
   const mins = Math.floor(safe / 60);
