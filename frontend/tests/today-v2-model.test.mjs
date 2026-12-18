@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  assignedRows, creditRows, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount,
+  accessBannerView, assignedRows, creditRows, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -165,4 +165,66 @@ test('hasAssignedWork and emptyDay cover empty class vs real/degraded/non-learni
   assert.equal(emptyDay(normalizeToday({ ...base, degraded: ['assigned'] })), false);
   assert.equal(emptyDay(normalizeToday({ ...base, state: 'no_course' })), false);
   assert.equal(emptyDay(normalizeToday({ ...base, state: 'order_pending' })), false);
+});
+
+test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, exclude revoked, and guard renewHref (TODAY-ACCESS-RENEW-1)', () => {
+  // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
+  assert.equal(vnDayMonthCopy('2026-11-28T17:30:00Z'), '29/11');
+  assert.equal(vnDayMonthCopy('2026-11-28'), '28/11');
+  assert.equal(vnDayMonthCopy('not-a-date'), null);
+
+  const expiringMulti = normalizeToday({
+    ...base,
+    banner: 'expiring',
+    access: [
+      { kind: 'online', state: 'active', title: 'Khoá muộn hơn', product_slug: 'later', expires_at: '2026-12-05T10:00:00Z', days_left: 13, can_renew: true },
+      { kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65', expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true },
+      { kind: 'online', state: 'active', title: 'Khoá còn xa', product_slug: 'far', expires_at: '2027-02-01T10:00:00Z', days_left: 70, can_renew: false },
+      { kind: 'online', state: 'revoked', title: 'Khoá hoàn tiền', product_slug: 'refunded', expires_at: '2026-11-24T10:00:00Z', days_left: 2, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiringMulti), {
+    headline: 'Khoá Writing 6.5 hết hạn ngày 29/11 (còn 6 ngày) và 1 khoá khác.',
+    body: 'Đăng ký lại trước ngày hết hạn để giữ tiến độ và lượt chấm.',
+    renewHref: '/courses/writing-65/enroll',
+  });
+
+  const missingSlug = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: null, expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(missingSlug), {
+    headline: 'Khoá IELTS 6.0 đã hết hạn ngày 21/11.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: null,
+  });
+
+  const degradedAccess = normalizeToday({
+    ...base,
+    banner: 'expiring',
+    degraded: ['access'],
+    access: [
+      { kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65', expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true },
+    ],
+  });
+  assert.equal(accessBannerView(degradedAccess), null);
+
+  const expiredWithArchivedOlder = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'Khoá cũ đã đóng', product_slug: 'archived-old', expires_at: '2026-10-01T10:00:00Z', days_left: 0, can_renew: false },
+      { kind: 'online', state: 'expired', title: 'Reading 7.0', product_slug: 'reading-70', expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiredWithArchivedOlder), {
+    headline: 'Khoá Reading 7.0 đã hết hạn ngày 21/11 và 1 khoá khác.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: '/courses/reading-70/enroll',
+  });
 });

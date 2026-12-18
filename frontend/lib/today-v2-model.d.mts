@@ -11,6 +11,20 @@ export type TodayOrder = {
   code: string; status: 'awaiting_transfer' | 'transfer_reported' | 'needs_info';
   productTitle: string | null; supplementBy: string | null;
 };
+export type TodayAccessItem = {
+  kind: string | null;
+  state: string | null;
+  title: string | null;
+  productSlug: string | null;
+  expiresAt: string | null;
+  daysLeft: number | null;
+  canRenew: boolean;
+};
+export type TodayAccessBannerView = {
+  headline: string;
+  body: string;
+  renewHref: string | null;
+};
 export type TodayRepeatError = { label: string; count: number; of: number; totalErrors: number; reviewHref: string | null };
 export type TodayNextLesson = {
   courseName: string | null; stageNo: number | null; lessonNo: number | null; lessonCount: number | null;
@@ -31,6 +45,7 @@ export type Today = {
   dueLater: number;
   overdueOld: number;
   resume: TodayResume[];
+  access: TodayAccessItem[];
   credits: TodayCredits | null;
   orders: TodayOrder[];
   goal: TodayGoal | null;
@@ -55,6 +70,8 @@ export function creditRows(credits: TodayCredits | null): CreditRow[];
 export function hasClassCredits(credits: TodayCredits | null): boolean;
 export function orderStatusCopy(status: string): string | null;
 export function vnDateCopy(value: unknown): string | null;
+export function vnDayMonthCopy(value: unknown): string | null;
+export function accessBannerView(today: Today | null | undefined): TodayAccessBannerView | null;
 export function resumeKindCopy(kind: string): string;
 export function assignedRows<R extends { isMissing?: boolean; assignment?: { dueAt?: string | null } }>(
   rows: Array<R | null>, now?: number,
