@@ -1444,7 +1444,8 @@ export function ListeningTestSession() {
   const leaseUnsettled = useCallback(() => leaseStateRef.current === 'pending' || leaseStateRef.current === 'failed', []);
 
   const updateAnswer = useCallback((qNum: number, value: string) => {
-    if (collectionFrozenRef.current || closedElsewhereRef.current) return;
+    if (collectionFrozenRef.current) return;
+    if (closedElsewhereRef.current) return;
     if (!examRoomRef.current && !nonRoomCanEditRef.current) return;
     // FR-004: no edit before the write lease and the canonical read-back are settled.
     if (leaseStateRef.current === 'pending' || leaseStateRef.current === 'failed') return;
