@@ -95,6 +95,12 @@ function queryKeyFor(filterKey: string, search: string): string {
   return `${filterKey}::${search}`;
 }
 
+function hasUnplacedFocus(): boolean {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  return active === null || active === document.body || !active.isConnected;
+}
+
 function isValidationHttpError(caught: unknown): boolean {
   const status = (caught as { status?: number } | null)?.status;
   return status === 422;
@@ -110,6 +116,7 @@ export function AdminEnrollments() {
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const [counts, setCounts] = useState<AdminOrderCounts>({});
+  const [countsLoading, setCountsLoading] = useState<boolean>(true);
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadedQueryKey, setLoadedQueryKey] = useState<string>('');
@@ -152,7 +159,9 @@ export function AdminEnrollments() {
   const refreshSeqRef = useRef(0);
   const refreshDetailAbortRef = useRef<AbortController | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
-  const pendingConfirmedBannerRef = useRef<string | null>(null);
+  const pendingConfirmedBannersRef = useRef<string[]>([]);
+  const bannerEpochRef = useRef(0);
+  const countsLoadingRef = useRef(true);
   const shouldFocusDetailAfterRowRemovalRef = useRef(false);
   const dialogOpenRef = useRef(false);
   const listSeqRef = useRef(0);
@@ -197,17 +206,22 @@ export function AdminEnrollments() {
     };
   }, []);
 
+  const writePageBanner = useCallback((next: Banner | null) => {
+    bannerEpochRef.current += 1;
+    setPageBanner(next);
+  }, []);
+
+  const enqueueConfirmedBanner = useCallback((text: string | null | undefined) => {
+    if (!text) return;
+    if (!pendingConfirmedBannersRef.current.includes(text)) {
+      pendingConfirmedBannersRef.current = [...pendingConfirmedBannersRef.current, text];
+    }
+  }, []);
+
   useEffect(() => {
     if (!shouldFocusDetailAfterRowRemovalRef.current) return;
     shouldFocusDetailAfterRowRemovalRef.current = false;
-    if (
-      !dialogOpenRef.current &&
-      selectedIdRef.current &&
-      typeof document !== 'undefined' &&
-      (document.activeElement === document.body ||
-        document.activeElement === null ||
-        !document.activeElement.isConnected)
-    ) {
+    if (!dialogOpenRef.current && selectedIdRef.current && hasUnplacedFocus()) {
       detailHeadingRef.current?.focus();
     }
   }, [orders]);
@@ -222,7 +236,7 @@ export function AdminEnrollments() {
         {
           signal: ac.signal,
           report: (message) => {
-            if (mountedRef.current) setPageBanner({ kind: 'error', text: message });
+            if (mountedRef.current) writePageBanner({ kind: 'error', text: message });
           },
         },
       );
@@ -230,22 +244,40 @@ export function AdminEnrollments() {
       setApiReady(true);
     })();
     return () => ac.abort();
-  }, [profile]);
+  }, [profile, writePageBanner]);
 
-  const loadCounts = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
-    const seq = ++countsSeqRef.current;
-    try {
-      const next = await getOrderCounts(signal);
-      if (!mountedRef.current || signal?.aborted || seq !== countsSeqRef.current) return false;
-      setCounts(next);
-      return true;
-    } catch (caught) {
-      if (!mountedRef.current || signal?.aborted || seq !== countsSeqRef.current) return false;
-      const { text } = adminOrderErrorText(caught, 'tải số lượng đơn');
-      setPageBanner({ kind: 'error', text });
-      return false;
-    }
-  }, []);
+  const loadCounts = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      const seq = ++countsSeqRef.current;
+      countsLoadingRef.current = true;
+      setCountsLoading(true);
+      const onAbort = () => {
+        if (mountedRef.current && seq === countsSeqRef.current) {
+          countsLoadingRef.current = false;
+          setCountsLoading(false);
+        }
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        const next = await getOrderCounts(signal);
+        if (!mountedRef.current || signal?.aborted || seq !== countsSeqRef.current) return false;
+        setCounts(next);
+        return true;
+      } catch (caught) {
+        if (!mountedRef.current || signal?.aborted || seq !== countsSeqRef.current) return false;
+        const { text } = adminOrderErrorText(caught, 'tải số lượng đơn');
+        writePageBanner({ kind: 'error', text });
+        return false;
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+        if (mountedRef.current && seq === countsSeqRef.current) {
+          countsLoadingRef.current = false;
+          setCountsLoading(false);
+        }
+      }
+    },
+    [writePageBanner],
+  );
 
   const loadOrders = useCallback(
     async (
@@ -267,7 +299,7 @@ export function AdminEnrollments() {
         setLoadedQueryKey('');
         loadedQueryRef.current = '';
       }
-      if (!opts.preserveBanner) setPageBanner(null);
+      if (!opts.preserveBanner) writePageBanner(null);
 
       const collected: AdminOrderView[] = [];
       const seenIds = new Set<string>();
@@ -348,12 +380,12 @@ export function AdminEnrollments() {
           setLoadedQueryKey('');
           loadedQueryRef.current = '';
         }
-        setPageBanner({ kind: 'error', text });
+        writePageBanner({ kind: 'error', text });
         setListLoading(false);
         return false;
       }
     },
-    [],
+    [writePageBanner],
   );
 
   const runCountsAndOrdersPass = useCallback(
@@ -366,6 +398,7 @@ export function AdminEnrollments() {
       } = {},
     ): Promise<boolean> => {
       const passSeq = ++workspaceListSeqRef.current;
+      const bannerEpochAtStart = bannerEpochRef.current;
       workspaceListAbortRef.current?.abort();
       const ac = new AbortController();
       workspaceListAbortRef.current = ac;
@@ -389,19 +422,19 @@ export function AdminEnrollments() {
         return false;
       }
       if (countsOk && listOk) {
-        const pendingSuccess = pendingConfirmedBannerRef.current;
-        if (pendingSuccess) {
-          pendingConfirmedBannerRef.current = null;
-          setPageBanner({ kind: 'success', text: pendingSuccess });
-        } else if (!opts.preserveExistingBanner) {
-          setPageBanner(null);
+        if (pendingConfirmedBannersRef.current.length > 0) {
+          const combined = pendingConfirmedBannersRef.current.join(' · ');
+          pendingConfirmedBannersRef.current = [];
+          writePageBanner({ kind: 'success', text: combined });
+        } else if (!opts.preserveExistingBanner && bannerEpochRef.current === bannerEpochAtStart) {
+          writePageBanner(null);
         }
         return true;
       }
-      pendingConfirmedBannerRef.current = null;
+      pendingConfirmedBannersRef.current = [];
       return false;
     },
-    [loadCounts, loadOrders],
+    [loadCounts, loadOrders, writePageBanner],
   );
 
   const loadDetail = useCallback(
@@ -432,7 +465,7 @@ export function AdminEnrollments() {
         if (pending && isOrderActionConfirmed(pending.submission, pending.order, next)) {
           confirmedPending = pending;
           ambiguousTargetsByOrderRef.current.delete(orderId);
-          pendingConfirmedBannerRef.current = pending.successText;
+          enqueueConfirmedBanner(pending.successText);
           if (activeVerifyTargetRef.current === pending) {
             verifyAbortRef.current?.abort();
             verifyAbortRef.current = null;
@@ -466,14 +499,14 @@ export function AdminEnrollments() {
         return { status: 'error', confirmedPending: null };
       }
     },
-    [runCountsAndOrdersPass],
+    [enqueueConfirmedBanner, runCountsAndOrdersPass],
   );
 
   useEffect(() => {
     if (!apiReady) return;
     refreshSeqRef.current += 1;
-    if (!pendingConfirmedBannerRef.current) {
-      setPageBanner(null);
+    if (pendingConfirmedBannersRef.current.length === 0) {
+      writePageBanner(null);
     }
     void runCountsAndOrdersPass({
       filter: filterKey,
@@ -484,7 +517,7 @@ export function AdminEnrollments() {
       workspaceListAbortRef.current?.abort();
       workspaceListAbortRef.current = null;
     };
-  }, [apiReady, filterKey, appliedSearch, runCountsAndOrdersPass]);
+  }, [apiReady, filterKey, appliedSearch, runCountsAndOrdersPass, writePageBanner]);
 
   useEffect(() => {
     if (!apiReady || !selectedId) {
@@ -506,7 +539,7 @@ export function AdminEnrollments() {
     ): Promise<LoadDetailResult> => {
       const rSeq = ++refreshSeqRef.current;
       if (successText) {
-        pendingConfirmedBannerRef.current = successText;
+        enqueueConfirmedBanner(successText);
       }
       workspaceListSeqRef.current += 1;
       workspaceListAbortRef.current?.abort();
@@ -536,13 +569,13 @@ export function AdminEnrollments() {
       });
       return detailOutcome.status;
     },
-    [loadDetail, runCountsAndOrdersPass],
+    [enqueueConfirmedBanner, loadDetail, runCountsAndOrdersPass],
   );
 
   const currentQueryKey = queryKeyFor(filterKey, appliedSearch);
 
   async function handleLoadMore() {
-    if (!nextCursor || loadingMore || listLoading) return;
+    if (!nextCursor || loadingMore || listLoading || countsLoadingRef.current) return;
     const keyAtStart = currentQueryKey;
     if (loadedQueryRef.current !== keyAtStart) return;
     const seq = listSeqRef.current;
@@ -550,8 +583,8 @@ export function AdminEnrollments() {
     const ac = new AbortController();
     loadMoreAbortRef.current = ac;
     setLoadingMore(true);
-    if (!pendingConfirmedBannerRef.current) {
-      setPageBanner(null);
+    if (pendingConfirmedBannersRef.current.length === 0) {
+      writePageBanner(null);
     }
     try {
       const res = await listEnrollmentOrders(
@@ -576,7 +609,7 @@ export function AdminEnrollments() {
     } catch (caught) {
       if (!mountedRef.current || ac.signal.aborted || seq !== listSeqRef.current) return;
       const { text } = adminOrderErrorText(caught, 'tải thêm đơn');
-      setPageBanner({ kind: 'error', text });
+      writePageBanner({ kind: 'error', text });
     } finally {
       if (loadMoreAbortRef.current === ac) {
         loadMoreAbortRef.current = null;
@@ -677,15 +710,18 @@ export function AdminEnrollments() {
         });
         return;
       }
-      if (selectedIdRef.current === targetOrder.id && detailSeqRef.current === detailSeqAtStart) {
-        detailSeqRef.current += 1;
-        setDetail(fresh);
-        setDetailError(null);
-        setDetailLoading(false);
-      }
       if (isOrderActionConfirmed(submission, targetOrder, fresh)) {
+        refreshSeqRef.current += 1;
+        refreshDetailAbortRef.current?.abort();
+        refreshDetailAbortRef.current = null;
+        if (selectedIdRef.current === targetOrder.id) {
+          detailSeqRef.current += 1;
+          setDetail(fresh);
+          setDetailError(null);
+          setDetailLoading(false);
+        }
         ambiguousTargetsByOrderRef.current.delete(targetOrder.id);
-        pendingConfirmedBannerRef.current = successText;
+        enqueueConfirmedBanner(successText);
         activeDialogAmbiguousTargetRef.current = null;
         setDialogKind(null);
         setDialogOrder(null);
@@ -697,11 +733,19 @@ export function AdminEnrollments() {
         if (
           selectionRevisionAtStart !== undefined &&
           selectedIdRef.current === targetOrder.id &&
-          selectionRevisionRef.current === selectionRevisionAtStart
+          selectionRevisionRef.current === selectionRevisionAtStart &&
+          !dialogOpenRef.current &&
+          hasUnplacedFocus()
         ) {
           detailHeadingRef.current?.focus();
         }
         return;
+      }
+      if (selectedIdRef.current === targetOrder.id && detailSeqRef.current === detailSeqAtStart) {
+        detailSeqRef.current += 1;
+        setDetail(fresh);
+        setDetailError(null);
+        setDetailLoading(false);
       }
       void runCountsAndOrdersPass({
         keepExistingRows: true,
@@ -767,7 +811,9 @@ export function AdminEnrollments() {
         mountedRef.current &&
         detailResult !== 'superseded' &&
         selectedIdRef.current === targetOrder.id &&
-        selectionRevisionRef.current === selectionRevisionAtStart
+        selectionRevisionRef.current === selectionRevisionAtStart &&
+        !dialogOpenRef.current &&
+        hasUnplacedFocus()
       ) {
         detailHeadingRef.current?.focus();
       }
@@ -1071,7 +1117,7 @@ export function AdminEnrollments() {
                 type="button"
                 className="av-button av-button--secondary av-button--sm"
                 onClick={() => void handleLoadMore()}
-                disabled={loadingMore || listLoading}
+                disabled={loadingMore || listLoading || countsLoading}
               >
                 {loadingMore ? 'Đang tải…' : 'Tải thêm'}
               </button>

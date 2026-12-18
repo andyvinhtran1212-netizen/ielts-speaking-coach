@@ -1852,4 +1852,240 @@ describe('AdminEnrollments', () => {
     expect(listCalls).toBe(listBeforeOverlap2 + 1);
     expect(screen.getByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
   });
+
+  it('prevents an older in-flight refreshWorkspace/loadDetail from overwriting confirmed detail or banner after verifyOrderAfterAmbiguousOutcome (M1)', async () => {
+    let failVerifyGetOnce = false;
+    let holdNextRefreshDetail = false;
+    let resolveStaleRefreshDetail!: (detail: AdminOrderDetail) => void;
+    let staleRefreshSignal: AbortSignal | undefined;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === `/admin/enrollment-orders/${ORDER_1_ID}`) {
+        if (failVerifyGetOnce) {
+          failVerifyGetOnce = false;
+          return Promise.reject({ status: 503, detail: 'Read timeout' });
+        }
+        if (holdNextRefreshDetail) {
+          holdNextRefreshDetail = false;
+          staleRefreshSignal = opts?.signal;
+          return new Promise<AdminOrderDetail>((resolve) => {
+            resolveStaleRefreshDetail = resolve;
+          });
+        }
+      }
+      return baseGetWith(path);
+    });
+
+    const stalePreCommitOrder1 = detailsById[ORDER_1_ID];
+    render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByRole('heading', { name: 'AVER-AB12CD' })).toBeTruthy();
+
+    // 1) Ambiguous 503 on confirm + initial verify read fails once so dialog stays open with "Kiểm tra lại".
+    api.post.mockRejectedValueOnce({ status: 503, detail: 'Upstream timeout' });
+    failVerifyGetOnce = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    const retryVerifyBtn = await within(dialog).findByRole('button', { name: 'Kiểm tra lại' });
+
+    // 2) Start an older manual "Làm mới" whose loadDetail hangs on a pre-commit snapshot (bumping detailSeqRef & refreshSeqRef).
+    holdNextRefreshDetail = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(typeof resolveStaleRefreshDetail).toBe('function');
+    });
+    expect(staleRefreshSignal?.aborted).toBe(false);
+
+    // 3) Server commits confirm; admin clicks "Kiểm tra lại" -> verifyOrderAfterAmbiguousOutcome confirms!
+    detailsById[ORDER_1_ID] = makeDetail(
+      makeOrder({
+        id: ORDER_1_ID,
+        order_code: 'AVER-AB12CD',
+        status: 'confirmed',
+        confirmed_at: '2026-12-15T06:00:00Z',
+      }),
+      {
+        events: [
+          ...stalePreCommitOrder1.events,
+          {
+            at: '2026-12-15T06:00:00Z',
+            action: 'confirm',
+            from_status: 'transfer_reported',
+            to_status: 'confirmed',
+            actor_kind: 'admin',
+            actor_id: 'admin-1',
+            note: null,
+          },
+        ],
+      },
+    );
+    countsState = { ...countsState, transfer_reported: 0, confirmed: 1 };
+    fireEvent.click(retryVerifyBtn);
+
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(staleRefreshSignal?.aborted).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+
+    // 4) Late resolution of the older pre-commit loadDetail must NOT restore "Xác nhận" or wipe the success banner.
+    resolveStaleRefreshDetail(stalePreCommitOrder1);
+    await Promise.resolve();
+    expect(screen.queryByRole('button', { name: 'Xác nhận' })).toBeNull();
+    expect(screen.getByText(/không còn thao tác thay đổi/i)).toBeTruthy();
+    expect(screen.getByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+  });
+
+  it('disables Tải thêm until both loadOrders and loadCounts settle (M2) and never steals user-placed focus after async action refresh (M4)', async () => {
+    let holdNextCounts = false;
+    let resolveHeldCounts!: (counts: typeof countsState) => void;
+    let holdPostConfirmList = false;
+    let resolvePostConfirmList!: (value: { items: AdminOrderDetail[]; next_cursor: string | null }) => void;
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts' && holdNextCounts) {
+        holdNextCounts = false;
+        return new Promise((resolve) => {
+          resolveHeldCounts = resolve;
+        });
+      }
+      if (path.startsWith('/admin/enrollment-orders?') && holdPostConfirmList) {
+        holdPostConfirmList = false;
+        return new Promise((resolve) => {
+          resolvePostConfirmList = resolve;
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+    // Switch to "Tất cả" (which returns next_cursor='cur-2') while holding loadCounts so loadOrders finishes first:
+    holdNextCounts = true;
+    fireEvent.click(filterButton(/Tất cả/i));
+    const loadMoreBtn = (await screen.findByRole('button', { name: 'Tải thêm' })) as HTMLButtonElement;
+    expect(loadMoreBtn.disabled).toBe(true);
+
+    resolveHeldCounts({ ...countsState });
+    await waitFor(() => {
+      expect(loadMoreBtn.disabled).toBe(false);
+    });
+
+    // Now select row A, confirm, and move keyboard focus to the search input while post-action list refresh is in-flight:
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    api.post.mockImplementationOnce(async () => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+      );
+      return { status: 'confirmed' };
+    });
+    holdPostConfirmList = true;
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    await waitFor(() => {
+      expect(typeof resolvePostConfirmList).toBe('function');
+    });
+    const searchInput = screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i);
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    resolvePostConfirmList({ items: [detailsById[ORDER_2_ID]], next_cursor: null });
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(document.activeElement).toBe(searchInput);
+  });
+
+  it('accumulates multiple confirmed action banners when a second action confirms during an in-flight filter-switch counts/list pass (M3)', async () => {
+    let holdCounts = false;
+    const heldCountsList: Array<{ resolve: (counts: typeof countsState) => void; signal?: AbortSignal }> = [];
+
+    const baseGetWith = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation((path: string, _params?: unknown, opts?: { signal?: AbortSignal }) => {
+      if (path === '/admin/enrollment-orders/counts' && holdCounts) {
+        return new Promise((resolve, reject) => {
+          opts?.signal?.addEventListener(
+            'abort',
+            () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+            { once: true },
+          );
+          heldCountsList.push({ resolve, signal: opts?.signal });
+        });
+      }
+      return baseGetWith(path);
+    });
+
+    render(<AdminEnrollments />);
+    await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+    // 1) Confirm ORDER_1_ID while holding counts so its post-action counts/list pass is in-flight:
+    fireEvent.click(screen.getByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    api.post.mockImplementationOnce(async () => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed' }),
+      );
+      return { status: 'confirmed' };
+    });
+    holdCounts = true;
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+    await waitFor(() => {
+      expect(heldCountsList.length).toBe(1);
+    });
+
+    // 2) Admin switches filter tab to "Cần bổ sung" (aborting #1's counts pass so runOrderAction #1 settles, while the tab's counts pass stays pending):
+    fireEvent.click(filterButton(/Cần bổ sung/i));
+    const rowBBtn = await screen.findByRole('button', { name: 'AVER-EF34GH' });
+    expect(heldCountsList[0].signal?.aborted).toBe(true);
+
+    // 3) Before the tab's counts pass settles, admin selects ORDER_2_ID and confirms it too:
+    holdCounts = false;
+    fireEvent.click(rowBBtn);
+    expect(await screen.findByRole('heading', { name: 'AVER-EF34GH' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    api.post.mockImplementationOnce(async () => {
+      detailsById[ORDER_2_ID] = makeDetail(
+        makeOrder({ id: ORDER_2_ID, order_code: 'AVER-EF34GH', status: 'confirmed' }),
+      );
+      return { status: 'confirmed' };
+    });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xác nhận kích hoạt' }));
+
+    expect(
+      await screen.findByText('Đã xác nhận đơn AVER-AB12CD. · Đã xác nhận đơn AVER-EF34GH.'),
+    ).toBeTruthy();
+  });
+
+  it('mounts <aver-admin-chrome active="enrollments"> and renders /admin/enrollments active inside Lớp & Người dùng (M5)', async () => {
+    await import('../../public/js/components/aver-admin-chrome');
+    const chromeEl = document.createElement('aver-admin-chrome');
+    chromeEl.setAttribute('active', 'enrollments');
+    document.body.appendChild(chromeEl);
+    try {
+      const shadow = chromeEl.shadowRoot;
+      expect(shadow).toBeTruthy();
+      const groups = Array.from(shadow!.querySelectorAll('.nav-group'));
+      const learnersGroup = groups.find(
+        (group) => group.querySelector('.nav-group-title')?.textContent?.trim() === 'Lớp & Người dùng',
+      );
+      expect(learnersGroup).toBeTruthy();
+      const hrefs = Array.from(learnersGroup!.querySelectorAll<HTMLAnchorElement>('a.nav-item')).map((a) =>
+        a.getAttribute('href'),
+      );
+      expect(hrefs).toEqual([
+        '/admin/users',
+        '/admin/enrollments',
+        '/admin/activation-codes',
+        '/admin/classes',
+        '/admin/instructors',
+      ]);
+      const activeLink = learnersGroup!.querySelector<HTMLAnchorElement>('a.nav-item[href="/admin/enrollments"]');
+      expect(activeLink?.classList.contains('active')).toBe(true);
+      expect(activeLink?.getAttribute('aria-current')).toBe('page');
+    } finally {
+      chromeEl.remove();
+    }
+  });
 });
