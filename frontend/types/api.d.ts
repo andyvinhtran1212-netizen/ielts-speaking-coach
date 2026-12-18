@@ -15912,6 +15912,102 @@ export interface components {
             /** Display Name */
             display_name: string | null;
         };
+        /** AdminEnrollmentOrderCountsResponse */
+        AdminEnrollmentOrderCountsResponse: {
+            /** Awaiting Transfer */
+            awaiting_transfer: number;
+            /** Transfer Reported */
+            transfer_reported: number;
+            /** Needs Info */
+            needs_info: number;
+            /** Confirmed */
+            confirmed: number;
+            /** Expired */
+            expired: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Expired Late Reported */
+            expired_late_reported: number;
+            /** Emails Stuck */
+            emails_stuck?: number | null;
+            /**
+             * Emails Stuck Lookup Failed
+             * @default false
+             */
+            emails_stuck_lookup_failed: boolean;
+            /** Orders Overdue */
+            orders_overdue?: number | null;
+            /**
+             * Orders Overdue Lookup Failed
+             * @default false
+             */
+            orders_overdue_lookup_failed: boolean;
+        };
+        /** AdminEnrollmentOrderDetailResponse */
+        AdminEnrollmentOrderDetailResponse: {
+            /** Id */
+            id: string;
+            /** Order Code */
+            order_code?: string | null;
+            /** Status */
+            status?: string | null;
+            product: components["schemas"]["AdminOrderProduct"];
+            /** Tuition Vnd */
+            tuition_vnd: number;
+            /** Access Days */
+            access_days?: number | null;
+            /** Ai Credits */
+            ai_credits?: number | null;
+            /** Credit Valid Days */
+            credit_valid_days?: number | null;
+            /** Pay By */
+            pay_by?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Transfer Reported At */
+            transfer_reported_at?: string | null;
+            /** Late Transfer Reported At */
+            late_transfer_reported_at?: string | null;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Reopened At */
+            reopened_at?: string | null;
+            /** Info Kind */
+            info_kind?: string | null;
+            /** Received Vnd */
+            received_vnd?: number | null;
+            /** Overpaid Vnd */
+            overpaid_vnd?: number | null;
+            /** Admin Message */
+            admin_message?: string | null;
+            /** Supplement By */
+            supplement_by?: string | null;
+            /** Cancel Reason */
+            cancel_reason?: string | null;
+            /** Cancel Note */
+            cancel_note?: string | null;
+            /** Cancelled At */
+            cancelled_at?: string | null;
+            /** Entitlement Expires At */
+            entitlement_expires_at?: string | null;
+            /** Credits Granted */
+            credits_granted?: number | null;
+            transfer?: components["schemas"]["AdminOrderTransfer"] | null;
+            /** Learner Note */
+            learner_note?: string | null;
+            user: components["schemas"]["AdminOrderUser"];
+            /** Events */
+            events: components["schemas"]["AdminOrderEvent"][];
+            /** Other Open Order Code */
+            other_open_order_code?: string | null;
+            /** Emails */
+            emails?: components["schemas"]["AdminOrderEmail"][] | null;
+            /**
+             * Emails Lookup Failed
+             * @default false
+             */
+            emails_lookup_failed: boolean;
+        };
         /** AdminEntitlementEvent */
         AdminEntitlementEvent: {
             /** Entitlement Id */
@@ -16292,6 +16388,77 @@ export interface components {
             listening_seconds?: number | null;
         } & {
             [key: string]: unknown;
+        };
+        /** AdminOrderEmail */
+        AdminOrderEmail: {
+            /** Template */
+            template: string;
+            /** Status */
+            status: string;
+            /** Attempts */
+            attempts: number;
+            /** Last Error Code */
+            last_error_code?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Sent At */
+            sent_at?: string | null;
+            /** Next Attempt At */
+            next_attempt_at?: string | null;
+        };
+        /** AdminOrderEvent */
+        AdminOrderEvent: {
+            /** At */
+            at?: string | null;
+            /** Action */
+            action?: string | null;
+            /** From Status */
+            from_status?: string | null;
+            /** To Status */
+            to_status?: string | null;
+            /** Actor Kind */
+            actor_kind?: string | null;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Note */
+            note?: string | null;
+        };
+        /** AdminOrderProduct */
+        AdminOrderProduct: {
+            /** Slug */
+            slug?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Short Title */
+            short_title?: string | null;
+        };
+        /** AdminOrderTransfer */
+        AdminOrderTransfer: {
+            /** Bank Bin */
+            bank_bin?: string | null;
+            /** Bank Name */
+            bank_name?: string | null;
+            /** Account No */
+            account_no: string;
+            /** Account Name */
+            account_name?: string | null;
+            /** Amount Vnd */
+            amount_vnd: number;
+            /** Memo */
+            memo?: string | null;
+            /** Vietqr Payload */
+            vietqr_payload?: string | null;
+            /** Qr Image Url */
+            qr_image_url?: string | null;
+        };
+        /** AdminOrderUser */
+        AdminOrderUser: {
+            /** Id */
+            id: string;
+            /** Email */
+            email?: string | null;
+            /** Display Name */
+            display_name?: string | null;
         };
         /** AdminOverviewOut */
         AdminOverviewOut: {
@@ -33238,7 +33405,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminEnrollmentOrderCountsResponse"];
                 };
             };
             /** @description Validation Error */
@@ -33271,7 +33438,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminEnrollmentOrderDetailResponse"];
                 };
             };
             /** @description Validation Error */
