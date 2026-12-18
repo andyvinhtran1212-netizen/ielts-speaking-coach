@@ -119,6 +119,33 @@ function NextLesson({ lesson }: { lesson: NonNullable<Today['nextLesson']> }) {
   );
 }
 
+function FirstDay({ lesson }: { lesson: NonNullable<Today['nextLesson']> }) {
+  const parts = [
+    lesson.stageNo ? `Chặng ${lesson.stageNo}` : null,
+    lesson.lessonNo && lesson.lessonCount ? `Bài ${lesson.lessonNo} trên ${lesson.lessonCount}` : null,
+  ].filter(Boolean);
+  const facts = [
+    minutesCopy(lesson.videoSeconds) ? `Video ${minutesCopy(lesson.videoSeconds)}` : null,
+    lesson.practiceItems ? `${lesson.practiceItems} câu luyện` : null,
+  ].filter(Boolean);
+  const cta = lesson.lessonNo ? `Bắt đầu bài ${lesson.lessonNo}` : 'Bắt đầu bài';
+  return (
+    <Section title="Bài đầu tiên">
+      {lesson.courseName ? <p className={styles.meta}>Khoá {lesson.courseName} đã mở.</p> : null}
+      {parts.length ? <p className={styles.meta}>{parts.join(' · ')}</p> : null}
+      <p className={styles.itemTitle}>{lesson.title}</p>
+      {facts.length ? <p className={styles.meta}>{facts.join(' · ')}</p> : null}
+      <div className={styles.actions}>
+        <Button href={lesson.href} variant="primary">{cta}</Button>
+      </div>
+      <p className={styles.meta}>
+        Thứ tự trong lộ trình là gợi ý; bạn mở được mọi bài của khoá.
+        {COURSE ? <> <a className={styles.link} href={COURSE}>Xem cả lộ trình</a></> : null}
+      </p>
+    </Section>
+  );
+}
+
 function Assigned({ today, opening, onOpen }: {
   today: Today; opening: string | null; onOpen: (row: ClassRow) => void;
 }) {
@@ -495,21 +522,24 @@ export function TodayV2({ accountId }: { accountId: string }) {
     );
   } else {
     const t = today as Today;
-    const learning = t.state === 'learning' || t.state === 'first_day';
+    const firstDay = t.state === 'first_day';
+    const inCourse = t.state === 'learning' || firstDay;
     const goal = goalCopy(t.goal);
     body = (
       <>
         <header className={styles.header}>
-          <h1 className={styles.heading}>{learning ? headingCopy(t.name, todayCount(t)) : `Chào ${t.name || 'bạn'}.`}</h1>
+          <h1 className={styles.heading}>{inCourse ? headingCopy(t.name, todayCount(t)) : `Chào ${t.name || 'bạn'}.`}</h1>
           {goal ? (
             PROGRESS ? <a className={styles.link} href={PROGRESS}>{goal}</a> : <p className={styles.meta}>{goal}</p>
           ) : null}
         </header>
-        {learning ? (
+        {inCourse ? (
           <>
             <Banner today={t} />
-            {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
-            {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
+            {t.nextLesson ? (
+              firstDay ? <FirstDay lesson={t.nextLesson} /> : <NextLesson lesson={t.nextLesson} />
+            ) : null}
+            {!t.nextLesson && !firstDay && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
             <NewResults today={t} onRendered={markSeen} />
