@@ -32,8 +32,10 @@ import { PageState } from '@/components/ui/page-state';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { openClassAssignment } from '@/lib/class-assignment-open';
+import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
 import { assignmentAction, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 import {
+  accessBannerView,
   assignedRows,
   creditRows,
   emptyDay,
@@ -276,6 +278,7 @@ function RepeatError({ today }: { today: Today }) {
 }
 
 function Banner({ today }: { today: Today }) {
+  if (today.degraded.has('access')) return null;
   if (today.banner === 'out_of_credits') {
     // G07-T27's CreditsEmptyNotice is not on staging yet: the G03 Notice with its words.
     return (
@@ -285,21 +288,22 @@ function Banner({ today }: { today: Today }) {
       </Notice>
     );
   }
-  if (today.banner === 'expiring') {
-    return (
-      <Notice kind="warning" title="Khoá học của bạn sắp hết hạn." live="none">
-        Đăng ký lại trước ngày hết hạn để giữ tiến độ và lượt chấm.
-      </Notice>
-    );
-  }
-  if (today.banner === 'expired') {
-    return (
-      <Notice kind="warning" title="Khoá học của bạn đã hết hạn." live="none">
-        Đăng ký lại để học tiếp bài trong lộ trình.
-      </Notice>
-    );
-  }
-  return null;
+  const view = accessBannerView(today);
+  if (!view) return null;
+  return (
+    <Notice
+      kind="warning"
+      title={view.headline}
+      live="none"
+      action={view.renewHref ? (
+        <Button href={view.renewHref} variant="secondary" size="sm">
+          {COURSE_ACCESS_ACTIONS.renew}
+        </Button>
+      ) : undefined}
+    >
+      {view.body}
+    </Notice>
+  );
 }
 
 function EmptyDay({ today }: { today: Today }) {
@@ -515,6 +519,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
           </>
         ) : (
           <>
+            <Banner today={t} />
             {/* A failed class read falls back to an empty class on the server, so
                 the state can read no_course for a class learner: the block's own
                 warning shows first, never a bare "no course" (FR-026). */}
