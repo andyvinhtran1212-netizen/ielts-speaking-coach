@@ -100,8 +100,10 @@ describe('incident routes', () => {
   it('the three old pages redirect only under ADMIN_FRAME_V2; /admin/feedback stays', () => {
     const helper = read('lib/admin-frame-redirect.ts');
     assert.match(helper, /process\.env\.ADMIN_FRAME_V2 !== '1'/);
+    // TESTPOLICY-0057 / BACKEND-5XX-BY-ROUTE-1 (D-295): retired `/admin/error-logs` page.tsx
+    // source-string check (`keep={level}`); verified behaviorally in
+    // `frontend/tests/react/admin-overview-backend-5xx.test.tsx` (see docs/TEST_INVARIANT_LEDGER.md).
     for (const [page, route] of [
-      ['app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx', '/admin/error-logs'],
       ['app/(authed-admin-system)/admin/system/alerts/page.tsx', '/admin/system/alerts'],
       ['app/(authed-admin-system)/admin/system/page.tsx', '/admin/system'],
     ]) assert.ok(read(page).includes(`redirectUnderAdminFrameV2('${route}')`), page);

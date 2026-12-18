@@ -22,6 +22,7 @@ Fail-soft contract — logging must NEVER escalate:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import json
 import os
@@ -1022,6 +1023,232 @@ async def gate_f_legacy_active_session_drain(
     }
 
 
+_BACKEND_5XX_PAGE_SIZE = 1000
+_BACKEND_5XX_MAX_PAGES = 5
+_BACKEND_5XX_MAX_ROWS = _BACKEND_5XX_PAGE_SIZE * _BACKEND_5XX_MAX_PAGES
+_UNMATCHED_ROUTE = "<unmatched-route>"
+_NON_LEARNER_PREFIXES = (
+    "/admin",
+    "/instructor",
+    "/api/admin",
+    "/internal",
+    "/health",
+)
+
+
+def is_learner_route(url: str | None) -> bool:
+    """Return True when a backend route template is classified as learner-facing.
+
+    Uses exclusion-based classification: every non-empty URL template EXCEPT
+    ``<unmatched-route>`` and routes under ``/admin``, ``/instructor``,
+    ``/api/admin``, ``/internal``, or ``/health`` is treated as a learner route.
+    Note: this intentionally classifies ``/api/error-logs`` and public routes as
+    learner routes, biasing toward over-reporting rather than missing a learner
+    outage.
+    """
+    if not isinstance(url, str):
+        return False
+    cleaned = url.strip().split("?", 1)[0]
+    if not cleaned or cleaned == _UNMATCHED_ROUTE:
+        return False
+    for prefix in _NON_LEARNER_PREFIXES:
+        if cleaned == prefix or cleaned.startswith(f"{prefix}/"):
+            return False
+    return True
+
+
+def _parse_iso_utc(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _compute_backend_5xx_24h(now: datetime) -> dict:
+    iso_24h = (now - timedelta(hours=24)).isoformat()
+    cutoff_1h = now - timedelta(hours=1)
+    sampled_rows: list[dict] = []
+    total_matching: int | None = None
+    truncated = False
+
+    try:
+        for page_idx in range(_BACKEND_5XX_MAX_PAGES):
+            start = page_idx * _BACKEND_5XX_PAGE_SIZE
+            end = start + _BACKEND_5XX_PAGE_SIZE - 1
+            select_kw = {"count": "exact"} if page_idx == 0 else {}
+            res = (
+                supabase_admin.table("error_logs")
+                .select("url, extra, occurred_at, level", **select_kw)
+                .eq("source", "backend")
+                .eq("level", "error")
+                .gte("occurred_at", iso_24h)
+                .order("occurred_at", desc=True)
+                .range(start, end)
+                .execute()
+            )
+            if page_idx == 0 and res.count is not None:
+                total_matching = int(res.count)
+            page_data = res.data or []
+            sampled_rows.extend(page_data)
+            if len(page_data) < _BACKEND_5XX_PAGE_SIZE:
+                break
+
+        if total_matching is not None:
+            truncated = total_matching > _BACKEND_5XX_MAX_ROWS
+        elif len(sampled_rows) >= _BACKEND_5XX_MAX_ROWS:
+            probe = (
+                supabase_admin.table("error_logs")
+                .select("url")
+                .eq("source", "backend")
+                .eq("level", "error")
+                .gte("occurred_at", iso_24h)
+                .order("occurred_at", desc=True)
+                .range(_BACKEND_5XX_MAX_ROWS, _BACKEND_5XX_MAX_ROWS)
+                .execute()
+            )
+            truncated = bool(probe.data)
+    except Exception as exc:
+        logger.warning("Failed to aggregate backend_5xx_24h stats: %s", exc)
+        return {
+            "routes_affected": None,
+            "severity": "none",
+            "top_routes": [],
+            "truncated": False,
+            "lookup_failed": True,
+        }
+
+    groups: dict[tuple[str, str], dict] = {}
+    route_minutes: dict[str, set[tuple[int, int, int, int, int]]] = {}
+    route_minutes_1h: dict[str, set[tuple[int, int, int, int, int]]] = {}
+
+    for row in sampled_rows:
+        if not isinstance(row, dict) or row.get("level") != "error":
+            continue
+        raw_url = row.get("url")
+        url = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else _UNMATCHED_ROUTE
+        extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
+        raw_code = extra.get("error_code")
+        error_code = (
+            raw_code.strip()
+            if isinstance(raw_code, str) and raw_code.strip()
+            else "unhandled"
+        )
+        raw_status = extra.get("status_code")
+        status_code = (
+            int(raw_status)
+            if isinstance(raw_status, int) and not isinstance(raw_status, bool)
+            else (500 if error_code == "unhandled" else None)
+        )
+
+        occurred_raw = row.get("occurred_at")
+        occurred_str = occurred_raw if isinstance(occurred_raw, str) and occurred_raw else None
+        dt_utc = _parse_iso_utc(occurred_str)
+        minute_key = (
+            (dt_utc.year, dt_utc.month, dt_utc.day, dt_utc.hour, dt_utc.minute)
+            if dt_utc is not None
+            else None
+        )
+
+        key = (url, error_code)
+        group = groups.get(key)
+        if group is None:
+            group = {
+                "url": url,
+                "error_code": error_code,
+                "status_code": status_code,
+                "is_learner": is_learner_route(url),
+                "rows": 0,
+                "minute_buckets": set(),
+                "first_at": occurred_str,
+                "last_at": occurred_str,
+                "_first_dt": dt_utc,
+                "_last_dt": dt_utc,
+            }
+            groups[key] = group
+        group["rows"] += 1
+        if group["status_code"] is None and status_code is not None:
+            group["status_code"] = status_code
+        if minute_key is not None:
+            group["minute_buckets"].add(minute_key)
+            route_minutes.setdefault(url, set()).add(minute_key)
+            if dt_utc is not None and dt_utc >= cutoff_1h:
+                route_minutes_1h.setdefault(url, set()).add(minute_key)
+        else:
+            route_minutes.setdefault(url, set())
+
+        if dt_utc is not None:
+            if group["_first_dt"] is None or dt_utc < group["_first_dt"]:
+                group["_first_dt"] = dt_utc
+                group["first_at"] = occurred_str
+            if group["_last_dt"] is None or dt_utc > group["_last_dt"]:
+                group["_last_dt"] = dt_utc
+                group["last_at"] = occurred_str
+                if status_code is not None:
+                    group["status_code"] = status_code
+
+    routes_affected = len(route_minutes)
+    learner_danger_single = any(
+        is_learner_route(url) and len(mins) >= 10
+        for url, mins in route_minutes.items()
+    )
+    learner_routes_last_1h = sum(
+        1
+        for url, mins in route_minutes_1h.items()
+        if mins and is_learner_route(url)
+    )
+    any_warning_route = any(
+        len(mins) >= 3
+        for mins in route_minutes.values()
+    )
+
+    if learner_danger_single or learner_routes_last_1h >= 3:
+        severity = "danger"
+    elif any_warning_route:
+        severity = "warning"
+    else:
+        severity = "none"
+
+    ranked_groups = sorted(
+        groups.values(),
+        key=lambda g: (
+            -len(g["minute_buckets"]),
+            -int(g["is_learner"]),
+            -g["rows"],
+            g["url"],
+            g["error_code"],
+        ),
+    )
+    top_routes = [
+        {
+            "url": g["url"],
+            "error_code": g["error_code"],
+            "status_code": g["status_code"],
+            "is_learner": g["is_learner"],
+            "rows": g["rows"],
+            "minutes": len(g["minute_buckets"]),
+            "first_at": g["first_at"],
+            "last_at": g["last_at"],
+        }
+        for g in ranked_groups[:5]
+    ]
+
+    return {
+        "routes_affected": routes_affected,
+        "severity": severity,
+        "top_routes": top_routes,
+        "truncated": truncated,
+        "lookup_failed": False,
+    }
+
+
 @_admin_router.get("/stats")
 async def error_log_stats(authorization: str | None = Header(default=None)):
     """Counts for the Tổng quan dashboard cards.
@@ -1056,12 +1283,14 @@ async def error_log_stats(authorization: str | None = Header(default=None)):
     last_7d = _count(
         supabase_admin.table("error_logs").select("id", count="exact", head=True).gte("occurred_at", iso_7d)
     )
+    backend_5xx_24h = await asyncio.to_thread(_compute_backend_5xx_24h, now)
 
     return {
-        "total":        total,
-        "undismissed":  undismissed,
-        "last_24h":     last_24h,
-        "last_7d":      last_7d,
+        "total":           total,
+        "undismissed":     undismissed,
+        "last_24h":        last_24h,
+        "last_7d":         last_7d,
+        "backend_5xx_24h": backend_5xx_24h,
     }
 
 

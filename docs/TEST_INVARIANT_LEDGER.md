@@ -1272,3 +1272,11 @@ Under `MOCK-EMBED-MFA-BANNER-1` (`D-171`), `frontend/app/(authed-admin-writing-q
 | Retired source regex (`grade-queue.test.mjs:125`) | Replacement (executes `normalizeBulkDelivery` + renders `<AdminWritingQueue />` in RTL) |
 |---|---|
 | `assert.match(JS, /Đã trả \$\{result\.delivered\.length\} bài; \$\{result\.skipped\.length\} bài bị backend bỏ qua/)` | `frontend/tests/grade-queue.test.mjs` retains `Q.normalizeBulkDelivery` partial-success and count-mismatch checks, and `frontend/tests/react/admin-writing-queue-copy.test.tsx` renders `<AdminWritingQueue />`, executes bulk delivery with `{ delivered: ['essay-1'], skipped: [{ id: 'essay-2' }] }`, and asserts the rendered banner `'Đã trả 1 bài; 1 bài bị hệ thống bỏ qua vì không còn ở trạng thái đã duyệt.'` |
+
+## Admin Error Logs `ADMIN_FRAME_V2` redirect behavioral replacement — 2026-12-18 (BACKEND-5XX-BY-ROUTE-1 / D-295)
+
+Under `BACKEND-5XX-BY-ROUTE-1` (`D-295`), `frontend/app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx` accepts Next 16 `searchParams` and forwards `keep = { level }` (never `source`) to `redirectUnderAdminFrameV2('/admin/error-logs', { level })`. Per `TESTPOLICY-0057`, the zero-arg `includes("redirectUnderAdminFrameV2('/admin/error-logs')")` source-string check in `frontend/tests/admin-incidents-model.test.mjs:104` was retired and replaced by executable Vitest behavioral assertions in `frontend/tests/react/admin-overview-backend-5xx.test.tsx`:
+
+| Retired source check (`admin-incidents-model.test.mjs:104`) | Replacement (executes `AdminErrorLogsPage` directly in Vitest) |
+|---|---|
+| `read('app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx').includes("redirectUnderAdminFrameV2('/admin/error-logs')")` | `frontend/tests/react/admin-overview-backend-5xx.test.tsx` calls `AdminErrorLogsPage({ searchParams })` with `ADMIN_FRAME_V2` off (asserting zero redirect and `active="error-logs"`) and with `ADMIN_FRAME_V2='1'` (asserting `?source=backend&level=error` redirects to `/admin/incidents?source=errors&level=error`, preserving `source=errors` and dropping invalid `level` values) |

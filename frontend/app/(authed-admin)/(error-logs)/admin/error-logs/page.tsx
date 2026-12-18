@@ -10,8 +10,15 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function AdminErrorLogsPage() {
-  redirectUnderAdminFrameV2('/admin/error-logs');
+export default async function AdminErrorLogsPage({ searchParams }: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+} = {}) {
+  const params = searchParams ? await searchParams : {};
+  const rawLevel = typeof params.level === 'string' ? params.level : undefined;
+  const level = rawLevel === 'error' || rawLevel === 'warning' || rawLevel === 'info'
+    ? rawLevel
+    : undefined;
+  redirectUnderAdminFrameV2('/admin/error-logs', { level });
   return (
     <aver-admin-chrome active="error-logs">
       <AdminAccessGate>

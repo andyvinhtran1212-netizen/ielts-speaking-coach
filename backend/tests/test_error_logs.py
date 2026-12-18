@@ -521,7 +521,320 @@ class TestStats:
         r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
         assert r.status_code == 200
         stats = r.json()
-        assert stats == {"total": 0, "undismissed": 0, "last_24h": 0, "last_7d": 0}
+        assert stats == {
+            "total": 0,
+            "undismissed": 0,
+            "last_24h": 0,
+            "last_7d": 0,
+            "backend_5xx_24h": {
+                "routes_affected": 0,
+                "severity": "none",
+                "top_routes": [],
+                "truncated": False,
+                "lookup_failed": False,
+            },
+        }
+
+
+class TestBackend5xxByRoute:
+    def test_is_learner_route_exclusion_contract(self):
+        from routers.error_logs import is_learner_route
+
+        assert is_learner_route.__doc__ is not None
+        assert "/api/error-logs" in is_learner_route.__doc__
+
+        for learner_url in (
+            "/reading/tests",
+            "/api/reading/tests/{test_id}",
+            "/listening/tests",
+            "/writing/practice",
+            "/practice",
+            "/sessions/{session_id}",
+            "/api/error-logs",
+            "/",
+        ):
+            assert is_learner_route(learner_url) is True, learner_url
+
+        for non_learner_url in (
+            "/admin",
+            "/admin/cohorts",
+            "/instructor",
+            "/instructor/queue",
+            "/api/admin",
+            "/api/admin/users",
+            "/internal",
+            "/internal/cron",
+            "/health",
+            "/health/ready",
+            "<unmatched-route>",
+            "",
+            "   ",
+            None,
+        ):
+            assert is_learner_route(non_learner_url) is False, non_learner_url
+
+    def test_excludes_warning_frontend_and_rows_older_than_24h(self, client, fake_db):
+        now = datetime.now(timezone.utc)
+        for minute in range(12):
+            ts = (now - timedelta(minutes=minute)).isoformat()
+            # Intentional 503 feature gate logs level='warning' -> excluded.
+            _seed(
+                fake_db,
+                source="backend",
+                level="warning",
+                url="/api/reading/tests",
+                extra={"status_code": 503, "error_code": "feature_disabled"},
+                occurred_at=ts,
+            )
+            # Frontend errors -> excluded.
+            _seed(
+                fake_db,
+                source="frontend",
+                level="error",
+                url="/reading/tests",
+                occurred_at=ts,
+            )
+        # Backend 5xx older than 24h -> excluded.
+        _seed(
+            fake_db,
+            source="backend",
+            level="error",
+            url="/api/reading/tests",
+            extra={"status_code": 503, "error_code": "cambridge_unavailable"},
+            occurred_at=(now - timedelta(hours=25)).isoformat(),
+        )
+
+        r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        assert r.status_code == 200
+        b5xx = r.json()["backend_5xx_24h"]
+        assert b5xx["routes_affected"] == 0
+        assert b5xx["severity"] == "none"
+        assert b5xx["top_routes"] == []
+        assert b5xx["lookup_failed"] is False
+
+    def test_groups_unhandled_500_and_counts_distinct_minutes(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=10, microsecond=0)
+        # 5 sampled rows within only 2 distinct minutes, missing extra/error_code.
+        for sec in (5, 15, 25):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url="/api/writing/submit",
+                extra=None,
+                occurred_at=(now - timedelta(minutes=10)).replace(second=sec).isoformat(),
+            )
+        for sec in (10, 40):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url="/api/writing/submit",
+                extra={"handled": False},
+                occurred_at=(now - timedelta(minutes=5)).replace(second=sec).isoformat(),
+            )
+
+        r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        assert r.status_code == 200
+        b5xx = r.json()["backend_5xx_24h"]
+        assert b5xx["routes_affected"] == 1
+        assert b5xx["severity"] == "none"
+        assert len(b5xx["top_routes"]) == 1
+        top = b5xx["top_routes"][0]
+        assert top["url"] == "/api/writing/submit"
+        assert top["error_code"] == "unhandled"
+        assert top["status_code"] == 500
+        assert top["rows"] == 5
+        assert top["minutes"] == 2
+        assert top["is_learner"] is True
+
+    def test_unmatched_route_never_escalates_to_learner_danger(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        # 12 distinct minutes on <unmatched-route> -> capped at warning, never danger.
+        for minute in range(12):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url="<unmatched-route>",
+                extra=None,
+                occurred_at=(now - timedelta(minutes=minute)).isoformat(),
+            )
+
+        r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        b5xx = r.json()["backend_5xx_24h"]
+        assert b5xx["severity"] == "warning"
+        assert b5xx["top_routes"][0]["is_learner"] is False
+
+        # 2 learner routes + <unmatched-route> in 1h (1 minute each) must NOT hit >=3 learner routes danger.
+        fake_db.tables["error_logs"].clear()
+        for url in ("/api/reading/tests", "/api/listening/tests", "<unmatched-route>"):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url=url,
+                extra={"status_code": 503, "error_code": "upstream_down"},
+                occurred_at=(now - timedelta(minutes=5)).isoformat(),
+            )
+        r2 = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        assert r2.json()["backend_5xx_24h"]["severity"] == "none"
+
+    def test_learner_route_3_minutes_warning_and_10_minutes_danger(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        for minute in range(3):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url="/reading/tests",
+                extra={"status_code": 503, "error_code": "cambridge_unavailable"},
+                occurred_at=(now - timedelta(hours=3, minutes=minute)).isoformat(),
+            )
+
+        r_warn = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        assert r_warn.json()["backend_5xx_24h"]["severity"] == "warning"
+
+        for minute in range(3, 10):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url="/reading/tests",
+                extra={"status_code": 503, "error_code": "cambridge_unavailable"},
+                occurred_at=(now - timedelta(hours=3, minutes=minute)).isoformat(),
+            )
+
+        r_danger = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        b5xx = r_danger.json()["backend_5xx_24h"]
+        assert b5xx["severity"] == "danger"
+        assert b5xx["top_routes"][0]["minutes"] == 10
+
+    def test_three_learner_routes_in_last_hour_is_danger(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        # Outside 1h window (2h ago): 3 routes x 1 minute each -> none.
+        for idx in range(3):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url=f"/api/learner/route-{idx}",
+                extra={"status_code": 500, "error_code": "db_err"},
+                occurred_at=(now - timedelta(hours=2, minutes=idx)).isoformat(),
+            )
+        assert client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH).json()["backend_5xx_24h"]["severity"] == "none"
+
+        # Inside 1h window (20m ago): 3 learner routes x 1 minute each -> danger.
+        fake_db.tables["error_logs"].clear()
+        for idx in range(3):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url=f"/api/learner/route-{idx}",
+                extra={"status_code": 500, "error_code": "db_err"},
+                occurred_at=(now - timedelta(minutes=20 + idx)).isoformat(),
+            )
+        b5xx = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH).json()["backend_5xx_24h"]
+        assert b5xx["routes_affected"] == 3
+        assert b5xx["severity"] == "danger"
+
+    def test_six_learner_routes_1_min_each_in_same_hour_danger_even_with_top_5_cut(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        # Also seed 5 admin routes with 4 minutes each (6h ago) so none of the 1-minute
+        # learner routes even appear in top_routes[:5], proving thresholds run BEFORE top-5 slice!
+        for admin_idx in range(5):
+            for minute in range(4):
+                _seed(
+                    fake_db,
+                    source="backend",
+                    level="error",
+                    url=f"/admin/heavy-{admin_idx}",
+                    extra={"status_code": 500, "error_code": "admin_err"},
+                    occurred_at=(now - timedelta(hours=6, minutes=minute)).isoformat(),
+                )
+        for learner_idx in range(6):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url=f"/reading/route-{learner_idx}",
+                extra={"status_code": 503, "error_code": "cambridge_503"},
+                occurred_at=(now - timedelta(minutes=10)).isoformat(),
+            )
+
+        b5xx = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH).json()["backend_5xx_24h"]
+        assert len(b5xx["top_routes"]) == 5
+        assert all(item["url"].startswith("/admin/") for item in b5xx["top_routes"])
+        assert b5xx["routes_affected"] == 11
+        assert b5xx["severity"] == "danger"
+
+    def test_admin_route_at_10_plus_minutes_capped_at_warning(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        for url in ("/admin/cohorts", "/instructor/queue", "/api/admin/users"):
+            for minute in range(12):
+                _seed(
+                    fake_db,
+                    source="backend",
+                    level="error",
+                    url=url,
+                    extra={"status_code": 500, "error_code": "internal_error"},
+                    occurred_at=(now - timedelta(minutes=minute)).isoformat(),
+                )
+
+        b5xx = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH).json()["backend_5xx_24h"]
+        assert b5xx["routes_affected"] == 3
+        assert b5xx["severity"] == "warning"
+
+    def test_pagination_5001_rows_sets_truncated_true(self, client, fake_db):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        ts = (now - timedelta(minutes=5)).isoformat()
+        for _ in range(5000):
+            _seed(
+                fake_db,
+                source="backend",
+                level="error",
+                url="/reading/tests",
+                extra={"status_code": 503, "error_code": "cambridge_unavailable"},
+                occurred_at=ts,
+            )
+
+        b5xx_exact = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH).json()["backend_5xx_24h"]
+        assert b5xx_exact["truncated"] is False
+        assert b5xx_exact["top_routes"][0]["rows"] == 5000
+
+        _seed(
+            fake_db,
+            source="backend",
+            level="error",
+            url="/reading/tests",
+            extra={"status_code": 503, "error_code": "cambridge_unavailable"},
+            occurred_at=ts,
+        )
+        b5xx_trunc = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH).json()["backend_5xx_24h"]
+        assert b5xx_trunc["truncated"] is True
+        assert b5xx_trunc["top_routes"][0]["rows"] == 5000
+
+    def test_lookup_failed_on_db_error_never_returns_zero(self, client, fake_db, monkeypatch):
+        orig_execute = _TableQuery.execute
+
+        def _flaky_execute(query_self):
+            if not query_self._head and query_self._mode == "select":
+                raise RuntimeError("simulated postgrest timeout")
+            return orig_execute(query_self)
+
+        monkeypatch.setattr(_TableQuery, "execute", _flaky_execute)
+        r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["total"] == 0
+        assert body["backend_5xx_24h"] == {
+            "routes_affected": None,
+            "severity": "none",
+            "top_routes": [],
+            "truncated": False,
+            "lookup_failed": True,
+        }
 
 
 # ── Dogfood test endpoint ────────────────────────────────────────────
