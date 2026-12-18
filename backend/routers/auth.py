@@ -749,15 +749,17 @@ def _record_claim_followups_locked(user_id: str, code_id: str, student_id: str |
         try:
             from services.class_assignment_service import backfill_late_joiner
 
+            reasons: list[str] = []
             outcome = backfill_late_joiner(
                 db,
                 str(cohort_id),
                 [str(student_id)],
+                failure_reasons=reasons,
             )
             if outcome.get("backfill_failed"):
                 logger.warning(
-                    "[auth] cohort give backfill reported failure student=%s cohort=%s",
-                    student_id, cohort_id,
+                    "[auth] cohort give backfill failed student=%s cohort=%s: %s",
+                    student_id, cohort_id, ",".join(reasons) or "unknown",
                 )
         except Exception as e:
             logger.warning(

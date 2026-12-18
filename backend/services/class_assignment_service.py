@@ -337,12 +337,22 @@ def _is_late_joiner_class_assignment_eligible(
     return anchor_dt is not None and anchor_dt >= (now_dt - LATE_JOINER_UNDATED_WINDOW)
 
 
+def _backfill_error_tag(exc: Exception) -> str:
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, dict):
+        code = detail.get("code")
+        if isinstance(code, str) and code.strip():
+            return code.strip()
+    return exc.__class__.__name__
+
+
 def backfill_late_joiner(
     db,
     cohort_id: str,
     student_ids: Any,
     *,
     now: Optional[datetime] = None,
+    failure_reasons: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Backfill open Writing gives and open class-ledger assignments for late joiners.
 
@@ -379,9 +389,12 @@ def backfill_late_joiner(
                 )
                 backfilled += int((w_out or {}).get("created_count") or 0)
             except Exception as exc:  # noqa: BLE001
+                tag = _backfill_error_tag(exc)
+                if failure_reasons is not None:
+                    failure_reasons.append(tag)
                 logger.warning(
                     "[late-joiner] writing backfill failed cohort=%s student=%s: %s",
-                    cohort_str, sid, exc.__class__.__name__,
+                    cohort_str, sid, tag,
                 )
                 failed = True
 
@@ -396,9 +409,12 @@ def backfill_late_joiner(
             or []
         )
     except Exception as exc:  # noqa: BLE001
+        tag = _backfill_error_tag(exc)
+        if failure_reasons is not None:
+            failure_reasons.append(tag)
         logger.warning(
             "[late-joiner] class_assignments read failed cohort=%s: %s",
-            cohort_str, exc.__class__.__name__,
+            cohort_str, tag,
         )
         return {
             "backfilled": backfilled,
@@ -417,9 +433,12 @@ def backfill_late_joiner(
             )
             backfilled += int((c_out or {}).get("added") or 0)
         except Exception as exc:  # noqa: BLE001
+            tag = _backfill_error_tag(exc)
+            if failure_reasons is not None:
+                failure_reasons.append(tag)
             logger.warning(
                 "[late-joiner] assignment backfill failed cohort=%s assignment=%s: %s",
-                cohort_str, row.get("id"), exc.__class__.__name__,
+                cohort_str, row.get("id"), tag,
             )
             failed = True
 
