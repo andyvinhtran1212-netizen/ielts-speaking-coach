@@ -2,16 +2,24 @@
 // safe Markdown text; the video plays only when the API says so and nothing is ever saved; a way on to the
 // course page; a signed-in learner who already has the course is sent to the lesson page, and a failed or
 // foreign link read keeps the preview.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { PreviewPage } from '@/app/(public-commerce)/courses/[slug]/preview/[lessonCode]/preview-page';
-import type { PreviewLesson } from '@/lib/commerce-types';
-
 const auth = vi.hoisted(() => ({ current: { status: 'signed-out', user: null } as { status: string; user: { id: string } | null } }));
-vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.current }));
 const href = vi.hoisted(() => ({ read: vi.fn() }));
+const commerceApi = vi.hoisted(() => ({ getPreviewLesson: vi.fn(), getCourse: vi.fn() }));
+vi.mock('server-only', () => ({}));
+vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.current }));
 vi.mock('@/lib/commerce-client', () => ({ fetchPreviewLearnerHref: href.read }));
+vi.mock('@/lib/commerce-api', () => commerceApi);
+
+import PreviewLessonPage, { generateMetadata } from '@/app/(public-commerce)/courses/[slug]/preview/[lessonCode]/page';
+import { PreviewPage } from '@/app/(public-commerce)/courses/[slug]/preview/[lessonCode]/preview-page';
+import { courseRowLabel } from '@/lib/commerce-model.mjs';
+import type { CourseDetail, PreviewLesson } from '@/lib/commerce-types';
+import openCourse from '../fixtures/commerce/course-detail-open.json';
+
+const OPEN_COURSE = openCourse as unknown as CourseDetail;
 
 const BODY = '## Mở đầu\nĐoạn một.\n\n<script>window.pwned=1</script>\n';
 const LESSON: PreviewLesson = {
@@ -21,15 +29,23 @@ const LESSON: PreviewLesson = {
 
 const replace = vi.fn();
 beforeEach(() => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
   auth.current = { status: 'signed-out', user: null };
   href.read.mockReset();
+  commerceApi.getPreviewLesson.mockReset();
+  commerceApi.getCourse.mockReset();
   replace.mockReset();
   Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, replace, origin: 'http://localhost' } });
   Object.defineProperty(window, 'api', { configurable: true, value: { patchWith: vi.fn(), patch: vi.fn(), getWith: vi.fn() } });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 
-const mount = (lesson: PreviewLesson = LESSON) => render(<PreviewPage slug="khoa-a" lessonCode="B02" lesson={lesson} />);
+const mount = (lesson: PreviewLesson = LESSON, course: CourseDetail | null = null) => (
+  render(<PreviewPage slug="khoa-a" lessonCode="B02" lesson={lesson} course={course} />)
+);
 
 it('draws the preview: title, stage, safe text and one way on to the course page', () => {
   mount();
@@ -82,4 +98,79 @@ it('a signed-in visitor without the course, or a failed read, keeps the preview'
   await waitFor(() => expect(href.read).toHaveBeenCalledTimes(2));
   expect(replace).not.toHaveBeenCalled();
   expect(screen.getByRole('heading', { level: 1, name: 'Thì quá khứ' })).toBeTruthy();
+});
+
+it('D-287: guest on open course sees primary enroll CTA with price + login->enroll href, secondary "Xem khoá học", and course title in breadcrumb', () => {
+  mount(LESSON, OPEN_COURSE);
+  const crumb = within(screen.getByRole('navigation', { name: 'Vị trí trang' }));
+  expect(crumb.getByRole('link', { name: OPEN_COURSE.title }).getAttribute('href')).toBe('/courses/khoa-a');
+  expect(crumb.queryByText('Khoá học này')).toBeNull();
+
+  const cta = within(screen.getByRole('complementary', { name: 'Học tiếp khoá này' }));
+  const enrollLink = cta.getByRole('link', { name: 'Đăng ký khoá này · 1.200.000 đ' });
+  expect(enrollLink.getAttribute('href')).toBe('/login?next=%2Fcourses%2Fkhoa-a%2Fenroll');
+  expect(cta.getByRole('link', { name: 'Xem khoá học' }).getAttribute('href')).toBe('/courses/khoa-a');
+});
+
+it('D-287: signed-in or loading auth on open course hides enroll CTA and keeps primary "Xem khoá học" + course title breadcrumb', async () => {
+  auth.current = { status: 'initial-loading', user: null };
+  const view = mount(LESSON, OPEN_COURSE);
+  expect(screen.queryByRole('link', { name: /Đăng ký khoá này/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Xem khoá học' }).getAttribute('href')).toBe('/courses/khoa-a');
+  expect(within(screen.getByRole('navigation', { name: 'Vị trí trang' })).getByRole('link', { name: OPEN_COURSE.title })).toBeTruthy();
+
+  auth.current = { status: 'signed-in', user: { id: 'u1' } };
+  href.read.mockResolvedValueOnce(null);
+  view.rerender(<PreviewPage slug="khoa-a" lessonCode="B02" lesson={LESSON} course={OPEN_COURSE} />);
+  await waitFor(() => expect(href.read).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('link', { name: /Đăng ký khoá này/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Xem khoá học' }).getAttribute('href')).toBe('/courses/khoa-a');
+});
+
+it.each(['coming_soon', 'closed'] as const)('D-287: non-open course (%s) shows exact courseRowLabel, keeps "Xem khoá học", and renders no enroll button or OpenAlertToggle', (courseStatus) => {
+  const nonOpen: CourseDetail = {
+    ...OPEN_COURSE,
+    status: courseStatus,
+    tuition_vnd: courseStatus === 'coming_soon' ? null : OPEN_COURSE.tuition_vnd,
+  };
+  mount(LESSON, nonOpen);
+  const cta = within(screen.getByRole('complementary', { name: 'Học tiếp khoá này' }));
+  const expectedLabel = courseRowLabel({ status: courseStatus, viewer: null });
+  expect(cta.getByText(expectedLabel)).toBeTruthy();
+  expect(cta.queryByRole('link', { name: /Đăng ký khoá này/ })).toBeNull();
+  expect(screen.queryByText(/Báo cho tôi khi mở/)).toBeNull();
+  expect(cta.getByRole('link', { name: 'Xem khoá học' }).getAttribute('href')).toBe('/courses/khoa-a');
+});
+
+it('D-287: server PreviewLessonPage catches getCourse 5xx/null (stays 200 with legacy CTA & breadcrumb) and generateMetadata never calls getCourse', async () => {
+  commerceApi.getPreviewLesson.mockResolvedValue(LESSON);
+
+  // 1) generateMetadata never calls getCourse
+  const meta = await generateMetadata({ params: Promise.resolve({ slug: 'khoa-a', lessonCode: 'B02' }) });
+  expect(meta.title).toBe('Thì quá khứ — Học thử — Aver Learning');
+  expect(commerceApi.getCourse).not.toHaveBeenCalled();
+
+  // 2) getCourse 5xx -> page stays 200, breadcrumb falls back to "Khoá học này", legacy "Xem khoá học" CTA
+  commerceApi.getCourse.mockRejectedValueOnce(new Error('backend 503 for /api/courses/khoa-a'));
+  const fallbackEl = await PreviewLessonPage({ params: Promise.resolve({ slug: 'khoa-a', lessonCode: 'B02' }) });
+  render(fallbackEl);
+  expect(within(screen.getByRole('navigation', { name: 'Vị trí trang' })).getByRole('link', { name: 'Khoá học này' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký khoá này/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Xem khoá học' }).getAttribute('href')).toBe('/courses/khoa-a');
+  cleanup();
+
+  // 3) getCourse null (404) -> does NOT call notFound(), keeps legacy CTA
+  commerceApi.getCourse.mockResolvedValueOnce(null);
+  const nullEl = await PreviewLessonPage({ params: Promise.resolve({ slug: 'khoa-a', lessonCode: 'B02' }) });
+  render(nullEl);
+  expect(within(screen.getByRole('navigation', { name: 'Vị trí trang' })).getByRole('link', { name: 'Khoá học này' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký khoá này/ })).toBeNull();
+  cleanup();
+
+  // 4) getCourse open course -> renders course title breadcrumb + guest enroll CTA
+  commerceApi.getCourse.mockResolvedValueOnce(OPEN_COURSE);
+  const okEl = await PreviewLessonPage({ params: Promise.resolve({ slug: 'khoa-a', lessonCode: 'B02' }) });
+  render(okEl);
+  expect(within(screen.getByRole('navigation', { name: 'Vị trí trang' })).getByRole('link', { name: OPEN_COURSE.title })).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Đăng ký khoá này · 1.200.000 đ' }).getAttribute('href')).toBe('/login?next=%2Fcourses%2Fkhoa-a%2Fenroll');
 });
