@@ -747,14 +747,18 @@ def _record_claim_followups_locked(user_id: str, code_id: str, student_id: str |
     # net for any row missed here.
     if student_id and cohort_id:
         try:
-            from services.cohort_assignment_service import (
-                backfill_cohort_writing_assignments,
-            )
-            backfill_cohort_writing_assignments(
+            from services.class_assignment_service import backfill_late_joiner
+
+            outcome = backfill_late_joiner(
                 db,
-                student_id=str(student_id),
-                cohort_id=str(cohort_id),
+                str(cohort_id),
+                [str(student_id)],
             )
+            if outcome.get("backfill_failed"):
+                logger.warning(
+                    "[auth] cohort give backfill reported failure student=%s cohort=%s",
+                    student_id, cohort_id,
+                )
         except Exception as e:
             logger.warning(
                 "[auth] cohort give backfill failed student=%s cohort=%s: %s",

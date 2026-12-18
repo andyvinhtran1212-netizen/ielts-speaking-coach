@@ -15,6 +15,7 @@ import {
 } from '@/lib/admin-student-search.mjs';
 import {
   buildUnsubmittedReminder,
+  formatLateJoinerAssignBanner,
   isProgressHomeworkComplete,
   latestSkillActivity,
   lessonDraft,
@@ -574,14 +575,14 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     if (!selectedStudent || busy) return;
     setBusy(true); setStudentsError('');
     try {
-      await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
+      const result = await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
       const canonical = await loadOverview(true);
       studentSearchSequence.current += 1;
       if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
       selectedStudentRowRef.current = null;
       setMemberPicker(false); setSelectedStudent(''); invalidateProgress();
       setBanner(canonical
-        ? { kind: 'success', text: 'Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.' }
+        ? (formatLateJoinerAssignBanner('Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.', result) as Banner)
         : { kind: 'error', text: 'Đã xếp lớp nhưng chưa đọc lại được sổ điểm danh chuẩn.' });
     } catch (caught) { setStudentsError(messageOf(caught)); }
     finally { setBusy(false); }
