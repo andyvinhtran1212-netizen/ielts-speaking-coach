@@ -187,6 +187,39 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
   white-space: normal;
 }
 
+.eo-reconcile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+}
+.eo-reconcile__summary {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-1);
+}
+.eo-reconcile__title {
+  margin: 0;
+  font-size: var(--av-fs-base);
+}
+.eo-reconcile__line {
+  margin: 0;
+  font-size: var(--av-fs-sm);
+  color: var(--av-text-primary);
+}
+.eo-reconcile__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--av-space-2);
+}
+.eo-reconcile__date {
+  min-width: 180px;
+}
+
 .eo-facts {
   margin: 0;
   display: grid;

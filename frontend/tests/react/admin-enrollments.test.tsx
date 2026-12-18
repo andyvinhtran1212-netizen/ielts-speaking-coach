@@ -2362,4 +2362,188 @@ describe('AdminEnrollments', () => {
       expect(screen.queryByText(/0 đơn quá hạn/)).toBeNull();
     });
   });
+
+  describe('ORDER-DAILY-RECONCILE-1 (D-281 UI & CSV)', () => {
+    it('renders "Hôm nay" summary with "chưa trừ hoàn tiền", missing received count, and today_lookup_failed warning', async () => {
+      countsState = {
+        ...countsState,
+        today: {
+          confirmed: 2,
+          tuition_vnd_sum: 5000000,
+          received_vnd_sum: 2500000,
+          received_missing: 1,
+          open: 6,
+        },
+        today_lookup_failed: false,
+      };
+      render(<AdminEnrollments />);
+      expect(await screen.findByText(/2 đơn đã xác nhận/)).toBeTruthy();
+      const todayBox = screen.getByRole('region', { name: 'Hôm nay' });
+      expect(within(todayBox).getByText(/\(1 đơn chưa ghi số tiền nhận\)/)).toBeTruthy();
+      expect(within(todayBox).getByText(/chưa trừ hoàn tiền/)).toBeTruthy();
+      expect(within(todayBox).getByText('6 đơn đang chờ')).toBeTruthy();
+
+      cleanup();
+      countsState = {
+        ...countsState,
+        today: null,
+        today_lookup_failed: true,
+      };
+      render(<AdminEnrollments />);
+      expect(await screen.findByText('⚠ Không tải được số đối soát hôm nay.')).toBeTruthy();
+      const failedBox = screen.getByRole('region', { name: 'Hôm nay' });
+      expect(within(failedBox).queryByText(/0 đơn đã xác nhận/)).toBeNull();
+    });
+
+    it('filters by Vietnam confirmation date and exports multi-page sorted BOM CSV without PII and with formula-injection protection', async () => {
+      const page1Order = makeDetail(
+        makeOrder({
+          id: 'c-late',
+          order_code: 'AVER-LATE99',
+          status: 'confirmed',
+          product: { slug: 'p1', title: '-Speaking Intensive', short_title: null },
+          tuition_vnd: 2800000,
+          received_vnd: null,
+          confirmed_at: '2026-12-18T10:15:30Z',
+          learner_note: 'ghi chu bi mat 1',
+          user: { id: 'u-p1', email: 'secret1@example.com', display_name: 'Học Viên Một' },
+        }),
+      );
+      const page2Order = makeDetail(
+        makeOrder({
+          id: 'c-mid',
+          order_code: '+AVER-MID888',
+          status: 'confirmed',
+          product: { slug: 'p2', title: '@Reading Master', short_title: null },
+          tuition_vnd: 1900000,
+          received_vnd: 1900000,
+          confirmed_at: '2026-12-18T05:00:00Z',
+          learner_note: 'ghi chu bi mat 2',
+          user: { id: 'u-p2', email: 'secret2@example.com', display_name: 'Học Viên Hai' },
+        }),
+      );
+      const page3Order = makeDetail(
+        makeOrder({
+          id: 'c-early',
+          order_code: '=AVER-EARL77',
+          status: 'confirmed',
+          product: { slug: 'p3', title: 'Writing 6.5, Online', short_title: null },
+          tuition_vnd: 2500000,
+          received_vnd: 2450000,
+          confirmed_at: '2026-12-18T01:20:05Z',
+          learner_note: 'ghi chu bi mat 3',
+          user: { id: 'u-p3', email: 'secret3@example.com', display_name: 'Học Viên Ba' },
+        }),
+      );
+
+      api.getWith.mockImplementation((path: string) => {
+        if (path === '/admin/enrollment-orders/counts') {
+          return Promise.resolve({ ...countsState });
+        }
+        if (path.startsWith('/admin/enrollment-orders?')) {
+          const qs = new URLSearchParams(path.split('?')[1] ?? '');
+          if (qs.get('confirmed_from') === '2026-12-18' && qs.get('confirmed_to') === '2026-12-18') {
+            const cur = qs.get('cursor');
+            if (!cur) return Promise.resolve({ items: [page1Order], next_cursor: 'csv-cur-2' });
+            if (cur === 'csv-cur-2') return Promise.resolve({ items: [page2Order], next_cursor: 'csv-cur-3' });
+            if (cur === 'csv-cur-3') return Promise.resolve({ items: [page3Order], next_cursor: null });
+          }
+          return Promise.resolve({ items: [detailsById[ORDER_1_ID]], next_cursor: null });
+        }
+        return Promise.reject(new Error(`Unexpected GET: ${path}`));
+      });
+
+      let capturedBlob: Blob | null = null;
+      let clickedDownloadName = '';
+      const origCreateObjectURL = URL.createObjectURL;
+      const origRevokeObjectURL = URL.revokeObjectURL;
+      URL.createObjectURL = vi.fn((obj: Blob | MediaSource) => {
+        capturedBlob = obj as Blob;
+        return 'blob:aver-test-csv';
+      });
+      URL.revokeObjectURL = vi.fn();
+      const clickSpy = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(function (this: HTMLAnchorElement) {
+          clickedDownloadName = this.download;
+        });
+
+      try {
+        render(<AdminEnrollments />);
+        await screen.findByRole('button', { name: 'AVER-AB12CD' });
+
+        fireEvent.change(screen.getByLabelText('Ngày xác nhận (giờ VN)'), {
+          target: { value: '2026-12-18' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Lọc ngày này' }));
+
+        await waitFor(() => {
+          expect(api.getWith).toHaveBeenCalledWith(
+            '/admin/enrollment-orders?limit=50&confirmed_from=2026-12-18&confirmed_to=2026-12-18',
+            undefined,
+            expect.anything(),
+          );
+        });
+        expect(screen.getByRole('button', { name: /Bỏ lọc ngày \(2026-12-18\)/ })).toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Tải CSV' }));
+        await waitFor(() => {
+          expect(capturedBlob).not.toBeNull();
+        });
+        expect(clickedDownloadName).toBe('doi-soat-don-2026-12-18.csv');
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:aver-test-csv');
+
+        const buf = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as ArrayBuffer);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsArrayBuffer(capturedBlob!);
+        });
+        const bytes = new Uint8Array(buf);
+        // UTF-8 BOM: EF BB BF
+        expect([bytes[0], bytes[1], bytes[2]]).toEqual([0xef, 0xbb, 0xbf]);
+
+        const csvText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+        expect(csvText.charCodeAt(0)).toBe(0xfeff);
+        // Strictly zero PII or learner note in CSV:
+        for (const pii of [
+          'secret1@example.com',
+          'secret2@example.com',
+          'secret3@example.com',
+          'Học Viên Một',
+          'Học Viên Hai',
+          'Học Viên Ba',
+          'ghi chu bi mat',
+        ]) {
+          expect(csvText).not.toContain(pii);
+        }
+
+        const lines = csvText.slice(1).trim().split('\r\n');
+        expect(lines).toHaveLength(4);
+        expect(lines[0]).toBe(
+          'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái',
+        );
+        // Sorted ascending by confirmed_at across all 3 pages (01:20Z -> 08:20 VN, 05:00Z -> 12:00 VN, 10:15Z -> 17:15 VN):
+        expect(lines[1]).toBe(
+          '\'=AVER-EARL77,"Writing 6.5, Online",2500000,2450000,18/12/2026 08:20:05,Đã xác nhận',
+        );
+        expect(lines[2]).toBe(
+          "'+AVER-MID888,'@Reading Master,1900000,1900000,18/12/2026 12:00:00,Đã xác nhận",
+        );
+        expect(lines[3]).toBe(
+          "AVER-LATE99,'-Speaking Intensive,2800000,,18/12/2026 17:15:30,Đã xác nhận",
+        );
+
+        // Clicking another status tab clears the date filter so status/late queries never 422.
+        fireEvent.click(filterButton(/Đã báo chuyển/i));
+        await waitFor(() => {
+          expect(screen.queryByRole('button', { name: /Bỏ lọc ngày/ })).toBeNull();
+        });
+      } finally {
+        clickSpy.mockRestore();
+        URL.createObjectURL = origCreateObjectURL;
+        URL.revokeObjectURL = origRevokeObjectURL;
+      }
+    });
+  });
 });

@@ -18,11 +18,14 @@ import {
   adminOrderErrorText,
   adminOrderSweepAlerts,
   adminOrdersQuery,
+  buildConfirmedOrdersCsv,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
+  currentVietnamDateIso,
   formatAdminDateTime,
   formatAdminVnd,
+  formatTodayReconcileSummary,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   orderEmailStatusView,
@@ -33,10 +36,12 @@ import {
   trimOrderSearch,
   validateCancelDraft,
   validateConfirmDraft,
+  validateConfirmedDateRange,
   validateRequestInfoDraft,
   type AdminOrderCounts,
   type AdminOrderDetail,
   type AdminOrderView,
+  type ConfirmedDateRange,
   type SubmittedOrderAction,
 } from '@/lib/admin-enrollments-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -101,8 +106,8 @@ function buyerEmailLabel(order: AdminOrderView): string {
   return order.user?.email || '—';
 }
 
-function queryKeyFor(filterKey: string, search: string): string {
-  return `${filterKey}::${search}`;
+function queryKeyFor(filterKey: string, search: string, confirmedDate: string | null = null): string {
+  return `${filterKey}::${search}::${confirmedDate ?? ''}`;
 }
 
 function hasUnplacedFocus(): boolean {
@@ -124,6 +129,10 @@ export function AdminEnrollments() {
   const [searchInput, setSearchInput] = useState<string>('');
   const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [reconcileDate, setReconcileDate] = useState<string>(() => currentVietnamDateIso());
+  const [appliedConfirmedDate, setAppliedConfirmedDate] = useState<string | null>(null);
+  const [reconcileError, setReconcileError] = useState<string | null>(null);
+  const [csvExporting, setCsvExporting] = useState<boolean>(false);
 
   const [counts, setCounts] = useState<AdminOrderCounts>({});
   const [countsLoading, setCountsLoading] = useState<boolean>(true);
@@ -190,6 +199,8 @@ export function AdminEnrollments() {
 
   const activeFilterRef = useRef(filterKey);
   const activeSearchRef = useRef(appliedSearch);
+  const activeConfirmedDateRef = useRef(appliedConfirmedDate);
+  const csvAbortRef = useRef<AbortController | null>(null);
   const selectedIdRef = useRef(selectedId);
   const selectionRevisionRef = useRef(0);
   const loadedQueryRef = useRef(loadedQueryKey);
@@ -198,6 +209,7 @@ export function AdminEnrollments() {
 
   activeFilterRef.current = filterKey;
   activeSearchRef.current = appliedSearch;
+  activeConfirmedDateRef.current = appliedConfirmedDate;
   selectedIdRef.current = selectedId;
   loadedQueryRef.current = loadedQueryKey;
   dialogOpenRef.current = Boolean(dialogKind && dialogOrder);
@@ -213,6 +225,8 @@ export function AdminEnrollments() {
       activeLoadDetailRef.current = null;
       loadMoreAbortRef.current?.abort();
       loadMoreAbortRef.current = null;
+      csvAbortRef.current?.abort();
+      csvAbortRef.current = null;
       verifyAbortRef.current?.abort();
       verifyAbortRef.current = null;
       activeVerifyTargetRef.current = null;
@@ -297,10 +311,20 @@ export function AdminEnrollments() {
     async (
       nextFilter: string,
       nextSearch: string,
-      opts: { signal?: AbortSignal; preserveBanner?: boolean; keepExistingRows?: boolean } = {},
+      opts: {
+        signal?: AbortSignal;
+        preserveBanner?: boolean;
+        keepExistingRows?: boolean;
+        confirmedDate?: string | null;
+      } = {},
     ): Promise<boolean> => {
       const seq = ++listSeqRef.current;
-      const key = queryKeyFor(nextFilter, nextSearch);
+      const nextConfirmedDate =
+        opts.confirmedDate !== undefined ? opts.confirmedDate : activeConfirmedDateRef.current;
+      const confirmedRange: ConfirmedDateRange | null = nextConfirmedDate
+        ? { from: nextConfirmedDate, to: nextConfirmedDate }
+        : null;
+      const key = queryKeyFor(nextFilter, nextSearch, nextConfirmedDate);
       const preserveRows = Boolean(opts.keepExistingRows) && loadedQueryRef.current === key;
       const targetPages = preserveRows ? Math.max(1, loadedPageCountRef.current) : 1;
       setListLoading(true);
@@ -324,7 +348,7 @@ export function AdminEnrollments() {
       try {
         while (pagesFetched < targetPages) {
           const res = await listEnrollmentOrders(
-            adminOrdersQuery(nextFilter, nextSearch, cursor),
+            adminOrdersQuery(nextFilter, nextSearch, cursor, undefined, confirmedRange),
             opts.signal,
           );
           if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) {
@@ -407,6 +431,7 @@ export function AdminEnrollments() {
       opts: {
         filter?: string;
         search?: string;
+        confirmedDate?: string | null;
         keepExistingRows?: boolean;
         preserveExistingBanner?: boolean;
       } = {},
@@ -421,12 +446,15 @@ export function AdminEnrollments() {
 
       const targetFilter = opts.filter ?? activeFilterRef.current;
       const targetSearch = opts.search ?? activeSearchRef.current;
+      const targetConfirmedDate =
+        opts.confirmedDate !== undefined ? opts.confirmedDate : activeConfirmedDateRef.current;
       const [countsOk, listOk] = await Promise.all([
         loadCounts(ac.signal),
         loadOrders(targetFilter, targetSearch, {
           signal: ac.signal,
           preserveBanner: true,
           keepExistingRows: opts.keepExistingRows,
+          confirmedDate: targetConfirmedDate,
         }),
       ]);
       if (workspaceListAbortRef.current === ac) {
@@ -551,13 +579,14 @@ export function AdminEnrollments() {
     void runCountsAndOrdersPass({
       filter: filterKey,
       search: appliedSearch,
+      confirmedDate: appliedConfirmedDate,
       keepExistingRows: false,
     });
     return () => {
       workspaceListAbortRef.current?.abort();
       workspaceListAbortRef.current = null;
     };
-  }, [apiReady, filterKey, appliedSearch, runCountsAndOrdersPass, writePageBanner]);
+  }, [apiReady, filterKey, appliedSearch, appliedConfirmedDate, runCountsAndOrdersPass, writePageBanner]);
 
   useEffect(() => {
     if (!apiReady || !selectedId) {
@@ -609,7 +638,12 @@ export function AdminEnrollments() {
       if (rSeq !== refreshSeqRef.current) {
         if (detailOutcome.confirmedPending && refreshDetailMetaRef.current === null) {
           const sameLoadedQuery =
-            loadedQueryRef.current === queryKeyFor(activeFilterRef.current, activeSearchRef.current);
+            loadedQueryRef.current ===
+            queryKeyFor(
+              activeFilterRef.current,
+              activeSearchRef.current,
+              activeConfirmedDateRef.current,
+            );
           void runCountsAndOrdersPass({ keepExistingRows: sameLoadedQuery });
         }
         return 'superseded';
@@ -624,7 +658,7 @@ export function AdminEnrollments() {
     [enqueueConfirmedBanner, loadDetail, runCountsAndOrdersPass],
   );
 
-  const currentQueryKey = queryKeyFor(filterKey, appliedSearch);
+  const currentQueryKey = queryKeyFor(filterKey, appliedSearch, appliedConfirmedDate);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore || listLoading || countsLoadingRef.current) return;
@@ -639,8 +673,11 @@ export function AdminEnrollments() {
       writePageBanner(null);
     }
     try {
+      const confirmedRange: ConfirmedDateRange | null = appliedConfirmedDate
+        ? { from: appliedConfirmedDate, to: appliedConfirmedDate }
+        : null;
       const res = await listEnrollmentOrders(
-        adminOrdersQuery(filterKey, appliedSearch, nextCursor),
+        adminOrdersQuery(filterKey, appliedSearch, nextCursor, undefined, confirmedRange),
         ac.signal,
       );
       if (
@@ -698,6 +735,90 @@ export function AdminEnrollments() {
     setSearchInput('');
     setSearchError(null);
     setAppliedSearch('');
+  }
+
+  function handleSelectFilterTab(nextKey: string) {
+    if (appliedConfirmedDate !== null && nextKey !== 'confirmed') {
+      setAppliedConfirmedDate(null);
+    }
+    setFilterKey(nextKey);
+  }
+
+  function handleApplyConfirmedDate() {
+    const check = validateConfirmedDateRange(reconcileDate, reconcileDate);
+    if (!check.ok) {
+      setReconcileError(check.error);
+      return;
+    }
+    setReconcileError(null);
+    if (filterKey === 'confirmed' && appliedConfirmedDate === check.from) {
+      void refreshWorkspace(selectedIdRef.current);
+      return;
+    }
+    setFilterKey('confirmed');
+    setAppliedConfirmedDate(check.from);
+  }
+
+  function handleClearConfirmedDate() {
+    setReconcileError(null);
+    setAppliedConfirmedDate(null);
+  }
+
+  async function handleDownloadCsv() {
+    if (!apiReady || csvExporting) return;
+    const check = validateConfirmedDateRange(reconcileDate, reconcileDate);
+    if (!check.ok) {
+      setReconcileError(check.error);
+      return;
+    }
+    setReconcileError(null);
+    csvAbortRef.current?.abort();
+    const ac = new AbortController();
+    csvAbortRef.current = ac;
+    setCsvExporting(true);
+    try {
+      const collected: AdminOrderView[] = [];
+      const seenIds = new Set<string>();
+      const seenCursors = new Set<string>();
+      let cursor: string | null = null;
+      const range: ConfirmedDateRange = { from: check.from, to: check.to };
+      while (true) {
+        const res = await listEnrollmentOrders(
+          adminOrdersQuery('confirmed', '', cursor, 100, range),
+          ac.signal,
+        );
+        if (!mountedRef.current || ac.signal.aborted) return;
+        for (const item of res.items) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            collected.push(item);
+          }
+        }
+        const next = res.next_cursor ?? null;
+        if (!next || seenCursors.has(next)) break;
+        seenCursors.add(next);
+        cursor = next;
+      }
+      const csvText = buildConfirmedOrdersCsv(collected);
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+      const href = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = href;
+      anchor.download = `doi-soat-don-${check.from}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(href);
+    } catch (caught) {
+      if (!mountedRef.current || ac.signal.aborted) return;
+      const { text } = adminOrderErrorText(caught, 'tải CSV đối soát');
+      writePageBanner({ kind: 'error', text });
+    } finally {
+      if (csvAbortRef.current === ac) {
+        csvAbortRef.current = null;
+      }
+      if (mountedRef.current) setCsvExporting(false);
+    }
   }
 
   function openActionDialog(kind: Exclude<ActionDialogKind, null>) {
@@ -1029,6 +1150,7 @@ export function AdminEnrollments() {
       ? `Để trống để giữ nguyên số tiền đã ghi nhận (${formatAdminVnd(dialogOrder.received_vnd)}); nếu học viên đã chuyển bù, hãy nhập tổng số tiền đã nhận.`
       : 'Để trống nếu chưa ghi nhận số tiền riêng (hệ thống giữ trống trừ khi bạn nhập số tiền thực nhận).';
   const sweepAlerts = adminOrderSweepAlerts(counts);
+  const todaySummary = formatTodayReconcileSummary(counts);
 
   return (
     <div className="eo-shell">
@@ -1074,6 +1196,65 @@ export function AdminEnrollments() {
         </div>
       )}
 
+      <section className="eo-panel eo-reconcile" aria-label="Hôm nay">
+        <div className="eo-reconcile__summary">
+          <h2 className="eo-reconcile__title">Hôm nay</h2>
+          {todaySummary?.kind === 'error' ? (
+            <p className="eo-warning" role="status">
+              {todaySummary.text}
+            </p>
+          ) : todaySummary?.kind === 'ready' ? (
+            <>
+              <p className="eo-reconcile__line">{todaySummary.confirmedLine}</p>
+              <p className="eo-muted">{todaySummary.openLine}</p>
+            </>
+          ) : (
+            <p className="eo-muted">Tổng hợp đơn xác nhận theo ngày giờ VN (chưa trừ hoàn tiền).</p>
+          )}
+        </div>
+        <div className="eo-reconcile__controls">
+          <div className="eo-reconcile__date">
+            <Field label="Ngày xác nhận (giờ VN)" hint={reconcileError ?? undefined}>
+              <input
+                id="eo-reconcile-date"
+                type="date"
+                value={reconcileDate}
+                onChange={(event) => {
+                  setReconcileDate(event.target.value);
+                  if (reconcileError) setReconcileError(null);
+                }}
+              />
+            </Field>
+          </div>
+          <button
+            type="button"
+            className="av-button av-button--secondary av-button--sm"
+            onClick={handleApplyConfirmedDate}
+            disabled={!apiReady || listLoading}
+          >
+            Lọc ngày này
+          </button>
+          {appliedConfirmedDate && (
+            <button
+              type="button"
+              className="av-button av-button--secondary av-button--sm"
+              onClick={handleClearConfirmedDate}
+              disabled={!apiReady || listLoading}
+            >
+              Bỏ lọc ngày ({appliedConfirmedDate})
+            </button>
+          )}
+          <button
+            type="button"
+            className="av-button av-button--secondary av-button--sm"
+            onClick={() => void handleDownloadCsv()}
+            disabled={!apiReady || csvExporting}
+          >
+            {csvExporting ? 'Đang tạo CSV…' : 'Tải CSV'}
+          </button>
+        </div>
+      </section>
+
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
           const isActive = filterKey === tab.key;
@@ -1084,7 +1265,7 @@ export function AdminEnrollments() {
               type="button"
               aria-pressed={isActive}
               className={`eo-tab${isActive ? ' is-active' : ''}`}
-              onClick={() => setFilterKey(tab.key)}
+              onClick={() => handleSelectFilterTab(tab.key)}
             >
               <span>{tab.label}</span>
               {typeof countValue === 'number' && <span className="eo-tab__count">{countValue}</span>}

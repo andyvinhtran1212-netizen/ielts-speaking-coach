@@ -6,22 +6,29 @@ import {
   adminOrderErrorText,
   adminOrderSweepAlerts,
   adminOrdersQuery,
+  buildConfirmedOrdersCsv,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
+  currentVietnamDateIso,
   formatAdminVnd,
+  formatTodayReconcileSummary,
+  formatVietnamDateTime,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  isValidIsoDate,
   orderEmailErrorReasonLabel,
   orderEmailStatusView,
   orderEmailTemplateLabel,
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
+  sanitizeCsvTextCell,
   searchExceedsMaxCodePoints,
   trimOrderSearch,
   validateCancelDraft,
   validateConfirmDraft,
+  validateConfirmedDateRange,
   validateRequestInfoDraft,
 } from '../lib/admin-enrollments-model.mjs';
 
@@ -359,4 +366,96 @@ test('ORDER-EMAILS-VISIBLE-1: Vietnamese email labels, skipped reason split, and
     assert.match(a.text, /⚠/);
     assert.doesNotMatch(a.text, /\b0\b/);
   }
+});
+
+test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, and formula-safe CSV', () => {
+  // 17:30 UTC is 00:30 next day in Asia/Ho_Chi_Minh (+07:00).
+  assert.equal(currentVietnamDateIso(new Date('2026-12-18T17:30:00Z')), '2026-12-19');
+  assert.equal(formatVietnamDateTime('2026-12-15T04:05:09Z'), '15/12/2026 11:05:09');
+  assert.equal(isValidIsoDate('2026-12-18'), true);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+
+  assert.equal(validateConfirmedDateRange('2026-12-20', '2026-12-18').ok, false);
+  assert.equal(validateConfirmedDateRange('2026-01-01', '2026-05-01').ok, false);
+  assert.deepEqual(validateConfirmedDateRange('2026-12-18', '2026-12-18'), {
+    ok: true,
+    from: '2026-12-18',
+    to: '2026-12-18',
+  });
+
+  const dateQuery = adminOrdersQuery('late', 'minh@example.com', 'cur-9', 100, {
+    from: '2026-12-18',
+    to: '2026-12-18',
+  });
+  assert.equal(dateQuery.get('confirmed_from'), '2026-12-18');
+  assert.equal(dateQuery.get('confirmed_to'), '2026-12-18');
+  assert.equal(dateQuery.get('late'), null);
+  assert.equal(dateQuery.get('status'), null);
+  assert.equal(dateQuery.get('q'), 'minh@example.com');
+  assert.equal(dateQuery.get('cursor'), 'cur-9');
+
+  const readyToday = formatTodayReconcileSummary({
+    today: {
+      confirmed: 3,
+      tuition_vnd_sum: 7500000,
+      received_vnd_sum: 5000000,
+      received_missing: 1,
+      open: 4,
+    },
+    today_lookup_failed: false,
+  });
+  assert.equal(readyToday?.kind, 'ready');
+  assert.match(readyToday?.confirmedLine ?? '', /3 đơn đã xác nhận/);
+  assert.match(readyToday?.confirmedLine ?? '', /\(1 đơn chưa ghi số tiền nhận\)/);
+  assert.match(readyToday?.confirmedLine ?? '', /chưa trừ hoàn tiền/);
+  assert.equal(readyToday?.openLine, '4 đơn đang chờ');
+
+  const failedToday = formatTodayReconcileSummary({ today: null, today_lookup_failed: true });
+  assert.equal(failedToday?.kind, 'error');
+  assert.doesNotMatch(failedToday?.text ?? '', /\b0\b/);
+
+  assert.equal(sanitizeCsvTextCell('=1+1'), "'=1+1");
+  assert.equal(sanitizeCsvTextCell('+8490123'), "'+8490123");
+  assert.equal(sanitizeCsvTextCell('-cmd'), "'-cmd");
+  assert.equal(sanitizeCsvTextCell('@SUM(A1)'), "'@SUM(A1)");
+  assert.equal(sanitizeCsvTextCell('=A1, "x"'), `"'=A1, ""x"""`);
+
+  const csv = buildConfirmedOrdersCsv([
+    {
+      id: '2',
+      order_code: 'AVER-LATE22',
+      status: 'confirmed',
+      product: { slug: 's', title: '+Khoá nâng cao, B2', short_title: null },
+      tuition_vnd: 3200000,
+      received_vnd: null,
+      confirmed_at: '2026-12-18T09:00:00Z',
+      learner_note: 'secret-learner-note',
+      user: { id: 'u2', email: 'pii2@example.com', display_name: 'Nguyễn Văn B' },
+    },
+    {
+      id: '1',
+      order_code: '=AVER-EARLY1',
+      status: 'confirmed',
+      product: { slug: 'w', title: '@Writing 6.5', short_title: null },
+      tuition_vnd: 2500000,
+      received_vnd: 2500000,
+      confirmed_at: '2026-12-18T02:30:00Z',
+      learner_note: 'other-note',
+      user: { id: 'u1', email: 'pii1@example.com', display_name: 'Trần Thị A' },
+    },
+  ]);
+
+  assert.equal(csv.startsWith('\uFEFF'), true);
+  assert.equal(csv.includes('pii1@example.com'), false);
+  assert.equal(csv.includes('pii2@example.com'), false);
+  assert.equal(csv.includes('Trần Thị A'), false);
+  assert.equal(csv.includes('Nguyễn Văn B'), false);
+  assert.equal(csv.includes('secret-learner-note'), false);
+
+  const lines = csv.slice(1).trim().split('\r\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /chưa trừ hoàn tiền/);
+  // Sorted ascending by confirmed_at (02:30Z -> 09:30 VN first, then 09:00Z -> 16:00 VN):
+  assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận");
+  assert.equal(lines[2], 'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận');
 });
