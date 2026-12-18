@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { EnrollPage } from '@/app/(public-commerce)/courses/[slug]/enroll/enroll-page';
+import { COURSE_ROW_LABELS, courseRowLabel } from '@/lib/commerce-model.mjs';
 import type { CourseDetail } from '@/lib/commerce-types';
 
 import openCourse from '../fixtures/commerce/course-detail-open.json';
@@ -142,10 +143,16 @@ it('an open order for this course goes straight to it (FR-036)', async () => {
   expect(posts).toEqual([]);
 });
 
-it('still learning without renewal: no form, "Vào học"; renewable: "Đăng ký lại" with the carry sentence', async () => {
-  viewerAnswer = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
+it('still learning without renewal: shows courseRowLabel ("Bạn đang học · còn N ngày"), no "Trống", no form, and "Vào học"; renewable: "Đăng ký lại" with the carry sentence', async () => {
+  const learningCourse = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
+  viewerAnswer = learningCourse;
   const view = render(<EnrollPage course={OPEN} />);
-  expect(await screen.findByText('Bạn đang học khoá này')).toBeTruthy();
+  expect(await screen.findByRole('heading', { level: 2, name: 'Bạn đang học khoá này' })).toBeTruthy();
+  expect(screen.getByText(courseRowLabel(learningCourse))).toBeTruthy();
+  expect(screen.getByText('Bạn đang học · còn 40 ngày')).toBeTruthy();
+  expect(screen.getByText('Bạn đăng ký lại được khi khoá gần hết hạn.')).toBeTruthy();
+  expect(screen.queryByText('Trống')).toBeNull();
+  expect(screen.queryByText('Đã đóng đăng ký')).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.getByRole('link', { name: 'Vào học' }).getAttribute('href')).toBe('/course');
   view.unmount();
@@ -156,10 +163,31 @@ it('still learning without renewal: no form, "Vào học"; renewable: "Đăng k�
   expect(screen.getByText(/toàn bộ lượt chưa dùng/)).toBeTruthy();
 });
 
-it('a course that does not take enrolments shows why, with no form', async () => {
-  viewerAnswer = viewer({}, { status: 'coming_soon' });
-  render(<EnrollPage course={{ ...OPEN, status: 'coming_soon' }} />);
-  expect(await screen.findByText('Khoá này chưa mở đăng ký')).toBeTruthy();
+it('coming_soon and closed courses render exact courseRowLabel labels and distinct titles without "Trống" or "Đã đóng đăng ký" (D-271)', async () => {
+  const comingSoon = viewer({}, { status: 'coming_soon' });
+  viewerAnswer = comingSoon;
+  const view = render(<EnrollPage course={{ ...OPEN, status: 'coming_soon' }} />);
+  expect(await screen.findByRole('heading', { level: 2, name: 'Khoá này sắp mở đăng ký' })).toBeTruthy();
+  expect(screen.getByText(COURSE_ROW_LABELS.upcoming)).toBeTruthy();
+  expect(COURSE_ROW_LABELS.upcoming).toBe(courseRowLabel({ status: 'coming_soon', viewer: null }));
+  expect(screen.getByText('Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Về trang khoá' }).getAttribute('href')).toBe('/courses/khoa-a');
+  expect(screen.queryByText('Trống')).toBeNull();
+  expect(screen.queryByText('Đã đóng đăng ký')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  view.unmount();
+
+  const closedCourse = viewer({}, { status: 'closed' });
+  viewerAnswer = closedCourse;
+  render(<EnrollPage course={{ ...OPEN, status: 'closed' }} />);
+  expect(await screen.findByRole('heading', { level: 2, name: 'Khoá này đang tạm đóng đăng ký' })).toBeTruthy();
+  expect(screen.getByText('Tạm đóng đăng ký')).toBeTruthy();
+  expect(COURSE_ROW_LABELS.closed).toBe(courseRowLabel({ status: 'closed', viewer: null }));
+  expect(screen.getByText('Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Về trang khoá' }).getAttribute('href')).toBe('/courses/khoa-a');
+  expect(screen.queryByText('Trống')).toBeNull();
+  expect(screen.queryByText('Sắp mở')).toBeNull();
+  expect(screen.queryByText('Đã đóng đăng ký')).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
 
