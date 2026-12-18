@@ -9,7 +9,7 @@ import { enrollHref } from './commerce-model.mjs';
 import { normalizeClassAssignment } from './my-class-model.mjs';
 
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
-const BANNERS = new Set(['expiring', 'expired', 'out_of_credits']);
+const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
 const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
@@ -82,7 +82,9 @@ function normalizeCredits(value) {
   const klass = countOf(byKind.class);
   if (online !== null) rows.push({ kind: 'online', remaining: online });
   if (klass !== null) rows.push({ kind: 'class', remaining: klass });
-  return { total, rows };
+  const upcomingBalance = countOf(row.upcoming_balance) ?? 0;
+  const upcomingFrom = upcomingBalance > 0 ? textOf(row.upcoming_from) || null : null;
+  return { total, rows, upcomingBalance, upcomingFrom };
 }
 
 function normalizeOrder(value) {
@@ -287,6 +289,16 @@ function parseExpiryMs(value) {
   const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
   const time = Date.parse(normalized);
   return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
+}
+
+/** Headline copy for `credits_upcoming` banner (RENEW-CREDITS-USABLE-FROM-1 / D-285). */
+export function creditsUpcomingCopy(credits) {
+  const count = countOf(credits?.upcomingBalance) ?? 0;
+  const from = vnDayMonthCopy(credits?.upcomingFrom);
+  if (count > 0 && from) return `Lượt của kỳ mới (${count}) dùng được từ ${from}.`;
+  if (count > 0) return `Lượt của kỳ mới (${count}) chưa tới ngày bắt đầu.`;
+  if (from) return `Lượt của kỳ mới dùng được từ ${from}.`;
+  return 'Lượt của kỳ mới chưa tới ngày bắt đầu.';
 }
 
 /**

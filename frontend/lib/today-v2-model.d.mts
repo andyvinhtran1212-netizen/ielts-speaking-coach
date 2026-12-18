@@ -1,12 +1,17 @@
 export type TodayState = 'learning' | 'first_day' | 'order_pending' | 'no_course';
-export type TodayBanner = 'expiring' | 'expired' | 'out_of_credits';
+export type TodayBanner = 'expiring' | 'expired' | 'out_of_credits' | 'credits_upcoming';
 export type TodayResume = {
   kind: 'speaking' | 'reading' | 'listening' | 'dictation';
   title: string; href: string; progress: { done: number; total: number } | null;
 };
 export type TodayResult = { kind: 'writing' | 'speaking'; title: string; href: string; key: string; returnedAt: string };
 export type TodayGoal = { targetBand: number; weeksLeft: number | null };
-export type TodayCredits = { total: number; rows: Array<{ kind: 'online' | 'class'; remaining: number }> };
+export type TodayCredits = {
+  total: number;
+  rows: Array<{ kind: 'online' | 'class'; remaining: number }>;
+  upcomingBalance: number;
+  upcomingFrom: string | null;
+};
 export type TodayOrder = {
   code: string; status: 'awaiting_transfer' | 'transfer_reported' | 'needs_info';
   productTitle: string | null; supplementBy: string | null;
@@ -71,6 +76,7 @@ export function hasClassCredits(credits: TodayCredits | null): boolean;
 export function orderStatusCopy(status: string): string | null;
 export function vnDateCopy(value: unknown): string | null;
 export function vnDayMonthCopy(value: unknown): string | null;
+export function creditsUpcomingCopy(credits: TodayCredits | null | undefined): string;
 export function accessBannerView(today: Today | null | undefined): TodayAccessBannerView | null;
 export function resumeKindCopy(kind: string): string;
 export function assignedRows<R extends { isMissing?: boolean; assignment?: { dueAt?: string | null } }>(

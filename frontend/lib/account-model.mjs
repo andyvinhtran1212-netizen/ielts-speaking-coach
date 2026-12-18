@@ -13,12 +13,32 @@ const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   year: 'numeric',
 });
 
+const VN_DAY_MONTH = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+});
+
 /** dd/mm/yyyy in Vietnam time, or null for a missing or unreadable value. */
 export function formatVnDate(iso) {
   if (typeof iso !== 'string' || !iso) return null;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return null;
   return VN_DATE.format(new Date(ms));
+}
+
+/** dd/mm in Vietnam time (`Asia/Ho_Chi_Minh`), or null for a missing or unreadable value. */
+export function formatVnDayMonth(iso) {
+  if (typeof iso !== 'string') return null;
+  const raw = iso.trim();
+  if (!raw) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
+  const ms = Date.parse(normalized);
+  if (Number.isNaN(ms)) return null;
+  const parts = VN_DAY_MONTH.formatToParts(new Date(ms));
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  return day && month ? `${day}/${month}` : null;
 }
 
 const int = (v) => (Number.isInteger(v) ? v : null);
@@ -38,6 +58,7 @@ function normalizeCourse(row) {
     canRenew: row.can_renew === true,
     renewOrderCode: typeof row.renew_order_code === 'string' ? row.renew_order_code : null,
     balance: int(credits.balance),
+    usableFrom: typeof credits.usable_from === 'string' ? credits.usable_from : null,
     carryBalance: int(credits.carry_balance),
     carryExpiresAt: typeof credits.carry_expires_at === 'string' ? credits.carry_expires_at : null,
   };
@@ -86,6 +107,21 @@ export function courseTimeLine(course) {
   }
   const date = formatVnDate(course.expiresAt);
   return date ? `Đã hết hạn ngày ${date}` : 'Đã hết hạn';
+}
+
+/** "{n} lượt chấm AI", or "{n} lượt chấm AI · dùng được từ DD/MM" when usable_from > now. */
+export function courseCreditsLine(course, nowMs = Date.now()) {
+  if (!course || course.balance === null) return null;
+  if (course.balance > 0 && typeof course.usableFrom === 'string' && course.usableFrom) {
+    const raw = course.usableFrom.trim();
+    const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
+    const ms = Date.parse(normalized);
+    if (Number.isFinite(ms) && ms > nowMs) {
+      const from = formatVnDayMonth(raw);
+      if (from) return `${course.balance} lượt chấm AI · dùng được từ ${from}`;
+    }
+  }
+  return `${course.balance} lượt chấm AI`;
 }
 
 /** The carried-credit line (FR-060); null when nothing was carried. */

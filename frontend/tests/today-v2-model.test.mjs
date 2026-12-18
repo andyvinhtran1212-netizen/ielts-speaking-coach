@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  accessBannerView, assignedRows, creditRows, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
+  accessBannerView, assignedRows, creditRows, creditsUpcomingCopy, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
 
-test('only the four server states and three banners pass the boundary (FR-019)', () => {
+test('only the four server states and four banners pass the boundary (FR-019)', () => {
   assert.equal(normalizeToday({ ...base, state: 'guessing' }), null);
   assert.equal(normalizeToday({ ...base, banner: 'soon' }), null);
   assert.equal(normalizeToday({ ...base, banner: 'expired' }).banner, 'expired');
+  assert.equal(normalizeToday({ ...base, banner: 'credits_upcoming' }).banner, 'credits_upcoming');
   assert.equal(normalizeToday(null), null);
 });
 
@@ -212,4 +213,18 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
     ],
   });
   assert.equal(accessBannerView(degradedAccess), null);
+
+  const upcoming = normalizeToday({
+    ...base,
+    banner: 'credits_upcoming',
+    credits: {
+      total: 0,
+      by_kind: { online: 0 },
+      upcoming_balance: 10,
+      upcoming_from: '2026-11-28T17:30:00Z',
+    },
+  });
+  assert.equal(upcoming.credits.upcomingBalance, 10);
+  assert.equal(upcoming.credits.upcomingFrom, '2026-11-28T17:30:00Z');
+  assert.equal(creditsUpcomingCopy(upcoming.credits), 'Lượt của kỳ mới (10) dùng được từ 29/11.');
 });

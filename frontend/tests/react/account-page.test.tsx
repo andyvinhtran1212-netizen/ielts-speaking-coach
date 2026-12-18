@@ -171,6 +171,32 @@ describe('/account', () => {
     expect(screen.queryByText(/lượt chuyển từ kỳ trước/)).toBeNull();
   });
 
+  it('future credits.usable_from prints "{n} lượt chấm AI · dùng được từ DD/MM" in Vietnam time; current/null prints plain count (RENEW-CREDITS-USABLE-FROM-1)', async () => {
+    state.courses = coursesPayload({
+      items: [
+        course({
+          course_code: 'W6-OLD',
+          title: 'Writing 6.5 kỳ hiện tại',
+          days_left: 5,
+          credits: { balance: 0, usable_from: '2026-11-01T00:00:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+        }),
+        course({
+          course_code: 'W6-NEW',
+          title: 'Writing 6.5 kỳ mới',
+          days_left: 95,
+          // 2099-01-01T17:30:00Z is 2099-01-02 00:30 in Asia/Ho_Chi_Minh -> 02/01.
+          credits: { balance: 10, usable_from: '2099-01-01T17:30:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+        }),
+      ],
+      credits: { total: 0, by_kind: { online: 0, class: 0 } },
+    });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    await mount();
+    const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('0 lượt chấm AI')).toBeTruthy();
+    expect(within(online).getByText('10 lượt chấm AI · dùng được từ 02/01')).toBeTruthy();
+  });
+
   it('content_visible_until set → the cut-off line; null → no line', async () => {
     state.courses = coursesPayload({ content_visible_until: '2027-01-14T16:59:59Z', content_days_after_expiry: 45 });
     state.credits = [{ balance: 17, items: [], next_cursor: null }];

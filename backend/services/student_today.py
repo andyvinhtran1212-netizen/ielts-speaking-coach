@@ -433,18 +433,31 @@ def _build_credits(balance: Any, now: datetime) -> Optional[Dict[str, Any]]:
     if not isinstance(items, list) or not items:
         return None
     by_kind: Dict[str, int] = {}
+    upcoming_balance = 0
+    upcoming_from_dt: Optional[datetime] = None
     for b in items:
         if not isinstance(b, dict):
             continue
         key = "online" if b.get("product_kind") == "online" else "class"
         by_kind.setdefault(key, 0)
+        item_balance = int(b.get("balance") or 0)
         usable_from = ent.parse_ts(b.get("usable_from"))
         if usable_from is not None and usable_from > now:
+            if item_balance > 0:
+                upcoming_balance += item_balance
+                if upcoming_from_dt is None or usable_from < upcoming_from_dt:
+                    upcoming_from_dt = usable_from
             continue
-        by_kind[key] += int(b.get("balance") or 0)
+        by_kind[key] += item_balance
     return {
         "total": int(balance.get("total") or 0),
         "by_kind": by_kind,
+        "upcoming_balance": upcoming_balance,
+        "upcoming_from": (
+            upcoming_from_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            if upcoming_from_dt is not None
+            else None
+        ),
         "has_source": True,
         "metered": _credit_metering_on(),
     }
@@ -680,7 +693,17 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
             return "expired"
     if state not in ("learning", "first_day"):
         return None
-    if any(a.get("can_renew") and a.get("state") != "expired" for a in online):
+    covered = {
+        a.get("product_slug") or a.get("course_code")
+        for a in online
+        if a.get("state") != "expired" and not a.get("can_renew")
+    } - {None, ""}
+    if any(
+        a.get("can_renew")
+        and a.get("state") != "expired"
+        and (a.get("product_slug") or a.get("course_code")) not in covered
+        for a in online
+    ):
         return "expiring"
     if (
         credits is not None
@@ -688,6 +711,8 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
         and bool(credits.get("has_source"))
         and bool(credits.get("metered"))
     ):
+        if int(credits.get("upcoming_balance") or 0) > 0:
+            return "credits_upcoming"
         return "out_of_credits"
     return None
 

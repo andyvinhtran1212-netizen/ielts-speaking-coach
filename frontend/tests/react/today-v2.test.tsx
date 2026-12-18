@@ -355,6 +355,34 @@ it('TODAY-ACCESS-RENEW-1: expiring & expired banners show course title, VN dd/mm
   expect(screen.queryByText('Chưa tải được việc hôm nay')).toBeNull();
 });
 
+it('RENEW-CREDITS-USABLE-FROM-1: credits_upcoming banner prints VN usable date, links to /account, and shows no renew CTA', async () => {
+  const view = mount(payload({
+    state: 'learning',
+    banner: 'credits_upcoming',
+    credits: {
+      total: 0,
+      by_kind: { online: 0 },
+      upcoming_balance: 10,
+      upcoming_from: '2026-11-28T17:30:00Z', // 29/11 in Asia/Ho_Chi_Minh
+    },
+  }));
+  expect(await screen.findByText('Lượt của kỳ mới (10) dùng được từ 29/11.')).toBeTruthy();
+  const accountLink = screen.getByRole('link', { name: 'Xem tài khoản' });
+  expect(accountLink.getAttribute('href')).toBe('/account');
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText('Bạn đã dùng hết lượt chấm AI.')).toBeNull();
+  view.unmount();
+
+  mount(payload({
+    state: 'learning',
+    banner: 'credits_upcoming',
+    degraded: ['access'],
+    credits: { total: 0, by_kind: { online: 0 }, upcoming_balance: 10, upcoming_from: '2026-11-28T17:30:00Z' },
+  }));
+  expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
+  expect(screen.queryByText(/Lượt của kỳ mới/)).toBeNull();
+});
+
 it('first_day renders the learning layout from the server state (FR-019)', async () => {
   mount(payload({ state: 'first_day' }));
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();

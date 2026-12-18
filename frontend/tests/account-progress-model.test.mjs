@@ -6,8 +6,10 @@ import {
   carryLine,
   classesFromClassMe,
   contentVisibleLine,
+  courseCreditsLine,
   courseTimeLine,
   formatDelta,
+  formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
 } from '../lib/account-model.mjs';
@@ -72,6 +74,28 @@ describe('account model', () => {
     assert.equal(carryLine({ ...a, carryBalance: 3, carryExpiresAt: '2027-01-30T16:59:59Z' }), 'Trong đó 3 lượt chuyển từ kỳ trước, dùng đến hết 30/01/2027.');
     assert.equal(contentVisibleLine({ contentVisibleUntil: null }), null);
     assert.equal(contentVisibleLine(null), null);
+  });
+
+  test('courseCreditsLine formats future usable_from in Vietnam DD/MM and keeps plain count otherwise (RENEW-CREDITS-USABLE-FROM-1)', () => {
+    const nowMs = Date.parse('2026-11-23T10:00:00Z');
+    // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
+    assert.equal(formatVnDayMonth('2026-11-28T17:30:00Z'), '29/11');
+    assert.equal(formatVnDayMonth('2026-11-28'), '28/11');
+    assert.equal(formatVnDayMonth(null), null);
+
+    const [futureCourse, activeCourse, zeroFuture, noCredits] = normalizeMyCourses({
+      items: [
+        item({ course_code: 'FUT', days_left: 95, credits: { balance: 10, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NOW', days_left: 5, credits: { balance: 4, usable_from: '2026-11-01T00:00:00Z' } }),
+        item({ course_code: 'Z0', days_left: 90, credits: { balance: 0, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NONE', days_left: 10, credits: null }),
+      ],
+    }).online.sort((a, b) => ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(a.code) - ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(b.code));
+
+    assert.equal(courseCreditsLine(futureCourse, nowMs), '10 lượt chấm AI · dùng được từ 29/11');
+    assert.equal(courseCreditsLine(activeCourse, nowMs), '4 lượt chấm AI');
+    assert.equal(courseCreditsLine(zeroFuture, nowMs), '0 lượt chấm AI');
+    assert.equal(courseCreditsLine(noCredits, nowMs), null);
   });
 
   test('credit page keeps label_vi and balance_after verbatim; rows without a label are dropped', () => {

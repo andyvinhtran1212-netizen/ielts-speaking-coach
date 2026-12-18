@@ -38,6 +38,7 @@ import {
   accessBannerView,
   assignedRows,
   creditRows,
+  creditsUpcomingCopy,
   emptyDay,
   goalCopy,
   hasAssignedWork,
@@ -70,6 +71,7 @@ const COURSES = liveHref({ href: '/courses', today: null });
 const COURSE = liveHref({ href: '/course', today: null });
 const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
+const ACCOUNT = liveHref({ href: '/account', today: null });
 const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
 const GRAMMAR = liveHref({ href: '/grammar', today: null });
@@ -279,6 +281,23 @@ function RepeatError({ today }: { today: Today }) {
 
 function Banner({ today }: { today: Today }) {
   if (today.degraded.has('access')) return null;
+  if (today.banner === 'credits_upcoming') {
+    return (
+      <Notice
+        kind="warning"
+        title={creditsUpcomingCopy(today.credits)}
+        live="none"
+        action={ACCOUNT ? (
+          <Button href={ACCOUNT} variant="secondary" size="sm">
+            Xem tài khoản
+          </Button>
+        ) : undefined}
+      >
+        Bài Writing và Speaking mới sẽ chấm được từ ngày bắt đầu kỳ mới.
+        Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
+      </Notice>
+    );
+  }
   if (today.banner === 'out_of_credits') {
     // G07-T27's CreditsEmptyNotice is not on staging yet: the G03 Notice with its words.
     return (
