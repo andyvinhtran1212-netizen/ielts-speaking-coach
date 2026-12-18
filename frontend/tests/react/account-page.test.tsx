@@ -6,7 +6,7 @@ vi.mock('client-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => state.auth }));
 
 const state = vi.hoisted(() => ({
-  auth: { status: 'signed-in', user: { id: 'A', email: 'a@x.test' } } as { status: string; user: { id: string; email: string } | null },
+  auth: { status: 'signed-in', user: { id: 'A', email: 'a@x.test' } } as { status: string; user: { id: string; email: string | null } | null },
   clsFails: false,
   courses: null as unknown,
   coursesStatus: 404,
@@ -137,8 +137,17 @@ describe('/account', () => {
     expect(screen.queryByText('Đăng ký lại')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
     const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('Bạn đang đăng nhập bằng a@x.test.')).toBeTruthy();
+    expect(within(online).queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
     expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    cleanup();
+    state.auth = { status: 'signed-in', user: { id: 'A', email: null } };
+    await mount();
+    const onlineNoEmail = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(onlineNoEmail).getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    expect(within(onlineNoEmail).queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
   });
 
   it('kind=null rows (class membership, legacy class code) land in "Khoá của lớp", not dropped', async () => {
@@ -154,8 +163,17 @@ describe('/account', () => {
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
     const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('Bạn đang đăng nhập bằng a@x.test.')).toBeTruthy();
+    expect(within(online).queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
     expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    cleanup();
+    state.auth = { status: 'signed-in', user: { id: 'A', email: null } };
+    await mount();
+    const onlineNoEmail = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(onlineNoEmail).getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    expect(within(onlineNoEmail).queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
   });
 
   it('carry_balance 7 prints the carried line, 0 prints nothing', async () => {

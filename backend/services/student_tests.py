@@ -64,7 +64,12 @@ class BadCursor(ValueError):
 
 def _credits_for(user_id: str) -> Optional[Dict[str, Any]]:  # G04 GET /api/me/credits
     """The same G04 reader as Today (T13), so the two pages never disagree."""
-    return student_today._credits_for(user_id)
+    credits = student_today._credits_for(user_id)
+    if not isinstance(credits, dict):
+        return None
+    if not credits.get("has_source") or not credits.get("metered"):
+        return None
+    return credits
 
 
 def _writing_full_tests_for(user_id: str, before: Optional[datetime]) -> List[Dict[str, Any]]:

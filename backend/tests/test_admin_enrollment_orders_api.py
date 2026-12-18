@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -140,7 +140,25 @@ def test_late_filter_and_counts(client, world):
     assert [o["order_code"] for o in late] == ["AVER-7K2QXM"]
     counts = client.get("/admin/enrollment-orders/counts", headers=AUTH).json()
     assert counts["expired"] == 2 and counts["expired_late_reported"] == 1 and counts["confirmed"] == 0
-    assert set(counts) == set(eo.STATUSES) | {"expired_late_reported"}
+    assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert counts["today"] == {
+        "confirmed": 0,
+        "tuition_vnd_sum": 0,
+        "received_vnd_sum": 0,
+        "received_missing": 0,
+        "open": 0,
+    }
+    assert counts["today_lookup_failed"] is False
+    assert set(counts) == set(eo.STATUSES) | {
+        "expired_late_reported",
+        "emails_stuck",
+        "emails_stuck_lookup_failed",
+        "orders_overdue",
+        "orders_overdue_lookup_failed",
+        "today",
+        "today_lookup_failed",
+    }
 
 
 def test_detail_has_events_and_the_other_open_order(client, world):
@@ -247,3 +265,549 @@ def test_invalid_body_is_422_before_the_admin_check(client, world):
     world["admin"] = False
     res = client.post(f"/admin/enrollment-orders/{OID}/confirm", json={"received_vnd": -1}, headers=AUTH)
     assert res.status_code == 422 and world["db"].rpcs == []
+
+
+def test_detail_emails_shape_sanitization_isolation_and_no_pii(client, world):
+    other_oid = "99999999-2222-3333-4444-555555555555"
+    # 1) Empty outbox -> emails == [], emails_lookup_failed is False.
+    empty_detail = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH).json()
+    assert empty_detail["emails"] == []
+    assert empty_detail["emails_lookup_failed"] is False
+
+    # 2) Populate outbox rows for OID, another order, a prefix-collision decoy, and a course_open_alert.
+    t1 = (NOW - timedelta(minutes=10)).isoformat()
+    t2 = (NOW - timedelta(minutes=5)).isoformat()
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "m1",
+            "user_id": "u1",
+            "to_email": None,
+            "template": "order_created",
+            "dedupe_key": f"order:{OID}:created",
+            "payload": {"order_code": "AVER-7K2QXM", "secret_token": "DO-NOT-LEAK"},
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "created_at": t1,
+            "sent_at": t1,
+            "next_attempt_at": t1,
+        },
+        {
+            "id": "m2",
+            "user_id": "u1",
+            "to_email": "leak-email@example.com",
+            "template": "order_pay_reminder",
+            "dedupe_key": f"order:{OID}:pay_reminder",
+            "payload": {"order_code": "AVER-7K2QXM"},
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "Resend rejected leak-email@example.com: 422",
+            "created_at": t2,
+            "sent_at": None,
+            "next_attempt_at": t2,
+        },
+        {
+            "id": "m3",
+            "user_id": "u1",
+            "to_email": None,
+            "template": "order_confirmed",
+            "dedupe_key": f"order:{OID}:confirmed",
+            "payload": {"order_code": "AVER-7K2QXM"},
+            "status": "skipped",
+            "attempts": 0,
+            "last_error_code": "sender_unconfigured",
+            "created_at": NOW.isoformat(),
+            "sent_at": None,
+            "next_attempt_at": NOW.isoformat(),
+        },
+        {
+            "id": "m-other-order",
+            "user_id": "u2",
+            "to_email": None,
+            "template": "order_created",
+            "dedupe_key": f"order:{other_oid}:created",
+            "payload": {},
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "created_at": t1,
+            "sent_at": t1,
+            "next_attempt_at": t1,
+        },
+        {
+            "id": "m-prefix-decoy",
+            "user_id": "u2",
+            "to_email": None,
+            "template": "order_created",
+            "dedupe_key": f"order:{OID}extra:created",
+            "payload": {},
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "created_at": t1,
+            "sent_at": t1,
+            "next_attempt_at": t1,
+        },
+        {
+            "id": "m-open-alert",
+            "user_id": None,
+            "to_email": "guest-alert@example.com",
+            "template": "course_open_alert",
+            "dedupe_key": "open_alert:alert-1",
+            "payload": {},
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "template_missing",
+            "created_at": t1,
+            "sent_at": None,
+            "next_attempt_at": t1,
+        },
+    ]
+
+    res = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["emails_lookup_failed"] is False
+    assert len(body["emails"]) == 3
+    assert [e["template"] for e in body["emails"]] == [
+        "order_created",
+        "order_pay_reminder",
+        "order_confirmed",
+    ]
+    expected_keys = {
+        "template",
+        "status",
+        "attempts",
+        "last_error_code",
+        "created_at",
+        "sent_at",
+        "next_attempt_at",
+    }
+    for row in body["emails"]:
+        assert set(row) == expected_keys
+        assert "to_email" not in row
+        assert "payload" not in row
+        assert "user_id" not in row
+    assert body["emails"][0]["last_error_code"] is None
+    assert body["emails"][1]["last_error_code"] == "other"
+    assert body["emails"][2]["last_error_code"] == "sender_unconfigured"
+    assert "leak-email@example.com" not in res.text
+    assert "DO-NOT-LEAK" not in res.text
+    assert "guest-alert@example.com" not in res.text
+
+
+def test_detail_outbox_read_failure_returns_200_with_null_and_lookup_failed_flag(client, world):
+    world["db"].broken.add("learner_email_outbox")
+    res = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["id"] == OID
+    assert body["emails"] is None
+    assert body["emails_lookup_failed"] is True
+
+
+def test_counts_emails_stuck_three_states_excludes_no_longer_applies_and_non_order_mail(client, world):
+    now = datetime.now(timezone.utc)
+    world["db"].tables["learner_email_outbox"] = [
+        # Stuck 1: failed order email -> COUNTED
+        {
+            "id": "s1",
+            "template": "order_created",
+            "dedupe_key": f"order:{OID}:created",
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "attempts_exhausted",
+            "next_attempt_at": now.isoformat(),
+        },
+        # Stuck 2a: skipped order email with sender_unconfigured -> COUNTED
+        {
+            "id": "s2a",
+            "template": "order_confirmed",
+            "dedupe_key": f"order:{OID}:confirmed",
+            "status": "skipped",
+            "attempts": 1,
+            "last_error_code": "sender_unconfigured",
+            "next_attempt_at": now.isoformat(),
+        },
+        # Stuck 2b: skipped order email with NULL last_error_code -> COUNTED
+        {
+            "id": "s2b",
+            "template": "order_needs_info",
+            "dedupe_key": f"order:{OID}:needs_info:1",
+            "status": "skipped",
+            "attempts": 1,
+            "last_error_code": None,
+            "next_attempt_at": now.isoformat(),
+        },
+        # Benign skip: no_longer_applies -> NOT counted
+        {
+            "id": "b1",
+            "template": "order_pay_reminder",
+            "dedupe_key": f"order:{OID}:pay_reminder",
+            "status": "skipped",
+            "attempts": 1,
+            "last_error_code": "no_longer_applies",
+            "next_attempt_at": now.isoformat(),
+        },
+        # Stuck 3: pending > 30 min overdue -> COUNTED
+        {
+            "id": "s3",
+            "template": "order_created",
+            "dedupe_key": "order:22222222-2222-3333-4444-555555555555:created",
+            "status": "pending",
+            "attempts": 2,
+            "last_error_code": "resend_503",
+            "next_attempt_at": (now - timedelta(minutes=31)).isoformat(),
+        },
+        # Fresh pending (< 30 min) -> NOT counted
+        {
+            "id": "b2",
+            "template": "order_created",
+            "dedupe_key": "order:33333333-2222-3333-4444-555555555555:created",
+            "status": "pending",
+            "attempts": 0,
+            "last_error_code": None,
+            "next_attempt_at": (now - timedelta(minutes=10)).isoformat(),
+        },
+        # Sent order email -> NOT counted
+        {
+            "id": "b3",
+            "template": "order_created",
+            "dedupe_key": "order:44444444-2222-3333-4444-555555555555:created",
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "next_attempt_at": (now - timedelta(hours=2)).isoformat(),
+        },
+        # Failed course_open_alert (non-order dedupe_key) -> NOT counted
+        {
+            "id": "b4",
+            "template": "course_open_alert",
+            "dedupe_key": "open_alert:alert-99",
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "attempts_exhausted",
+            "next_attempt_at": (now - timedelta(hours=2)).isoformat(),
+        },
+    ]
+
+    counts = client.get("/admin/enrollment-orders/counts", headers=AUTH).json()
+    assert counts["emails_stuck"] == 4
+    assert counts["emails_stuck_lookup_failed"] is False
+
+
+def test_counts_orders_overdue_16m_and_excludes_reported_or_needs_info(client, world):
+    now = datetime.now(timezone.utc)
+    # Initial order in `world` is awaiting_transfer with pay_by in the future -> not overdue.
+    world["order"]["pay_by"] = (now + timedelta(hours=12)).isoformat()
+    world["db"].tables["enrollment_orders"].extend([
+        # Overdue by 16 min in awaiting_transfer -> COUNTED
+        {
+            **_order("AVER-OVER16", status="awaiting_transfer"),
+            "id": "22222222-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(minutes=16)).isoformat(),
+        },
+        # Past pay_by by only 10 min (< 15 min grace) -> NOT counted
+        {
+            **_order("AVER-OVER10", status="awaiting_transfer"),
+            "id": "33333333-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(minutes=10)).isoformat(),
+        },
+        # transfer_reported past pay_by by 2 hours -> NOT counted
+        {
+            **_order("AVER-REP120", status="transfer_reported"),
+            "id": "44444444-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(hours=2)).isoformat(),
+        },
+        # needs_info past pay_by by 2 hours -> NOT counted
+        {
+            **_order("AVER-INF120", status="needs_info"),
+            "id": "55555555-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(hours=2)).isoformat(),
+        },
+    ])
+
+    counts = client.get("/admin/enrollment-orders/counts", headers=AUTH).json()
+    assert counts["orders_overdue"] == 1
+    assert counts["orders_overdue_lookup_failed"] is False
+    assert counts["awaiting_transfer"] == 3
+    assert counts["transfer_reported"] == 1
+    assert counts["needs_info"] == 1
+
+
+def test_counts_isolated_lookup_failures_keep_other_counts_intact(client, world, monkeypatch):
+    # 1) Outbox broken -> emails_stuck is None + flag True; status & orders_overdue counts intact.
+    world["db"].broken.add("learner_email_outbox")
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    counts = res.json()
+    assert counts["emails_stuck"] is None
+    assert counts["emails_stuck_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["orders_overdue"] == 0
+    assert counts["orders_overdue_lookup_failed"] is False
+
+    # 2) Overdue lookup broken -> orders_overdue is None + flag True; status & emails_stuck counts intact.
+    world["db"].broken.clear()
+    monkeypatch.setattr(admin_commerce, "_count_orders_overdue", lambda _now: (_ for _ in ()).throw(RuntimeError("boom")))
+    res2 = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res2.status_code == 200
+    counts2 = res2.json()
+    assert counts2["orders_overdue"] is None
+    assert counts2["orders_overdue_lookup_failed"] is True
+    assert counts2["awaiting_transfer"] == 1
+    assert counts2["emails_stuck"] == 0
+    assert counts2["emails_stuck_lookup_failed"] is False
+    assert counts2["today"]["open"] == 1
+    assert counts2["today_lookup_failed"] is False
+
+
+def test_counts_today_lookup_failure_isolated(client, world, monkeypatch):
+    monkeypatch.setattr(
+        admin_commerce,
+        "_today_summary",
+        lambda _now, _open: (_ for _ in ()).throw(RuntimeError("today boom")),
+    )
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    counts = res.json()
+    assert counts["today"] is None
+    assert counts["today_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["emails_stuck"] == 0
+    assert counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0
+    assert counts["orders_overdue_lookup_failed"] is False
+
+
+def test_confirmed_date_range_vn_boundaries_implicit_confirmed_and_search(client, world):
+    # Remove the default awaiting_transfer order and populate boundary cases around 2026-12-18 (VN, +07:00).
+    world["db"].tables["enrollment_orders"] = [
+        # 2026-12-17 23:59:59 +07:00 (= 2026-12-17T16:59:59Z) -> excluded before start of 2026-12-18 VN
+        {
+            **_order("AVER-PREV99", status="confirmed"),
+            "id": "10000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-17T16:59:59+00:00",
+            "created_at": "2026-12-17T16:00:00+00:00",
+        },
+        # 2026-12-18 00:00:00 +07:00 (= 2026-12-17T17:00:00Z) -> INCLUDED (exact start boundary)
+        {
+            **_order("AVER-START7", status="confirmed"),
+            "id": "20000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-17T17:00:00+00:00",
+            "created_at": "2026-12-17T17:00:00+00:00",
+        },
+        # 2026-12-18 23:59:59 +07:00 (= 2026-12-18T16:59:59Z) -> INCLUDED (inclusive end-of-day boundary)
+        {
+            **_order("AVER-END999", status="confirmed"),
+            "id": "30000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T23:59:59+07:00",
+            "created_at": "2026-12-18T16:00:00+00:00",
+        },
+        # 2026-12-19 00:00:00 +07:00 (= 2026-12-18T17:00:00Z) -> excluded (start of next VN day)
+        {
+            **_order("AVER-NEXT22", status="confirmed"),
+            "id": "40000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T17:00:00+00:00",
+            "created_at": "2026-12-18T17:00:00+00:00",
+        },
+        # Unconfirmed order inside window -> excluded by implicit status=confirmed
+        {
+            **_order("AVER-UNCNF2", status="awaiting_transfer"),
+            "id": "50000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T05:00:00+00:00",
+            "created_at": "2026-12-18T05:00:00+00:00",
+        },
+    ]
+
+    res = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18", "confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert res.status_code == 200
+    codes = [item["order_code"] for item in res.json()["items"]]
+    assert codes == ["AVER-END999", "AVER-START7"]
+
+    # Explicit status=confirmed is compatible with date range, as is q filter.
+    res_explicit = client.get(
+        "/admin/enrollment-orders",
+        params={
+            "confirmed_from": "2026-12-18",
+            "confirmed_to": "2026-12-18",
+            "status": "confirmed",
+            "q": "averstart7",
+        },
+        headers=AUTH,
+    )
+    assert res_explicit.status_code == 200
+    assert [item["order_code"] for item in res_explicit.json()["items"]] == ["AVER-START7"]
+
+
+def test_confirmed_date_range_validation_422_cases(client, world):
+    # 1) confirmed_from > confirmed_to -> 422
+    r_reversed = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-19", "confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_reversed.status_code == 422
+    assert r_reversed.json()["detail"]["error_code"] == "invalid_date_range"
+
+    # 2) span > 92 days -> 422 (while 92 days is 200)
+    r_92 = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-01-01", "confirmed_to": "2026-04-03"},
+        headers=AUTH,
+    )
+    assert r_92.status_code == 200
+
+    r_93 = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-01-01", "confirmed_to": "2026-04-04"},
+        headers=AUTH,
+    )
+    assert r_93.status_code == 422
+    assert r_93.json()["detail"]["error_code"] == "invalid_date_range"
+
+    # 3) status != 'confirmed' with date range -> 422
+    for bad_status in ("awaiting_transfer", "transfer_reported", "needs_info", "expired", "cancelled"):
+        r_status = client.get(
+            "/admin/enrollment-orders",
+            params={
+                "confirmed_from": "2026-12-18",
+                "confirmed_to": "2026-12-18",
+                "status": bad_status,
+            },
+            headers=AUTH,
+        )
+        assert r_status.status_code == 422, bad_status
+        assert r_status.json()["detail"]["error_code"] == "conflicting_filters"
+
+    # 4) late=true with date range -> 422
+    r_late = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18", "confirmed_to": "2026-12-18", "late": "true"},
+        headers=AUTH,
+    )
+    assert r_late.status_code == 422
+    assert r_late.json()["detail"]["error_code"] == "conflicting_filters"
+
+    # 5) Single-sided date bound -> 422
+    r_half_from = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_half_from.status_code == 422
+    assert r_half_from.json()["detail"]["error_code"] == "invalid_date_range"
+
+    r_half_to = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_half_to.status_code == 422
+    assert r_half_to.json()["detail"]["error_code"] == "invalid_date_range"
+
+
+def test_counts_today_summary_received_missing_open_and_multipage_sum(client, world, monkeypatch):
+    vn_today = datetime.now(timezone.utc).astimezone(admin_commerce.VN_TZ).date()
+    start_vn = datetime.combine(vn_today, time(0, 0, 0), admin_commerce.VN_TZ)
+    end_vn = datetime.combine(vn_today, time(23, 59, 59), admin_commerce.VN_TZ)
+    prev_vn = start_vn - timedelta(seconds=1)
+    next_vn = datetime.combine(vn_today + timedelta(days=1), time(0, 0, 0), admin_commerce.VN_TZ)
+
+    # Force multi-page reading across 5 confirmed orders today (_PAGE=2 -> 3 pages).
+    monkeypatch.setattr(admin_commerce, "_PAGE", 2)
+    world["db"].max_rows = 2
+
+    world["db"].tables["enrollment_orders"] = [
+        # 5 confirmed orders today (VN): 2 have received_vnd=None, 1 has explicit 0, 2 have positive amounts.
+        {
+            **_order("AVER-TDAY01", status="confirmed"),
+            "id": "01000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_990_000,
+            "received_vnd": 1_990_000,
+            "confirmed_at": start_vn.astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY02", status="confirmed"),
+            "id": "02000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_990_000,
+            "received_vnd": None,
+            "confirmed_at": (start_vn + timedelta(hours=3)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY03", status="confirmed"),
+            "id": "03000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 2_500_000,
+            "received_vnd": 2_500_000,
+            "confirmed_at": (start_vn + timedelta(hours=8)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY04", status="confirmed"),
+            "id": "04000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_500_000,
+            "received_vnd": None,
+            "confirmed_at": (start_vn + timedelta(hours=14)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY05", status="confirmed"),
+            "id": "05000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_000_000,
+            "received_vnd": 0,
+            "confirmed_at": end_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Confirmed yesterday at 23:59:59 VN -> excluded from today
+        {
+            **_order("AVER-YEST99", status="confirmed"),
+            "id": "06000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 9_999_999,
+            "received_vnd": 9_999_999,
+            "confirmed_at": prev_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Confirmed tomorrow at 00:00:00 VN -> excluded from today
+        {
+            **_order("AVER-TMRW00", status="confirmed"),
+            "id": "07000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 8_888_888,
+            "received_vnd": 8_888_888,
+            "confirmed_at": next_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Open orders: awaiting_transfer + transfer_reported + needs_info = 3
+        {
+            **_order("AVER-OPEN01", status="awaiting_transfer"),
+            "id": "08000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-OPEN02", status="transfer_reported"),
+            "id": "09000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-OPEN03", status="needs_info"),
+            "id": "0a000000-2222-3333-4444-555555555555",
+        },
+        # Terminal non-confirmed orders -> excluded from open
+        {
+            **_order("AVER-EXP001", status="expired"),
+            "id": "0b000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-CAN001", status="cancelled"),
+            "id": "0c000000-2222-3333-4444-555555555555",
+        },
+    ]
+
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["today_lookup_failed"] is False
+    assert body["today"] == {
+        "confirmed": 5,
+        "tuition_vnd_sum": 8_980_000,
+        "received_vnd_sum": 4_490_000,
+        "received_missing": 2,
+        "open": 3,
+    }
+    assert body["confirmed"] == 7

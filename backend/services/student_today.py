@@ -417,16 +417,91 @@ def advance_seen_cursor(sb, user_id: str, seen_until: datetime, seen_key: str) -
 # ── join points for other packages (empty until wired) ────────────────────────
 
 
+def _credit_metering_on() -> bool:
+    from services import runtime_flags
+
+    try:
+        return bool(runtime_flags.is_enabled_strict("credit_metering", default=False))
+    except runtime_flags.FlagLookupError:
+        return False
+
+
+def _build_credits(balance: Any, now: datetime) -> Optional[Dict[str, Any]]:
+    from services import entitlements as ent
+
+    items = balance.get("items") if isinstance(balance, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    by_kind: Dict[str, int] = {}
+    for b in items:
+        if not isinstance(b, dict):
+            continue
+        key = "online" if b.get("product_kind") == "online" else "class"
+        by_kind.setdefault(key, 0)
+        usable_from = ent.parse_ts(b.get("usable_from"))
+        if usable_from is not None and usable_from > now:
+            continue
+        by_kind[key] += int(b.get("balance") or 0)
+    return {
+        "total": int(balance.get("total") or 0),
+        "by_kind": by_kind,
+        "has_source": True,
+        "metered": _credit_metering_on(),
+    }
+
+
 def _access_for(user_id: str) -> List[Dict[str, Any]]:      # G04 GET /api/me/courses
-    return []
+    from routers import me_access
+
+    now = datetime.now(timezone.utc)
+    items, balance, courses, orders, window = me_access._my_courses_reads(user_id)
+    return me_access.build_my_courses(items, balance, courses, orders, now, window)["items"]
 
 
 def _credits_for(user_id: str) -> Optional[Dict[str, Any]]:  # G04 GET /api/me/credits
-    return None
+    from routers import me_access
+
+    return _build_credits(me_access.fetch_credit_balance(user_id), datetime.now(timezone.utc))
 
 
 def _orders_open_for(user_id: str) -> List[Dict[str, Any]]:  # G04 enrollment orders
-    return []
+    from services import entitlements as ent
+
+    return ent.fetch_open_order_rows(user_id)
+
+
+def _g04_for(
+    user_id: str, now: datetime, *, active: bool = True,
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Read G04 access, credit balance and open orders once off the event loop.
+
+    For ``active=False`` (FR-094 inactive learner_v2 account), avoid querying
+    class tables (`students`, `student_cohort_memberships`) while keeping online
+    entitlements, credits and open enrollment orders available.
+    """
+    from routers import me_access
+    from services import entitlements as ent
+    from services import retention_policy
+
+    if active:
+        items, balance, courses, orders_map, window = me_access._my_courses_reads(user_id)
+    else:
+        ent_rows = ent.fetch_entitlement_rows(user_id)
+        products = ent.fetch_products(r.get("product_id") for r in ent_rows)
+        items = ent.build_access(ent_rows, products, [], [], now)
+        balance = me_access.fetch_credit_balance(user_id)
+        courses = me_access.fetch_courses(i.course_id for i in items)
+        orders_map = {}
+        window = retention_policy.window_view(items, now, None)
+    orders_open = _orders_open_for(user_id)
+    if not orders_map and orders_open:
+        orders_map = {
+            str(r["product_id"]): r["order_code"]
+            for r in orders_open
+            if r.get("product_id") and r.get("order_code")
+        }
+    built = me_access.build_my_courses(items, balance, courses, orders_map, now, window)
+    return built["items"], _build_credits(balance, now), orders_open
 
 
 def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080
@@ -599,22 +674,27 @@ def _next_lesson_tables_exist() -> bool:
 
 def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Dict[str, Any]],
                   orders_open: List[Dict[str, Any]]) -> Optional[str]:
+    online = [a for a in access if a.get("kind") == "online" and a.get("state") != "revoked"]
+    if state in ("learning", "first_day", "no_course"):
+        if online and all(a.get("state") == "expired" for a in online):
+            return "expired"
     if state not in ("learning", "first_day"):
         return None
-    online = [a for a in access if a.get("kind") == "online"]
-    if online and all(a.get("state") == "expired" for a in online):
-        return "expired"
-    renewing = any(o.get("kind") == "renewal" for o in orders_open)
-    if any(a.get("can_renew") and a.get("state") != "expired" for a in online) and not renewing:
+    if any(a.get("can_renew") and a.get("state") != "expired" for a in online):
         return "expiring"
-    if credits is not None and credits.get("total") == 0 and credits.get("has_source", True):
+    if (
+        credits is not None
+        and credits.get("total") == 0
+        and bool(credits.get("has_source"))
+        and bool(credits.get("metered"))
+    ):
         return "out_of_credits"
     return None
 
 
 # ── assembly ──────────────────────────────────────────────────────────────────
 
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results")
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access")
 
 
 async def get_resume_view(make_sb: Callable[[], Any], user_id: str, *, active: bool) -> Dict[str, Any]:
@@ -639,6 +719,7 @@ async def get_today_concurrent(
     now = now or datetime.now(timezone.utc)
     parts: Dict[str, Callable[[], Any]] = {
         "goal": lambda: build_goal(make_sb(), user_id, now),
+        "access": lambda: _g04_for(user_id, now, active=active),
     }
     if active:
         parts.update({
@@ -679,9 +760,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         # degraded state instead of passing them off as current (FR-026).
         degraded.append("assigned")
     assigned = build_assigned(rows, now)
-    access = _access_for(user_id)
-    credits = _credits_for(user_id)
-    orders_open = _orders_open_for(user_id)
+    access, credits, orders_open = take("access", ([], None, []))
     state = derive_state(has_class=has_class, access=access, orders_open=orders_open)
     new = take("new_results", {"new_results": [], "new_results_cursor": None})
     if not active:

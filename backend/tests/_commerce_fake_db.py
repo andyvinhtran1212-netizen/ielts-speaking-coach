@@ -77,9 +77,33 @@ class _Query:
         self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) <= _cmp_value(value))
         return self
 
+    def gt(self, column, value):
+        self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) > _cmp_value(value))
+        return self
+
+    def gte(self, column, value):
+        self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) >= _cmp_value(value))
+        return self
+
     def is_(self, column, value):
         assert value == "null"
         self._filters.append(lambda r: r.get(column) is None)
+        return self
+
+    def like(self, column, value):
+        # PostgreSQL LIKE (case-sensitive): % and _ are wildcards, backslash escapes next char.
+        out, chars = [], iter(str(value))
+        for ch in chars:
+            if ch == "\\":
+                out.append(re.escape(next(chars, "")))
+            elif ch == "%":
+                out.append(".*")
+            elif ch == "_":
+                out.append(".")
+            else:
+                out.append(re.escape(ch))
+        pattern = re.compile("".join(out), re.DOTALL)
+        self._filters.append(lambda r: pattern.fullmatch(str(r.get(column) or "")) is not None)
         return self
 
     def ilike(self, column, value):

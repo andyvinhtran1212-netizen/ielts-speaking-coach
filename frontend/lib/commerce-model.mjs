@@ -12,6 +12,9 @@ export const COURSE_ROW_LABELS = Object.freeze({
   expired: 'Hết hạn',
 });
 
+export const ORDERS_PAUSED_LABEL = 'Tạm dừng nhận đơn';
+export const ORDERS_PAUSED_MESSAGE = 'Đăng ký khoá đang tạm dừng. Bạn quay lại sau hoặc nhắn cho chúng tôi.';
+
 /**
  * Row state on /courses and the course page (FR-005, FR-008).
  * @param {{ status?: unknown, viewer?: { state?: unknown, days_left?: unknown } | null }} item
@@ -29,10 +32,12 @@ export function courseRowState(item) {
 /**
  * The one status label shared by /courses and /courses/[slug].
  * @param {Parameters<typeof courseRowState>[0]} item
+ * @param {{ ordersOpen?: boolean | null }} [options]
  */
-export function courseRowLabel(item) {
+export function courseRowLabel(item, options = undefined) {
   const state = courseRowState(item);
   if (state === 'upcoming' && item?.status === 'closed') return COURSE_ROW_LABELS.closed;
+  if (state === 'open' && options?.ordersOpen === false) return ORDERS_PAUSED_LABEL;
   if (state !== 'learning') return COURSE_ROW_LABELS[state];
   const days = item?.viewer?.days_left;
   return typeof days === 'number' ? `Bạn đang học · còn ${days} ngày` : 'Bạn đang học';

@@ -1,0 +1,5 @@
+# Schema reference allow-list (D-291 / SCHEMA-REFS-CI-CHECK-1).
+# Format: <target>\t<reason>
+#   - <target> is `<rpc_function_name>`, `rpc.<function_name>`, `<table_name>`, or `<table_name>.<column_name>`.
+#   - Every non-comment line MUST include a tab-separated reason explaining why it is absent from migrations.
+fn_content_namespace_ready	Intentional fail-closed M-A capability probe before blackeye package import (backend/services/listening_package_import.py:1396-1416); absence returns unavailable.
