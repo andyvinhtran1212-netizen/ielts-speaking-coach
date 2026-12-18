@@ -326,7 +326,13 @@ export function accessBannerView(today) {
     };
   }
 
-  const sorted = [...candidates].sort((a, b) => parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt));
+  const hasRenewAction = (item) => Boolean(item.canRenew && item.state !== 'revoked' && item.productSlug);
+  const sorted = [...candidates].sort((a, b) => {
+    const aCan = hasRenewAction(a) ? 0 : 1;
+    const bCan = hasRenewAction(b) ? 0 : 1;
+    if (aCan !== bCan) return aCan - bCan;
+    return parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt);
+  });
   const primary = sorted[0];
   const extraCount = sorted.length - 1;
   const more = extraCount > 0 ? ` và ${extraCount} khoá khác` : '';

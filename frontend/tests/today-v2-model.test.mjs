@@ -212,4 +212,19 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
     ],
   });
   assert.equal(accessBannerView(degradedAccess), null);
+
+  const expiredWithArchivedOlder = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'Khoá cũ đã đóng', product_slug: 'archived-old', expires_at: '2026-10-01T10:00:00Z', days_left: 0, can_renew: false },
+      { kind: 'online', state: 'expired', title: 'Reading 7.0', product_slug: 'reading-70', expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiredWithArchivedOlder), {
+    headline: 'Khoá Reading 7.0 đã hết hạn ngày 21/11 và 1 khoá khác.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: '/courses/reading-70/enroll',
+  });
 });
