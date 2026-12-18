@@ -142,6 +142,35 @@ def _account_link() -> str:
     return f"\nMở trang Tài khoản: {base}/account\n" if base else ""
 
 
+_OLD_ASK_LINE = "Cần hỏi: trả lời thư này."
+
+
+def _site_contact_text(value: object) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text if text and "XXX" not in text else None
+
+
+def _contact_line() -> str:
+    channels: list[str] = []
+    email = _site_contact_text(settings.SITE_CONTACT_EMAIL)
+    phone = _site_contact_text(settings.SITE_CONTACT_PHONE)
+    zalo = _site_contact_text(settings.SITE_CONTACT_ZALO)
+    reply_hours = _site_contact_text(settings.SITE_CONTACT_REPLY_HOURS)
+    if email:
+        channels.append(f"Email: {email}")
+    if phone:
+        channels.append(f"Điện thoại: {phone}")
+    if zalo:
+        channels.append(f"Zalo: {zalo}")
+    if not channels:
+        return ""
+    if reply_hours:
+        channels.append(f"Giờ trả lời: {reply_hours}")
+    return "Cần hỏi về đơn này: " + " · ".join(channels) + "."
+
+
 def _bank_lines() -> str:
     cfg = orders.enrollment_config()
     lines = []
@@ -222,6 +251,7 @@ def _open_alert_fields(payload: dict) -> dict:
 
 def template_fields(template: str, payload: dict, user: dict) -> dict:
     name = (user.get("display_name") or "").strip()
+    contact_line = _contact_line()
     fields = {
         "greeting": f"Chào {name}," if name else "Chào bạn,",
         "email": user.get("email") or "",
@@ -230,6 +260,8 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         "tuition": vnd(payload.get("tuition_vnd")),
         "pay_by": vn_time(payload.get("pay_by")) or "",
         "order_link_line": _order_link(payload.get("order_code")),
+        "contact_line": contact_line,
+        "ask_line": contact_line or _OLD_ASK_LINE,
     }
     if template == "order_created":
         fields["bank_lines"] = _bank_lines()

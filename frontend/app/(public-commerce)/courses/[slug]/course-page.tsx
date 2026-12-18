@@ -27,6 +27,7 @@ import {
 import type { CourseChapter, CourseDetail } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
+import { firstContactChannel, type SiteContact } from '@/lib/site-info-model.mjs';
 
 import styles from './course.module.css';
 
@@ -154,12 +155,13 @@ function primaryAction(course: CourseDetail, state: PanelState, signedIn: boolea
 }
 
 function RegistrationPanel({
-  course, state, signedIn, visibleUntil, onAlertAvailabilityChange,
+  course, state, signedIn, visibleUntil, contact, onAlertAvailabilityChange,
 }: {
   course: CourseDetail;
   state: PanelState;
   signedIn: boolean;
   visibleUntil: string | null;
+  contact?: Partial<SiteContact> | null;
   onAlertAvailabilityChange: (unavailable: boolean) => void;
 }) {
   const primary = primaryAction(course, state, signedIn);
@@ -167,6 +169,7 @@ function RegistrationPanel({
   const preview = state === 'upcoming' ? null : firstPreviewHref(course);
   const label = state === 'open_order' ? courseRowLabel({ status: course.status, viewer: null }) : courseRowLabel(course);
   const badge = state === 'open_order' ? 'open' : state;
+  const channel = firstContactChannel(contact);
 
   return (
     <aside className={styles.panel} id={PANEL_ID} aria-label="Đăng ký khoá học">
@@ -215,6 +218,13 @@ function RegistrationPanel({
 
       {preview && (state === 'open' || state === 'open_order') ? (
         <p className={styles.note}><a href={preview}>Học thử trước khi đăng ký</a></p>
+      ) : null}
+
+      {channel ? (
+        <p className={styles.note}>
+          Có câu hỏi trước khi đăng ký? {channel.label}:{' '}
+          {channel.href ? <a href={channel.href}>{channel.value}</a> : channel.value}
+        </p>
       ) : null}
     </aside>
   );
@@ -377,7 +387,13 @@ function Faq({ course }: { course: CourseDetail }) {
 
 // ── Page ──────────────────────────────────────────────────────────────────
 
-export function CoursePage({ course: initial }: { course: CourseDetail }) {
+export function CoursePage({
+  course: initial,
+  contact,
+}: {
+  course: CourseDetail;
+  contact?: Partial<SiteContact> | null;
+}) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
@@ -463,6 +479,7 @@ export function CoursePage({ course: initial }: { course: CourseDetail }) {
           state={state}
           signedIn={signedIn}
           visibleUntil={visibleUntil}
+          contact={contact}
           onAlertAvailabilityChange={setAlertUnavailable}
         />
       </div>

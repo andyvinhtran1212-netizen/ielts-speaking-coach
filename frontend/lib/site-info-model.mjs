@@ -77,12 +77,22 @@ export function contactRows(contact) {
   const hours = siteText(c.reply_hours);
   /** @type {ContactRow[]} */
   const rows = [];
-  if (email) rows.push({ key: 'email', label: 'Email', value: email, href: `mailto:${email}` });
+  if (email) rows.push({ key: 'email', label: 'Email', value: email, href: SAFE_MAILBOX_RE.test(email) ? `mailto:${email}` : null });
   if (phone) rows.push({ key: 'phone', label: 'Điện thoại', value: phone, href: dial ? `tel:${dial}` : null });
   // Only an https link opens Zalo; a bare number or name is shown as text.
   if (zalo) rows.push({ key: 'zalo', label: 'Zalo', value: zalo, href: /^https:\/\//.test(zalo) ? zalo : null });
   if (hours) rows.push({ key: 'reply_hours', label: 'Giờ trả lời', value: hours, href: null });
   return rows;
+}
+
+/**
+ * First direct contact channel for pre-enrollment questions, in priority
+ * order: email -> phone -> zalo (`reply_hours` is not a channel).
+ * @param {Partial<SiteContact> | null | undefined} contact
+ * @returns {ContactRow | null}
+ */
+export function firstContactChannel(contact) {
+  return contactRows(contact).find((row) => row.key !== 'reply_hours') ?? null;
 }
 
 /**

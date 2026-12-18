@@ -13,6 +13,8 @@ Ghi đúng nội dung, không thêm chữ khác. Chuyển xong, bấm "Tôi đã
 {order_link_line}
 Quá hạn giữ đơn mà chưa chuyển, đơn tự hết hạn; trước đó bạn nhận tối đa một thư nhắc. Bạn tạo đơn khác được.
 
+{contact_line}
+
 Aver Learning
 
 Bạn nhận thư này vì đã tạo đơn đăng ký bằng tài khoản {email}.

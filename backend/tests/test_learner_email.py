@@ -427,3 +427,72 @@ def test_send_direct_warns_after_config_missing_without_pii(monkeypatch, caplog)
     messages = [rec.getMessage() for rec in caplog.records]
     assert any("learner_email_transport_unconfigured" in msg for msg in messages)
     assert not any("learner_email_site_url_" in msg for msg in messages)
+
+
+def test_all_eight_templates_render_with_empty_settings_and_empty_payload(monkeypatch):
+    for name in (
+        "PUBLIC_SITE_URL",
+        "ENROLL_BANK_BIN",
+        "ENROLL_BANK_NAME",
+        "ENROLL_BANK_ACCOUNT_NO",
+        "ENROLL_BANK_ACCOUNT_NAME",
+        "SITE_CONTACT_EMAIL",
+        "SITE_CONTACT_PHONE",
+        "SITE_CONTACT_ZALO",
+        "SITE_CONTACT_REPLY_HOURS",
+        "ENROLL_OFFICE_HOURS_TEXT",
+        "ENROLL_CONFIRM_SLA_TEXT",
+    ):
+        monkeypatch.setattr(le.settings, name, "")
+
+    templates = sorted(p.stem for p in le.TEMPLATE_DIR.glob("*.txt"))
+    assert len(templates) == 8
+    for template in templates:
+        payload: dict = {}
+        fields = le.template_fields(template, payload, {})
+        assert "contact_line" in fields and fields["contact_line"] == ""
+        assert "ask_line" in fields and fields["ask_line"] == "Cần hỏi: trả lời thư này."
+        assert payload == {}
+        rendered = le.render(template, payload, {})
+        combined = rendered.subject + "\n" + rendered.text
+        assert "{" not in combined and "}" not in combined
+        assert "\n\n\n" not in rendered.text
+
+
+def test_order_created_and_needs_info_contact_and_ask_line(monkeypatch):
+    # 1) Empty contact (or reply_hours alone / XXX placeholder) -> no contact_line; needs_info keeps old ask line.
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_EMAIL", "")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_PHONE", "0900 XXX XXX")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_ZALO", "   ")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_REPLY_HOURS", "8:00–22:00")
+
+    created_empty = le.render("order_created", BASE, USER).text
+    assert "Cần hỏi về đơn này:" not in created_empty
+    assert "\n\n\n" not in created_empty
+
+    needs_empty = le.render("order_needs_info", PAYLOADS["order_needs_info"], USER).text
+    assert "Cần hỏi: trả lời thư này." in needs_empty
+    assert "Cần hỏi về đơn này:" not in needs_empty
+
+    # 2) Configured contact -> contact_line in order_created; replaces old line in order_needs_info (not both).
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_EMAIL", "hotro@averlearning.com")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_PHONE", "0901 234 567")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_ZALO", "https://zalo.me/aver")
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_REPLY_HOURS", "8:00–22:00")
+
+    expected = (
+        "Cần hỏi về đơn này: Email: hotro@averlearning.com · Điện thoại: 0901 234 567"
+        " · Zalo: https://zalo.me/aver · Giờ trả lời: 8:00–22:00."
+    )
+    payload_copy = dict(PAYLOADS["order_needs_info"])
+    created_with = le.render("order_created", dict(BASE), USER).text
+    needs_with = le.render("order_needs_info", payload_copy, USER).text
+    assert "contact_line" not in payload_copy and "ask_line" not in payload_copy
+    assert expected in created_with
+    assert expected in needs_with
+    assert "Cần hỏi: trả lời thư này." not in needs_with
+    for text in (created_with, needs_with):
+        stripped = text
+        for allowed in FORBIDDEN_EXCEPTIONS:
+            stripped = stripped.replace(allowed, "")
+        assert FORBIDDEN.search(stripped) is None

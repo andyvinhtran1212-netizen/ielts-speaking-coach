@@ -6,11 +6,16 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 const auth = vi.hoisted(() => ({
   value: { status: 'signed-in', user: { id: 'A', email: 'minhanh@x.test' } } as { status: string; user: { id: string; email: string } | null },
 }));
+const siteInfoMock = vi.hoisted(() => ({ fn: vi.fn() }));
 vi.mock('client-only', () => ({}));
+vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.value }));
+vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
 
 import * as learnerSections from '@/components/ui/shell/learner-sections';
+import OrderRoutePage from '@/app/(authed-v2-enroll)/enroll/[orderCode]/page';
 import { EnrollOrderPage, POLL_LIMIT_MS, POLL_MS } from '@/app/(authed-v2-enroll)/enroll/[orderCode]/enroll-order-page';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const CODE = 'AVER-ABC234';
 const ORDER_PATH = `/api/enrollment-orders/${CODE}`;
@@ -36,7 +41,7 @@ const postErrors: Record<string, unknown> = {};
 const reads: string[] = [];
 const posts: Array<{ path: string; body: unknown }> = [];
 
-const getWith = vi.fn(async (path: string) => {
+const defaultGetWith = async (path: string) => {
   reads.push(path);
   if (path === ORDER_PATH) {
     if (readError) throw readError;
@@ -44,12 +49,14 @@ const getWith = vi.fn(async (path: string) => {
   }
   if (path === '/api/me/courses') return courses;
   throw new Error(`unexpected ${path}`);
-});
-const postWith = vi.fn(async (path: string, body: unknown, _headers?: unknown, _options?: {signal?: AbortSignal}) => {
+};
+const defaultPostWith = async (path: string, body: unknown, _headers?: unknown, _options?: {signal?: AbortSignal}) => {
   posts.push({ path, body });
   if (postErrors[path]) throw postErrors[path];
   return replies[path] ?? { order: current };
-});
+};
+const getWith = vi.fn(defaultGetWith);
+const postWith = vi.fn(defaultPostWith);
 const replace = vi.fn();
 const writeText = vi.fn(async () => {});
 let visibility: DocumentVisibilityState = 'visible';
@@ -83,6 +90,9 @@ beforeEach(() => {
   visibility = 'visible';
   replace.mockClear();
   writeText.mockClear();
+  getWith.mockReset().mockImplementation(defaultGetWith);
+  postWith.mockReset().mockImplementation(defaultPostWith);
+  siteInfoMock.fn.mockReset();
   (window as any).api = { getWith, postWith };
   Object.defineProperty(window, 'location', { configurable: true, value: { ...original, replace } });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -445,5 +455,76 @@ describe('/enroll/[orderCode] errors and accounts', () => {
     view.rerender(<EnrollOrderPage code={CODE} />);
     await settle();
     expect(replace).toHaveBeenCalledWith('/login');
+  });
+});
+
+describe('D-286 ENROLL-AFTER-TRANSFER-CONTACT-1 on /enroll/[orderCode]', () => {
+  it('attaches contactRows inside the existing "Hỗ trợ đơn đăng ký" block without adding a new block', async () => {
+    render(
+      <EnrollOrderPage
+        code={CODE}
+        contact={{
+          email: 'hotro@averlearning.com',
+          phone: '0901 234 567',
+          zalo: 'https://zalo.me/aver',
+          reply_hours: '8:00–22:00',
+        }}
+      />,
+    );
+    await settle();
+
+    const blocks = screen.getAllByRole('region', { name: 'Hỗ trợ đơn đăng ký' });
+    expect(blocks).toHaveLength(1);
+    const support = within(blocks[0]);
+    expect(support.getByText(new RegExp(`Cần trao đổi về đơn ${CODE}`))).toBeTruthy();
+    expect(support.getByRole('link', { name: 'hotro@averlearning.com' }).getAttribute('href')).toBe('mailto:hotro@averlearning.com');
+    expect(support.getByRole('link', { name: '0901 234 567' }).getAttribute('href')).toBe('tel:0901234567');
+    expect(support.getByRole('link', { name: 'https://zalo.me/aver' }).getAttribute('href')).toBe('https://zalo.me/aver');
+    expect(support.getByText('8:00–22:00')).toBeTruthy();
+    expect(support.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/contact');
+  });
+
+  it('WaitingScreen shows labeled confirm_sla and office_hours when present and hides null values', async () => {
+    current = order({ status: 'transfer_reported', transfer_reported_at: '2026-11-23T06:00:00Z' });
+    const view = render(
+      <EnrollOrderPage
+        code={CODE}
+        enroll={{ confirm_sla: 'trong 12 giờ', office_hours: '8:00–22:00' }}
+      />,
+    );
+    await settle();
+    expect(screen.getByText('Thời gian xác nhận: trong 12 giờ · Giờ làm việc: 8:00–22:00.')).toBeTruthy();
+
+    view.rerender(<EnrollOrderPage code={CODE} enroll={{ confirm_sla: 'trong 12 giờ', office_hours: null }} />);
+    expect(screen.getByText('Thời gian xác nhận: trong 12 giờ.')).toBeTruthy();
+    expect(screen.queryByText(/Giờ làm việc:/)).toBeNull();
+
+    view.rerender(<EnrollOrderPage code={CODE} enroll={{ confirm_sla: null, office_hours: null }} />);
+    expect(screen.queryByText(/Thời gian xác nhận:/)).toBeNull();
+    expect(screen.queryByText(/Giờ làm việc:/)).toBeNull();
+  });
+
+  it('server Page passes getSiteInfo down and degrades to emptySiteInfo (hidden) on read error', async () => {
+    current = order({ status: 'transfer_reported', transfer_reported_at: '2026-11-23T06:00:00Z' });
+    siteInfoMock.fn.mockRejectedValueOnce(new Error('site-info down'));
+
+    const failElement = await OrderRoutePage({ params: Promise.resolve({ orderCode: CODE }) });
+    render(failElement);
+    await settle();
+    expect(screen.queryByText(/Thời gian xác nhận:/)).toBeNull();
+    expect(screen.queryByText(/Giờ làm việc:/)).toBeNull();
+    expect(document.querySelector('[data-channel]')).toBeNull();
+    cleanup();
+
+    siteInfoMock.fn.mockResolvedValueOnce({
+      ...emptySiteInfo(),
+      contact: { email: 'support@averlearning.com', phone: null, zalo: null, reply_hours: null },
+      enroll: { confirm_sla: 'trong 12 giờ', office_hours: '8:00–22:00', escalate_after: null },
+    });
+    const okElement = await OrderRoutePage({ params: Promise.resolve({ orderCode: CODE }) });
+    render(okElement);
+    await settle();
+    expect(screen.getByText('Thời gian xác nhận: trong 12 giờ · Giờ làm việc: 8:00–22:00.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'support@averlearning.com' }).getAttribute('href')).toBe('mailto:support@averlearning.com');
   });
 });
