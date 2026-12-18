@@ -150,6 +150,33 @@
   justify-self: start;
 }
 
+/* SPEAKING-CARDS-HUB-V2-1 (D-300): local v1 -> v2 token bridge for the three
+   reused Speaking tracking cards inside .av2-root without editing their modules. */
+.speakingTracking:has(.speakingCards:empty) {
+  display: none;
+}
+
+.speakingCards {
+  display: grid;
+  gap: var(--av2-space-6);
+  --av-surface-card: var(--av2-surface);
+  --av-text-primary: var(--av2-ink);
+  --av-text-secondary: var(--av2-muted);
+  --av-text-muted: var(--av2-muted);
+  --av-border-subtle: var(--av2-rule);
+  --av-border-default: var(--av2-control-border);
+  --av-primary: var(--av2-link);
+  --av-primary-border: var(--av2-control-border);
+  --av-error: var(--av2-danger);
+  --av-radius-lg: var(--av2-radius);
+  --av-radius-md: var(--av2-radius);
+  --av-font-sans: var(--av2-font-sans);
+}
+
+.speakingCards > section {
+  margin-bottom: 0;
+}
+
 @media (max-width: 767px) {
   .main {
     padding: var(--av2-space-7) var(--av2-space-7) calc(var(--av2-space-11) + var(--av2-bottombar-h, 0px));

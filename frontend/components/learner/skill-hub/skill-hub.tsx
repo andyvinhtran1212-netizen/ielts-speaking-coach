@@ -20,6 +20,9 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
+import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
+import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
+import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -182,6 +185,19 @@ function Suggestions({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   );
 }
 
+function SpeakingTracking() {
+  return (
+    <section className={`${styles.block} ${styles.speakingTracking}`} aria-label="Theo dõi bài nói">
+      <h2 className={styles.blockTitle}>Theo dõi bài nói</h2>
+      <div className={styles.speakingCards}>
+        <SpeakingWeakPhonemesCard />
+        <SpeakingPaceTrendCard />
+        <SpeakingShortAnswersCard />
+      </div>
+    </section>
+  );
+}
+
 function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   const label = SKILL_LABELS[hub.skill];
   if (hub.degraded.has('catalog')) return <Section title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
@@ -308,6 +324,7 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
       <>
         <Resume hub={hub} onRetry={retry} />
         <Suggestions hub={hub} onRetry={retry} />
+        {skill === 'speaking' ? <SpeakingTracking /> : null}
         <Catalog hub={hub} onRetry={retry} />
         <History hub={hub} onRetry={retry} />
       </>
