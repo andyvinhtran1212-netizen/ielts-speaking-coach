@@ -608,15 +608,16 @@ body.reading-next-player-page:is([data-exam-theme="dark"], [data-exam-theme="yel
 
 .lr-telex-hint {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--av-fs-sm, 13px);
   line-height: 1.45;
-  color: var(--av-warning);
+  color: var(--exam-text-primary, var(--av-text-primary));
 }
 
 .lr-telex-hint:not(:empty) {
-  margin-top: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--av-warning);
-  border-radius: 6px;
-  background: var(--av-warning-soft);
+  margin-top: var(--av-space-2, 8px);
+  padding: var(--av-space-2, 8px) var(--av-space-3, 12px);
+  border: 1px solid var(--exam-border-default, var(--av-border-default));
+  border-left: 3px solid var(--av-warning);
+  border-radius: var(--av-radius-md, 6px);
+  background: var(--exam-surface-sunken, var(--av-warning-soft));
 }
