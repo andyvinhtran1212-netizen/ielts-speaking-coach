@@ -1136,7 +1136,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
                   )}
                   <div className="av-slot__actions">
                     {!view.sheet.locked ? <button type="button" className={`btn ${slot.recording ? 'btn-danger' : 'btn-secondary'}`} disabled={slot.busy} onClick={() => callPractice('sheetToggleRecording', slot.index)}>{slot.recordLabel}</button> : null}
-                    {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>Gửi lại bản ghi</button> : null}
+                    {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>{slot.retryLabel || 'Gửi lại bản ghi'}</button> : null}
                     {slot.canReview ? <button type="button" className="btn btn-ghost" onClick={() => callPractice('sheetReview', slot.index)}>Xem nhận xét</button> : null}
                     {slot.band !== null ? <span className="av-slot__band">{Number(slot.band).toFixed(1)}</span> : null}
                   </div>
