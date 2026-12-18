@@ -1011,7 +1011,7 @@ export function AdminEnrollments() {
     dialogLockedAfterAmbiguousError && dialogAmbiguousTarget ? (
       <button
         type="button"
-        className="av-button av-button--secondary"
+        className="adm-btn-secondary"
         onClick={() => void verifyOrderAfterAmbiguousOutcome(dialogAmbiguousTarget)}
         disabled={dialogBusy || dialogVerifying}
       >
@@ -1033,7 +1033,7 @@ export function AdminEnrollments() {
         </div>
         <button
           type="button"
-          className="av-button av-button--secondary av-button--sm"
+          className="adm-btn-secondary eo-btn-compact"
           onClick={() => void refreshWorkspace(selectedId)}
           disabled={!apiReady || listLoading}
         >
@@ -1047,7 +1047,7 @@ export function AdminEnrollments() {
           pageBanner?.kind === 'error' ? (
             <button
               type="button"
-              className="av-button av-button--secondary av-button--sm"
+              className="adm-btn-secondary eo-btn-compact"
               onClick={() => void refreshWorkspace(selectedId)}
             >
               Thử lại
@@ -1093,13 +1093,13 @@ export function AdminEnrollments() {
             />
           </Field>
         </div>
-        <button type="submit" className="av-button av-button--primary av-button--sm" disabled={!apiReady}>
+        <button type="submit" className="adm-btn-primary eo-btn-compact" disabled={!apiReady}>
           Tìm
         </button>
         {appliedSearch && (
           <button
             type="button"
-            className="av-button av-button--secondary av-button--sm"
+            className="adm-btn-secondary eo-btn-compact"
             onClick={handleClearSearch}
           >
             Xoá lọc
@@ -1178,7 +1178,7 @@ export function AdminEnrollments() {
               <span>Còn đơn tiếp theo</span>
               <button
                 type="button"
-                className="av-button av-button--secondary av-button--sm"
+                className="adm-btn-secondary eo-btn-compact"
                 onClick={() => void handleLoadMore()}
                 disabled={loadingMore || listLoading || countsLoading}
               >
@@ -1193,7 +1193,7 @@ export function AdminEnrollments() {
             Chi tiết đơn
           </h2>
           {!selectedId ? (
-            <p className="eo-muted">Chọn một đơn ở danh sách bên trái để kiểm tra thông tin và xử lý.</p>
+            <p className="eo-muted">Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.</p>
           ) : detailLoading ? (
             <p className="eo-muted" role="status">
               Đang tải chi tiết đơn…
@@ -1204,7 +1204,7 @@ export function AdminEnrollments() {
               action={
                 <button
                   type="button"
-                  className="av-button av-button--secondary av-button--sm"
+                  className="adm-btn-secondary eo-btn-compact"
                   onClick={() => void loadDetail(selectedId)}
                 >
                   Thử lại
@@ -1318,7 +1318,7 @@ export function AdminEnrollments() {
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
-                    className="av-button av-button--primary av-button--sm"
+                    className="adm-btn-primary eo-btn-compact"
                     onClick={() => openActionDialog('confirm')}
                   >
                     Xác nhận
@@ -1327,7 +1327,7 @@ export function AdminEnrollments() {
                 {canRequestInfoOrder(detail) && (
                   <button
                     type="button"
-                    className="av-button av-button--secondary av-button--sm"
+                    className="adm-btn-secondary eo-btn-compact"
                     onClick={() => openActionDialog('request_info')}
                   >
                     Hỏi thêm
@@ -1336,7 +1336,7 @@ export function AdminEnrollments() {
                 {canCancelOrder(detail) && (
                   <button
                     type="button"
-                    className="av-button av-button--danger av-button--sm"
+                    className="adm-btn-danger eo-btn-compact"
                     onClick={() => openActionDialog('cancel')}
                   >
                     Huỷ đơn
@@ -1387,7 +1387,7 @@ export function AdminEnrollments() {
           <>
             <button
               type="button"
-              className="av-button av-button--secondary"
+              className="adm-btn-secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
@@ -1396,7 +1396,7 @@ export function AdminEnrollments() {
             {retryVerifyAction}
             <button
               type="button"
-              className="av-button av-button--primary"
+              className="adm-btn-primary"
               onClick={() => void handleConfirmSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
@@ -1423,7 +1423,7 @@ export function AdminEnrollments() {
           <button
             type="button"
             id="eo-confirm-received-tuition"
-            className="av-button av-button--secondary"
+            className="adm-btn-secondary"
             onClick={() =>
               setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: String(dialogTuition) }))
             }
@@ -1466,7 +1466,7 @@ export function AdminEnrollments() {
           <>
             <button
               type="button"
-              className="av-button av-button--secondary"
+              className="adm-btn-secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
@@ -1475,7 +1475,7 @@ export function AdminEnrollments() {
             {retryVerifyAction}
             <button
               type="button"
-              className="av-button av-button--primary"
+              className="adm-btn-primary"
               onClick={() => void handleRequestInfoSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
@@ -1538,7 +1538,7 @@ export function AdminEnrollments() {
           <>
             <button
               type="button"
-              className="av-button av-button--secondary"
+              className="adm-btn-secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
@@ -1547,7 +1547,7 @@ export function AdminEnrollments() {
             {retryVerifyAction}
             <button
               type="button"
-              className="av-button av-button--danger"
+              className="adm-btn-danger"
               onClick={() => void handleCancelSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
