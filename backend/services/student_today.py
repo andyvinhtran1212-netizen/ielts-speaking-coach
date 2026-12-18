@@ -548,7 +548,7 @@ def _g04_for(
         balance = me_access.fetch_credit_balance(user_id)
         courses = me_access.fetch_courses(i.course_id for i in items)
         orders_map = {}
-        window = retention_policy.window_view(items, now, user_id)
+        window = retention_policy.window_view(items, now, None)
     orders_open = _orders_open_for(user_id)
     if not orders_map and orders_open:
         orders_map = {
