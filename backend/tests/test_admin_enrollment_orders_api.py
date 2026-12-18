@@ -140,7 +140,15 @@ def test_late_filter_and_counts(client, world):
     assert [o["order_code"] for o in late] == ["AVER-7K2QXM"]
     counts = client.get("/admin/enrollment-orders/counts", headers=AUTH).json()
     assert counts["expired"] == 2 and counts["expired_late_reported"] == 1 and counts["confirmed"] == 0
-    assert set(counts) == set(eo.STATUSES) | {"expired_late_reported"}
+    assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert set(counts) == set(eo.STATUSES) | {
+        "expired_late_reported",
+        "emails_stuck",
+        "emails_stuck_lookup_failed",
+        "orders_overdue",
+        "orders_overdue_lookup_failed",
+    }
 
 
 def test_detail_has_events_and_the_other_open_order(client, world):
@@ -247,3 +255,296 @@ def test_invalid_body_is_422_before_the_admin_check(client, world):
     world["admin"] = False
     res = client.post(f"/admin/enrollment-orders/{OID}/confirm", json={"received_vnd": -1}, headers=AUTH)
     assert res.status_code == 422 and world["db"].rpcs == []
+
+
+def test_detail_emails_shape_sanitization_isolation_and_no_pii(client, world):
+    other_oid = "99999999-2222-3333-4444-555555555555"
+    # 1) Empty outbox -> emails == [], emails_lookup_failed is False.
+    empty_detail = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH).json()
+    assert empty_detail["emails"] == []
+    assert empty_detail["emails_lookup_failed"] is False
+
+    # 2) Populate outbox rows for OID, another order, a prefix-collision decoy, and a course_open_alert.
+    t1 = (NOW - timedelta(minutes=10)).isoformat()
+    t2 = (NOW - timedelta(minutes=5)).isoformat()
+    world["db"].tables["learner_email_outbox"] = [
+        {
+            "id": "m1",
+            "user_id": "u1",
+            "to_email": None,
+            "template": "order_created",
+            "dedupe_key": f"order:{OID}:created",
+            "payload": {"order_code": "AVER-7K2QXM", "secret_token": "DO-NOT-LEAK"},
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "created_at": t1,
+            "sent_at": t1,
+            "next_attempt_at": t1,
+        },
+        {
+            "id": "m2",
+            "user_id": "u1",
+            "to_email": "leak-email@example.com",
+            "template": "order_pay_reminder",
+            "dedupe_key": f"order:{OID}:pay_reminder",
+            "payload": {"order_code": "AVER-7K2QXM"},
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "Resend rejected leak-email@example.com: 422",
+            "created_at": t2,
+            "sent_at": None,
+            "next_attempt_at": t2,
+        },
+        {
+            "id": "m3",
+            "user_id": "u1",
+            "to_email": None,
+            "template": "order_confirmed",
+            "dedupe_key": f"order:{OID}:confirmed",
+            "payload": {"order_code": "AVER-7K2QXM"},
+            "status": "skipped",
+            "attempts": 0,
+            "last_error_code": "sender_unconfigured",
+            "created_at": NOW.isoformat(),
+            "sent_at": None,
+            "next_attempt_at": NOW.isoformat(),
+        },
+        {
+            "id": "m-other-order",
+            "user_id": "u2",
+            "to_email": None,
+            "template": "order_created",
+            "dedupe_key": f"order:{other_oid}:created",
+            "payload": {},
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "created_at": t1,
+            "sent_at": t1,
+            "next_attempt_at": t1,
+        },
+        {
+            "id": "m-prefix-decoy",
+            "user_id": "u2",
+            "to_email": None,
+            "template": "order_created",
+            "dedupe_key": f"order:{OID}extra:created",
+            "payload": {},
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "created_at": t1,
+            "sent_at": t1,
+            "next_attempt_at": t1,
+        },
+        {
+            "id": "m-open-alert",
+            "user_id": None,
+            "to_email": "guest-alert@example.com",
+            "template": "course_open_alert",
+            "dedupe_key": "open_alert:alert-1",
+            "payload": {},
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "template_missing",
+            "created_at": t1,
+            "sent_at": None,
+            "next_attempt_at": t1,
+        },
+    ]
+
+    res = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["emails_lookup_failed"] is False
+    assert len(body["emails"]) == 3
+    assert [e["template"] for e in body["emails"]] == [
+        "order_created",
+        "order_pay_reminder",
+        "order_confirmed",
+    ]
+    expected_keys = {
+        "template",
+        "status",
+        "attempts",
+        "last_error_code",
+        "created_at",
+        "sent_at",
+        "next_attempt_at",
+    }
+    for row in body["emails"]:
+        assert set(row) == expected_keys
+        assert "to_email" not in row
+        assert "payload" not in row
+        assert "user_id" not in row
+    assert body["emails"][0]["last_error_code"] is None
+    assert body["emails"][1]["last_error_code"] == "other"
+    assert body["emails"][2]["last_error_code"] == "sender_unconfigured"
+    assert "leak-email@example.com" not in res.text
+    assert "DO-NOT-LEAK" not in res.text
+    assert "guest-alert@example.com" not in res.text
+
+
+def test_detail_outbox_read_failure_returns_200_with_null_and_lookup_failed_flag(client, world):
+    world["db"].broken.add("learner_email_outbox")
+    res = client.get(f"/admin/enrollment-orders/{OID}", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["id"] == OID
+    assert body["emails"] is None
+    assert body["emails_lookup_failed"] is True
+
+
+def test_counts_emails_stuck_three_states_excludes_no_longer_applies_and_non_order_mail(client, world):
+    now = datetime.now(timezone.utc)
+    world["db"].tables["learner_email_outbox"] = [
+        # Stuck 1: failed order email -> COUNTED
+        {
+            "id": "s1",
+            "template": "order_created",
+            "dedupe_key": f"order:{OID}:created",
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "attempts_exhausted",
+            "next_attempt_at": now.isoformat(),
+        },
+        # Stuck 2a: skipped order email with sender_unconfigured -> COUNTED
+        {
+            "id": "s2a",
+            "template": "order_confirmed",
+            "dedupe_key": f"order:{OID}:confirmed",
+            "status": "skipped",
+            "attempts": 1,
+            "last_error_code": "sender_unconfigured",
+            "next_attempt_at": now.isoformat(),
+        },
+        # Stuck 2b: skipped order email with NULL last_error_code -> COUNTED
+        {
+            "id": "s2b",
+            "template": "order_needs_info",
+            "dedupe_key": f"order:{OID}:needs_info:1",
+            "status": "skipped",
+            "attempts": 1,
+            "last_error_code": None,
+            "next_attempt_at": now.isoformat(),
+        },
+        # Benign skip: no_longer_applies -> NOT counted
+        {
+            "id": "b1",
+            "template": "order_pay_reminder",
+            "dedupe_key": f"order:{OID}:pay_reminder",
+            "status": "skipped",
+            "attempts": 1,
+            "last_error_code": "no_longer_applies",
+            "next_attempt_at": now.isoformat(),
+        },
+        # Stuck 3: pending > 30 min overdue -> COUNTED
+        {
+            "id": "s3",
+            "template": "order_created",
+            "dedupe_key": "order:22222222-2222-3333-4444-555555555555:created",
+            "status": "pending",
+            "attempts": 2,
+            "last_error_code": "resend_503",
+            "next_attempt_at": (now - timedelta(minutes=31)).isoformat(),
+        },
+        # Fresh pending (< 30 min) -> NOT counted
+        {
+            "id": "b2",
+            "template": "order_created",
+            "dedupe_key": "order:33333333-2222-3333-4444-555555555555:created",
+            "status": "pending",
+            "attempts": 0,
+            "last_error_code": None,
+            "next_attempt_at": (now - timedelta(minutes=10)).isoformat(),
+        },
+        # Sent order email -> NOT counted
+        {
+            "id": "b3",
+            "template": "order_created",
+            "dedupe_key": "order:44444444-2222-3333-4444-555555555555:created",
+            "status": "sent",
+            "attempts": 1,
+            "last_error_code": None,
+            "next_attempt_at": (now - timedelta(hours=2)).isoformat(),
+        },
+        # Failed course_open_alert (non-order dedupe_key) -> NOT counted
+        {
+            "id": "b4",
+            "template": "course_open_alert",
+            "dedupe_key": "open_alert:alert-99",
+            "status": "failed",
+            "attempts": 5,
+            "last_error_code": "attempts_exhausted",
+            "next_attempt_at": (now - timedelta(hours=2)).isoformat(),
+        },
+    ]
+
+    counts = client.get("/admin/enrollment-orders/counts", headers=AUTH).json()
+    assert counts["emails_stuck"] == 4
+    assert counts["emails_stuck_lookup_failed"] is False
+
+
+def test_counts_orders_overdue_16m_and_excludes_reported_or_needs_info(client, world):
+    now = datetime.now(timezone.utc)
+    # Initial order in `world` is awaiting_transfer with pay_by in the future -> not overdue.
+    world["order"]["pay_by"] = (now + timedelta(hours=12)).isoformat()
+    world["db"].tables["enrollment_orders"].extend([
+        # Overdue by 16 min in awaiting_transfer -> COUNTED
+        {
+            **_order("AVER-OVER16", status="awaiting_transfer"),
+            "id": "22222222-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(minutes=16)).isoformat(),
+        },
+        # Past pay_by by only 10 min (< 15 min grace) -> NOT counted
+        {
+            **_order("AVER-OVER10", status="awaiting_transfer"),
+            "id": "33333333-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(minutes=10)).isoformat(),
+        },
+        # transfer_reported past pay_by by 2 hours -> NOT counted
+        {
+            **_order("AVER-REP120", status="transfer_reported"),
+            "id": "44444444-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(hours=2)).isoformat(),
+        },
+        # needs_info past pay_by by 2 hours -> NOT counted
+        {
+            **_order("AVER-INF120", status="needs_info"),
+            "id": "55555555-2222-3333-4444-555555555555",
+            "pay_by": (now - timedelta(hours=2)).isoformat(),
+        },
+    ])
+
+    counts = client.get("/admin/enrollment-orders/counts", headers=AUTH).json()
+    assert counts["orders_overdue"] == 1
+    assert counts["orders_overdue_lookup_failed"] is False
+    assert counts["awaiting_transfer"] == 3
+    assert counts["transfer_reported"] == 1
+    assert counts["needs_info"] == 1
+
+
+def test_counts_isolated_lookup_failures_keep_other_counts_intact(client, world, monkeypatch):
+    # 1) Outbox broken -> emails_stuck is None + flag True; status & orders_overdue counts intact.
+    world["db"].broken.add("learner_email_outbox")
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    counts = res.json()
+    assert counts["emails_stuck"] is None
+    assert counts["emails_stuck_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["orders_overdue"] == 0
+    assert counts["orders_overdue_lookup_failed"] is False
+
+    # 2) Overdue lookup broken -> orders_overdue is None + flag True; status & emails_stuck counts intact.
+    world["db"].broken.clear()
+    monkeypatch.setattr(admin_commerce, "_count_orders_overdue", lambda _now: (_ for _ in ()).throw(RuntimeError("boom")))
+    res2 = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res2.status_code == 200
+    counts2 = res2.json()
+    assert counts2["orders_overdue"] is None
+    assert counts2["orders_overdue_lookup_failed"] is True
+    assert counts2["awaiting_transfer"] == 1
+    assert counts2["emails_stuck"] == 0
+    assert counts2["emails_stuck_lookup_failed"] is False

@@ -19,10 +19,53 @@ export function getUserAccess(userId: string) {
 }
 
 export type RevocableEntitlement = { entitlementId: string; title: string };
+export type ActionableEntitlement = { entitlementId: string; title: string; revocable: boolean };
+
+function accessTitle(item: AccessItemWire): string {
+  return item.short_title || item.title || item.course_code || 'Khoá không tên';
+}
+
+function accessCourseKey(item: AccessItemWire): string {
+  return (item.course_code || item.product_slug || accessTitle(item)).toLowerCase();
+}
 
 /** Course accesses in force that come from an entitlement (a legacy code has none and is not revoked here). */
 export function revocableEntitlements(items: AccessItemWire[] | null | undefined): RevocableEntitlement[] {
   return (items ?? [])
     .filter((i) => i.entitlement_id && i.state === 'active')
-    .map((i) => ({ entitlementId: String(i.entitlement_id), title: i.short_title || i.title || i.course_code || 'Khoá không tên' }));
+    .map((i) => ({ entitlementId: String(i.entitlement_id), title: accessTitle(i) }));
+}
+
+/**
+ * Entitlements offered in Khoá và quyền: active rows have both Gia hạn and Thu hồi;
+ * a lapsed (expired, unrevoked) row with no active replacement for that course
+ * still offers Gia hạn so long-expired entitlements can be reopened via /extend.
+ */
+export function actionableEntitlements(items: AccessItemWire[] | null | undefined): ActionableEntitlement[] {
+  const list = items ?? [];
+  const activeCourseKeys = new Set<string>();
+  const latestExpiredByCourse = new Map<string, AccessItemWire>();
+  for (const item of list) {
+    if (!item.entitlement_id) continue;
+    const key = accessCourseKey(item);
+    if (item.state === 'active') activeCourseKeys.add(key);
+    else if (item.state === 'expired') latestExpiredByCourse.set(key, item);
+  }
+  const latestExpiredIds = new Set<string>();
+  for (const [key, item] of latestExpiredByCourse.entries()) {
+    if (!activeCourseKeys.has(key) && item.entitlement_id) {
+      latestExpiredIds.add(String(item.entitlement_id));
+    }
+  }
+  const out: ActionableEntitlement[] = [];
+  for (const item of list) {
+    if (!item.entitlement_id) continue;
+    const id = String(item.entitlement_id);
+    if (item.state === 'active') {
+      out.push({ entitlementId: id, title: accessTitle(item), revocable: true });
+    } else if (item.state === 'expired' && latestExpiredIds.has(id)) {
+      out.push({ entitlementId: id, title: accessTitle(item), revocable: false });
+    }
+  }
+  return out;
 }

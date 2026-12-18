@@ -30,7 +30,14 @@ import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { createEnrollmentOrder, fetchCourseForViewer } from '@/lib/commerce-client';
 import {
-  carryOverSentence, courseRowState, enrollErrorView, enrollHref, formatVnd, orderHref,
+  ORDERS_PAUSED_LABEL,
+  ORDERS_PAUSED_MESSAGE,
+  carryOverSentence,
+  courseRowState,
+  enrollErrorView,
+  enrollHref,
+  formatVnd,
+  orderHref,
 } from '@/lib/commerce-model.mjs';
 import type { CourseDetail } from '@/lib/commerce-types';
 import { coursesHref } from '@/lib/public-commerce.mjs';
@@ -38,6 +45,7 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 import styles from './enroll.module.css';
 
 const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
+const CONTACT_HREF = liveHref({ href: '/contact', today: null });
 const TERMS_HREF = '/terms';
 // PUBLICSITE-0059 câu 6: the refund policy is one section of /terms.
 const REFUND_HREF = '/terms#hoan-tien';
@@ -101,7 +109,13 @@ function Summary({ course, renewing }: { course: CourseDetail; renewing: boolean
   );
 }
 
-export function EnrollPage({ course: initial }: { course: CourseDetail }) {
+export function EnrollPage({
+  course: initial,
+  ordersOpen = null,
+}: {
+  course: CourseDetail;
+  ordersOpen?: boolean | null;
+}) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
@@ -109,11 +123,11 @@ export function EnrollPage({ course: initial }: { course: CourseDetail }) {
     if (status === 'signed-out') window.location.replace(enrollHref(initial.slug, false));
   }, [status, initial.slug]);
   return <EnrollmentForm key={JSON.stringify([accountId, initial.slug])}
-    initial={initial} accountId={accountId} email={user?.email ?? ''} />;
+    initial={initial} accountId={accountId} email={user?.email ?? ''} ordersOpen={ordersOpen} />;
 }
 
-function EnrollmentForm({ initial, accountId, email }: {
-  initial: CourseDetail; accountId: string | null; email: string;
+function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
+  initial: CourseDetail; accountId: string | null; email: string; ordersOpen?: boolean | null;
 }) {
   const [course, setCourse] = useState<CourseDetail>(initial);
   const [read, setRead] = useState<ViewerRead>('waiting');
@@ -252,6 +266,24 @@ function EnrollmentForm({ initial, accountId, email }: {
             : 'Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.'}
           action={blocked === 'learning'
             ? <Button href={LEARN_HREF}>Vào học</Button>
+            : <Button variant="secondary" href={courseHref}>Về trang khoá</Button>}
+        />
+      </div>
+    );
+  }
+
+  // D-269: checked ONLY AFTER `loadViewer` (so an existing `open_order` still
+  // redirects straight to `/enroll/<order_code>` at :141) and `blockedReason`.
+  if (ordersOpen === false) {
+    return (
+      <div className={styles.page}>
+        {crumb}
+        <PageState
+          kind="empty"
+          title={ORDERS_PAUSED_LABEL}
+          body={ORDERS_PAUSED_MESSAGE}
+          action={CONTACT_HREF
+            ? <Button variant="secondary" href={CONTACT_HREF}>Liên hệ</Button>
             : <Button variant="secondary" href={courseHref}>Về trang khoá</Button>}
         />
       </div>
