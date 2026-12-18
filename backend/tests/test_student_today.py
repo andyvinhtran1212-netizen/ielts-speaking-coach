@@ -1089,7 +1089,8 @@ def test_g04_join_helpers_and_inactive_order_pending_skip_class_tables(monkeypat
     monkeypatch.setattr(ent, "supabase_admin", fake_db)
     monkeypatch.setattr(me_access, "fetch_credit_balance", lambda _uid: {"total": 0, "items": []})
     monkeypatch.setattr(me_access, "fetch_courses", lambda _ids: {})
-    monkeypatch.setattr(retention_policy, "window_view", lambda *_a, **_k: (None, None))
+    monkeypatch.setattr(retention_policy, "enabled", lambda: True)
+    monkeypatch.setattr(retention_policy, "after_expiry_days", lambda: 45)
     monkeypatch.setattr(
         ent,
         "fetch_membership_course_ids",
@@ -1112,3 +1113,33 @@ def test_g04_join_helpers_and_inactive_order_pending_skip_class_tables(monkeypat
     assert out_inactive["state"] == "order_pending"
     assert out_inactive["orders_open"] == rows
     assert out_inactive["degraded"] == []
+
+    # Expired online entitlement produces window.mode == "until" under real retention_policy.window_view;
+    # active=False must still pass user_id=None so class memberships are never queried.
+    fake_db.tables["products"] = [{
+        "id": "p-online",
+        "course_id": "c-w6",
+        "slug": "writing-6",
+        "kind": "online",
+        "title": "IELTS Writing 6.5",
+        "short_title": "Writing 6.5",
+        "status": "open",
+        "is_public": True,
+        "archived_at": None,
+    }]
+    fake_db.tables["entitlements"] = [{
+        "id": "ent-expired-1",
+        "user_id": "u-1",
+        "product_id": "p-online",
+        "course_id": "c-w6",
+        "kind": "online",
+        "source": "enrollment_order",
+        "starts_at": _iso(NOW - timedelta(days=95)),
+        "expires_at": _iso(NOW - timedelta(days=5)),
+        "revoked_at": None,
+        "created_at": _iso(NOW - timedelta(days=95)),
+    }]
+    out_expired_inactive = asyncio.run(
+        st.get_today_concurrent(lambda: fake_db, "u-1", name="Minh", now=NOW, active=False)
+    )
+    assert out_expired_inactive["degraded"] == []
