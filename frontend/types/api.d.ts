@@ -18619,6 +18619,8 @@ export interface components {
             lexicalResource: number;
             /** Grammaticalrange */
             grammaticalRange: number;
+            /** Expected Current Version */
+            expected_current_version?: number | null;
         };
         /** ConfirmOrder */
         ConfirmOrder: {
@@ -37694,6 +37696,7 @@ export interface operations {
             query?: {
                 review_active_seconds?: number | null;
                 base_version?: number | null;
+                base_revision?: string | null;
             };
             header?: {
                 authorization?: string | null;

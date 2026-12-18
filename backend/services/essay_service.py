@@ -817,9 +817,56 @@ def normalize_reviewed_feedback(feedback: WritingFeedback) -> WritingFeedback:
     return WritingFeedback(**payload)
 
 
+_STALE_VERSION_MESSAGE = (
+    "Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. "
+    "Vui lòng tải lại bài trước khi lưu."
+)
+
+
+def revision_from_feedback_row(feedback_row: Any) -> Optional[str]:
+    """Return the composed-edit revision token (edited_at or mixed_at) for a
+    composed feedback row, or None for AI/missing rows."""
+    if not isinstance(feedback_row, dict) or feedback_row.get("source") != "composed":
+        return None
+    prov = feedback_row.get("provenance")
+    if not isinstance(prov, dict):
+        return None
+    for key in ("edited_at", "mixed_at"):
+        val = prov.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
+def _stale_version_conflict(current_version: Optional[int] = None) -> HTTPException:
+    norm_ver = (
+        current_version
+        if isinstance(current_version, int) and not isinstance(current_version, bool) and current_version >= 1
+        else None
+    )
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error_code": "stale_version",
+            "message": _STALE_VERSION_MESSAGE,
+            "current_version": norm_ver,
+        },
+    )
+
+
+def _is_unique_violation(exc: BaseException) -> bool:
+    code = getattr(exc, "code", None)
+    if code == "23505":
+        return True
+    text = f"{exc!r} {exc}".lower()
+    return "23505" in text or "duplicate key" in text or "writing_feedback_essay_id_version_key" in text
+
+
 def upsert_composed_version(
     essay_id: str, feedback, *, edited_by: str | None = None,
     provenance: dict | None = None,
+    expected_version: int | None = None,
+    expected_revision: str | None = None,
 ) -> int:
     """GV-1c — apply a human edit as a COMPOSED version so `current_version` is
     the single source of truth (retires the admin_edits_json overlay). F2 reuses
@@ -836,8 +883,8 @@ def upsert_composed_version(
     F2 mix passes {block_sources, base_version, mixed_by, mixed_at}.
 
     Raises HTTPException(409) when a NEW composed version is needed but the
-    3-version budget is full (an edit IS a version; the admin compares/regrades
-    instead).
+    3-version budget is full, or when `expected_version` / `expected_revision`
+    detects a concurrent edit (`stale_version`).
     """
     row = {
         "essay_id":      essay_id,
@@ -852,7 +899,11 @@ def upsert_composed_version(
         supabase_admin.table("writing_essays")
         .select("current_version").eq("id", essay_id).limit(1).execute()
     ).data or [{}]
-    cur = cvr[0].get("current_version") or 1
+    raw_cur = cvr[0].get("current_version")
+    cur = raw_cur or 1
+    if expected_version is not None and cur != expected_version:
+        raise _stale_version_conflict(raw_cur)
+
     # Read the CURRENT version row from base — its source decides create-vs-update
     # (the view hides non-current). Also pull prompt_version/model_used so a NEW
     # composed row inherits them (both NOT NULL, no default). version-management.
@@ -868,10 +919,29 @@ def upsert_composed_version(
     if cur_source == "composed":
         # in-place update of the human-owned composed version — no new slot.
         # `row` omits prompt_version/model_used, so the existing values are kept.
-        supabase_admin.table("writing_feedback").update(row).eq(
-            "essay_id", essay_id).eq("version", cur).execute()
+        upd_q = (
+            supabase_admin.table("writing_feedback")
+            .update(row)
+            .eq("essay_id", essay_id)
+            .eq("version", cur)
+        )
+        if expected_revision is not None:
+            clean_rev = expected_revision.strip() if isinstance(expected_revision, str) else ""
+            if not clean_rev or any(ch in clean_rev for ch in ('"', "\\", "\n", "\r", "\x00")):
+                raise _stale_version_conflict(cur)
+            upd_q = upd_q.or_(
+                f'provenance->>edited_at.eq."{clean_rev}",'
+                f'provenance->>mixed_at.eq."{clean_rev}"'
+            )
+        upd_res = upd_q.execute()
+        if not upd_res.data:
+            raise _stale_version_conflict(cur)
         note_writing_mutation(essay_id)
         return cur
+
+    if expected_revision is not None:
+        # Caller expected a composed revision token, but current version is AI/uncomposed.
+        raise _stale_version_conflict(cur)
 
     # current is AI (or no feedback yet) → mint a new composed version. Inherit the
     # NOT-NULL stamp columns from the current version (stamp prompt_version
@@ -893,11 +963,32 @@ def upsert_composed_version(
         row["version"], row["parent_version"] = max(live) + 1, cur
     else:
         row["version"], row["parent_version"] = 1, None
-    supabase_admin.table("writing_feedback").insert(row).execute()
+    try:
+        supabase_admin.table("writing_feedback").insert(row).execute()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if _is_unique_violation(exc):
+            raise _stale_version_conflict(cur) from None
+        raise
+    # advance the pointer LAST under current_version CAS so a concurrent writer
+    # or GC cannot leave a dangling pointer or silently clobber a newer version.
+    ptr_q = (
+        supabase_admin.table("writing_essays")
+        .update({"current_version": row["version"]})
+        .eq("id", essay_id)
+    )
+    if raw_cur is None:
+        ptr_q = ptr_q.is_("current_version", "null")
+    else:
+        ptr_q = ptr_q.eq("current_version", cur)
+    ptr_res = ptr_q.execute()
+    if not ptr_res.data:
+        supabase_admin.table("writing_feedback").delete().eq(
+            "essay_id", essay_id
+        ).eq("version", row["version"]).execute()
+        raise _stale_version_conflict(None)
     note_writing_mutation(essay_id)
-    # advance the pointer LAST (ordered best-effort, mirrors the grade path).
-    supabase_admin.table("writing_essays").update(
-        {"current_version": row["version"]}).eq("id", essay_id).execute()
     return row["version"]
 
 
@@ -973,7 +1064,14 @@ def get_live_versions(essay_id: str) -> list[dict]:
     return out
 
 
-def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: str) -> int:
+def compose_version(
+    essay_id: str,
+    *,
+    base_version: int,
+    picks: dict,
+    mixed_by: str,
+    expected_current_version: int | None = None,
+) -> int:
     """F2 mix ($0, NO AI call): assemble a composed version from per-criterion
     picks. `picks` maps each of the 4 criteria → the version to take it from;
     each pick copies that version's WHOLE criteriaFeedback.<crit> sub-object
@@ -984,6 +1082,15 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
     budget (Option A) + advance inherited.
     """
     _guard_blind_version_access(essay_id)
+    if expected_current_version is not None:
+        cvr = (
+            supabase_admin.table("writing_essays")
+            .select("current_version").eq("id", essay_id).limit(1).execute()
+        ).data or [{}]
+        raw_cur = cvr[0].get("current_version")
+        cur = raw_cur or 1
+        if cur != expected_current_version:
+            raise _stale_version_conflict(raw_cur)
     live = _ancestor_versions(essay_id)
     needed = {base_version, *picks.values()}
     if not live or not needed.issubset(live):
@@ -1019,7 +1126,10 @@ def compose_version(essay_id: str, *, base_version: int, picks: dict, mixed_by: 
         "mixed_by":      mixed_by,
         "mixed_at":      _now(),
     }
-    return upsert_composed_version(essay_id, feedback, provenance=provenance)
+    upsert_kwargs: dict[str, Any] = {"provenance": provenance}
+    if expected_current_version is not None:
+        upsert_kwargs["expected_version"] = expected_current_version
+    return upsert_composed_version(essay_id, feedback, **upsert_kwargs)
 
 
 def _fence_running_job_for_persist(
@@ -2835,6 +2945,7 @@ def get_essay_with_feedback(essay_id: str) -> dict:
         .execute()
     )
     essay["feedback"] = fr.data[0] if fr.data else None
+    essay["current_revision"] = revision_from_feedback_row(essay["feedback"])
 
     sr = (
         supabase_admin.table("students")

@@ -665,6 +665,17 @@ export function AdminWritingGradeBehavior() {
         ? rawBaseVersion
         : null;
       if (baseVersion !== null) query.set('base_version', String(baseVersion));
+      const rawBaseRevision =
+        typeof workspace.detail.current_revision === 'string' && workspace.detail.current_revision.trim()
+          ? workspace.detail.current_revision.trim()
+          : workspace.detail.feedback?.source === 'composed'
+            ? (typeof workspace.detail.feedback?.provenance?.edited_at === 'string' &&
+                workspace.detail.feedback.provenance.edited_at.trim()) ||
+              (typeof workspace.detail.feedback?.provenance?.mixed_at === 'string' &&
+                workspace.detail.feedback.provenance.mixed_at.trim()) ||
+              null
+            : null;
+      if (rawBaseRevision) query.set('base_revision', rawBaseRevision);
       const qs = query.toString();
       const feedbackUrl = qs ? `${feedbackBaseUrl}?${qs}` : feedbackBaseUrl;
       const detail = await runMutation('save', async () => {
@@ -682,9 +693,30 @@ export function AdminWritingGradeBehavior() {
           : typeof rawPatchVersion === 'number' && Number.isSafeInteger(rawPatchVersion) && rawPatchVersion >= 1
             ? rawPatchVersion
             : rawFeedbackVersion;
-        return typeof nextVersion === 'number' && Number.isSafeInteger(nextVersion) && nextVersion >= 1 && canonical.current_version !== nextVersion
-          ? { ...canonical, current_version: nextVersion }
-          : canonical;
+        const hasCanonicalRevision = Object.prototype.hasOwnProperty.call(canonical, 'current_revision');
+        const rawCanonicalRevision =
+          typeof canonical.current_revision === 'string' && canonical.current_revision.trim()
+            ? canonical.current_revision.trim()
+            : null;
+        const rawPatchRevision =
+          typeof patchResult?.current_revision === 'string' && patchResult.current_revision.trim()
+            ? patchResult.current_revision.trim()
+            : null;
+        const hasPatchRevision = Boolean(
+          patchResult && typeof patchResult === 'object' && Object.prototype.hasOwnProperty.call(patchResult, 'current_revision'),
+        );
+        let merged = canonical;
+        if (typeof nextVersion === 'number' && Number.isSafeInteger(nextVersion) && nextVersion >= 1 && merged.current_version !== nextVersion) {
+          merged = { ...merged, current_version: nextVersion };
+        }
+        if (hasCanonicalRevision) {
+          if (merged.current_revision !== rawCanonicalRevision) {
+            merged = { ...merged, current_revision: rawCanonicalRevision };
+          }
+        } else if (hasPatchRevision) {
+          merged = { ...merged, current_revision: rawPatchRevision };
+        }
+        return merged;
       });
       if (activeIdentity.current !== saveIdentity) return false;
       // The save response is an acknowledgement, not the canonical feedback.
