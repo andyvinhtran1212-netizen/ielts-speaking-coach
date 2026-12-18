@@ -243,11 +243,12 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         credits = int(payload.get("ai_credits") or 0)
         expires_on = vn_date(payload.get("expires_at")) or ""
         credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
+        credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
         fields["expires_on"] = expires_on
         if not credits:
             fields["credits_line"] = "khoá này không kèm lượt chấm AI"
-        elif credits_expires_on and expires_on and credits_expires_on != expires_on:
-            fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới hết ngày {credits_expires_on}"
+        elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+            fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
         else:
             fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":

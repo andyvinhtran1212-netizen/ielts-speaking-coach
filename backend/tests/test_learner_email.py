@@ -435,13 +435,14 @@ def test_send_direct_warns_after_config_missing_without_pii(monkeypatch, caplog)
 def test_template_fields_order_confirmed_credit_expiry_cases():
     base_confirmed = dict(PAYLOADS["order_confirmed"])  # NOW + 180d -> 15/05/2027 VN, 40 credits
 
-    # 1. Different Vietnam day (including UTC->VN midnight rollover: 18:30Z on 15/01 -> 01:30 16/01 VN)
+    # 1. Different Vietnam day (including UTC->VN midnight rollover: 18:30Z on 15/01 -> 01:30, 16/01 VN)
     diff_payload = {**base_confirmed, "credits_expire_at": "2027-01-15T18:30:00Z"}
     diff_fields = le.template_fields("order_confirmed", diff_payload, USER)
     assert diff_fields["expires_on"] == "15/05/2027"
-    assert diff_fields["credits_line"] == "đã cộng 40 lượt, dùng tới hết ngày 16/01/2027"
+    assert diff_fields["credits_line"] == "đã cộng 40 lượt, dùng tới 01:30, 16/01/2027"
     rendered = le.render("order_confirmed", diff_payload, USER)
-    assert "Lượt chấm AI: đã cộng 40 lượt, dùng tới hết ngày 16/01/2027" in rendered.text
+    assert "Lượt chấm AI: đã cộng 40 lượt, dùng tới 01:30, 16/01/2027" in rendered.text
+    assert "hết ngày" not in diff_fields["credits_line"]
     stripped = rendered.subject + "\n" + rendered.text
     for allowed in FORBIDDEN_EXCEPTIONS:
         stripped = stripped.replace(allowed, "")
@@ -493,8 +494,8 @@ def test_dispatch_order_confirmed_enriches_payload_copy_with_credit_expiry(world
     # Must copy payload rather than mutating the outbox row payload dict in place.
     assert "credits_expire_at" not in original_payload
     assert "credits_expire_at" not in world["outbox"][0]["payload"]
-    expected_vn = le.vn_date((NOW + timedelta(days=60)).isoformat())
-    assert f"Lượt chấm AI: đã cộng 40 lượt, dùng tới hết ngày {expected_vn}" in world["sent"][0]["body"]["text"]
+    expected_vn = le.vn_time((NOW + timedelta(days=60)).isoformat())
+    assert f"Lượt chấm AI: đã cộng 40 lượt, dùng tới {expected_vn}" in world["sent"][0]["body"]["text"]
 
 
 def test_dispatch_order_confirmed_read_failure_sends_fallback_without_backoff(world, monkeypatch, caplog):
@@ -510,7 +511,7 @@ def test_dispatch_order_confirmed_read_failure_sends_fallback_without_backoff(wo
     assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
     assert (world["outbox"][0]["status"], world["outbox"][0]["attempts"]) == ("sent", 1)
     assert "Lượt chấm AI: đã cộng 40 lượt\n" in world["sent"][0]["body"]["text"]
-    assert "dùng tới hết ngày" not in world["sent"][0]["body"]["text"]
+    assert "dùng tới " not in world["sent"][0]["body"]["text"]
     assert any("credit expiry read failed: RuntimeError" in rec.getMessage() for rec in caplog.records)
     assert USER["email"] not in "\n".join(rec.getMessage() for rec in caplog.records)
 
