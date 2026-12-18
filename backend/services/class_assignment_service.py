@@ -399,14 +399,11 @@ def backfill_late_joiner(
                 failed = True
 
     try:
-        rows = (
-            db.table("class_assignments")
-            .select("id, status, recipient_scope, due_at, publish_at, created_at")
-            .eq("cohort_id", cohort_str)
-            .eq("status", "published")
-            .execute()
-            .data
-            or []
+        rows = _paged(
+            db,
+            "class_assignments",
+            "id, status, recipient_scope, due_at, publish_at, created_at",
+            lambda q: q.eq("cohort_id", cohort_str).eq("status", "published"),
         )
     except Exception as exc:  # noqa: BLE001
         tag = _backfill_error_tag(exc)

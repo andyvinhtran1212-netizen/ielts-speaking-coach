@@ -511,3 +511,34 @@ def test_cohorts_routes_and_activation_followup_run_unified_backfill_and_survive
     auth_module._record_claim_followups_locked("u-act", "code-act", "s-act", COHORT)
     assert [w["prompt_id"] for w in act_store["writing_assignments"] if w["student_id"] == "s-act"] == ["p-act"]
     assert [i["assignment_id"] for i in act_store["class_assignment_items"] if i["student_id"] == "s-act"] == ["a-act"]
+
+
+def test_late_joiner_backfill_paginates_past_1000_expired_published_class_assignments():
+    """PostgREST caps un-ranged selects at 1000 rows; 1000 expired published rows
+    must not hide an open published assignment on page 2."""
+    from services.class_assignment_service import backfill_late_joiner
+
+    expired_due = "2026-10-01T00:00:00+00:00"
+    open_due = "2026-11-15T00:00:00+00:00"
+    rows = [
+        _class_assignment(f"a-{i:04d}-expired", due_at=expired_due, created_at="2026-09-01T00:00:00+00:00")
+        for i in range(1000)
+    ]
+    rows.append(
+        _class_assignment("a-1000-open", due_at=open_due, created_at="2026-10-20T00:00:00+00:00")
+    )
+    store = {
+        "student_cohort_memberships": [
+            {"student_id": NEW, "cohort_id": COHORT, "is_active": True},
+        ],
+        "writing_assignments": [],
+        "class_assignments": rows,
+        "class_assignment_items": [],
+    }
+    db = _UnifiedBackfillSB(store, page_cap=1000)
+    res = backfill_late_joiner(
+        db, cohort_id=COHORT, student_ids=[NEW], now=NOW_UTC,
+    )
+    assert res == {"backfilled": 1, "backfill_failed": False, "backfill_partial": False}
+    assert [i["assignment_id"] for i in store["class_assignment_items"] if i["student_id"] == NEW] == ["a-1000-open"]
+    assert db.select_counts["class_assignments"] >= 2
