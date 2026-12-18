@@ -1280,3 +1280,11 @@ Under `ADMIN-ENROLLMENT-ORDERS-1` (`D-221`), `/admin/enrollments` (`"Đơn đăn
 | Retired source-extracted assertion (`aver-admin-chrome.test.mjs:210-212`) | Replacement (executes `admin-nav-registry.mjs` & mounts `<aver-admin-chrome>` in JSDOM) |
 |---|---|
 | `assert.deepEqual(hrefs('Lớp & Người dùng'), ['/admin/users', '/admin/activation-codes', '/admin/classes', '/admin/instructors'])` | `frontend/tests/admin-nav-registry.test.mjs` executes `ADMIN_NAV_GROUPS` + `adminNavMatch('/admin/enrollments', '')`, and `frontend/tests/react/admin-enrollments.test.tsx` imports `aver-admin-chrome.js`, mounts `<aver-admin-chrome active="enrollments">`, and asserts the rendered Shadow-DOM `'Lớp & Người dùng'` group links (`['/admin/users', '/admin/enrollments', '/admin/activation-codes', '/admin/classes', '/admin/instructors']`) with `/admin/enrollments` marked active (`aria-current="page"`) |
+
+## Instructor Compare `POST /compose` payload & `409 stale_version` behavioral replacement — 2026-12-18 (WRITING-SAVE-STALE-GUARD-2 / D-266 / #242)
+
+Under `WRITING-SAVE-STALE-GUARD-2` (`D-266`), `frontend/app/(authed-instructor-compare)/instructor/compare/instructor-compare.tsx` forwards `snapshot.versions[0]?.version` (`expected_current_version`) via `instructorComposePayload(baseVersion, picks, expectedCurrentVersion)` and surfaces a warning banner without auto-retrying on `409 stale_version`. Per `TESTPOLICY-0057`, the stale two-argument `instructorComposePayload(baseVersion, picks)` source-reading regex in `frontend/tests/instructor-compare-next.test.mjs:148` was retired and replaced by executable model + React Testing Library assertions:
+
+| Retired source regex (`instructor-compare-next.test.mjs:148`) | Replacement (executes `instructorComposePayload` & renders `<InstructorCompare />` in RTL) |
+|---|---|
+| `assert.match(VIEW, /await window\.api\.post\(path, instructorComposePayload\(baseVersion, picks\)\)/)` | `frontend/tests/instructor-compare-next.test.mjs` tests `instructorComposePayload(1, picks, 2)` directly, and `frontend/tests/react/instructor-compare-labels-s076.test.tsx` renders `<InstructorCompare />`, asserts `POST /instructor/essays/essay-1/compose` receives `expected_current_version: 2`, and verifies `409 stale_version` renders `'Bài đã có bản mới hơn, hãy tải lại. Hệ thống không tự gửi lại mutation.'` with `post` called once |

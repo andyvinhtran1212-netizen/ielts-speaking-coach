@@ -144,7 +144,7 @@ export function instructorCompareBackHref(essayId, asInstructor = null) {
   return `/instructor/grade?${params.toString()}`;
 }
 
-export function instructorComposePayload(baseVersion, picks) {
+export function instructorComposePayload(baseVersion, picks, expectedCurrentVersion = undefined) {
   const base = versionNumber(baseVersion);
   if (base == null) throw new TypeError('instructor-compare-selection-required');
   const body = { base_version: base };
@@ -152,6 +152,11 @@ export function instructorComposePayload(baseVersion, picks) {
     const picked = versionNumber(picks?.[key]);
     if (picked == null) throw new TypeError('instructor-compare-selection-required');
     body[key] = picked;
+  }
+  if (expectedCurrentVersion !== undefined && expectedCurrentVersion !== null) {
+    const expected = versionNumber(expectedCurrentVersion);
+    if (expected == null) throw new TypeError('instructor-compare-expected-version-invalid');
+    body.expected_current_version = expected;
   }
   return body;
 }

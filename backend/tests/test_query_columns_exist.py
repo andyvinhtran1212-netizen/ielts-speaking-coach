@@ -96,6 +96,14 @@ _SCHEMA = {
         "segments", "mask", "pairs", "explain", "points", "audio_url",
         "grammar_article_slug", "order", "created_at", "hint", "why_wrong",
     },
+    "writing_feedback": {        # mig 033 + mig 109 (version, source, parent_version, provenance)
+        "id", "essay_id", "overall_band_score", "band_main_criterion",
+        "band_coherence_cohesion", "band_lexical_resource",
+        "band_grammatical_range", "feedback_json", "prompt_version",
+        "model_used", "tokens_input", "tokens_output", "cost_usd",
+        "grading_duration_ms", "created_at",
+        "version", "source", "parent_version", "provenance",
+    },
 }
 
 _SELECT = re.compile(
