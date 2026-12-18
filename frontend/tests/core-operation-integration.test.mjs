@@ -19,7 +19,16 @@ const files = {
   mock: '../app/(authed-mock-exam)/mock-exam/mock-exam-runner.tsx',
 };
 function actualHandler(file, name, scope) {
-  scope = { anonymousReadingScope, setAuthMeAccount, admissionRequired: false, flagApi: { flush: async () => true }, ...scope };
+  scope = {
+    anonymousReadingScope,
+    setAuthMeAccount,
+    admissionRequired: false,
+    flagApi: { flush: async () => true },
+    closedElsewhereRef: { current: false },
+    examRoomRef: { current: false },
+    nonRoomCanSubmitRef: { current: () => true },
+    ...scope,
+  };
   const source = readFileSync(new URL(files[file], import.meta.url), 'utf8');
   const ast = ts.createSourceFile('handler.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let found;
