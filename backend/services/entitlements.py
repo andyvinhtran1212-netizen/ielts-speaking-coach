@@ -360,6 +360,33 @@ def resolve_review_mode(user_id: UUID | str, *, context: Optional[dict] = None,
 OPEN_ORDER_STATUSES = ("awaiting_transfer", "transfer_reported", "needs_info")
 
 
+def fetch_open_order_rows(user_id: str) -> list[dict]:
+    """Open enrollment order rows of the user (order_code, product_id, status,
+    product_title, supplement_by), newest first."""
+    res = (
+        supabase_admin.table("enrollment_orders")
+        .select("order_code, product_id, status, product_title, supplement_by")
+        .eq("user_id", user_id).in_("status", list(OPEN_ORDER_STATUSES))
+        .order("created_at", desc=True).execute()
+    )
+    out: list[dict] = []
+    for r in res.data or []:
+        if not r.get("product_id") or not r.get("order_code"):
+            continue
+        supp = parse_ts(r.get("supplement_by"))
+        out.append({
+            "order_code": r["order_code"],
+            "product_id": str(r["product_id"]),
+            "status": r.get("status"),
+            "product_title": r.get("product_title"),
+            "supplement_by": (
+                supp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+                if supp is not None else None
+            ),
+        })
+    return out
+
+
 def fetch_open_orders(user_id: str) -> dict[str, str]:
     """product_id → order_code of the user's open enrollment order."""
     res = (
