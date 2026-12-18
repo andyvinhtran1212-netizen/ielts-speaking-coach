@@ -741,6 +741,23 @@ def _settle_writing_credit_after_grade(
 MAX_VERSIONS = 3   # mirrors the DB CHECK(version BETWEEN 1 AND 3)
 
 
+def _reachable_versions_from_rows(rows: list[dict], current_version: Any) -> set[int]:
+    if not rows:
+        return set()
+    # `version` is NOT NULL in the DB; guard anyway so a malformed row can't crash budgeting.
+    parent_of = {
+        r["version"]: r.get("parent_version")
+        for r in rows
+        if r.get("version") is not None
+    }
+    v = current_version or 1
+    live: set[int] = set()
+    while v is not None and v in parent_of and v not in live:
+        live.add(v)
+        v = parent_of[v]
+    return live
+
+
 def _ancestor_versions(essay_id: str) -> set[int]:
     """The LIVE version numbers for an essay (current_version + parent chain).
     Empty set when the essay has no feedback yet (first grade)."""
@@ -753,18 +770,11 @@ def _ancestor_versions(essay_id: str) -> set[int]:
     ).data or []
     if not rows:
         return set()
-    # `version` is NOT NULL in the DB; guard anyway so a malformed row can't crash budgeting.
-    parent_of = {r["version"]: r.get("parent_version") for r in rows if r.get("version") is not None}
     cvr = (
         supabase_admin.table("writing_essays")
         .select("current_version").eq("id", essay_id).limit(1).execute()
     ).data or [{}]
-    v = cvr[0].get("current_version") or 1
-    live: set[int] = set()
-    while v is not None and v in parent_of and v not in live:
-        live.add(v)
-        v = parent_of[v]
-    return live
+    return _reachable_versions_from_rows(rows, cvr[0].get("current_version"))
 
 
 def live_version_count(essay_id: str) -> int:
@@ -775,17 +785,38 @@ def live_version_count(essay_id: str) -> int:
 
 def _gc_orphan_versions(essay_id: str, live: set[int]) -> None:
     """Delete writing_feedback rows NOT in the LIVE ancestor chain (orphans).
-    Frees version-number slots so max(LIVE)+1 stays ≤ MAX_VERSIONS. The linear
-    chain guarantees every kept version is in `live`, so this never removes a
-    compare-able version."""
+    Frees version-number slots so max(LIVE)+1 stays ≤ MAX_VERSIONS. Reads
+    writing_essays.current_version AFTER writing_feedback and fences each delete
+    by primary-key id and fresh current-pointer reachability so a concurrent
+    writer whose pointer just advanced cannot have its live row swept."""
     # version-management: read ALL versions from base (incl orphans) to GC.
     rows = (
         supabase_admin.table("writing_feedback")
-        .select("version").eq("essay_id", essay_id).execute()
+        .select("id, version, parent_version").eq("essay_id", essay_id).execute()
     ).data or []
-    for v in [r["version"] for r in rows if r["version"] not in live]:
-        supabase_admin.table("writing_feedback").delete().eq(
-            "essay_id", essay_id).eq("version", v).execute()
+    if not rows:
+        return
+    cvr = (
+        supabase_admin.table("writing_essays")
+        .select("current_version").eq("id", essay_id).limit(1).execute()
+    ).data or [{}]
+    protected = set(live) | _reachable_versions_from_rows(
+        rows, cvr[0].get("current_version")
+    )
+    for r in [r for r in rows if r.get("version") not in protected]:
+        ver = r.get("version")
+        if ver in _ancestor_versions(essay_id):
+            continue
+        del_q = (
+            supabase_admin.table("writing_feedback")
+            .delete()
+            .eq("essay_id", essay_id)
+            .eq("version", ver)
+        )
+        row_id = r.get("id")
+        if row_id is not None:
+            del_q = del_q.eq("id", row_id)
+        del_q.execute()
 
 
 def _source_for_tier(grading_tier) -> str:
@@ -963,14 +994,19 @@ def upsert_composed_version(
         row["version"], row["parent_version"] = max(live) + 1, cur
     else:
         row["version"], row["parent_version"] = 1, None
+    owned_row_id = str(uuid.uuid4())
+    row["id"] = owned_row_id
     try:
-        supabase_admin.table("writing_feedback").insert(row).execute()
+        ins_res = supabase_admin.table("writing_feedback").insert(row).execute()
     except HTTPException:
         raise
     except Exception as exc:
         if _is_unique_violation(exc):
             raise _stale_version_conflict(cur) from None
         raise
+    ins_rows = ins_res.data or []
+    if ins_rows and isinstance(ins_rows[0], dict) and ins_rows[0].get("id"):
+        owned_row_id = str(ins_rows[0]["id"])
     note_writing_mutation(essay_id)
     # advance the pointer LAST under current_version CAS so a concurrent writer
     # or GC cannot leave a dangling pointer or silently clobber a newer version.
@@ -985,9 +1021,13 @@ def upsert_composed_version(
         ptr_q = ptr_q.eq("current_version", cur)
     ptr_res = ptr_q.execute()
     if not ptr_res.data:
+        # Fence cleanup strictly by row ownership (`id = owned_row_id`): if a
+        # concurrent save GC'd our unreferenced row, inserted its own row at the
+        # same (essay_id, version), and won the pointer CAS, deleting by
+        # (essay_id, version) alone would wipe the winner's live feedback row.
         supabase_admin.table("writing_feedback").delete().eq(
-            "essay_id", essay_id
-        ).eq("version", row["version"]).execute()
+            "id", owned_row_id
+        ).eq("essay_id", essay_id).eq("version", row["version"]).execute()
         raise _stale_version_conflict(None)
     return row["version"]
 
