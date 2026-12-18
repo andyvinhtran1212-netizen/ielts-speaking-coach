@@ -190,6 +190,24 @@ def test_inactive_learner_v2_gets_today_without_work_blocks(app):
     assert resp.headers["cache-control"] == "private, no-store"
 
 
+def test_inactive_learner_v2_today_with_retention_by_entitlement_never_reads_work_tables(app, monkeypatch):
+    from services import retention_policy
+    from services import runtime_flags
+
+    monkeypatch.setattr(
+        runtime_flags,
+        "is_enabled_strict",
+        lambda key, default=False, **_k: True if key == retention_policy.FLAG else default,
+    )
+    app.users.reads.clear()
+    resp = app.call("GET", "/api/student/today", INACTIVE)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["state"] == "no_course"
+    assert body["degraded"] == []
+    assert not (_WORK_TABLES & set(app.users.reads)), app.users.reads
+
+
 def test_inactive_without_learner_v2_gets_the_gates_403_on_today(app):
     app.learner_v2["on"] = False
     assert _gate_403(app.call("GET", "/api/student/today", INACTIVE))
