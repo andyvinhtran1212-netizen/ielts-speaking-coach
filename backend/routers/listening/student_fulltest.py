@@ -37,6 +37,7 @@ from services.class_assignment_service import (
 )
 from services import cambridge_access_gate
 from services import test_data_visibility
+from services.supabase_paging import fetch_all
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
     is_resume_active,
@@ -925,13 +926,17 @@ def _select_reviewable_latest_attempt_ids(
     sittings_by_id: dict[str, dict] = {}
     if sitting_ids:
         try:
-            sit_rows = (
-                supabase_admin.table("mock_exam_sittings")
-                .select("id,mock_exam_id,sealed")
-                .in_("id", sitting_ids)
-                .execute().data
-            ) or []
-            sittings_by_id = {str(r["id"]): r for r in sit_rows if r.get("id")}
+            for batch_start in range(0, len(sitting_ids), 200):
+                batch = sitting_ids[batch_start:batch_start + 200]
+                sit_rows = (
+                    supabase_admin.table("mock_exam_sittings")
+                    .select("id,mock_exam_id,sealed")
+                    .in_("id", batch)
+                    .execute().data
+                ) or []
+                for r in sit_rows:
+                    if r.get("id"):
+                        sittings_by_id[str(r["id"])] = r
         except Exception as exc:
             logger.warning("[listening] mock_exam_sittings check failed (fail-closed): %s", exc)
             sittings_by_id = {}
@@ -984,15 +989,22 @@ def _select_reviewable_latest_attempt_ids(
         exp_attempt_ids = sorted({str(att["id"]).strip() for att in exp_attempts})
         if exp_attempt_ids:
             try:
-                cap_rows = (
-                    supabase_admin.table("mock_post_test_captures")
-                    .select("listening_attempt_id")
-                    .in_("listening_attempt_id", exp_attempt_ids)
-                    .execute().data
-                ) or []
-                captured_ids = {str(r["listening_attempt_id"]) for r in cap_rows if r.get("listening_attempt_id")}
+                for batch_start in range(0, len(exp_attempt_ids), 200):
+                    batch = exp_attempt_ids[batch_start:batch_start + 200]
+                    cap_rows = (
+                        supabase_admin.table("mock_post_test_captures")
+                        .select("listening_attempt_id")
+                        .in_("listening_attempt_id", batch)
+                        .execute().data
+                    ) or []
+                    captured_ids.update(
+                        str(r["listening_attempt_id"])
+                        for r in cap_rows
+                        if r.get("listening_attempt_id")
+                    )
             except Exception as exc:
                 logger.warning("[listening] captures check failed (fail-closed): %s", exc)
+                captured_ids = set()
                 capture_lookup_failed = True
 
         try:
@@ -1032,12 +1044,15 @@ def _select_reviewable_latest_attempt_ids(
         })
         if exp_item_ids:
             try:
-                item_rows = (
-                    supabase_admin.table("class_assignment_items")
-                    .select("id,assignment_id")
-                    .in_("id", exp_item_ids)
-                    .execute().data
-                ) or []
+                item_rows: list[dict] = []
+                for batch_start in range(0, len(exp_item_ids), 200):
+                    batch = exp_item_ids[batch_start:batch_start + 200]
+                    item_rows.extend((
+                        supabase_admin.table("class_assignment_items")
+                        .select("id,assignment_id")
+                        .in_("id", batch)
+                        .execute().data
+                    ) or [])
                 assignment_ids = sorted({str(r["assignment_id"]) for r in item_rows if r.get("assignment_id")})
                 assignments_by_id: dict[str, dict] = {}
                 if assignment_ids:
@@ -1198,19 +1213,28 @@ async def list_published_listening_tests(
     in_progress_latest_by_test: dict[str, tuple[tuple[float, int], dict]] = {}
     if test_ids:
         try:
-            attempt_query = (
-                supabase_admin.table("listening_test_attempts")
-                .select(
-                    "id,test_id,score,status,grading_details,"
-                    "submitted_at,created_at,resume_expires_at,sitting_id,class_assignment_item_id"
+            def _build_user_attempts_query():
+                q = (
+                    supabase_admin.table("listening_test_attempts")
+                    .select(
+                        "id,test_id,score,status,grading_details,"
+                        "submitted_at,created_at,resume_expires_at,sitting_id,class_assignment_item_id"
+                    )
+                    .eq("user_id", user["id"])
+                    .in_("test_id", test_ids)
+                    .order("created_at")
+                    .order("id")
                 )
-                .eq("user_id", user["id"])
-                .in_("test_id", test_ids)
+                if selected_type == "drill":
+                    q = q.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
+                return q
+
+            att_rows = await run_in_threadpool(
+                fetch_all,
+                _build_user_attempts_query,
+                label="listening_tests_user_attempts",
             )
-            if selected_type == "drill":
-                attempt_query = attempt_query.is_("class_assignment_item_id", "null").is_("sitting_id", "null")
-            att_res = attempt_query.execute()
-            for idx, att in enumerate(att_res.data or []):
+            for idx, att in enumerate(att_rows):
                 tid = att.get("test_id")
                 if not tid:
                     continue

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
@@ -26,6 +27,9 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 SQL = (MIGRATIONS / "440_admin_settings.sql").read_text(encoding="utf-8")
 ROLLBACK_SQL = (MIGRATIONS / "rollback" / "440_admin_settings.sql").read_text(encoding="utf-8")
 ACTOR = "00000000-0000-0000-0000-0000000004a0"
+# Keys added after immutable migration 440 under 0-migration decisions (D-235: band_drop_tenths);
+# ops_thresholds._resolve supplies their defaults until an admin edits them via fn_admin_settings_merge.
+POST_440_KEYS = frozenset({"band_drop_tenths"})
 
 
 def _available() -> bool:
@@ -92,9 +96,21 @@ def _fails(sql: str) -> str:
     return str(caught.value)
 
 
+def test_migration_440_seed_sql_resolves_to_full_service_defaults():
+    match = re.search(r"VALUES\s*\(\s*'ops_thresholds'\s*,\s*jsonb_build_object\((.*?)\)\s*\)", SQL, re.S)
+    assert match is not None
+    seeded: dict[str, int | None] = {}
+    for key, raw_val in re.findall(r"'([a-z0-9_]+)'\s*,\s*(NULL|-?\d+)", match.group(1)):
+        seeded[key] = None if raw_val == "NULL" else int(raw_val)
+    assert seeded == {t.key: t.default for t in ops_thresholds.EDITABLE if t.key not in POST_440_KEYS}
+    assert ops_thresholds._resolve(seeded) == {t.key: t.default for t in ops_thresholds.EDITABLE}
+
+
 def test_seed_equals_the_service_defaults_and_rerun_keeps_edits(schema):
     _migrate(schema)
-    assert _stored(schema) == {t.key: t.default for t in ops_thresholds.EDITABLE}
+    stored = _stored(schema)
+    assert stored == {t.key: t.default for t in ops_thresholds.EDITABLE if t.key not in POST_440_KEYS}
+    assert ops_thresholds._resolve(stored) == {t.key: t.default for t in ops_thresholds.EDITABLE}
     _merge(schema, {"writing_review_hours": 1})
     _migrate(schema)  # additive: a second run neither fails nor resets the owner's edit
     assert _stored(schema)["writing_review_hours"] == 1

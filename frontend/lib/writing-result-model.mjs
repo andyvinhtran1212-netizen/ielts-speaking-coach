@@ -1,4 +1,5 @@
 import { parseReviewVocabEntry } from './review-vocab-save.mjs';
+import { countWords } from './writing-word-count.mjs';
 
 export const WRITING_TASK_LABELS = Object.freeze({
   task1_academic: 'Task 1 (Academic)',
@@ -16,8 +17,7 @@ export function formatWritingDate(value) {
 }
 
 export function countWritingWords(value) {
-  const text = String(value || '').trim();
-  return text ? text.split(/\s+/).length : 0;
+  return countWords(typeof value === 'string' ? value : value == null ? '' : String(value));
 }
 
 export function classifyWritingResult(payload) {

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from services import kp_evidence
+from services.supabase_paging import fetch_all
 
 WINDOW_DAYS = 30
 MIN_OCCURRENCES = 2
@@ -147,15 +148,20 @@ def load_weak_areas_for_user(
     if fetch_rows is not None:
         raw_rows = fetch_rows(since) or []
     else:
-        q = (
-            db.table("grammar_recommendations")
-            .select("recommended_slug, session_id, response_id, created_at")
-            .eq("user_id", user_id)
-            .gte("created_at", since)
-        )
-        if eligible_slugs:
-            q = q.in_("recommended_slug", eligible_slugs)
-        raw_rows = q.execute().data or []
+        def _build_recs_query():
+            q = (
+                db.table("grammar_recommendations")
+                .select("id, recommended_slug, session_id, response_id, created_at")
+                .eq("user_id", user_id)
+                .gte("created_at", since)
+                .order("created_at")
+                .order("id")
+            )
+            if eligible_slugs:
+                q = q.in_("recommended_slug", eligible_slugs)
+            return q
+
+        raw_rows = fetch_all(_build_recs_query, label="grammar_weak_areas")
 
     filtered_rows = [r for r in raw_rows if get_article(r.get("recommended_slug"))]
     if not filtered_rows:

@@ -379,6 +379,7 @@ async def get_in_progress_listening_attempt(
             # LISTENLEASE-0105 FR-009: a guarded attempt always opens in the
             # guard-aware room, whatever the page-load room flag says.
             "write_guarded": await run_in_threadpool(_attempt_write_guarded, str(row["id"])),
+            "server_now": datetime.now(timezone.utc).isoformat(),
         }
     }
 

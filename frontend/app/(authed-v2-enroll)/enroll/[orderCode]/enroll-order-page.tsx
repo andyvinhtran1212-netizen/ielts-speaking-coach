@@ -39,6 +39,7 @@ import {
   type EnrollOrder,
 } from '@/lib/enroll-order-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { courseEnrollHref, courseHubHref } from '@/lib/public-commerce.mjs';
 
 import styles from './enroll-order.module.css';
 
@@ -510,7 +511,8 @@ function WaitingScreen({ order, email, busy, pollStopped, onCheck, onSupplement 
 
 function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: string | null; carry: ReturnType<typeof carryFor> }) {
   const until = dateText(order.entitlementExpiresAt);
-  const start = resolve('/course') ?? resolve('/home') ?? '/home';
+  const courseBase = resolve('/course');
+  const start = order.slug && courseBase ? courseHubHref(order.slug) : (courseBase ?? resolve('/home') ?? '/home');
   const carried = carryText(carry);
   return (
     <>
@@ -552,7 +554,8 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
 }
 
 function ClosedScreen({ order, busy, onReport }: { order: EnrollOrder; busy: string | null; onReport: () => void }) {
-  const renew = order.slug ? resolve(`/courses/${encodeURIComponent(order.slug)}/enroll`) : null;
+  const enrollHref = courseEnrollHref(order.slug);
+  const renew = enrollHref ? resolve(enrollHref) : null;
   if (order.status === 'expired') {
     const hours = holdHours(order);
     const late = whenText(order.lateTransferReportedAt);

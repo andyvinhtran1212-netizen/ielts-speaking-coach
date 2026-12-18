@@ -26,6 +26,7 @@ from services.db_async import aexecute
 from services.errors import new_ref, safe_error
 from services.request_context import current_request_id
 from services.server_timing import record_stage
+from services.supabase_paging import fetch_all
 from services.feature_flags import (
     ais_flashcard_enabled,
     ais_learner_v2_enabled,
@@ -485,14 +486,17 @@ async def get_profile(response: Response, authorization: str | None = Header(def
     # Aggregate session stats for the profile page
     stats = {"total_sessions": 0, "avg_band": None, "joined_at": None}
     try:
-        s_res = (
-            supabase_admin.table("sessions")
-            .select("overall_band, started_at")
-            .eq("user_id", user_id)
-            .eq("status", "completed")
-            .execute()
-        )
-        sessions = s_res.data or []
+        def _build_profile_sessions_query():
+            return (
+                supabase_admin.table("sessions")
+                .select("id, overall_band, started_at")
+                .eq("user_id", user_id)
+                .eq("status", "completed")
+                .order("started_at")
+                .order("id")
+            )
+
+        sessions = await asyncio.to_thread(fetch_all, _build_profile_sessions_query, label="auth_profile_sessions")
         stats["total_sessions"] = len(sessions)
         bands = [s["overall_band"] for s in sessions if s.get("overall_band") is not None]
         if bands:

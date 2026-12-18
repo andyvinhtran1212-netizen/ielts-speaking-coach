@@ -11,10 +11,10 @@ export const FULLTEST_MAX_TEXT_BYTES = 2 * 1024 * 1024;
 export const FULLTEST_MAX_AUDIO_BYTES = 60 * 1024 * 1024;
 
 export const FULLTEST_FILE_SLOTS = Object.freeze([
-  { field: 'questionPaper', label: 'Question Paper', accept: '.md,.markdown', extensions: ['.md', '.markdown'], kind: 'text' },
-  { field: 'solution', label: 'Solution & answer key', accept: '.md,.markdown', extensions: ['.md', '.markdown'], kind: 'text' },
-  { field: 'timings', label: 'Timing map', accept: 'application/json,.json', extensions: ['.json'], kind: 'text' },
-  { field: 'audio', label: 'Full audio', accept: 'audio/mpeg,.mp3', extensions: ['.mp3'], kind: 'audio' },
+  { field: 'questionPaper', label: 'Đề thi (Question Paper)', accept: '.md,.markdown', extensions: ['.md', '.markdown'], kind: 'text' },
+  { field: 'solution', label: 'Đáp án & giải thích (Solution & answer key)', accept: '.md,.markdown', extensions: ['.md', '.markdown'], kind: 'text' },
+  { field: 'timings', label: 'Bảng mốc thời gian (Timing map)', accept: 'application/json,.json', extensions: ['.json'], kind: 'text' },
+  { field: 'audio', label: 'Audio đầy đủ (Full audio)', accept: 'audio/mpeg,.mp3', extensions: ['.mp3'], kind: 'audio' },
 ]);
 
 export function routeFulltestFile(name) {

@@ -15,6 +15,7 @@ import {
   clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
+import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
 
 type Any = Record<string, any>;
 const NO_REDIRECT = { noRedirect: true };
@@ -517,8 +518,16 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       }
       return blocked ? 'blocked' : 'allowed';
     },
-    /** FR-005 step 1 and 2: which box comes next. */
-    async beforeSubmit(skipSpell = false): Promise<{ next: 'spell'; issues: Any[] } | { next: 'short'; words: number } | { next: 'confirm' }> {
+    /** FR-005 step 1, 2 (short or structure), and 3: which box comes next. */
+    async beforeSubmit(
+      skipSpell = false,
+      skipStructure = false,
+    ): Promise<
+      | { next: 'spell'; issues: Any[] }
+      | { next: 'short'; words: number }
+      | { next: 'structure'; hints: string[] }
+      | { next: 'confirm' }
+    > {
       const words = countWords(text);
       if (!skipSpell && snap.allowSoftCheck) {
         let issues: Any[] = [];
@@ -526,6 +535,10 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         if (issues.length) return { next: 'spell', issues };
       }
       if (words < snap.target) return { next: 'short', words };
+      if (!skipStructure && snap.allowSoftCheck) {
+        const hints = writingStructureHints({ text, taskType: snap.taskType });
+        if (hints.length) return { next: 'structure', hints };
+      }
       return { next: 'confirm' };
     },
     shortEssayBucket: () => wordsBucket(countWords(text)),

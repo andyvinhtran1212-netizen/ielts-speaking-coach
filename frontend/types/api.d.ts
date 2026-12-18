@@ -3357,6 +3357,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/advanced-vocab/hints/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Topic Hints */
+        get: operations["topic_hints_api_advanced_vocab_hints__code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/advanced-vocab/lessons/{bank_id}": {
         parameters: {
             query?: never;
@@ -15353,6 +15370,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/pace-trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Pace Trend */
+        get: operations["get_pace_trend_api_speaking_pace_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/speaking/short-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Short Answers */
+        get: operations["get_short_answers_api_speaking_short_answers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -17390,7 +17441,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
         };
@@ -24018,7 +24069,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
             /** Action */
@@ -24029,9 +24080,9 @@ export interface components {
             /** Open */
             open: components["schemas"]["OverviewAlert"][];
             /** Checked Off */
-            checked_off: ("late_streak" | "inactive" | "course_expiring" | "low_credits")[];
+            checked_off: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
             /** Undecided */
-            undecided: ("late_streak" | "inactive" | "course_expiring" | "low_credits")[];
+            undecided: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
         };
         /** OverviewAssigned */
         OverviewAssigned: {
@@ -24121,6 +24172,40 @@ export interface components {
             /** Credits Left */
             credits_left: number | null;
             credits_carried: components["schemas"]["CreditsCarried"] | null;
+        };
+        /** PaceTrendPart */
+        PaceTrendPart: {
+            /** Part */
+            part: number;
+            current?: components["schemas"]["PaceWindowStats"] | null;
+            previous?: components["schemas"]["PaceWindowStats"] | null;
+        };
+        /** PaceTrendResponse */
+        PaceTrendResponse: {
+            /**
+             * Current Days
+             * @default 30
+             */
+            current_days: number;
+            /**
+             * Previous Days
+             * @default 30
+             */
+            previous_days: number;
+            /**
+             * Min Samples
+             * @default 5
+             */
+            min_samples: number;
+            /** Parts */
+            parts?: components["schemas"]["PaceTrendPart"][];
+        };
+        /** PaceWindowStats */
+        PaceWindowStats: {
+            /** Median Wpm */
+            median_wpm: number;
+            /** Sample Count */
+            sample_count: number;
         };
         /** PaperPolicyDependency */
         PaperPolicyDependency: {
@@ -26568,6 +26653,31 @@ export interface components {
              */
             audio_example: string;
         };
+        /** ShortAnswerItem */
+        ShortAnswerItem: {
+            /** Part */
+            part: number;
+            /** Seconds */
+            seconds: number;
+            /** Threshold */
+            threshold: number;
+            /** Question Text */
+            question_text?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Recorded At */
+            recorded_at: string;
+        };
+        /** ShortAnswersResponse */
+        ShortAnswersResponse: {
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /** Items */
+            items?: components["schemas"]["ShortAnswerItem"][];
+        };
         /** SiteContact */
         SiteContact: {
             /** Email */
@@ -28355,6 +28465,30 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** VocabHintItemResponse */
+        VocabHintItemResponse: {
+            /** Headword */
+            headword: string;
+            /** Meaning Vi */
+            meaning_vi: string;
+            /** Part Of Speech */
+            part_of_speech?: string | null;
+            /** Pronunciation */
+            pronunciation?: string | null;
+            /** Audio Headword */
+            audio_headword?: string | null;
+        };
+        /** VocabHintsResponse */
+        VocabHintsResponse: {
+            /** Code */
+            code: string;
+            /** Lesson Id */
+            lesson_id: string;
+            /** Title */
+            title: string;
+            /** Items */
+            items?: components["schemas"]["VocabHintItemResponse"][];
+        };
         /** VocabManualAddRequest */
         VocabManualAddRequest: {
             /** Headword */
@@ -29591,9 +29725,9 @@ export interface operations {
                 /** @description Substring match on sessions.topic (ILIKE). */
                 search?: string | null;
                 sort?: string;
-                /** @description ISO date/datetime; sessions.started_at >= date_from */
+                /** @description ISO date (YYYY-MM-DD, Vietnam 00:00:00+07:00) or ISO-8601 datetime; sessions.started_at >= bound */
                 date_from?: string | null;
-                /** @description ISO date/datetime; sessions.started_at <= date_to */
+                /** @description ISO date (YYYY-MM-DD, exclusive < next Vietnam midnight) or ISO-8601 datetime (inclusive <=) */
                 date_to?: string | null;
                 /** @description 1-based page index (omit to disable pagination) */
                 page?: number | null;
@@ -35171,6 +35305,42 @@ export interface operations {
             };
         };
     };
+    topic_hints_api_advanced_vocab_hints__code__get: {
+        parameters: {
+            query?: {
+                n?: number;
+                headwords?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VocabHintsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     lesson_api_advanced_vocab_lessons__bank_id__get: {
         parameters: {
             query: {
@@ -36286,7 +36456,7 @@ export interface operations {
                 cohort_id?: string | null;
                 kind?: ("offline" | "online" | "both" | "none") | null;
                 status?: ("active" | "expiring" | "expired" | "archived") | null;
-                attention?: ("any" | "late_streak" | "inactive" | "expiring" | "low_credits") | null;
+                attention?: ("any" | "late_streak" | "inactive" | "band_drop" | "expiring" | "low_credits") | null;
                 credits_max?: number | null;
                 role?: string;
                 page?: number;
@@ -37523,6 +37693,7 @@ export interface operations {
         parameters: {
             query?: {
                 review_active_seconds?: number | null;
+                base_version?: number | null;
             };
             header?: {
                 authorization?: string | null;
@@ -56378,6 +56549,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WeakPhonemesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pace_trend_api_speaking_pace_trend_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaceTrendResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_short_answers_api_speaking_short_answers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortAnswersResponse"];
                 };
             };
             /** @description Validation Error */

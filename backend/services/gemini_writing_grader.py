@@ -34,6 +34,7 @@ from google.generativeai.types import GenerationConfig
 from pydantic import ValidationError
 
 from config import settings
+from services.writing_word_count import writing_word_count
 from models.writing_feedback import (
     GeneratedWritingFeedback,
     GraderConfig,
@@ -855,11 +856,11 @@ class GeminiWritingGrader:
         # Bug-2 fix — authoritative body word count. The model is told to USE
         # this number for the Rule 2 word-count caps and NOT to count words
         # itself (LLMs tokenize → under-count → unfair Task Response/Achievement
-        # penalty). Fallback to a local split() count if a direct caller omits it.
+        # penalty). Fallback to writing_word_count() if a direct caller omits it.
         wc = (
             config.word_count
             if config.word_count is not None
-            else len((config.essay_text or "").split())
+            else writing_word_count(config.essay_text)
         )
         parts.append(
             f"## Số từ (đã đếm chính xác)\n{wc} từ.\n"

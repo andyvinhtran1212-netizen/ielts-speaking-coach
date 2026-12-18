@@ -49,6 +49,8 @@ afterEach(() => {
 it('labels the read-only activity window pill in Vietnamese ("Chỉ đọc") without "READ-ONLY"', async () => {
   const { container } = render(<AdminGrammarAnalytics />);
   expect(await screen.findByText('Modals')).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Thống kê sử dụng', exact: true })).toBeTruthy();
+  expect(screen.queryByText('Analytics snapshot')).toBeNull();
 
   const windowSection = screen.getByRole('region', { name: 'Cửa sổ hoạt động' });
   const scope = within(windowSection);
