@@ -476,10 +476,33 @@ describe('/enroll/[orderCode] support CTA (S-057)', () => {
 });
 
 describe('/enroll/[orderCode] errors and accounts', () => {
-  it('404 order_not_found goes to /account/orders with the not-found banner flag', async () => {
+  it('404 order_not_found on read and on action preserves normalized order code on /account/orders?khong-tim-thay=<code>', async () => {
     readError = apiError(404, { error_code: 'order_not_found' });
     await mount();
-    expect(replace).toHaveBeenCalledWith('/account/orders?khong-tim-thay');
+    expect(replace).toHaveBeenCalledWith(`/account/orders?khong-tim-thay=${CODE}`);
+
+    cleanup();
+    replace.mockClear();
+    readError = null;
+    postErrors[`${ORDER_PATH}/report-transfer`] = apiError(404, { error_code: 'order_not_found' });
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Tôi đã chuyển khoản' }));
+    await settle();
+    expect(replace).toHaveBeenCalledWith(`/account/orders?khong-tim-thay=${CODE}`);
+  });
+
+  it('404 with malformed, Vietnamese, or phone-number route code omits the khong-tim-thay value', async () => {
+    for (const badCode of ['GOI 0912345678', 'AVER-TIẾNGV', '0912345678', 'AVER-000001']) {
+      cleanup();
+      replace.mockClear();
+      getWith.mockImplementationOnce(async (path: string) => {
+        reads.push(path);
+        throw apiError(404, { error_code: 'order_not_found' });
+      });
+      render(<EnrollOrderPage code={badCode} />);
+      await settle();
+      expect(replace).toHaveBeenCalledWith('/account/orders?khong-tim-thay');
+    }
   });
 
   it('another failure shows an error with "Thử lại", never a screen', async () => {

@@ -40,6 +40,7 @@ import {
   whenText,
   type EnrollOrder,
 } from '@/lib/enroll-order-model.mjs';
+import { missingOrderRedirectHref } from '@/lib/orders-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { courseEnrollHref, courseHubHref } from '@/lib/public-commerce.mjs';
 
@@ -52,7 +53,6 @@ const COPIED_MS = 3_000;
 
 const resolve = (href: string) => liveHref({ href, today: null });
 const ORDERS = resolve('/account/orders') ?? '/account/orders';
-const NOT_FOUND = `${ORDERS}?khong-tim-thay`;
 
 type ApiError = { status?: number; detail?: { error_code?: string } | string };
 const statusOf = (e: unknown) => (e && typeof e === 'object' ? (e as ApiError).status ?? null : null);
@@ -98,6 +98,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   // A second click before the re-render must not post twice (FR-039 idempotent anyway).
   const inFlight = useRef(false);
   const path = `/api/enrollment-orders/${encodeURIComponent(code)}`;
+  const notFoundHref = missingOrderRedirectHref(ORDERS, code);
 
   const read = useCallback(async (signal: AbortSignal): Promise<EnrollOrder | 'missing' | null> => {
     try {
@@ -109,10 +110,10 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
   }, [path]);
 
   const show = useCallback((order: EnrollOrder | 'missing' | null, quiet: boolean) => {
-    if (order === 'missing') { window.location.replace(NOT_FOUND); return; }
+    if (order === 'missing') { window.location.replace(notFoundHref); return; }
     if (order) setLoad({ kind: 'ready', order });
     else if (!quiet) setLoad({ kind: 'error' });
-  }, []);
+  }, [notFoundHref]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -193,7 +194,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       else setMessage({ kind: 'error', text: 'Chưa gửi được. Thử lại.' });
     } catch (error) {
       if (signal?.aborted) return false;
-      if (statusOf(error) === 404) { window.location.replace(NOT_FOUND); return false; }
+      if (statusOf(error) === 404) { window.location.replace(notFoundHref); return false; }
       if (codeOf(error) === 'invalid_transition' && signal) {
         const latest = await read(signal);
         if (signal.aborted) return false;
@@ -209,7 +210,7 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
       if (!signal?.aborted) setBusy(null);
     }
     return ok;
-  }, [path, read, show]);
+  }, [notFoundHref, path, read, show]);
 
   const reportTransfer = useCallback((rawNote?: string) => {
     const body = reportTransferPayload(rawNote);
