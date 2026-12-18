@@ -3,8 +3,11 @@ import test from 'node:test';
 
 import {
   ORDER_FILTER_TABS,
+  RECEIVED_TOTAL_HINT,
+  RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrdersQuery,
+  belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
@@ -14,6 +17,7 @@ import {
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
+  receivedAgainstTuition,
   searchExceedsMaxCodePoints,
   trimOrderSearch,
   validateCancelDraft,
@@ -40,8 +44,8 @@ test('adminOrdersQuery builds status, late, q, cursor, and limit cleanly', () =>
   assert.equal(all.get('late'), null);
   assert.equal(all.get('q'), 'AVER-AB12CD');
 
-  assert.equal(trimOrderSearch('\u001C\u001F\u0085 hv@example.com \u0085\u001D'), 'hv@example.com');
-  assert.equal(trimOrderSearch('\uFEFFhv@example.com'), '\uFEFFhv@example.com');
+  assert.equal(trimOrderSearch(' hv@example.com '), 'hv@example.com');
+  assert.equal(trimOrderSearch('﻿hv@example.com'), '﻿hv@example.com');
   assert.equal(searchExceedsMaxCodePoints('😀'.repeat(254), 254), false);
   assert.equal(searchExceedsMaxCodePoints('😀'.repeat(255), 254), true);
 
@@ -87,6 +91,7 @@ test('parseOptionalVnd rejects malformed separators and accepts valid integer/th
     { allowExpired: false, note: '', receivedVndRaw: '' },
   );
   assert.equal(expiredConfirmBlocked.ok, false);
+  assert.match(expiredConfirmBlocked.error, /Đơn đã hết hạn/);
 
   const expiredConfirmAllowed = validateConfirmDraft(
     { status: 'expired', tuition_vnd: 2000000 },
@@ -296,4 +301,50 @@ test('canonical backend event labels, currency formatting, and 24h AAL2 step-up 
     ),
     false,
   );
+});
+
+// ORDER-RECEIVED-TOTAL-LABEL-1 (D-296)
+test('the confirm box requires the total received; below or above the tuition also needs a note', () => {
+  const order = { status: 'transfer_reported', tuition_vnd: 2500000 };
+  const draft = (receivedVndRaw, note = '') => ({ receivedVndRaw, note, allowExpired: false });
+
+  for (const empty of ['', '   ', undefined]) {
+    const result = validateConfirmDraft(order, draft(empty));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /tổng số tiền đã nhận cho đơn này/);
+  }
+  assert.equal(validateConfirmDraft(order, draft('abc')).ok, false);
+
+  const below = validateConfirmDraft(order, draft('2.000.000'));
+  assert.equal(below.ok, false);
+  assert.match(below.error, /Thấp hơn học phí 2\.500\.000 đ/);
+  assert.equal(validateConfirmDraft(order, draft('2.000.000', '   ')).ok, false);
+  assert.deepEqual(validateConfirmDraft(order, draft('2.000.000', 'Giảm giá 20%')), {
+    ok: true, body: { note: 'Giảm giá 20%', allow_expired: false, received_vnd: 2000000 },
+  });
+
+  const above = validateConfirmDraft(order, draft('2600000'));
+  assert.equal(above.ok, false);
+  assert.match(above.error, /lớn hơn học phí/);
+  assert.equal(validateConfirmDraft(order, draft('2600000', 'Chuyển dư 100k')).ok, true);
+
+  // The total is never guessed: an exact match needs no note, and 0 is a typed number, not "empty".
+  assert.deepEqual(validateConfirmDraft(order, draft('2500000')), {
+    ok: true, body: { note: null, allow_expired: false, received_vnd: 2500000 },
+  });
+  assert.equal(validateConfirmDraft(order, draft('0')).ok, false);
+  assert.equal(validateConfirmDraft(order, draft('0', 'Miễn phí theo thỏa thuận')).body.received_vnd, 0);
+});
+
+test('receivedAgainstTuition classifies the typed total; the label and hint are shared', () => {
+  const order = { tuition_vnd: 2500000 };
+  assert.deepEqual(receivedAgainstTuition(order, ''), { state: 'empty', value: null });
+  assert.deepEqual(receivedAgainstTuition(order, 'x'), { state: 'invalid', value: null });
+  assert.deepEqual(receivedAgainstTuition(order, '2.499.999'), { state: 'below', value: 2499999 });
+  assert.deepEqual(receivedAgainstTuition(order, '2500000'), { state: 'equal', value: 2500000 });
+  assert.deepEqual(receivedAgainstTuition(order, '2500001'), { state: 'above', value: 2500001 });
+  assert.equal(RECEIVED_TOTAL_LABEL, 'Tổng số tiền đã nhận cho đơn này');
+  assert.equal(RECEIVED_TOTAL_HINT, 'Cộng cả các lần chuyển bù.');
+  assert.equal(belowTuitionWarning(order),
+    `Thấp hơn học phí 2.500.000 đ: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`);
 });

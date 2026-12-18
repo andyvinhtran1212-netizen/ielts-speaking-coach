@@ -15,8 +15,11 @@ import {
 import {
   ORDER_FILTER_TABS,
   ORDER_INFO_KIND_LABELS,
+  RECEIVED_TOTAL_HINT,
+  RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrdersQuery,
+  belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
@@ -26,6 +29,7 @@ import {
   isOrderActionConfirmed,
   orderEventLabel,
   orderStatusLabel,
+  receivedAgainstTuition,
   searchExceedsMaxCodePoints,
   trimOrderSearch,
   validateCancelDraft,
@@ -1014,10 +1018,9 @@ export function AdminEnrollments() {
         {dialogVerifying ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
       </button>
     ) : null;
-  const confirmHint =
-    dialogOrder?.received_vnd != null
-      ? `Để trống để giữ nguyên số tiền đã ghi nhận (${formatAdminVnd(dialogOrder.received_vnd)}); nếu học viên đã chuyển bù, hãy nhập tổng số tiền đã nhận.`
-      : 'Để trống nếu chưa ghi nhận số tiền riêng (hệ thống giữ trống trừ khi bạn nhập số tiền thực nhận).';
+  const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
+  const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
+  const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
 
   return (
     <div className="eo-shell">
@@ -1403,19 +1406,35 @@ export function AdminEnrollments() {
         }
       >
         <StatusBanner banner={dialogError} />
-        <Field label="Số tiền thực nhận (VND)" hint={confirmHint}>
+        <Field label={RECEIVED_TOTAL_LABEL} hint={RECEIVED_TOTAL_HINT}>
           <input
             id="eo-confirm-received"
             type="text"
             inputMode="numeric"
+            required
+            aria-required="true"
             value={confirmDraft.receivedVndRaw}
             onChange={(event) =>
               setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
             }
-            placeholder={String(dialogOrder?.tuition_vnd ?? '')}
           />
         </Field>
-        <Field label="Ghi chú nội bộ (tuỳ chọn)">
+        {dialogTuition !== null && (
+          <button
+            type="button"
+            id="eo-confirm-received-tuition"
+            className="av-button av-button--secondary"
+            onClick={() =>
+              setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: String(dialogTuition) }))
+            }
+          >
+            Đúng bằng học phí ({formatAdminVnd(dialogTuition)})
+          </button>
+        )}
+        {confirmStanding.state === 'below' && (
+          <p className="eo-warning" role="status">{belowTuitionWarning(dialogOrder)}</p>
+        )}
+        <Field label={confirmNoteRequired ? 'Ghi chú nội bộ (bắt buộc)' : 'Ghi chú nội bộ (tuỳ chọn)'}>
           <textarea
             id="eo-confirm-note"
             rows={2}
@@ -1480,11 +1499,11 @@ export function AdminEnrollments() {
           </select>
         </Field>
         <Field
-          label="Số tiền đã nhận (VND)"
+          label={RECEIVED_TOTAL_LABEL}
           hint={
             requestInfoDraft.infoKind === 'underpaid'
-              ? `Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
-              : 'Tuỳ chọn.'
+              ? `${RECEIVED_TOTAL_HINT} Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
+              : `${RECEIVED_TOTAL_HINT} Tuỳ chọn.`
           }
         >
           <input
