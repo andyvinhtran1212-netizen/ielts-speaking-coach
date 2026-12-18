@@ -15387,6 +15387,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/short-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Short Answers */
+        get: operations["get_short_answers_api_speaking_short_answers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -26635,6 +26652,31 @@ export interface components {
              * @default
              */
             audio_example: string;
+        };
+        /** ShortAnswerItem */
+        ShortAnswerItem: {
+            /** Part */
+            part: number;
+            /** Seconds */
+            seconds: number;
+            /** Threshold */
+            threshold: number;
+            /** Question Text */
+            question_text?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Recorded At */
+            recorded_at: string;
+        };
+        /** ShortAnswersResponse */
+        ShortAnswersResponse: {
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /** Items */
+            items?: components["schemas"]["ShortAnswerItem"][];
         };
         /** SiteContact */
         SiteContact: {
@@ -56538,6 +56580,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaceTrendResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_short_answers_api_speaking_short_answers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShortAnswersResponse"];
                 };
             };
             /** @description Validation Error */
