@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -142,12 +142,22 @@ def test_late_filter_and_counts(client, world):
     assert counts["expired"] == 2 and counts["expired_late_reported"] == 1 and counts["confirmed"] == 0
     assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
     assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert counts["today"] == {
+        "confirmed": 0,
+        "tuition_vnd_sum": 0,
+        "received_vnd_sum": 0,
+        "received_missing": 0,
+        "open": 0,
+    }
+    assert counts["today_lookup_failed"] is False
     assert set(counts) == set(eo.STATUSES) | {
         "expired_late_reported",
         "emails_stuck",
         "emails_stuck_lookup_failed",
         "orders_overdue",
         "orders_overdue_lookup_failed",
+        "today",
+        "today_lookup_failed",
     }
 
 
@@ -548,3 +558,256 @@ def test_counts_isolated_lookup_failures_keep_other_counts_intact(client, world,
     assert counts2["awaiting_transfer"] == 1
     assert counts2["emails_stuck"] == 0
     assert counts2["emails_stuck_lookup_failed"] is False
+    assert counts2["today"]["open"] == 1
+    assert counts2["today_lookup_failed"] is False
+
+
+def test_counts_today_lookup_failure_isolated(client, world, monkeypatch):
+    monkeypatch.setattr(
+        admin_commerce,
+        "_today_summary",
+        lambda _now, _open: (_ for _ in ()).throw(RuntimeError("today boom")),
+    )
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    counts = res.json()
+    assert counts["today"] is None
+    assert counts["today_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["emails_stuck"] == 0
+    assert counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0
+    assert counts["orders_overdue_lookup_failed"] is False
+
+
+def test_confirmed_date_range_vn_boundaries_implicit_confirmed_and_search(client, world):
+    # Remove the default awaiting_transfer order and populate boundary cases around 2026-12-18 (VN, +07:00).
+    world["db"].tables["enrollment_orders"] = [
+        # 2026-12-17 23:59:59 +07:00 (= 2026-12-17T16:59:59Z) -> excluded before start of 2026-12-18 VN
+        {
+            **_order("AVER-PREV99", status="confirmed"),
+            "id": "10000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-17T16:59:59+00:00",
+            "created_at": "2026-12-17T16:00:00+00:00",
+        },
+        # 2026-12-18 00:00:00 +07:00 (= 2026-12-17T17:00:00Z) -> INCLUDED (exact start boundary)
+        {
+            **_order("AVER-START7", status="confirmed"),
+            "id": "20000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-17T17:00:00+00:00",
+            "created_at": "2026-12-17T17:00:00+00:00",
+        },
+        # 2026-12-18 23:59:59 +07:00 (= 2026-12-18T16:59:59Z) -> INCLUDED (inclusive end-of-day boundary)
+        {
+            **_order("AVER-END999", status="confirmed"),
+            "id": "30000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T23:59:59+07:00",
+            "created_at": "2026-12-18T16:00:00+00:00",
+        },
+        # 2026-12-19 00:00:00 +07:00 (= 2026-12-18T17:00:00Z) -> excluded (start of next VN day)
+        {
+            **_order("AVER-NEXT22", status="confirmed"),
+            "id": "40000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T17:00:00+00:00",
+            "created_at": "2026-12-18T17:00:00+00:00",
+        },
+        # Unconfirmed order inside window -> excluded by implicit status=confirmed
+        {
+            **_order("AVER-UNCNF2", status="awaiting_transfer"),
+            "id": "50000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T05:00:00+00:00",
+            "created_at": "2026-12-18T05:00:00+00:00",
+        },
+    ]
+
+    res = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18", "confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert res.status_code == 200
+    codes = [item["order_code"] for item in res.json()["items"]]
+    assert codes == ["AVER-END999", "AVER-START7"]
+
+    # Explicit status=confirmed is compatible with date range, as is q filter.
+    res_explicit = client.get(
+        "/admin/enrollment-orders",
+        params={
+            "confirmed_from": "2026-12-18",
+            "confirmed_to": "2026-12-18",
+            "status": "confirmed",
+            "q": "averstart7",
+        },
+        headers=AUTH,
+    )
+    assert res_explicit.status_code == 200
+    assert [item["order_code"] for item in res_explicit.json()["items"]] == ["AVER-START7"]
+
+
+def test_confirmed_date_range_validation_422_cases(client, world):
+    # 1) confirmed_from > confirmed_to -> 422
+    r_reversed = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-19", "confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_reversed.status_code == 422
+    assert r_reversed.json()["detail"]["error_code"] == "invalid_date_range"
+
+    # 2) span > 92 days -> 422 (while 92 days is 200)
+    r_92 = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-01-01", "confirmed_to": "2026-04-03"},
+        headers=AUTH,
+    )
+    assert r_92.status_code == 200
+
+    r_93 = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-01-01", "confirmed_to": "2026-04-04"},
+        headers=AUTH,
+    )
+    assert r_93.status_code == 422
+    assert r_93.json()["detail"]["error_code"] == "invalid_date_range"
+
+    # 3) status != 'confirmed' with date range -> 422
+    for bad_status in ("awaiting_transfer", "transfer_reported", "needs_info", "expired", "cancelled"):
+        r_status = client.get(
+            "/admin/enrollment-orders",
+            params={
+                "confirmed_from": "2026-12-18",
+                "confirmed_to": "2026-12-18",
+                "status": bad_status,
+            },
+            headers=AUTH,
+        )
+        assert r_status.status_code == 422, bad_status
+        assert r_status.json()["detail"]["error_code"] == "conflicting_filters"
+
+    # 4) late=true with date range -> 422
+    r_late = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18", "confirmed_to": "2026-12-18", "late": "true"},
+        headers=AUTH,
+    )
+    assert r_late.status_code == 422
+    assert r_late.json()["detail"]["error_code"] == "conflicting_filters"
+
+    # 5) Single-sided date bound -> 422
+    r_half_from = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_half_from.status_code == 422
+    assert r_half_from.json()["detail"]["error_code"] == "invalid_date_range"
+
+    r_half_to = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_half_to.status_code == 422
+    assert r_half_to.json()["detail"]["error_code"] == "invalid_date_range"
+
+
+def test_counts_today_summary_received_missing_open_and_multipage_sum(client, world, monkeypatch):
+    vn_today = datetime.now(timezone.utc).astimezone(admin_commerce.VN_TZ).date()
+    start_vn = datetime.combine(vn_today, time(0, 0, 0), admin_commerce.VN_TZ)
+    end_vn = datetime.combine(vn_today, time(23, 59, 59), admin_commerce.VN_TZ)
+    prev_vn = start_vn - timedelta(seconds=1)
+    next_vn = datetime.combine(vn_today + timedelta(days=1), time(0, 0, 0), admin_commerce.VN_TZ)
+
+    # Force multi-page reading across 5 confirmed orders today (_PAGE=2 -> 3 pages).
+    monkeypatch.setattr(admin_commerce, "_PAGE", 2)
+    world["db"].max_rows = 2
+
+    world["db"].tables["enrollment_orders"] = [
+        # 5 confirmed orders today (VN): 2 have received_vnd=None, 1 has explicit 0, 2 have positive amounts.
+        {
+            **_order("AVER-TDAY01", status="confirmed"),
+            "id": "01000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_990_000,
+            "received_vnd": 1_990_000,
+            "confirmed_at": start_vn.astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY02", status="confirmed"),
+            "id": "02000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_990_000,
+            "received_vnd": None,
+            "confirmed_at": (start_vn + timedelta(hours=3)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY03", status="confirmed"),
+            "id": "03000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 2_500_000,
+            "received_vnd": 2_500_000,
+            "confirmed_at": (start_vn + timedelta(hours=8)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY04", status="confirmed"),
+            "id": "04000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_500_000,
+            "received_vnd": None,
+            "confirmed_at": (start_vn + timedelta(hours=14)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY05", status="confirmed"),
+            "id": "05000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_000_000,
+            "received_vnd": 0,
+            "confirmed_at": end_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Confirmed yesterday at 23:59:59 VN -> excluded from today
+        {
+            **_order("AVER-YEST99", status="confirmed"),
+            "id": "06000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 9_999_999,
+            "received_vnd": 9_999_999,
+            "confirmed_at": prev_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Confirmed tomorrow at 00:00:00 VN -> excluded from today
+        {
+            **_order("AVER-TMRW00", status="confirmed"),
+            "id": "07000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 8_888_888,
+            "received_vnd": 8_888_888,
+            "confirmed_at": next_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Open orders: awaiting_transfer + transfer_reported + needs_info = 3
+        {
+            **_order("AVER-OPEN01", status="awaiting_transfer"),
+            "id": "08000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-OPEN02", status="transfer_reported"),
+            "id": "09000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-OPEN03", status="needs_info"),
+            "id": "0a000000-2222-3333-4444-555555555555",
+        },
+        # Terminal non-confirmed orders -> excluded from open
+        {
+            **_order("AVER-EXP001", status="expired"),
+            "id": "0b000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-CAN001", status="cancelled"),
+            "id": "0c000000-2222-3333-4444-555555555555",
+        },
+    ]
+
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["today_lookup_failed"] is False
+    assert body["today"] == {
+        "confirmed": 5,
+        "tuition_vnd_sum": 8_980_000,
+        "received_vnd_sum": 4_490_000,
+        "received_missing": 2,
+        "open": 3,
+    }
+    assert body["confirmed"] == 7

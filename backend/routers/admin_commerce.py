@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
@@ -35,6 +35,7 @@ from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
 from services import staff_guard
+from services.study_day import VN_TZ
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ _UNAVAILABLE = "Chưa xử lý được đơn đăng ký. Vui lòng thử lại.
 _SAFE_MAIL_ERROR_RE = re.compile(r"^[a-z0-9_]+$")
 _EMAILS_STUCK_MINUTES = 30
 _ORDERS_OVERDUE_MINUTES = 15
+_MAX_CONFIRMED_RANGE_DAYS = 92
+_PAGE = 1000
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -154,6 +157,14 @@ class AdminEnrollmentOrderDetailResponse(BaseModel):
     emails_lookup_failed: bool = False
 
 
+class AdminEnrollmentOrdersTodaySummary(BaseModel):
+    confirmed: int
+    tuition_vnd_sum: int
+    received_vnd_sum: int
+    received_missing: int
+    open: int
+
+
 class AdminEnrollmentOrderCountsResponse(BaseModel):
     awaiting_transfer: int
     transfer_reported: int
@@ -166,9 +177,29 @@ class AdminEnrollmentOrderCountsResponse(BaseModel):
     emails_stuck_lookup_failed: bool = False
     orders_overdue: Optional[int] = None
     orders_overdue_lookup_failed: bool = False
+    today: Optional[AdminEnrollmentOrdersTodaySummary] = None
+    today_lookup_failed: bool = False
 
 
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
+
+
+def _vn_midnight_utc(day: date) -> datetime:
+    return datetime.combine(day, time.min, VN_TZ).astimezone(timezone.utc)
+
+
+def _paged_rows(build) -> list[dict]:
+    out: list[dict] = []
+    start = 0
+    while True:
+        page = build().range(start, start + _PAGE - 1).execute().data or []
+        out.extend(page)
+        if len(page) < _PAGE:
+            return out
+        start += _PAGE
+
+
+_paged = _paged_rows
 
 
 def _users(user_ids) -> dict[str, dict]:
@@ -192,10 +223,25 @@ def _user_ids_by_email(q: str) -> list[str]:
     return [str(r["id"]) for r in (res.data or [])]
 
 
-def search_orders(status: Optional[str], q: Optional[str], late: bool, limit: int,
-                  cursor: Optional[str]) -> list[dict]:
+def search_orders(
+    status: Optional[str],
+    q: Optional[str],
+    late: bool,
+    limit: int,
+    cursor: Optional[str],
+    confirmed_from: Optional[date] = None,
+    confirmed_to: Optional[date] = None,
+) -> list[dict]:
     query = supabase_admin.table("enrollment_orders").select(eo.ORDER_COLUMNS)
-    if late:
+    if confirmed_from is not None and confirmed_to is not None:
+        start_utc = _vn_midnight_utc(confirmed_from).isoformat()
+        end_utc = _vn_midnight_utc(confirmed_to + timedelta(days=1)).isoformat()
+        query = (
+            query.eq("status", "confirmed")
+            .gte("confirmed_at", start_utc)
+            .lt("confirmed_at", end_utc)
+        )
+    elif late:
         query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
     elif status:
         query = query.eq("status", status)
@@ -258,6 +304,39 @@ def _count_orders_overdue(now: datetime) -> int:
     return int(res.count or 0)
 
 
+def _today_summary(now: datetime, open_count: int) -> dict:
+    vn_day = now.astimezone(VN_TZ).date()
+    start_utc = _vn_midnight_utc(vn_day).isoformat()
+    end_utc = _vn_midnight_utc(vn_day + timedelta(days=1)).isoformat()
+    rows = _paged_rows(
+        lambda: (
+            supabase_admin.table("enrollment_orders")
+            .select("id, tuition_vnd, received_vnd")
+            .eq("status", "confirmed")
+            .gte("confirmed_at", start_utc)
+            .lt("confirmed_at", end_utc)
+            .order("id")
+        )
+    )
+    tuition_vnd_sum = 0
+    received_vnd_sum = 0
+    received_missing = 0
+    for row in rows:
+        tuition_vnd_sum += int(row.get("tuition_vnd") or 0)
+        received = row.get("received_vnd")
+        if received is None:
+            received_missing += 1
+        else:
+            received_vnd_sum += int(received)
+    return {
+        "confirmed": len(rows),
+        "tuition_vnd_sum": tuition_vnd_sum,
+        "received_vnd_sum": received_vnd_sum,
+        "received_missing": received_missing,
+        "open": open_count,
+    }
+
+
 def order_counts() -> dict:
     now = datetime.now(timezone.utc)
     counts: dict[str, object] = {status: _count(status=status) for status in eo.STATUSES}
@@ -280,6 +359,14 @@ def order_counts() -> dict:
         logger.warning("[admin-enroll] orders_overdue count failed: %s", type(exc).__name__)
         counts["orders_overdue"] = None
         counts["orders_overdue_lookup_failed"] = True
+    open_count = sum(int(counts[s]) for s in eo.OPEN_STATUSES)
+    try:
+        counts["today"] = _today_summary(now, open_count)
+        counts["today_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated today summary failure (D-281)
+        logger.warning("[admin-enroll] today summary failed: %s", type(exc).__name__)
+        counts["today"] = None
+        counts["today_lookup_failed"] = True
     return counts
 
 
@@ -371,15 +458,35 @@ async def list_orders(
                              "expired", "cancelled"]] = Query(None),
     q: Optional[str] = Query(None, max_length=254),
     late: bool = Query(False),
+    confirmed_from: Optional[date] = Query(None),
+    confirmed_to: Optional[date] = Query(None),
     limit: int = Query(50, ge=1, le=100),
     cursor: Optional[str] = Query(None, max_length=40),
 ):
     await require_admin(authorization)
     if cursor is not None and eo.ent.parse_ts(cursor) is None:
         raise _error(422, "invalid_cursor", "Trang không hợp lệ.")
+    if (confirmed_from is None) != (confirmed_to is None):
+        raise _error(422, "invalid_date_range", "Cần chọn đủ từ ngày và đến ngày xác nhận.")
+    if confirmed_from is not None and confirmed_to is not None:
+        if confirmed_from > confirmed_to:
+            raise _error(422, "invalid_date_range", "Ngày bắt đầu không được sau ngày kết thúc.")
+        if (confirmed_to - confirmed_from).days > _MAX_CONFIRMED_RANGE_DAYS:
+            raise _error(422, "invalid_date_range", "Khoảng ngày đối soát tối đa 92 ngày.")
+        if late or (status is not None and status != "confirmed"):
+            raise _error(422, "conflicting_filters",
+                         "Lọc theo ngày xác nhận chỉ áp dụng cho đơn đã xác nhận.")
 
     def read():
-        rows = search_orders(status, q, late, limit, cursor)
+        rows = search_orders(
+            status,
+            q,
+            late,
+            limit,
+            cursor,
+            confirmed_from=confirmed_from,
+            confirmed_to=confirmed_to,
+        )
         shown, next_cursor = eo.page(rows, limit)
         return {"items": _admin_views(shown), "next_cursor": next_cursor}
 
@@ -588,7 +695,6 @@ _ENTITLEMENT_VIEW_COLUMNS = (
     "credits_closed_at, review_mode, granted_by, reason, revoked_at, revoked_by, revoke_reason, created_at"
 )
 _OPEN_ORDER_STATUSES = ("awaiting_transfer", "transfer_reported", "needs_info")
-_PAGE = 1000
 
 # CHECK constraint → message (plan 5.9: Vietnamese, never a column name or SQL).
 _CHECK_MESSAGES = {
@@ -671,17 +777,6 @@ async def _run(fn, *args):
     except Exception as exc:  # noqa: BLE001
         logger.warning("[admin-commerce] %s failed: %s", getattr(fn, "__name__", "call"), type(exc).__name__)
         raise _admin_unavailable() from None
-
-
-def _paged(build) -> list[dict]:
-    out: list[dict] = []
-    start = 0
-    while True:
-        page = build().range(start, start + _PAGE - 1).execute().data or []
-        out.extend(page)
-        if len(page) < _PAGE:
-            return out
-        start += _PAGE
 
 
 # ── Products ────────────────────────────────────────────────────────────────

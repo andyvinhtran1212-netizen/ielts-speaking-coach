@@ -15942,6 +15942,12 @@ export interface components {
              * @default false
              */
             orders_overdue_lookup_failed: boolean;
+            today?: components["schemas"]["AdminEnrollmentOrdersTodaySummary"] | null;
+            /**
+             * Today Lookup Failed
+             * @default false
+             */
+            today_lookup_failed: boolean;
         };
         /** AdminEnrollmentOrderDetailResponse */
         AdminEnrollmentOrderDetailResponse: {
@@ -16007,6 +16013,19 @@ export interface components {
              * @default false
              */
             emails_lookup_failed: boolean;
+        };
+        /** AdminEnrollmentOrdersTodaySummary */
+        AdminEnrollmentOrdersTodaySummary: {
+            /** Confirmed */
+            confirmed: number;
+            /** Tuition Vnd Sum */
+            tuition_vnd_sum: number;
+            /** Received Vnd Sum */
+            received_vnd_sum: number;
+            /** Received Missing */
+            received_missing: number;
+            /** Open */
+            open: number;
         };
         /** AdminEntitlementEvent */
         AdminEntitlementEvent: {
@@ -33361,6 +33380,8 @@ export interface operations {
                 status?: ("awaiting_transfer" | "transfer_reported" | "needs_info" | "confirmed" | "expired" | "cancelled") | null;
                 q?: string | null;
                 late?: boolean;
+                confirmed_from?: string | null;
+                confirmed_to?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };
