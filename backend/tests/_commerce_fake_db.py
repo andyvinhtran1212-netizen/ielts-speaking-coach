@@ -77,6 +77,14 @@ class _Query:
         self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) <= _cmp_value(value))
         return self
 
+    def gt(self, column, value):
+        self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) > _cmp_value(value))
+        return self
+
+    def gte(self, column, value):
+        self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) >= _cmp_value(value))
+        return self
+
     def is_(self, column, value):
         assert value == "null"
         self._filters.append(lambda r: r.get(column) is None)
