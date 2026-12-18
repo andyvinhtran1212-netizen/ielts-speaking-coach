@@ -566,6 +566,7 @@ function LearnerWritingContextPanel({
       if (!mountedRef.current || reqEpochRef.current !== reqId) return;
       const parsed = buildLearnerWritingContextView(payload, {
         currentEssayId: String(detail?.id ?? ''),
+        currentSubmittedAt: detail?.created_at ?? detail?.submitted_at ?? null,
         learnerRef,
         resolveLiveHref,
       });
@@ -581,7 +582,7 @@ function LearnerWritingContextPanel({
       inFlightRef.current = false;
       setState({ phase: 'error', message: `Chưa tải được bài trước: ${messageOf(caught)}` });
     }
-  }, [attemptsPath, detail?.id, learnerRef, resolveLiveHref]);
+  }, [attemptsPath, detail?.created_at, detail?.id, detail?.submitted_at, learnerRef, resolveLiveHref]);
 
   if (!visible) return null;
 
@@ -633,29 +634,36 @@ function LearnerWritingContextPanel({
           </div>
         ) : state.phase === 'ready' ? (
           <>
-            {state.data.isFirstEssay ? (
-              <p className="learner-context-empty">Đây là bài đầu tiên của học viên này.</p>
+            {state.data.priorEssays.length === 0 ? (
+              <p className="learner-context-empty">{state.data.emptyMessage}</p>
             ) : (
-              <ul className="learner-context-list">
-                {state.data.priorEssays.map((row) => (
-                  <li key={row.id} className="learner-context-item">
-                    <span className="learner-context-date">{row.dateLabel}</span>
-                    <span className="learner-context-task">{row.taskLabel}</span>
-                    <span className="pill" data-state={row.state}>{row.stateLabel}</span>
-                    {row.bandText ? <strong className="learner-context-band">{row.bandText}</strong> : null}
-                    {row.openHref ? (
-                      <a
-                        className="learner-context-open-link"
-                        href={row.openHref}
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        Mở bài ↗
-                      </a>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="learner-context-list">
+                  {state.data.priorEssays.map((row) => (
+                    <li key={row.id} className="learner-context-item">
+                      <span className="learner-context-date">{row.dateLabel}</span>
+                      <span className="learner-context-task">{row.taskLabel}</span>
+                      <span className="pill" data-state={row.state}>{row.stateLabel}</span>
+                      {row.bandText ? <strong className="learner-context-band">{row.bandText}</strong> : null}
+                      {row.openHref ? (
+                        <a
+                          className="learner-context-open-link"
+                          href={row.openHref}
+                          target="_blank"
+                          rel="noopener"
+                        >
+                          Mở bài ↗
+                        </a>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+                {state.data.hasMore ? (
+                  <p className="learner-context-note">
+                    Đang hiển thị {state.data.priorEssays.length}/{state.data.totalPriorCount}+ bài trước trong 30 bài gần nhất.
+                  </p>
+                ) : null}
+              </>
             )}
             {state.data.repeatedErrors.length > 0 ? (
               <div className="learner-context-repeated">

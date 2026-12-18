@@ -155,4 +155,129 @@ describe('WRITING-GRADE-LEARNER-CONTEXT-1 pure model (#229 / D-252)', () => {
     assert.equal(buildLearnerWritingContextView(null).ok, false);
     assert.equal(buildLearnerWritingContextView({}).ok, false);
   });
+
+  test('filters strictly before current submitted_at (from detail or matched item) and shows "Chưa có bài trước..." when only current + newer essays exist', () => {
+    const threeItems = [
+      {
+        skill: 'writing',
+        id: 'essay-after',
+        title: 'Writing Task 2',
+        state: 'done',
+        result_text: 'Band 7.5',
+        submitted_at: '2026-12-16T08:00:00.000000Z',
+        open_href: '/admin/writing/grade?essay_id=essay-after',
+      },
+      {
+        skill: 'writing',
+        id: 'essay-current',
+        title: 'Writing Task 2',
+        state: 'submitted',
+        result_text: null,
+        submitted_at: '2026-12-09T08:00:00.000000Z',
+        open_href: '/admin/writing/grade?essay_id=essay-current',
+      },
+      {
+        skill: 'writing',
+        id: 'essay-before',
+        title: 'Writing Task 1 (Academic)',
+        state: 'done',
+        result_text: 'Band 6.0',
+        submitted_at: '2026-12-02T08:00:00.000000Z',
+        open_href: '/admin/writing/grade?essay_id=essay-before',
+      },
+    ];
+
+    // (a) Explicit currentSubmittedAt from detail.created_at (+00:00 offset)
+    const withDetailTs = buildLearnerWritingContextView(
+      { items: threeItems, next_cursor: null, writing_repeated_errors: null, sources_failed: [] },
+      {
+        currentEssayId: 'essay-current',
+        currentSubmittedAt: '2026-12-09T08:00:00+00:00',
+        learnerRef: 's-stu-1',
+      },
+    );
+    assert.equal(withDetailTs.ok, true);
+    if (!withDetailTs.ok) return;
+    assert.equal(withDetailTs.isFirstEssay, false);
+    assert.equal(withDetailTs.totalPriorCount, 1);
+    assert.deepEqual(withDetailTs.priorEssays.map((row) => row.id), ['essay-before']);
+    assert.equal(withDetailTs.summaryText, '1 bài trước');
+
+    // (b) Fallback to matching currentEssayId in payload.items when currentSubmittedAt is omitted
+    const withMatchedItemTs = buildLearnerWritingContextView(
+      { items: threeItems, next_cursor: null, writing_repeated_errors: null, sources_failed: [] },
+      { currentEssayId: 'essay-current', learnerRef: 's-stu-1' },
+    );
+    assert.equal(withMatchedItemTs.ok, true);
+    if (!withMatchedItemTs.ok) return;
+    assert.deepEqual(withMatchedItemTs.priorEssays.map((row) => row.id), ['essay-before']);
+
+    // (c) Only current + after exist -> excludes after and reports "Chưa có bài trước..." (NOT first essay!)
+    const onlyCurrentAndAfter = buildLearnerWritingContextView(
+      {
+        items: threeItems.slice(0, 2),
+        next_cursor: null,
+        writing_repeated_errors: null,
+        sources_failed: [],
+      },
+      {
+        currentEssayId: 'essay-current',
+        currentSubmittedAt: '2026-12-09T08:00:00Z',
+        learnerRef: 's-stu-1',
+      },
+    );
+    assert.equal(onlyCurrentAndAfter.ok, true);
+    if (!onlyCurrentAndAfter.ok) return;
+    assert.equal(onlyCurrentAndAfter.isFirstEssay, false);
+    assert.equal(onlyCurrentAndAfter.totalPriorCount, 0);
+    assert.deepEqual(onlyCurrentAndAfter.priorEssays, []);
+    assert.equal(onlyCurrentAndAfter.emptyMessage, 'Chưa có bài trước thời điểm nộp bài này.');
+    assert.equal(onlyCurrentAndAfter.summaryText, 'Chưa có bài trước');
+  });
+
+  test('renders lower-bound 3/29+ count when payload.next_cursor indicates more pages', () => {
+    const items = [
+      {
+        skill: 'writing',
+        id: 'essay-current',
+        title: 'Writing Task 2',
+        state: 'submitted',
+        result_text: null,
+        submitted_at: '2026-12-30T10:00:00Z',
+        open_href: '/admin/writing/grade?essay_id=essay-current',
+      },
+      ...Array.from({ length: 29 }, (_, idx) => {
+        const day = String(29 - idx).padStart(2, '0');
+        return {
+          skill: 'writing',
+          id: `prior-${idx + 1}`,
+          title: 'Writing Task 2',
+          state: 'done',
+          result_text: 'Band 6.5',
+          submitted_at: `2026-12-${day}T08:00:00Z`,
+          open_href: `/admin/writing/grade?essay_id=prior-${idx + 1}`,
+        };
+      }),
+    ];
+
+    const out = buildLearnerWritingContextView(
+      {
+        items,
+        next_cursor: 'eyJhdCI6IjIwMjYtMTItMDFUMDg6MDA6MDBaIn0=',
+        writing_repeated_errors: null,
+        sources_failed: [],
+      },
+      {
+        currentEssayId: 'essay-current',
+        currentSubmittedAt: '2026-12-30T10:00:00Z',
+        learnerRef: 's-stu-1',
+      },
+    );
+    assert.equal(out.ok, true);
+    if (!out.ok) return;
+    assert.equal(out.hasMore, true);
+    assert.equal(out.totalPriorCount, 29);
+    assert.equal(out.priorEssays.length, MAX_PRIOR_WRITING_ESSAYS);
+    assert.equal(out.summaryText, '3/29+ bài trước');
+  });
 });

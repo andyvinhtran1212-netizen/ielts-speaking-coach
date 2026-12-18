@@ -260,4 +260,167 @@ describe('WRITING-GRADE-LEARNER-CONTEXT-1 (#229 / D-252)', () => {
     await screen.findByText('Tổng quan bài đang chấm.');
     expect(document.getElementById('learner-writing-context')).toBeNull();
   });
+
+  it('excludes essays submitted after current essay when grading an older essay, and renders "Chưa có bài trước..." when only current + newer essays exist', async () => {
+    const attemptsUrl = '/admin/learners/s-11111111-2222-3333-4444-555555555555/attempts?skill=writing';
+    const getWithBeforeAndAfter = vi.fn(async (url: string) => {
+      if (url === '/admin/writing/essays/essay-cur') {
+        return buildEssayDetail({ created_at: '2026-12-09T08:00:00+00:00' });
+      }
+      if (url === attemptsUrl) {
+        return {
+          items: [
+            {
+              skill: 'writing',
+              kind: 'essay',
+              id: 'essay-after',
+              title: 'Writing Task 2',
+              state: 'done',
+              result_text: 'Band 8.0',
+              submitted_at: '2026-12-16T08:00:00.000000Z',
+              open_href: '/admin/writing/grade?essay_id=essay-after',
+            },
+            {
+              skill: 'writing',
+              kind: 'essay',
+              id: 'essay-cur',
+              title: 'Writing Task 2',
+              state: 'submitted',
+              result_text: null,
+              submitted_at: '2026-12-09T08:00:00.000000Z',
+              open_href: '/admin/writing/grade?essay_id=essay-cur',
+            },
+            {
+              skill: 'writing',
+              kind: 'essay',
+              id: 'essay-before',
+              title: 'Writing Task 1 (Academic)',
+              state: 'done',
+              result_text: 'Band 6.0',
+              submitted_at: '2026-12-02T08:00:00.000000Z',
+              open_href: '/admin/writing/grade?essay_id=essay-before',
+            },
+          ],
+          next_cursor: null,
+          writing_repeated_errors: null,
+          weak_grammar_groups: null,
+          sources_failed: [],
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get: getWithBeforeAndAfter, patch: vi.fn(), post: vi.fn() } });
+
+    const first = render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Tổng quan bài đang chấm.');
+
+    const details1 = document.getElementById('learner-writing-context')!;
+    fireEvent.click(within(details1).getByText('Bài trước của học viên này'));
+    const rows = await within(details1).findAllByRole('listitem');
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0]).getByText('Band 6.0')).toBeTruthy();
+    expect(within(details1).queryByText('Band 8.0')).toBeNull();
+    expect(within(details1).getByText('1 bài trước')).toBeTruthy();
+    first.unmount();
+
+    const getOnlyCurrentAndAfter = vi.fn(async (url: string) => {
+      if (url === '/admin/writing/essays/essay-cur') {
+        return buildEssayDetail({ created_at: '2026-12-09T08:00:00+00:00' });
+      }
+      if (url === attemptsUrl) {
+        return {
+          items: [
+            {
+              skill: 'writing',
+              kind: 'essay',
+              id: 'essay-after',
+              title: 'Writing Task 2',
+              state: 'done',
+              result_text: 'Band 8.0',
+              submitted_at: '2026-12-16T08:00:00.000000Z',
+              open_href: '/admin/writing/grade?essay_id=essay-after',
+            },
+            {
+              skill: 'writing',
+              kind: 'essay',
+              id: 'essay-cur',
+              title: 'Writing Task 2',
+              state: 'submitted',
+              result_text: null,
+              submitted_at: '2026-12-09T08:00:00.000000Z',
+              open_href: '/admin/writing/grade?essay_id=essay-cur',
+            },
+          ],
+          next_cursor: null,
+          writing_repeated_errors: null,
+          weak_grammar_groups: null,
+          sources_failed: [],
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get: getOnlyCurrentAndAfter, patch: vi.fn(), post: vi.fn() } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Tổng quan bài đang chấm.');
+
+    const details2 = document.getElementById('learner-writing-context')!;
+    fireEvent.click(within(details2).getByText('Bài trước của học viên này'));
+    expect(await within(details2).findByText('Chưa có bài trước thời điểm nộp bài này.')).toBeTruthy();
+    expect(within(details2).queryByText('Đây là bài đầu tiên của học viên này.')).toBeNull();
+    expect(within(details2).queryByText('Band 8.0')).toBeNull();
+  });
+
+  it('displays lower-bound 3/29+ count when paginated attempts return a non-null next_cursor', async () => {
+    const attemptsUrl = '/admin/learners/s-11111111-2222-3333-4444-555555555555/attempts?skill=writing';
+    const getPaginated = vi.fn(async (url: string) => {
+      if (url === '/admin/writing/essays/essay-cur') {
+        return buildEssayDetail({ created_at: '2026-12-30T10:00:00Z' });
+      }
+      if (url === attemptsUrl) {
+        return {
+          items: [
+            {
+              skill: 'writing',
+              kind: 'essay',
+              id: 'essay-cur',
+              title: 'Writing Task 2',
+              state: 'submitted',
+              result_text: null,
+              submitted_at: '2026-12-30T10:00:00Z',
+              open_href: '/admin/writing/grade?essay_id=essay-cur',
+            },
+            ...Array.from({ length: 29 }, (_, idx) => {
+              const day = String(29 - idx).padStart(2, '0');
+              return {
+                skill: 'writing',
+                kind: 'essay',
+                id: `prior-${idx + 1}`,
+                title: 'Writing Task 2',
+                state: 'done',
+                result_text: 'Band 6.5',
+                submitted_at: `2026-12-${day}T08:00:00Z`,
+                open_href: `/admin/writing/grade?essay_id=prior-${idx + 1}`,
+              };
+            }),
+          ],
+          next_cursor: 'cursor-page-2',
+          writing_repeated_errors: null,
+          weak_grammar_groups: null,
+          sources_failed: [],
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { get: getPaginated, patch: vi.fn(), post: vi.fn() } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Tổng quan bài đang chấm.');
+
+    const details = document.getElementById('learner-writing-context')!;
+    fireEvent.click(within(details).getByText('Bài trước của học viên này'));
+    expect(await within(details).findByText('3/29+ bài trước')).toBeTruthy();
+    expect(within(details).getByText('Đang hiển thị 3/29+ bài trước trong 30 bài gần nhất.')).toBeTruthy();
+    expect(within(details).getAllByRole('listitem')).toHaveLength(3);
+  });
 });

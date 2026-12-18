@@ -34,6 +34,8 @@ export type LearnerWritingContextParsed =
   | {
       ok: true;
       isFirstEssay: boolean;
+      hasMore: boolean;
+      emptyMessage: string | null;
       totalPriorCount: number;
       priorEssays: PriorWritingEssayRow[];
       repeatedErrors: RepeatedWritingErrorItem[];
@@ -53,6 +55,7 @@ export function buildLearnerWritingContextView(
   payload: unknown,
   options?: {
     currentEssayId?: string;
+    currentSubmittedAt?: string | null;
     learnerRef?: string | null;
     resolveLiveHref?: (href: string | null) => string | null;
   },
