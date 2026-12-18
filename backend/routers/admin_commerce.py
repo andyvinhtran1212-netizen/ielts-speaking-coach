@@ -184,36 +184,16 @@ def _like_literal(text: str) -> str:
     """An ILIKE pattern that matches ``text`` exactly (case-insensitive):
     ``\\``, ``%`` and ``_`` are escaped, so "a_b@x" never matches "axb@x"
     and "%@gmail.com" is not a wildcard listing."""
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return eo.like_literal(text)
 
 
 def _user_ids_by_email(q: str) -> list[str]:
-    res = supabase_admin.table("users").select("id").ilike("email", _like_literal(q)).limit(20).execute()
-    return [str(r["id"]) for r in (res.data or [])]
+    return eo.user_ids_by_email(q, db=supabase_admin)
 
 
 def search_orders(status: Optional[str], q: Optional[str], late: bool, limit: int,
                   cursor: Optional[str]) -> list[dict]:
-    query = supabase_admin.table("enrollment_orders").select(eo.ORDER_COLUMNS)
-    if late:
-        query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
-    elif status:
-        query = query.eq("status", status)
-    text = (q or "").strip()
-    if text:
-        if "@" in text:
-            ids = _user_ids_by_email(text)
-            if not ids:
-                return []
-            query = query.in_("user_id", ids)
-        else:
-            # Banks often drop the dash: AVER7K2QXM matches AVER-7K2QXM.
-            code = eo.normalize_order_code(text)
-            if code is None:
-                return []
-            query = query.eq("order_code", code)
-    query = eo.apply_cursor(query, cursor)
-    return list(query.order("created_at", desc=True).limit(limit + 1).execute().data or [])
+    return eo.search_orders(status, q, late, limit, cursor, db=supabase_admin)
 
 
 def _count(**filters) -> int:

@@ -417,3 +417,46 @@ def page(rows: list[dict], limit: int) -> tuple[list[dict], Optional[str]]:
 def apply_cursor(query: Any, cursor: Optional[str]) -> Any:
     ts = _cursor_ts(cursor)
     return query.lt("created_at", ts) if ts else query
+
+
+def like_literal(text: str) -> str:
+    """``ilike`` with no wildcards: ``\\``, ``%`` and ``_`` are escaped."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def user_ids_by_email(q: str, *, db=None) -> list[str]:
+    client = supabase_admin if db is None else db
+    res = client.table("users").select("id").ilike("email", like_literal(q)).limit(20).execute()
+    return [str(r["id"]) for r in (res.data or [])]
+
+
+def search_orders(
+    status: Optional[str],
+    q: Optional[str],
+    late: bool,
+    limit: int,
+    cursor: Optional[str],
+    *,
+    db=None,
+) -> list[dict]:
+    client = supabase_admin if db is None else db
+    query = client.table("enrollment_orders").select(ORDER_COLUMNS)
+    if late:
+        query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
+    elif status:
+        query = query.eq("status", status)
+    text = (q or "").strip()
+    if text:
+        if "@" in text:
+            ids = user_ids_by_email(text, db=client)
+            if not ids:
+                return []
+            query = query.in_("user_id", ids)
+        else:
+            # Banks often drop the dash: AVER7K2QXM matches AVER-7K2QXM.
+            code = normalize_order_code(text)
+            if code is None:
+                return []
+            query = query.eq("order_code", code)
+    query = apply_cursor(query, cursor)
+    return list(query.order("created_at", desc=True).limit(limit + 1).execute().data or [])

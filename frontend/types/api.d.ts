@@ -16569,7 +16569,7 @@ export interface components {
             /** Sources Failed */
             sources_failed: string[];
             /** Unavailable */
-            unavailable: "orders"[];
+            unavailable: string[];
             /** Content */
             content: components["schemas"]["SearchHit"][];
             /** Orders */
@@ -22147,7 +22147,7 @@ export interface components {
             /** Sources Failed */
             sources_failed: string[];
             /** Unavailable */
-            unavailable: "orders"[];
+            unavailable: string[];
         };
         /** InsufficientEvidenceResponse */
         InsufficientEvidenceResponse: {

@@ -2254,4 +2254,30 @@ describe('AdminEnrollments', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
+
+  it('opens a deep-linked order: starts on Tất cả, searches its code and auto-opens the detail', async () => {
+    render(<AdminEnrollments initialOrderCode="AVER-EX9999" />);
+
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        '/admin/enrollment-orders?limit=50&q=AVER-EX9999',
+        undefined,
+        expect.anything(),
+      );
+    });
+    expect(
+      api.getWith.mock.calls.some(([path]) => String(path).includes('status=transfer_reported')),
+    ).toBe(false);
+    expect(await screen.findByRole('button', { name: 'AVER-EX9999' })).toBeTruthy();
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        `/admin/enrollment-orders/${ORDER_3_ID}`,
+        undefined,
+        expect.anything(),
+      );
+    });
+    expect((screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i) as HTMLInputElement).value).toBe(
+      'AVER-EX9999',
+    );
+  });
 });

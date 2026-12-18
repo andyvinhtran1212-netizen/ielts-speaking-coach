@@ -106,13 +106,19 @@ function isValidationHttpError(caught: unknown): boolean {
   return status === 422;
 }
 
-export function AdminEnrollments() {
+export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: string } = {}) {
   const profile = useAdminProfile();
   const [apiReady, setApiReady] = useState(false);
 
-  const [filterKey, setFilterKey] = useState<string>('transfer_reported');
-  const [searchInput, setSearchInput] = useState<string>('');
-  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const trimmedInitialCode = trimOrderSearch(initialOrderCode ?? '');
+  const initialSeed =
+    trimmedInitialCode && !searchExceedsMaxCodePoints(trimmedInitialCode, MAX_SEARCH_LENGTH)
+      ? trimmedInitialCode
+      : '';
+
+  const [filterKey, setFilterKey] = useState<string>(() => (initialSeed ? 'all' : 'transfer_reported'));
+  const [searchInput, setSearchInput] = useState<string>(() => initialSeed);
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => initialSeed);
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const [counts, setCounts] = useState<AdminOrderCounts>({});
@@ -182,6 +188,7 @@ export function AdminEnrollments() {
   const activeSearchRef = useRef(appliedSearch);
   const selectedIdRef = useRef(selectedId);
   const selectionRevisionRef = useRef(0);
+  const initialAutoSelectDoneRef = useRef(!initialSeed);
   const loadedQueryRef = useRef(loadedQueryKey);
   const loadedPageCountRef = useRef(1);
   const displayedPagesRef = useRef(1);
@@ -229,6 +236,22 @@ export function AdminEnrollments() {
       detailHeadingRef.current?.focus();
     }
   }, [orders]);
+
+  useEffect(() => {
+    if (initialAutoSelectDoneRef.current) return;
+    if (listLoading || loadedQueryKey !== queryKeyFor('all', initialSeed)) return;
+    initialAutoSelectDoneRef.current = true;
+    if (selectedIdRef.current || orders.length === 0) return;
+    const normalizedSeed = initialSeed.replace(/[\s-]+/g, '').toUpperCase();
+    const matched =
+      orders.find((o) => o.order_code.replace(/[\s-]+/g, '').toUpperCase() === normalizedSeed) ??
+      (orders.length === 1 ? orders[0] : null);
+    if (matched) {
+      selectionRevisionRef.current += 1;
+      selectedIdRef.current = matched.id;
+      setSelectedId(matched.id);
+    }
+  }, [initialSeed, listLoading, loadedQueryKey, orders]);
 
   useEffect(() => {
     if (!profile) return;
