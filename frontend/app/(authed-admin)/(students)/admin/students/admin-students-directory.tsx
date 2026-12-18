@@ -236,11 +236,12 @@ export function AdminStudentsDirectory() {
       // Clear the action inputs now so a stale retry cannot submit it twice.
       setSelected(new Set());
       setBulkCohort('');
-      const bannerOutcome = formatLateJoinerAssignBanner(
-        `Đã thêm ${result.assigned ?? selected.size} học viên vào lớp; các lớp khác được giữ nguyên.`,
-        result,
-      ) as { kind: 'success' | 'warning'; text: string };
-      await canonicalReload(bannerOutcome);
+      await canonicalReload(
+        formatLateJoinerAssignBanner(
+          `Đã thêm ${result.assigned ?? selected.size} học viên vào lớp; các lớp khác được giữ nguyên.`,
+          result,
+        ) as { kind: 'success' | 'warning'; text: string },
+      );
     } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
     finally { setBusy(false); }
   };
