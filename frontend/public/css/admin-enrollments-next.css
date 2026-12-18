@@ -243,18 +243,18 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
 
 /* ADMIN-ORDERS-BUTTON-CLASS-1 (D-319): compact row/detail buttons. Two-class
    selectors out-rank the single-class .adm-btn-* rules in admin-components.css. */
-.eo-btn-compact.adm-btn-primary,
-.eo-btn-compact.adm-btn-secondary,
-.eo-btn-compact.adm-btn-danger {
+.eo-compact-action.adm-btn-primary,
+.eo-compact-action.adm-btn-secondary,
+.eo-compact-action.adm-btn-danger {
   min-height: 36px;
   padding: var(--av-space-1) var(--av-space-3);
   font-size: var(--av-fs-sm);
 }
 
 @media (max-width: 640px) {
-  .eo-btn-compact.adm-btn-primary,
-  .eo-btn-compact.adm-btn-secondary,
-  .eo-btn-compact.adm-btn-danger {
+  .eo-compact-action.adm-btn-primary,
+  .eo-compact-action.adm-btn-secondary,
+  .eo-compact-action.adm-btn-danger {
     min-height: 44px;
   }
 }

@@ -234,12 +234,12 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
     const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận' });
     expect(confirmBtn.classList.contains('adm-btn-primary')).toBe(true);
-    expect(confirmBtn.classList.contains('eo-btn-compact')).toBe(true);
+    expect(confirmBtn.classList.contains('eo-compact-action')).toBe(true);
     const askBtn = screen.getByRole('button', { name: 'Hỏi thêm' });
     expect(askBtn.classList.contains('adm-btn-secondary')).toBe(true);
     const cancelBtn = screen.getByRole('button', { name: 'Huỷ đơn' });
     expect(cancelBtn.classList.contains('adm-btn-danger')).toBe(true);
-    expect(cancelBtn.classList.contains('eo-btn-compact')).toBe(true);
+    expect(cancelBtn.classList.contains('eo-compact-action')).toBe(true);
     noLegacyButtonClass();
 
     // Dialogs: confirm is primary; cancel confirmation is the only danger button in its dialog.

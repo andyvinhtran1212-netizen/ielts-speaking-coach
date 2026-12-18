@@ -1033,7 +1033,7 @@ export function AdminEnrollments() {
         </div>
         <button
           type="button"
-          className="adm-btn-secondary eo-btn-compact"
+          className="adm-btn-secondary eo-compact-action"
           onClick={() => void refreshWorkspace(selectedId)}
           disabled={!apiReady || listLoading}
         >
@@ -1047,7 +1047,7 @@ export function AdminEnrollments() {
           pageBanner?.kind === 'error' ? (
             <button
               type="button"
-              className="adm-btn-secondary eo-btn-compact"
+              className="adm-btn-secondary eo-compact-action"
               onClick={() => void refreshWorkspace(selectedId)}
             >
               Thử lại
@@ -1093,13 +1093,13 @@ export function AdminEnrollments() {
             />
           </Field>
         </div>
-        <button type="submit" className="adm-btn-primary eo-btn-compact" disabled={!apiReady}>
+        <button type="submit" className="adm-btn-primary eo-compact-action" disabled={!apiReady}>
           Tìm
         </button>
         {appliedSearch && (
           <button
             type="button"
-            className="adm-btn-secondary eo-btn-compact"
+            className="adm-btn-secondary eo-compact-action"
             onClick={handleClearSearch}
           >
             Xoá lọc
@@ -1178,7 +1178,7 @@ export function AdminEnrollments() {
               <span>Còn đơn tiếp theo</span>
               <button
                 type="button"
-                className="adm-btn-secondary eo-btn-compact"
+                className="adm-btn-secondary eo-compact-action"
                 onClick={() => void handleLoadMore()}
                 disabled={loadingMore || listLoading || countsLoading}
               >
@@ -1204,7 +1204,7 @@ export function AdminEnrollments() {
               action={
                 <button
                   type="button"
-                  className="adm-btn-secondary eo-btn-compact"
+                  className="adm-btn-secondary eo-compact-action"
                   onClick={() => void loadDetail(selectedId)}
                 >
                   Thử lại
@@ -1318,7 +1318,7 @@ export function AdminEnrollments() {
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
-                    className="adm-btn-primary eo-btn-compact"
+                    className="adm-btn-primary eo-compact-action"
                     onClick={() => openActionDialog('confirm')}
                   >
                     Xác nhận
@@ -1327,7 +1327,7 @@ export function AdminEnrollments() {
                 {canRequestInfoOrder(detail) && (
                   <button
                     type="button"
-                    className="adm-btn-secondary eo-btn-compact"
+                    className="adm-btn-secondary eo-compact-action"
                     onClick={() => openActionDialog('request_info')}
                   >
                     Hỏi thêm
@@ -1336,7 +1336,7 @@ export function AdminEnrollments() {
                 {canCancelOrder(detail) && (
                   <button
                     type="button"
-                    className="adm-btn-danger eo-btn-compact"
+                    className="adm-btn-danger eo-compact-action"
                     onClick={() => openActionDialog('cancel')}
                   >
                     Huỷ đơn
