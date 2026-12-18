@@ -241,8 +241,16 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         fields["account_link_line"] = _account_link()
     elif template == "order_confirmed":
         credits = int(payload.get("ai_credits") or 0)
-        fields["expires_on"] = vn_date(payload.get("expires_at")) or ""
-        fields["credits_line"] = f"đã cộng {credits} lượt" if credits else "khoá này không kèm lượt chấm AI"
+        expires_on = vn_date(payload.get("expires_at")) or ""
+        credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
+        credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
+        fields["expires_on"] = expires_on
+        if not credits:
+            fields["credits_line"] = "khoá này không kèm lượt chấm AI"
+        elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+            fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
+        else:
+            fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":
         fields.update(_open_alert_fields(payload))
     return fields
@@ -377,6 +385,26 @@ def fetch_order_state(order_id: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+def fetch_credit_expiry(order_id: str) -> Optional[str]:
+    if not order_id:
+        return None
+    order_res = (
+        supabase_admin.table("enrollment_orders").select("entitlement_id")
+        .eq("id", order_id).limit(1).execute()
+    )
+    order_rows = list(order_res.data or [])
+    entitlement_id = (order_rows[0] if order_rows else {}).get("entitlement_id")
+    if not entitlement_id:
+        return None
+    ent_res = (
+        supabase_admin.table("entitlements").select("credits_expire_at")
+        .eq("id", str(entitlement_id)).limit(1).execute()
+    )
+    ent_rows = list(ent_res.data or [])
+    raw = (ent_rows[0] if ent_rows else {}).get("credits_expire_at")
+    return str(raw) if raw else None
+
+
 OPEN_ALERT_SKIPS = frozenset({"skipped_unsubscribed", "skipped_email_changed", "skipped_has_course",
                               "skipped_closed", "skipped_missing"})
 
@@ -465,8 +493,24 @@ async def _send_row(row: dict, config: TransportConfig, now: datetime, client: A
         if not address:
             await run(finish, row, "skipped", "no_recipient")
             return "skipped"
+        payload = dict(row.get("payload") or {})
+        if row.get("template") == "order_confirmed":
+            try:
+                ai_credits = int(payload.get("ai_credits") or 0)
+            except (TypeError, ValueError):
+                ai_credits = 0
+            order_id = str(payload.get("order_id") or "").strip()
+            if ai_credits > 0 and order_id:
+                try:
+                    credits_expire_at = await run(fetch_credit_expiry, order_id)
+                except Exception as exc:
+                    logger.warning("[mail] row=%s credit expiry read failed: %s",
+                                   row.get("id"), type(exc).__name__)
+                    credits_expire_at = None
+                if credits_expire_at:
+                    payload["credits_expire_at"] = credits_expire_at
         try:
-            email = render(row["template"], row.get("payload") or {}, user or {})
+            email = render(row["template"], payload, user or {})
         except TemplateMissing:
             await run(finish, row, "failed", "template_missing")
             return "failed"
