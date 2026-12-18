@@ -157,5 +157,19 @@ async def deliver_review(
         raise HTTPException(403, str(e))
     except NotFoundError as e:
         raise HTTPException(404, str(e))
+    except ConflictError as e:
+        if getattr(e, "code", None) == "mock_sealed":
+            raise HTTPException(
+                409,
+                detail={
+                    "code": "mock_sealed",
+                    "error_code": "mock_sealed",
+                    "message": "Bài thi thử chưa công bố, giao qua nút Công bố kết quả.",
+                },
+            )
+        raise HTTPException(
+            409,
+            "Chỉ giao được bài đang nhận hoặc đang sửa; bài đã giao thì không.",
+        )
     await observe_writing_batch([str(result.essay_id)])
     return result

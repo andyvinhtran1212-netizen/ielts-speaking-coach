@@ -256,15 +256,11 @@ function WritingResultReady({
     const dataKey = (window as any).WritingRenderers?.SECTION_KEYS?.[sectionKey];
     return dataKey ? fj[dataKey] : undefined;
   };
-  const shouldHide = (sectionKey: string, value: unknown) => {
-    if (sectionKey === 'ai-content') {
-      const hasAIContent = window.WritingRenderers?.hasAIContent;
-      return hasAIContent ? !hasAIContent(value) : isEmpty(value);
-    }
-    return (sectionKey === 'criteria' && hideScores)
-      || (sectionKey === 'counterargument' && isEmpty(value))
-      || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value));
-  };
+  const shouldHide = (sectionKey: string, value: unknown) => (
+    (sectionKey === 'criteria' && hideScores)
+    || (sectionKey === 'counterargument' && isEmpty(value))
+    || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
+  );
 
   useEffect(() => {
     const el = essayRef.current;
@@ -571,7 +567,7 @@ function WritingResultReady({
               <TabPanel active={tab === 'nangcao'} panel="nangcao">
                 {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
               </TabPanel>
-              <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}{section('ai-content', '🤖 AI Detection')}</TabPanel>
+              <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}</TabPanel>
               {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Ghi chú của giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
             </div>
             <aside className="essay-column" aria-label="Bài viết đã nộp">

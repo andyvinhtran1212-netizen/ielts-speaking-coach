@@ -406,6 +406,16 @@ it('a load is dropped when the account changes or the page unmounts', async () =
   release(payload([item('x', 'todo', 'start')]));
 });
 
+it('explains where Writing/Speaking and auto-graded results appear without promising notifications (D-167)', async () => {
+  mount(payload([item('x', 'todo', 'start')]));
+  const gradingSection = await screen.findByRole('region', { name: 'Bài của lớp được chấm thế nào' });
+  const steps = within(gradingSection).getAllByRole('listitem').map((el) => el.textContent);
+  expect(steps).toHaveLength(4);
+  expect(steps[0]).toBe('Bạn nộp bài trước hạn.');
+  expect(steps[3]).toBe('Kết quả Writing và Speaking hiện ở mục "Vừa có kết quả" trên trang Hôm nay; phần chấm tự động có điểm ngay khi bạn nộp.');
+  expect(gradingSection.textContent).not.toMatch(/bạn nhận thông báo/i);
+});
+
 // ── /course/assigned switch (FR-095) ──────────────────────────────────────────
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null } }));

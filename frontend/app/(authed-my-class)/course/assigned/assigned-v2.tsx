@@ -72,7 +72,7 @@ const GRADING_STEPS = [
   'Bạn nộp bài trước hạn.',
   'AI chấm Writing, Speaking; Listening, Reading, từ vựng và ngữ pháp chấm tự động.',
   'Giáo viên xem lại điểm và nhận xét. Bài Writing: giáo viên duyệt rồi mới trả; Speaking: AI chấm, trả ngay.',
-  'Kết quả trả về, bạn nhận thông báo.',
+  'Kết quả Writing và Speaking hiện ở mục "Vừa có kết quả" trên trang Hôm nay; phần chấm tự động có điểm ngay khi bạn nộp.',
 ];
 
 type Phase =

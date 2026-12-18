@@ -61,10 +61,10 @@ it('localizes metric tiles and section headings in Vietnamese while keeping flow
 
   expect(statsMetadata.title).toBe('Thống kê Từ vựng · Quản trị');
   expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
-  expect(screen.getByRole('heading', { level: 1, name: 'Vocab + Flashcards Stats' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: 'Thống kê Từ vựng & Flashcards' })).toBeTruthy();
   expect(screen.getByText('Manual stacks')).toBeTruthy();
   expect(screen.getByText('Lifetime reviews')).toBeTruthy();
-  expect(screen.getByText('Users enabled')).toBeTruthy();
+  expect(screen.getByText('Người dùng đã bật')).toBeTruthy();
 
   for (const label of [
     'Ngân hàng từ vựng',
@@ -90,6 +90,8 @@ it('localizes metric tiles and section headings in Vietnamese while keeping flow
   const text = container.textContent || '';
   for (const forbidden of [
     'Vocab bank',
+    'Vocab + Flashcards Stats',
+    'Users enabled',
     'FP reports',
     'FP rate',
     'vocab_fp_reported',

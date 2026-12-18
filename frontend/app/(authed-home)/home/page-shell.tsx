@@ -12,6 +12,8 @@
 // icon/tiêu đề/đơn vị/mô tả. Chép tay 6 lần là sáu cơ hội gõ sai một class hook.
 import type { ReactNode } from 'react';
 
+import { AVER_FALLBACK_CONTACT_EMAIL } from '@/lib/site-info-model.mjs';
+
 /** Sáu kỹ năng, đúng thứ tự và đúng nội dung của bản legacy. */
 const SKILLS: Array<{
   id: string;
@@ -172,7 +174,7 @@ export function HomeShell() {
       <footer className="page-footer">
         <span>
           Cần trợ giúp?{' '}
-          <a className="aver-link" href="mailto:hello@averlearning.com">Liên hệ giáo viên →</a>
+          <a className="aver-link" href={`mailto:${AVER_FALLBACK_CONTACT_EMAIL}`}>Liên hệ giáo viên →</a>
         </span>
         <span className="version">Aver Learning</span>
       </footer>

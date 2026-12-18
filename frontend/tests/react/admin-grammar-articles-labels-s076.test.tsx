@@ -37,7 +37,8 @@ describe('AdminGrammarArticles Vietnamese labels (K-D52-S076)', () => {
     installApi(get);
     const { container } = render(<AdminGrammarArticles />);
 
-    expect(screen.getByRole('heading', { name: 'Articles browser', exact: true })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Trình duyệt bài viết', exact: true })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Articles browser', exact: true })).toBeNull();
     expect(screen.getByLabelText('Tìm tiêu đề hoặc slug')).toBeTruthy();
     expect(screen.getByText('backend/content/<category>/<slug>.md')).toBeTruthy();
 

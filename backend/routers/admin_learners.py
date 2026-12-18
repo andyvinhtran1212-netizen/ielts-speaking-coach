@@ -58,7 +58,7 @@ async def list_learners(
     cohort_id: Optional[UUID] = Query(default=None),
     kind: Optional[Literal["offline", "online", "both", "none"]] = Query(default=None),
     status: Optional[Literal["active", "expiring", "expired", "archived"]] = Query(default=None),
-    attention: Optional[Literal["any", "late_streak", "inactive", "expiring", "low_credits"]] = Query(default=None),
+    attention: Optional[Literal["any", "late_streak", "inactive", "band_drop", "expiring", "low_credits"]] = Query(default=None),
     credits_max: Optional[int] = Query(default=None, ge=0),
     role: str = Query(default="user,student", max_length=64),
     page: int = Query(default=1, ge=1, le=10_000),
@@ -115,12 +115,13 @@ async def _assert_in_scope(scope: StaffScope, person: directory.Person) -> None:
         raise HTTPException(404, "Không tìm thấy học viên")
 
 
-async def _detail(ref: str, person: directory.Person, scope: StaffScope | None = None) -> dict:
+async def _detail(ref: str, person: directory.Person, scope: StaffScope | None = None,
+                  *, hide_test: bool = False) -> dict:
     """``scope`` None or admin: everything. A teacher: only their classes' work."""
     thresholds = await _thresholds()
     cohort_ids = None if scope is None or scope.is_admin else (scope.cohort_ids or frozenset())
     summary, failed = await asyncio.to_thread(
-        functools.partial(directory.summary, person, thresholds, cohort_ids=cohort_ids))
+        functools.partial(directory.summary, person, thresholds, cohort_ids=cohort_ids, hide_test=hide_test))
     out = {"ref": ref, "canonical_ref": person.ref, "summary": summary, "sources_failed": failed}
     if scope is None or scope.is_admin:
         user = person.user
@@ -132,8 +133,9 @@ async def _detail(ref: str, person: directory.Person, scope: StaffScope | None =
 
 @router.get("/admin/learners/{ref}", response_model=LearnerDetail)
 async def get_learner(ref: str, authorization: str | None = Header(default=None)):
-    await require_admin(authorization)
-    return await _detail(ref, await _person(ref))
+    admin = await require_admin(authorization)
+    hide = await asyncio.to_thread(test_data_visibility.hide_for, email=admin.get("email"), is_admin=True)
+    return await _detail(ref, await _person(ref), hide_test=hide)
 
 
 @router.get("/admin/learners/{ref}/summary", response_model=LearnerSummaryOut)
@@ -141,7 +143,10 @@ async def get_learner_summary(ref: str, authorization: str | None = Header(defau
     scope = await resolve_staff_scope(authorization)
     person = await _person(ref)
     await _assert_in_scope(scope, person)
-    detail = await _detail(ref, person, scope)
+    hide = await asyncio.to_thread(
+        test_data_visibility.hide_for, user_id=scope.user_id, is_admin=scope.is_admin,
+    )
+    detail = await _detail(ref, person, scope, hide_test=hide)
     return {**detail["summary"], "sources_failed": detail["sources_failed"]}
 
 
@@ -150,4 +155,7 @@ async def get_instructor_learner(ref: str, authorization: str | None = Header(de
     scope = await resolve_staff_scope(authorization)
     person = await _person(ref)
     await _assert_in_scope(scope, person)
-    return await _detail(ref, person, scope)
+    hide = await asyncio.to_thread(
+        test_data_visibility.hide_for, user_id=scope.user_id, is_admin=scope.is_admin,
+    )
+    return await _detail(ref, person, scope, hide_test=hide)

@@ -41,6 +41,7 @@ describe('AdminListeningFulltestImport Vietnamese localization (S076)', () => {
     expect(screen.getByText('Điều kiện sẵn sàng')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Gói tệp chưa hoàn chỉnh', level: 2 })).toBeTruthy();
     expect(screen.getByText('Danh sách tệp đã chọn')).toBeTruthy();
+    expect(screen.getByText('Bản nháp → Đã phát hành')).toBeTruthy();
 
     for (const label of [
       'Đề thi (Question Paper)',
@@ -57,6 +58,8 @@ describe('AdminListeningFulltestImport Vietnamese localization (S076)', () => {
       'Template',
       'Readiness gate',
       'File manifest',
+      'Draft → Published',
+      'Sẵn sàng ghi Draft',
       'Solution & answer key',
       'Timing map',
       'Full audio',

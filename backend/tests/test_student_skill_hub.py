@@ -560,11 +560,25 @@ def test_writing_history_reads_without_review_mode_column(wire):
 def test_speaking_catalog_has_three_parts_and_full_test(wire):
     out = _run(_DB(_base_tables()), "speaking")
     assert [(g["group"], g["label"], g["count"], g["href"]) for g in out["catalog"]] == [
-        ("part1", "Part 1", 3, "/speaking?view=all"),
-        ("part2", "Part 2", 3, "/speaking?view=all"),
-        ("part3", "Part 3", 3, "/speaking?view=all"),
+        ("part1", "Part 1", 3, "/speaking?view=all&tab=partbpart&part=1"),
+        ("part2", "Part 2", 3, "/speaking?view=all&tab=partbpart&part=2"),
+        ("part3", "Part 3", 3, "/speaking?view=all&tab=partbpart&part=3"),
         ("full_test", "Thi thử Speaking 3 Part (AI chấm)", None, "/full-test"),
     ]
+
+
+def test_speaking_least_practised_reuses_part_link_href(wire):
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": "sp1", "user_id": UID, "status": "completed", "part": 1, "mode": "practice", "completed_at": _ts()},
+        {"id": "sp2", "user_id": UID, "status": "completed", "part": 1, "mode": "practice", "completed_at": _ts()},
+        {"id": "sp3", "user_id": UID, "status": "completed", "part": 2, "mode": "practice", "completed_at": _ts()},
+    ]
+    out = _run(_DB(t), "speaking")
+    least = [s for s in out["suggestions"] if s["kind"] == "least_practised"]
+    assert len(least) == 1
+    assert least[0]["title"] == "Part 3"
+    assert least[0]["href"] == "/speaking?view=all&tab=partbpart&part=3"
 
 
 # ── history (FR-115, FR-077) ──────────────────────────────────────────────────

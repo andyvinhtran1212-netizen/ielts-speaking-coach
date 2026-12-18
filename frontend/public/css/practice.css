@@ -1188,3 +1188,98 @@ body.av-page .ds-callout {
     min-height: 44px;
   }
 }
+
+.practice-vocab-hints {
+  padding: var(--av-space-3) var(--av-space-4);
+}
+
+.practice-vocab-hints__summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-semibold);
+  color: var(--av-text-primary);
+}
+
+.practice-vocab-hints__body {
+  padding-top: var(--av-space-2);
+  border-top: 1px solid var(--av-border-subtle);
+}
+
+.practice-vocab-hints__disclaimer {
+  margin: 0 0 var(--av-space-3);
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+}
+
+.practice-vocab-hints__status {
+  margin: 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+}
+
+.practice-vocab-hints__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--av-space-2);
+}
+
+.practice-vocab-hints__item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+  padding: var(--av-space-2) var(--av-space-3);
+  border: 1px solid var(--av-border-subtle);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+}
+
+.practice-vocab-hints__item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.practice-vocab-hints__head-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--av-space-1);
+  flex-wrap: wrap;
+}
+
+.practice-vocab-hints__headword {
+  font-size: var(--av-fs-sm);
+  font-weight: var(--av-fw-bold);
+  color: var(--av-text-primary);
+}
+
+.practice-vocab-hints__pos {
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+}
+
+.practice-vocab-hints__meaning {
+  margin: 2px 0 0;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-secondary);
+  line-height: var(--av-lh-relaxed);
+}
+
+.practice-vocab-hints__play {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--av-radius-md);
+  border: 1px solid var(--av-border-default);
+  background: var(--av-surface-card);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-xs);
+  cursor: pointer;
+}
