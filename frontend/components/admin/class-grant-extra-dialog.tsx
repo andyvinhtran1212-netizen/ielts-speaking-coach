@@ -60,6 +60,9 @@ export function ClassGrantExtraDialog({
   const frozenBodyRef = useRef<GrantExtraBody | null>(null);
   const openSessionRef = useRef(0);
   const mountedRef = useRef(true);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const errorAlertRef = useRef<HTMLParagraphElement>(null);
+  const outcomeCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -158,6 +161,21 @@ export function ClassGrantExtraDialog({
     }
   };
 
+  useEffect(() => {
+    if (open && outcome) {
+      outcomeCloseRef.current?.focus();
+    }
+  }, [open, outcome]);
+
+  useEffect(() => {
+    if (!open || !locked || busy || !error) return;
+    if (canRetry && retryButtonRef.current) {
+      retryButtonRef.current.focus();
+    } else {
+      errorAlertRef.current?.focus();
+    }
+  }, [open, locked, busy, error, canRetry]);
+
   const handleClose = () => {
     if (busy) return;
     onClose();
@@ -172,7 +190,7 @@ export function ClassGrantExtraDialog({
         busy={false}
         onClose={handleClose}
         actions={(
-          <button className="adm-btn-primary" type="button" onClick={handleClose}>Đóng</button>
+          <button ref={outcomeCloseRef} className="adm-btn-primary" type="button" onClick={handleClose}>Đóng</button>
         )}
       >
         <p role="status">{outcome.summaryText}</p>
@@ -237,19 +255,19 @@ export function ClassGrantExtraDialog({
           ) : null}
           {confirmText && !locked ? (
             <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void sendGrantExtra()}>
-              {busy ? 'Đang cấp…' : 'Cấp lượt'}
+              Cấp lượt
             </button>
           ) : null}
           {locked && (busy || canRetry) ? (
-            <button className="adm-btn-primary" type="button" disabled={busy} onClick={() => void sendGrantExtra()}>
-              {busy ? 'Đang gửi…' : 'Gửi lại'}
+            <button ref={retryButtonRef} className="adm-btn-primary" type="button" disabled={busy} onClick={() => void sendGrantExtra()}>
+              {busy ? 'Đang cấp…' : 'Gửi lại'}
             </button>
           ) : null}
         </>
       )}
     >
       <form id="acx-grant-extra-form" className="acd-form" noValidate onSubmit={handleReview}>
-        <fieldset className="acd-field" disabled={controlsDisabled}>
+        <fieldset className="acx-grant-extra-fieldset" disabled={controlsDisabled}>
           <legend>Áp dụng cho</legend>
           <label className="acx-grant-extra-radio">
             <input
@@ -274,7 +292,7 @@ export function ClassGrantExtraDialog({
         </fieldset>
 
         {mode === 'selected' ? (
-          <fieldset className="acd-field" disabled={controlsDisabled}>
+          <fieldset className="acx-grant-extra-fieldset" disabled={controlsDisabled}>
             <legend>Chọn học viên ({selectedUserIds.length.toLocaleString('vi-VN')} đã chọn)</legend>
             {activatedMembers.length === 0 ? (
               <p className="acd-muted">Lớp chưa có học viên nào đã kích hoạt tài khoản.</p>
@@ -328,7 +346,7 @@ export function ClassGrantExtraDialog({
           <p className="acd-note acx-grant-extra-confirm" role="status">{confirmText}</p>
         ) : null}
 
-        {error ? <p className="acd-banner is-error" role="alert">{error}</p> : null}
+        {error ? <p ref={errorAlertRef} className="acd-banner is-error" role="alert" tabIndex={-1}>{error}</p> : null}
       </form>
     </Dialog>
   );
