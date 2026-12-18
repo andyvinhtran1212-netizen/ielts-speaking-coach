@@ -28,6 +28,23 @@ export const ORDER_EVENT_ACTION_LABELS = Object.freeze({
   pay_reminder: 'Nhắc hạn thanh toán',
 });
 
+export const ORDER_EMAIL_TEMPLATE_LABELS = Object.freeze({
+  order_created: 'Xác nhận đặt đơn',
+  order_pay_reminder: 'Nhắc chuyển khoản',
+  order_needs_info: 'Cần bổ sung',
+  order_confirmed: 'Đã xác nhận',
+});
+
+const ORDER_EMAIL_ERROR_REASON_LABELS = Object.freeze({
+  sender_unconfigured: 'chưa cấu hình địa chỉ gửi',
+  no_recipient: 'thiếu email người nhận',
+  send_check_missing: 'thiếu kiểm tra gửi',
+  attempts_exhausted: 'quá số lần thử',
+  template_missing: 'lỗi mẫu thư',
+  template_broken: 'lỗi mẫu thư',
+  payload_invalid: 'thiếu dữ liệu thư',
+});
+
 export const ORDER_FILTER_TABS = Object.freeze([
   { key: 'all', label: 'Tất cả', status: null, late: false, countKey: null },
   { key: 'transfer_reported', label: 'Đã báo chuyển', status: 'transfer_reported', late: false, countKey: 'transfer_reported' },
@@ -54,6 +71,70 @@ export function orderEventLabel(action, event = null) {
     return 'Admin mở lại & xác nhận';
   }
   return ORDER_EVENT_ACTION_LABELS[action] || String(action || '—');
+}
+
+export function orderEmailTemplateLabel(template) {
+  if (typeof template === 'string' && Object.prototype.hasOwnProperty.call(ORDER_EMAIL_TEMPLATE_LABELS, template)) {
+    return ORDER_EMAIL_TEMPLATE_LABELS[template];
+  }
+  return 'Thư đơn đăng ký';
+}
+
+export function orderEmailErrorReasonLabel(code) {
+  if (typeof code === 'string' && Object.prototype.hasOwnProperty.call(ORDER_EMAIL_ERROR_REASON_LABELS, code)) {
+    return ORDER_EMAIL_ERROR_REASON_LABELS[code];
+  }
+  return 'lỗi cấu hình hoặc dịch vụ gửi';
+}
+
+export function orderEmailStatusView(email) {
+  const status = email?.status;
+  if (status === 'sent') return { label: 'Đã gửi', tone: 'ok' };
+  if (status === 'pending') return { label: 'Đang chờ', tone: 'neutral' };
+  if (status === 'failed') return { label: 'Lỗi', tone: 'danger' };
+  if (status === 'skipped') {
+    if (email?.last_error_code === 'no_longer_applies') {
+      return { label: 'Không cần gửi (đơn đã xử lý)', tone: 'neutral' };
+    }
+    return {
+      label: `Bỏ qua: chưa gửi được (${orderEmailErrorReasonLabel(email?.last_error_code)})`,
+      tone: 'warning',
+    };
+  }
+  return { label: 'Không rõ trạng thái', tone: 'neutral' };
+}
+
+export function adminOrderSweepAlerts(counts) {
+  if (!counts || typeof counts !== 'object') return [];
+  const alerts = [];
+  const overdue = counts.orders_overdue;
+  const stuck = counts.emails_stuck;
+  if (typeof overdue === 'number' && overdue > 0) {
+    const stuckPart = typeof stuck === 'number' ? ` · ${stuck} thư đơn chưa gửi` : '';
+    alerts.push({
+      key: 'sweep-overdue',
+      text: `Lịch quét đơn có thể đang dừng: ${overdue} đơn quá hạn chưa huỷ${stuckPart}`,
+    });
+  }
+  if (typeof stuck === 'number' && stuck > 0) {
+    alerts.push({
+      key: 'emails-stuck',
+      text: `${stuck} thư đơn chưa tới học viên`,
+    });
+  }
+  if (counts.orders_overdue_lookup_failed === true) {
+    alerts.push({
+      key: 'overdue-lookup-failed',
+      text: '⚠ Không kiểm tra được số đơn quá hạn chưa huỷ.',
+    });
+  }
+  if (counts.emails_stuck_lookup_failed === true) {
+    alerts.push({
+      key: 'stuck-lookup-failed',
+      text: '⚠ Không kiểm tra được số thư đơn đang kẹt.',
+    });
+  }
+  return alerts;
 }
 
 export function formatAdminVnd(value) {

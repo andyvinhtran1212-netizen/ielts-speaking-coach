@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   ORDER_FILTER_TABS,
   adminOrderErrorText,
+  adminOrderSweepAlerts,
   adminOrdersQuery,
   canCancelOrder,
   canConfirmOrder,
@@ -11,6 +12,9 @@ import {
   formatAdminVnd,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  orderEmailErrorReasonLabel,
+  orderEmailStatusView,
+  orderEmailTemplateLabel,
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
@@ -296,4 +300,63 @@ test('canonical backend event labels, currency formatting, and 24h AAL2 step-up 
     ),
     false,
   );
+});
+
+test('ORDER-EMAILS-VISIBLE-1: Vietnamese email labels, skipped reason split, and sweep/stuck alerts', () => {
+  assert.equal(orderEmailTemplateLabel('order_created'), 'Xác nhận đặt đơn');
+  assert.equal(orderEmailTemplateLabel('order_pay_reminder'), 'Nhắc chuyển khoản');
+  assert.equal(orderEmailTemplateLabel('order_needs_info'), 'Cần bổ sung');
+  assert.equal(orderEmailTemplateLabel('order_confirmed'), 'Đã xác nhận');
+  assert.equal(orderEmailTemplateLabel('unknown_template'), 'Thư đơn đăng ký');
+
+  assert.deepEqual(orderEmailStatusView({ status: 'sent', last_error_code: null }), {
+    label: 'Đã gửi',
+    tone: 'ok',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'pending', last_error_code: null }), {
+    label: 'Đang chờ',
+    tone: 'neutral',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'failed', last_error_code: 'attempts_exhausted' }), {
+    label: 'Lỗi',
+    tone: 'danger',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'skipped', last_error_code: 'no_longer_applies' }), {
+    label: 'Không cần gửi (đơn đã xử lý)',
+    tone: 'neutral',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'skipped', last_error_code: 'sender_unconfigured' }), {
+    label: 'Bỏ qua: chưa gửi được (chưa cấu hình địa chỉ gửi)',
+    tone: 'warning',
+  });
+  assert.deepEqual(orderEmailStatusView({ status: 'skipped', last_error_code: 'other' }), {
+    label: 'Bỏ qua: chưa gửi được (lỗi cấu hình hoặc dịch vụ gửi)',
+    tone: 'warning',
+  });
+  assert.equal(orderEmailErrorReasonLabel('no_recipient'), 'thiếu email người nhận');
+
+  assert.deepEqual(adminOrderSweepAlerts({ orders_overdue: 0, emails_stuck: 0 }), []);
+  const both = adminOrderSweepAlerts({ orders_overdue: 4, emails_stuck: 2 });
+  assert.deepEqual(
+    both.map((a) => a.text),
+    [
+      'Lịch quét đơn có thể đang dừng: 4 đơn quá hạn chưa huỷ · 2 thư đơn chưa gửi',
+      '2 thư đơn chưa tới học viên',
+    ],
+  );
+  for (const a of both) {
+    assert.doesNotMatch(a.text, /LEARNER_EMAIL|RESEND|enrollment_sweep|orders_overdue|emails_stuck/i);
+  }
+
+  const failedLookups = adminOrderSweepAlerts({
+    orders_overdue: null,
+    orders_overdue_lookup_failed: true,
+    emails_stuck: null,
+    emails_stuck_lookup_failed: true,
+  });
+  assert.equal(failedLookups.length, 2);
+  for (const a of failedLookups) {
+    assert.match(a.text, /⚠/);
+    assert.doesNotMatch(a.text, /\b0\b/);
+  }
 });

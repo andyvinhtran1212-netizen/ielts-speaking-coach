@@ -2254,4 +2254,112 @@ describe('AdminEnrollments', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
+
+  describe('ORDER-EMAILS-VISIBLE-1 (D-280 UI)', () => {
+    it('renders "Thư đã gửi" with Vietnamese template/status labels, neutral benign skip, and warning config skip', async () => {
+      detailsById[ORDER_1_ID] = makeDetail(makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD' }), {
+        emails_lookup_failed: false,
+        emails: [
+          {
+            template: 'order_created',
+            status: 'sent',
+            attempts: 1,
+            last_error_code: null,
+            created_at: '2026-12-15T03:00:00Z',
+            sent_at: '2026-12-15T03:01:00Z',
+            next_attempt_at: null,
+          },
+          {
+            template: 'order_pay_reminder',
+            status: 'skipped',
+            attempts: 0,
+            last_error_code: 'no_longer_applies',
+            created_at: '2026-12-15T04:00:00Z',
+            sent_at: null,
+            next_attempt_at: null,
+          },
+          {
+            template: 'order_confirmed',
+            status: 'skipped',
+            attempts: 0,
+            last_error_code: 'sender_unconfigured',
+            created_at: '2026-12-15T05:00:00Z',
+            sent_at: null,
+            next_attempt_at: null,
+          },
+          {
+            template: 'order_needs_info',
+            status: 'failed',
+            attempts: 5,
+            last_error_code: 'attempts_exhausted',
+            created_at: '2026-12-15T06:00:00Z',
+            sent_at: null,
+            next_attempt_at: null,
+          },
+        ],
+      });
+
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      const emailsHeading = await screen.findByRole('heading', { name: 'Thư đã gửi' });
+      const emailsSection = emailsHeading.parentElement as HTMLElement;
+
+      expect(within(emailsSection).getByText('Xác nhận đặt đơn')).toBeTruthy();
+      expect(within(emailsSection).getByText('Đã gửi').getAttribute('data-tone')).toBe('ok');
+
+      expect(within(emailsSection).getByText('Nhắc chuyển khoản')).toBeTruthy();
+      const benignSkip = within(emailsSection).getByText('Không cần gửi (đơn đã xử lý)');
+      expect(benignSkip.getAttribute('data-tone')).toBe('neutral');
+
+      expect(within(emailsSection).getByText('Đã xác nhận')).toBeTruthy();
+      const warnSkip = within(emailsSection).getByText('Bỏ qua: chưa gửi được (chưa cấu hình địa chỉ gửi)');
+      expect(warnSkip.getAttribute('data-tone')).toBe('warning');
+
+      expect(within(emailsSection).getByText('Cần bổ sung')).toBeTruthy();
+      expect(within(emailsSection).getByText('Lỗi').getAttribute('data-tone')).toBe('danger');
+      expect(within(emailsSection).getByText(/Thử 5 lần/)).toBeTruthy();
+    });
+
+    it('renders "⚠ không đọc được thư" instead of an empty state when emails_lookup_failed is true', async () => {
+      detailsById[ORDER_1_ID] = makeDetail(makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD' }), {
+        emails: null,
+        emails_lookup_failed: true,
+      });
+
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      expect(await screen.findByRole('heading', { name: 'Thư đã gửi' })).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toContain('⚠ không đọc được thư');
+      expect(screen.queryByText('Chưa có thư nào được tạo cho đơn này.')).toBeNull();
+    });
+
+    it('renders sweep overdue and stuck email warnings without variable names, and warns instead of 0 on count lookup failure', async () => {
+      countsState = {
+        ...countsState,
+        orders_overdue: 3,
+        orders_overdue_lookup_failed: false,
+        emails_stuck: 2,
+        emails_stuck_lookup_failed: false,
+      };
+      render(<AdminEnrollments />);
+      expect(
+        await screen.findByText('Lịch quét đơn có thể đang dừng: 3 đơn quá hạn chưa huỷ · 2 thư đơn chưa gửi'),
+      ).toBeTruthy();
+      expect(screen.getByText('2 thư đơn chưa tới học viên')).toBeTruthy();
+
+      cleanup();
+      countsState = {
+        ...countsState,
+        orders_overdue: null,
+        orders_overdue_lookup_failed: true,
+        emails_stuck: null,
+        emails_stuck_lookup_failed: true,
+      };
+      render(<AdminEnrollments />);
+      expect(await screen.findByText('⚠ Không kiểm tra được số đơn quá hạn chưa huỷ.')).toBeTruthy();
+      expect(screen.getByText('⚠ Không kiểm tra được số thư đơn đang kẹt.')).toBeTruthy();
+      expect(screen.queryByText(/0 thư đơn/)).toBeNull();
+      expect(screen.queryByText(/0 đơn quá hạn/)).toBeNull();
+    });
+  });
 });
