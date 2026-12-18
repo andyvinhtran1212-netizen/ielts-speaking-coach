@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
+import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -166,11 +166,22 @@ def test_listening_route_pattern_and_message_allowlist_rules():
 
 def test_listening_route_patterns_stay_synced_with_route_registry_mjs():
     registry_path = Path(__file__).resolve().parents[2] / "frontend" / "lib" / "route-registry.mjs"
-    text = registry_path.read_text(encoding="utf-8")
+    script = (
+        "import { pathToFileURL } from 'node:url';"
+        "const mod = await import(pathToFileURL(process.argv[1]).href);"
+        "console.log(JSON.stringify(mod.ROUTES.map((r) => r.route)));"
+    )
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script, str(registry_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    all_routes = json.loads(proc.stdout)
     registry_routes = {
-        m.group(1)
-        for m in re.finditer(r"\{\s*route:\s*'([^']+)'", text)
-        if m.group(1) == "/listening" or m.group(1).startswith("/listening/")
+        route
+        for route in all_routes
+        if route == "/listening" or route.startswith("/listening/")
     }
     assert len(registry_routes) == 27
     assert len(mod._LISTENING_ROUTE_PATTERNS) == 27
