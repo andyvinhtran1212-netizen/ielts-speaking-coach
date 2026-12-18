@@ -88,6 +88,16 @@ class _DB:
         self.writes: list = []
         self.fail = False
 
+    def rpc(self, name, *_a, **_k):
+        db = self
+
+        class _Rpc:
+            def execute(self_inner):
+                db.reads.append(f"rpc:{name}")
+                return _Result([{"total": 0, "items": []}])
+
+        return _Rpc()
+
     def table(self, name):
         return _Query(self, name)
 
@@ -120,8 +130,13 @@ def app(live_activation_gate, monkeypatch):
     db = _DB()
     flag = {"on": True}
     monkeypatch.setattr(settings, "USE_ASYNC_DB", False, raising=False)
+    from routers import me_access
+    from services import entitlements as ent
+
     monkeypatch.setattr(activation_gate, "supabase_admin", db)
     monkeypatch.setattr(auth_module, "supabase_admin", db)
+    monkeypatch.setattr(ent, "supabase_admin", db)
+    monkeypatch.setattr(me_access, "supabase_admin", db)
     monkeypatch.setattr(auth_module, "_get_auth_http_client", lambda: _AuthClient())
     monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
     monkeypatch.setattr(feature_flags, "is_learner_v2_enabled",
@@ -173,6 +188,24 @@ def test_inactive_learner_v2_gets_today_without_work_blocks(app):
     assert body["degraded"] == []
     assert not (_WORK_TABLES & set(app.users.reads)), app.users.reads
     assert resp.headers["cache-control"] == "private, no-store"
+
+
+def test_inactive_learner_v2_today_with_retention_by_entitlement_never_reads_work_tables(app, monkeypatch):
+    from services import retention_policy
+    from services import runtime_flags
+
+    monkeypatch.setattr(
+        runtime_flags,
+        "is_enabled_strict",
+        lambda key, default=False, **_k: True if key == retention_policy.FLAG else default,
+    )
+    app.users.reads.clear()
+    resp = app.call("GET", "/api/student/today", INACTIVE)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["state"] == "no_course"
+    assert body["degraded"] == []
+    assert not (_WORK_TABLES & set(app.users.reads)), app.users.reads
 
 
 def test_inactive_without_learner_v2_gets_the_gates_403_on_today(app):

@@ -28089,7 +28089,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: string[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
