@@ -874,7 +874,8 @@ def test_open_alerts_of_an_open_course_are_unsent_not_waiting(client, world):
 def test_open_alerts_queued_mail_still_counts_until_the_outbox_sends_it(client, world):
     """HOLD f9a55d2: the sweep sets notified_at when it QUEUES the mail, so an
     opened course whose alerts are all queued but pending/failed/skipped in the
-    outbox must still show as unsent. Only status 'sent' counts as delivered."""
+    outbox must still show as unsent. 'sent' (accepted by the mail provider,
+    not proof of inbox delivery) is the only status left out."""
     opened = _course("Writing nền tảng", status="open")
     world["db"].tables["course_open_alerts"] = [
         _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
@@ -913,14 +914,52 @@ def test_open_alerts_not_queued_and_outbox_merge_per_course(client, world):
         _alert("a1", "p1", opened),
         _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
     ]
+    world["db"].tables["course_open_alerts"].append(
+        _alert("b1", "p2", _course("Speaking 7.0", status="open"), notified_at=NOW.isoformat()))
     world["db"].tables["learner_email_outbox"] = [
         _alert_mail("a2", "Writing nền tảng", "pending"),
         _alert_mail("b1", "Speaking 7.0", "failed"),
+        # A mail whose alert row is gone is not tied to any course: dropped.
+        _alert_mail("zz", "Không rõ", "failed"),
     ]
     counts = _counts(client)
     assert counts["open_alerts_unsent_after_open"] == [
         {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 1, "pending": 1, "failed": 0},
         {"product_title": "Speaking 7.0", "unsent": 1, "not_queued": 0, "pending": 0, "failed": 1},
+    ]
+
+
+@pytest.mark.parametrize("course", [
+    _course("Writing nền tảng", status="closed"),
+    _course("Writing nền tảng", status="open", is_public=False),
+    _course("Writing nền tảng", status="closed", is_public=False, archived_at=NOW.isoformat()),
+])
+def test_open_alerts_old_mail_of_a_course_no_longer_open_is_not_shown_as_opened(client, world, course):
+    """HOLD 11d9897: the course was open when the mail was queued, then got
+    closed, hidden or archived; a leftover failed/pending mail must not make
+    the screen say "{khoá} đã mở". The course is read through the alert row
+    (stable product_id), not the title/slug copied into the payload."""
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", course, notified_at=NOW.isoformat()),
+                                                _alert("a2", "p1", course, notified_at=NOW.isoformat())]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "failed"),
+                                                  _alert_mail("a2", "Writing nền tảng", "pending")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+
+
+def test_open_alerts_group_by_course_not_by_payload_title(client, world):
+    """A course renamed after the mail was queued still counts under its
+    current title, in one group."""
+    opened = _course("Writing 2.0", status="open")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+                                                _alert("a2", "p1", opened)]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "failed",
+                                                              slug="writing-cu")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing 2.0", "unsent": 2, "not_queued": 1, "pending": 0, "failed": 1},
     ]
 
 

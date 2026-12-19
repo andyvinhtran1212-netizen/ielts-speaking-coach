@@ -171,9 +171,9 @@ class AdminOpenAlertWaiting(BaseModel):
 
 
 class AdminOpenAlertUnsent(BaseModel):
-    """An open course whose alert mail has not reached the inbox yet, split by
-    where it stands: not queued by the sweep, queued in the outbox and still
-    pending, or ended failed/skipped. ``unsent`` is their sum."""
+    """An open course whose alert mail has not been handed to the mail
+    provider, split by where it stands: not queued by the sweep, queued in the
+    outbox and still pending, or ended failed/skipped. ``unsent`` is their sum."""
     product_title: str
     unsent: int
     not_queued: int
@@ -327,21 +327,34 @@ def _alert_product(row: dict) -> Optional[dict]:
     return product if isinstance(product, dict) else None
 
 
+_ALERT_ID_CHUNK = 100
+
+
+def _live_open_product(product: Optional[dict]) -> bool:
+    return bool(product) and product.get("status") == "open" and product.get("is_public") is True \
+        and product.get("archived_at") is None
+
+
 def _count_open_alerts() -> tuple[list[dict], list[dict]]:
     """Alerts per public, unarchived course, counted in Python (no RPC/view,
     0 migrations).
 
     * waiting: not notified, not unsubscribed, course not open yet.
-    * unsent after open: the sweep sets ``notified_at`` when it QUEUES the mail
+    * unsent after open, only for a course that is open, public and not
+      archived NOW: the sweep sets ``notified_at`` when it QUEUES the mail
       (394_course_open_alerts.sql:301-316, ``notify_result='queued'``), so a
       null ``notified_at`` only means "not queued yet". Mail still on its way
-      or that ended badly is read from ``learner_email_outbox``
-      (template ``course_open_alert``): ``pending`` is not sent yet, ``failed``
-      and ``skipped`` never reached the learner. ``sent`` is the only delivered
-      state; queued is never counted as sent."""
+      or that ended badly is read from ``learner_email_outbox`` (template
+      ``course_open_alert``): ``pending`` is not handed to the mail provider
+      yet, ``failed``/``skipped`` never were. ``sent`` only means the provider
+      accepted it (not proof of inbox delivery) and is not counted here.
+      Outbox rows are tied to their course through ``payload.alert_id`` →
+      ``course_open_alerts.product_id`` (stable), never through the title or
+      slug copied into the payload, so a course closed, hidden or archived
+      since is dropped instead of being shown as "đã mở"."""
     rows = _paged_rows(
         lambda: supabase_admin.table("course_open_alerts")
-        .select("id, product_id, course_products(slug, title, status, is_public, archived_at)")
+        .select("id, product_id, course_products(title, status, is_public, archived_at)")
         .is_("notified_at", "null")
         .is_("unsubscribed_at", "null")
         .order("id")
@@ -357,11 +370,11 @@ def _count_open_alerts() -> tuple[list[dict], list[dict]]:
         product = _alert_product(row)
         if not product or product.get("is_public") is not True or product.get("archived_at") is not None:
             continue
+        key = str(row.get("product_id") or "")
         title = str(product.get("title") or "")
         if product.get("status") == "open":
-            unsent_entry(str(product.get("slug") or row.get("product_id") or ""), title)["not_queued"] += 1
+            unsent_entry(key, title)["not_queued"] += 1
             continue
-        key = str(row.get("product_id") or "")
         entry = waiting.setdefault(key, {"product_title": title, "waiting": 0})
         entry["waiting"] += 1
 
@@ -369,17 +382,34 @@ def _count_open_alerts() -> tuple[list[dict], list[dict]]:
         lambda: supabase_admin.table("learner_email_outbox")
         .select("id, status, payload")
         .eq("template", "course_open_alert")
-        .neq("status", "sent")
+        .in_("status", ["pending", "failed", "skipped"])
         .order("id")
     )
+    mail_alert: list[tuple[str, str]] = []
     for mail in mails:
-        status = mail.get("status")
-        bucket = "pending" if status == "pending" else "failed" if status in ("failed", "skipped") else None
-        if bucket is None:
-            continue
         payload = mail.get("payload") if isinstance(mail.get("payload"), dict) else {}
-        title = str(payload.get("product_title") or "")
-        unsent_entry(str(payload.get("product_slug") or title), title)[bucket] += 1
+        alert_id = str(payload.get("alert_id") or "")
+        if alert_id:
+            mail_alert.append((alert_id, "pending" if mail.get("status") == "pending" else "failed"))
+    alert_ids = sorted({a for a, _ in mail_alert})
+    alert_product: dict[str, tuple[str, dict]] = {}
+    for offset in range(0, len(alert_ids), _ALERT_ID_CHUNK):
+        chunk = alert_ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("course_open_alerts")
+            .select("id, product_id, course_products(title, status, is_public, archived_at)")
+            .in_("id", c)
+            .order("id")
+        ):
+            product = _alert_product(row)
+            if _live_open_product(product):
+                alert_product[str(row.get("id"))] = (str(row.get("product_id") or ""), product)
+    for alert_id, bucket in mail_alert:
+        found = alert_product.get(alert_id)
+        if found is None:
+            continue
+        key, product = found
+        unsent_entry(key, str(product.get("title") or ""))[bucket] += 1
 
     for entry in unsent.values():
         entry["unsent"] = entry["not_queued"] + entry["pending"] + entry["failed"]

@@ -16419,9 +16419,9 @@ export interface components {
         };
         /**
          * AdminOpenAlertUnsent
-         * @description An open course whose alert mail has not reached the inbox yet, split by
-         *     where it stands: not queued by the sweep, queued in the outbox and still
-         *     pending, or ended failed/skipped. ``unsent`` is their sum.
+         * @description An open course whose alert mail has not been handed to the mail
+         *     provider, split by where it stands: not queued by the sweep, queued in the
+         *     outbox and still pending, or ended failed/skipped. ``unsent`` is their sum.
          */
         AdminOpenAlertUnsent: {
             /** Product Title */

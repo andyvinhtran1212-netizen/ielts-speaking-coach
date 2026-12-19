@@ -383,7 +383,7 @@ function alertGroups(value) {
   return value.filter((g) => g && typeof g.product_title === 'string' && Number.isInteger(g.waiting) && g.waiting > 0);
 }
 
-// Unsent groups count mail that has not reached the inbox: not queued yet,
+// Unsent groups count mail not yet handed to the mail provider: not queued yet,
 // queued but pending in the outbox, or failed/skipped. Queued is not sent.
 function unsentGroups(value) {
   if (!Array.isArray(value)) return [];
