@@ -174,6 +174,8 @@ export function normalizeToday(value) {
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
+    // null when an older backend does not send it: keep the class copy.
+    hasClass: typeof row.has_class === 'boolean' ? row.has_class : null,
     banner: row.banner ?? null,
     nextLesson,
     completedCourse: nextLesson ? null : normalizeCompletedCourse(row.completed_course),
@@ -434,4 +436,15 @@ export function emptyDay(today) {
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
   );
+}
+
+/**
+ * TODAY-ONLINE-NO-LESSONS-1 (D-337): an empty day for a learner with no class
+ * and a live online course (active or expiring) reads as "the course has no
+ * new lesson yet", not as missing class homework.
+ */
+export function emptyDayOnlineOnly(today) {
+  return emptyDay(today)
+    && today.hasClass === false
+    && listOf(today.access).some((item) => item?.kind === 'online' && (item.state === 'active' || item.state === 'expiring'));
 }

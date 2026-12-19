@@ -39,6 +39,7 @@ import {
   assignedRows,
   creditRows,
   emptyDay,
+  emptyDayOnlineOnly,
   goalCopy,
   hasAssignedWork,
   hasClassCredits,
@@ -308,15 +309,19 @@ function Banner({ today }: { today: Today }) {
 
 function EmptyDay({ today }: { today: Today }) {
   if (!emptyDay(today)) return null;
-  if (!PRACTICE && !ASSIGNED && !LIBRARY) return null;
+  // D-337: a buyer with only an online course sees course copy and no
+  // "Bài được giao" button; class learners keep the class copy.
+  const onlineOnly = emptyDayOnlineOnly(today);
+  const assignedHref = onlineOnly ? null : ASSIGNED;
+  if (!PRACTICE && !assignedHref && !LIBRARY) return null;
   return (
-    <Section title="Chưa có bài nào được giao">
+    <Section title={onlineOnly ? 'Khoá của bạn chưa có bài mới' : 'Chưa có bài nào được giao'}>
       <p className={styles.meta}>Trong lúc chờ, bạn vẫn luyện tập được.</p>
       <div className={styles.actions}>
         {PRACTICE ? (
           <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
         ) : null}
-        {ASSIGNED ? <Button href={ASSIGNED} variant="secondary">Bài được giao</Button> : null}
+        {assignedHref ? <Button href={assignedHref} variant="secondary">Bài được giao</Button> : null}
         {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
