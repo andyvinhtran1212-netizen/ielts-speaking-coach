@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
+import { OpenAlertListProvider, OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { Button, ChoiceGroup, Notice } from '@/components/ui';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
@@ -28,6 +28,7 @@ import {
 } from '@/lib/commerce-model.mjs';
 import type { CourseItem } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
+import { openAlertViewerKey } from '@/lib/open-alert-model.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './courses.module.css';
@@ -331,7 +332,8 @@ export function CourseCatalog({
   }
 
   return (
-    <>
+    // One "Báo cho tôi khi mở" list read for every "Sắp mở" card (OPEN-ALERTS-ONE-READ-1).
+    <OpenAlertListProvider viewerKey={openAlertViewerKey(status, user?.id)} signedIn={signedIn}>
       {ownRead?.status === 'error' ? (
         <Notice
           kind="warning"
@@ -363,6 +365,6 @@ export function CourseCatalog({
 
       <CompareTable items={items} ordersOpen={ordersOpen} />
       <CourseChooser items={items} />
-    </>
+    </OpenAlertListProvider>
   );
 }
