@@ -66,11 +66,12 @@ def test_lists_unmatched_of_30_days_newest_first_without_confirmed(world):
         _event("e-refused", "rpc_refused", minutes_ago=20, order_code="AVER-9ABCDE", order_id="o2",
                rpc_error="has_open_order", content="AVER9ABCDE"),
         _event("e-nocode", "no_code", minutes_ago=5),
+        _event("e-account", "account_mismatch", minutes_ago=40),
     ]
     res = world["client"].get(URL, headers=AUTH)
     assert res.status_code == 200, res.text
     body = res.json()
-    assert [i["id"] for i in body["items"]] == ["e-nocode", "e-refused", "e-amount"]
+    assert [i["id"] for i in body["items"]] == ["e-nocode", "e-refused", "e-amount", "e-account"]
     assert body["window_days"] == 30 and body["limit"] == 100
     refused = body["items"][1]
     assert refused == {

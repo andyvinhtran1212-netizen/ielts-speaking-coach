@@ -15665,7 +15665,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "processing" | "amount_mismatch" | "no_code" | "multi_code" | "order_not_waiting" | "order_needs_info" | "rpc_refused";
+            outcome: "processing" | "amount_mismatch" | "no_code" | "multi_code" | "order_not_waiting" | "order_needs_info" | "rpc_refused" | "account_mismatch";
             /** Rpc Error */
             rpc_error?: string | null;
             /** Content */

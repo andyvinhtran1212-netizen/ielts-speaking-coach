@@ -367,6 +367,7 @@ test('bank outcome labels: every unmatched outcome is plain Vietnamese; stuck pr
     order_not_waiting: 'Đơn không ở trạng thái chờ tiền',
     order_needs_info: 'Đơn đang chờ bổ sung',
     rpc_refused: 'Hệ thống từ chối xác nhận',
+    account_mismatch: 'Sai tài khoản nhận',
     processing: 'Đang xử lý',
   };
   for (const [outcome, label] of Object.entries(cases)) {

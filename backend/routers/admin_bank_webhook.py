@@ -33,7 +33,7 @@ STALE_PROCESSING_MINUTES = 5
 _COLUMNS = "id, received_at, transaction_at, amount_vnd, order_code, order_id, outcome, rpc_error, content"
 
 Outcome = Literal["processing", "amount_mismatch", "no_code", "multi_code", "order_not_waiting",
-                  "order_needs_info", "rpc_refused"]
+                  "order_needs_info", "rpc_refused", "account_mismatch"]
 
 
 class AdminBankEvent(BaseModel):
