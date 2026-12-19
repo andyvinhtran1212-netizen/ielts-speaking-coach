@@ -53,6 +53,8 @@ type SharedList = {
   retryingFromUnavailable: boolean;
   /** Bumped on every change, so each toggle re-syncs exactly once per change. */
   version: number;
+  /** Tick (from `stamp`) when the read behind this snapshot was sent. */
+  startedAt: number;
 };
 
 type SharedListContext = SharedList & {
@@ -60,6 +62,12 @@ type SharedListContext = SharedList & {
   register: () => void;
   /** One shared re-read, whichever card asked. */
   retry: () => void;
+  /**
+   * Next tick of one counter shared by reads and confirmed changes. A card
+   * stamps the moment its subscribe/unsubscribe is confirmed, and ignores any
+   * shared snapshot whose read was sent before that: it may predate the change.
+   */
+  stamp: () => number;
 };
 
 const OpenAlertListContext = createContext<SharedListContext | null>(null);
@@ -89,22 +97,25 @@ export function OpenAlertListProvider({
 }) {
   const [wanted, setWanted] = useState(false);
   const [shared, setShared] = useState<SharedList>(() => ({
-    viewerKey, list: signedIn ? 'loading' : 'ready', slugs: [], retryingFromUnavailable: false, version: 0,
+    viewerKey, list: signedIn ? 'loading' : 'ready', slugs: [], retryingFromUnavailable: false, version: 0, startedAt: 0,
   }));
   const requests = useRef<AbortController | null>(null);
+  const ticks = useRef(0);
+  const stamp = useCallback(() => { ticks.current += 1; return ticks.current; }, []);
   const listRef = useRef(shared.list);
   listRef.current = shared.list;
 
   const load = useCallback((key: string, signal: AbortSignal, keepUnavailable = false) => {
-    const put = (next: Omit<SharedList, 'version' | 'viewerKey'>) => {
-      setShared((prev) => ({ ...next, viewerKey: key, version: prev.version + 1 }));
+    const startedAt = stamp();
+    const put = (next: Omit<SharedList, 'version' | 'viewerKey' | 'startedAt'>) => {
+      setShared((prev) => ({ ...next, viewerKey: key, version: prev.version + 1, startedAt }));
     };
     put({ list: 'loading', slugs: [], retryingFromUnavailable: keepUnavailable });
     readSlugs(signal).then(
       (slugs) => { if (slugs && !signal.aborted) put({ list: 'ready', slugs, retryingFromUnavailable: false }); },
       (caught) => { if (!signal.aborted) put({ list: listStateFromError(caught), slugs: [], retryingFromUnavailable: false }); },
     );
-  }, []);
+  }, [stamp]);
 
   // Cancel the previous viewer's read before the browser can paint its state.
   useLayoutEffect(() => {
@@ -114,7 +125,8 @@ export function OpenAlertListProvider({
       load(viewerKey, controller.signal);
     } else {
       setShared((prev) => ({
-        viewerKey, list: signedIn ? 'loading' : 'ready', slugs: [], retryingFromUnavailable: false, version: prev.version + 1,
+        viewerKey, list: signedIn ? 'loading' : 'ready', slugs: [], retryingFromUnavailable: false,
+        version: prev.version + 1, startedAt: prev.startedAt,
       }));
     }
     return () => { controller.abort(); };
@@ -127,7 +139,7 @@ export function OpenAlertListProvider({
     load(viewerKey, signal, listRef.current === 'unavailable');
   }, [signedIn, viewerKey, load]);
 
-  const value = useMemo(() => ({ ...shared, register, retry }), [shared, register, retry]);
+  const value = useMemo(() => ({ ...shared, register, retry, stamp }), [shared, register, retry, stamp]);
   return <OpenAlertListContext.Provider value={value}>{children}</OpenAlertListContext.Provider>;
 }
 
@@ -146,6 +158,9 @@ export function OpenAlertToggle({
   const shared = useContext(OpenAlertListContext);
   const sharedRegister = shared?.register;
   const sharedRetry = shared?.retry;
+  const sharedStamp = shared?.stamp;
+  /** Tick of this card's last confirmed change for the current viewer (0: none). */
+  const changedAt = useRef(0);
 
   const [view, setView] = useState<View>('idle');
   const [list, setList] = useState<ListState>('loading');
@@ -187,6 +202,7 @@ export function OpenAlertToggle({
     setBusy(false);
     setFieldError(undefined);
     setError(null);
+    changedAt.current = 0;
     if (!signedIn) setList('ready');
     else if (sharedRegister) setList('loading'); // the shared list fills it in
     else loadList(requests.signal);
@@ -204,6 +220,8 @@ export function OpenAlertToggle({
     const current = sharedState.current;
     if (!current || !signedIn) return;
     if (current.viewerKey !== viewerKey) { setList('loading'); return; }
+    // Sent before this card's confirmed change: it may not include it.
+    if (current.startedAt < changedAt.current) return;
     setRetryingFromUnavailable(current.retryingFromUnavailable);
     setList(current.list);
     if (current.list === 'ready') setView(current.slugs.includes(slug) ? 'subscribed' : 'idle');
@@ -252,14 +270,18 @@ export function OpenAlertToggle({
   function subscribeSignedIn() {
     void run(async (signal) => {
       await postBrowserJsonAtWith(CONTRACT, openAlertPath(slug), {}, { noRedirect: true, signal });
-      if (!signal.aborted) await rereadAfterChange(signal);
+      if (signal.aborted) return;
+      if (sharedStamp) changedAt.current = sharedStamp();
+      await rereadAfterChange(signal);
     });
   }
 
   function unsubscribeSignedIn() {
     void run(async (signal) => {
       await deleteBrowserJsonAt(CONTRACT, openAlertPath(slug), {}, { noRedirect: true, signal });
-      if (!signal.aborted) await rereadAfterChange(signal);
+      if (signal.aborted) return;
+      if (sharedStamp) changedAt.current = sharedStamp();
+      await rereadAfterChange(signal);
     });
   }
 

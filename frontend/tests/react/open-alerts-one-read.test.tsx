@@ -32,6 +32,9 @@ let failGet: unknown;
 let holds: Record<string, Promise<void>>;
 /** What the signed-in catalogue re-read returns (same rows as the page got). */
 let catalogItems: CourseItem[];
+/** Held reads keep the list as it was when the read was sent. */
+let nextGetHold: Promise<void> | null;
+let postHold: Promise<void> | null;
 
 function apiError(status: number, detail: Record<string, unknown>) {
   return Object.assign(new Error(String(detail.message ?? status)), { status, detail });
@@ -45,6 +48,8 @@ beforeEach(() => {
   failGet = null;
   holds = {};
   catalogItems = ALL;
+  nextGetHold = null;
+  postHold = null;
   auth.status = 'signed-out';
   auth.id = 'learner-a';
   Object.assign(window, { api: {
@@ -52,12 +57,17 @@ beforeEach(() => {
       const who = auth.id;
       if (path !== LIST) return { items: catalogItems };
       listCalls.push(who);
+      const snapshot = [...(lists[who] ?? [])];
+      const hold = nextGetHold;
+      nextGetHold = null;
       if (holds[who]) await holds[who];
       if (failGet) { const e = failGet; failGet = null; throw e; }
-      return { slugs: [...(lists[who] ?? [])] };
+      if (hold) await hold;
+      return { slugs: snapshot };
     },
     postWith: async (path: string) => {
       otherCalls.push(`POST ${path}`);
+      if (postHold) await postHold;
       lists[auth.id] = [...(lists[auth.id] ?? []), decodeURIComponent(path.split('/')[3])];
       return { ok: true };
     },
@@ -192,4 +202,41 @@ it('a toggle with no provider (the course page) still reads the list itself, onc
   expect(await screen.findByText('Đã đăng ký nhận báo')).toBeTruthy();
   await settle();
   expect(listCalls).toEqual(['learner-a']);
+});
+
+it('a shared read sent before a card\'s confirmed change never undoes that card', async () => {
+  auth.status = 'signed-in';
+  lists = { 'learner-a': [] };
+  render(<Cards />);
+  await waitFor(() => expect((card('khoa-c').getByRole('button', SUBSCRIBE) as HTMLButtonElement).disabled).toBe(false));
+
+  // Card B subscribes, but its re-read fails: B offers "Thử lại".
+  failGet = new TypeError('Failed to fetch');
+  fireEvent.click(card('khoa-b').getByRole('button', SUBSCRIBE));
+  expect(await card('khoa-b').findByText(LIST_ERROR)).toBeTruthy();
+
+  // Card A starts subscribing; the server has not committed yet.
+  let commit!: () => void;
+  postHold = new Promise<void>((resolve) => { commit = resolve; });
+  fireEvent.click(card('khoa-c').getByRole('button', SUBSCRIBE));
+  await waitFor(() => expect(otherCalls).toContain('POST /api/courses/khoa-c/open-alerts'));
+
+  // B's "Thử lại" sends the shared read now (without A), and its answer is held.
+  let releaseShared!: () => void;
+  nextGetHold = new Promise<void>((resolve) => { releaseShared = resolve; });
+  fireEvent.click(card('khoa-b').getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => expect(listCalls).toHaveLength(3));
+
+  // A's POST commits and A's own re-read confirms it.
+  postHold = null;
+  await act(async () => { commit(); });
+  expect(await card('khoa-c').findByText('Đã đăng ký nhận báo')).toBeTruthy();
+
+  // The old shared answer arrives last: A keeps its confirmed state.
+  await act(async () => { releaseShared(); });
+  await settle();
+  expect(card('khoa-c').getByText('Đã đăng ký nhận báo')).toBeTruthy();
+  expect(card('khoa-c').queryByRole('button', SUBSCRIBE)).toBeNull();
+  expect(card('khoa-b').getByText('Đã đăng ký nhận báo')).toBeTruthy();
+  expect(card('khoa-d').getByRole('button', SUBSCRIBE)).toBeTruthy();
 });
