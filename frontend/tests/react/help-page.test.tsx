@@ -47,6 +47,13 @@ describe('/help', () => {
     expect(within(item).queryByRole('link')).toBeNull();
   });
 
+  it('refund answer links to the live /terms#hoan-tien section (item 289 answer 1)', () => {
+    render(<HelpPage />);
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'hoan tien' } });
+    const item = screen.getByRole('button', { name: /Hoàn tiền thế nào\?/ }).closest('li')!;
+    expect(within(item).getByRole('link', { name: 'Đọc mục Hoàn tiền' }).getAttribute('href')).toBe('/terms#hoan-tien');
+  });
+
   it('empty search offers "Gửi câu hỏi này" which pre-fills ContactForm, plus direct /contact link without placeholders', () => {
     render(<HelpPage />);
     expect(screen.getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');

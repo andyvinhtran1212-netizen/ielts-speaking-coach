@@ -141,8 +141,8 @@ describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit
 describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
-  test('"het-han-gia-han" closes the course group with the approved wording', () => {
-    const item = group.items.at(-1);
+  test('"het-han-gia-han" is in the course group with the approved wording', () => {
+    const item = group.items.find((it) => it.id === 'het-han-gia-han');
     assert.equal(item.id, 'het-han-gia-han');
     assert.equal(item.q, 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?');
     assert.equal(
@@ -161,6 +161,35 @@ describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer',
     test(`searching "${query}" finds it`, () => {
       const { groups } = filterHelp(HELP_GROUPS, query);
       assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-han-gia-han')));
+    });
+  }
+
+  test('"hết lượt" still finds the credit-expiry answer', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+});
+
+describe('HELP-FAQ-REFUND-RENEW-1 answer (1) (D-316, after item 279): refund', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+
+  test('"hoan-tien" closes the course group, right after "het-han-gia-han", with the approved wording', () => {
+    const ids = group.items.map((it) => it.id);
+    assert.deepEqual(ids.slice(-2), ['het-han-gia-han', 'hoan-tien']);
+    const item = group.items.at(-1);
+    assert.equal(item.q, 'Hoàn tiền thế nào?');
+    assert.equal(
+      item.a,
+      'Trong 7 ngày kể từ ngày đơn được xác nhận, nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc chính sách này. Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…); đừng gửi số tài khoản trong yêu cầu đầu tiên. Chi tiết xem Điều khoản, mục Hoàn tiền.',
+    );
+    assert.equal(item.href, '/terms#hoan-tien');
+    assert.equal(item.link, 'Đọc mục Hoàn tiền');
+  });
+
+  for (const query of ['hoàn tiền', 'hoan tien']) {
+    test(`searching "${query}" finds it`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'hoan-tien')));
     });
   }
 
