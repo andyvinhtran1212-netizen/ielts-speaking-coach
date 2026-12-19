@@ -22,11 +22,13 @@ Fail-soft contract — logging must NEVER escalate:
 
 from __future__ import annotations
 
-import logging
 import json
-import os
+import logging
 import math
+import os
+import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -101,6 +103,173 @@ class ErrorReportRequest(BaseModel):
 
 _ALLOWED_LEVELS = ("error", "warning", "info")
 
+_LISTENING_EXTRA_TYPE_RE = re.compile(r"^[a-z]+(?:_[a-z0-9]+)+$")
+_LISTENING_HEX_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_LISTENING_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+_LISTENING_FB_REQ_RE = re.compile(r"^fb-[0-9]{10,16}-[a-z0-9]{1,10}$")
+_LISTENING_DIGEST_RE = re.compile(r"^[0-9]{1,20}$")
+_LISTENING_FILENAME_RE = re.compile(r"^/_next/static/[A-Za-z0-9/_.-]+\.js$")
+_LISTENING_SEG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LISTENING_ERROR_NAME_RE = re.compile(
+    r"^([A-Z][A-Za-z]{1,39}(?:Error|Exception))(?=:|\s|$)"
+)
+_LISTENING_IMPLEMENTATIONS = frozenset({"next", "legacy"})
+_LISTENING_ENVIRONMENTS = frozenset({"production", "staging", "preview", "development"})
+_LISTENING_INT_KEYS = frozenset({"age_ms", "loaded_at", "line", "col"})
+_LISTENING_MAX_FILENAME_LEN = 256
+
+# Mirrored from frontend/lib/route-registry.mjs (27 /listening routes).
+_LISTENING_ROUTE_PATTERNS: tuple[str, ...] = (
+    "/listening/exercise-book",
+    "/listening/exercise-book/tests/[testId]",
+    "/listening/exercise-book/attempts/[attemptId]/review",
+    "/listening",
+    "/listening/analytics",
+    "/listening/browse",
+    "/listening/dictation",
+    "/listening/general",
+    "/listening/gist",
+    "/listening/ielts",
+    "/listening/mcq",
+    "/listening/mini-test",
+    "/listening/practice",
+    "/listening/skills",
+    "/listening/tests",
+    "/listening/tf",
+    "/listening/general/[lessonId]",
+    "/listening/ielts/[lessonId]",
+    "/listening/ielts/80-days",
+    "/listening/ielts/80-days/[day]",
+    "/listening/lessons/[lessonId]",
+    "/listening/dictation/session",
+    "/listening/practice-run",
+    "/listening/test/session",
+    "/listening/review",
+    "/listening/programmes/form/[testId]",
+    "/listening/programmes/result/[attemptId]",
+)
+
+
+def _compiled_route_sort_key(pattern: str) -> tuple[int, int, str]:
+    parts = pattern.strip("/").split("/")
+    dynamic_count = sum(1 for seg in parts if seg.startswith("[") and seg.endswith("]"))
+    return (dynamic_count, len(parts), pattern)
+
+
+_LISTENING_COMPILED_ROUTES: tuple[tuple[tuple[str, ...], str], ...] = tuple(
+    (tuple(p.strip("/").split("/")), p)
+    for p in sorted(_LISTENING_ROUTE_PATTERNS, key=_compiled_route_sort_key)
+)
+
+
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _unquote_bounded(value: str, passes: int = 3) -> str:
+    cur = value
+    for _ in range(passes):
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
+def _is_safe_listening_request_id(value: object) -> bool:
+    return isinstance(value, str) and bool(
+        _LISTENING_UUID_RE.fullmatch(value) or _LISTENING_FB_REQ_RE.fullmatch(value)
+    )
+
+
+def _clean_next_static_filename(value: str) -> str | None:
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None
+    try:
+        raw_path = urlsplit(value).path
+    except ValueError:
+        return None
+    path = _unquote_bounded(raw_path)
+    if (
+        len(path) > _LISTENING_MAX_FILENAME_LEN
+        or ".." in path
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
+        or not _LISTENING_FILENAME_RE.fullmatch(path)
+    ):
+        return None
+    return path
+
+
+def _listening_safe_extra(extra: object) -> dict[str, str | int] | None:
+    """Allowlist safe str/int diagnostic tags for Listening client error logs (F11)."""
+    if not isinstance(extra, dict):
+        return None
+    safe: dict[str, str | int] = {}
+    for key, value in extra.items():
+        if key == "type":
+            if isinstance(value, str) and len(value) <= 64 and _LISTENING_EXTRA_TYPE_RE.fullmatch(value):
+                safe[key] = value
+        elif key == "implementation":
+            if isinstance(value, str) and value in _LISTENING_IMPLEMENTATIONS:
+                safe[key] = value
+        elif key == "environment":
+            if isinstance(value, str) and value in _LISTENING_ENVIRONMENTS:
+                safe[key] = value
+        elif key in ("release", "doc_release"):
+            if isinstance(value, str) and _LISTENING_HEX_SHA_RE.fullmatch(value):
+                safe[key] = value
+        elif key in _LISTENING_INT_KEYS:
+            if _is_strict_int(value) and value >= 0:
+                safe[key] = value
+        elif key in ("api_request_id", "api_ref"):
+            if _is_safe_listening_request_id(value):
+                safe[key] = value
+        elif key == "digest":
+            if isinstance(value, str) and _LISTENING_DIGEST_RE.fullmatch(value):
+                safe[key] = value
+        elif key == "filename":
+            if isinstance(value, str):
+                cleaned = _clean_next_static_filename(value)
+                if cleaned is not None:
+                    safe[key] = cleaned
+    return safe or None
+
+
+def _listening_route_pattern(url: str | None) -> str:
+    """Map Listening paths to parameterized route-registry templates; fallback private."""
+    try:
+        raw_path = urlsplit(url or "").path
+    except ValueError:
+        return "/listening/[private]"
+    path = _unquote_bounded(raw_path).rstrip("/") or "/"
+    if path != "/listening" and not path.startswith("/listening/"):
+        return "/listening/[private]"
+    parts = tuple(path.strip("/").split("/"))
+    for pattern_parts, pattern in _LISTENING_COMPILED_ROUTES:
+        if len(parts) != len(pattern_parts):
+            continue
+        matched = True
+        for seg, pat in zip(parts, pattern_parts):
+            if pat.startswith("[") and pat.endswith("]"):
+                if not _LISTENING_SEG_RE.fullmatch(seg):
+                    matched = False
+                    break
+            elif seg != pat:
+                matched = False
+                break
+        if matched:
+            return pattern
+    return "/listening/[private]"
+
+
+def _listening_safe_message(message: str | None) -> str:
+    match = _LISTENING_ERROR_NAME_RE.match(message or "")
+    if match:
+        return f"Listening client error: {match.group(1)}"
+    return "Listening client error"
+
 
 async def _get_user_optional(authorization: str | None) -> dict | None:
     """Resolve current user if a valid token is sent; return None otherwise.
@@ -157,11 +326,16 @@ async def report_frontend_error(
     }
 
     # Free-text Listening diagnostics can contain answers, names or transcripts.
-    # Retain the structured owner column only (SA-2280-F11).
-    from urllib.parse import unquote
-    if "/listening" in unquote(body.url or "").lower():
-        payload.update(message="Listening client error", stack=None,
-                       url="/listening/[private]", extra=None, user_agent=None)
+    # Retain only shape-allowlisted metadata + parameterized route templates (SA-2280-F11).
+    if "/listening" in _unquote_bounded(body.url or "").lower():
+        payload.update(
+            message=_listening_safe_message(body.message),
+            stack=None,
+            url=_listening_route_pattern(body.url),
+            request_id=body.request_id if _is_safe_listening_request_id(body.request_id) else None,
+            extra=_listening_safe_extra(body.extra),
+            user_agent=None,
+        )
 
     try:
         supabase_admin.table("error_logs").insert(payload).execute()
