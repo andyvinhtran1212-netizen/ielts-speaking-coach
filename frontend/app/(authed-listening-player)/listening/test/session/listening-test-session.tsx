@@ -48,6 +48,7 @@ import { AttemptReviewFlagStatus } from '@/components/attempt-review-flag-status
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 import {
   clearForeignLocalCopies, clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy,
@@ -1627,6 +1628,13 @@ export function ListeningTestSession() {
   const unsavedRetrying = [...saveStates.values()].filter((state) => state === 'retrying').length;
   const unsavedPending = [...saveStates.values()].filter((state) => state === 'pending').length;
   const backHref = params?.adminPreview ? '/admin/mock-exams#test-library' : listeningLibraryHref(params?.from, params?.sittingId);
+  // D-330: the normal surface asks before the tab closes or the page changes
+  // while answers are still unsaved. The exam room keeps its own shell guard;
+  // submitting, results and sealed never ask, because the attempt is finished.
+  useUnsavedAnswersLeaveGuard(
+    !examRoom && !params?.adminPreview && !closedElsewhere && phase === 'inprogress'
+    && unsavedPending + unsavedRetrying + unsavedFailed > 0,
+  );
 
   const jumpToQuestion = useCallback((qNum: number) => {
     const target = allQuestions.find(({ question }: any) => Number(question.q_num) === qNum);
