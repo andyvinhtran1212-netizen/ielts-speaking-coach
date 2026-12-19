@@ -141,7 +141,7 @@ describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit
 describe('HELP-FAQ-REFUND-RENEW-1 (D-316): expiry and renewal answer', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
-  test('"het-han-gia-han" closes the course group with the approved wording and a /courses link', () => {
+  test('"het-han-gia-han" closes the course group with the approved wording and no visible /courses link', () => {
     const item = group.items.at(-1);
     assert.equal(item.id, 'het-han-gia-han');
     assert.equal(item.q, 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?');
@@ -149,8 +149,11 @@ describe('HELP-FAQ-REFUND-RENEW-1 (D-316): expiry and renewal answer', () => {
       item.a,
       'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình. Tiến độ của bạn được giữ: vào trang của khoá, bấm "Đăng ký lại" và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
     );
-    assert.equal(item.href, '/courses');
-    assert.ok(item.link);
+    // No link: /courses 404s while AVER_PUBLIC_COMMERCE is off and the help
+    // page does not build course links through coursesHref(); href and link
+    // label go together (invariant above), so neither is set.
+    assert.equal(item.href, undefined);
+    assert.equal(item.link, undefined);
   });
 
   for (const query of ['hết hạn', 'đăng ký lại']) {
