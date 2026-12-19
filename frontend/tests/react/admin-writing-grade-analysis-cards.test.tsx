@@ -252,6 +252,8 @@ describe('WR-GRADE-COHERENCE-IDEA-CARDS-1 Coherence / Idea Development cards', (
     fireEvent.click(within(coherence).getByRole('button', { name: 'Bỏ ý này' }));
     openSection('idea-development');
     expect(document.getElementById('edit-idea-development')).toBeNull();
+    openSection('coherence');
+    expect(within(document.getElementById('edit-coherence') as HTMLElement).getByText('Đang giữ 0/1 ý')).toBeTruthy();
 
     fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
     const idea = openSection('idea-development');
@@ -313,6 +315,54 @@ describe('WR-GRADE-COHERENCE-IDEA-CARDS-1 Coherence / Idea Development cards', (
     expect(leave()).toBe(true);
     fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
     expect(leave()).toBe(false);
+  });
+
+  it('card edits carried into Sửa JSON stay guarded: no save, no Trả bài, no reopen, no leave until Lưu vào draft', async () => {
+    setupApi({}, 'reviewed');
+    await openAdvanced();
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const idea = openSection('idea-development');
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Sửa' })[0]);
+    fireEvent.change(within(idea).getByLabelText('Vấn đề *'), { target: { value: 'Nội dung mới.' } });
+    fireEvent.click(within(idea).getByRole('button', { name: 'Xong' }));
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Bỏ ý này' })[1]);
+    fireEvent.click(within(idea).getByRole('button', { name: 'Sửa JSON' }));
+    const textarea = () => within(document.getElementById('edit-idea-development') as HTMLElement)
+      .getByLabelText(/Sửa JSON:/) as HTMLTextAreaElement;
+    expect(textarea().value).toContain('Nội dung mới.');
+    expect(textarea().value).not.toContain('Cities are crowded.');
+
+    fireEvent.click(screen.getByRole('button', { name: /^💾 Lưu & duyệt/ }));
+    fireEvent.click(document.getElementById('btn-deliver') as HTMLElement);
+    expect(screen.getByText(/còn thay đổi chưa đưa vào draft/)).toBeTruthy();
+    expect(patch).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(leave()).toBe(true);
+
+    openSection('idea-development');
+    openSection('coherence');
+    expect(document.getElementById('edit-coherence')).toBeNull();
+    expect(textarea().value).toContain('Nội dung mới.');
+
+    fireEvent.click(within(document.getElementById('edit-idea-development') as HTMLElement).getByRole('button', { name: 'Lưu vào draft' }));
+    expect(leave()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '💾 Lưu & duyệt *' }));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][1].ideaDevelopmentAnalysis).toEqual([{ ...IDEA[0], issue: 'Nội dung mới.' }]);
+  });
+
+  it('Sửa JSON with no card change is not pending and lets another section open', async () => {
+    setupApi();
+    await openAdvanced();
+    const coherence = openSection('coherence');
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Sửa JSON' }));
+    const idea = openSection('idea-development');
+    expect(within(idea).getByText('Đang giữ 2/2 ý')).toBeTruthy();
   });
 
   it('saves [] when every coherence card is dropped', async () => {

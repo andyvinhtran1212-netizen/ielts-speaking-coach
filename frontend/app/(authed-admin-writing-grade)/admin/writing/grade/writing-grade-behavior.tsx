@@ -102,7 +102,7 @@ type ConfirmAction =
   | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
-const ANALYSIS_PENDING_WARNING = 'Thẻ Coherence / Idea Development còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
+const ANALYSIS_PENDING_WARNING = 'Mục Coherence / Idea Development đang sửa (thẻ hoặc JSON) còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
 const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
@@ -1264,7 +1264,9 @@ export function AdminWritingGradeBehavior({
   }) : null;
 
   const openEditor = (section: any) => {
-    if (analysisSwitchBlocked(section.key)) return;
+    // Re-opening the same section would rebuild it from the workspace and
+    // drop the open edits too, so any pending analysis edit blocks here.
+    if (blockOnPendingAnalysisCards()) return;
     const value = feedback[sectionKeyMap[section.key]];
     setEditing(section.key); setEditError('');
     setMistakeCardEdit(null);
@@ -1381,9 +1383,12 @@ export function AdminWritingGradeBehavior({
     closeMistakeEditor();
   };
   const switchAnalysisToJson = (activeItems: unknown[]) => {
+    // The baseline is the section as it stands in the workspace, so card
+    // edits carried into the textarea count as pending until "Lưu vào draft".
+    const current = editing ? feedback[sectionKeyMap[editing]] : undefined;
     setAnalysisMode('json');
     setEditError('');
-    setEditInitialRaw('');
+    setEditInitialRaw(current == null ? '' : JSON.stringify(current, null, 2));
     setEditRaw(JSON.stringify(activeItems, null, 2));
   };
   const saveDraft = (section: any) => {
@@ -1590,7 +1595,11 @@ export function AdminWritingGradeBehavior({
     && editing in ANALYSIS_CARD_SECTIONS
     && analysisMode === 'cards'
     && canEditAnalysisCards(editing, feedback[sectionKeyMap[editing]]);
-  const hasOpenAnalysisCardChanges = analysisCardsOpen && analysisCardsDirty;
+  // Pending edits of a Coherence / Idea section in either mode: cards not yet
+  // in the draft, or a JSON textarea that differs from the workspace section.
+  const hasOpenAnalysisCardChanges = analysisCardsOpen
+    ? analysisCardsDirty
+    : editing !== null && editing in ANALYSIS_CARD_SECTIONS && editRaw !== editInitialRaw;
   analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const hasOpenTextEdit =
     editing !== null
