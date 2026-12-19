@@ -34,6 +34,7 @@ from reportlab.platypus import (
 from database import supabase_admin
 from services.question_visibility import redact_questions, should_reveal
 from services.band_rounding import ielts_round
+from services.speaking_topic_label import topic_label
 from services.phoneme_ref import (
     PHONEME_REF,
     extract_weak_words_from_payload,
@@ -338,7 +339,7 @@ async def generate_session_pdf(session_id: str, db=None) -> bytes:
         pdf_bytes = _render_pdf(
             user_display  = user_display,
             date_str      = date_str,
-            topic         = session.get("topic", "—"),
+            topic         = topic_label(session.get("topic", "—")),
             part_label    = part_label,
             overall_band  = overall_band,
             band_vals     = band_vals,
