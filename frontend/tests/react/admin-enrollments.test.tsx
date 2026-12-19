@@ -2481,3 +2481,61 @@ describe('AdminEnrollments: tổng số tiền đã nhận (ORDER-RECEIVED-TOTAL
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+// OPEN-ALERT-WAITING-COUNT-1 (D-332): "Đang chờ mở" line from /counts.
+describe('AdminEnrollments open-alert line', () => {
+  async function renderWith(extra: Partial<AdminOrderCounts>) {
+    countsState = { ...countsState, ...extra };
+    render(<AdminEnrollments />);
+    // Tab badges still come from the number fields.
+    await waitFor(() => expect(filterButton(/Đã báo chuyển/i).textContent).toContain('2'));
+    expect(filterButton(/Chờ chuyển khoản/i).textContent).toContain('3');
+  }
+
+  it('shows who waits for which course, joined with " · "', async () => {
+    await renderWith({
+      open_alerts_waiting: [
+        { product_title: 'Speaking 7.0', waiting: 2 },
+        { product_title: 'Reading 6.0', waiting: 1 },
+      ],
+      open_alerts_unsent_after_open: [],
+      open_alerts_lookup_failed: false,
+    });
+    const line = await screen.findByTestId('open-alerts-line');
+    expect(line.getAttribute('role')).toBe('status');
+    expect(within(line).getByText('Đang chờ mở: Speaking 7.0 · 2 người · Reading 6.0 · 1 người')).toBeTruthy();
+    expect(within(line).queryByText(/đã mở, chưa gửi thư/)).toBeNull();
+  });
+
+  it('warns when an open course still has alert mail unsent', async () => {
+    await renderWith({
+      open_alerts_waiting: [],
+      open_alerts_unsent_after_open: [{ product_title: 'Writing nền tảng', waiting: 3 }],
+      open_alerts_lookup_failed: false,
+    });
+    const line = await screen.findByTestId('open-alerts-line');
+    expect(within(line).getByText('⚠ Writing nền tảng đã mở, chưa gửi thư: 3')).toBeTruthy();
+    expect(within(line).queryByText(/Đang chờ mở/)).toBeNull();
+  });
+
+  it('shows "⚠ chưa đếm được" and never 0 when the count failed', async () => {
+    await renderWith({
+      open_alerts_waiting: null,
+      open_alerts_unsent_after_open: null,
+      open_alerts_lookup_failed: true,
+    });
+    const line = await screen.findByTestId('open-alerts-line');
+    expect(line.textContent).toBe('Đang chờ mở: ⚠ chưa đếm được');
+    expect(line.textContent).not.toMatch(/\d/);
+  });
+
+  it.each([
+    ['empty lists', { open_alerts_waiting: [], open_alerts_unsent_after_open: [], open_alerts_lookup_failed: false }],
+    ['no table yet (null, no failure)', { open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: false }],
+    ['an older backend without the fields', {}],
+  ])('hides the line for %s', async (_name, extra) => {
+    await renderWith(extra as Partial<AdminOrderCounts>);
+    expect(screen.queryByTestId('open-alerts-line')).toBeNull();
+    expect(screen.queryByText(/Đang chờ mở/)).toBeNull();
+  });
+});

@@ -14,6 +14,7 @@ import {
   formatAdminVnd,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  openAlertLines,
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
@@ -347,4 +348,21 @@ test('receivedAgainstTuition classifies the typed total; the label and hint are 
   assert.equal(RECEIVED_TOTAL_HINT, 'Cộng cả các lần chuyển bù.');
   assert.equal(belowTuitionWarning(order),
     `Thấp hơn học phí 2.500.000 đ: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`);
+});
+
+test('openAlertLines: waiting, unsent, failure and hidden cases (OPEN-ALERT-WAITING-COUNT-1)', () => {
+  assert.deepEqual(openAlertLines({
+    open_alerts_waiting: [{ product_title: 'A', waiting: 2 }, { product_title: 'B', waiting: 1 }],
+    open_alerts_unsent_after_open: [{ product_title: 'C', waiting: 4 }],
+    open_alerts_lookup_failed: false,
+  }), { waiting: 'Đang chờ mở: A · 2 người · B · 1 người', unsent: '⚠ C đã mở, chưa gửi thư: 4', failed: false });
+  assert.deepEqual(openAlertLines({ open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: true }),
+    { waiting: null, unsent: null, failed: true });
+  assert.deepEqual(openAlertLines({ open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: false }),
+    { waiting: null, unsent: null, failed: false });
+  assert.deepEqual(openAlertLines({}), { waiting: null, unsent: null, failed: false });
+  assert.deepEqual(openAlertLines(null), { waiting: null, unsent: null, failed: false });
+  // Malformed or zero groups are dropped, never shown as "0 người".
+  assert.deepEqual(openAlertLines({ open_alerts_waiting: [{ product_title: 'A', waiting: 0 }, { waiting: 3 }, null] }),
+    { waiting: null, unsent: null, failed: false });
 });

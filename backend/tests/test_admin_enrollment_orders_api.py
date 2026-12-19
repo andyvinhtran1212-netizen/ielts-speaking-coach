@@ -158,6 +158,9 @@ def test_late_filter_and_counts(client, world):
         "orders_overdue_lookup_failed",
         "today",
         "today_lookup_failed",
+        "open_alerts_waiting",
+        "open_alerts_unsent_after_open",
+        "open_alerts_lookup_failed",
     }
 
 
@@ -811,3 +814,113 @@ def test_counts_today_summary_received_missing_open_and_multipage_sum(client, wo
         "open": 3,
     }
     assert body["confirmed"] == 7
+
+
+# ── OPEN-ALERT-WAITING-COUNT-1 (D-332): "Báo cho tôi khi mở" counts ─────────────
+
+
+def _course(title, *, status="closed", is_public=True, archived_at=None):
+    return {"title": title, "status": status, "is_public": is_public, "archived_at": archived_at}
+
+
+def _alert(alert_id, product_id, course, *, notified_at=None, unsubscribed_at=None):
+    # The fake returns rows as stored, so each row carries the embedded
+    # course_products object PostgREST would return for the select.
+    return {"id": alert_id, "product_id": product_id, "email": f"{alert_id}@example.com",
+            "notified_at": notified_at, "unsubscribed_at": unsubscribed_at, "course_products": course}
+
+
+def _counts(client):
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_open_alerts_waiting_counts_pending_alerts_of_a_closed_public_course(client, world):
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", course), _alert("a2", "p1", course)]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 2}]
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+    assert "a1@example.com" not in str(counts)
+
+
+def test_open_alerts_of_an_open_course_are_unsent_not_waiting(client, world):
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", _course("Writing nền tảng", status="open")),
+        _alert("a2", "p2", _course("Speaking 7.0")),
+        _alert("a3", "p2", _course("Speaking 7.0")),
+        _alert("a4", "p3", _course("Reading 6.0")),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [
+        {"product_title": "Speaking 7.0", "waiting": 2},
+        {"product_title": "Reading 6.0", "waiting": 1},
+    ]
+    assert counts["open_alerts_unsent_after_open"] == [{"product_title": "Writing nền tảng", "waiting": 1}]
+
+
+def test_open_alerts_skip_archived_and_hidden_courses(client, world):
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", _course("Đã lưu trữ", archived_at=NOW.isoformat())),
+        _alert("a2", "p2", _course("Ẩn", is_public=False)),
+        _alert("a3", "p3", _course("Ẩn đã mở", status="open", is_public=False)),
+        _alert("a4", "p4", None),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+
+
+def test_open_alerts_skip_notified_and_unsubscribed(client, world):
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", course, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", course, unsubscribed_at=NOW.isoformat()),
+        _alert("a3", "p1", _course("IELTS 6.5 online", status="open"), notified_at=NOW.isoformat()),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_read_failure_is_isolated(client, world):
+    world["db"].broken.add("course_open_alerts")
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert counts["today"]["open"] == 1 and counts["today_lookup_failed"] is False
+
+
+@pytest.mark.parametrize("code", ["PGRST205", "42P01"])
+def test_open_alerts_table_not_there_yet_hides_the_line_without_a_warning(client, world, monkeypatch, code):
+    db = world["db"]
+    real_table = db.table
+
+    class _Missing:
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            raise APIError({"message": "relation course_open_alerts does not exist", "code": code})
+
+    monkeypatch.setattr(db, "table", lambda name: _Missing() if name == "course_open_alerts" else real_table(name))
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is False
+    assert counts["awaiting_transfer"] == 1
+
+
+def test_open_alerts_count_every_page(client, world, monkeypatch):
+    monkeypatch.setattr(admin_commerce, "_PAGE", 2)
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [_alert(f"a{i}", "p1", course) for i in range(5)]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 5}]

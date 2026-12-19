@@ -374,3 +374,26 @@ export function isOrderActionConfirmed(submission, previous, fresh) {
 
   return false;
 }
+
+// OPEN-ALERT-WAITING-COUNT-1 (D-332): one status line from the /counts
+// "Báo cho tôi khi mở" groups. A failed count never shows as 0; a missing
+// table (null lists, no failure flag) or nobody waiting shows nothing.
+function alertGroups(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((g) => g && typeof g.product_title === 'string' && Number.isInteger(g.waiting) && g.waiting > 0);
+}
+
+export function openAlertLines(counts) {
+  if (counts?.open_alerts_lookup_failed === true) return { waiting: null, unsent: null, failed: true };
+  const waiting = alertGroups(counts?.open_alerts_waiting);
+  const unsent = alertGroups(counts?.open_alerts_unsent_after_open);
+  return {
+    waiting: waiting.length
+      ? `Đang chờ mở: ${waiting.map((g) => `${g.product_title} · ${g.waiting} người`).join(' · ')}`
+      : null,
+    unsent: unsent.length
+      ? unsent.map((g) => `⚠ ${g.product_title} đã mở, chưa gửi thư: ${g.waiting}`).join(' · ')
+      : null,
+    failed: false,
+  };
+}

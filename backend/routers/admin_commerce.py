@@ -165,6 +165,11 @@ class AdminEnrollmentOrdersTodaySummary(BaseModel):
     open: int
 
 
+class AdminOpenAlertWaiting(BaseModel):
+    product_title: str
+    waiting: int
+
+
 class AdminEnrollmentOrderCountsResponse(BaseModel):
     awaiting_transfer: int
     transfer_reported: int
@@ -179,6 +184,12 @@ class AdminEnrollmentOrderCountsResponse(BaseModel):
     orders_overdue_lookup_failed: bool = False
     today: Optional[AdminEnrollmentOrdersTodaySummary] = None
     today_lookup_failed: bool = False
+    # OPEN-ALERT-WAITING-COUNT-1 (D-332): pending "Báo cho tôi khi mở" alerts
+    # per course. None + lookup_failed=False also means migration 394's table
+    # is not there yet (the line stays hidden, no standing warning).
+    open_alerts_waiting: Optional[list[AdminOpenAlertWaiting]] = None
+    open_alerts_unsent_after_open: Optional[list[AdminOpenAlertWaiting]] = None
+    open_alerts_lookup_failed: bool = False
 
 
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
@@ -291,6 +302,49 @@ def _count_emails_stuck(now: datetime) -> int:
     return failed + max(0, skipped_total - skipped_benign) + pending_stuck
 
 
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
+
+
+def _alert_product(row: dict) -> Optional[dict]:
+    product = row.get("course_products")
+    if isinstance(product, list):
+        product = product[0] if product else None
+    return product if isinstance(product, dict) else None
+
+
+def _count_open_alerts() -> tuple[list[dict], list[dict]]:
+    """Pending alerts (not notified, not unsubscribed) per public, unarchived
+    course, counted in Python (no RPC/view, 0 migrations). Not open yet →
+    "waiting"; already open → the send job's own condition
+    (394_course_open_alerts.sql:295-296) still has mail to send."""
+    rows = _paged_rows(
+        lambda: supabase_admin.table("course_open_alerts")
+        .select("id, product_id, course_products(title, status, is_public, archived_at)")
+        .is_("notified_at", "null")
+        .is_("unsubscribed_at", "null")
+        .order("id")
+    )
+    waiting: dict[str, dict] = {}
+    unsent: dict[str, dict] = {}
+    for row in rows:
+        product = _alert_product(row)
+        if not product or product.get("is_public") is not True or product.get("archived_at") is not None:
+            continue
+        bucket = unsent if product.get("status") == "open" else waiting
+        key = str(row.get("product_id") or "")
+        entry = bucket.setdefault(key, {"product_title": str(product.get("title") or ""), "waiting": 0})
+        entry["waiting"] += 1
+
+    def ordered(groups: dict[str, dict]) -> list[dict]:
+        return sorted(groups.values(), key=lambda g: (-g["waiting"], g["product_title"]))
+
+    return ordered(waiting), ordered(unsent)
+
+
 def _count_orders_overdue(now: datetime) -> int:
     overdue_cutoff = (now - timedelta(minutes=_ORDERS_OVERDUE_MINUTES)).isoformat()
     res = (
@@ -359,6 +413,16 @@ def order_counts() -> dict:
         logger.warning("[admin-enroll] orders_overdue count failed: %s", type(exc).__name__)
         counts["orders_overdue"] = None
         counts["orders_overdue_lookup_failed"] = True
+    try:
+        counts["open_alerts_waiting"], counts["open_alerts_unsent_after_open"] = _count_open_alerts()
+        counts["open_alerts_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-332)
+        counts["open_alerts_waiting"] = None
+        counts["open_alerts_unsent_after_open"] = None
+        missing = _is_missing_table(exc)
+        counts["open_alerts_lookup_failed"] = not missing
+        if not missing:
+            logger.warning("[admin-enroll] open alerts count failed: %s", type(exc).__name__)
     open_count = sum(int(counts[s]) for s in eo.OPEN_STATUSES)
     try:
         counts["today"] = _today_summary(now, open_count)
