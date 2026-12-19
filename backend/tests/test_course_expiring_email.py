@@ -270,6 +270,7 @@ def site(monkeypatch):
                         ("PUBLIC_SITE_URL", "https://www.averlearning.com/"), ("SITE_CONTACT_REPLY_HOURS", "")):
         monkeypatch.setattr(le.settings, name, value)
     monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
+    monkeypatch.setattr(le, "_now", lambda: NOW)
 
 
 def _payload(mark="7d", credits_expire_at=None):
@@ -281,7 +282,9 @@ def test_7d_letter_names_the_end_time_and_the_re_enrol_link(site):
     email = le.render("course_expiring", _payload(), USER)
     assert email.subject == "Writing online còn dưới 7 ngày nữa là hết hạn học"
     assert "Học được tới: 21:00, 24/12/2026" in email.text
-    assert "https://www.averlearning.com/courses/writing-online" in email.text
+    assert "Writing online trên tài khoản của bạn còn dưới 7 ngày nữa là hết hạn." in email.text
+    assert "Muốn học tiếp sau thời điểm này: đăng ký lại tại https://www.averlearning.com/courses/writing-online" in email.text
+    assert "Bạn nhận thư này vì tài khoản của bạn đang học Writing online." in email.text
     assert "Lượt chấm AI" not in email.text
     assert "minhanh@example.com" not in email.text and "@" not in email.text
     assert not FORBIDDEN.search(email.subject + "\n" + email.text)
@@ -415,3 +418,22 @@ def test_send_time_deletion_check_treats_a_missing_table_as_nobody_pending(db):
     payload = _queued(db)
     db.missing.add("account_deletion_requests")
     assert cem.still_wanted(payload, NOW + timedelta(minutes=5)) is True
+
+
+# ── Phản biện 19/12 22:49 VN: wording ────────────────────────────────────────
+
+
+def test_a_title_that_starts_with_khoa_is_not_doubled(site):
+    payload = {**_payload(), "product_title": "Khoá IELTS Writing online"}
+    email = le.render("course_expiring", payload, USER)
+    text = email.subject + "\n" + email.text
+    assert "Khoá IELTS Writing online trên tài khoản của bạn" in email.text
+    assert "đang học Khoá IELTS Writing online." in email.text
+    assert not re.search(r"\bkhoá\s+khoá\b", text, re.IGNORECASE)
+
+
+def test_no_credits_line_once_the_credits_end_has_passed(site):
+    past = (NOW - timedelta(hours=1)).isoformat()
+    email = le.render("course_expiring", _payload(credits_expire_at=past), USER)
+    assert "Lượt chấm AI" not in email.text
+    assert "Học được tới: 21:00, 24/12/2026" in email.text

@@ -247,12 +247,15 @@ def _course_expiring_fields(payload: dict) -> dict:
     credits_on = vn_date(payload.get("credits_expire_at")) or ""
     credits_at = vn_time(payload.get("credits_expire_at")) or ""
     credits_line = ""
-    if credits_on and credits_at and credits_on != expires_on:
+    credits_end = ent.parse_ts(payload.get("credits_expire_at"))
+    # A credits end already past when the letter is built would read as
+    # "usable until <a time that has gone>": leave the line out then.
+    if credits_on and credits_at and credits_on != expires_on and credits_end is not None and credits_end > _now():
         credits_line = f"\nLượt chấm AI của khoá dùng được tới {credits_at}.\n"
     base, slug = _site_base(), str(payload.get("product_slug") or "")
     renew_line = ""
     if base and slug:
-        renew_line = f"\nMuốn học tiếp sau ngày này: đăng ký lại tại {base}/courses/{quote(slug, safe='')}\n"
+        renew_line = f"\nMuốn học tiếp sau thời điểm này: đăng ký lại tại {base}/courses/{quote(slug, safe='')}\n"
     lead = "còn dưới 1 ngày" if payload.get("mark") == "1d" else "còn dưới 7 ngày"
     return {"expires_at": expires_at, "time_left": lead,
             "credits_expiry_line": credits_line, "renew_line": renew_line}
