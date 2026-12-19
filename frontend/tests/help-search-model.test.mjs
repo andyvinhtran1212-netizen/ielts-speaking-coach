@@ -113,6 +113,31 @@ describe('help search model', () => {
   });
 });
 
+describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'luot-cham');
+  const ids = group.items.map((it) => it.id);
+
+  test('item sits right after "mot-luot-la-gi" with Andy\'s exact wording', () => {
+    assert.equal(ids[ids.indexOf('mot-luot-la-gi') + 1], 'cham-cau-khoa-viet-cau');
+    const item = group.items.find((it) => it.id === 'cham-cau-khoa-viet-cau');
+    assert.equal(item.q, 'Chấm câu trong khoá luyện viết câu có trừ lượt không?');
+    assert.equal(
+      item.a,
+      'Chấm câu trong khoá luyện viết câu không trừ lượt chấm AI; mỗi người có giới hạn số lần chấm mỗi ngày.',
+    );
+  });
+
+  test('ids are unique across the whole FAQ', () => {
+    const all = HELP_GROUPS.flatMap((g) => g.items.map((it) => it.id));
+    assert.equal(new Set(all).size, all.length);
+  });
+
+  test('searching "viết câu" finds it', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'viết câu');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'cham-cau-khoa-viet-cau')));
+  });
+});
+
 describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
