@@ -184,6 +184,15 @@ it('/terms exposes #hoan-tien on the Refund article while preserving #dieu-4 and
   expect(container.querySelectorAll('#hoan-tien')).toHaveLength(1);
 });
 
+it('/terms clause 3.1 scopes credits to the course skills while keeping the 2-month carry-over tail (LEGAL-31-CREDIT-SCOPE-1)', () => {
+  const { container } = render(<TermsPage />);
+  const section = container.querySelector('#dieu-3');
+  const text = section?.textContent ?? '';
+  expect(text).toContain('Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung.');
+  expect(text).toContain('tối đa 2 tháng');
+  expect(text).not.toContain('dùng chung một kho lượt');
+});
+
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {
   render(<TermsPage />);
   const toggle = screen.getByRole('button', { name: 'Mục lục' });
