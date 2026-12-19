@@ -8,16 +8,17 @@ outbox. Two letters per online-course entitlement, keyed so each goes once:
 * ``1d`` while 0 < time left ≤ 1 day. A row first seen inside the last day
   gets only ``1d``: the ``7d`` letter is never sent late.
 
-``dedupe_key = course_expiring:{entitlement_id}:{expires_at as a Vietnam
-date}:{7d|1d}``: the outbox's UNIQUE key drops a repeat, and an extension
-(new ``expires_at``) earns new letters.
+``dedupe_key = course_expiring:{entitlement_id}:{expires_at as Vietnam time,
+to the second}:{7d|1d}``: the outbox's UNIQUE key drops a repeat, and any
+change of ``expires_at`` (even a few hours on the same day) earns new letters.
 
 Skipped at enqueue and again at send time (:func:`still_wanted`): revoked or
-already expired entitlements, a changed ``expires_at``, and a learner who
-already holds a later active entitlement for the same product (re-enrolled;
-the old one runs out on its own). At enqueue only, a learner with an open
-account deletion request is skipped; until migration 500 exists that table is
-missing and nobody counts as pending.
+already expired entitlements, a changed ``expires_at``, a learner who already
+holds a later active entitlement for the same product (re-enrolled; the old
+one runs out on its own), and a learner with an open account deletion request
+(until migration 500 exists that table is missing and nobody counts as
+pending). At send time the mark is checked again too, so a ``7d`` letter that
+waited into the last day is dropped and only the ``1d`` letter goes.
 
 The marks are fixed here, not read from ``ops_thresholds.course_expiring_days``:
 that threshold is the owner's admin attention list and can change any day,
@@ -73,8 +74,11 @@ def mark_for(starts_at: Optional[datetime], expires_at: Optional[datetime], now:
 
 
 def dedupe_key(entitlement_id: str, expires_at: datetime, mark: str) -> str:
-    day = expires_at.astimezone(VIETNAM_TIME).strftime("%Y-%m-%d")
-    return f"{TEMPLATE}:{entitlement_id}:{day}:{mark}"
+    """The end is the exact Vietnam time to the second, so moving the end by
+    a few hours on the same day earns new letters (the old one is dropped at
+    send time because its ``expires_at`` no longer matches)."""
+    end = expires_at.astimezone(VIETNAM_TIME).strftime("%Y-%m-%dT%H:%M:%S")
+    return f"{TEMPLATE}:{entitlement_id}:{end}:{mark}"
 
 
 def _chunks(values: list[str]) -> Iterable[list[str]]:
@@ -200,24 +204,31 @@ def enqueue(limit: int, now: Optional[datetime] = None) -> EnqueueSummary:
 
 
 def still_wanted(payload: dict, now: datetime) -> bool:
-    """Send-time check for a queued ``course_expiring`` row: the entitlement
-    is still active, still ends at the ``expires_at`` the letter names, has
-    not ended, and no later active entitlement for the same product exists."""
+    """Send-time check for a queued ``course_expiring`` row. Sent only when
+    the entitlement is still active and still ends at the ``expires_at`` the
+    letter names, the letter's mark is still the right one now (a delayed
+    ``7d`` letter is dropped once inside the last day), no later active
+    entitlement for the same product exists, and the learner has no open
+    account deletion request."""
     entitlement_id = str(payload.get("entitlement_id") or "")
     named = ent.parse_ts(payload.get("expires_at"))
     if not entitlement_id or named is None:
         return False
     rows = (supabase_admin.table("entitlements")
-            .select("id, user_id, product_id, status, expires_at")
+            .select("id, user_id, product_id, status, starts_at, expires_at")
             .eq("id", entitlement_id).limit(1).execute().data or [])
     if not rows:
         return False
     row = rows[0]
     current = ent.parse_ts(row.get("expires_at"))
-    if row.get("status") != "active" or current is None or current != named or current <= now:
+    if row.get("status") != "active" or current is None or current != named:
+        return False
+    if mark_for(ent.parse_ts(row.get("starts_at")), current, now) != payload.get("mark"):
         return False
     others = (supabase_admin.table("entitlements")
               .select("id, user_id, product_id, status, expires_at")
               .eq("user_id", str(row["user_id"])).eq("product_id", str(row["product_id"]))
               .eq("status", "active").execute().data or [])
-    return not _has_later(row, others)
+    if _has_later(row, others):
+        return False
+    return str(row["user_id"]) not in _deletion_pending([str(row["user_id"])])

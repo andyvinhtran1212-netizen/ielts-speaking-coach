@@ -92,10 +92,11 @@ def test_mark_for(left, age, expected):
     assert cem.mark_for(NOW - age, NOW + left, NOW) == expected
 
 
-def test_dedupe_key_uses_the_vietnam_date_of_the_end():
+def test_dedupe_key_uses_the_exact_vietnam_time_of_the_end():
     # 18:30 UTC on 23/12 is 01:30 on 24/12 in Vietnam.
     end = datetime(2026, 12, 23, 18, 30, tzinfo=timezone.utc)
-    assert cem.dedupe_key("e1", end, "7d") == "course_expiring:e1:2026-12-24:7d"
+    assert cem.dedupe_key("e1", end, "7d") == "course_expiring:e1:2026-12-24T01:30:00:7d"
+    assert cem.dedupe_key("e1", end + timedelta(hours=3), "7d") != cem.dedupe_key("e1", end, "7d")
 
 
 # ── Enqueue ──────────────────────────────────────────────────────────────────
@@ -107,8 +108,8 @@ def test_queues_one_7d_letter_without_an_email_in_the_payload(db):
     assert (summary.candidates, summary.queued, summary.duplicate, summary.skipped) == (1, 1, 0, 0)
     (row,) = _outbox(db)
     assert row["user_id"] == "u1" and row["template"] == "course_expiring"
-    expected_day = (NOW + timedelta(days=5)).astimezone(le.VIETNAM_TIME).strftime("%Y-%m-%d")
-    assert row["dedupe_key"] == f"course_expiring:e1:{expected_day}:7d"
+    expected_end = (NOW + timedelta(days=5)).astimezone(le.VIETNAM_TIME).strftime("%Y-%m-%dT%H:%M:%S")
+    assert row["dedupe_key"] == f"course_expiring:e1:{expected_end}:7d"
     assert row["payload"]["mark"] == "7d" and row["payload"]["product_slug"] == "writing-online"
     assert "@" not in json.dumps(row["payload"]) and "email" not in json.dumps(row["payload"]).lower()
 
@@ -317,3 +318,75 @@ def test_the_dispatcher_sends_a_letter_still_due(db, site):
     summary = asyncio.run(go())
     assert summary.sent == 1
     assert sent[0]["to"] == ["minhanh@example.com"] and "hết hạn học" in sent[0]["subject"]
+
+
+# ── HOLD 19/12 (Andy): same-day move, stale mark, deletion after queueing ────
+
+
+def _dispatch(db, now):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "re_1"})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await le.dispatch_due(50, client=client, now=now)
+
+    return asyncio.run(go()), sent
+
+
+def _make_due(db, now):
+    for row in _outbox(db):
+        if row.get("status") in (None, "pending") and not row.get("attempts"):
+            row.update(status="pending", attempts=0, next_attempt_at=(now - timedelta(minutes=1)).isoformat(),
+                       sent_at=None, last_error_code=None, to_email=None)
+
+
+def test_moving_the_end_a_few_hours_on_the_same_day_gets_a_correct_letter(db, site):
+    # 18:00 → 21:00 Vietnam time on the same day, while the first letter waits.
+    end = datetime(2026, 12, 23, 11, 0, tzinfo=timezone.utc)
+    db.tables["entitlements"].append({**_ent("e1"), "expires_at": end.isoformat()})
+    cem.enqueue(500, NOW)
+    db.tables["entitlements"][0]["expires_at"] = (end + timedelta(hours=3)).isoformat()
+    summary = cem.enqueue(500, NOW + timedelta(minutes=5))
+    assert (summary.queued, summary.duplicate) == (1, 0)
+    _make_due(db, NOW + timedelta(minutes=10))
+    result, sent = _dispatch(db, NOW + timedelta(minutes=10))
+    assert (result.sent, result.skipped) == (1, 1)
+    (letter,) = sent
+    assert "Học được tới: 21:00, 23/12/2026" in letter["text"]
+    old, new = _outbox(db)
+    assert (old["status"], old["last_error_code"]) == ("skipped", "no_longer_applies")
+    assert new["status"] == "sent"
+
+
+def test_a_7d_letter_delayed_into_the_last_day_is_dropped_and_the_1d_goes_once(db, site):
+    db.tables["entitlements"].append(_ent("e1", left=timedelta(days=3)))
+    cem.enqueue(500, NOW)                       # 7d queued, never sent (e.g. no transport)
+    later = NOW + timedelta(days=2, hours=14)   # 10 hours left
+    cem.enqueue(500, later)                     # 1d queued
+    _make_due(db, later)
+    result, sent = _dispatch(db, later)
+    assert (result.sent, result.skipped) == (1, 1)
+    assert "còn dưới 1 ngày" in sent[0]["subject"]
+    by_mark = {r["payload"]["mark"]: r for r in _outbox(db)}
+    assert by_mark["7d"]["status"] == "skipped" and by_mark["1d"]["status"] == "sent"
+    again = cem.enqueue(500, later + timedelta(minutes=5))
+    assert (again.queued, again.duplicate) == (0, 1)
+
+
+def test_a_deletion_request_opened_after_queueing_stops_the_send(db, site):
+    _queued(db)
+    db.tables["account_deletion_requests"].append({"user_id": "u1", "status": "pending"})
+    _make_due(db, NOW + timedelta(minutes=5))
+    result, sent = _dispatch(db, NOW + timedelta(minutes=5))
+    assert result.skipped == 1 and sent == []
+    assert _outbox(db)[0]["last_error_code"] == "no_longer_applies"
+
+
+def test_send_time_deletion_check_treats_a_missing_table_as_nobody_pending(db):
+    payload = _queued(db)
+    db.missing.add("account_deletion_requests")
+    assert cem.still_wanted(payload, NOW + timedelta(minutes=5)) is True
