@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { EnrollPage } from '@/app/(public-commerce)/courses/[slug]/enroll/enroll-page';
-import { COURSE_ROW_LABELS, courseRowLabel } from '@/lib/commerce-model.mjs';
+import { COURSE_ROW_LABELS, ORDERS_PAUSED_LABEL, courseRowLabel } from '@/lib/commerce-model.mjs';
 import type { CourseDetail } from '@/lib/commerce-types';
 
 import openCourse from '../fixtures/commerce/course-detail-open.json';
@@ -155,7 +155,7 @@ it('still learning without renewal: shows courseRowLabel ("Bạn đang học · 
   const learningCourse = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
   viewerAnswer = learningCourse;
   const view = render(<EnrollPage course={OPEN} />);
-  expect(await screen.findByRole('heading', { level: 2, name: 'Bạn đang học khoá này' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Bạn đang học khoá này' })).toBeTruthy();
   expect(screen.getByText(courseRowLabel(learningCourse))).toBeTruthy();
   expect(screen.getByText('Bạn đang học · còn 40 ngày')).toBeTruthy();
   expect(screen.getByText('Bạn đăng ký lại được khi khoá gần hết hạn.')).toBeTruthy();
@@ -175,7 +175,7 @@ it('coming_soon and closed courses render exact courseRowLabel labels and distin
   const comingSoon = viewer({}, { status: 'coming_soon' });
   viewerAnswer = comingSoon;
   const view = render(<EnrollPage course={{ ...OPEN, status: 'coming_soon' }} />);
-  expect(await screen.findByRole('heading', { level: 2, name: 'Khoá này sắp mở đăng ký' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Khoá này sắp mở đăng ký' })).toBeTruthy();
   expect(screen.getByText(COURSE_ROW_LABELS.upcoming)).toBeTruthy();
   expect(COURSE_ROW_LABELS.upcoming).toBe(courseRowLabel({ status: 'coming_soon', viewer: null }));
   expect(screen.getByText('Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.')).toBeTruthy();
@@ -188,7 +188,7 @@ it('coming_soon and closed courses render exact courseRowLabel labels and distin
   const closedCourse = viewer({}, { status: 'closed' });
   viewerAnswer = closedCourse;
   render(<EnrollPage course={{ ...OPEN, status: 'closed' }} />);
-  expect(await screen.findByRole('heading', { level: 2, name: 'Khoá này đang tạm đóng đăng ký' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Khoá này đang tạm đóng đăng ký' })).toBeTruthy();
   expect(screen.getByText('Tạm đóng đăng ký')).toBeTruthy();
   expect(COURSE_ROW_LABELS.closed).toBe(courseRowLabel({ status: 'closed', viewer: null }));
   expect(screen.getByText('Bạn có thể bật "Báo cho tôi khi mở" ở trang khoá.')).toBeTruthy();
@@ -326,3 +326,33 @@ it('403 sign_in_again keeps its own wording and has no \u0110\u0103ng nh\u1eadp 
   expect(await screen.findByText(/Ch\u01b0a t\u1ea1o \u0111\u01b0\u1ee3c \u0111\u01a1n \u0111\u0103ng k\u00fd/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: '\u0110\u0103ng nh\u1eadp l\u1ea1i' })).toBeNull();
 });
+
+// ENROLL-PAGE-H1-1: each whole-page state on /courses/[slug]/enroll has exactly
+// one h1 carrying the words it already showed.
+it('error, blocked and orders-paused states each have exactly one h1 with the current words', async () => {
+  const onlyH1 = async (name: string) => {
+    const h1 = await screen.findByRole('heading', { level: 1, name });
+    expect(screen.getAllByRole('heading', { level: 1 })).toEqual([h1]);
+  };
+
+  viewerAnswer = Object.assign(new Error('boom'), { status: 503 });
+  let view = render(<EnrollPage course={OPEN} />);
+  await onlyH1('Chưa tải được thông tin đăng ký của bạn');
+  view.unmount();
+
+  viewerAnswer = viewer({ state: 'enrolled', days_left: 40, can_renew: false });
+  view = render(<EnrollPage course={OPEN} />);
+  await onlyH1('Bạn đang học khoá này');
+  view.unmount();
+
+  viewerAnswer = viewer({}, { status: 'closed' });
+  view = render(<EnrollPage course={{ ...OPEN, status: 'closed' }} />);
+  await onlyH1('Khoá này đang tạm đóng đăng ký');
+  view.unmount();
+
+  viewerAnswer = viewer({});
+  render(<EnrollPage course={OPEN} ordersOpen={false} />);
+  await onlyH1(ORDERS_PAUSED_LABEL);
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
+

@@ -256,6 +256,7 @@ function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="error"
           title="Chưa tải được thông tin đăng ký của bạn"
           body="Chưa có đơn nào được tạo. Bạn thử lại nhé."
@@ -284,6 +285,7 @@ function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="empty"
           label={blockedLabel}
           title={blockedTitle}
@@ -305,6 +307,7 @@ function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="empty"
           title={ORDERS_PAUSED_LABEL}
           body={ORDERS_PAUSED_MESSAGE}
