@@ -6,7 +6,9 @@
 .listening-next-shell { width: min(1040px, calc(100% - 32px)); margin: 0 auto; padding: 32px 0 64px; display: grid; gap: 24px; min-width: 0; }
 /* The 40-question palette must not set the grid's intrinsic column width. */
 .listening-next-shell.is-testing { width: 100%; height: 100%; min-height: 0; padding: 0; gap: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; overflow: hidden; }
-.listening-next-shell.is-testing.is-preview { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.listening-next-shell.is-testing.is-preview,
+.listening-next-shell.is-testing.has-tab-notice { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.listening-next-shell.is-testing.is-preview.has-tab-notice { grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; }
 
 .listening-next-topbar { position: relative; z-index: 30; }
 .listening-next-topbar-progress { color: var(--exam-text-secondary); font-variant-numeric: tabular-nums; }
