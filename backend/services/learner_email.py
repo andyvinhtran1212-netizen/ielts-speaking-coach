@@ -135,6 +135,23 @@ def _order_link(order_code: Optional[str]) -> str:
     return f"\nMở trang đơn đăng ký: {base}/enroll/{order_code}\n"
 
 
+def _confirm_sla_line() -> str:
+    """ORDER-EMAILS-SLA-CONTACT-1: the same words as the landing page
+    (``Thời gian xác nhận: {sla}.``), so both read one value the same way.
+    The value is free text, so no "trong" in front of it."""
+    sla = (settings.ENROLL_CONFIRM_SLA_TEXT or "").strip()
+    return f"\nThời gian xác nhận: {sla}.\n" if sla else ""
+
+
+def _reply_line() -> str:
+    """Where to ask: only when replies reach someone (LEARNER_EMAIL_REPLY_TO);
+    without it a reply would land on the sending address nobody reads."""
+    if not _reply_to():
+        return ""
+    hours = (settings.SITE_CONTACT_REPLY_HOURS or "").strip()
+    return f"\nCần hỏi: trả lời thư này ({hours}).\n" if hours else "\nCần hỏi: trả lời thư này.\n"
+
+
 def _account_link() -> str:
     """ACCOUNTDATA-0100 FR-012: letters link to the account page only, never
     to a Storage URL."""
@@ -230,6 +247,10 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         "tuition": vnd(payload.get("tuition_vnd")),
         "pay_by": vn_time(payload.get("pay_by")) or "",
         "order_link_line": _order_link(payload.get("order_code")),
+        # Set for every template (empty when unset) so ``_fill`` never meets
+        # an unknown name in a letter that uses them.
+        "confirm_sla_line": _confirm_sla_line(),
+        "reply_line": _reply_line(),
     }
     if template == "order_created":
         fields["bank_lines"] = _bank_lines()
