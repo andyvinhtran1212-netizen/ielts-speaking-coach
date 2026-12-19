@@ -9,7 +9,7 @@ Lượt chấm AI: {credits_line}
 Tài khoản: đã kích hoạt, mở luôn luyện Reading, Listening, ngữ pháp, từ vựng
 {order_link_line}
 Mỗi tài khoản học viên dùng ở một thiết bị một lúc; đăng nhập nơi khác sẽ hỏi trước.
-
+{reply_line}
 Aver Learning
 
 Bạn nhận thư này vì đơn đăng ký của tài khoản {email} vừa được xác nhận.

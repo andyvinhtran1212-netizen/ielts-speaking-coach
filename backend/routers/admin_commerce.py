@@ -34,6 +34,7 @@ from routers.admin import require_admin
 from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services.learner_email import OPEN_ALERT_SKIPS
 from services import staff_guard
 from services.study_day import VN_TZ
 
@@ -165,6 +166,22 @@ class AdminEnrollmentOrdersTodaySummary(BaseModel):
     open: int
 
 
+class AdminOpenAlertWaiting(BaseModel):
+    product_title: str
+    waiting: int
+
+
+class AdminOpenAlertUnsent(BaseModel):
+    """An open course whose alert mail has not been handed to the mail
+    provider, split by where it stands: not queued by the sweep, queued in the
+    outbox and still pending, or ended failed/skipped. ``unsent`` is their sum."""
+    product_title: str
+    unsent: int
+    not_queued: int
+    pending: int
+    failed: int
+
+
 class AdminEnrollmentOrderCountsResponse(BaseModel):
     awaiting_transfer: int
     transfer_reported: int
@@ -179,6 +196,12 @@ class AdminEnrollmentOrderCountsResponse(BaseModel):
     orders_overdue_lookup_failed: bool = False
     today: Optional[AdminEnrollmentOrdersTodaySummary] = None
     today_lookup_failed: bool = False
+    # OPEN-ALERT-WAITING-COUNT-1 (D-332): pending "Báo cho tôi khi mở" alerts
+    # per course. None + lookup_failed=False also means migration 394's table
+    # is not there yet (the line stays hidden, no standing warning).
+    open_alerts_waiting: Optional[list[AdminOpenAlertWaiting]] = None
+    open_alerts_unsent_after_open: Optional[list[AdminOpenAlertUnsent]] = None
+    open_alerts_lookup_failed: bool = False
 
 
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
@@ -291,6 +314,119 @@ def _count_emails_stuck(now: datetime) -> int:
     return failed + max(0, skipped_total - skipped_benign) + pending_stuck
 
 
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
+
+
+def _alert_product(row: dict) -> Optional[dict]:
+    product = row.get("course_products")
+    if isinstance(product, list):
+        product = product[0] if product else None
+    return product if isinstance(product, dict) else None
+
+
+_ALERT_ID_CHUNK = 100
+
+
+def _live_open_product(product: Optional[dict]) -> bool:
+    return bool(product) and product.get("status") == "open" and product.get("is_public") is True \
+        and product.get("archived_at") is None
+
+
+def _count_open_alerts() -> tuple[list[dict], list[dict]]:
+    """Alerts per public, unarchived course, counted in Python (no RPC/view,
+    0 migrations).
+
+    * waiting: not notified, not unsubscribed, course not open yet.
+    * unsent after open, only for a course that is open, public and not
+      archived NOW: the sweep sets ``notified_at`` when it QUEUES the mail
+      (394_course_open_alerts.sql:301-316, ``notify_result='queued'``), so a
+      null ``notified_at`` only means "not queued yet". Mail still on its way
+      or that ended badly is read from ``learner_email_outbox`` (template
+      ``course_open_alert``): ``pending`` is not handed to the mail provider
+      yet, ``failed``/``skipped`` never were. ``sent`` only means the provider
+      accepted it (not proof of inbox delivery) and is not counted here.
+      Outbox rows are tied to their course through ``payload.alert_id`` →
+      ``course_open_alerts.product_id`` (stable), never through the title or
+      slug copied into the payload, so a course closed, hidden or archived
+      since is dropped instead of being shown as "đã mở"."""
+    rows = _paged_rows(
+        lambda: supabase_admin.table("course_open_alerts")
+        .select("id, product_id, course_products(title, status, is_public, archived_at)")
+        .is_("notified_at", "null")
+        .is_("unsubscribed_at", "null")
+        .order("id")
+    )
+    waiting: dict[str, dict] = {}
+    unsent: dict[str, dict] = {}
+
+    def unsent_entry(key: str, title: str) -> dict:
+        return unsent.setdefault(key, {"product_title": title, "unsent": 0,
+                                       "not_queued": 0, "pending": 0, "failed": 0})
+
+    for row in rows:
+        product = _alert_product(row)
+        if not product or product.get("is_public") is not True or product.get("archived_at") is not None:
+            continue
+        key = str(row.get("product_id") or "")
+        title = str(product.get("title") or "")
+        if product.get("status") == "open":
+            unsent_entry(key, title)["not_queued"] += 1
+            continue
+        entry = waiting.setdefault(key, {"product_title": title, "waiting": 0})
+        entry["waiting"] += 1
+
+    mails = _paged_rows(
+        lambda: supabase_admin.table("learner_email_outbox")
+        # Only the alert id out of the payload: it also carries the reader's
+        # unsubscribe token, which this count has no use for.
+        .select("id, status, last_error_code, alert_id:payload->>alert_id")
+        .eq("template", "course_open_alert")
+        .in_("status", ["pending", "failed", "skipped"])
+        .order("id")
+    )
+    mail_alert: list[tuple[str, str]] = []
+    for mail in mails:
+        # A deliberate skip (reader unsubscribed, changed e-mail, bought the
+        # course, course closed or gone: learner_email.OPEN_ALERT_SKIPS) is not
+        # unsent mail; other skips (send_check_missing, no_recipient…) are.
+        if mail.get("status") == "skipped" and mail.get("last_error_code") in OPEN_ALERT_SKIPS:
+            continue
+        alert_id = str(mail.get("alert_id") or "")
+        if alert_id:
+            mail_alert.append((alert_id, "pending" if mail.get("status") == "pending" else "failed"))
+    alert_ids = sorted({a for a, _ in mail_alert})
+    alert_product: dict[str, tuple[str, dict]] = {}
+    for offset in range(0, len(alert_ids), _ALERT_ID_CHUNK):
+        chunk = alert_ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("course_open_alerts")
+            .select("id, product_id, course_products(title, status, is_public, archived_at)")
+            .in_("id", c)
+            .order("id")
+        ):
+            product = _alert_product(row)
+            if _live_open_product(product):
+                alert_product[str(row.get("id"))] = (str(row.get("product_id") or ""), product)
+    for alert_id, bucket in mail_alert:
+        found = alert_product.get(alert_id)
+        if found is None:
+            continue
+        key, product = found
+        unsent_entry(key, str(product.get("title") or ""))[bucket] += 1
+
+    for entry in unsent.values():
+        entry["unsent"] = entry["not_queued"] + entry["pending"] + entry["failed"]
+
+    return (
+        sorted(waiting.values(), key=lambda g: (-g["waiting"], g["product_title"])),
+        sorted(unsent.values(), key=lambda g: (-g["unsent"], g["product_title"])),
+    )
+
+
 def _count_orders_overdue(now: datetime) -> int:
     overdue_cutoff = (now - timedelta(minutes=_ORDERS_OVERDUE_MINUTES)).isoformat()
     res = (
@@ -359,6 +495,16 @@ def order_counts() -> dict:
         logger.warning("[admin-enroll] orders_overdue count failed: %s", type(exc).__name__)
         counts["orders_overdue"] = None
         counts["orders_overdue_lookup_failed"] = True
+    try:
+        counts["open_alerts_waiting"], counts["open_alerts_unsent_after_open"] = _count_open_alerts()
+        counts["open_alerts_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-332)
+        counts["open_alerts_waiting"] = None
+        counts["open_alerts_unsent_after_open"] = None
+        missing = _is_missing_table(exc)
+        counts["open_alerts_lookup_failed"] = not missing
+        if not missing:
+            logger.warning("[admin-enroll] open alerts count failed: %s", type(exc).__name__)
     open_count = sum(int(counts[s]) for s in eo.OPEN_STATUSES)
     try:
         counts["today"] = _today_summary(now, open_count)

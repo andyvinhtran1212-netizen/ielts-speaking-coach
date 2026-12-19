@@ -307,3 +307,14 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
 .eo-bank__row--settled {
   opacity: 0.6;
 }
+
+/* OPEN-ALERT-WAITING-COUNT-1 (D-332): "Đang chờ mở" status line */
+.eo-open-alerts {
+  display: grid;
+  gap: var(--av-space-2);
+  margin: 0 0 var(--av-space-3);
+}
+
+.eo-open-alerts p {
+  margin: 0;
+}

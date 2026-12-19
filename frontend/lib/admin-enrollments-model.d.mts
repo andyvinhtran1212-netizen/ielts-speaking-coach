@@ -62,7 +62,38 @@ export type AdminOrderDetail = AdminOrderView & {
   other_open_order_code: string | null;
 };
 
-export type AdminOrderCounts = Record<string, number>;
+export type AdminOrderCountKey =
+  | 'awaiting_transfer'
+  | 'transfer_reported'
+  | 'needs_info'
+  | 'confirmed'
+  | 'expired'
+  | 'cancelled'
+  | 'expired_late_reported';
+
+export type AdminOpenAlertWaiting = { product_title: string; waiting: number };
+export type AdminOpenAlertUnsent = {
+  product_title: string;
+  unsent: number;
+  not_queued: number;
+  pending: number;
+  failed: number;
+};
+
+/** GET /admin/enrollment-orders/counts. The number fields drive the tab badges. */
+export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
+  emails_stuck?: number | null;
+  emails_stuck_lookup_failed?: boolean;
+  orders_overdue?: number | null;
+  orders_overdue_lookup_failed?: boolean;
+  today?: Record<string, number> | null;
+  today_lookup_failed?: boolean;
+  open_alerts_waiting?: AdminOpenAlertWaiting[] | null;
+  open_alerts_unsent_after_open?: AdminOpenAlertUnsent[] | null;
+  open_alerts_lookup_failed?: boolean;
+};
+
+export type OpenAlertLines = { waiting: string | null; unsent: string | null; failed: boolean };
 
 export const ORDER_STATUS_LABELS: Readonly<Record<string, string>>;
 export const ORDER_INFO_KIND_LABELS: Readonly<Record<string, string>>;
@@ -72,7 +103,7 @@ export const ORDER_FILTER_TABS: readonly {
   label: string;
   status: string | null;
   late: boolean;
-  countKey: string | null;
+  countKey: AdminOrderCountKey | null;
 }[];
 export const ORDERS_PAGE_SIZE: number;
 
@@ -174,3 +205,4 @@ export function bankOutcomeLabel(item: AdminBankEvent | null | undefined): strin
 export function bankEventRows(items: unknown): BankEventRow[];
 export function bankUnmatchedCounts(rows: readonly BankEventRow[]): { needAction: number; noOrder: number };
 export function bankReadFailure(caught: unknown): 'hidden' | 'error';
+export function openAlertLines(counts: AdminOrderCounts | null | undefined): OpenAlertLines;
