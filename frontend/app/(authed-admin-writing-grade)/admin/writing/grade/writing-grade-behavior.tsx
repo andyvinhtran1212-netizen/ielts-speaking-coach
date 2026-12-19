@@ -102,7 +102,7 @@ type ConfirmAction =
   | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
-const ANALYSIS_SWITCH_WARNING = 'Mục đang sửa còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước khi mở mục khác.';
+const ANALYSIS_PENDING_WARNING = 'Thẻ Coherence / Idea Development còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
 const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
@@ -991,17 +991,23 @@ export function AdminWritingGradeBehavior({
   const setMessage = useCallback((tone: 'success' | 'warn' | 'error', message: string) => {
     setNotice({ tone, message }); notify(tone, message);
   }, []);
-  // Coherence / Idea Development card drafts live inside AnalysisCardsEditor
-  // and are lost if it unmounts. While it holds changes not yet in the draft,
-  // opening another section is refused with a visible warning; "Lưu vào draft"
-  // or "Hủy" are the explicit ways out. Updated every render below.
+  // Coherence / Idea Development card drafts live inside AnalysisCardsEditor,
+  // not in workspace.feedback. While it holds changes not yet in the draft,
+  // anything that would drop them (opening another section) or act on the
+  // feedback without them (Lưu & duyệt, Lưu & bài kế, trả bài, copy, tải file,
+  // chấm lại) is refused with a visible warning; "Lưu vào draft" or "Hủy" are
+  // the explicit ways out. Updated every render below.
   const analysisGuardRef = useRef<{ editing: string | null; dirty: boolean }>({ editing: null, dirty: false });
-  const analysisSwitchBlocked = useCallback((next: string) => {
-    const guard = analysisGuardRef.current;
-    if (!guard.dirty || !guard.editing || next === guard.editing) return false;
-    setMessage('warn', ANALYSIS_SWITCH_WARNING);
+  const blockOnPendingAnalysisCards = useCallback(() => {
+    if (!analysisGuardRef.current.dirty) return false;
+    setMessage('warn', ANALYSIS_PENDING_WARNING);
     return true;
   }, [setMessage]);
+  const analysisSwitchBlocked = useCallback((next: string) => {
+    const guard = analysisGuardRef.current;
+    if (!guard.editing || next === guard.editing) return false;
+    return blockOnPendingAnalysisCards();
+  }, [blockOnPendingAnalysisCards]);
   const setEditing = useCallback((next: SetStateAction<string | null>) => {
     if (typeof next === 'string' && analysisSwitchBlocked(next)) return;
     setEditingState(next);
@@ -1075,7 +1081,7 @@ export function AdminWritingGradeBehavior({
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!workspace?.dirty) return;
+      if (!workspace?.dirty && !analysisGuardRef.current.dirty) return;
       event.preventDefault(); event.returnValue = '';
     };
     return registerNavigationGuard(beforeUnload);
@@ -1096,6 +1102,7 @@ export function AdminWritingGradeBehavior({
 
   const saveAll = useCallback(async () => {
     if (!workspace || workspace.saveState || mutationRef.current.has('save') || mutationRef.current.has('reload')) return false;
+    if (blockOnPendingAnalysisCards()) return false;
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
@@ -1201,7 +1208,7 @@ export function AdminWritingGradeBehavior({
         : `Save failed: ${messageOf(caught)}`);
       return false;
     }
-  }, [essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
+  }, [blockOnPendingAnalysisCards, essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
 
   const reloadLatestEssay = useCallback(async () => {
     if (!essayId || mutationRef.current.has('reload') || mutationRef.current.has('save')) return;
@@ -1405,7 +1412,7 @@ export function AdminWritingGradeBehavior({
     } catch (caught) { setMessage('error', `Copy failed: ${messageOf(caught)}`); }
   };
   const copyFeedback = async () => {
-    if (saveBlocked) return;
+    if (saveBlocked || blockOnPendingAnalysisCards()) return;
     if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'copy' }); return; }
     await executeCopyFeedback();
   };
@@ -1425,7 +1432,7 @@ export function AdminWritingGradeBehavior({
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
   const downloadDocx = async () => {
-    if (saveBlocked) return;
+    if (saveBlocked || blockOnPendingAnalysisCards()) return;
     if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'download' }); return; }
     await executeDownloadDocx();
   };
@@ -1444,6 +1451,7 @@ export function AdminWritingGradeBehavior({
       setMessage('warn', STALE_DELIVER_WARNING);
       return;
     }
+    if (blockOnPendingAnalysisCards()) return;
     if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
     if (!actions.canDeliver) return;
     setConfirmAction({ kind: 'deliver' });
@@ -1488,7 +1496,7 @@ export function AdminWritingGradeBehavior({
       return;
     }
     const review = (instructor as any).review;
-    if (!review || dirty || saveBlocked) return;
+    if (!review || dirty || saveBlocked || blockOnPendingAnalysisCards()) return;
     setConfirmAction({ kind: 'instructor-deliver', note });
   };
   const executeInstructorRelease = async () => {
@@ -1503,7 +1511,7 @@ export function AdminWritingGradeBehavior({
   };
   const instructorRelease = async () => {
     const review = (instructor as any).review;
-    if (!review) return;
+    if (!review || blockOnPendingAnalysisCards()) return;
     setConfirmAction({ kind: 'instructor-release' });
   };
   const handleConfirmAction = async () => {
@@ -1658,7 +1666,7 @@ export function AdminWritingGradeBehavior({
             title={blindActive ? 'Chế độ chấm mù: nhập đủ 4 điểm tiêu chí và lưu trước khi tải .docx.' : undefined}
             onClick={() => void downloadDocx()}
           >⬇ Tải .docx</button>
-          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
+          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (blockOnPendingAnalysisCards()) return; if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
           <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label>
           {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={deliver}>✓ Trả bài cho học viên</button> : null}
           {actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={revoke}>↩ Thu hồi bài</button> : null}

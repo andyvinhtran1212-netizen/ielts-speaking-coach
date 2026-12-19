@@ -58,10 +58,10 @@ function sampleFeedback(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function setupApi(overrides: Record<string, unknown> = {}) {
+function setupApi(overrides: Record<string, unknown> = {}, status = 'graded') {
   const detail = {
     id: 'essay-analysis-1',
-    status: 'graded',
+    status,
     task_type: 'task2',
     grading_tier: 'standard',
     essay_text: 'Technology helps students. Cities are crowded.',
@@ -258,6 +258,61 @@ describe('WR-GRADE-COHERENCE-IDEA-CARDS-1 Coherence / Idea Development cards', (
     expect(within(idea).getByText('Đang giữ 2/2 ý')).toBeTruthy();
     fireEvent.click(within(idea).getByRole('button', { name: 'Hủy' }));
     expect(within(openSection('coherence')).getByText('Đang giữ 1/1 ý')).toBeTruthy();
+  });
+
+  it('Lưu & duyệt and Lưu & bài kế send nothing while a card holds changes, then send the new content after Lưu vào draft', async () => {
+    setupApi();
+    await openAdvanced();
+    const idea = openSection('idea-development');
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Sửa' })[0]);
+    fireEvent.change(within(idea).getByLabelText('Vấn đề *'), { target: { value: 'Nội dung mới.' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /^💾 Lưu & duyệt/ }));
+    fireEvent.click(document.getElementById('btn-save-next') as HTMLElement);
+    expect(patch).not.toHaveBeenCalled();
+    expect(screen.getByText(/còn thay đổi chưa đưa vào draft/)).toBeTruthy();
+
+    fireEvent.click(within(idea).getByRole('button', { name: 'Xong' }));
+    fireEvent.click(screen.getByRole('button', { name: /^💾 Lưu & duyệt/ }));
+    expect(patch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(idea).getByRole('button', { name: 'Lưu vào draft' }));
+    fireEvent.click(screen.getByRole('button', { name: '💾 Lưu & duyệt *' }));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][1].ideaDevelopmentAnalysis[0].issue).toBe('Nội dung mới.');
+  });
+
+  it('Trả bài is refused (no confirm, no POST) while a card holds changes on a reviewed essay', async () => {
+    setupApi({}, 'reviewed');
+    await openAdvanced();
+    const coherence = openSection('coherence');
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Bỏ ý này' }));
+
+    fireEvent.click(document.getElementById('btn-deliver') as HTMLElement);
+    expect(screen.getByText(/còn thay đổi chưa đưa vào draft/)).toBeTruthy();
+    expect(document.querySelector('dialog[open]')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
+    fireEvent.click(document.getElementById('btn-deliver') as HTMLElement);
+    expect(document.querySelector('dialog[open]')).not.toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('the leave-page guard fires while a card holds changes and clears after Hủy', async () => {
+    setupApi();
+    await openAdvanced();
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    const coherence = openSection('coherence');
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Bỏ ý này' }));
+    expect(leave()).toBe(true);
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
+    expect(leave()).toBe(false);
   });
 
   it('saves [] when every coherence card is dropped', async () => {
