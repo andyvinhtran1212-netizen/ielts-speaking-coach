@@ -135,6 +135,15 @@ def _order_link(order_code: Optional[str]) -> str:
     return f"\nMở trang đơn đăng ký: {base}/enroll/{order_code}\n"
 
 
+def _start_line(product_slug: Optional[str]) -> str:
+    """ORDER-CONFIRMED-START-LINK-1: straight into the course just bought.
+    No base URL or no slug → no line; the letter still goes out."""
+    base, slug = _site_base(), str(product_slug or "").strip()
+    if not base or not slug:
+        return ""
+    return f"Bắt đầu học: {base}/course?product={quote(slug, safe='')}"
+
+
 def _confirm_sla_line() -> str:
     """ORDER-EMAILS-SLA-CONTACT-1: the same words as the landing page
     (``Thời gian xác nhận: {sla}.``), so both read one value the same way.
@@ -266,6 +275,7 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
         credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
         fields["expires_on"] = expires_on
+        fields["start_line"] = _start_line(payload.get("product_slug"))
         if not credits:
             fields["credits_line"] = "khoá này không kèm lượt chấm AI"
         elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
@@ -426,6 +436,28 @@ def fetch_credit_expiry(order_id: str) -> Optional[str]:
     return str(raw) if raw else None
 
 
+def fetch_order_product_slug(order_id: str) -> Optional[str]:
+    """order_id → product_id → slug, for the "Bắt đầu học" link of
+    ``order_confirmed`` (ORDER-CONFIRMED-START-LINK-1)."""
+    if not order_id:
+        return None
+    order_res = (
+        supabase_admin.table("enrollment_orders").select("product_id")
+        .eq("id", order_id).limit(1).execute()
+    )
+    order_rows = list(order_res.data or [])
+    product_id = (order_rows[0] if order_rows else {}).get("product_id")
+    if not product_id:
+        return None
+    product_res = (
+        supabase_admin.table("course_products").select("slug")
+        .eq("id", str(product_id)).limit(1).execute()
+    )
+    product_rows = list(product_res.data or [])
+    slug = (product_rows[0] if product_rows else {}).get("slug")
+    return str(slug) if slug else None
+
+
 OPEN_ALERT_SKIPS = frozenset({"skipped_unsubscribed", "skipped_email_changed", "skipped_has_course",
                               "skipped_closed", "skipped_missing"})
 
@@ -530,6 +562,15 @@ async def _send_row(row: dict, config: TransportConfig, now: datetime, client: A
                     credits_expire_at = None
                 if credits_expire_at:
                     payload["credits_expire_at"] = credits_expire_at
+            if order_id:
+                try:
+                    product_slug = await run(fetch_order_product_slug, order_id)
+                except Exception as exc:
+                    logger.warning("[mail] row=%s product slug read failed: %s",
+                                   row.get("id"), type(exc).__name__)
+                    product_slug = None
+                if product_slug:
+                    payload["product_slug"] = product_slug
         try:
             email = render(row["template"], payload, user or {})
         except TemplateMissing:

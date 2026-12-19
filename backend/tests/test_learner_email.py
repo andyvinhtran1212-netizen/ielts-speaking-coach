@@ -633,5 +633,47 @@ def test_dispatch_order_confirmed_zero_credits_skips_credit_expiry_read(world, m
     assert summary.sent == 1
     assert called == []
     assert ("entitlements", "select") not in world["db"].calls
-    assert ("enrollment_orders", "select") not in world["db"].calls
+    # ORDER-CONFIRMED-START-LINK-1 (item 341): the order is now read exactly
+    # once, for the product slug of the "Bắt đầu học" link, never for credits.
+    assert world["db"].calls.count(("enrollment_orders", "select")) == 1
     assert "Lượt chấm AI: khoá này không kèm lượt chấm AI" in world["sent"][0]["body"]["text"]
+
+
+# ── ORDER-CONFIRMED-START-LINK-1 (item 341, D-360) ───────────────────────────
+
+
+def test_dispatch_order_confirmed_has_start_link_to_the_bought_course(world):
+    product_id = "0c000000-0000-0000-0000-000000000041"
+    world["db"].tables["enrollment_orders"][0]["product_id"] = product_id
+    world["db"].tables["course_products"] = [{"id": product_id, "slug": "writing-ielts"}]
+    world["outbox"].append(_row("r-start-1", template="order_confirmed",
+                                payload={**PAYLOADS["order_confirmed"], "ai_credits": 0}))
+
+    summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    text = world["sent"][0]["body"]["text"]
+    assert "Bắt đầu học: https://www.averlearning.com/course?product=writing-ielts\n" in text
+    assert text.index("Bắt đầu học:") < text.index("Mở trang đơn đăng ký:")
+    assert "product_slug" not in world["outbox"][0]["payload"]
+
+
+@pytest.mark.parametrize("case", ["no_product", "read_fails"])
+def test_dispatch_order_confirmed_without_slug_sends_without_start_link(world, monkeypatch, caplog, case):
+    if case == "read_fails":
+        def boom(_order_id: str):
+            raise RuntimeError("course_products PostgREST 503")
+        monkeypatch.setattr(le, "fetch_order_product_slug", boom)
+    world["outbox"].append(_row("r-start-2", template="order_confirmed",
+                                payload={**PAYLOADS["order_confirmed"], "ai_credits": 0}))
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    assert (world["outbox"][0]["status"], world["outbox"][0]["attempts"]) == ("sent", 1)
+    text = world["sent"][0]["body"]["text"]
+    assert "Bắt đầu học" not in text
+    assert "Mở trang đơn đăng ký: https://www.averlearning.com/enroll/AVER-7K2QXM" in text
+    if case == "read_fails":
+        assert any("product slug read failed: RuntimeError" in rec.getMessage() for rec in caplog.records)

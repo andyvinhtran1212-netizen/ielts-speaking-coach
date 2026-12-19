@@ -99,7 +99,8 @@ describe('/enroll/[orderCode] screen 2 (awaiting_transfer)', () => {
   it('shows the hold time from pay_by, the email line, the manual block and no QR image', async () => {
     await mount();
     expect(screen.getByRole('heading', { level: 1, name: `Chuyển khoản cho đơn ${CODE}` })).toBeTruthy();
-    expect(screen.getByText(/Thông tin chuyển khoản này cũng đã gửi tới minhanh@x\.test ngay khi tạo đơn/)).toBeTruthy();
+    // Intentional copy change (item 341 ORDER-CONFIRMED-START-LINK-1): no claim the letter has already gone out.
+    expect(screen.getByText('Thông tin chuyển khoản này cũng được gửi tới minhanh@x.test, kèm đường dẫn quay lại trang này.')).toBeTruthy();
     expect(screen.getByText(/Đơn đang được giữ tới 12:00, ngày 25\/11\/2026/)).toBeTruthy();
     expect(screen.getByText(/48 giờ kể từ lúc tạo/)).toBeTruthy();
     expect(screen.getByText(`Ghi đúng nội dung chuyển khoản: ${CODE}`)).toBeTruthy();
@@ -364,6 +365,8 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
     // Intentional D-150 contract update: "Bắt đầu học" now includes `?product=<slug>`.
     expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course?product=writing-6');
     expect(screen.getByRole('link', { name: 'Xem đơn đăng ký của tôi' }).getAttribute('href')).toBe('/account/orders');
+    // Item 341: the confirmation line says where the letter goes, not that it has gone.
+    expect(screen.getByText('Email xác nhận').nextElementSibling?.textContent).toBe('gửi tới minhanh@x.test');
   });
 
   it('D-150: encodes product slug in "Bắt đầu học" href and falls back to /course when slug is missing', async () => {
