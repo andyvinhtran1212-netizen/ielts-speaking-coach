@@ -17627,7 +17627,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
         };
@@ -24257,7 +24257,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
             /** Action */
@@ -24268,9 +24268,9 @@ export interface components {
             /** Open */
             open: components["schemas"]["OverviewAlert"][];
             /** Checked Off */
-            checked_off: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
+            checked_off: ("late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits")[];
             /** Undecided */
-            undecided: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
+            undecided: ("late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits")[];
         };
         /** OverviewAssigned */
         OverviewAssigned: {

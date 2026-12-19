@@ -83,6 +83,8 @@ THRESHOLDS: tuple[Threshold, ...] = (
               "tính theo bài giao của lớp", "bài", 2, 1, 20),
     Threshold("inactive_days", _ATTENTION, "Không hoạt động",
               "từ lần hoạt động gần nhất", "ngày", 7, 1, 90),
+    Threshold("not_started_days", _ATTENTION, "Mua khoá, chưa học",
+              "số ngày từ khi quyền bắt đầu mà chưa mở bài nào", "ngày", 3, 1, 30),
     Threshold("band_drop_tenths", _ATTENTION, "Điểm tụt (Speaking & Writing)",
               "mức giảm trung bình 3 bài gần nhất so với 3 bài trước trong 90 ngày (đơn vị 0,1 band; để trống là tắt)",
               "× 0,1 band", 5, 3, 20, nullable=True),
