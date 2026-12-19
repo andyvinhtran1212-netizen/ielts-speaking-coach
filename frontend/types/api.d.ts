@@ -28114,6 +28114,11 @@ export interface components {
              * @enum {string}
              */
             state: "learning" | "first_day" | "order_pending" | "no_course";
+            /**
+             * Has Class
+             * @default false
+             */
+            has_class: boolean;
             /** Banner */
             banner?: ("expiring" | "expired" | "out_of_credits") | null;
             /** Access */
@@ -28144,7 +28149,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
