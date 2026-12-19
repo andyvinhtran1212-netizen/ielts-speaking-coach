@@ -353,9 +353,20 @@ test('receivedAgainstTuition classifies the typed total; the label and hint are 
 test('openAlertLines: waiting, unsent, failure and hidden cases (OPEN-ALERT-WAITING-COUNT-1)', () => {
   assert.deepEqual(openAlertLines({
     open_alerts_waiting: [{ product_title: 'A', waiting: 2 }, { product_title: 'B', waiting: 1 }],
-    open_alerts_unsent_after_open: [{ product_title: 'C', waiting: 4 }],
+    open_alerts_unsent_after_open: [{ product_title: 'C', unsent: 4, not_queued: 1, pending: 2, failed: 1 }],
     open_alerts_lookup_failed: false,
-  }), { waiting: 'Đang chờ mở: A · 2 người · B · 1 người', unsent: '⚠ C đã mở, chưa gửi thư: 4', failed: false });
+  }), {
+    waiting: 'Đang chờ mở: A · 2 người · B · 1 người',
+    unsent: '⚠ C đã mở, chưa gửi thư: 4 (1 chưa xếp hàng, 2 chờ gửi, 1 lỗi)',
+    failed: false,
+  });
+  // Queued-but-pending mail still shows (HOLD f9a55d2): queued is not sent.
+  assert.equal(openAlertLines({
+    open_alerts_unsent_after_open: [{ product_title: 'C', unsent: 2, not_queued: 0, pending: 2, failed: 0 }],
+  }).unsent, '⚠ C đã mở, chưa gửi thư: 2 (2 chờ gửi)');
+  assert.equal(openAlertLines({
+    open_alerts_unsent_after_open: [{ product_title: 'C', unsent: 0, not_queued: 0, pending: 0, failed: 0 }],
+  }).unsent, null);
   assert.deepEqual(openAlertLines({ open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: true }),
     { waiting: null, unsent: null, failed: true });
   assert.deepEqual(openAlertLines({ open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: false }),

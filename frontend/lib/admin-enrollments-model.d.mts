@@ -72,6 +72,13 @@ export type AdminOrderCountKey =
   | 'expired_late_reported';
 
 export type AdminOpenAlertWaiting = { product_title: string; waiting: number };
+export type AdminOpenAlertUnsent = {
+  product_title: string;
+  unsent: number;
+  not_queued: number;
+  pending: number;
+  failed: number;
+};
 
 /** GET /admin/enrollment-orders/counts. The number fields drive the tab badges. */
 export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
@@ -82,7 +89,7 @@ export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
   today?: Record<string, number> | null;
   today_lookup_failed?: boolean;
   open_alerts_waiting?: AdminOpenAlertWaiting[] | null;
-  open_alerts_unsent_after_open?: AdminOpenAlertWaiting[] | null;
+  open_alerts_unsent_after_open?: AdminOpenAlertUnsent[] | null;
   open_alerts_lookup_failed?: boolean;
 };
 

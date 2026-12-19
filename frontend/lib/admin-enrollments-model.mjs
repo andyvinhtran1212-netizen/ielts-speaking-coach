@@ -383,16 +383,32 @@ function alertGroups(value) {
   return value.filter((g) => g && typeof g.product_title === 'string' && Number.isInteger(g.waiting) && g.waiting > 0);
 }
 
+// Unsent groups count mail that has not reached the inbox: not queued yet,
+// queued but pending in the outbox, or failed/skipped. Queued is not sent.
+function unsentGroups(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((g) => g && typeof g.product_title === 'string' && Number.isInteger(g.unsent) && g.unsent > 0);
+}
+
+function unsentDetail(g) {
+  const parts = [
+    Number.isInteger(g.not_queued) && g.not_queued > 0 ? `${g.not_queued} chưa xếp hàng` : null,
+    Number.isInteger(g.pending) && g.pending > 0 ? `${g.pending} chờ gửi` : null,
+    Number.isInteger(g.failed) && g.failed > 0 ? `${g.failed} lỗi` : null,
+  ].filter(Boolean);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
 export function openAlertLines(counts) {
   if (counts?.open_alerts_lookup_failed === true) return { waiting: null, unsent: null, failed: true };
   const waiting = alertGroups(counts?.open_alerts_waiting);
-  const unsent = alertGroups(counts?.open_alerts_unsent_after_open);
+  const unsent = unsentGroups(counts?.open_alerts_unsent_after_open);
   return {
     waiting: waiting.length
       ? `Đang chờ mở: ${waiting.map((g) => `${g.product_title} · ${g.waiting} người`).join(' · ')}`
       : null,
     unsent: unsent.length
-      ? unsent.map((g) => `⚠ ${g.product_title} đã mở, chưa gửi thư: ${g.waiting}`).join(' · ')
+      ? unsent.map((g) => `⚠ ${g.product_title} đã mở, chưa gửi thư: ${g.unsent}${unsentDetail(g)}`).join(' · ')
       : null,
     failed: false,
   };

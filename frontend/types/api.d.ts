@@ -15951,7 +15951,7 @@ export interface components {
             /** Open Alerts Waiting */
             open_alerts_waiting?: components["schemas"]["AdminOpenAlertWaiting"][] | null;
             /** Open Alerts Unsent After Open */
-            open_alerts_unsent_after_open?: components["schemas"]["AdminOpenAlertWaiting"][] | null;
+            open_alerts_unsent_after_open?: components["schemas"]["AdminOpenAlertUnsent"][] | null;
             /**
              * Open Alerts Lookup Failed
              * @default false
@@ -16416,6 +16416,24 @@ export interface components {
             listening_seconds?: number | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * AdminOpenAlertUnsent
+         * @description An open course whose alert mail has not reached the inbox yet, split by
+         *     where it stands: not queued by the sweep, queued in the outbox and still
+         *     pending, or ended failed/skipped. ``unsent`` is their sum.
+         */
+        AdminOpenAlertUnsent: {
+            /** Product Title */
+            product_title: string;
+            /** Unsent */
+            unsent: number;
+            /** Not Queued */
+            not_queued: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
         };
         /** AdminOpenAlertWaiting */
         AdminOpenAlertWaiting: {

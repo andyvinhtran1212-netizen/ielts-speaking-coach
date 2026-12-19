@@ -2510,11 +2510,11 @@ describe('AdminEnrollments open-alert line', () => {
   it('warns when an open course still has alert mail unsent', async () => {
     await renderWith({
       open_alerts_waiting: [],
-      open_alerts_unsent_after_open: [{ product_title: 'Writing nền tảng', waiting: 3 }],
+      open_alerts_unsent_after_open: [{ product_title: 'Writing nền tảng', unsent: 3, not_queued: 0, pending: 2, failed: 1 }],
       open_alerts_lookup_failed: false,
     });
     const line = await screen.findByTestId('open-alerts-line');
-    expect(within(line).getByText('⚠ Writing nền tảng đã mở, chưa gửi thư: 3')).toBeTruthy();
+    expect(within(line).getByText('⚠ Writing nền tảng đã mở, chưa gửi thư: 3 (2 chờ gửi, 1 lỗi)')).toBeTruthy();
     expect(within(line).queryByText(/Đang chờ mở/)).toBeNull();
   });
 

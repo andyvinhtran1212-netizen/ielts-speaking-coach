@@ -170,6 +170,17 @@ class AdminOpenAlertWaiting(BaseModel):
     waiting: int
 
 
+class AdminOpenAlertUnsent(BaseModel):
+    """An open course whose alert mail has not reached the inbox yet, split by
+    where it stands: not queued by the sweep, queued in the outbox and still
+    pending, or ended failed/skipped. ``unsent`` is their sum."""
+    product_title: str
+    unsent: int
+    not_queued: int
+    pending: int
+    failed: int
+
+
 class AdminEnrollmentOrderCountsResponse(BaseModel):
     awaiting_transfer: int
     transfer_reported: int
@@ -188,7 +199,7 @@ class AdminEnrollmentOrderCountsResponse(BaseModel):
     # per course. None + lookup_failed=False also means migration 394's table
     # is not there yet (the line stays hidden, no standing warning).
     open_alerts_waiting: Optional[list[AdminOpenAlertWaiting]] = None
-    open_alerts_unsent_after_open: Optional[list[AdminOpenAlertWaiting]] = None
+    open_alerts_unsent_after_open: Optional[list[AdminOpenAlertUnsent]] = None
     open_alerts_lookup_failed: bool = False
 
 
@@ -317,32 +328,66 @@ def _alert_product(row: dict) -> Optional[dict]:
 
 
 def _count_open_alerts() -> tuple[list[dict], list[dict]]:
-    """Pending alerts (not notified, not unsubscribed) per public, unarchived
-    course, counted in Python (no RPC/view, 0 migrations). Not open yet →
-    "waiting"; already open → the send job's own condition
-    (394_course_open_alerts.sql:295-296) still has mail to send."""
+    """Alerts per public, unarchived course, counted in Python (no RPC/view,
+    0 migrations).
+
+    * waiting: not notified, not unsubscribed, course not open yet.
+    * unsent after open: the sweep sets ``notified_at`` when it QUEUES the mail
+      (394_course_open_alerts.sql:301-316, ``notify_result='queued'``), so a
+      null ``notified_at`` only means "not queued yet". Mail still on its way
+      or that ended badly is read from ``learner_email_outbox``
+      (template ``course_open_alert``): ``pending`` is not sent yet, ``failed``
+      and ``skipped`` never reached the learner. ``sent`` is the only delivered
+      state; queued is never counted as sent."""
     rows = _paged_rows(
         lambda: supabase_admin.table("course_open_alerts")
-        .select("id, product_id, course_products(title, status, is_public, archived_at)")
+        .select("id, product_id, course_products(slug, title, status, is_public, archived_at)")
         .is_("notified_at", "null")
         .is_("unsubscribed_at", "null")
         .order("id")
     )
     waiting: dict[str, dict] = {}
     unsent: dict[str, dict] = {}
+
+    def unsent_entry(key: str, title: str) -> dict:
+        return unsent.setdefault(key, {"product_title": title, "unsent": 0,
+                                       "not_queued": 0, "pending": 0, "failed": 0})
+
     for row in rows:
         product = _alert_product(row)
         if not product or product.get("is_public") is not True or product.get("archived_at") is not None:
             continue
-        bucket = unsent if product.get("status") == "open" else waiting
+        title = str(product.get("title") or "")
+        if product.get("status") == "open":
+            unsent_entry(str(product.get("slug") or row.get("product_id") or ""), title)["not_queued"] += 1
+            continue
         key = str(row.get("product_id") or "")
-        entry = bucket.setdefault(key, {"product_title": str(product.get("title") or ""), "waiting": 0})
+        entry = waiting.setdefault(key, {"product_title": title, "waiting": 0})
         entry["waiting"] += 1
 
-    def ordered(groups: dict[str, dict]) -> list[dict]:
-        return sorted(groups.values(), key=lambda g: (-g["waiting"], g["product_title"]))
+    mails = _paged_rows(
+        lambda: supabase_admin.table("learner_email_outbox")
+        .select("id, status, payload")
+        .eq("template", "course_open_alert")
+        .neq("status", "sent")
+        .order("id")
+    )
+    for mail in mails:
+        status = mail.get("status")
+        bucket = "pending" if status == "pending" else "failed" if status in ("failed", "skipped") else None
+        if bucket is None:
+            continue
+        payload = mail.get("payload") if isinstance(mail.get("payload"), dict) else {}
+        title = str(payload.get("product_title") or "")
+        unsent_entry(str(payload.get("product_slug") or title), title)[bucket] += 1
 
-    return ordered(waiting), ordered(unsent)
+    for entry in unsent.values():
+        entry["unsent"] = entry["not_queued"] + entry["pending"] + entry["failed"]
+
+    return (
+        sorted(waiting.values(), key=lambda g: (-g["waiting"], g["product_title"])),
+        sorted(unsent.values(), key=lambda g: (-g["unsent"], g["product_title"])),
+    )
 
 
 def _count_orders_overdue(now: datetime) -> int:

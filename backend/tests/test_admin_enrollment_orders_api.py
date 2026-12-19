@@ -819,8 +819,16 @@ def test_counts_today_summary_received_missing_open_and_multipage_sum(client, wo
 # ── OPEN-ALERT-WAITING-COUNT-1 (D-332): "Báo cho tôi khi mở" counts ─────────────
 
 
-def _course(title, *, status="closed", is_public=True, archived_at=None):
-    return {"title": title, "status": status, "is_public": is_public, "archived_at": archived_at}
+def _course(title, *, status="closed", is_public=True, archived_at=None, slug=None):
+    return {"slug": slug or title.lower().replace(" ", "-"), "title": title, "status": status,
+            "is_public": is_public, "archived_at": archived_at}
+
+
+def _alert_mail(mail_id, title, status, *, slug=None, error=None):
+    return {"id": mail_id, "template": "course_open_alert", "dedupe_key": f"open_alert:{mail_id}",
+            "to_email": f"{mail_id}@example.com", "status": status, "last_error_code": error,
+            "payload": {"alert_id": mail_id, "product_slug": slug or title.lower().replace(" ", "-"),
+                        "product_title": title, "unsubscribe_token": "t"}}
 
 
 def _alert(alert_id, product_id, course, *, notified_at=None, unsubscribed_at=None):
@@ -858,7 +866,71 @@ def test_open_alerts_of_an_open_course_are_unsent_not_waiting(client, world):
         {"product_title": "Speaking 7.0", "waiting": 2},
         {"product_title": "Reading 6.0", "waiting": 1},
     ]
-    assert counts["open_alerts_unsent_after_open"] == [{"product_title": "Writing nền tảng", "waiting": 1}]
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 1, "not_queued": 1, "pending": 0, "failed": 0},
+    ]
+
+
+def test_open_alerts_queued_mail_still_counts_until_the_outbox_sends_it(client, world):
+    """HOLD f9a55d2: the sweep sets notified_at when it QUEUES the mail, so an
+    opened course whose alerts are all queued but pending/failed/skipped in the
+    outbox must still show as unsent. Only status 'sent' counts as delivered."""
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a3", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a4", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "pending"),
+        _alert_mail("a2", "Writing nền tảng", "failed", error="provider_5xx"),
+        _alert_mail("a3", "Writing nền tảng", "skipped", error="no_sender"),
+        _alert_mail("a4", "Writing nền tảng", "sent"),
+        # An order mail never counts here.
+        {"id": "o1", "template": "order_created", "dedupe_key": "order:x:created", "status": "failed",
+         "payload": {"order_code": "AVER-XXXXXX"}},
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 3, "not_queued": 0, "pending": 1, "failed": 2},
+    ]
+    assert "a1@example.com" not in str(counts)
+
+
+def test_open_alerts_all_sent_shows_no_unsent_line(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", opened, notified_at=NOW.isoformat())]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "sent")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_not_queued_and_outbox_merge_per_course(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a2", "Writing nền tảng", "pending"),
+        _alert_mail("b1", "Speaking 7.0", "failed"),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 1, "pending": 1, "failed": 0},
+        {"product_title": "Speaking 7.0", "unsent": 1, "not_queued": 0, "pending": 0, "failed": 1},
+    ]
+
+
+def test_open_alerts_outbox_read_failure_is_isolated(client, world):
+    world["db"].broken.add("learner_email_outbox")
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
 
 
 def test_open_alerts_skip_archived_and_hidden_courses(client, world):
