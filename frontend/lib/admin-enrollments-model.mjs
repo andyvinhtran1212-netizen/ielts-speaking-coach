@@ -46,7 +46,15 @@ export function orderStatusLabel(status) {
   return ORDER_STATUS_LABELS[status] || String(status || '—');
 }
 
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): the webhook confirms with actor 'system'
+// and note "Tự xác nhận qua SePay giao dịch <id>" (phiếu VietQR/SePay 1.2).
+export const SEPAY_CONFIRM_NOTE_PREFIX = 'Tự xác nhận qua SePay';
+
 export function orderEventLabel(action, event = null) {
+  if (action === 'confirm' && event?.actor_kind === 'system'
+      && typeof event?.note === 'string' && event.note.startsWith(SEPAY_CONFIRM_NOTE_PREFIX)) {
+    return SEPAY_CONFIRM_NOTE_PREFIX;
+  }
   if (action === 'report_transfer' && event?.from_status === 'expired') {
     return 'Học viên báo chuyển sau hạn';
   }
@@ -373,4 +381,41 @@ export function isOrderActionConfirmed(submission, previous, fresh) {
   }
 
   return false;
+}
+
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): "Tiền vào chưa khớp (30 ngày)".
+export const BANK_OUTCOME_LABELS = Object.freeze({
+  amount_mismatch: 'Số tiền khác học phí',
+  no_code: 'Không thấy mã đơn',
+  multi_code: 'Có nhiều mã đơn',
+  order_not_waiting: 'Đơn không ở trạng thái chờ tiền',
+  order_needs_info: 'Đơn đang chờ bổ sung',
+  rpc_refused: 'Hệ thống từ chối xác nhận',
+  processing: 'Đang xử lý',
+});
+
+export const BANK_STUCK_LABEL = 'Chưa xử lý xong';
+
+export function bankOutcomeLabel(item) {
+  if (!item) return '—';
+  if (item.outcome === 'processing' && item.stuck === true) return BANK_STUCK_LABEL;
+  return BANK_OUTCOME_LABELS[item.outcome] || String(item.outcome || '—');
+}
+
+export function bankEventRows(items) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((item) => item && typeof item.id === 'string')
+    .map((item) => ({
+      id: item.id,
+      label: bankOutcomeLabel(item),
+      stuck: item.outcome === 'processing' && item.stuck === true,
+      amount: formatAdminVnd(item.amount_vnd),
+      at: formatAdminDateTime(item.transaction_at || item.received_at),
+      orderCode: typeof item.order_code === 'string' && item.order_code ? item.order_code : null,
+      orderId: typeof item.order_id === 'string' && item.order_id ? item.order_id : null,
+      rpcError: item.outcome === 'rpc_refused' && typeof item.rpc_error === 'string' ? item.rpc_error : null,
+      content: typeof item.order_code === 'string' && item.order_code && typeof item.content === 'string'
+        ? item.content : null,
+    }));
 }

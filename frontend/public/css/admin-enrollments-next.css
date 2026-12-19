@@ -259,3 +259,42 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
     min-height: 44px;
   }
 }
+
+/* SEPAY-UNMATCHED-ADMIN-1 (mục 319): "Tiền vào chưa khớp (30 ngày)". */
+.eo-bank {
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  padding: var(--av-space-3);
+  margin-bottom: var(--av-space-3);
+  display: grid;
+  gap: var(--av-space-2);
+}
+
+.eo-bank__title {
+  font-size: var(--av-fs-base);
+  font-weight: var(--av-fw-semibold);
+  margin: 0;
+}
+
+.eo-bank__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--av-space-2);
+}
+
+.eo-bank__row {
+  display: grid;
+  gap: var(--av-space-1);
+  justify-items: start;
+}
+
+.eo-bank__stuck,
+.eo-bank__error {
+  color: var(--av-error);
+}
+
+.eo-bank__error {
+  margin: 0;
+}

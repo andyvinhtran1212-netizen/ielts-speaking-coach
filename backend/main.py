@@ -48,6 +48,7 @@ from routers.me_access import router as me_access_router
 from routers.enrollment import router as enrollment_router
 from routers.account_data import router as account_data_router
 from routers.admin_commerce import router as admin_commerce_router
+from routers.admin_bank_webhook import router as admin_bank_webhook_router
 from routers.questions import router as questions_router
 from routers.grading import router as grading_router
 from routers.tts import router as tts_router
@@ -321,6 +322,7 @@ app.include_router(cohorts_router)
 app.include_router(cohorts_instructor_router)
 app.include_router(admin_courses_router)
 app.include_router(admin_commerce_router)
+app.include_router(admin_bank_webhook_router)
 app.include_router(admin_class_lessons_router)
 app.include_router(admin_course_lessons_router)
 app.include_router(admin_class_assignments_router)

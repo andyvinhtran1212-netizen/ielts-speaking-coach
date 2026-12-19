@@ -9,6 +9,7 @@ import {
   confirmEnrollmentOrder,
   getEnrollmentOrder,
   getOrderCounts,
+  getUnmatchedBankEvents,
   listEnrollmentOrders,
   requestOrderInfo,
 } from '@/lib/admin-enrollments-api';
@@ -19,6 +20,7 @@ import {
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrdersQuery,
+  bankEventRows,
   belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
@@ -36,6 +38,7 @@ import {
   validateConfirmDraft,
   validateRequestInfoDraft,
   type AdminOrderCounts,
+  type BankEventRow,
   type AdminOrderDetail,
   type AdminOrderView,
   type SubmittedOrderAction,
@@ -1056,6 +1059,8 @@ export function AdminEnrollments() {
         }
       />
 
+      <BankUnmatched ready={apiReady} onOpenOrder={selectOrder} />
+
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
           const isActive = filterKey === tab.key;
@@ -1583,5 +1588,73 @@ export function AdminEnrollments() {
         </Field>
       </Dialog>
     </div>
+  );
+}
+
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): transfers the SePay webhook could not
+// confirm by itself, for manual handling. Read only. A failed read shows its
+// own sentence, never an empty table.
+function BankUnmatched({ ready, onOpenOrder }: { ready: boolean; onOpenOrder: (orderId: string) => void }) {
+  const [rows, setRows] = useState<BankEventRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    setFailed(false);
+    setRows(null);
+    getUnmatchedBankEvents(controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted) setRows(bankEventRows(items));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [ready, reload]);
+
+  return (
+    <section className="eo-bank" aria-label="Tiền vào chưa khớp (30 ngày)" data-testid="bank-unmatched">
+      <h2 className="eo-bank__title">Tiền vào chưa khớp (30 ngày)</h2>
+      {failed ? (
+        <p role="alert" className="eo-bank__error">
+          Chưa đọc được nhật ký tiền vào.{' '}
+          <button type="button" className="adm-btn-secondary eo-compact-action" onClick={() => setReload((n) => n + 1)}>
+            Tải lại nhật ký
+          </button>
+        </p>
+      ) : rows === null ? (
+        <p className="eo-muted">Đang tải…</p>
+      ) : rows.length === 0 ? (
+        <p className="eo-muted">Không có tiền vào chưa khớp.</p>
+      ) : (
+        <ul className="eo-bank__list">
+          {rows.map((row) => (
+            <li key={row.id} className="eo-bank__row">
+              <div className="eo-events__meta">
+                <strong className={row.stuck ? 'eo-bank__stuck' : undefined}>{row.label}</strong>
+                <span>{row.at}</span>
+              </div>
+              <div className="eo-sub">
+                {row.amount}
+                {row.orderCode ? ` · ${row.orderCode}` : ''}
+                {row.rpcError ? ` · ${row.rpcError}` : ''}
+              </div>
+              {row.content ? <div className="eo-sub">Nội dung: {row.content}</div> : null}
+              {row.orderId ? (
+                <button
+                  type="button"
+                  className="adm-btn-secondary eo-compact-action"
+                  onClick={() => onOpenOrder(row.orderId as string)}
+                >
+                  Mở đơn
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

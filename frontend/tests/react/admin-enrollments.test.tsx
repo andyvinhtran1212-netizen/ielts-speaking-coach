@@ -83,6 +83,7 @@ const ORDER_3_ID = '33333333-3333-4333-8333-333333333333';
 
 let countsState: AdminOrderCounts;
 let detailsById: Record<string, AdminOrderDetail>;
+let bankEventsAnswer: () => Promise<unknown>;
 const api = { getWith: vi.fn(), post: vi.fn() };
 
 // ORDER-RECEIVED-TOTAL-LABEL-1: the confirm box now requires the total received.
@@ -100,6 +101,7 @@ function filterButton(pattern: RegExp): HTMLElement {
 }
 
 beforeEach(() => {
+  bankEventsAnswer = () => Promise.resolve({ items: [] });
   countsState = {
     transfer_reported: 2,
     needs_info: 1,
@@ -128,6 +130,9 @@ beforeEach(() => {
   api.getWith.mockReset().mockImplementation((path: string) => {
     if (path === '/admin/enrollment-orders/counts') {
       return Promise.resolve({ ...countsState });
+    }
+    if (path === '/admin/bank-webhook-events?outcome=unmatched') {
+      return bankEventsAnswer();
     }
     if (path.startsWith('/admin/enrollment-orders?')) {
       const qs = new URLSearchParams(path.split('?')[1] ?? '');
@@ -2481,3 +2486,67 @@ describe('AdminEnrollments: tổng số tiền đã nhận (ORDER-RECEIVED-TOTAL
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+// SEPAY-UNMATCHED-ADMIN-1: money that arrived but did not confirm an order.
+describe('AdminEnrollments bank unmatched block', () => {
+  const event = (over: Record<string, unknown>) => ({
+    id: 'ev-1',
+    received_at: '2026-12-19T03:00:00Z',
+    transaction_at: '2026-12-19T02:59:00Z',
+    amount_vnd: 90000,
+    order_code: null,
+    order_id: null,
+    outcome: 'no_code',
+    rpc_error: null,
+    content: null,
+    stuck: false,
+    ...over,
+  });
+
+  it('lists unmatched money with plain labels; "Mở đơn" opens that order', async () => {
+    bankEventsAnswer = () => Promise.resolve({
+      items: [
+        event({ id: 'ev-1', outcome: 'amount_mismatch', order_code: 'AVER-AB12CD', order_id: ORDER_1_ID, content: 'AVER-AB12CD chuyen tien' }),
+        event({ id: 'ev-2', outcome: 'no_code' }),
+        event({ id: 'ev-3', outcome: 'processing', stuck: true }),
+      ],
+    });
+    render(<AdminEnrollments />);
+    const block = await screen.findByTestId('bank-unmatched');
+    expect(await within(block).findByText('Số tiền khác học phí')).toBeTruthy();
+    expect(within(block).getByText('Không thấy mã đơn')).toBeTruthy();
+    expect(within(block).getByText('Chưa xử lý xong')).toBeTruthy();
+    expect(within(block).getByText(/Nội dung: AVER-AB12CD chuyen tien/)).toBeTruthy();
+    const open = within(block).getAllByRole('button', { name: 'Mở đơn' });
+    expect(open).toHaveLength(1);
+    fireEvent.click(open[0]);
+    await waitFor(() => {
+      expect(api.getWith.mock.calls.some(([path]) => String(path).startsWith(`/admin/enrollment-orders/${ORDER_1_ID}`))).toBe(true);
+    });
+  });
+
+  it('says so when nothing is unmatched', async () => {
+    render(<AdminEnrollments />);
+    const block = await screen.findByTestId('bank-unmatched');
+    expect(await within(block).findByText('Không có tiền vào chưa khớp.')).toBeTruthy();
+    expect(within(block).queryByRole('list')).toBeNull();
+  });
+
+  it('a read failure shows an alert, not an empty list, and can reload', async () => {
+    let calls = 0;
+    bankEventsAnswer = () => {
+      calls += 1;
+      return calls === 1
+        ? Promise.reject(Object.assign(new Error('503'), { status: 503 }))
+        : Promise.resolve({ items: [event({ id: 'ev-9', outcome: 'multi_code' })] });
+    };
+    render(<AdminEnrollments />);
+    const block = await screen.findByTestId('bank-unmatched');
+    const alert = await within(block).findByRole('alert');
+    expect(alert.textContent).toContain('Chưa đọc được nhật ký tiền vào.');
+    expect(within(block).queryByText('Không có tiền vào chưa khớp.')).toBeNull();
+    fireEvent.click(within(block).getByRole('button', { name: 'Tải lại nhật ký' }));
+    expect(await within(block).findByText('Có nhiều mã đơn')).toBeTruthy();
+  });
+});
+

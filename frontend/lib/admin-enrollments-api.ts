@@ -2,6 +2,7 @@ import 'client-only';
 
 import { getBrowserJson, getBrowserJsonAt, postBrowserJsonAt } from '@/lib/browser-api';
 import type {
+  AdminBankEvent,
   AdminOrderCounts,
   AdminOrderDetail,
   AdminOrderView,
@@ -79,4 +80,16 @@ export async function cancelEnrollmentOrder(orderId: string, body: CancelBody) {
     body,
   );
   return requireObjectPayload<Record<string, unknown>>(payload, 'kết quả huỷ đơn');
+}
+
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): bank transfers the webhook could not
+// confirm. A 503 means the log could not be read; never treat it as empty.
+export async function getUnmatchedBankEvents(signal?: AbortSignal): Promise<AdminBankEvent[]> {
+  const query = new URLSearchParams({ outcome: 'unmatched' });
+  const payload = await getBrowserJson('/admin/bank-webhook-events', query, signal);
+  const data = requireObjectPayload<{ items?: unknown }>(payload, 'nhật ký tiền vào');
+  if (!Array.isArray(data.items)) {
+    throw new Error('Phản hồi nhật ký tiền vào không đúng định dạng.');
+  }
+  return data.items as AdminBankEvent[];
 }

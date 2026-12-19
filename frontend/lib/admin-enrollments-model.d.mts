@@ -139,3 +139,32 @@ export function isOrderActionConfirmed(
     | null
     | undefined,
 ): boolean;
+
+export const SEPAY_CONFIRM_NOTE_PREFIX: string;
+export type AdminBankEvent = {
+  id: string;
+  received_at?: string | null;
+  transaction_at?: string | null;
+  amount_vnd?: number | null;
+  order_code?: string | null;
+  order_id?: string | null;
+  outcome: string;
+  rpc_error?: string | null;
+  content?: string | null;
+  stuck?: boolean;
+};
+export type BankEventRow = {
+  id: string;
+  label: string;
+  stuck: boolean;
+  amount: string;
+  at: string;
+  orderCode: string | null;
+  orderId: string | null;
+  rpcError: string | null;
+  content: string | null;
+};
+export const BANK_OUTCOME_LABELS: Readonly<Record<string, string>>;
+export const BANK_STUCK_LABEL: string;
+export function bankOutcomeLabel(item: AdminBankEvent | null | undefined): string;
+export function bankEventRows(items: unknown): BankEventRow[];
