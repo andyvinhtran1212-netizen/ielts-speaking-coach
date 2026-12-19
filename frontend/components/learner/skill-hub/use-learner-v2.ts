@@ -4,7 +4,7 @@
 // shared `/auth/me` profile that `aver-chrome` loads. `pending` until that
 // profile is known, so a caller can keep the old tree (or wait) instead of
 // guessing. Mirrors `home-tree-switch.tsx` (T14).
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth, type AuthStatus } from '@/lib/auth/auth-provider';
@@ -90,33 +90,33 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
   const { status } = useAuth();
   const { state, accountId } = useLearnerV2();
   const hint = useEffectiveLearnerV2Hint(accountId, status);
-  const [timedOut, setTimedOut] = useState(false);
-  const [authBlocked, setAuthBlocked] = useState(false);
-  const prevAccountIdRef = useRef<string | null>(null);
+  // One wait budget per account turn. `initial-loading` → first account keeps
+  // the same turn (one bounded 4 s ceiling across boot); leaving a signed-in
+  // account (A → B, A → signed-out/loading) starts a new turn synchronously,
+  // so A's timer or A's 401 can never end B's wait.
+  const [turn, setTurn] = useState<{ owner: string | null; epoch: number }>({ owner: accountId, epoch: 0 });
+  if (accountId !== turn.owner) {
+    setTurn({ owner: accountId, epoch: turn.owner !== null ? turn.epoch + 1 : turn.epoch });
+  }
+  const epoch = accountId !== turn.owner && turn.owner !== null ? turn.epoch + 1 : turn.epoch;
+  const [timedOutTurn, setTimedOutTurn] = useState<number | null>(null);
+  const [blockedTurn, setBlockedTurn] = useState<number | null>(null);
+  const timedOut = timedOutTurn === epoch;
+  const authBlocked = blockedTurn === epoch;
 
   const shouldWait = state === 'pending' && hint === 'on' && !forceClassic && (Boolean(accountId) || status === 'initial-loading');
 
   useEffect(() => {
-    const prev = prevAccountIdRef.current;
-    prevAccountIdRef.current = accountId;
-    if (prev && accountId !== prev) {
-      setTimedOut(false);
-      setAuthBlocked(false);
-    }
-  }, [accountId]);
-
-  // Intentionally omits `accountId` so initial-loading and /auth/me share one bounded 4s ceiling.
-  useEffect(() => {
     if (!shouldWait || authBlocked) return undefined;
-    const timer = window.setTimeout(() => setTimedOut(true), LEARNER_V2_HINT_WAIT_MS);
+    const timer = window.setTimeout(() => setTimedOutTurn(epoch), LEARNER_V2_HINT_WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [shouldWait, authBlocked]);
+  }, [shouldWait, authBlocked, epoch]);
 
   useEffect(() => {
     if (!shouldWait || !accountId) return undefined;
     const abort = new AbortController();
     const fallBackClassic = () => {
-      if (!abort.signal.aborted) setTimedOut(true);
+      if (!abort.signal.aborted) setTimedOutTurn(epoch);
     };
     void (async () => {
       const ready = await whenGlobalReady(
@@ -166,7 +166,7 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
       // 401/403 rejections already triggered api.js/AuthProvider redirect or displacement notice:
       // keep the loading screen instead of flashing the classic page.
       if (record?.status === 401 || record?.status === 403) {
-        setAuthBlocked(true);
+        setBlockedTurn(epoch);
         return;
       }
       if (!record?.ok || !record.payload || typeof record.payload !== 'object') {
@@ -177,13 +177,13 @@ export function useLearnerV2HintWait(forceClassic: boolean): {
     })().catch((err) => {
       const status = (err as { status?: unknown } | null)?.status;
       if (status === 401 || status === 403) {
-        if (!abort.signal.aborted) setAuthBlocked(true);
+        if (!abort.signal.aborted) setBlockedTurn(epoch);
         return;
       }
       fallBackClassic();
     });
     return () => abort.abort();
-  }, [shouldWait, accountId]);
+  }, [shouldWait, accountId, epoch]);
 
   return { state, accountId, waiting: shouldWait && (!timedOut || authBlocked) };
 }

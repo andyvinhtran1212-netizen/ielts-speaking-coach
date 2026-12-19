@@ -186,7 +186,7 @@ it('(7) ?classic: no waiting, the old tree straight away', async () => {
   expect(authMeCalls).toEqual([]);
 });
 
-it('(8) account change resets the timeout and follows the new account\'s hint', async () => {
+it('(8) account change starts a new 4-second wait for the new account and follows its hint', async () => {
   vi.useFakeTimers();
   remember('learner-1', '1');
   remember('learner-2', '1');
@@ -196,18 +196,75 @@ it('(8) account change resets the timeout and follows the new account\'s hint', 
   await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_HINT_WAIT_MS + 10); });
   expect(screen.getByText(LEGACY)).toBeTruthy(); // learner-1 timed out
 
+  // A → B after A fell back: B gets its own full wait, then falls back too.
   signIn('learner-2');
   view.rerender(<Home />);
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-  expect(screen.getByRole('status').textContent).toContain(OPENING); // fresh wait for learner-2
+  expect(screen.getByRole('status').textContent).toContain(OPENING);
   expect(screen.queryByText(LEGACY)).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_HINT_WAIT_MS - 100); });
+  expect(screen.getByRole('status').textContent).toContain(OPENING);
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  expect(screen.getByText(LEGACY)).toBeTruthy();
 
-  answers['learner-2'] = profile('learner-2', false);
+  // A switch in the middle of a wait does not inherit the old timer.
+  signIn('learner-1');
+  view.rerender(<Home />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); }); // learner-1 waits 3 s
+  signIn('learner-2');
+  view.rerender(<Home />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); }); // learner-1's timer would have fired at 1 s
+  expect(screen.getByRole('status').textContent).toContain(OPENING);
+  await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_HINT_WAIT_MS - 2000 + 10); });
+  expect(screen.getByText(LEGACY)).toBeTruthy();
+
+  // An account with no hint: as before.
   signIn('learner-3');
   view.rerender(<Home />);
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-  expect(screen.getByText(LEGACY)).toBeTruthy(); // learner-3 has no hint: as before
+  expect(screen.getByText(LEGACY)).toBeTruthy();
   expect(hint('learner-3')).toBeNull();
+});
+
+it('(8b) "on" arriving after the fallback but before the network gives up still opens Today, with no second read', async () => {
+  vi.useFakeTimers();
+  remember('learner-1', '1');
+  let release!: (value: unknown) => void;
+  (window.api.getWith as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+    if (path !== '/auth/me') return Promise.resolve({});
+    authMeCalls.push(auth.user?.id ?? '');
+    return new Promise((resolve) => { release = resolve; });
+  });
+  render(<Home />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(LEARNER_V2_HINT_WAIT_MS + 10); });
+  expect(screen.getByText(LEGACY)).toBeTruthy();
+  await act(async () => { release(profile('learner-1', true)); await vi.advanceTimersByTimeAsync(10); });
+  expect(screen.getByText('today for learner-1')).toBeTruthy();
+  expect(authMeCalls).toEqual(['learner-1']);
+});
+
+it('(8c) the previous account\'s late answer never changes the new account\'s screen', async () => {
+  remember('learner-1', '1');
+  remember('learner-2', '1');
+  const pending: Record<string, (value: unknown) => void> = {};
+  (window.api.getWith as ReturnType<typeof vi.fn>).mockImplementation((path: string) => {
+    if (path !== '/auth/me') return Promise.resolve({});
+    const who = auth.user?.id ?? '';
+    authMeCalls.push(who);
+    return new Promise((resolve) => { pending[who] = resolve; });
+  });
+  const view = render(<Home />);
+  await waitFor(() => expect(authMeCalls).toEqual(['learner-1']));
+  signIn('learner-2');
+  view.rerender(<Home />);
+  await waitFor(() => expect(authMeCalls).toEqual(['learner-1', 'learner-2']));
+  await act(async () => { pending['learner-1'](profile('learner-1', true)); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  expect(screen.getByRole('status').textContent).toContain(OPENING);
+  expect(screen.queryByText(/today for/)).toBeNull();
+  await act(async () => { pending['learner-2'](profile('learner-2', false)); });
+  expect(await screen.findByText(LEGACY)).toBeTruthy();
+  expect(hint('learner-2')).toBe('0');
 });
 
 it('(9) while waiting, /auth/me is read exactly once', async () => {
