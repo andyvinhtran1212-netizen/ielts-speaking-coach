@@ -59,4 +59,56 @@ describe('help search model', () => {
     assert.equal(item.href, undefined);
     assert.equal(item.link, undefined);
   });
+
+  const byId = (id) => HELP_GROUPS.flatMap((g) => g.items).find((it) => it.id === id);
+
+  test('het-luot defers credit expiry to the course page, no fixed day count (HELP-CREDIT-EXPIRY-COPY-1)', () => {
+    const item = byId('het-luot');
+    assert.ok(item);
+    assert.match(item.a, /hết hiệu lực theo hạn dùng lượt ghi ở trang khoá \(không muộn hơn ngày khoá hết hạn\)/);
+    assert.doesNotMatch(item.a, /hết hiệu lực khi khoá hết hạn/);
+    assert.doesNotMatch(item.a, /\d+\s*ngày/);
+    assert.match(item.a, /Học viên lớp offline: liên hệ giáo viên/);
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+
+  test('dang-ky-khoa-online matches the real order page: no VietQR, no email promise (HELP-BUYER-FAQ-1)', () => {
+    const item = byId('dang-ky-khoa-online');
+    assert.ok(item);
+    assert.doesNotMatch(item.a, /VietQR/);
+    assert.doesNotMatch(item.a, /email khi khoá mở/);
+    assert.match(item.a, /số tài khoản, số tiền và mã đơn hiện trên trang đơn \(mỗi dòng có nút Sao chép\)/);
+    // Review on #3375: Today does not always show a newly opened course, so the
+    // order page is the one place promised to show it.
+    assert.match(item.a, /trang đơn hiện khoá đã mở khi admin xác nhận xong/);
+    assert.doesNotMatch(item.a, /Hôm nay/);
+    assert.equal(item.href, '/courses');
+  });
+
+  test('chon-khoa-theo-trinh-do points to /courses with no band promise (HELP-BUYER-FAQ-1)', () => {
+    const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+    const ids = group.items.map((it) => it.id);
+    assert.equal(ids.indexOf('chon-khoa-theo-trinh-do'), ids.indexOf('dang-ky-khoa-online') + 1);
+    const item = byId('chon-khoa-theo-trinh-do');
+    assert.equal(item.q, 'Khoá nào hợp với trình độ của tôi?');
+    assert.equal(item.href, '/courses');
+    assert.match(item.a, /mục tiêu/);
+    assert.doesNotMatch(item.a, /Trình độ đầu ra|trình độ đầu ra/);
+    assert.doesNotMatch(item.a, /\b[4-9](\.[05])?\b/);
+    assert.doesNotMatch(item.a, /cam kết|đảm bảo/i);
+    const { groups } = filterHelp(HELP_GROUPS, 'trình độ');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'chon-khoa-theo-trinh-do')));
+  });
+
+  test('hoc-vien-lop-co-can-mua tells class learners no purchase is needed, no discount (HELP-CLASS-NO-PURCHASE-1)', () => {
+    const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+    const item = group.items.find((it) => it.id === 'hoc-vien-lop-co-can-mua');
+    assert.ok(item);
+    assert.equal(item.q, 'Tôi học lớp của Aver, có cần mua khoá online không?');
+    assert.equal(item.a, 'Học viên lớp học bằng mã lớp, không cần đăng ký khoá online; muốn học thêm khoá online thì đăng ký như mọi người.');
+    assert.doesNotMatch(`${item.q} ${item.a}`, /ưu đãi|giảm/i);
+    const { groups } = filterHelp(HELP_GROUPS, 'mã lớp');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'hoc-vien-lop-co-can-mua')));
+  });
 });
