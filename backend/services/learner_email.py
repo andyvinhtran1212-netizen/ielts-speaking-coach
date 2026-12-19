@@ -46,6 +46,7 @@ from urllib.parse import quote
 
 from config import settings
 from database import supabase_admin
+from services import course_expiry_mail
 from services import enrollment_orders as orders
 from services import entitlements as ent
 from services.owner_alerts import (
@@ -237,6 +238,26 @@ def _open_alert_fields(payload: dict) -> dict:
     return {"course_link_line": f"\nTrang khoá: {page}\n", "unsubscribe_line": unsubscribe}
 
 
+def _course_expiring_fields(payload: dict) -> dict:
+    """COURSE-EXPIRING-EMAIL-1: the exact end time, a credits line only when
+    the credits end on another day, and the course page to enrol again. No
+    promise of an extension or refund."""
+    expires_at = vn_time(payload.get("expires_at")) or ""
+    expires_on = vn_date(payload.get("expires_at")) or ""
+    credits_on = vn_date(payload.get("credits_expire_at")) or ""
+    credits_at = vn_time(payload.get("credits_expire_at")) or ""
+    credits_line = ""
+    if credits_on and credits_at and credits_on != expires_on:
+        credits_line = f"\nLượt chấm AI của khoá dùng được tới {credits_at}.\n"
+    base, slug = _site_base(), str(payload.get("product_slug") or "")
+    renew_line = ""
+    if base and slug:
+        renew_line = f"\nMuốn học tiếp sau ngày này: đăng ký lại tại {base}/courses/{quote(slug, safe='')}\n"
+    lead = "còn dưới 1 ngày" if payload.get("mark") == "1d" else "còn dưới 7 ngày"
+    return {"expires_at": expires_at, "time_left": lead,
+            "credits_expiry_line": credits_line, "renew_line": renew_line}
+
+
 def template_fields(template: str, payload: dict, user: dict) -> dict:
     name = (user.get("display_name") or "").strip()
     fields = {
@@ -274,6 +295,8 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
             fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":
         fields.update(_open_alert_fields(payload))
+    elif template == "course_expiring":
+        fields.update(_course_expiring_fields(payload))
     return fields
 
 
@@ -467,6 +490,8 @@ def still_wanted(row: dict, now: datetime) -> bool:
         state = fetch_order_state(str(payload.get("order_id") or ""))
         pay_by = ent.parse_ts((state or {}).get("pay_by"))
         return bool(state) and state.get("status") == "awaiting_transfer" and pay_by is not None and pay_by > now
+    if row.get("template") == "course_expiring":
+        return course_expiry_mail.still_wanted(payload, now)
     return True
 
 
