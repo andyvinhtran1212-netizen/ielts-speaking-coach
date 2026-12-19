@@ -18,7 +18,6 @@ import {
   ADMIN_GRADE_SECTIONS,
   ADMIN_GRADE_TABS,
   ANALYSIS_CARD_SECTIONS,
-  ANALYSIS_SUGGESTION_FIELDS,
   CRITERION_BAND_SLOTS,
   REGRADE_LEVELS,
   adminGradeActionState,
@@ -102,7 +101,7 @@ type ConfirmAction =
   | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
-const ANALYSIS_PENDING_WARNING = 'Mục Coherence / Idea Development đang sửa (thẻ hoặc JSON) còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
+const ANALYSIS_PENDING_WARNING = 'Mục đang sửa (thẻ, khung hoặc JSON) còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
 const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
@@ -296,6 +295,7 @@ function CriterionTextFields({
 }
 
 type AnalysisCardEntry = ReturnType<typeof createAnalysisCardEntries>[number] & { error?: string };
+type AnalysisCardField = { key: string; label: string; kind: 'text' | 'lines'; required?: boolean; requiredOnEdit?: boolean };
 type AnalysisCardInlineEdit = { id: number; values: Record<string, string>; error: string };
 
 // WR-GRADE-COHERENCE-IDEA-CARDS-1: one card per Coherence / Idea Development
@@ -313,16 +313,16 @@ function AnalysisCardsEditor({
   value: unknown;
   onSave: (next: unknown) => void;
   onCancel: () => void;
-  onSwitchJson: (activeItems: unknown[]) => void;
+  onSwitchJson: (current: unknown) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const config = ANALYSIS_CARD_SECTIONS[sectionKey as keyof typeof ANALYSIS_CARD_SECTIONS];
-  const [entries, setEntries] = useState<AnalysisCardEntry[]>(() => createAnalysisCardEntries(value));
+  const [entries, setEntries] = useState<AnalysisCardEntry[]>(() => createAnalysisCardEntries(value, sectionKey));
   const [cardEdit, setCardEdit] = useState<AnalysisCardInlineEdit | null>(null);
   const [error, setError] = useState('');
   const dirty = cardEdit !== null
     || entries.some((entry) => entry.removed)
-    || JSON.stringify(entries.map((entry) => entry.data)) !== JSON.stringify(Array.isArray(value) ? value : []);
+    || JSON.stringify(collectAnalysisCards(value, entries, sectionKey)) !== JSON.stringify(value);
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
 
@@ -366,29 +366,30 @@ function AnalysisCardsEditor({
       return entry.error ? { ...entry, error: undefined } : entry;
     });
     if (firstError) { setEntries(checked); setError(firstError); return; }
-    onSave(collectAnalysisCards(value, checked));
+    onSave(collectAnalysisCards(value, checked, sectionKey));
   };
   const switchJson = () => {
     const resolved = applyInlineEdit();
     if (!resolved) return;
-    onSwitchJson(resolved.filter((entry) => !entry.removed).map((entry) => entry.data));
+    onSwitchJson(collectAnalysisCards(value, resolved, sectionKey));
   };
   const active = entries.filter((entry) => !entry.removed).length;
-  const fields = [...(config?.fields || []), ...ANALYSIS_SUGGESTION_FIELDS];
+  const fields = (config?.fields || []) as readonly AnalysisCardField[];
+  const noun: string = config?.noun || 'ý';
   return (
     <>
       <div className="mistake-edit-toolbar">
-        <span className="mistake-edit-count">Đang giữ {active}/{entries.length} ý</span>
+        <span className="mistake-edit-count">Đang giữ {active}/{entries.length} {noun}</span>
         <button type="button" className="mistake-json-link" onClick={switchJson}>Sửa JSON</button>
       </div>
       <div className="mistake-edit-list">
         {entries.map((entry) => {
           const form = analysisCardFormValues(sectionKey, entry.data);
-          const headline = String(form.originalIdea || form.issue || '').trim();
+          const headline = String(form.originalIdea || form.issue || form.original || '').trim();
           if (entry.removed) {
             return (
               <div className="mistake-edit-undo" key={entry.id}>
-                <span>Đã bỏ ý{headline ? `: "${headline}"` : ''}</span>
+                <span>Đã bỏ {noun}{headline ? `: "${headline}"` : ''}</span>
                 <button type="button" className="btn" onClick={() => { setError(''); setEntries((current) => setAnalysisCardRemoved(current, entry.id, false)); }}>Hoàn tác</button>
               </div>
             );
@@ -414,7 +415,7 @@ function AnalysisCardsEditor({
                         setEntries((current) => setAnalysisCardRemoved(current, entry.id, true).map((item) => (item.id === entry.id ? { ...item, error: undefined } : item)));
                       }}
                     >
-                      Bỏ ý này
+                      Bỏ {noun} này
                     </button>
                   </div>
                 ) : null}
@@ -423,9 +424,9 @@ function AnalysisCardsEditor({
                 <div className="mistake-edit-fields">
                   {fields.map((field) => (
                     <label className="mistake-edit-field" key={field.key}>
-                      <span>{field.label}{field.required ? ' *' : ''}</span>
+                      <span>{field.label}{field.required || field.requiredOnEdit ? ' *' : ''}</span>
                       <textarea
-                        rows={field.key === 'explanation' || field.key === 'instruction' ? 3 : 2}
+                        rows={field.kind === 'lines' || field.key === 'explanation' || field.key === 'instruction' ? 3 : 2}
                         value={cardEdit.values[field.key] ?? ''}
                         onChange={(event) => {
                           const next = event.target.value;
@@ -442,18 +443,19 @@ function AnalysisCardsEditor({
                 </div>
               ) : (
                 <>
-                  {form.originalIdea ? <p className="mistake-explanation"><strong>Ý gốc:</strong> {form.originalIdea}</p> : null}
-                  {form.issue ? <p className="mistake-explanation"><strong>Vấn đề:</strong> {form.issue}</p> : null}
-                  {form.explanation ? <p className="mistake-explanation">{form.explanation}</p> : null}
-                  {form.instruction ? <p className="mistake-explanation"><strong>Hướng sửa:</strong> {form.instruction}</p> : null}
-                  {form.example ? <p className="mistake-explanation"><strong>Ví dụ:</strong> {form.example}</p> : null}
+                  {fields.filter((field) => field.key !== 'location' && form[field.key]).map((field) => (
+                    <p className="mistake-explanation" key={field.key}>
+                      <strong>{field.kind === 'lines' ? 'Gợi ý' : field.label}:</strong>{' '}
+                      {field.kind === 'lines' ? form[field.key].split('\n').join(', ') : form[field.key]}
+                    </p>
+                  ))}
                   {entry.error ? <p className="mistake-edit-card-error" role="alert">{entry.error}</p> : null}
                 </>
               )}
             </article>
           );
         })}
-        {active === 0 ? <p className="mistake-edit-empty">Không còn ý nào — bấm Lưu vào draft sẽ lưu danh sách rỗng.</p> : null}
+        {active === 0 ? <p className="mistake-edit-empty">Không còn {noun} nào — bấm Lưu vào draft sẽ lưu danh sách rỗng.</p> : null}
       </div>
       <div className="edit-actions">
         <button className="btn btn-primary" type="button" onClick={save}>Lưu vào draft</button>
@@ -526,7 +528,7 @@ function FeedbackSection({
   onSaveMistakeCards: () => void;
   analysisMode: 'cards' | 'json';
   onSaveAnalysisCards: (next: unknown) => void;
-  onSwitchAnalysisJson: (activeItems: unknown[]) => void;
+  onSwitchAnalysisJson: (current: unknown) => void;
   onAnalysisDirtyChange: (dirty: boolean) => void;
 }) {
   const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
@@ -1382,14 +1384,14 @@ export function AdminWritingGradeBehavior({
     updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: next } }));
     closeMistakeEditor();
   };
-  const switchAnalysisToJson = (activeItems: unknown[]) => {
+  const switchAnalysisToJson = (next: unknown) => {
     // The baseline is the section as it stands in the workspace, so card
     // edits carried into the textarea count as pending until "Lưu vào draft".
     const current = editing ? feedback[sectionKeyMap[editing]] : undefined;
     setAnalysisMode('json');
     setEditError('');
     setEditInitialRaw(current == null ? '' : JSON.stringify(current, null, 2));
-    setEditRaw(JSON.stringify(activeItems, null, 2));
+    setEditRaw(JSON.stringify(next, null, 2));
   };
   const saveDraft = (section: any) => {
     const parsed = parseAdminGradeDraft(editRaw, Boolean(section.string));
@@ -1595,7 +1597,7 @@ export function AdminWritingGradeBehavior({
     && editing in ANALYSIS_CARD_SECTIONS
     && analysisMode === 'cards'
     && canEditAnalysisCards(editing, feedback[sectionKeyMap[editing]]);
-  // Pending edits of a Coherence / Idea section in either mode: cards not yet
+  // Pending edits of a card section in either mode: cards not yet
   // in the draft, or a JSON textarea that differs from the workspace section.
   const hasOpenAnalysisCardChanges = analysisCardsOpen
     ? analysisCardsDirty
