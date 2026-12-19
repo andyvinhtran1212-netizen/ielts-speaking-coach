@@ -345,3 +345,193 @@ export function shiftSentenceRewriteAddresses(sentenceRewrites, removedIndex) {
     return { ...record, mistakes_addressed: shifted };
   });
 }
+
+/**
+ * Card editors for the Coherence and Idea Development sections
+ * (WR-GRADE-COHERENCE-IDEA-CARDS-1). Each entry is one card the grader can
+ * edit, drop or restore. Text fields map to WritingFeedback in
+ * backend/models/writing_feedback.py: CoherenceAnalysisItem (location optional)
+ * and IdeaDevelopmentAnalysis (`paragraph` int is kept as is, never edited).
+ * `suggestion` is SuggestionInstructionExample (example optional).
+ */
+export const ANALYSIS_CARD_SECTIONS = Object.freeze({
+  coherence: Object.freeze({
+    fields: Object.freeze([
+      Object.freeze({ key: 'location', label: 'Vị trí', required: false }),
+      Object.freeze({ key: 'issue', label: 'Vấn đề', required: true }),
+      Object.freeze({ key: 'explanation', label: 'Giải thích', required: true }),
+    ]),
+  }),
+  'idea-development': Object.freeze({
+    fields: Object.freeze([
+      Object.freeze({ key: 'originalIdea', label: 'Ý gốc', required: true }),
+      Object.freeze({ key: 'issue', label: 'Vấn đề', required: true }),
+      Object.freeze({ key: 'explanation', label: 'Giải thích', required: true }),
+    ]),
+  }),
+});
+
+export const ANALYSIS_SUGGESTION_FIELDS = Object.freeze([
+  Object.freeze({ key: 'instruction', label: 'Hướng sửa', required: true }),
+  Object.freeze({ key: 'example', label: 'Ví dụ', required: false }),
+]);
+
+function isPlainRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isOptionalString(value) {
+  return value === undefined || typeof value === 'string';
+}
+
+/**
+ * Cards open only for an array whose every entry is an object with an object
+ * `suggestion` and string (or absent) text fields. `null` (analysis level too
+ * low), a string `suggestion` or any other shape keeps the raw JSON editor.
+ *
+ * @param {string} sectionKey
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function canEditAnalysisCards(sectionKey, value) {
+  const config = ANALYSIS_CARD_SECTIONS[sectionKey];
+  if (!config || !Array.isArray(value)) return false;
+  return value.every((entry) => (
+    isPlainRecord(entry)
+    && config.fields.every((field) => isOptionalString(entry[field.key]))
+    && isPlainRecord(entry.suggestion)
+    && ANALYSIS_SUGGESTION_FIELDS.every((field) => isOptionalString(entry.suggestion[field.key]))
+  ));
+}
+
+/**
+ * The text a card form starts with: one string per editable field, '' when
+ * the key is absent.
+ *
+ * @param {string} sectionKey
+ * @param {unknown} entry
+ * @returns {Record<string, string>}
+ */
+export function analysisCardFormValues(sectionKey, entry) {
+  const config = ANALYSIS_CARD_SECTIONS[sectionKey];
+  const record = isPlainRecord(entry) ? entry : {};
+  const suggestion = isPlainRecord(record.suggestion) ? record.suggestion : {};
+  const out = {};
+  for (const field of config ? config.fields : []) {
+    out[field.key] = typeof record[field.key] === 'string' ? record[field.key] : '';
+  }
+  for (const field of ANALYSIS_SUGGESTION_FIELDS) {
+    out[field.key] = typeof suggestion[field.key] === 'string' ? suggestion[field.key] : '';
+  }
+  return out;
+}
+
+/**
+ * Required fields are checked after trim(): Coherence needs issue,
+ * explanation and suggestion.instruction; Idea Development also originalIdea.
+ *
+ * @param {string} sectionKey
+ * @param {unknown} entry
+ * @returns {{ ok: boolean, missingFields: string[], error: string }}
+ */
+export function validateAnalysisEntry(sectionKey, entry) {
+  const config = ANALYSIS_CARD_SECTIONS[sectionKey];
+  if (!config || !isPlainRecord(entry)) {
+    return { ok: false, missingFields: [], error: 'Thẻ nhận xét không hợp lệ.' };
+  }
+  const missing = [];
+  for (const field of config.fields) {
+    if (field.required && (typeof entry[field.key] !== 'string' || !entry[field.key].trim())) missing.push(field);
+  }
+  const suggestion = isPlainRecord(entry.suggestion) ? entry.suggestion : {};
+  for (const field of ANALYSIS_SUGGESTION_FIELDS) {
+    if (field.required && (typeof suggestion[field.key] !== 'string' || !suggestion[field.key].trim())) missing.push(field);
+  }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      missingFields: missing.map((field) => field.key),
+      error: `Không thể lưu khi còn trống: ${missing.map((field) => field.label).join(', ')}.`,
+    };
+  }
+  return { ok: true, missingFields: [], error: '' };
+}
+
+function patchTextFields(source, fields, patch) {
+  const changes = {};
+  for (const field of fields) {
+    const next = patch?.[field.key];
+    if (typeof next !== 'string' || next === source[field.key]) continue;
+    const trimmed = next.trim();
+    // Never add a key the original did not have just because the box was left empty.
+    if (source[field.key] === undefined && !trimmed) continue;
+    changes[field.key] = trimmed;
+  }
+  return changes;
+}
+
+/**
+ * Apply a card form to one entry. The original object is spread so unknown
+ * keys and `paragraph` stay exactly as they were; `suggestion` becomes
+ * `{ ...original.suggestion, instruction, example }`. A field whose text was
+ * not changed keeps its original value byte for byte.
+ *
+ * @param {string} sectionKey
+ * @param {unknown} entry
+ * @param {Record<string, string>} patch
+ * @returns {{ ok: boolean, error: string, missingFields: string[], item: Record<string, unknown> }}
+ */
+export function applyAnalysisCardEdit(sectionKey, entry, patch) {
+  const config = ANALYSIS_CARD_SECTIONS[sectionKey];
+  const source = isPlainRecord(entry) ? entry : {};
+  if (!config) {
+    return { ok: false, error: 'Mục này không có thẻ sửa.', missingFields: [], item: source };
+  }
+  const sourceSuggestion = isPlainRecord(source.suggestion) ? source.suggestion : {};
+  const topChanges = patchTextFields(source, config.fields, patch);
+  const suggestionChanges = patchTextFields(sourceSuggestion, ANALYSIS_SUGGESTION_FIELDS, patch);
+  const item = Object.keys(suggestionChanges).length > 0
+    ? { ...source, ...topChanges, suggestion: { ...sourceSuggestion, ...suggestionChanges } }
+    : { ...source, ...topChanges };
+  const check = validateAnalysisEntry(sectionKey, item);
+  if (!check.ok) return { ok: false, error: check.error, missingFields: check.missingFields, item: source };
+  return { ok: true, error: '', missingFields: [], item };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {{ id: number, originalIndex: number, removed: boolean, data: Record<string, unknown> }[]}
+ */
+export function createAnalysisCardEntries(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry, index) => ({
+    id: index + 1,
+    originalIndex: index,
+    removed: false,
+    data: isPlainRecord(entry) ? { ...entry } : {},
+  }));
+}
+
+/**
+ * Mark a card dropped (removed=true) or restored (removed=false). Order and
+ * data are untouched, so undo returns the card to its original place.
+ */
+export function setAnalysisCardRemoved(entries, id, removed) {
+  return (Array.isArray(entries) ? entries : []).map((entry) => (
+    entry.id === id ? { ...entry, removed: Boolean(removed) } : entry
+  ));
+}
+
+/**
+ * The section value to store after the card editor. A non-array original
+ * (null stays null) is returned unchanged; `[]` only when the original was an
+ * array and every card was dropped.
+ *
+ * @param {unknown} originalValue
+ * @param {{ removed: boolean, data: Record<string, unknown> }[]} entries
+ * @returns {unknown}
+ */
+export function collectAnalysisCards(originalValue, entries) {
+  if (!Array.isArray(originalValue)) return originalValue;
+  return (Array.isArray(entries) ? entries : []).filter((entry) => !entry.removed).map((entry) => entry.data);
+}

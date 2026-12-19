@@ -1,0 +1,201 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AdminWritingGradeBehavior } from '@/app/(authed-admin-writing-grade)/admin/writing/grade/writing-grade-behavior';
+
+const params = vi.hoisted(() => new URLSearchParams({ essay_id: 'essay-analysis-1', from: 'queue' }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
+vi.mock('@/components/admin-access-gate', () => ({
+  useAdminProfile: () => ({ id: 'admin-1', email: 'teacher@averlearning.test' }),
+}));
+
+beforeAll(() => {
+  const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
+  proto.showModal = vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  proto.close = vi.fn(function (this: HTMLDialogElement) { this.removeAttribute('open'); });
+});
+
+let get: ReturnType<typeof vi.fn>;
+let patch: ReturnType<typeof vi.fn>;
+let post: ReturnType<typeof vi.fn>;
+
+const IDEA = [
+  {
+    paragraph: 2,
+    originalIdea: 'Technology helps students.',
+    issue: 'Ý chưa phát triển.',
+    explanation: 'Thiếu ví dụ.',
+    suggestion: { instruction: 'Thêm ví dụ.', example: 'For instance...' },
+    aiTag: 'keep-me',
+  },
+  {
+    paragraph: 3,
+    originalIdea: 'Cities are crowded.',
+    issue: 'Lạc đề.',
+    explanation: 'Không liên quan.',
+    suggestion: { instruction: 'Bám đề.' },
+  },
+];
+const COHERENCE = [
+  { location: 'Đoạn 1', issue: 'Thiếu từ nối.', explanation: 'Nhảy ý.', suggestion: { instruction: 'Dùng However.', example: 'However, ...' } },
+];
+
+function sampleFeedback(overrides: Record<string, unknown> = {}) {
+  return {
+    overallBandScore: 6.5,
+    overallBandScoreSummary: 'Good structure.',
+    keyTakeaways: { strengths: ['Clear thesis'], areasForImprovement: ['Grammar'] },
+    criteriaFeedback: {
+      mainCriterion: { title: 'Task Response', explanation: 'x', feedback: 'y', bandScore: 7 },
+      coherenceCohesion: { title: 'Coherence & Cohesion', explanation: 'x', feedback: 'y', bandScore: 6 },
+      lexicalResource: { title: 'Lexical Resource', explanation: 'x', feedback: 'y', bandScore: 6 },
+      grammaticalRange: { title: 'Grammatical Range', explanation: 'x', feedback: 'y', bandScore: 6 },
+    },
+    mistakeAnalysis: [],
+    coherenceAnalysis: COHERENCE,
+    ideaDevelopmentAnalysis: IDEA,
+    ...overrides,
+  };
+}
+
+function setupApi(overrides: Record<string, unknown> = {}) {
+  const detail = {
+    id: 'essay-analysis-1',
+    status: 'graded',
+    task_type: 'task2',
+    grading_tier: 'standard',
+    essay_text: 'Technology helps students. Cities are crowded.',
+    student: { student_code: 'HS-01', full_name: 'Học viên A' },
+    feedback: { overall_band_score: 6.5, feedback_json: sampleFeedback(overrides) },
+  };
+  get = vi.fn().mockResolvedValue(detail);
+  patch = vi.fn().mockResolvedValue({ essay_id: 'essay-analysis-1', status: 'reviewed', is_manually_edited: true });
+  post = vi.fn().mockResolvedValue({});
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+}
+
+beforeEach(() => {
+  Object.defineProperty(window, 'WritingRenderers', {
+    configurable: true,
+    value: {
+      SECTION_KEYS: {
+        criteria: 'criteriaFeedback',
+        overview: 'overallBandScoreSummary',
+        trajectory: 'bandTrajectory',
+        mistakes: 'mistakeAnalysis',
+        recurring: 'recurringPatterns',
+        lexical: 'lexicalAnalysis',
+        'sentence-structure': 'sentenceStructureAnalysis',
+        coherence: 'coherenceAnalysis',
+        'idea-development': 'ideaDevelopmentAnalysis',
+        counterargument: 'counterargumentAnalysis',
+        improved: 'improvedEssay',
+        'ai-content': 'aiContentAnalysis',
+        'key-takeaways': 'keyTakeaways',
+      },
+      SECTION_RENDERERS: {
+        coherence: (v: unknown) => Array.isArray(v) ? `<div>coherence:${v.length}</div>` : '<div>coherence:none</div>',
+        'idea-development': (v: unknown) => Array.isArray(v) ? `<div>idea:${v.length}</div>` : '<div>idea:none</div>',
+      },
+      renderInstructorNote: () => '',
+      emptyShape: (m: string) => `<div>${m}</div>`,
+    },
+  });
+  Object.defineProperty(window, 'showToast', { configurable: true, value: vi.fn() });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function openAdvanced() {
+  render(<AdminWritingGradeBehavior />);
+  await screen.findByText(/^coherence:/);
+  fireEvent.click(screen.getByRole('tab', { name: /Phân tích nâng cao/ }));
+}
+
+function openSection(key: string) {
+  const section = document.getElementById(`section-${key}`) as HTMLElement;
+  fireEvent.click(within(section).getByRole('button', { name: /^✏ Sửa/ }));
+  return document.getElementById(`edit-${key}`) as HTMLElement;
+}
+
+describe('WR-GRADE-COHERENCE-IDEA-CARDS-1 Coherence / Idea Development cards', () => {
+  it('shows cards with Sửa / Bỏ ý này and the Sửa JSON button in both sections', async () => {
+    setupApi();
+    await openAdvanced();
+
+    const coherence = openSection('coherence');
+    expect(within(coherence).getByText('Đang giữ 1/1 ý')).toBeTruthy();
+    expect(within(coherence).getAllByRole('button', { name: 'Bỏ ý này' })).toHaveLength(1);
+    expect(within(coherence).getByRole('button', { name: 'Sửa JSON' })).toBeTruthy();
+    expect(within(coherence).queryByLabelText(/Sửa JSON:/)).toBeNull();
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
+
+    const idea = openSection('idea-development');
+    expect(within(idea).getByText('Đang giữ 2/2 ý')).toBeTruthy();
+    expect(within(idea).getAllByRole('button', { name: 'Bỏ ý này' })).toHaveLength(2);
+    expect(within(idea).getByText('Đoạn 2')).toBeTruthy();
+    expect(within(idea).getByRole('button', { name: 'Sửa JSON' })).toBeTruthy();
+  });
+
+  it('edits an idea card, blocks a space-only required field, keeps paragraph and extra keys, and drop + undo keeps order', async () => {
+    setupApi();
+    await openAdvanced();
+    const idea = openSection('idea-development');
+
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Bỏ ý này' })[0]);
+    expect(within(idea).getByText('Đang giữ 1/2 ý')).toBeTruthy();
+    fireEvent.click(within(idea).getByRole('button', { name: 'Hoàn tác' }));
+    expect(within(idea).getByText('Đang giữ 2/2 ý')).toBeTruthy();
+
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Sửa' })[0]);
+    fireEvent.change(within(idea).getByLabelText('Vấn đề *'), { target: { value: '   ' } });
+    fireEvent.click(within(idea).getByRole('button', { name: 'Xong' }));
+    expect(within(idea).getAllByRole('alert')[0].textContent).toContain('Vấn đề');
+
+    fireEvent.change(within(idea).getByLabelText('Vấn đề *'), { target: { value: '  Ý cần ví dụ.  ' } });
+    fireEvent.click(within(idea).getByRole('button', { name: 'Xong' }));
+    fireEvent.click(within(idea).getByRole('button', { name: 'Lưu vào draft' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '💾 Lưu & duyệt *' }));
+    expect(patch).toHaveBeenCalledTimes(1);
+    const saved = patch.mock.calls[0][1];
+    expect(saved.ideaDevelopmentAnalysis).toEqual([
+      { ...IDEA[0], issue: 'Ý cần ví dụ.' },
+      IDEA[1],
+    ]);
+    expect(saved.ideaDevelopmentAnalysis[0].paragraph).toBe(2);
+    expect(saved.coherenceAnalysis).toEqual(COHERENCE);
+  });
+
+  it('saves [] when every coherence card is dropped', async () => {
+    setupApi();
+    await openAdvanced();
+    const coherence = openSection('coherence');
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Bỏ ý này' }));
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Lưu vào draft' }));
+    fireEvent.click(screen.getByRole('button', { name: '💾 Lưu & duyệt *' }));
+    expect(patch.mock.calls[0][1].coherenceAnalysis).toEqual([]);
+  });
+
+  it('string suggestion opens the JSON textarea and a null section stays JSON-only', async () => {
+    setupApi({
+      coherenceAnalysis: [{ location: '', issue: 'x', explanation: 'y', suggestion: 'Dùng however' }],
+      ideaDevelopmentAnalysis: null,
+    });
+    await openAdvanced();
+
+    const coherenceSection = document.getElementById('section-coherence') as HTMLElement;
+    expect(within(coherenceSection).getByRole('button', { name: '✏ Sửa JSON' })).toBeTruthy();
+    const coherence = openSection('coherence');
+    expect(within(coherence).queryByRole('button', { name: 'Bỏ ý này' })).toBeNull();
+    expect((within(coherence).getByLabelText(/Sửa JSON:/) as HTMLTextAreaElement).value).toContain('Dùng however');
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
+
+    const idea = openSection('idea-development');
+    expect(within(idea).queryByRole('button', { name: 'Bỏ ý này' })).toBeNull();
+    expect((within(idea).getByLabelText(/Sửa JSON:/) as HTMLTextAreaElement).value).toBe('');
+  });
+});
