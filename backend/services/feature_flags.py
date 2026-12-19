@@ -118,14 +118,17 @@ def is_vocab_curated_enabled(user_id: str) -> bool:
 # BUYER-LEARNER-V2-ACCESS-1 (D-354): confirming an order never writes
 # users.feature_flags, so a buyer of an online course counts as opted in
 # (``entitlements.has_ever_had_online_course``). That read fails closed and is
-# cached per user in this process for ``_BUYER_TTL_SECONDS``; errors are not
-# cached, so the next request reads again.
+# cached per user in this process: a yes for ``_BUYER_TTL_SECONDS``, a no only
+# for ``_NOT_BUYER_TTL_SECONDS`` so a buyer whose order was just confirmed is
+# not held on the old pages for a minute; errors are not cached, so the next
+# request reads again.
 
 LEARNER_V2_USER_KEY = "learner_v2"
 LEARNER_V2_SWITCH = "learner_v2"
 LEARNER_V2_ALL = "learner_v2_all"
 
 _BUYER_TTL_SECONDS = 60.0
+_NOT_BUYER_TTL_SECONDS = 10.0
 _BUYER_CACHE_MAX = 4096
 _buyer_cache: dict[str, tuple[float, bool]] = {}
 _buyer_lock = threading.Lock()
@@ -163,7 +166,8 @@ def _online_buyer(user_id: str) -> bool:
     with _buyer_lock:
         if len(_buyer_cache) >= _BUYER_CACHE_MAX:
             _buyer_cache.clear()
-        _buyer_cache[user_id] = (time.monotonic() + _BUYER_TTL_SECONDS, value)
+        ttl = _BUYER_TTL_SECONDS if value else _NOT_BUYER_TTL_SECONDS
+        _buyer_cache[user_id] = (time.monotonic() + ttl, value)
     return value
 
 

@@ -231,7 +231,25 @@ def test_entitlement_read_error_denies_and_is_not_cached(monkeypatch, table):
     assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
 
 
-def test_buyer_answer_is_cached_per_user_for_at_most_sixty_seconds(monkeypatch):
+def test_buyer_yes_is_cached_for_sixty_seconds(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(feature_flags.time, "monotonic", lambda: now[0])
+    db = _db_for(monkeypatch, False, False, True, owned=["p-online"])
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+    reads = _entitlement_reads(db)
+    assert reads == 1
+    now[0] += 59
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
+    assert _entitlement_reads(db) == reads  # both answered from the cache
+    now[0] += 1.5  # past 60 s
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
+    assert _entitlement_reads(db) == reads + 1
+
+
+def test_not_a_buyer_is_cached_for_ten_seconds_only(monkeypatch):
+    """A learner checked before the order is confirmed (order page, /auth/me)
+    sees the new UI at most 10 s after the confirmation, not 60 s."""
     now = [1000.0]
     monkeypatch.setattr(feature_flags.time, "monotonic", lambda: now[0])
     db = _db_for(monkeypatch, False, False, True, owned=[])
@@ -239,15 +257,15 @@ def test_buyer_answer_is_cached_per_user_for_at_most_sixty_seconds(monkeypatch):
     reads = _entitlement_reads(db)
     assert reads == 1
     db.owned["u-1"] = ["p-online"]  # order confirmed meanwhile
-    now[0] += 59
+    now[0] += 9
     assert feature_flags.is_learner_v2_enabled("u-1") is False
     assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is False
-    assert _entitlement_reads(db) == reads  # both answered from the cache
-    now[0] += 1.5  # past 60 s
+    assert _entitlement_reads(db) == reads  # still the cached no
+    now[0] += 1.5  # past 10 s
     assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
     assert _entitlement_reads(db) == reads + 1
     assert feature_flags.is_learner_v2_enabled("u-1") is True
-    assert _entitlement_reads(db) == reads + 1
+    assert _entitlement_reads(db) == reads + 1  # the yes is now cached
 
 
 def _route_users(monkeypatch, db, *, is_active):
