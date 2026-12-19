@@ -49,6 +49,18 @@ export function parseUnsubscribeHash(hash) {
   return TOKEN_RE.test(token) ? token : null;
 }
 
+/**
+ * Who the "Báo cho tôi khi mở" list belongs to. The catalog-wide reader and
+ * every toggle derive it the same way, so a toggle can tell whether a shared
+ * list is still the previous viewer's (OPEN-ALERTS-ONE-READ-1).
+ * @param {string} status auth status from useAuth()
+ * @param {string | null | undefined} userId
+ * @returns {string}
+ */
+export function openAlertViewerKey(status, userId) {
+  return status === 'signed-in' ? `user:${userId ?? ''}` : status;
+}
+
 /** @param {string} slug */
 export function openAlertPath(slug) {
   return `/api/courses/${encodeURIComponent(slug)}/open-alerts`;
