@@ -170,6 +170,49 @@ describe('WR-GRADE-COHERENCE-IDEA-CARDS-1 Coherence / Idea Development cards', (
     expect(saved.coherenceAnalysis).toEqual(COHERENCE);
   });
 
+  it('opening card B while card A is open commits a valid A first', async () => {
+    setupApi();
+    await openAdvanced();
+    const idea = openSection('idea-development');
+
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Sửa' })[0]);
+    fireEvent.change(within(idea).getByLabelText('Giải thích *'), { target: { value: 'Giải thích mới cho A.' } });
+    // Card A's own buttons are hidden while it is open, so the only "Sửa" left is card B's.
+    fireEvent.click(within(idea).getByRole('button', { name: 'Sửa' }));
+    expect((within(idea).getByLabelText('Ý gốc *') as HTMLTextAreaElement).value).toBe('Cities are crowded.');
+    fireEvent.click(within(idea).getByRole('button', { name: 'Xong' }));
+    fireEvent.click(within(idea).getByRole('button', { name: 'Lưu vào draft' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '💾 Lưu & duyệt *' }));
+    expect(patch.mock.calls[0][1].ideaDevelopmentAnalysis).toEqual([
+      { ...IDEA[0], explanation: 'Giải thích mới cho A.' },
+      IDEA[1],
+    ]);
+  });
+
+  it('opening card B while card A is invalid keeps A open with its error and typed text', async () => {
+    setupApi();
+    await openAdvanced();
+    const idea = openSection('idea-development');
+
+    fireEvent.click(within(idea).getAllByRole('button', { name: 'Sửa' })[0]);
+    fireEvent.change(within(idea).getByLabelText('Ý gốc *'), { target: { value: '   ' } });
+    fireEvent.change(within(idea).getByLabelText('Giải thích *'), { target: { value: 'Đang gõ dở.' } });
+    fireEvent.click(within(idea).getByRole('button', { name: 'Sửa' }));
+
+    expect(within(idea).getAllByRole('button', { name: 'Xong' })).toHaveLength(1);
+    expect(within(idea).getAllByRole('alert')[0].textContent).toContain('Ý gốc');
+    expect((within(idea).getByLabelText('Ý gốc *') as HTMLTextAreaElement).value).toBe('   ');
+    expect((within(idea).getByLabelText('Giải thích *') as HTMLTextAreaElement).value).toBe('Đang gõ dở.');
+
+    fireEvent.click(within(idea).getByRole('button', { name: 'Lưu vào draft' }));
+    expect(patch).not.toHaveBeenCalled();
+    // The editor stays open with the error; nothing reached the draft.
+    expect(within(idea).getByRole('button', { name: 'Lưu vào draft' })).toBeTruthy();
+    expect(within(idea).getAllByRole('alert')[0].textContent).toContain('Ý gốc');
+    expect(screen.queryByRole('button', { name: '💾 Lưu & duyệt *' })).toBeNull();
+  });
+
   it('saves [] when every coherence card is dropped', async () => {
     setupApi();
     await openAdvanced();

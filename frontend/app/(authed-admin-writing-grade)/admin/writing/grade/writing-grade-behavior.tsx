@@ -340,6 +340,16 @@ function AnalysisCardsEditor({
     setError('');
     return updated;
   };
+  // Opening another card first commits the open one (same checks as Xong), so
+  // typed text is never dropped; an invalid open card stays open with its error.
+  const startEdit = (id: number) => {
+    const resolved = cardEdit && cardEdit.id !== id ? applyInlineEdit() : entries;
+    if (!resolved) return;
+    const target = resolved.find((entry) => entry.id === id && !entry.removed);
+    if (!target) return;
+    setError('');
+    setCardEdit({ id, values: analysisCardFormValues(sectionKey, target.data), error: '' });
+  };
   const save = () => {
     const resolved = applyInlineEdit();
     if (!resolved) return;
@@ -392,7 +402,7 @@ function AnalysisCardsEditor({
                 </div>
                 {!isEditing ? (
                   <div className="mistake-edit-card__btns">
-                    <button type="button" className="btn" onClick={() => { setError(''); setCardEdit({ id: entry.id, values: form, error: '' }); }}>Sửa</button>
+                    <button type="button" className="btn" onClick={() => startEdit(entry.id)}>Sửa</button>
                     <button
                       type="button"
                       className="btn btn-warn"
