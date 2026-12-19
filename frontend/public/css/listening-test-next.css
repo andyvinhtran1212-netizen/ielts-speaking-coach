@@ -230,6 +230,21 @@
 }
 /* With the on-screen keyboard open the window is very low: the paper keeps
    only a thin padding so a focused gap still fits between the bars. */
+/* Narrower phones held sideways (e.g. 667x375): keep every audio control on
+   the row by dropping the visible "Volume"/"Text size" words (the controls keep
+   their accessible names) and shortening the sliders; the admin preview bar
+   stays one line instead of the <=700px column. */
+@media (max-height: 500px) and (max-width: 740px) and (orientation: landscape) {
+  .listening-next-shell .listening-admin-preview { flex-direction: row; align-items: center; }
+  .listening-next-shell .listening-admin-preview__actions { width: auto; flex: none; flex-wrap: nowrap; }
+  .listening-next-part-strip { max-width: 30vw; }
+  .listening-next-player,
+  .listening-next-player.is-practice { gap: 8px; }
+  .listening-next-player .ft-audio-controls { gap: 8px; }
+  .listening-next-player .ft-audio-controls > label:not(.listening-next-text-size) { font-size: 0; }
+  .listening-next-player .listening-next-text-size > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .listening-next-player .ft-audio-controls input[type="range"] { width: 72px; }
+}
 @media (max-height: 260px) and (orientation: landscape) {
   .listening-next-shell .ielts-test-paper { padding-block: 4px; scroll-padding-block: 2px; }
 }

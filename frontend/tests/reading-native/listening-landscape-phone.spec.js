@@ -112,6 +112,21 @@ for (const [mode, testType] of MODES) {
       expect(state.pageErrors).toEqual([]);
     });
 
+    test('667×375: every audio control stays inside the viewport', async ({ page }) => {
+      await openPlayer(page, testType, { width: 667, height: 375 });
+      const boxes = await page.evaluate(() => [...document.querySelectorAll('.listening-next-player button, .listening-next-player input, .listening-next-player select')]
+        .filter(el => el.offsetParent)
+        .map(el => { const r = el.getBoundingClientRect(); return { name: el.getAttribute('aria-label') || el.textContent.trim(), left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }));
+      expect(boxes.length).toBeGreaterThan(0);
+      const vw = page.viewportSize().width;
+      for (const b of boxes) expect(b.left >= -0.5 && b.right <= vw + 0.5, `${b.name} ${b.left}-${b.right}`).toBe(true);
+      const m = await layout(page);
+      expect(questionArea(m) / m.innerHeight).toBeGreaterThanOrEqual(0.45);
+      // The visible words are dropped here, but the controls keep their names.
+      await expect(page.getByRole('slider', { name: 'Volume' })).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Text size' })).toBeVisible();
+    });
+
     test('844×340: question area ≥45%', async ({ page }) => {
       await openPlayer(page, testType, { width: 844, height: 340 });
       const m = await layout(page);
