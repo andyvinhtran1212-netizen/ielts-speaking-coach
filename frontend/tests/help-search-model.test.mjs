@@ -137,31 +137,3 @@ describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit
     assert.ok(groups.some((g) => g.items.some((it) => it.id === 'cham-cau-khoa-viet-cau')));
   });
 });
-
-describe('HELP-FAQ-REFUND-RENEW-1 (D-316): expiry and renewal answer', () => {
-  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
-
-  test('"het-han-gia-han" closes the course group with the approved wording and a /courses link', () => {
-    const item = group.items.at(-1);
-    assert.equal(item.id, 'het-han-gia-han');
-    assert.equal(item.q, 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?');
-    assert.equal(
-      item.a,
-      'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình. Tiến độ của bạn được giữ: vào trang của khoá, bấm "Đăng ký lại" và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
-    );
-    assert.equal(item.href, '/courses');
-    assert.ok(item.link);
-  });
-
-  for (const query of ['hết hạn', 'đăng ký lại']) {
-    test(`searching "${query}" finds it`, () => {
-      const { groups } = filterHelp(HELP_GROUPS, query);
-      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-han-gia-han')));
-    });
-  }
-
-  test('"hết lượt" still finds the credit-expiry answer', () => {
-    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
-    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
-  });
-});

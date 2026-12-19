@@ -46,13 +46,6 @@ export const HELP_GROUPS = Object.freeze([
         link: 'Đơn đăng ký của tôi',
         href: '/account/orders',
       },
-      {
-        id: 'het-han-gia-han',
-        q: 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?',
-        a: 'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình. Tiến độ của bạn được giữ: vào trang của khoá, bấm "Đăng ký lại" và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
-        link: 'Xem các khoá',
-        href: '/courses',
-      },
     ],
   },
   {
