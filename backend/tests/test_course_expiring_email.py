@@ -198,11 +198,36 @@ def test_another_insert_error_still_fails_the_step(db):
         cem.enqueue(500, NOW)
 
 
-def test_the_limit_reads_the_soonest_ends_first(db):
+def test_the_limit_caps_new_letters_and_takes_the_soonest_end_first(db):
     db.tables["entitlements"] += [_ent("far", user="u2", left=timedelta(days=6)), _ent("near", left=timedelta(days=2))]
     summary = cem.enqueue(1, NOW)
-    assert summary.candidates == 1
+    assert summary.queued == 1
     assert [r["payload"]["entitlement_id"] for r in _outbox(db)] == ["near"]
+
+
+def test_handled_and_skipped_rows_do_not_starve_later_candidates(db, monkeypatch):
+    # Codex P2: more candidates than one batch, the first ones already queued
+    # or skipped (offline course); later ones must still get their letter.
+    monkeypatch.setattr(cem, "PAGE", 2)
+    db.tables["entitlements"] += [_ent(f"c{i}", user=f"u{i}", product="p-class", left=timedelta(days=2, minutes=i))
+                                  for i in range(3)]
+    db.tables["entitlements"] += [_ent(f"e{i}", user=f"v{i}", left=timedelta(days=3, minutes=i)) for i in range(5)]
+    runs = [cem.enqueue(2, NOW + timedelta(minutes=5 * n)) for n in range(3)]
+    assert [r.queued for r in runs] == [2, 2, 1]
+    assert sorted(r["payload"]["entitlement_id"] for r in _outbox(db)) == [f"e{i}" for i in range(5)]
+    # Already-queued letters are found by reading the outbox, not by failing inserts.
+    inserts_before = db.calls.count(("learner_email_outbox", "insert"))
+    again = cem.enqueue(2, NOW + timedelta(minutes=20))
+    assert (again.queued, again.duplicate) == (0, 5)
+    assert db.calls.count(("learner_email_outbox", "insert")) == inserts_before
+
+
+def test_a_race_with_another_run_is_counted_as_duplicate(db, monkeypatch):
+    db.tables["entitlements"].append(_ent("e1"))
+    cem.enqueue(500, NOW)
+    monkeypatch.setattr(cem, "_existing_keys", lambda keys: set())   # the other run inserted after our read
+    summary = cem.enqueue(500, NOW + timedelta(minutes=5))
+    assert (summary.queued, summary.duplicate) == (0, 1)
 
 
 # ── Send-time check (DoD 3, 8) ───────────────────────────────────────────────

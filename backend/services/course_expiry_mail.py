@@ -47,6 +47,8 @@ SEVEN_DAYS = timedelta(days=7)
 ONE_DAY = timedelta(days=1)
 MIN_AGE_FOR_7D = timedelta(hours=24)
 _IN_CHUNK = 200
+PAGE = 500          # rows per read of the 7-day window
+MAX_SCAN = 20_000   # rows read per run at most
 
 
 @dataclass
@@ -159,48 +161,81 @@ def payload_for(row: dict, product: dict, mark: str) -> dict:
     }
 
 
-def enqueue(limit: int, now: Optional[datetime] = None) -> EnqueueSummary:
-    """Queue due ``course_expiring`` letters; at most ``limit`` entitlements
-    are read per run (soonest expiry first)."""
-    now = now or datetime.now(timezone.utc)
-    summary = EnqueueSummary()
-    rows = (supabase_admin.table("entitlements")
+def _window_page(now: datetime, offset: int) -> list[dict]:
+    return (supabase_admin.table("entitlements")
             .select("id, user_id, product_id, status, starts_at, expires_at, credits_expire_at")
             .eq("status", "active").gt("expires_at", now.isoformat())
             .lte("expires_at", (now + SEVEN_DAYS).isoformat())
-            .order("expires_at").limit(limit).execute().data or [])
-    summary.candidates = len(rows)
-    if not rows:
-        return summary
+            .order("expires_at").order("id").range(offset, offset + PAGE - 1).execute().data or [])
+
+
+def _existing_keys(keys: list[str]) -> set[str]:
+    found: set[str] = set()
+    for chunk in _chunks(keys):
+        rows = (supabase_admin.table("learner_email_outbox").select("dedupe_key")
+                .in_("dedupe_key", chunk).execute().data or [])
+        found.update(str(r["dedupe_key"]) for r in rows if r.get("dedupe_key"))
+    return found
+
+
+def enqueue(limit: int, now: Optional[datetime] = None) -> EnqueueSummary:
+    """Queue due ``course_expiring`` letters, at most ``limit`` new letters per
+    run (soonest end first). The 7-day window is read in pages of ``PAGE``
+    (at most ``MAX_SCAN`` rows), and letters already in the outbox, offline
+    courses and skipped rows do not use up the limit, so a later candidate is
+    reached in the same run or the next one instead of waiting behind rows
+    that were handled before."""
+    now = now or datetime.now(timezone.utc)
+    summary = EnqueueSummary()
+    offset = 0
+    while summary.queued < limit and offset < MAX_SCAN:
+        page = _window_page(now, offset)
+        offset += len(page)
+        summary.candidates += len(page)
+        if page:
+            _queue_page(page, now, limit, summary)
+        if len(page) < PAGE:
+            break
+    return summary
+
+
+def _queue_page(rows: list[dict], now: datetime, limit: int, summary: EnqueueSummary) -> None:
     products = _online_products(sorted({str(r["product_id"]) for r in rows}))
-    rows = [r for r in rows if str(r["product_id"]) in products]
-    summary.skipped = summary.candidates - len(rows)
-    if not rows:
-        return summary
-    user_ids = sorted({str(r["user_id"]) for r in rows})
+    online = [r for r in rows if str(r["product_id"]) in products]
+    summary.skipped += len(rows) - len(online)
+    if not online:
+        return
+    user_ids = sorted({str(r["user_id"]) for r in online})
     active = _active_by_user(user_ids)
     pending = _deletion_pending(user_ids)
-    for row in rows:
+    due: list[tuple[dict, str, str]] = []
+    for row in online:
         mark = mark_for(ent.parse_ts(row.get("starts_at")), ent.parse_ts(row.get("expires_at")), now)
         if mark is None or str(row["user_id"]) in pending or _has_later(row, active):
             summary.skipped += 1
             continue
-        expires_at = ent.parse_ts(row["expires_at"])
+        due.append((row, mark, dedupe_key(str(row["id"]), ent.parse_ts(row["expires_at"]), mark)))
+    existing = _existing_keys([key for _, _, key in due])
+    for row, mark, key in due:
+        if key in existing:
+            summary.duplicate += 1
+            continue
+        if summary.queued >= limit:
+            return
         outbox_row = {
             "user_id": str(row["user_id"]),
             "template": TEMPLATE,
-            "dedupe_key": dedupe_key(str(row["id"]), expires_at, mark),
+            "dedupe_key": key,
             "payload": payload_for(row, products[str(row["product_id"])], mark),
         }
         try:
             supabase_admin.table("learner_email_outbox").insert(outbox_row).execute()
         except Exception as exc:
-            if _is_duplicate(exc):
+            if _is_duplicate(exc):   # another run queued it between the read and the insert
                 summary.duplicate += 1
                 continue
             raise
         summary.queued += 1
-    return summary
 
 
 def still_wanted(payload: dict, now: datetime) -> bool:
