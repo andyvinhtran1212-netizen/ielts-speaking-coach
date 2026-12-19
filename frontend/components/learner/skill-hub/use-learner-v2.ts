@@ -4,10 +4,11 @@
 // shared `/auth/me` profile that `aver-chrome` loads. `pending` until that
 // profile is known, so a caller can keep the old tree (or wait) instead of
 // guessing. Mirrors `home-tree-switch.tsx` (T14).
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { getCurrentUser } from '@/lib/auth-api';
 import { useAuth, type AuthStatus } from '@/lib/auth/auth-provider';
-import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
+import { getAuthMeProfile, sharedAuthMe, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
 import {
   clearForeignLearnerV2Hints,
   clearLearnerV2Hints,
@@ -19,6 +20,7 @@ import {
   type LearnerV2Hint,
 } from '@/lib/auth/learner-v2-hint.mjs';
 import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
+import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 export type LearnerV2State = 'pending' | 'on' | 'off';
 export type { LearnerV2Hint };
@@ -65,6 +67,125 @@ export function useLearnerV2(): { state: LearnerV2State; accountId: string | nul
     writeLearnerV2Hint(accountId, state);
   }, [accountId, state]);
   return { state, accountId };
+}
+
+/** How long a remembered 'on' hint may hold the v2 loading frame. */
+export const LEARNER_V2_HINT_WAIT_MS = 4000;
+
+/**
+ * While a remembered `'on'` hint says this account uses v2 but `/auth/me` has
+ * not answered yet, `waiting` is true so the caller shows a v2 loading frame
+ * instead of painting the old tree first. The hook reads `/auth/me` itself
+ * (through `sharedAuthMe`, so it joins any flight already running) because the
+ * page's own `<aver-chrome>` lives inside the old tree that is not mounted
+ * while waiting. After `LEARNER_V2_HINT_WAIT_MS` without a profile the caller
+ * falls back to the old tree; a 401/403 keeps the frame (the session handler
+ * redirects). Shared by the skill hubs (FR-111) and /home (HOME-V2-NO-FLASH-1).
+ */
+export function useLearnerV2HintWait(forceClassic: boolean): {
+  state: LearnerV2State;
+  accountId: string | null;
+  waiting: boolean;
+} {
+  const { status } = useAuth();
+  const { state, accountId } = useLearnerV2();
+  const hint = useEffectiveLearnerV2Hint(accountId, status);
+  const [timedOut, setTimedOut] = useState(false);
+  const [authBlocked, setAuthBlocked] = useState(false);
+  const prevAccountIdRef = useRef<string | null>(null);
+
+  const shouldWait = state === 'pending' && hint === 'on' && !forceClassic && (Boolean(accountId) || status === 'initial-loading');
+
+  useEffect(() => {
+    const prev = prevAccountIdRef.current;
+    prevAccountIdRef.current = accountId;
+    if (prev && accountId !== prev) {
+      setTimedOut(false);
+      setAuthBlocked(false);
+    }
+  }, [accountId]);
+
+  // Intentionally omits `accountId` so initial-loading and /auth/me share one bounded 4s ceiling.
+  useEffect(() => {
+    if (!shouldWait || authBlocked) return undefined;
+    const timer = window.setTimeout(() => setTimedOut(true), LEARNER_V2_HINT_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [shouldWait, authBlocked]);
+
+  useEffect(() => {
+    if (!shouldWait || !accountId) return undefined;
+    const abort = new AbortController();
+    const fallBackClassic = () => {
+      if (!abort.signal.aborted) setTimedOut(true);
+    };
+    void (async () => {
+      const ready = await whenGlobalReady(
+        () => Boolean((window as { api?: { getWith?: unknown } }).api?.getWith && typeof window.getSupabase === 'function'),
+        'learner v2 /auth/me',
+      );
+      if (abort.signal.aborted) return;
+      if (!ready) {
+        fallBackClassic();
+        return;
+      }
+      const sb = window.getSupabase?.() as
+        | { auth?: { getSession?: () => Promise<{ data?: { session?: { access_token?: string } } }> } }
+        | undefined;
+      const token = (await sb?.auth?.getSession?.())?.data?.session?.access_token;
+      if (abort.signal.aborted) return;
+      if (!token) {
+        fallBackClassic();
+        return;
+      }
+      const record = await sharedAuthMe(
+        token,
+        async (signal) => {
+          try {
+            const profile = await getCurrentUser(signal);
+            const serialized = JSON.stringify(profile);
+            return {
+              ok: true,
+              status: 200,
+              text: async () => serialized,
+            } as unknown as Response;
+          } catch (err) {
+            const status = (err as { status?: unknown } | null)?.status;
+            if (status === 401 || status === 403) {
+              return {
+                ok: false,
+                status,
+                text: async () => '',
+              } as unknown as Response;
+            }
+            throw err;
+          }
+        },
+        { signal: abort.signal },
+      );
+      if (abort.signal.aborted) return;
+      // 401/403 rejections already triggered api.js/AuthProvider redirect or displacement notice:
+      // keep the loading screen instead of flashing the classic page.
+      if (record?.status === 401 || record?.status === 403) {
+        setAuthBlocked(true);
+        return;
+      }
+      if (!record?.ok || !record.payload || typeof record.payload !== 'object') {
+        fallBackClassic();
+        return;
+      }
+      writeLearnerV2Hint(accountId, learnerV2Enabled(record.payload) ? 'on' : 'off');
+    })().catch((err) => {
+      const status = (err as { status?: unknown } | null)?.status;
+      if (status === 401 || status === 403) {
+        if (!abort.signal.aborted) setAuthBlocked(true);
+        return;
+      }
+      fallBackClassic();
+    });
+    return () => abort.abort();
+  }, [shouldWait, accountId]);
+
+  return { state, accountId, waiting: shouldWait && (!timedOut || authBlocked) };
 }
 
 /** `window.location.search` without useSearchParams (no Suspense boundary needed). */

@@ -60,6 +60,8 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   push.mockReset();
+  // /home now remembers the learner_v2 hint (HOME-V2-NO-FLASH-1); start each test without one.
+  window.localStorage.clear();
 });
 
 it('reads /api/student/today exactly once and writes nothing on load', async () => {
