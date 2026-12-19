@@ -1014,3 +1014,61 @@ def test_patch_prompt_on_already_mismatched_question_still_succeeds_200(monkeypa
     assert stub.updated_payload["questions"][0]["prompt"] == "Updated prompt text?"
     assert any(i["code"] == "answer_not_in_options" and i["q_num"] == 1 for i in out["issues"])
     assert out["ok"] is False
+
+
+def _relabel(options):
+    """Re-key an option list the way import_cambridge_canonical_qa.py persists it."""
+    return [{"label": o["letter"], "text": o.get("text", "")} for o in options]
+
+
+def test_structural_checks_flags_out_of_options_answer_on_label_keyed_cambridge_options():
+    # Per-question MCQ options keyed by `label` (Cambridge importer shape).
+    t, c, e = _rows("MCQ")
+    for q in e[0]["payload"]["questions"]:
+        if q.get("options"):
+            q["options"] = _relabel(q["options"])
+    clean = audit.structural_checks(audit.hydrate_test(t, c, copy.deepcopy(e)))
+    assert not [i for i in clean if i["code"] == "answer_not_in_options"]
+    e[0]["payload"]["answers"][0]["answer"] = "F"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(t, c, e))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+    # Shared bank in metadata.match_options keyed by `label`.
+    tm, cm, em = _rows("MATCH")
+    meta = em[0]["payload"]["metadata"]
+    meta["match_options"] = _relabel(meta["match_options"])
+    meta.pop("letter_options", None)
+    clean = audit.structural_checks(audit.hydrate_test(tm, cm, copy.deepcopy(em)))
+    assert not [i for i in clean if i["code"] == "answer_not_in_options"]
+    em[0]["payload"]["answers"][0]["answer"] = "H"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(tm, cm, em))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+
+def test_structural_checks_accepts_parenthesized_multi_select_answer():
+    t, c, e = _rows("MCQM")
+    e[0]["payload"]["answers"][0]["answer"] = "(B, E)"
+    assert not [i for i in audit.structural_checks(audit.hydrate_test(t, c, copy.deepcopy(e)))
+                if i["code"] == "answer_not_in_options"]
+    e[0]["payload"]["answers"][0]["answer"] = "(B, Z)"
+    assert [i["q_num"] for i in audit.structural_checks(audit.hydrate_test(t, c, e))
+            if i["code"] == "answer_not_in_options"] == [1]
+
+
+def test_patch_accepts_parenthesized_multi_select_answer_and_rejects_bad_letter(monkeypatch):
+    ex, c, t = _edit_ctx("MCQM")
+    q_num = int(str(ex["payload"]["answers"][0]["q_num"]))
+    stub = _EditStub(ex, c, t)
+    out = _patch(monkeypatch, ex["id"], q_num, {"answer": "(B, E)"}, stub)
+    assert "answer" in out["changed"]
+    saved = next(a for a in stub.updated_payload["answers"] if int(str(a["q_num"])) == q_num)
+    assert saved["answer"] == "(B, E)"
+
+    ex, c, t = _edit_ctx("MCQM")
+    original = copy.deepcopy(ex["payload"])
+    stub = _EditStub(ex, c, t)
+    with pytest.raises(HTTPException) as err:
+        _patch(monkeypatch, ex["id"], q_num, {"answer": "(B, Z)"}, stub)
+    assert err.value.status_code == 422
+    assert stub.last_update is None
+    assert ex["payload"] == original

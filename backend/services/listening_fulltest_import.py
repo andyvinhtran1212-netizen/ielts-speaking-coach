@@ -400,7 +400,13 @@ def _extract_option_letters(raw: Any) -> list[str]:
     letters: list[str] = []
     for item in raw:
         if isinstance(item, dict):
-            letter = str(item.get("letter") or "").strip().upper()
+            # Fulltest import writes `letter`; the Cambridge canonical importer writes `label`.
+            letter = ""
+            for key in ("letter", "label"):
+                value = item.get(key)
+                if isinstance(value, str) and value.strip():
+                    letter = value.strip().upper()
+                    break
         elif isinstance(item, str):
             letter = item.strip().upper()
         else:
@@ -431,7 +437,8 @@ def answer_outside_options(
 ) -> list[str]:
     """Return answer/alternative forms whose tokens fall outside the question's valid option letters.
 
-    Splits each candidate form on ``[,;/\\s]+``; every token must be a single character in the
+    One surrounding parenthesis pair is stripped (``(B, E)`` -> ``B, E``, as the grader does), then
+    each candidate form is split on ``[,;/\\s]+``; every token must be a single character in the
     first populated option-letter set (`match_options` -> `letter_options` -> `options`).
     Questions without any option-letter set (gap-fill, het-block short-answer, keep_change) return ``[]``.
     """
@@ -461,6 +468,10 @@ def answer_outside_options(
     invalid: list[str] = []
     for raw_form in forms:
         text = raw_form.strip() if isinstance(raw_form, str) else str(raw_form).strip()
+        # Persisted multi-select sets may be parenthesized ("(B, E)"); the grader's
+        # `_letter_set` strips exactly one surrounding pair, so validation must too.
+        if text.startswith("(") and text.endswith(")") and text.count("(") == text.count(")") == 1:
+            text = text[1:-1].strip()
         parts = [p for p in re.split(r"[,;/\s]+", text) if p]
         if not parts or any(len(p) != 1 or p.upper() not in valid_set for p in parts):
             label = raw_form if isinstance(raw_form, str) else str(raw_form)

@@ -686,6 +686,34 @@ def test_answer_outside_options_priority_and_splitting():
     assert imp.answer_outside_options("community programmes", ["12"], options=None, metadata={}) == []
 
 
+def test_answer_outside_options_reads_cambridge_label_keyed_options():
+    # import_cambridge_canonical_qa.py writes {"label": "A", "text": ...}, not `letter`.
+    label_opts = [{"label": ch, "text": f"Opt {ch}"} for ch in "ABC"]
+    assert imp.option_letters_for_question(options=label_opts, metadata={}) == ["A", "B", "C"]
+    assert imp.answer_outside_options("B", ["c"], options=label_opts, metadata={}) == []
+    assert imp.answer_outside_options("D", ["A", "E"], options=label_opts, metadata={}) == ["D", "E"]
+
+    # Shared bank in metadata.match_options, label-keyed, still wins over question.options.
+    bank = {"match_options": [{"label": ch, "text": f"Opt {ch}"} for ch in "ABCDE"]}
+    assert imp.option_letters_for_question(options=label_opts, metadata=bank) == list("ABCDE")
+    assert imp.answer_outside_options("E", [], options=label_opts, metadata=bank) == []
+    assert imp.answer_outside_options("B, G", [], options=None, metadata=bank) == ["B, G"]
+
+    # `letter` wins when both keys are present; blank / non-string keys never yield a letter.
+    mixed = [{"letter": "A", "label": "X"}, {"letter": "", "label": "B"}, {"label": None}, {"label": 3}, {}]
+    assert imp.option_letters_for_question(options=mixed, metadata={}) == ["A", "B"]
+
+
+def test_answer_outside_options_accepts_parenthesized_multi_select_like_the_grader():
+    bank = {"match_options": [{"letter": ch, "text": f"Opt {ch}"} for ch in "ABCDE"]}
+    assert imp.answer_outside_options("(B, E)", ["( b , e )"], options=None, metadata=bank) == []
+    # Still validated after stripping: a letter outside the bank is reported in its stored form.
+    assert imp.answer_outside_options("(B, G)", [], options=None, metadata=bank) == ["(B, G)"]
+    # Only ONE balanced surrounding pair is stripped; anything else stays invalid.
+    for malformed in ("(B, E", "B, E)", "((B, E))", "(B), (E)", "()"):
+        assert imp.answer_outside_options(malformed, [], options=None, metadata=bank) == [malformed]
+
+
 def test_clean_ilr_lis_001_emits_zero_option_errors_or_qak_solution_warnings():
     qp, sol, tim = _load()
     r = imp.parse_fulltest(qp, sol, tim)
