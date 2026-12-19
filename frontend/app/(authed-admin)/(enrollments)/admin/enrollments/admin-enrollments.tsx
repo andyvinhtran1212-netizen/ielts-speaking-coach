@@ -27,6 +27,7 @@ import {
   formatAdminVnd,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  openAlertLines,
   orderEventLabel,
   orderStatusLabel,
   receivedAgainstTuition,
@@ -1056,6 +1057,8 @@ export function AdminEnrollments() {
         }
       />
 
+      <OpenAlertsLine counts={counts} />
+
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
           const isActive = filterKey === tab.key;
@@ -1582,6 +1585,20 @@ export function AdminEnrollments() {
           />
         </Field>
       </Dialog>
+    </div>
+  );
+}
+
+// OPEN-ALERT-WAITING-COUNT-1 (D-332): who is waiting for which course to open,
+// and courses already open whose alert mail has not gone out yet. No emails.
+function OpenAlertsLine({ counts }: { counts: AdminOrderCounts }) {
+  const lines = openAlertLines(counts);
+  if (!lines.failed && !lines.waiting && !lines.unsent) return null;
+  return (
+    <div className="eo-open-alerts" role="status" data-testid="open-alerts-line">
+      {lines.failed ? <p className="eo-warning">Đang chờ mở: ⚠ chưa đếm được</p> : null}
+      {lines.waiting ? <p className="eo-muted">{lines.waiting}</p> : null}
+      {lines.unsent ? <p className="eo-warning">{lines.unsent}</p> : null}
     </div>
   );
 }
