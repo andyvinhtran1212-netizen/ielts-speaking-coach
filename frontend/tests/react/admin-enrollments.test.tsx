@@ -222,7 +222,7 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
     expect(await screen.findByText('Em da CK qua VCB', { selector: 'dd' })).toBeTruthy();
     let labels = factLabels(first.container);
-    expect(labels[labels.indexOf('Ghi chú học viên') - 1]).toBe('Đã nhận');
+    expect(labels[labels.indexOf('Ghi chú của học viên') - 1]).toBe('Đã nhận');
     const actions = first.container.querySelector('.eo-actions') as HTMLElement;
     expect(actions.classList.contains('eo-actions--bar')).toBe(true);
     expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual(['Xác nhận', 'Hỏi thêm', 'Huỷ đơn']);
@@ -243,10 +243,56 @@ describe('AdminEnrollments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
     expect(await screen.findByText('Chuyển dư')).toBeTruthy();
     labels = factLabels(second.container);
-    expect(labels[labels.indexOf('Ghi chú học viên') - 1]).toBe('Chuyển dư');
+    expect(labels[labels.indexOf('Ghi chú của học viên') - 1]).toBe('Chuyển dư');
     expect(second.container.querySelector('.eo-actions--bar')).toBeNull();
     expect(second.container.querySelector('.eo-panel--has-bar')).toBeNull();
     expect(screen.getByText('Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.')).toBeTruthy();
+  });
+
+  it('uses the standard admin button classes everywhere on the screen (ADMIN-ORDERS-BUTTON-CLASS-1)', async () => {
+    const view = render(<AdminEnrollments />);
+    const noLegacyButtonClass = () => {
+      const legacy = Array.from(document.body.querySelectorAll('[class]')).filter((el) =>
+        Array.from(el.classList).some((cls) => cls.startsWith('av-button')),
+      );
+      expect(legacy).toEqual([]);
+    };
+
+    // Empty detail pane: copy no longer points "to the left" and list buttons are styled.
+    expect(await screen.findByText('Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('bên trái');
+    expect(screen.getByRole('button', { name: 'Tìm' }).classList.contains('adm-btn-primary')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Làm mới' }).classList.contains('adm-btn-secondary')).toBe(true);
+    noLegacyButtonClass();
+
+    // Order detail actions: Xác nhận primary, Hỏi thêm secondary, Huỷ đơn danger, all compact.
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    const confirmBtn = await screen.findByRole('button', { name: 'Xác nhận' });
+    expect(confirmBtn.classList.contains('adm-btn-primary')).toBe(true);
+    expect(confirmBtn.classList.contains('eo-compact-action')).toBe(true);
+    const askBtn = screen.getByRole('button', { name: 'Hỏi thêm' });
+    expect(askBtn.classList.contains('adm-btn-secondary')).toBe(true);
+    const cancelBtn = screen.getByRole('button', { name: 'Huỷ đơn' });
+    expect(cancelBtn.classList.contains('adm-btn-danger')).toBe(true);
+    expect(cancelBtn.classList.contains('eo-compact-action')).toBe(true);
+    noLegacyButtonClass();
+
+    // Dialogs: confirm is primary; cancel confirmation is the only danger button in its dialog.
+    fireEvent.click(cancelBtn);
+    const cancelDialog = await screen.findByRole('dialog');
+    const closeText = within(cancelDialog).getAllByRole('button', { name: 'Đóng' })
+      .find((btn) => btn.textContent === 'Đóng') as HTMLElement;
+    expect(closeText.classList.contains('adm-btn-secondary')).toBe(true);
+    expect(within(cancelDialog).getByRole('button', { name: 'Xác nhận huỷ đơn' }).classList.contains('adm-btn-danger')).toBe(true);
+    noLegacyButtonClass();
+    fireEvent.click(closeText);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
+    const confirmDialog = await screen.findByRole('dialog');
+    expect(confirmDialog.querySelectorAll('.adm-btn-primary').length).toBeGreaterThan(0);
+    expect(confirmDialog.querySelectorAll('.adm-btn-danger').length).toBe(0);
+    noLegacyButtonClass();
   });
 
   it('confirms an order and reloads counts, list, and detail from API instead of mutating optimistically', async () => {
@@ -2307,6 +2353,52 @@ describe('AdminEnrollments', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
+
+  // D-293 / TRANSFER-WRONG-MEMO-NOTE-1-ADMIN: the buyer's own words, shown to the admin as plain text.
+  describe('learner note on the order detail', () => {
+    const noteBlock = () => screen.queryByText('Ghi chú của học viên')?.closest('div') ?? null;
+
+    it('shows the exact note under "Ghi chú của học viên"', async () => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', learner_note: 'Em ghi nham noi dung: AVER AB12CD luc 21:05' }),
+      );
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('heading', { name: 'AVER-AB12CD' });
+      const block = noteBlock();
+      expect(block).not.toBeNull();
+      expect(within(block as HTMLElement).getByText('Em ghi nham noi dung: AVER AB12CD luc 21:05')).toBeTruthy();
+      expect(screen.queryByText('Ghi chú học viên')).toBeNull();
+    });
+
+    it('renders HTML-looking text as escaped text, never as markup', async () => {
+      const hostile = '<img src=x onerror="window.__noteXss = 1"> <b>dam</b> **chu** [link](https://evil.test)';
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', learner_note: hostile }),
+      );
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('heading', { name: 'AVER-AB12CD' });
+      const block = noteBlock() as HTMLElement;
+      expect(block).not.toBeNull();
+      const dd = block.querySelector('dd') as HTMLElement;
+      expect(dd.textContent).toBe(hostile);
+      expect(dd.children).toHaveLength(0);
+      expect(block.querySelector('img, b, a')).toBeNull();
+      expect((window as unknown as { __noteXss?: number }).__noteXss).toBeUndefined();
+    });
+
+    it.each([null, '', '   \n '])('has no block when the order has no note (%j)', async (value) => {
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', learner_note: value }),
+      );
+      render(<AdminEnrollments />);
+      fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+      await screen.findByRole('heading', { name: 'AVER-AB12CD' });
+      expect(screen.queryByText('Ghi chú của học viên')).toBeNull();
+      expect(screen.queryByText('Ghi chú học viên')).toBeNull();
+    });
+  });
 });
 
 
@@ -2422,5 +2514,63 @@ describe('AdminEnrollments: tổng số tiền đã nhận (ORDER-RECEIVED-TOTAL
     fireEvent.click(within(infoDialog).getByRole('button', { name: 'Gửi yêu cầu bổ sung' }));
     expect(await within(infoDialog).findByText(/Cần nhập số tiền đã nhận khi đánh dấu chuyển thiếu/)).toBeTruthy();
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+// OPEN-ALERT-WAITING-COUNT-1 (D-332): "Đang chờ mở" line from /counts.
+describe('AdminEnrollments open-alert line', () => {
+  async function renderWith(extra: Partial<AdminOrderCounts>) {
+    countsState = { ...countsState, ...extra };
+    render(<AdminEnrollments />);
+    // Tab badges still come from the number fields.
+    await waitFor(() => expect(filterButton(/Đã báo chuyển/i).textContent).toContain('2'));
+    expect(filterButton(/Chờ chuyển khoản/i).textContent).toContain('3');
+  }
+
+  it('shows who waits for which course, joined with " · "', async () => {
+    await renderWith({
+      open_alerts_waiting: [
+        { product_title: 'Speaking 7.0', waiting: 2 },
+        { product_title: 'Reading 6.0', waiting: 1 },
+      ],
+      open_alerts_unsent_after_open: [],
+      open_alerts_lookup_failed: false,
+    });
+    const line = await screen.findByTestId('open-alerts-line');
+    expect(line.getAttribute('role')).toBe('status');
+    expect(within(line).getByText('Đang chờ mở: Speaking 7.0 · 2 người · Reading 6.0 · 1 người')).toBeTruthy();
+    expect(within(line).queryByText(/đã mở, chưa gửi thư/)).toBeNull();
+  });
+
+  it('warns when an open course still has alert mail unsent', async () => {
+    await renderWith({
+      open_alerts_waiting: [],
+      open_alerts_unsent_after_open: [{ product_title: 'Writing nền tảng', unsent: 3, not_queued: 0, pending: 2, failed: 1 }],
+      open_alerts_lookup_failed: false,
+    });
+    const line = await screen.findByTestId('open-alerts-line');
+    expect(within(line).getByText('⚠ Writing nền tảng đã mở, chưa gửi thư: 3 (2 chờ gửi, 1 lỗi)')).toBeTruthy();
+    expect(within(line).queryByText(/Đang chờ mở/)).toBeNull();
+  });
+
+  it('shows "⚠ chưa đếm được" and never 0 when the count failed', async () => {
+    await renderWith({
+      open_alerts_waiting: null,
+      open_alerts_unsent_after_open: null,
+      open_alerts_lookup_failed: true,
+    });
+    const line = await screen.findByTestId('open-alerts-line');
+    expect(line.textContent).toBe('Đang chờ mở: ⚠ chưa đếm được');
+    expect(line.textContent).not.toMatch(/\d/);
+  });
+
+  it.each([
+    ['empty lists', { open_alerts_waiting: [], open_alerts_unsent_after_open: [], open_alerts_lookup_failed: false }],
+    ['no table yet (null, no failure)', { open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: false }],
+    ['an older backend without the fields', {}],
+  ])('hides the line for %s', async (_name, extra) => {
+    await renderWith(extra as Partial<AdminOrderCounts>);
+    expect(screen.queryByTestId('open-alerts-line')).toBeNull();
+    expect(screen.queryByText(/Đang chờ mở/)).toBeNull();
   });
 });

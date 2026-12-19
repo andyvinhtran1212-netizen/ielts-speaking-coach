@@ -65,7 +65,9 @@ const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' }) ?? '/speaking';
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
-const OVERDUE_NOTE = 'Giáo viên vẫn nhận bài nộp trễ đến ngày ghi ở từng bài. Bài nộp sau hạn được ghi "Nộp trễ" kèm số ngày.';
+// D-339: only Writing is still accepted after the due time (student_assigned.py);
+// every other skill closes at the due time and its row says "Không còn nhận bài".
+const OVERDUE_NOTE = 'Bài Writing vẫn nộp được sau hạn và được ghi "Nộp trễ" kèm số ngày. Các bài khác đóng đúng giờ hạn nộp và hiện "Không còn nhận bài".';
 const REPRACTICE_NOTE = 'Bài trong khoá luyện lại không phải bài được giao: không có hạn nộp, không vào danh sách bài được giao. '
   + 'Bài Writing vẫn được AI chấm, giáo viên duyệt rồi trả; Speaking AI chấm, trả ngay. Cả hai dùng lượt lớp cấp cho bạn kèm mã.';
 const GRADING_STEPS = [

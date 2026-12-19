@@ -15948,6 +15948,15 @@ export interface components {
              * @default false
              */
             today_lookup_failed: boolean;
+            /** Open Alerts Waiting */
+            open_alerts_waiting?: components["schemas"]["AdminOpenAlertWaiting"][] | null;
+            /** Open Alerts Unsent After Open */
+            open_alerts_unsent_after_open?: components["schemas"]["AdminOpenAlertUnsent"][] | null;
+            /**
+             * Open Alerts Lookup Failed
+             * @default false
+             */
+            open_alerts_lookup_failed: boolean;
         };
         /** AdminEnrollmentOrderDetailResponse */
         AdminEnrollmentOrderDetailResponse: {
@@ -16407,6 +16416,31 @@ export interface components {
             listening_seconds?: number | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * AdminOpenAlertUnsent
+         * @description An open course whose alert mail has not been handed to the mail
+         *     provider, split by where it stands: not queued by the sweep, queued in the
+         *     outbox and still pending, or ended failed/skipped. ``unsent`` is their sum.
+         */
+        AdminOpenAlertUnsent: {
+            /** Product Title */
+            product_title: string;
+            /** Unsent */
+            unsent: number;
+            /** Not Queued */
+            not_queued: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+        };
+        /** AdminOpenAlertWaiting */
+        AdminOpenAlertWaiting: {
+            /** Product Title */
+            product_title: string;
+            /** Waiting */
+            waiting: number;
         };
         /** AdminOrderEmail */
         AdminOrderEmail: {
@@ -17627,7 +17661,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
         };
@@ -24257,7 +24291,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
             /** Action */
@@ -24268,9 +24302,9 @@ export interface components {
             /** Open */
             open: components["schemas"]["OverviewAlert"][];
             /** Checked Off */
-            checked_off: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
+            checked_off: ("late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits")[];
             /** Undecided */
-            undecided: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
+            undecided: ("late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits")[];
         };
         /** OverviewAssigned */
         OverviewAssigned: {
@@ -28080,6 +28114,11 @@ export interface components {
              * @enum {string}
              */
             state: "learning" | "first_day" | "order_pending" | "no_course";
+            /**
+             * Has Class
+             * @default false
+             */
+            has_class: boolean;
             /** Banner */
             banner?: ("expiring" | "expired" | "out_of_credits") | null;
             /** Access */
@@ -28110,7 +28149,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access")[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {

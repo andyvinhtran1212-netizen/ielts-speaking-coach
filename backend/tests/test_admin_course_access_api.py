@@ -472,7 +472,14 @@ def test_user_access_is_the_learner_view_plus_entitlement_and_events(client, wor
     legacy_course = "legacy-course"
     monkeypatch.setattr(ent, "fetch_membership_course_ids", lambda _user_id: [legacy_course])
     body = client.get(f"/admin/users/{UID}/access", headers=AUTH).json()
-    assert body == admin_commerce.user_access(UID)
+    expected = admin_commerce.user_access(UID)
+    # ACCOUNT-LEGACY-CODE-LABEL-1 (D-259): build_my_courses now adds `features` to every
+    # row for /account. The admin response model does not declare it, so the
+    # admin body leaves it out on purpose (contract change noted in the PR).
+    for row in expected["items"]:
+        assert isinstance(row.pop("features"), list)
+    assert body == expected
+    assert all("features" not in row for row in body["items"])
     assert body["items"][0]["entitlement_id"] == EID and body["items"][0]["credits"]["balance"] == 8
     assert body["items"][1]["kind"] is None and body["items"][1]["credits"] is None
     assert body["events"][0]["action"] == "grant" and body["events"][0]["entitlement_id"] == EID

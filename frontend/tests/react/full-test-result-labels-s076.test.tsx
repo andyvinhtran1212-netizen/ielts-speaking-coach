@@ -88,3 +88,33 @@ describe('K-D52-S076: Speaking full-test result uses natural Vietnamese pending-
     expect(screen.queryByText(/điểm canonical/i)).toBeNull();
   });
 });
+
+// SPK-RAW-ENGLISH-LABELS-1 (D-340): the hero eyebrow reads Vietnamese.
+describe('SPK-RAW-ENGLISH-LABELS-1: full-test result hero label', () => {
+  it('labels the overall band "Band tổng quan", with no raw "Overall Band Score"', async () => {
+    const getWith = vi.fn(async (path: string) => {
+      if (path === '/api/grammar/categories') return [];
+      return {
+        result_status: 'ready',
+        results_ready: true,
+        chain_verified: true,
+        overall_band: 7.0,
+        band_fc: 7.0,
+        band_lr: 7.0,
+        band_gra: 6.5,
+        band_p: 7.5,
+        parts: [1, 2, 3].map((part) => ({
+          part, session_id: `s-p${part}`, topic: `Topic ${part}`, status: 'completed',
+          questions_count: part === 2 ? 1 : 5, band_avg: 7.0,
+        })),
+        top_strengths: [], top_improvements: [], top_grammar_issues: [], pronunciation: null,
+      };
+    });
+    Object.defineProperty(window, 'api', { configurable: true, value: { base: '', getWith } });
+
+    render(<FullTestResultBehavior />);
+
+    expect(await screen.findByText('Band tổng quan')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Overall Band Score');
+  });
+});

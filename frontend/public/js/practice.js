@@ -423,18 +423,24 @@
   // sent; say "Mất kết nối micro", and the next take starts at "Không tìm thấy
   // micro". The 200 ms level tick notices it, so it needs no extra listener.
   function _roomStreamTrack() {
-    var native = _getNativeRecorder();
-    var stream = native ? native.stream : _stream;
     try {
+      var native = _getNativeRecorder();
+      var stream = native ? native.stream : _stream;
       return stream && typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks()[0] || null : null;
     } catch (_) {
       return null;
     }
   }
 
-  function _roomTrackEnded() {
+  // Shared by the exam room (R139) and the class answer sheet outside it
+  // (SPEAKING-SHEET-MIC-LOST-1): the audio track of the take has ended.
+  function _streamTrackEnded() {
     var track = _roomStreamTrack();
     return !!(track && track.readyState === 'ended');
+  }
+
+  function _roomTrackEnded() {
+    return _streamTrackEnded();
   }
 
   function _roomRecorderActive() {
@@ -1251,6 +1257,7 @@
       _sheetOnRecorded(_recordedBlob);
       return;
     }
+    _recMicLostAt = _micLostTake();
     _recordingDirty = true;
     _renderRecordedPlayback();
     _renderRecordedLengthHint();
@@ -1557,11 +1564,53 @@
     audioEl.style.display = '';
   }
 
+  // Seconds at which the mic was lost for the take on the "recorded" screen
+  // (practice outside the answer sheet), or null.
+  var _recMicLostAt = null;
+
+  function _micLostPracticeNote(seconds) {
+    return 'Mất kết nối micro ở giây ' + Math.floor(seconds) + '. Nghe lại trước khi nộp.';
+  }
+
+  // Seconds at which the mic was lost for the take just recorded outside the
+  // answer sheet and the exam room (R139 has its own path), or null; reports it.
+  function _micLostTake() {
+    if (_examRoomMode || !_streamTrackEnded()) return null;
+    _reportMicLost(false, _elapsedSecs);
+    return _elapsedSecs;
+  }
+
+  // One "speaking_mic_lost" report per cut take (no learner data, no PII).
+  function _reportMicLost(sheet, elapsed) {
+    try {
+      var aver = window.aver;
+      if (!aver || typeof aver.reportError !== 'function') return;
+      aver.reportError('speaking_mic_lost', {
+        type: 'speaking_mic_lost',
+        part: _sessionData ? _sessionData.part : null,
+        sheet: !!sheet,
+        elapsed: Math.floor(typeof elapsed === 'number' ? elapsed : 0),
+      });
+    } catch (_) { /* reporting must never break the take */ }
+  }
+
   function _renderRecordedLengthHint() {
     var part   = _sessionData ? _sessionData.part : null;
     var minSec = part ? (MIN_RECORD_SEC[part] || 0) : 0;
     if (!minSec || _elapsedSecs >= minSec) {
       _roomView('recording', { tooShort: null });
+      // Reminder only: submit stays enabled, the learner decides after listening.
+      if (_recMicLostAt !== null) {
+        var lostText = _micLostPracticeNote(_recMicLostAt);
+        if (_updateNativeView('recording', { lengthHint: lostText, lengthHintVisible: true, submitDisabled: false })) return;
+        var lostEl = $('rec-length-hint');
+        var lostSubmit = $('rec-submit-btn');
+        if (!lostEl) return;
+        lostEl.textContent = lostText;
+        lostEl.style.display = '';
+        if (lostSubmit) { lostSubmit.disabled = false; lostSubmit.removeAttribute('aria-disabled'); }
+        return;
+      }
       if (_updateNativeView('recording', {
         lengthHint: '',
         lengthHintVisible: false,
@@ -1583,6 +1632,7 @@
       return;
     }
     var hintText =
+      (_recMicLostAt !== null ? 'Mất kết nối micro ở giây ' + Math.floor(_recMicLostAt) + '. ' : '') +
       'Quá ngắn cho Part ' + part + ' — cần ít nhất ' + minSec +
       ' giây (còn thiếu ~' + needMore + 's). Hãy ghi lại trước khi nộp.';
     if (_updateNativeView('recording', {
@@ -1599,6 +1649,7 @@
   }
 
   function _teardownRecordedPlayback() {
+    _recMicLostAt = null;
     var audioEl = $('rec-playback');
     if (audioEl) {
       try { audioEl.pause(); } catch (_) {}
@@ -5630,6 +5681,7 @@
         busy: busy,
         recordLabel: recordLabel,
         canRetry: !nativeLocked && !!s.retryBlob,
+        retryLabel: s.retryReason === 'mic_lost' ? 'Gửi bản này' : 'Gửi lại bản ghi',
         canReview: s.state === 'saved' && !!s.resp,
         band: (s.band === null || s.band === undefined) ? null : Number(s.band),
         note: s.error || (s.state === 'grading'
@@ -5685,7 +5737,7 @@
         : '';
       var retry = (!locked && s.retryBlob)
         ? '<button type="button" class="btn btn-primary" data-retry="' + i + '"'
-          + (busy ? ' disabled' : '') + '>Gửi lại bản ghi</button>'
+          + (busy ? ' disabled' : '') + '>' + (s.retryReason === 'mic_lost' ? 'Gửi bản này' : 'Gửi lại bản ghi') + '</button>'
         : '';
 
       var cue = s.q && s.q.question_type === 'cuecard'
@@ -5878,6 +5930,7 @@
       s.retryBlob = null;
       s.retryDuration = null;
       s.retryHadWork = null;
+      s.retryReason = null;
     }
   }
 
@@ -5893,7 +5946,7 @@
     if (!s) return;
     s.prevState = null;
     _sheet.recIdx = -1;
-    _sheetSubmitBlob(s, blob, hadWork, typeof _elapsedSecs === 'number' ? _elapsedSecs : undefined);
+    _sheetSubmitOrHold(s, blob, hadWork);
   }
 
   function _sheetRetrySubmission(i) {
@@ -5909,6 +5962,7 @@
     s.retryBlob = null;
     s.retryDuration = null;
     s.retryHadWork = null;
+    s.retryReason = null;
     s.state = 'grading';
     s.error = null;
     _renderSheet();
@@ -5949,6 +6003,7 @@
         s.retryBlob = null;
         s.retryDuration = null;
         s.retryHadWork = null;
+        s.retryReason = null;
       })
       .catch(function (err) {
         if (!_playerActive || generation !== _playerGeneration) return;
@@ -5967,6 +6022,7 @@
         s.retryBlob = blob;
         s.retryDuration = duration;
         s.retryHadWork = hadWork;
+        s.retryReason = null;   // a network failure replaces the mic-lost wording
         s.error = hadWork
           ? 'Lần ghi âm lại này chưa gửi được — bản ghi trước vẫn còn. Bạn có thể gửi lại bản mới.'
           : 'Chưa gửi được câu này. Bản ghi vẫn còn trên thiết bị — hãy gửi lại.';
@@ -5983,6 +6039,7 @@
     s.retryBlob = null;
     s.retryDuration = null;
     s.retryHadWork = null;
+    s.retryReason = null;
     s.error = 'Bản ghi quá ngắn cho Part ' + part + ' (' +
       Number(detail.duration_seconds).toFixed(1) + 's < ' +
       (detail.min_seconds || MIN_RECORD_SEC[part]) + 's tối thiểu). Hãy ghi âm lại';
@@ -5999,6 +6056,30 @@
     });
     _renderSheet();
     return true;
+  }
+
+  // Answer sheet, outside the exam room: the mic track ended mid-take, so the
+  // take is cut. Do NOT submit it (it could replace an answer already saved);
+  // hold it on the device like a failed send. "Gửi bản này" goes through
+  // _sheetRetrySubmission → _sheetSubmitBlob, so the length gate still applies.
+  function _sheetSubmitOrHold(s, blob, hadWork) {
+    var elapsed = typeof _elapsedSecs === 'number' ? _elapsedSecs : undefined;
+    if (!_examRoomMode && _streamTrackEnded()) _sheetHoldMicLost(s, blob, hadWork, elapsed);
+    else _sheetSubmitBlob(s, blob, hadWork, elapsed);
+  }
+
+  function _sheetHoldMicLost(s, blob, hadWork, elapsed) {
+    s.state = hadWork || 'retry';
+    s.retryBlob = blob;
+    s.retryDuration = elapsed;
+    s.retryHadWork = hadWork;
+    s.retryReason = 'mic_lost';
+    s.error = 'Mất kết nối micro ở giây ' + Math.floor(typeof elapsed === 'number' ? elapsed : 0)
+      + '. Bản ghi chưa gửi'
+      + (hadWork ? ', bài trước vẫn giữ nguyên' : '')
+      + '. Bấm Gửi bản này, hoặc Ghi lại.';
+    _reportMicLost(true, elapsed);
+    _renderSheet();
   }
 
   /**

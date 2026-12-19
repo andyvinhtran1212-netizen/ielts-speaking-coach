@@ -1266,7 +1266,7 @@ async function loadPromptBank(api: any, ps: PageState, ms?: ModalState) {
     renderPromptBank(ps, ms);
     if (enabled && ps.allPrompts.length > 0 && !ps.selfPractice && !ps.selfPracticeLoading) {
       void fetchSelfPracticeEligibility($, ps).then((elig) => {
-        if (!ps.dead && ps.generation === generation && ps.pbRendered && elig) renderPromptBank(ps, ms);
+        if (!ps.dead && ps.generation === generation && elig) afterEligibility(ps, ms);
       });
     }
     if (!enabled) {
@@ -1569,6 +1569,22 @@ function attachPromptModalSelfPracticeAction(p: any, ms: ModalState) {
   });
   footerEl.replaceChildren(btn);
   footerEl.classList.remove('hidden');
+}
+
+// WR-PROMPT-LINK-ACTIONS-1 (D-343): eligibility can arrive after a prompt
+// opened from a link or F5 finished rendering with only "Đóng". Every place
+// that fetches eligibility calls this once it lands: it refreshes the bank and
+// re-attaches the write button to the open prompt dialog, only while that
+// dialog still shows the same ready prompt. The attach replaces the footer, so
+// repeated calls never stack buttons.
+function afterEligibility(ps: PageState, ms?: ModalState) {
+  if (ps.pbRendered) renderPromptBank(ps, ms);
+  const modal = $('tip-modal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  if (modal.dataset.contentKind !== 'prompt' || modal.dataset.contentState !== 'ready') return;
+  const id = modal.dataset.contentId;
+  const prompt = (ps.allPrompts || []).find((p: any) => String(p?.id) === id);
+  if (prompt && ms) attachPromptModalSelfPracticeAction(prompt, ms);
 }
 
 function formatDeadline(iso: string | null | undefined): { urgency: string; label: string } | null {
@@ -3290,7 +3306,7 @@ export function WritingBehavior() {
           setTabActive(tab, ps, api);
           if (tab === 'prompt-bank' && !ps.selfPractice && !ps.selfPracticeLoading) {
             void fetchSelfPracticeEligibility($, ps).then((elig) => {
-              if (!ps.dead && ps.pbRendered && elig) renderPromptBank(ps, ms);
+              if (!ps.dead && elig) afterEligibility(ps, ms);
             });
           }
         },
@@ -3539,7 +3555,7 @@ export function WritingBehavior() {
       const requestedSelfPracticePrompt = urlParams.get('self_practice_prompt_id');
       const eligPromise = (wantsPromptBank || requestedSelfPracticePrompt)
         ? fetchSelfPracticeEligibility($, ps).then((elig) => {
-            if (isCurrent() && ps.pbRendered) renderPromptBank(ps, ms);
+            if (isCurrent()) afterEligibility(ps, ms);
             return elig;
           })
         : Promise.resolve(null);

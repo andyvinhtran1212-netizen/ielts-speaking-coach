@@ -130,7 +130,7 @@ for (const theme of ['light', 'dark']) {
     check(`${label}: bấm vào thẻ (không phải chữ mã) mở chi tiết`, true);
     const note = await page.evaluate(() => {
       const labels = [...document.querySelectorAll('.eo-facts dt')].map((dt) => dt.textContent);
-      return { before: labels[labels.indexOf('Ghi chú học viên') - 1], text: document.querySelector('.eo-facts__wide dd')?.textContent };
+      return { before: labels[labels.indexOf('Ghi chú của học viên') - 1], text: document.querySelector('.eo-facts__wide dd')?.textContent };
     });
     check(`${label}: ghi chú học viên ngay dưới số tiền`, note.before === 'Đã nhận' && /VCB/.test(note.text || ''), JSON.stringify(note));
 

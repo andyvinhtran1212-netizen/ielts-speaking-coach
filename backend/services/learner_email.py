@@ -135,6 +135,23 @@ def _order_link(order_code: Optional[str]) -> str:
     return f"\nMở trang đơn đăng ký: {base}/enroll/{order_code}\n"
 
 
+def _confirm_sla_line() -> str:
+    """ORDER-EMAILS-SLA-CONTACT-1: the same words as the landing page
+    (``Thời gian xác nhận: {sla}.``), so both read one value the same way.
+    The value is free text, so no "trong" in front of it."""
+    sla = (settings.ENROLL_CONFIRM_SLA_TEXT or "").strip()
+    return f"\nThời gian xác nhận: {sla}.\n" if sla else ""
+
+
+def _reply_line() -> str:
+    """Where to ask: only when replies reach someone (LEARNER_EMAIL_REPLY_TO);
+    without it a reply would land on the sending address nobody reads."""
+    if not _reply_to():
+        return ""
+    hours = (settings.SITE_CONTACT_REPLY_HOURS or "").strip()
+    return f"\nCần hỏi: trả lời thư này ({hours}).\n" if hours else "\nCần hỏi: trả lời thư này.\n"
+
+
 def _account_link() -> str:
     """ACCOUNTDATA-0100 FR-012: letters link to the account page only, never
     to a Storage URL."""
@@ -230,6 +247,10 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         "tuition": vnd(payload.get("tuition_vnd")),
         "pay_by": vn_time(payload.get("pay_by")) or "",
         "order_link_line": _order_link(payload.get("order_code")),
+        # Set for every template (empty when unset) so ``_fill`` never meets
+        # an unknown name in a letter that uses them.
+        "confirm_sla_line": _confirm_sla_line(),
+        "reply_line": _reply_line(),
     }
     if template == "order_created":
         fields["bank_lines"] = _bank_lines()
@@ -241,8 +262,16 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         fields["account_link_line"] = _account_link()
     elif template == "order_confirmed":
         credits = int(payload.get("ai_credits") or 0)
-        fields["expires_on"] = vn_date(payload.get("expires_at")) or ""
-        fields["credits_line"] = f"đã cộng {credits} lượt" if credits else "khoá này không kèm lượt chấm AI"
+        expires_on = vn_date(payload.get("expires_at")) or ""
+        credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
+        credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
+        fields["expires_on"] = expires_on
+        if not credits:
+            fields["credits_line"] = "khoá này không kèm lượt chấm AI"
+        elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
+            fields["credits_line"] = f"đã cộng {credits} lượt, dùng tới {credits_expires_at}"
+        else:
+            fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":
         fields.update(_open_alert_fields(payload))
     return fields
@@ -377,6 +406,26 @@ def fetch_order_state(order_id: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+def fetch_credit_expiry(order_id: str) -> Optional[str]:
+    if not order_id:
+        return None
+    order_res = (
+        supabase_admin.table("enrollment_orders").select("entitlement_id")
+        .eq("id", order_id).limit(1).execute()
+    )
+    order_rows = list(order_res.data or [])
+    entitlement_id = (order_rows[0] if order_rows else {}).get("entitlement_id")
+    if not entitlement_id:
+        return None
+    ent_res = (
+        supabase_admin.table("entitlements").select("credits_expire_at")
+        .eq("id", str(entitlement_id)).limit(1).execute()
+    )
+    ent_rows = list(ent_res.data or [])
+    raw = (ent_rows[0] if ent_rows else {}).get("credits_expire_at")
+    return str(raw) if raw else None
+
+
 OPEN_ALERT_SKIPS = frozenset({"skipped_unsubscribed", "skipped_email_changed", "skipped_has_course",
                               "skipped_closed", "skipped_missing"})
 
@@ -465,8 +514,24 @@ async def _send_row(row: dict, config: TransportConfig, now: datetime, client: A
         if not address:
             await run(finish, row, "skipped", "no_recipient")
             return "skipped"
+        payload = dict(row.get("payload") or {})
+        if row.get("template") == "order_confirmed":
+            try:
+                ai_credits = int(payload.get("ai_credits") or 0)
+            except (TypeError, ValueError):
+                ai_credits = 0
+            order_id = str(payload.get("order_id") or "").strip()
+            if ai_credits > 0 and order_id:
+                try:
+                    credits_expire_at = await run(fetch_credit_expiry, order_id)
+                except Exception as exc:
+                    logger.warning("[mail] row=%s credit expiry read failed: %s",
+                                   row.get("id"), type(exc).__name__)
+                    credits_expire_at = None
+                if credits_expire_at:
+                    payload["credits_expire_at"] = credits_expire_at
         try:
-            email = render(row["template"], row.get("payload") or {}, user or {})
+            email = render(row["template"], payload, user or {})
         except TemplateMissing:
             await run(finish, row, "failed", "template_missing")
             return "failed"

@@ -263,6 +263,98 @@ it('three banners: out of credits, expiring, expired (FR-029)', async () => {
   }
 });
 
+it('TODAY-ACCESS-RENEW-1: expiring & expired banners show course title, VN dd/mm date, +N courses, and Đăng ký lại CTA', async () => {
+  // 1) Expiring banner with 17:30Z (-> 29/11 VN next day), backend days_left, soonest course + "và 1 khoá khác", and renew link.
+  const expiringView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Speaking 7.0', product_slug: 'speaking-70',
+        expires_at: '2026-12-02T10:00:00Z', days_left: 9, can_renew: true,
+      },
+      {
+        kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65',
+        expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true,
+      },
+      {
+        kind: 'online', state: 'revoked', title: 'Khoá hoàn tiền', product_slug: 'refunded',
+        expires_at: '2026-11-24T05:00:00Z', days_left: 1, can_renew: true,
+      },
+    ],
+  }));
+  expect(
+    await screen.findByText('Khoá Writing 6.5 hết hạn ngày 29/11 (còn 6 ngày) và 1 khoá khác.'),
+  ).toBeTruthy();
+  const expiringRenew = screen.getByRole('link', { name: 'Đăng ký lại' });
+  expect(expiringRenew.getAttribute('href')).toBe('/courses/writing-65/enroll');
+  expiringView.unmount();
+
+  // 2) Expired banner under state='no_course' (online-only learner whose course expired) shows title, VN date, and renew link.
+  const expiredView = mount(payload({
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      {
+        kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: 'ielts-6',
+        expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khoá IELTS 6.0 đã hết hạn ngày 21/11.')).toBeTruthy();
+  const expiredRenew = screen.getByRole('link', { name: 'Đăng ký lại' });
+  expect(expiredRenew.getAttribute('href')).toBe('/courses/ielts-6/enroll');
+  expiredView.unmount();
+
+  // 3) Missing product_slug -> omits button while keeping the banner copy.
+  const noSlugView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Ngữ pháp nền tảng', product_slug: null,
+        expires_at: '2026-11-27T08:00:00Z', days_left: 4, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khoá Ngữ pháp nền tảng hết hạn ngày 27/11 (còn 4 ngày).')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  noSlugView.unmount();
+
+  // 4) Revoked or can_renew=false -> omits renew button.
+  const revokedOnlyView = mount(payload({
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      {
+        kind: 'online', state: 'revoked', title: 'Khoá đã thu hồi', product_slug: 'revoked-slug',
+        expires_at: '2026-11-20T08:00:00Z', days_left: 0, can_renew: true,
+      },
+    ],
+  }));
+  await screen.findByText('Khoá học của bạn đã hết hạn.');
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText(/Khoá đã thu hồi/)).toBeNull();
+  revokedOnlyView.unmount();
+
+  // 5) 'access' in degraded -> hides banner completely without page error.
+  mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    degraded: ['access'],
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65',
+        expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
+  expect(screen.queryByText(/hết hạn/)).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
+  expect(screen.queryByText('Chưa tải được việc hôm nay')).toBeNull();
+});
+
 it('first_day renders the learning layout from the server state (FR-019)', async () => {
   mount(payload({ state: 'first_day' }));
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
@@ -484,6 +576,39 @@ it('TODAY-EMPTY-DAY-ACTIONS-1: shows EmptyDay actions for empty class, hides whe
   const resumeEmptyBlock = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
   const secondaryPractice = within(resumeEmptyBlock).getByRole('link', { name: 'Luyện tập' });
   expect(secondaryPractice.className).toMatch(/secondary/);
+});
+
+// TODAY-ONLINE-NO-LESSONS-1 (D-337): copy chosen by `has_class` plus a live
+// online course, never by `access.kind` alone.
+const ONLINE_LIVE = { kind: 'online', state: 'active', title: 'IELTS 6.5', product_slug: 'ielts-65', expires_at: '2027-01-30T00:00:00Z', days_left: 42 };
+
+it('TODAY-ONLINE-NO-LESSONS-1: an online-only buyer with an empty day sees course copy and no "Bài được giao"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE] }));
+  const block = await screen.findByRole('region', { name: 'Khoá của bạn chưa có bài mới' });
+  expect(within(block).getByText('Trong lúc chờ, bạn vẫn luyện tập được.')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/practice');
+  expect(within(block).queryByRole('link', { name: 'Bài được giao' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
+it('TODAY-ONLINE-NO-LESSONS-1: a failed lesson read shows a retry state, never "chưa có bài mới"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE], degraded: ['course_state'] }));
+  const block = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(block).getByText(/Phần này chưa tải được/)).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
+it.each([
+  ['a class learner', { has_class: true, access: [] }],
+  ['a learner with both a class and an online course', { has_class: true, access: [ONLINE_LIVE] }],
+  ['an older backend without has_class', { access: [ONLINE_LIVE] }],
+  ['an online course that has expired', { has_class: false, access: [{ ...ONLINE_LIVE, state: 'expired' }] }],
+])('TODAY-ONLINE-NO-LESSONS-1: %s keeps the class copy and "Bài được giao"', async (_name, over) => {
+  mount(payload(over));
+  const block = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  expect(within(block).getByRole('link', { name: 'Bài được giao' }).getAttribute('href')).toBe('/course/assigned');
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
 });
 
 it('TODAY-EMPTY-DAY-ACTIONS-1: hides EmptyDay completely when PRACTICE, ASSIGNED, and LIBRARY are all null', async () => {
