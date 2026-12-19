@@ -27,7 +27,6 @@ from uuid import UUID
 from fastapi import APIRouter, Header, HTTPException, Path, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from config import settings
 from database import supabase_admin
 from models.admin_credits import AdminCreditAdjustResponse, AdminUserAccessResponse, AdminUserCreditsResponse
 from routers.admin import require_admin
@@ -671,26 +670,6 @@ async def get_order(order_id: str = Path(pattern=_UUID), authorization: Optional
     return detail
 
 
-def _expire_entitlements_after_confirm(user_id: str) -> None:
-    """Plan 5.15: close the previous term and carry its credits right after a
-    confirm, when 385's function exists. Missing → skipped (the sweep runs it
-    later); any other failure is logged, the confirm already committed.
-    Every argument is chosen by the server: the order's user and config."""
-    try:
-        eo.rpc("fn_credit_expire_entitlements", {
-            "p_user_id": user_id, "p_limit": 100,
-            "p_carry_percent": settings.CREDIT_CARRY_PERCENT,
-            "p_carry_valid_days": settings.CREDIT_CARRY_VALID_DAYS,
-        })
-    except eo.OrdersUnavailable as exc:
-        if eo.is_missing_function(exc):
-            logger.info("[credits] lifecycle skipped=no_function")
-        else:
-            logger.warning("[credits] lifecycle after confirm failed")
-    except eo.InvalidArgument:
-        logger.warning("[credits] lifecycle after confirm refused its arguments")
-
-
 async def _reload(order_id: str) -> dict:
     try:
         order = await asyncio.to_thread(fetch_order, order_id)
@@ -709,12 +688,8 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
     admin = await require_admin(authorization)
     note = (body.note or "").strip() or None
     try:
-        result = await eo.arpc("fn_enrollment_order_confirm", {
-            "p_admin_id": str(admin["id"]), "p_order_id": order_id, "p_note": note,
-            "p_allow_expired": body.allow_expired,
-            "p_carry_window_days": eo.enrollment_config().carry_window_days,
-            "p_received_vnd": body.received_vnd,
-        })
+        result = await eo.confirm_order(order_id, admin_id=str(admin["id"]), note=note,
+                                        allow_expired=body.allow_expired, received_vnd=body.received_vnd)
     except eo.InvalidArgument as exc:
         if "overpaid" in exc.message:
             raise _error(422, "note_required", "Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.") \
@@ -722,21 +697,18 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
         raise _error(422, "invalid_argument", "Thông tin xác nhận chưa hợp lệ.") from None
     except eo.OrdersUnavailable:
         raise _unavailable() from None
-    status = result.get("status")
-    if status == "not_found":
-        raise _not_found()
-    if status in ("invalid_transition", "has_open_order", "account_suspended"):
+    except eo.ConfirmRefused as exc:
+        if exc.status == "not_found":
+            raise _not_found() from None
         messages = {
             "invalid_transition": "Đơn ở trạng thái này không xác nhận được.",
             "has_open_order": "Học viên đang có một đơn khác còn mở cho khoá này.",
             "account_suspended": "Tài khoản học viên đang tạm khoá.",
         }
-        raise _error(409, status, messages[status])
-    if status not in ("confirmed", "already_confirmed"):
-        raise _unavailable()
+        raise _error(409, exc.status, messages[exc.status]) from None
+    status = result.get("status")
     order = await _reload(order_id)
     if status == "confirmed":
-        await asyncio.to_thread(_expire_entitlements_after_confirm, order["user"]["id"])
         logger.info("[enroll] confirmed credits=%s reopened=%s", result.get("credits_granted"),
                     bool(result.get("reopened")))
     return {
