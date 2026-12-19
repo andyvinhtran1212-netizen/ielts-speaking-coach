@@ -2565,6 +2565,42 @@ describe('AdminEnrollments bank unmatched block', () => {
     expect(block.textContent).not.toContain('cần xử lý');
   });
 
+  it('re-reads the block after an ambiguous confirm is verified as committed', async () => {
+    let bankReads = 0;
+    const waiting = event({ id: 'ev-1', outcome: 'amount_mismatch', order_code: 'AVER-AB12CD', order_id: ORDER_1_ID,
+      order_status: 'transfer_reported' });
+    bankEventsAnswer = () => {
+      bankReads += 1;
+      return Promise.resolve(bankReads === 1
+        ? payload([waiting], 1, 0)
+        : payload([{ ...waiting, order_status: 'confirmed' }], 0, 0));
+    };
+    api.post.mockImplementationOnce(() => {
+      // The server commits the confirm, then the POST answer is lost.
+      detailsById[ORDER_1_ID] = makeDetail(
+        makeOrder({ id: ORDER_1_ID, order_code: 'AVER-AB12CD', status: 'confirmed', received_vnd: 2500000,
+          confirmed_at: '2026-12-15T06:00:00Z' }),
+        { events: [...detailsById[ORDER_1_ID].events, {
+          at: '2026-12-15T06:00:00Z', action: 'confirm', from_status: 'transfer_reported', to_status: 'confirmed',
+          actor_kind: 'admin', actor_id: 'admin-1', note: null,
+        }] },
+      );
+      return Promise.reject({ status: 503, detail: 'Gateway Timeout' });
+    });
+    render(<AdminEnrollments />);
+    const block = await screen.findByTestId('bank-unmatched');
+    const heading = await within(block).findByRole('heading', { name: /Tiền vào chưa khớp/ });
+    await waitFor(() => expect(heading.textContent).toContain('1 cần xử lý · 0 không có đơn'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận' }));
+    submitConfirm(screen.getByRole('dialog'));
+    expect(await screen.findByText('Đã xác nhận đơn AVER-AB12CD.')).toBeTruthy();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(heading.textContent).toContain('0 cần xử lý · 0 không có đơn'));
+    expect(bankReads).toBeGreaterThanOrEqual(2);
+    expect(within(block).getAllByRole('listitem')[0].className).toContain('eo-bank__row--settled');
+  });
+
   it('says so when nothing is unmatched', async () => {
     render(<AdminEnrollments />);
     const block = await screen.findByTestId('bank-unmatched');

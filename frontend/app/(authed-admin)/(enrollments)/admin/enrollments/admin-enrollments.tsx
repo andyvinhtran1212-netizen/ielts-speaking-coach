@@ -514,6 +514,9 @@ export function AdminEnrollments() {
         }
         setDetailLoading(false);
         if (confirmedPending && !opts.deferConfirmRefresh) {
+          // A pending action turned out committed: the bank block may count
+          // this order as waiting, so read it again too.
+          setBankReload((n) => n + 1);
           void runCountsAndOrdersPass({ keepExistingRows: true });
         }
         return { status: 'ok', confirmedPending };
@@ -807,6 +810,8 @@ export function AdminEnrollments() {
         setDialogLockedAfterAmbiguousError(false);
         setDialogAmbiguousTarget(null);
         setDialogError(null);
+        // The verified action settled the order: re-read the bank block too.
+        setBankReload((n) => n + 1);
         await runCountsAndOrdersPass({ keepExistingRows: true });
         if (!mountedRef.current) return;
         if (

@@ -8,7 +8,8 @@ plus ``order_status`` of the linked ``enrollment_orders`` row (null without
 ``order_id``). ``content`` is stored only for rows that hold an order code, so
 a ``no_code`` row never carries it.
 
-The whole 30-day window is read (in pages, up to ``SCAN_MAX`` rows) BEFORE
+The whole 30-day window is read (in pages until an empty one, up to
+``SCAN_MAX`` rows) BEFORE
 the 100-row cut (Andy's HOLD on #3400): the header counts come from the whole
 window, and rows still waiting (an open order, or no order) come before rows
 whose order is already confirmed or cancelled, newest first inside each group.
@@ -118,31 +119,46 @@ def _order_statuses(order_ids: list[str]) -> dict[str, str]:
     return out
 
 
+def _page(since: str, start: int, end: int) -> list[dict]:
+    try:
+        res = (
+            supabase_admin.table("bank_webhook_events").select(_COLUMNS)
+            .gte("received_at", since)
+            .neq("outcome", "confirmed")
+            .order("received_at", desc=True)
+            .order("id", desc=True)
+            .range(start, end)
+            .execute()
+        )
+    except Exception as exc:
+        if getattr(exc, "code", None) in _MISSING_TABLE_CODES:
+            raise _TableMissing() from None
+        raise
+    return list(res.data or [])
+
+
 def _scan_window(since: str) -> tuple[list[dict], bool]:
     """Every non-confirmed row of the window, newest first, in pages; stops at
-    SCAN_MAX rows. Returns (rows, complete)."""
+    SCAN_MAX rows. Returns (rows, complete).
+
+    Only an EMPTY page ends the scan: a short page proves nothing, because the
+    server may cap a response below PAGE (PostgREST max-rows). Rows are
+    deduplicated by id (a row inserted between two pages shifts the offset)."""
     rows: list[dict] = []
-    while len(rows) < SCAN_MAX:
-        start = len(rows)
-        try:
-            res = (
-                supabase_admin.table("bank_webhook_events").select(_COLUMNS)
-                .gte("received_at", since)
-                .neq("outcome", "confirmed")
-                .order("received_at", desc=True)
-                .order("id", desc=True)
-                .range(start, min(start + PAGE, SCAN_MAX) - 1)
-                .execute()
-            )
-        except Exception as exc:
-            if getattr(exc, "code", None) in _MISSING_TABLE_CODES:
-                raise _TableMissing() from None
-            raise
-        page = list(res.data or [])
-        rows.extend(page)
-        if len(page) < min(PAGE, SCAN_MAX - start):
+    seen: set[str] = set()
+    offset = 0
+    while offset < SCAN_MAX:
+        page = _page(since, offset, min(offset + PAGE, SCAN_MAX) - 1)
+        if not page:
             return rows, True
-    return rows, False
+        offset += len(page)
+        for row in page:
+            key = str(row.get("id"))
+            if key not in seen:
+                seen.add(key)
+                rows.append(row)
+    # At the cap: one more row tells whether the window really holds more.
+    return rows, not _page(since, SCAN_MAX, SCAN_MAX)
 
 
 def _parse(value) -> Optional[datetime]:

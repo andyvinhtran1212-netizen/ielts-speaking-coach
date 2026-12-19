@@ -140,8 +140,52 @@ def test_the_window_is_read_in_pages_and_order_ids_in_chunks(world, monkeypatch)
     assert body["counts"] == {"need_action": 90, "no_order": 0}
     assert body["total"] == 90 and body["scan_complete"] is True
     reads = [t for t, op in db.calls if op == "select"]
-    assert reads.count("bank_webhook_events") == 3  # 40 + 40 + 10
+    assert reads.count("bank_webhook_events") == 4  # 40 + 40 + 10 + the empty page that ends it
     assert reads.count("enrollment_orders") == 3  # 30 + 30 + 30
+
+
+def test_a_server_that_caps_pages_below_page_size_never_ends_the_scan_early(world, monkeypatch):
+    """Phản biện (c): PostgREST max-rows can answer fewer rows than asked; a
+    short page must not count as the end of the window."""
+    db = world["db"]
+    real = db.table
+
+    class _Capped:
+        def __init__(self, q):
+            self._q = q
+
+        def __getattr__(self, name):
+            attr = getattr(self._q, name)
+            if name == "range":
+                return lambda start, end: _Capped(attr(start, min(end, start + 499)))
+            if callable(attr) and name != "execute":
+                return lambda *a, **k: _Capped(attr(*a, **k))
+            return attr
+
+    monkeypatch.setattr(db, "table", lambda name: _Capped(real(name)) if name == "bank_webhook_events"
+                        else real(name))
+    db.tables["bank_webhook_events"] = [_event(f"e{i}", "no_code", minutes_ago=i) for i in range(1200)]
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert body["total"] == 1200 and body["scan_complete"] is True
+    assert body["counts"] == {"need_action": 0, "no_order": 1200}
+
+
+def test_a_row_seen_on_two_pages_counts_once(world, monkeypatch):
+    monkeypatch.setattr(mod, "PAGE", 2)
+    pages = [[_event("a", "no_code"), _event("b", "no_code")],
+             [_event("b", "no_code"), _event("c", "no_code")], []]
+    monkeypatch.setattr(mod, "_page", lambda *_a: pages.pop(0))
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert [i["id"] for i in body["items"]] == ["a", "b", "c"]
+    assert body["counts"] == {"need_action": 0, "no_order": 3} and body["total"] == 3
+
+
+def test_exactly_at_the_scan_cap_is_complete(world, monkeypatch):
+    monkeypatch.setattr(mod, "PAGE", 10)
+    monkeypatch.setattr(mod, "SCAN_MAX", 25)
+    world["db"].tables["bank_webhook_events"] = [_event(f"e{i}", "no_code", minutes_ago=i) for i in range(25)]
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert body["total"] == 25 and body["scan_complete"] is True
 
 
 def test_past_the_scan_cap_counts_are_marked_incomplete(world, monkeypatch):
