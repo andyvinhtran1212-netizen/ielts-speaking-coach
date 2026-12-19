@@ -44,6 +44,7 @@ import {
   type WeakWordWindow,
 } from '@/lib/speaking-weak-word-playback.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { speakingResultIsRevisit, trackSpeakingResultEvent } from '@/lib/speaking-result-events';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
@@ -1171,6 +1172,7 @@ function QuestionFeedback({
 }
 
 function QuestionAccordion({
+  sessionId,
   cards,
   activeAudio,
   refreshedAudioUrls,
@@ -1181,6 +1183,7 @@ function QuestionAccordion({
   onDownload,
   practiceMap,
 }: {
+  sessionId: string;
   cards: any[];
   activeAudio: string;
   refreshedAudioUrls: Record<string, string>;
@@ -1192,9 +1195,16 @@ function QuestionAccordion({
   practiceMap: ReadonlyMap<string, string>;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // D-358: one `speaking_result_question_expand` per (session, question).
+  const expandSent = useRef(new Set<string>());
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
-  return cards.map((card) => {
+  return cards.map((card, questionIndex) => {
     const isOpen = open.has(card.key);
+    const playWord = (key: string, qId: string, url: string, wordWindow: WeakWordWindow) => {
+      // Pressing a playing word stops it; only a start counts as a play.
+      if (activeAudio !== key) trackSpeakingResultEvent('speaking_weak_word_play', sessionId, { question_index: questionIndex });
+      onPlayWord(key, qId, url, wordWindow);
+    };
     const questionId = String(card.questionId || card.response?.question_id || '');
     const hasOverride = Boolean(questionId && Object.prototype.hasOwnProperty.call(refreshedAudioUrls, questionId));
     const effectiveAudioUrl = hasOverride ? refreshedAudioUrls[questionId] : card.audioUrl;
@@ -1203,12 +1213,19 @@ function QuestionAccordion({
         <button
           aria-expanded={isOpen}
           className="result-acc-btn w-full text-left px-5 py-4 flex items-start justify-between gap-3 transition-colors"
-          onClick={() => setOpen((current) => {
-            const next = new Set(current);
-            if (next.has(card.key)) next.delete(card.key);
-            else next.add(card.key);
-            return next;
-          })}
+          onClick={() => {
+            const expandKey = `${sessionId}:${questionIndex}`;
+            if (!isOpen && !expandSent.current.has(expandKey)) {
+              expandSent.current.add(expandKey);
+              trackSpeakingResultEvent('speaking_result_question_expand', sessionId, { question_index: questionIndex });
+            }
+            setOpen((current) => {
+              const next = new Set(current);
+              if (next.has(card.key)) next.delete(card.key);
+              else next.add(card.key);
+              return next;
+            });
+          }}
           type="button"
         >
           <span className="flex-1">
@@ -1269,7 +1286,7 @@ function QuestionAccordion({
             activeAudio={activeAudio}
             audioUrl={effectiveAudioUrl}
             card={card}
-            onPlayWord={onPlayWord}
+            onPlayWord={playWord}
             onSpeakSample={onSpeakSample}
             practiceMap={practiceMap}
             sessionPart={sessionPart}
@@ -1330,6 +1347,17 @@ function ResultContent({
   const openingNextInFlight = useRef(false);
   const retryRequestId = useRef('');
   const alive = useRef(true);
+  const openTrackedFor = useRef('');
+
+  // D-358: one `speaking_result_open` per session. A sealed mock sitting sends nothing.
+  useEffect(() => {
+    if (view.isSealed || openTrackedFor.current === sessionId) return;
+    openTrackedFor.current = sessionId;
+    trackSpeakingResultEvent('speaking_result_open', sessionId, {
+      question_count: Array.isArray(view.cards) ? view.cards.length : 0,
+      is_revisit: speakingResultIsRevisit(view.completedAt),
+    });
+  }, [sessionId, view]);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
@@ -2033,6 +2061,7 @@ function ResultContent({
         <h2 className="result-section-eyebrow text-xs font-bold uppercase tracking-wider mb-3">Chi tiết từng câu hỏi</h2>
         <div className="space-y-3">
           <QuestionAccordion
+            sessionId={sessionId}
             activeAudio={activeAudio}
             cards={view.cards}
             onAudio={playAudio}
@@ -2143,7 +2172,17 @@ function ResultContent({
         }
 
         return (
-          <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}>
+          <div
+            className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}
+            onClickCapture={(event) => {
+              // D-358: "Bài tiếp" is a link or a button depending on the exit.
+              const target = event.target as Element | null;
+              const control = target?.closest?.('a, button');
+              if (control && control.closest('[data-exit="next"]') && !control.hasAttribute('disabled')) {
+                trackSpeakingResultEvent('speaking_result_next_click', sessionId);
+              }
+            }}
+          >
             <ResultNextSteps exits={exits} retryExtra={retryAlert} />
             {classAssignmentsErrorNotice}
           </div>
