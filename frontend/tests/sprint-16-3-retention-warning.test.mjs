@@ -145,3 +145,45 @@ describe('Sprint 16.3.1 — speaking.html wiring (stable public API)', () => {
     assert.match(SPEAKING, /RW\.bannerHtml\(RW\.countSoonHidden\(visible\)\)/);
   });
 });
+
+
+// ── RETENTION-CHIP-NO-FIXED-DAYS-1 (D-345) — titles carry no fixed day count ──
+
+function titleOf(html) {
+  const m = html.match(/ title="([^"]*)"/);
+  assert.ok(m, 'chip has a title: ' + html);
+  return m[1];
+}
+
+describe('RETENTION-CHIP-NO-FIXED-DAYS-1 — chip titles follow the server days', () => {
+  test('audio-soon days=2 → "sẽ được xóa sau 2 ngày nữa"', () => {
+    const t = titleOf(RW.chipHtml(block({ days_until_audio_purge: 2 })));
+    assert.strictEqual(t, 'Audio sẽ được xóa sau 2 ngày nữa. Vào phiên để tải audio.');
+  });
+
+  test('audio-soon days=0 (defensive branch) → "Audio sắp được xóa."', () => {
+    const t = titleOf(RW.chipHtml(block({ days_until_audio_purge: 0 })));
+    assert.strictEqual(t, 'Audio sắp được xóa.');
+  });
+
+  test('content-soon → no fixed window in the sentence', () => {
+    const t = titleOf(RW.chipHtml(block({ days_until_content_purge: 5, days_until_audio_purge: 0, is_audio_purged: true })));
+    assert.strictEqual(
+      t,
+      'Báo cáo bị xóa khi phiên lâu không được mở. Vào phiên để tải báo cáo PDF, hoặc mở lại (Xem lại) để gia hạn.',
+    );
+  });
+
+  test('neither variant title mentions 15 or 60', () => {
+    const cases = [
+      block({ days_until_audio_purge: 1 }),
+      block({ days_until_audio_purge: 3 }),
+      block({ days_until_content_purge: 7, days_until_audio_purge: 0, is_audio_purged: true }),
+      block({ days_until_content_purge: 0, days_until_audio_purge: 0, is_audio_purged: true }),
+    ];
+    for (const r of cases) {
+      const t = titleOf(RW.chipHtml(r));
+      assert.ok(!/15|60/.test(t), 'title has a fixed window: ' + t);
+    }
+  });
+});
