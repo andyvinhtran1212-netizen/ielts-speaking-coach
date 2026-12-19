@@ -204,6 +204,11 @@
   .listening-next-player.is-practice .ft-sticky-row,
   .listening-next-player.is-practice .ft-audio-bar { display: none; }
   .listening-next-headphones { width: 24px; height: 24px; }
+  /* The full-test status line yields width to the controls (it also shows in
+     the top bar), so wider system fonts never push the controls to a 2nd row. */
+  .listening-next-full-audio-copy { flex: 1 1 0; min-width: 0; }
+  .listening-next-full-audio-copy > span:last-child { min-width: 0; }
+  .listening-next-full-audio-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .listening-next-player .ft-audio-controls { flex-wrap: nowrap; justify-content: flex-end; gap: 12px; margin-left: auto; }
   .listening-next-player .ft-audio-controls .ft-control-btn { min-height: 36px; padding: 4px 12px; }
   .listening-next-player .ft-audio-controls input[type="range"] { width: 96px; }
@@ -228,8 +233,6 @@
   .listening-next-nav-btn,
   .listening-next-palette .btn-submit-final { min-height: 44px; }
 }
-/* With the on-screen keyboard open the window is very low: the paper keeps
-   only a thin padding so a focused gap still fits between the bars. */
 /* Narrower phones held sideways (e.g. 667x375): keep every audio control on
    the row by dropping the visible "Volume"/"Text size" words (the controls keep
    their accessible names) and shortening the sliders; the admin preview bar
@@ -245,6 +248,8 @@
   .listening-next-player .listening-next-text-size > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .listening-next-player .ft-audio-controls input[type="range"] { width: 72px; }
 }
+/* With the on-screen keyboard open the window is very low: the paper keeps
+   only a thin padding so a focused gap still fits between the bars. */
 @media (max-height: 260px) and (orientation: landscape) {
   .listening-next-shell .ielts-test-paper { padding-block: 4px; scroll-padding-block: 2px; }
 }
