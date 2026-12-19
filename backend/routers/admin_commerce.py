@@ -34,6 +34,7 @@ from routers.admin import require_admin
 from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services.learner_email import OPEN_ALERT_SKIPS
 from services import staff_guard
 from services.study_day import VN_TZ
 
@@ -380,15 +381,21 @@ def _count_open_alerts() -> tuple[list[dict], list[dict]]:
 
     mails = _paged_rows(
         lambda: supabase_admin.table("learner_email_outbox")
-        .select("id, status, payload")
+        # Only the alert id out of the payload: it also carries the reader's
+        # unsubscribe token, which this count has no use for.
+        .select("id, status, last_error_code, alert_id:payload->>alert_id")
         .eq("template", "course_open_alert")
         .in_("status", ["pending", "failed", "skipped"])
         .order("id")
     )
     mail_alert: list[tuple[str, str]] = []
     for mail in mails:
-        payload = mail.get("payload") if isinstance(mail.get("payload"), dict) else {}
-        alert_id = str(payload.get("alert_id") or "")
+        # A deliberate skip (reader unsubscribed, changed e-mail, bought the
+        # course, course closed or gone: learner_email.OPEN_ALERT_SKIPS) is not
+        # unsent mail; other skips (send_check_missing, no_recipient…) are.
+        if mail.get("status") == "skipped" and mail.get("last_error_code") in OPEN_ALERT_SKIPS:
+            continue
+        alert_id = str(mail.get("alert_id") or "")
         if alert_id:
             mail_alert.append((alert_id, "pending" if mail.get("status") == "pending" else "failed"))
     alert_ids = sorted({a for a, _ in mail_alert})

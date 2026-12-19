@@ -13,6 +13,7 @@ from postgrest.exceptions import APIError
 import main
 from routers import admin_commerce
 from services import enrollment_orders as eo
+from services.learner_email import OPEN_ALERT_SKIPS
 from tests._commerce_fake_db import FakeDB
 from tests.test_enrollment_orders_api import PRODUCT, _order
 
@@ -898,6 +899,41 @@ def test_open_alerts_queued_mail_still_counts_until_the_outbox_sends_it(client, 
         {"product_title": "Writing nền tảng", "unsent": 3, "not_queued": 0, "pending": 1, "failed": 2},
     ]
     assert "a1@example.com" not in str(counts)
+
+
+@pytest.mark.parametrize("skip", sorted(OPEN_ALERT_SKIPS))
+def test_open_alerts_a_deliberate_skip_is_not_unsent(client, world, skip):
+    """Phản biện (b218ebd9): the dispatcher skips on purpose when the reader
+    unsubscribed, changed e-mail, bought the course, or the course closed or
+    went away (learner_email.OPEN_ALERT_SKIPS). That row never changes again,
+    so counting it would warn "chưa gửi" for ever. Other skips still count."""
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a3", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "skipped", error=skip),
+        _alert_mail("a2", "Writing nền tảng", "skipped", error="send_check_missing"),
+        _alert_mail("a3", "Writing nền tảng", "skipped", error=None),
+    ]
+    assert _counts(client)["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 0, "pending": 0, "failed": 2},
+    ]
+
+
+def test_open_alerts_only_deliberate_skips_show_no_unsent_line(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "skipped", error="skipped_unsubscribed"),
+        _alert_mail("a2", "Writing nền tảng", "skipped", error="skipped_has_course"),
+    ]
+    assert _counts(client)["open_alerts_unsent_after_open"] == []
 
 
 def test_open_alerts_all_sent_shows_no_unsent_line(client, world):
