@@ -392,6 +392,15 @@ export const ANALYSIS_CARD_SECTIONS = Object.freeze({
       ...SUGGESTION_FIELDS,
     ],
   }),
+  'sentence-structure': freezeSection({
+    noun: 'câu',
+    listKey: 'sentenceUpgrades',
+    fields: [
+      { key: 'original', label: 'Câu gốc', required: true },
+      { key: 'rewritten', label: 'Câu viết lại', required: true },
+      { key: 'explanation', label: 'Giải thích', requiredOnEdit: true },
+    ],
+  }),
   lexical: freezeSection({
     noun: 'từ',
     listKey: 'wordsToUpgrade',
@@ -613,4 +622,126 @@ export function collectAnalysisCards(originalValue, entries, sectionKey) {
     return sectionList(config, originalValue) ? { ...originalValue, [config.listKey]: kept } : originalValue;
   }
   return Array.isArray(originalValue) ? kept : originalValue;
+}
+
+/**
+ * Form editors for feedback sections that are one object
+ * (WR-GRADE-SENTENCE-STRUCTURE-FORM-1). Only the listed text fields are
+ * editable; `readOnly` keys are shown and always saved back as they were.
+ * Fields under a `parent` object appear only when that object exists. A field
+ * marked `required` must not be empty (trim); any field that had text when the
+ * section was opened cannot be saved empty either. Unknown keys are kept.
+ */
+export const ANALYSIS_FORM_SECTIONS = Object.freeze({
+  // Phase 1.5c shape {summary, common_issues, complexity_indicator,
+  // current_essay_observation, focus_theme{title, why, this_week_practice}}
+  // (backend/models/writing_feedback.py sentenceStructureAnalysis). The
+  // legacy {sentenceUpgrades} shape uses the card editor instead.
+  'sentence-structure': Object.freeze({
+    matches: (value) => isPlainRecord(value) && !('sentenceUpgrades' in value) && typeof value.summary === 'string',
+    fields: Object.freeze([
+      Object.freeze({ key: 'summary', label: 'Tóm tắt', required: true, kind: 'text' }),
+      Object.freeze({ key: 'current_essay_observation', label: 'Nhận xét bài này', kind: 'text' }),
+      Object.freeze({ key: 'title', label: 'Chủ đề tập trung', parent: 'focus_theme', kind: 'text' }),
+      Object.freeze({ key: 'why', label: 'Vì sao', parent: 'focus_theme', kind: 'text' }),
+      Object.freeze({ key: 'this_week_practice', label: 'Luyện tuần này', parent: 'focus_theme', kind: 'text' }),
+    ]),
+    readOnly: Object.freeze([
+      Object.freeze({ key: 'common_issues', label: 'Lỗi hay gặp (số liệu, chỉ xem)' }),
+      Object.freeze({ key: 'complexity_indicator', label: 'Độ phức tạp (chỉ xem)' }),
+    ]),
+  }),
+});
+
+function formFieldHolder(value, field) {
+  if (!field.parent) return value;
+  return value[field.parent] === undefined ? undefined : (isPlainRecord(value[field.parent]) ? value[field.parent] : null);
+}
+
+/**
+ * The form opens only for the section's own shape whose editable fields are
+ * strings (or absent) and whose `parent` objects are objects (or absent).
+ * Anything else keeps the JSON editor; `null` stays JSON-only.
+ */
+export function canEditAnalysisForm(sectionKey, value) {
+  const config = ANALYSIS_FORM_SECTIONS[sectionKey];
+  if (!config || !config.matches(value)) return false;
+  return config.fields.every((field) => {
+    const holder = formFieldHolder(value, field);
+    if (holder === undefined) return true;
+    return holder !== null && isOptionalString(holder[field.key]);
+  });
+}
+
+function isOptionalString(value) {
+  return value === undefined || typeof value === 'string';
+}
+
+/** Editable fields shown for this value (fields under a missing parent are hidden). */
+export function analysisFormFields(sectionKey, value) {
+  const config = ANALYSIS_FORM_SECTIONS[sectionKey];
+  if (!config || !isPlainRecord(value)) return [];
+  return config.fields.filter((field) => isPlainRecord(formFieldHolder(value, field)));
+}
+
+export function analysisFormValues(sectionKey, value) {
+  const out = {};
+  for (const field of analysisFormFields(sectionKey, value)) {
+    const raw = formFieldHolder(value, field)[field.key];
+    out[field.key] = typeof raw === 'string' ? raw : '';
+  }
+  return out;
+}
+
+/**
+ * Apply the form to the section object. Unchanged text keeps its original
+ * value byte for byte; changed text is trimmed; an absent key is not added
+ * while its box stays empty. `readOnly` keys and unknown keys are untouched.
+ *
+ * @returns {{ ok: boolean, error: string, missingFields: string[], value: unknown }}
+ */
+export function applyAnalysisFormEdit(sectionKey, value, patch) {
+  if (!canEditAnalysisForm(sectionKey, value)) {
+    return { ok: false, error: 'Mục này không có form sửa.', missingFields: [], value };
+  }
+  const changes = {};
+  const missing = [];
+  for (const field of analysisFormFields(sectionKey, value)) {
+    const holder = formFieldHolder(value, field);
+    const before = holder[field.key];
+    const next = patch?.[field.key];
+    let after = before;
+    if (typeof next === 'string' && next !== (typeof before === 'string' ? before : '')) {
+      const trimmed = next.trim();
+      if (!(before === undefined && !trimmed)) {
+        after = trimmed;
+        const bucket = field.parent || '';
+        changes[bucket] = { ...(changes[bucket] || {}), [field.key]: trimmed };
+      }
+    }
+    const hadText = typeof before === 'string' && before.trim() !== '';
+    const isEmpty = typeof after !== 'string' || !after.trim();
+    if (isEmpty && (field.required || hadText)) missing.push(field);
+  }
+  if (missing.length) {
+    return {
+      ok: false,
+      error: `Không thể lưu khi còn trống: ${missing.map((field) => field.label).join(', ')}.`,
+      missingFields: missing.map((field) => field.key),
+      value,
+    };
+  }
+  if (Object.keys(changes).length === 0) return { ok: true, error: '', missingFields: [], value };
+  const next = { ...value, ...(changes[''] || {}) };
+  for (const [parent, values] of Object.entries(changes)) {
+    if (parent) next[parent] = { ...value[parent], ...values };
+  }
+  return { ok: true, error: '', missingFields: [], value: next };
+}
+
+/** 'cards', 'form' or null (raw JSON only) for this section value. */
+export function analysisEditorKind(sectionKey, value) {
+  if (canEditAnalysisCards(sectionKey, value)) return 'cards';
+  if (canEditAnalysisForm(sectionKey, value)) return 'form';
+  return null;
 }

@@ -27,7 +27,11 @@ import {
   applyAnalysisCardEdit,
   applyCriterionText,
   applyHumanCriterionBands,
-  canEditAnalysisCards,
+  analysisEditorKind,
+  analysisFormFields,
+  analysisFormValues,
+  applyAnalysisFormEdit,
+  ANALYSIS_FORM_SECTIONS,
   canEditMistakeCards,
   classifyInstructorReview,
   collectAnalysisCards,
@@ -466,6 +470,92 @@ function AnalysisCardsEditor({
   );
 }
 
+type AnalysisFormField = { key: string; label: string };
+type AnalysisReadOnlyField = { key: string; label: string };
+
+function readOnlyText(value: unknown): string {
+  if (value == null) return '—';
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (item && typeof item === 'object') {
+        const record = item as Record<string, unknown>;
+        const label = String(record.pattern ?? record.title ?? '').trim();
+        return record.count != null ? `${label} (${String(record.count)})` : label;
+      }
+      return String(item);
+    }).filter(Boolean).join('; ') || '—';
+  }
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+// WR-GRADE-SENTENCE-STRUCTURE-FORM-1: a section that is one object gets a form
+// for its text fields; computed keys are shown read-only and saved back as is.
+function AnalysisFormEditor({
+  sectionKey,
+  value,
+  onSave,
+  onCancel,
+  onSwitchJson,
+  onDirtyChange,
+}: {
+  sectionKey: string;
+  value: unknown;
+  onSave: (next: unknown) => void;
+  onCancel: () => void;
+  onSwitchJson: (current: unknown) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const config = ANALYSIS_FORM_SECTIONS[sectionKey as keyof typeof ANALYSIS_FORM_SECTIONS];
+  const fields = analysisFormFields(sectionKey, value) as AnalysisFormField[];
+  const initial = useMemo(() => analysisFormValues(sectionKey, value) as Record<string, string>, [sectionKey, value]);
+  const [values, setValues] = useState<Record<string, string>>(initial);
+  const [error, setError] = useState('');
+  const dirty = fields.some((field) => (values[field.key] ?? '') !== (initial[field.key] ?? ''));
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  const resolve = () => {
+    const result = applyAnalysisFormEdit(sectionKey, value, values);
+    if (!result.ok) { setError(result.error); return null; }
+    setError('');
+    return { next: result.value };
+  };
+  const record = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return (
+    <>
+      <div className="mistake-edit-toolbar">
+        <span className="mistake-edit-count">Sửa từng ô; số liệu chỉ xem</span>
+        <button type="button" className="mistake-json-link" onClick={() => { const resolved = resolve(); if (resolved) onSwitchJson(resolved.next); }}>Sửa JSON</button>
+      </div>
+      <div className="mistake-edit-fields analysis-form-fields">
+        {fields.map((field) => (
+          <label className="mistake-edit-field" key={field.key}>
+            <span>{field.label}</span>
+            <textarea
+              rows={3}
+              value={values[field.key] ?? ''}
+              onChange={(event) => {
+                const next = event.target.value;
+                setError('');
+                setValues((current) => ({ ...current, [field.key]: next }));
+              }}
+            />
+          </label>
+        ))}
+        {((config?.readOnly || []) as readonly AnalysisReadOnlyField[]).filter((field) => record[field.key] !== undefined).map((field) => (
+          <p className="mistake-explanation analysis-form-readonly" key={field.key}>
+            <strong>{field.label}:</strong> {readOnlyText(record[field.key])}
+          </p>
+        ))}
+      </div>
+      <div className="edit-actions">
+        <button className="btn btn-primary" type="button" onClick={() => { const resolved = resolve(); if (resolved) onSave(resolved.next); }}>Lưu vào draft</button>
+        <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+        <span className="edit-error" role={error ? 'alert' : undefined}>{error}</span>
+      </div>
+    </>
+  );
+}
+
 function FeedbackSection({
   section,
   value,
@@ -532,7 +622,8 @@ function FeedbackSection({
   onAnalysisDirtyChange: (dirty: boolean) => void;
 }) {
   const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
-  const isCardAnalysis = canEditAnalysisCards(section.key, value);
+  const analysisKind = analysisEditorKind(section.key, value);
+  const isCardAnalysis = analysisKind !== null;
   const showAnalysisCards = editing && isCardAnalysis && analysisMode === 'cards';
   const isCriteriaSection = section.key === 'criteria';
   const activeMistakeCount = mistakeEntries.filter((entry) => !entry.removed).length;
@@ -571,7 +662,16 @@ function FeedbackSection({
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
         <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
-          {showAnalysisCards ? (
+          {showAnalysisCards && analysisKind === 'form' ? (
+            <AnalysisFormEditor
+              sectionKey={section.key}
+              value={value}
+              onSave={onSaveAnalysisCards}
+              onCancel={onCancel}
+              onSwitchJson={onSwitchAnalysisJson}
+              onDirtyChange={onAnalysisDirtyChange}
+            />
+          ) : showAnalysisCards ? (
             <AnalysisCardsEditor
               sectionKey={section.key}
               value={value}
@@ -1284,7 +1384,7 @@ export function AdminWritingGradeBehavior({
       })));
       return;
     }
-    if (canEditAnalysisCards(section.key, value)) {
+    if (analysisEditorKind(section.key, value) !== null) {
       setAnalysisMode('cards');
       setMistakeEntries([]);
       return;
@@ -1594,14 +1694,15 @@ export function AdminWritingGradeBehavior({
     );
   const analysisCardsOpen =
     editing !== null
-    && editing in ANALYSIS_CARD_SECTIONS
     && analysisMode === 'cards'
-    && canEditAnalysisCards(editing, feedback[sectionKeyMap[editing]]);
-  // Pending edits of a card section in either mode: cards not yet
-  // in the draft, or a JSON textarea that differs from the workspace section.
+    && analysisEditorKind(editing, feedback[sectionKeyMap[editing]]) !== null;
+  // Pending edits of a card/form section in either mode: cards or form not
+  // yet in the draft, or a JSON textarea that differs from the workspace section.
   const hasOpenAnalysisCardChanges = analysisCardsOpen
     ? analysisCardsDirty
-    : editing !== null && editing in ANALYSIS_CARD_SECTIONS && editRaw !== editInitialRaw;
+    : editing !== null
+      && (editing in ANALYSIS_CARD_SECTIONS || editing in ANALYSIS_FORM_SECTIONS)
+      && editRaw !== editInitialRaw;
   analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const hasOpenTextEdit =
     editing !== null
