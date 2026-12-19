@@ -29,6 +29,8 @@ import { coursesHref } from '@/lib/public-commerce.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
+import { InAppBrowserNotice } from './in-app-browser-notice';
+
 type Session = { access_token?: string };
 type SupabaseClient = {
   auth: {
@@ -448,6 +450,8 @@ export function LoginBehavior({
       {returnTo && !suspended && (
         <p className="lx-return-note" role="status">Đăng nhập để tiếp tục tới trang bạn vừa mở.</p>
       )}
+
+      {!busyMessage && !suspended && <InAppBrowserNotice />}
 
       {!busyMessage && !suspended && (
         <button className="lx-action-google" type="button" onClick={signInWithGoogle}>

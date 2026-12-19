@@ -44,7 +44,8 @@ def config(monkeypatch):
     for name, value in (("LEARNER_EMAIL_FROM", "hocvien@averlearning.com"), ("LEARNER_EMAIL_REPLY_TO", ""),
                         ("PUBLIC_SITE_URL", "https://www.averlearning.com/"), ("ENROLLMENT_PAY_HOURS", 48),
                         ("ENROLL_BANK_BIN", "970436"), ("ENROLL_BANK_NAME", "Vietcombank"),
-                        ("ENROLL_BANK_ACCOUNT_NO", "0123456789"), ("ENROLL_BANK_ACCOUNT_NAME", "CONG TY AVER")):
+                        ("ENROLL_BANK_ACCOUNT_NO", "0123456789"), ("ENROLL_BANK_ACCOUNT_NAME", "CONG TY AVER"),
+                        ("ENROLL_CONFIRM_SLA_TEXT", ""), ("SITE_CONTACT_REPLY_HOURS", "")):
         monkeypatch.setattr(s, name, value)
     monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
 
@@ -98,6 +99,105 @@ def test_no_site_url_drops_the_link_line_but_still_renders(monkeypatch):
     monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", "")
     text = le.render("order_created", BASE, USER).text
     assert "/enroll/" not in text and "\n\n\n" not in text
+
+
+# ── ORDER-EMAILS-SLA-CONTACT-1 (mục 328) ─────────────────────────────────────
+
+SLA_SENTENCE = "Khoá mở sau khi chúng tôi nhận được học phí và đối chiếu xong."
+ASK_LETTERS = ("order_created", "order_confirmed", "order_pay_reminder")
+
+
+def _set(monkeypatch, *, sla="", hours="", reply_to=""):
+    monkeypatch.setattr(le.settings, "ENROLL_CONFIRM_SLA_TEXT", sla)
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_REPLY_HOURS", hours)
+    monkeypatch.setattr(le.settings, "LEARNER_EMAIL_REPLY_TO", reply_to)
+
+
+def _lines(text):
+    return [line for line in text.split("\n") if line.strip()]
+
+
+@pytest.mark.parametrize("template", list(PAYLOADS))
+@pytest.mark.parametrize("sla", ["", "  2 giờ làm việc  "])
+@pytest.mark.parametrize("hours", ["", " 8:00–22:00 "])
+@pytest.mark.parametrize("reply_to", ["", "hotro@averlearning.com"])
+@pytest.mark.parametrize("site_url", ["", "https://www.averlearning.com/"])
+def test_order_letters_render_with_or_without_the_new_settings(monkeypatch, template, sla, hours, reply_to,
+                                                               site_url):
+    _set(monkeypatch, sla=sla, hours=hours, reply_to=reply_to)
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", site_url)
+    email = le.render(template, PAYLOADS[template], USER)
+    text = email.subject + "\n" + email.text
+    assert "{" not in text and "}" not in text and "()" not in text
+    assert "\n\n\n" not in email.text
+    assert "trong trong" not in text
+
+
+def test_created_letter_says_the_confirm_time_right_after_the_opening_sentence(monkeypatch):
+    _set(monkeypatch, sla="  2 giờ làm việc (8:00–22:00)  ")
+    lines = _lines(le.render("order_created", BASE, USER).text)
+    at = lines.index("Bạn vừa tạo đơn đăng ký Khoá Writing for IELTS. " + SLA_SENTENCE)
+    assert lines[at + 1] == "Thời gian xác nhận: 2 giờ làm việc (8:00–22:00)."
+    assert sum("Thời gian xác nhận" in line for line in lines) == 1
+
+
+@pytest.mark.parametrize("sla", ["", "   "])
+def test_no_confirm_time_without_the_setting(monkeypatch, sla):
+    _set(monkeypatch, sla=sla)
+    text = le.render("order_created", BASE, USER).text
+    assert "Thời gian xác nhận" not in text
+    lines = _lines(text)
+    at = lines.index("Bạn vừa tạo đơn đăng ký Khoá Writing for IELTS. " + SLA_SENTENCE)
+    assert lines[at + 1].startswith("Học phí:")
+
+
+@pytest.mark.parametrize("template", ASK_LETTERS)
+@pytest.mark.parametrize(("hours", "expected"), [
+    (" 8:00–22:00 hằng ngày ", "Cần hỏi: trả lời thư này (8:00–22:00 hằng ngày)."),
+    ("", "Cần hỏi: trả lời thư này."),
+    ("   ", "Cần hỏi: trả lời thư này."),
+])
+def test_ask_line_sits_right_before_the_signature(monkeypatch, template, hours, expected):
+    _set(monkeypatch, hours=hours, reply_to="hotro@averlearning.com")
+    lines = _lines(le.render(template, PAYLOADS[template], USER).text)
+    sign = lines.index("Aver Learning")
+    assert lines[sign - 1] == expected
+    assert sum(line.startswith("Cần hỏi") for line in lines) == 1
+
+
+@pytest.mark.parametrize("template", ASK_LETTERS)
+def test_no_ask_line_when_replies_reach_nobody(monkeypatch, template):
+    # Without LEARNER_EMAIL_REPLY_TO a reply lands on the sending address.
+    _set(monkeypatch, hours="8:00–22:00", reply_to="")
+    text = le.render(template, PAYLOADS[template], USER).text
+    assert "Cần hỏi" not in text
+
+
+@pytest.mark.parametrize("reply_to", ["", "hotro@averlearning.com"])
+def test_needs_info_keeps_its_own_ask_line(monkeypatch, reply_to):
+    _set(monkeypatch, sla="2 giờ", hours="8:00–22:00", reply_to=reply_to)
+    lines = _lines(le.render("order_needs_info", PAYLOADS["order_needs_info"], USER).text)
+    assert [line for line in lines if line.startswith("Cần hỏi")] == ["Cần hỏi: trả lời thư này."]
+    assert lines[lines.index("Aver Learning") - 1] == "Cần hỏi: trả lời thư này."
+    assert not any("Thời gian xác nhận" in line for line in lines)
+
+
+def test_reminder_no_longer_says_the_order_reopens_by_itself():
+    text = le.render("order_pay_reminder", BASE, USER).text
+    assert "tự mở lại" not in text
+    assert ("Đừng chuyển lại; khi chúng tôi đối chiếu thấy khoản chuyển khớp mã đơn, đơn mở lại và khoá mở; "
+            "có thể chậm hơn một chút.") in text
+
+
+@pytest.mark.parametrize("template", ["account_deletion_requested", "account_erased", "account_export_ready",
+                                      "course_open_alert"])
+def test_other_letters_still_render_with_the_new_fields(monkeypatch, template):
+    _set(monkeypatch, sla="2 giờ", hours="8:00–22:00", reply_to="hotro@averlearning.com")
+    payload = {"product_slug": "writing", "product_title": "Writing", "unsubscribe_token": "t",
+               "erase_after": NOW.isoformat(), "expires_at": NOW.isoformat()}
+    email = le.render(template, payload, USER)
+    assert "{" not in email.text and "}" not in email.text
+    assert "Thời gian xác nhận" not in email.text
 
 
 def test_missing_template_raises():

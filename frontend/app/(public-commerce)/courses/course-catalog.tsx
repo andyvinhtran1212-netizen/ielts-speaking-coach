@@ -165,7 +165,7 @@ type CompareRow = {
 
 const COMPARE_ROWS: CompareRow[] = [
   { label: 'Trình độ đầu vào', cell: (i) => i.level_from },
-  { label: 'Trình độ đầu ra', cell: (i) => i.level_to },
+  { label: 'Mục tiêu', cell: (i) => i.level_to },
   { label: 'Số bài học', cell: (i) => (typeof i.lesson_count === 'number' && i.lesson_count > 0 ? `${i.lesson_count} bài` : null) },
   {
     label: 'Bài học thử',

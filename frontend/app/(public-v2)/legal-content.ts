@@ -40,10 +40,10 @@ export const TERMS: LegalDocument = {
     {
       title: 'Hoàn tiền',
       anchor: 'hoan-tien',
-      about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền. Chính sách chưa chốt.',
+      about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền.',
       clauses: [
-        { n: '4.1', title: 'Điều kiện hoàn tiền' },
-        { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý' },
+        { n: '4.1', title: 'Điều kiện hoàn tiền', body: 'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.' },
+        { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý', body: 'Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…). Không gửi số tài khoản trong yêu cầu đầu tiên. Chúng tôi trả lời trong 3 ngày làm việc; nếu đồng ý hoàn, chúng tôi hỏi số tài khoản nhận tiền trong thư trả lời và chuyển khoản trong 7 ngày làm việc kể từ khi nhận được số tài khoản. Khi hoàn tiền, quyền học khoá và các lượt chấm đi kèm chấm dứt.' },
       ],
     },
     {
@@ -66,7 +66,7 @@ export const TERMS: LegalDocument = {
       title: 'Chấm dứt',
       about: 'Mục này nói về việc bạn hoặc Aver Learning chấm dứt tài khoản và điều gì xảy ra sau đó.',
       clauses: [
-        { n: '7.1', title: 'Bạn chấm dứt' },
+        { n: '7.1', title: 'Bạn chấm dứt', body: 'Bạn có thể xoá tài khoản bất cứ lúc nào trong Cài đặt. Xoá tài khoản không tự hoàn học phí; xem Điều 4.' },
         { n: '7.2', title: 'Aver Learning chấm dứt' },
       ],
     },

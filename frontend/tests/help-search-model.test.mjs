@@ -137,3 +137,35 @@ describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit
     assert.ok(groups.some((g) => g.items.some((it) => it.id === 'cham-cau-khoa-viet-cau')));
   });
 });
+
+describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+
+  test('"het-han-gia-han" closes the course group with the approved wording', () => {
+    const item = group.items.at(-1);
+    assert.equal(item.id, 'het-han-gia-han');
+    assert.equal(item.q, 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?');
+    assert.equal(
+      item.a,
+      'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình; tiến độ của bạn được giữ. Vào trang của khoá: nếu có nút "Đăng ký lại", bấm và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
+    );
+    // A closed or paused course shows no "Đăng ký lại" button, so the answer
+    // must tell the learner not to transfer before an order exists.
+    assert.match(item.a, /Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn\./);
+    // No /courses link: it 404s while AVER_PUBLIC_COMMERCE is off (item 333 adds the gated link).
+    assert.equal(item.href, undefined);
+    assert.equal(item.link, undefined);
+  });
+
+  for (const query of ['hết hạn', 'đăng ký lại']) {
+    test(`searching "${query}" finds it`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-han-gia-han')));
+    });
+  }
+
+  test('"hết lượt" still finds the credit-expiry answer', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+});
