@@ -23,9 +23,21 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'dang-ky-khoa-online',
         q: 'Đăng ký khoá online thế nào?',
-        a: 'Chọn khoá, tạo đơn đăng ký, chuyển khoản học phí bằng VietQR với nội dung là mã đơn. Admin đối chiếu rồi mở khoá cho bạn; bạn nhận email khi khoá mở.',
+        a: 'Chọn khoá, tạo đơn đăng ký, rồi chuyển khoản theo số tài khoản, số tiền và mã đơn hiện trên trang đơn (mỗi dòng có nút Sao chép). Admin đối chiếu rồi mở khoá cho bạn; trang đơn và trang Hôm nay hiện khoá ngay khi được mở.',
         link: 'Xem các khoá',
         href: '/courses',
+      },
+      {
+        id: 'chon-khoa-theo-trinh-do',
+        q: 'Khoá nào hợp với trình độ của tôi?',
+        a: 'Xem bảng ở trang Các khoá: mỗi khoá ghi trình độ đầu vào và mục tiêu, nếu khoá có ghi. Chọn khoá có trình độ đầu vào gần với trình độ hiện tại của bạn.',
+        link: 'Xem các khoá',
+        href: '/courses',
+      },
+      {
+        id: 'hoc-vien-lop-co-can-mua',
+        q: 'Tôi học lớp của Aver, có cần mua khoá online không?',
+        a: 'Học viên lớp học bằng mã lớp, không cần đăng ký khoá online; muốn học thêm khoá online thì đăng ký như mọi người.',
       },
       {
         id: 'da-chuyen-khoan-chua-mo',
@@ -55,7 +67,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'het-luot',
         q: 'Hết lượt thì sao?',
-        a: 'Bạn vẫn học bài giảng và luyện các phần không tính lượt. Lượt của khoá online đi kèm khoá và có hạn dùng; không đăng ký lại thì số lượt còn lại hết hiệu lực khi khoá hết hạn. Học viên lớp offline: liên hệ giáo viên để được cấp thêm.',
+        a: 'Bạn vẫn học bài giảng và luyện các phần không tính lượt. Lượt của khoá online đi kèm khoá và có hạn dùng; không đăng ký lại thì số lượt còn lại hết hiệu lực theo hạn dùng lượt ghi ở trang khoá (không muộn hơn ngày khoá hết hạn). Học viên lớp offline: liên hệ giáo viên để được cấp thêm.',
       },
     ],
   },

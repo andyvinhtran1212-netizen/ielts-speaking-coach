@@ -42,7 +42,7 @@ describe('/help', () => {
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'email' } });
     const profile = screen.getByRole('link', { name: 'Mở Hồ sơ' });
     expect(profile.getAttribute('href')).toBe('/profile');
-    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'vietqr' } });
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'sao chép' } });
     const item = screen.getByRole('button', { name: /Đăng ký khoá online thế nào\?/ }).closest('li')!;
     expect(within(item).queryByRole('link')).toBeNull();
   });
