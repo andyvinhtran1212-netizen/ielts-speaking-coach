@@ -167,6 +167,92 @@
   .listening-next-nav-btn,
   .listening-next-palette .btn-submit-final { min-height: 44px; }
 }
+/* D-361 (LISTENING-LANDSCAPE-PHONE-1): a phone held sideways (or any very
+   low window) keeps the question area in view. One-row top bar without the
+   candidate and section lines; volume, audio state and the answered count
+   stay. The Part strip and the audio bar share one row; the palette is one
+   row whose open Part scrolls sideways. CSS only: the DOM is unchanged. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .listening-next-topbar { grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; padding: 4px 12px; }
+  .listening-next-topbar .exam-topbar__left { display: none; }
+  .listening-next-topbar .listening-next-audio-state { grid-column: 2; display: flex; flex-direction: row; align-items: baseline; gap: 8px; }
+  .listening-next-topbar .listening-next-audio-state[hidden] { visibility: hidden; }
+  .listening-next-topbar .listening-next-audio-state strong { font-size: 13px; }
+  .listening-next-topbar .exam-topbar__right { grid-column: 3; }
+  .listening-next-topbar .listening-next-topbar-progress { display: inline; font-size: 13px; }
+
+  .listening-next-shell.is-testing { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .listening-next-shell.is-testing.is-preview,
+  .listening-next-shell.is-testing.has-tab-notice { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .listening-next-shell.is-testing.is-preview.has-tab-notice { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+  .listening-next-shell.is-testing > * { grid-column: 1 / -1; }
+  .listening-next-shell.is-testing > .listening-next-part-strip { grid-column: 1; }
+  .listening-next-shell.is-testing > .listening-next-player { grid-column: 2; }
+
+  /* Base preview rules come later in this file, hence the shell prefix. */
+  .listening-next-shell .listening-admin-preview { padding: 4px 12px; gap: 8px; font-size: 12px; }
+  .listening-next-shell .listening-admin-preview > span:not(.listening-admin-preview__actions) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .listening-next-shell .listening-admin-preview .ft-control-btn { min-height: 28px; padding: 2px 10px; font-size: 12px; }
+
+  .listening-next-part-strip { flex-direction: row; align-items: center; gap: 8px; min-height: 0; max-width: 34vw; padding: 4px 12px; font-size: 13px; border-right: 1px solid var(--exam-border-default); }
+  .listening-next-part-strip strong { flex: none; }
+  .listening-next-part-strip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .listening-next-player,
+  .listening-next-player.is-practice { flex-direction: row; align-items: center; gap: 12px; min-height: 0; padding: 4px 12px; }
+  .listening-next-full-audio-copy small,
+  .listening-next-player.is-practice .ft-sticky-row,
+  .listening-next-player.is-practice .ft-audio-bar { display: none; }
+  .listening-next-headphones { width: 24px; height: 24px; }
+  /* The full-test status line yields width to the controls (it also shows in
+     the top bar), so wider system fonts never push the controls to a 2nd row. */
+  .listening-next-full-audio-copy { flex: 1 1 0; min-width: 0; }
+  .listening-next-full-audio-copy > span:last-child { min-width: 0; }
+  .listening-next-full-audio-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .listening-next-player .ft-audio-controls { flex-wrap: nowrap; justify-content: flex-end; gap: 12px; margin-left: auto; }
+  .listening-next-player .ft-audio-controls .ft-control-btn { min-height: 36px; padding: 4px 12px; }
+  .listening-next-player .ft-audio-controls input[type="range"] { width: 96px; }
+  /* An audio error takes its own line under the controls, readable in full. */
+  .listening-next-player { flex-wrap: wrap; row-gap: 4px; }
+  .listening-next-player .ft-audio-error { order: 2; flex: 1 1 100%; padding: 4px 8px; flex-direction: row; align-items: center; }
+
+  .listening-next-shell .ielts-test-paper { padding: 16px clamp(16px, 4vw, 48px) 32px; scroll-padding-block: 12px; }
+
+
+  .listening-next-palette { position: static; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 12px; }
+  .listening-next-palette > * { flex-basis: 100%; }
+  .listening-next-palette-groups { flex: 1 1 0; flex-basis: 0; min-width: 0; flex-wrap: nowrap; gap: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  .listening-next-palette-group { display: flex; flex: none; align-items: center; gap: 4px; }
+  .listening-next-palette-group + .listening-next-palette-group { border-left: 1px solid var(--exam-border-default); padding-left: 4px; }
+  .listening-next-palette-label { flex: none; min-height: 34px; padding: 0 6px; }
+  .listening-next-palette-group > div { order: 0; flex-basis: auto; display: flex; flex-wrap: nowrap; gap: 4px; }
+  .listening-next-palette-group > div[hidden] { display: none; }
+  .listening-next-palette .progress-square { flex: none; flex-basis: 32px; width: 32px; min-width: 32px; min-height: 34px; height: 34px; }
+  .listening-next-submit-row { flex: none; flex-basis: auto; flex-wrap: nowrap; gap: 8px; }
+  .listening-next-review { margin-right: 0; }
+  .listening-next-nav-btn,
+  .listening-next-palette .btn-submit-final { min-height: 44px; }
+}
+/* Narrower phones held sideways (e.g. 667x375): keep every audio control on
+   the row by dropping the visible "Volume"/"Text size" words (the controls keep
+   their accessible names) and shortening the sliders; the admin preview bar
+   stays one line instead of the <=700px column. */
+@media (max-height: 500px) and (max-width: 740px) and (orientation: landscape) {
+  .listening-next-shell .listening-admin-preview { flex-direction: row; align-items: center; }
+  .listening-next-shell .listening-admin-preview__actions { width: auto; flex: none; flex-wrap: nowrap; }
+  .listening-next-part-strip { max-width: 30vw; }
+  .listening-next-player,
+  .listening-next-player.is-practice { gap: 8px; }
+  .listening-next-player .ft-audio-controls { gap: 8px; }
+  .listening-next-player .ft-audio-controls > label:not(.listening-next-text-size) { font-size: 0; }
+  .listening-next-player .listening-next-text-size > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .listening-next-player .ft-audio-controls input[type="range"] { width: 72px; }
+}
+/* With the on-screen keyboard open the window is very low: the paper keeps
+   only a thin padding so a focused gap still fits between the bars. */
+@media (max-height: 260px) and (orientation: landscape) {
+  .listening-next-shell .ielts-test-paper { padding-block: 4px; scroll-padding-block: 2px; }
+}
 @media (max-width: 768px) {
   .listening-next-shell .ielts-table th,
   .listening-next-shell .ielts-table td { font-size: .875em; }
