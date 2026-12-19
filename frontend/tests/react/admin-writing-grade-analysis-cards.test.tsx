@@ -213,6 +213,53 @@ describe('WR-GRADE-COHERENCE-IDEA-CARDS-1 Coherence / Idea Development cards', (
     expect(screen.queryByRole('button', { name: '💾 Lưu & duyệt *' })).toBeNull();
   });
 
+  it('refuses to open another section while Coherence cards hold unsaved changes (typing, then after Xong)', async () => {
+    setupApi();
+    await openAdvanced();
+    const coherence = openSection('coherence');
+
+    // 1. Still typing in the card.
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Sửa' }));
+    fireEvent.change(within(coherence).getByLabelText('Vấn đề *'), { target: { value: 'Thiếu từ nối giữa đoạn.' } });
+    openSection('idea-development');
+    expect(screen.getByText(/còn thay đổi chưa đưa vào draft/)).toBeTruthy();
+    expect(document.getElementById('edit-idea-development')).toBeNull();
+    expect((within(document.getElementById('edit-coherence') as HTMLElement).getByLabelText('Vấn đề *') as HTMLTextAreaElement).value)
+      .toBe('Thiếu từ nối giữa đoạn.');
+
+    // 2. After Xong but before Lưu vào draft.
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Xong' }));
+    openSection('idea-development');
+    expect(document.getElementById('edit-idea-development')).toBeNull();
+    expect(within(document.getElementById('edit-coherence') as HTMLElement).getByText('Thiếu từ nối giữa đoạn.', { exact: false })).toBeTruthy();
+
+    // 3. Lưu vào draft, go to Idea, come back: the change is there.
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Lưu vào draft' }));
+    const idea = openSection('idea-development');
+    expect(within(idea).getByText('Đang giữ 2/2 ý')).toBeTruthy();
+    fireEvent.click(within(idea).getByRole('button', { name: 'Hủy' }));
+    const back = openSection('coherence');
+    expect(within(back).getByText('Thiếu từ nối giữa đoạn.', { exact: false })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '💾 Lưu & duyệt *' }));
+    expect(patch.mock.calls[0][1].coherenceAnalysis).toEqual([{ ...COHERENCE[0], issue: 'Thiếu từ nối giữa đoạn.' }]);
+  });
+
+  it('Hủy discards the card changes explicitly and then lets another section open', async () => {
+    setupApi();
+    await openAdvanced();
+    const coherence = openSection('coherence');
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Bỏ ý này' }));
+    openSection('idea-development');
+    expect(document.getElementById('edit-idea-development')).toBeNull();
+
+    fireEvent.click(within(coherence).getByRole('button', { name: 'Hủy' }));
+    const idea = openSection('idea-development');
+    expect(within(idea).getByText('Đang giữ 2/2 ý')).toBeTruthy();
+    fireEvent.click(within(idea).getByRole('button', { name: 'Hủy' }));
+    expect(within(openSection('coherence')).getByText('Đang giữ 1/1 ý')).toBeTruthy();
+  });
+
   it('saves [] when every coherence card is dropped', async () => {
     setupApi();
     await openAdvanced();

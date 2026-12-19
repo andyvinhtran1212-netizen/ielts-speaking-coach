@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type SetStateAction,
 } from 'react';
 import { useSearchParams } from 'next/navigation';
 
@@ -101,6 +102,7 @@ type ConfirmAction =
   | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
+const ANALYSIS_SWITCH_WARNING = 'Mục đang sửa còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước khi mở mục khác.';
 const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
@@ -959,7 +961,7 @@ export function AdminWritingGradeBehavior({
   const [ratingReloadEpoch, setRatingReloadEpoch] = useState(0);
   const [gradeState, setGradeState] = useState<KeyedGradeView>({ key: '', value: { phase: 'loading' } });
   const [tab, setTab] = useState<TabKey>('tongquan');
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditingState] = useState<string | null>(null);
   const [editRaw, setEditRaw] = useState('');
   const [editInitialRaw, setEditInitialRaw] = useState('');
   const [editError, setEditError] = useState('');
@@ -989,6 +991,21 @@ export function AdminWritingGradeBehavior({
   const setMessage = useCallback((tone: 'success' | 'warn' | 'error', message: string) => {
     setNotice({ tone, message }); notify(tone, message);
   }, []);
+  // Coherence / Idea Development card drafts live inside AnalysisCardsEditor
+  // and are lost if it unmounts. While it holds changes not yet in the draft,
+  // opening another section is refused with a visible warning; "Lưu vào draft"
+  // or "Hủy" are the explicit ways out. Updated every render below.
+  const analysisGuardRef = useRef<{ editing: string | null; dirty: boolean }>({ editing: null, dirty: false });
+  const analysisSwitchBlocked = useCallback((next: string) => {
+    const guard = analysisGuardRef.current;
+    if (!guard.dirty || !guard.editing || next === guard.editing) return false;
+    setMessage('warn', ANALYSIS_SWITCH_WARNING);
+    return true;
+  }, [setMessage]);
+  const setEditing = useCallback((next: SetStateAction<string | null>) => {
+    if (typeof next === 'string' && analysisSwitchBlocked(next)) return;
+    setEditingState(next);
+  }, [analysisSwitchBlocked]);
 
   useEffect(() => {
     if (!requestKey || !essayId) {
@@ -1240,6 +1257,7 @@ export function AdminWritingGradeBehavior({
   }) : null;
 
   const openEditor = (section: any) => {
+    if (analysisSwitchBlocked(section.key)) return;
     const value = feedback[sectionKeyMap[section.key]];
     setEditing(section.key); setEditError('');
     setMistakeCardEdit(null);
@@ -1565,6 +1583,7 @@ export function AdminWritingGradeBehavior({
     && analysisMode === 'cards'
     && canEditAnalysisCards(editing, feedback[sectionKeyMap[editing]]);
   const hasOpenAnalysisCardChanges = analysisCardsOpen && analysisCardsDirty;
+  analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const hasOpenTextEdit =
     editing !== null
     && !(editing === 'mistakes' && mistakesMode === 'cards')
