@@ -174,6 +174,8 @@ export function normalizeToday(value) {
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
+    // null when an older backend does not send it: keep the class copy.
+    hasClass: typeof row.has_class === 'boolean' ? row.has_class : null,
     banner: row.banner ?? null,
     nextLesson,
     completedCourse: nextLesson ? null : normalizeCompletedCourse(row.completed_course),
@@ -422,7 +424,7 @@ export function hasAssignedWork(today) {
 
 /**
  * True when a learning/first_day screen has no course lesson, completed
- * course, or assigned work (and assigned data itself is not degraded), so the
+ * course, or assigned work (and neither assigned nor course data is degraded), so the
  * empty-day navigation fallback should appear.
  */
 export function emptyDay(today) {
@@ -433,5 +435,18 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
+    && !today.degraded?.has('course_state')
   );
+}
+
+/**
+ * TODAY-ONLINE-NO-LESSONS-1 (D-337): an empty day for a learner with no class
+ * and a live online course (active or expiring) reads as "the course has no
+ * new lesson yet", not as missing class homework.
+ */
+export function emptyDayOnlineOnly(today) {
+  return emptyDay(today)
+    && today.hasClass === false
+    && listOf(today.access).some((item) => item?.kind === 'online' && (item.state === 'active' || item.state === 'expiring'));
 }

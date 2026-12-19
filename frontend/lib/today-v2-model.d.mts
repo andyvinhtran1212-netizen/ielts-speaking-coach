@@ -37,6 +37,7 @@ export type TodayMockExam = { title: string; href: string; state: string; closes
 export type Today = {
   name: string;
   state: TodayState;
+  hasClass: boolean | null;
   banner: TodayBanner | null;
   nextLesson: TodayNextLesson | null;
   completedCourse: TodayCompletedCourse | null;
@@ -84,3 +85,4 @@ export function noCourseLead(routes: {
 }): string | null;
 export function hasAssignedWork(today: Today | null | undefined): boolean;
 export function emptyDay(today: Today | null | undefined): boolean;
+export function emptyDayOnlineOnly(today: Today | null | undefined): boolean;

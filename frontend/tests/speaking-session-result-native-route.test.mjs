@@ -49,7 +49,7 @@ describe('/result — native React ownership', () => {
 
   test('preserves all result capabilities without raw authored HTML', () => {
     for (const contract of [
-      'Tải báo cáo PDF', 'Luyện lại chủ đề này', 'Grammar Resources',
+      'Tải báo cáo PDF', 'Luyện lại chủ đề này', 'Bài ngữ pháp liên quan',
       'Phân tích phát âm chuyên sâu', 'Từ vựng mới ghi nhận', 'Điểm cần luyện',
       'Lỗi ngữ pháp (LanguageTool)', 'Bản ghi lời nói',
     ]) assert.match(BEHAVIOR, new RegExp(contract.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
