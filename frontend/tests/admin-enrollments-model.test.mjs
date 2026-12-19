@@ -6,6 +6,11 @@ import {
   RECEIVED_TOTAL_HINT,
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
+  bankEventRows,
+  bankOutcomeLabel,
+  bankReadFailure,
+  bankSummary,
+  bankSummaryNote,
   adminOrdersQuery,
   belowTuitionWarning,
   canCancelOrder,
@@ -348,6 +353,104 @@ test('receivedAgainstTuition classifies the typed total; the label and hint are 
   assert.equal(RECEIVED_TOTAL_HINT, 'Cộng cả các lần chuyển bù.');
   assert.equal(belowTuitionWarning(order),
     `Thấp hơn học phí 2.500.000 đ: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`);
+});
+
+test('SePay auto-confirm is labelled apart from an admin confirm', () => {
+  const note = 'Tự xác nhận qua SePay · giao dịch 123';
+  assert.equal(orderEventLabel('confirm', { actor_kind: 'system', note }), 'Tự xác nhận qua SePay');
+  // Only the system actor with that note: an admin typing the same words is still an admin.
+  assert.equal(orderEventLabel('confirm', { actor_kind: 'admin', note, from_status: 'transfer_reported' }), 'Admin xác nhận');
+  assert.equal(orderEventLabel('confirm', { actor_kind: 'system', note: 'khác' }), 'Admin xác nhận');
+});
+
+test('bank outcome labels: every unmatched outcome is plain Vietnamese; stuck processing says so', () => {
+  const cases = {
+    amount_mismatch: 'Số tiền khác học phí',
+    no_code: 'Không thấy mã đơn',
+    multi_code: 'Có nhiều mã đơn',
+    order_not_waiting: 'Đơn không ở trạng thái chờ tiền',
+    order_needs_info: 'Đơn đang chờ bổ sung',
+    rpc_refused: 'Hệ thống từ chối xác nhận',
+    account_mismatch: 'Sai tài khoản nhận',
+    processing: 'Đang xử lý',
+  };
+  for (const [outcome, label] of Object.entries(cases)) {
+    assert.equal(bankOutcomeLabel({ outcome }), label, outcome);
+  }
+  assert.equal(bankOutcomeLabel({ outcome: 'processing', stuck: true }), 'Chưa xử lý xong');
+  assert.equal(bankOutcomeLabel({ outcome: 'no_code', stuck: true }), 'Không thấy mã đơn');
+  assert.equal(bankOutcomeLabel(null), '—');
+});
+
+test('bankEventRows keeps content only with an order code and rpc_error only for rpc_refused', () => {
+  const rows = bankEventRows([
+    { id: 'a', outcome: 'rpc_refused', amount_vnd: 90000, order_code: 'AVER-AB12CD', order_id: 'o1',
+      order_status: 'transfer_reported', rpc_error: 'already_confirmed', content: 'AVER-AB12CD',
+      received_at: '2026-12-19T03:00:00Z' },
+    { id: 'b', outcome: 'no_code', amount_vnd: 50000, order_code: null, order_id: null, order_status: 'confirmed',
+      rpc_error: 'x', content: 'tien hoc', received_at: '2026-12-19T02:00:00Z' },
+    { outcome: 'no_code' },
+    null,
+  ]);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].label, 'Hệ thống từ chối xác nhận');
+  assert.equal(rows[0].rpcError, 'already_confirmed');
+  assert.equal(rows[0].content, 'AVER-AB12CD');
+  assert.equal(rows[0].orderId, 'o1');
+  assert.equal(rows[0].orderStatus, 'transfer_reported');
+  assert.equal(rows[0].amount, formatAdminVnd(90000));
+  assert.equal(rows[1].content, null);
+  assert.equal(rows[1].rpcError, null);
+  assert.equal(rows[1].orderId, null);
+  // An order_status without an order_id is ignored: nothing to settle.
+  assert.equal(rows[1].orderStatus, null);
+  assert.equal(rows[1].settled, false);
+  assert.equal(rows[1].stuck, false);
+  assert.deepEqual(bankEventRows('nope'), []);
+});
+
+test('rows: newest first; a row whose order is confirmed or cancelled is settled and goes last', () => {
+  const rows = bankEventRows([
+    { id: 'old', outcome: 'no_code', received_at: '2026-12-10T00:00:00Z' },
+    { id: 'done', outcome: 'amount_mismatch', order_id: 'o1', order_status: 'confirmed', received_at: '2026-12-19T09:00:00Z' },
+    { id: 'new', outcome: 'multi_code', received_at: '2026-12-19T08:00:00Z' },
+    { id: 'gone', outcome: 'order_not_waiting', order_id: 'o2', order_status: 'cancelled', received_at: '2026-12-18T00:00:00Z' },
+    { id: 'expired', outcome: 'order_not_waiting', order_id: 'o3', order_status: 'expired', received_at: '2026-12-11T00:00:00Z' },
+  ]);
+  assert.deepEqual(rows.map((r) => r.id), ['new', 'expired', 'old', 'done', 'gone']);
+  assert.deepEqual(rows.map((r) => r.settled), [false, false, false, true, true]);
+});
+
+test('bankSummary takes the window counts from the route; malformed → null, never 0', () => {
+  const ok = { items: [{ id: '1' }], counts: { need_action: 2, no_order: 3 }, total: 140, truncated: true, scan_complete: true };
+  assert.deepEqual(bankSummary(ok), { needAction: 2, noOrder: 3, total: 140, shown: 1, truncated: true, complete: true });
+  assert.equal(bankSummary({ ...ok, counts: undefined }), null);
+  assert.equal(bankSummary({ ...ok, counts: { need_action: -1, no_order: 3 } }), null);
+  assert.equal(bankSummary({ ...ok, counts: { need_action: '2', no_order: 3 } }), null);
+  assert.equal(bankSummary({ ...ok, total: 1.5 }), null);
+  assert.equal(bankSummary({ ...ok, truncated: 'yes' }), null);
+  assert.equal(bankSummary({ ...ok, items: null }), null);
+  assert.equal(bankSummary(null), null);
+});
+
+test('bankSummaryNote: says when the list is cut or the window is past the scan cap', () => {
+  const base = { needAction: 0, noOrder: 0, total: 40, shown: 40, truncated: false, complete: true };
+  assert.equal(bankSummaryNote(base), null);
+  assert.equal(bankSummaryNote(null), null);
+  assert.equal(bankSummaryNote({ ...base, total: 140, shown: 100, truncated: true }),
+    'Đang hiện 100/140 dòng, dòng cần xử lý và không có đơn xếp trước. Số đếm tính trên cả 30 ngày.');
+  assert.equal(bankSummaryNote({ ...base, total: 5000, shown: 100, truncated: true, complete: false }),
+    'Có hơn 5.000 dòng trong 30 ngày: số đếm chỉ tính 5.000 dòng mới nhất.');
+});
+
+test('a failed read: only 503 bank_log_unavailable hides the block; anything else is an error, never 0 rows', () => {
+  const err = (status, error_code) => Object.assign(new Error('x'), { status, detail: { error_code } });
+  assert.equal(bankReadFailure(err(503, 'bank_log_unavailable')), 'hidden');
+  assert.equal(bankReadFailure(err(503, 'service_unavailable')), 'error');
+  assert.equal(bankReadFailure(err(500, 'bank_log_read_failed')), 'error');
+  assert.equal(bankReadFailure(err(500, 'bank_log_unavailable')), 'error');
+  assert.equal(bankReadFailure(new Error('network')), 'error');
+  assert.equal(bankReadFailure(null), 'error');
 });
 
 test('openAlertLines: waiting, unsent, failure and hidden cases (OPEN-ALERT-WAITING-COUNT-1)', () => {

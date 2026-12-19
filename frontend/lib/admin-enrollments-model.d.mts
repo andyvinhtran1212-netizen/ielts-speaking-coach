@@ -170,4 +170,48 @@ export function isOrderActionConfirmed(
     | null
     | undefined,
 ): boolean;
+
+export const SEPAY_CONFIRM_NOTE_PREFIX: string;
+export type AdminBankEvent = {
+  id: string;
+  received_at?: string | null;
+  transaction_at?: string | null;
+  amount_vnd?: number | null;
+  order_code?: string | null;
+  order_id?: string | null;
+  outcome: string;
+  rpc_error?: string | null;
+  content?: string | null;
+  stuck?: boolean;
+  order_status?: string | null;
+};
+export type BankEventRow = {
+  id: string;
+  label: string;
+  stuck: boolean;
+  amount: string;
+  at: string;
+  orderCode: string | null;
+  orderId: string | null;
+  orderStatus: string | null;
+  orderStatusText: string | null;
+  settled: boolean;
+  rpcError: string | null;
+  content: string | null;
+};
+export const BANK_OUTCOME_LABELS: Readonly<Record<string, string>>;
+export const BANK_STUCK_LABEL: string;
+export function bankOutcomeLabel(item: AdminBankEvent | null | undefined): string;
+export function bankEventRows(items: unknown): BankEventRow[];
+export type BankSummary = {
+  needAction: number;
+  noOrder: number;
+  total: number;
+  shown: number;
+  truncated: boolean;
+  complete: boolean;
+};
+export function bankSummary(payload: unknown): BankSummary | null;
+export function bankSummaryNote(summary: BankSummary | null | undefined): string | null;
+export function bankReadFailure(caught: unknown): 'hidden' | 'error';
 export function openAlertLines(counts: AdminOrderCounts | null | undefined): OpenAlertLines;

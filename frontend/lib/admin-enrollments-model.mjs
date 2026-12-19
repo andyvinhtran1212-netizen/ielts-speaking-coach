@@ -46,7 +46,15 @@ export function orderStatusLabel(status) {
   return ORDER_STATUS_LABELS[status] || String(status || '—');
 }
 
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): the webhook confirms with actor 'system'
+// and note "Tự xác nhận qua SePay giao dịch <id>" (phiếu VietQR/SePay 1.2).
+export const SEPAY_CONFIRM_NOTE_PREFIX = 'Tự xác nhận qua SePay';
+
 export function orderEventLabel(action, event = null) {
+  if (action === 'confirm' && event?.actor_kind === 'system'
+      && typeof event?.note === 'string' && event.note.startsWith(SEPAY_CONFIRM_NOTE_PREFIX)) {
+    return SEPAY_CONFIRM_NOTE_PREFIX;
+  }
   if (action === 'report_transfer' && event?.from_status === 'expired') {
     return 'Học viên báo chuyển sau hạn';
   }
@@ -373,6 +381,116 @@ export function isOrderActionConfirmed(submission, previous, fresh) {
   }
 
   return false;
+}
+
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): "Tiền vào chưa khớp (30 ngày)".
+export const BANK_OUTCOME_LABELS = Object.freeze({
+  amount_mismatch: 'Số tiền khác học phí',
+  no_code: 'Không thấy mã đơn',
+  multi_code: 'Có nhiều mã đơn',
+  order_not_waiting: 'Đơn không ở trạng thái chờ tiền',
+  order_needs_info: 'Đơn đang chờ bổ sung',
+  rpc_refused: 'Hệ thống từ chối xác nhận',
+  account_mismatch: 'Sai tài khoản nhận',
+  processing: 'Đang xử lý',
+});
+
+export const BANK_STUCK_LABEL = 'Chưa xử lý xong';
+
+export function bankOutcomeLabel(item) {
+  if (!item) return '—';
+  if (item.outcome === 'processing' && item.stuck === true) return BANK_STUCK_LABEL;
+  return BANK_OUTCOME_LABELS[item.outcome] || String(item.outcome || '—');
+}
+
+// An order that is now confirmed or cancelled settles the row (derived, no
+// write): dimmed, sorted last, never counted.
+const BANK_SETTLED_ORDER_STATUSES = new Set(['confirmed', 'cancelled']);
+
+function bankTime(item) {
+  const t = Date.parse(item.received_at || '');
+  return Number.isFinite(t) ? t : 0;
+}
+
+/**
+ * Rows for the block: unsettled first, newest first inside each group.
+ * `settled` = the linked order is confirmed or cancelled.
+ */
+export function bankEventRows(items) {
+  if (!Array.isArray(items)) return [];
+  const rows = items
+    .filter((item) => item && typeof item.id === 'string')
+    .map((item) => {
+      const orderId = typeof item.order_id === 'string' && item.order_id ? item.order_id : null;
+      const orderStatus = orderId && typeof item.order_status === 'string' ? item.order_status : null;
+      return {
+        id: item.id,
+        label: bankOutcomeLabel(item),
+        stuck: item.outcome === 'processing' && item.stuck === true,
+        amount: formatAdminVnd(item.amount_vnd),
+        at: formatAdminDateTime(item.transaction_at || item.received_at),
+        orderCode: typeof item.order_code === 'string' && item.order_code ? item.order_code : null,
+        orderId,
+        orderStatus,
+        orderStatusText: orderStatus ? orderStatusLabel(orderStatus) : null,
+        settled: !!orderStatus && BANK_SETTLED_ORDER_STATUSES.has(orderStatus),
+        rpcError: item.outcome === 'rpc_refused' && typeof item.rpc_error === 'string' ? item.rpc_error : null,
+        content: typeof item.order_code === 'string' && item.order_code && typeof item.content === 'string'
+          ? item.content : null,
+        time: bankTime(item),
+      };
+    });
+  return rows
+    .sort((a, b) => (Number(a.settled) - Number(b.settled)) || (b.time - a.time))
+    .map(({ time: _time, ...row }) => row);
+}
+
+function bankCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Header numbers from the route, over the WHOLE 30-day window (the route
+ * splits by order_id, not by outcome, and reads the window before its
+ * 100-row cut): needAction = linked order not confirmed/cancelled yet;
+ * noOrder = no order_id at all. Null when the payload is malformed, so the
+ * caller shows an error rather than a wrong 0.
+ */
+export function bankSummary(payload) {
+  const counts = payload && typeof payload === 'object' ? payload.counts : null;
+  const needAction = bankCount(counts?.need_action);
+  const noOrder = bankCount(counts?.no_order);
+  const total = bankCount(payload?.total);
+  const shown = Array.isArray(payload?.items) ? payload.items.length : null;
+  if (needAction === null || noOrder === null || total === null || shown === null
+      || typeof payload.truncated !== 'boolean' || typeof payload.scan_complete !== 'boolean') {
+    return null;
+  }
+  return { needAction, noOrder, total, shown, truncated: payload.truncated, complete: payload.scan_complete };
+}
+
+/** One line under the header when the list does not hold every row, else null. */
+export function bankSummaryNote(summary) {
+  if (!summary) return null;
+  if (!summary.complete) {
+    return `Có hơn ${summary.total.toLocaleString('vi-VN')} dòng trong 30 ngày: số đếm chỉ tính ${summary.total.toLocaleString('vi-VN')} dòng mới nhất.`;
+  }
+  if (summary.truncated) {
+    return `Đang hiện ${summary.shown}/${summary.total.toLocaleString('vi-VN')} dòng, dòng cần xử lý và không có đơn xếp trước. Số đếm tính trên cả 30 ngày.`;
+  }
+  return null;
+}
+
+/**
+ * What the block does with a failed read: 503 `bank_log_unavailable` (the log
+ * table is not on this environment yet) hides the block; anything else shows
+ * the block's own error with "Thử lại". Never an empty list.
+ */
+export function bankReadFailure(caught) {
+  const err = /** @type {any} */ (caught) || {};
+  const detail = err.detail && typeof err.detail === 'object' ? err.detail : null;
+  const code = detail?.error_code || detail?.code || err.error_code || null;
+  return err.status === 503 && code === 'bank_log_unavailable' ? 'hidden' : 'error';
 }
 
 // OPEN-ALERT-WAITING-COUNT-1 (D-332): one status line from the /counts

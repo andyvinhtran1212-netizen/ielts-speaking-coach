@@ -9,6 +9,7 @@ import {
   confirmEnrollmentOrder,
   getEnrollmentOrder,
   getOrderCounts,
+  getUnmatchedBankEvents,
   listEnrollmentOrders,
   requestOrderInfo,
 } from '@/lib/admin-enrollments-api';
@@ -19,6 +20,9 @@ import {
   RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrdersQuery,
+  bankEventRows,
+  bankReadFailure,
+  bankSummaryNote,
   belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
@@ -37,6 +41,8 @@ import {
   validateConfirmDraft,
   validateRequestInfoDraft,
   type AdminOrderCounts,
+  type BankEventRow,
+  type BankSummary,
   type AdminOrderDetail,
   type AdminOrderView,
   type SubmittedOrderAction,
@@ -134,6 +140,7 @@ export function AdminEnrollments() {
   const [detailError, setDetailError] = useState<Banner | null>(null);
 
   const [pageBanner, setPageBanner] = useState<Banner | null>(null);
+  const [bankReload, setBankReload] = useState(0);
 
   const [dialogKind, setDialogKind] = useState<ActionDialogKind>(null);
   const [dialogOrder, setDialogOrder] = useState<AdminOrderDetail | null>(null);
@@ -507,6 +514,9 @@ export function AdminEnrollments() {
         }
         setDetailLoading(false);
         if (confirmedPending && !opts.deferConfirmRefresh) {
+          // A pending action turned out committed: the bank block may count
+          // this order as waiting, so read it again too.
+          setBankReload((n) => n + 1);
           void runCountsAndOrdersPass({ keepExistingRows: true });
         }
         return { status: 'ok', confirmedPending };
@@ -577,6 +587,8 @@ export function AdminEnrollments() {
       successText?: string,
       opts: { preserveBanner?: boolean } = {},
     ): Promise<LoadDetailResult> => {
+      // The bank block reads order_status: re-read it after every order action.
+      setBankReload((n) => n + 1);
       const rSeq = ++refreshSeqRef.current;
       if (successText) {
         enqueueConfirmedBanner(successText);
@@ -798,6 +810,8 @@ export function AdminEnrollments() {
         setDialogLockedAfterAmbiguousError(false);
         setDialogAmbiguousTarget(null);
         setDialogError(null);
+        // The verified action settled the order: re-read the bank block too.
+        setBankReload((n) => n + 1);
         await runCountsAndOrdersPass({ keepExistingRows: true });
         if (!mountedRef.current) return;
         if (
@@ -1057,6 +1071,16 @@ export function AdminEnrollments() {
         }
       />
 
+      <BankUnmatched
+        ready={apiReady}
+        reloadKey={bankReload}
+        onOpenOrder={selectOrder}
+        onFindCode={(code) => {
+          setSearchInput(code);
+          setSearchError(null);
+          setAppliedSearch(code);
+        }}
+      />
       <OpenAlertsLine counts={counts} />
 
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
@@ -1586,6 +1610,120 @@ export function AdminEnrollments() {
         </Field>
       </Dialog>
     </div>
+  );
+}
+
+// SEPAY-UNMATCHED-ADMIN-1 (mục 319): transfers the SePay webhook could not
+// confirm by itself, for manual handling. Read only. A failed read shows its
+// own sentence, never an empty table.
+function BankUnmatched({
+  ready,
+  reloadKey,
+  onOpenOrder,
+  onFindCode,
+}: {
+  ready: boolean;
+  reloadKey: number;
+  onOpenOrder: (orderId: string) => void;
+  onFindCode: (orderCode: string) => void;
+}) {
+  const [rows, setRows] = useState<BankEventRow[] | null>(null);
+  const [summary, setSummary] = useState<BankSummary | null>(null);
+  const [failure, setFailure] = useState<'hidden' | 'error' | null>(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    getUnmatchedBankEvents(controller.signal)
+      .then(({ items, summary: next }) => {
+        if (controller.signal.aborted) return;
+        setFailure(null);
+        setRows(bankEventRows(items));
+        setSummary(next);
+      })
+      .catch((caught) => {
+        if (controller.signal.aborted) return;
+        setRows(null);
+        setSummary(null);
+        setFailure(bankReadFailure(caught));
+      });
+    return () => controller.abort();
+  }, [ready, reloadKey, retry]);
+
+  // 503 bank_log_unavailable: no log table on this environment yet.
+  if (failure === 'hidden') return null;
+
+  const counts = rows ? summary : null;
+  const note = counts && failure === null ? bankSummaryNote(counts) : null;
+  return (
+    <section className="eo-bank" aria-labelledby="eo-bank-title" data-testid="bank-unmatched">
+      <h2 className="eo-bank__title" id="eo-bank-title">
+        Tiền vào chưa khớp (30 ngày)
+        {counts && failure === null ? (
+          <span className="eo-bank__counts">
+            {' · '}{counts.needAction} cần xử lý · {counts.noOrder} không có đơn
+          </span>
+        ) : null}
+      </h2>
+      {note ? <p className="eo-muted" data-testid="bank-unmatched-note">{note}</p> : null}
+      {failure === 'error' ? (
+        <p role="alert" className="eo-bank__error">
+          Chưa đọc được nhật ký tiền vào.{' '}
+          <button
+            type="button"
+            className="adm-btn-secondary eo-compact-action"
+            aria-label="Thử lại đọc nhật ký tiền vào"
+            onClick={() => {
+              setFailure(null);
+              setRows(null);
+              setRetry((n) => n + 1);
+            }}
+          >
+            Thử lại
+          </button>
+        </p>
+      ) : rows === null ? (
+        <p className="eo-muted">Đang tải…</p>
+      ) : rows.length === 0 ? (
+        <p className="eo-muted">Không có tiền vào chưa khớp.</p>
+      ) : (
+        <ul className="eo-bank__list">
+          {rows.map((row) => (
+            <li key={row.id} className={row.settled ? 'eo-bank__row eo-bank__row--settled' : 'eo-bank__row'}>
+              <div className="eo-events__meta">
+                <strong className={row.stuck ? 'eo-bank__stuck' : undefined}>{row.label}</strong>
+                <span>{row.at}</span>
+              </div>
+              <div className="eo-sub">
+                {row.amount}
+                {row.orderCode ? ` · ${row.orderCode}` : ''}
+                {row.rpcError ? ` · ${row.rpcError}` : ''}
+                {row.orderStatusText ? ` · Đơn: ${row.orderStatusText}` : ''}
+              </div>
+              {row.content ? <div className="eo-sub">Nội dung: {row.content}</div> : null}
+              {row.orderId ? (
+                <button
+                  type="button"
+                  className="adm-btn-secondary eo-compact-action"
+                  onClick={() => onOpenOrder(row.orderId as string)}
+                >
+                  Mở đơn
+                </button>
+              ) : row.orderCode ? (
+                <button
+                  type="button"
+                  className="adm-btn-secondary eo-compact-action"
+                  onClick={() => onFindCode(row.orderCode as string)}
+                >
+                  Tìm mã đơn
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

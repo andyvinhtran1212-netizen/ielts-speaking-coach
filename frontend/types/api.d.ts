@@ -2501,6 +2501,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/bank-webhook-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bank Webhook Events */
+        get: operations["list_bank_webhook_events_admin_bank_webhook_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/cohorts/{cohort_id}/lessons": {
         parameters: {
             query?: never;
@@ -15629,6 +15646,66 @@ export interface components {
              */
             generated_at: string;
             ops_week: components["schemas"]["OpsWeekOut"];
+        };
+        /** AdminBankEvent */
+        AdminBankEvent: {
+            /** Id */
+            id: string;
+            /** Received At */
+            received_at?: string | null;
+            /** Transaction At */
+            transaction_at?: string | null;
+            /** Amount Vnd */
+            amount_vnd?: number | null;
+            /** Order Code */
+            order_code?: string | null;
+            /** Order Id */
+            order_id?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "processing" | "amount_mismatch" | "no_code" | "multi_code" | "order_not_waiting" | "order_needs_info" | "rpc_refused" | "account_mismatch";
+            /** Rpc Error */
+            rpc_error?: string | null;
+            /** Content */
+            content?: string | null;
+            /** Order Status */
+            order_status?: string | null;
+            /**
+             * Stuck
+             * @default false
+             */
+            stuck: boolean;
+        };
+        /** AdminBankEventCounts */
+        AdminBankEventCounts: {
+            /** Need Action */
+            need_action: number;
+            /** No Order */
+            no_order: number;
+        };
+        /** AdminBankEventsResponse */
+        AdminBankEventsResponse: {
+            /** Items */
+            items: components["schemas"]["AdminBankEvent"][];
+            /**
+             * Window Days
+             * @default 30
+             */
+            window_days: number;
+            /**
+             * Limit
+             * @default 100
+             */
+            limit: number;
+            counts: components["schemas"]["AdminBankEventCounts"];
+            /** Total */
+            total: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Scan Complete */
+            scan_complete: boolean;
         };
         /** AdminBulkActionRequest */
         AdminBulkActionRequest: {
@@ -34166,6 +34243,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffForbiddenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bank_webhook_events_admin_bank_webhook_events_get: {
+        parameters: {
+            query?: {
+                outcome?: "unmatched";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminBankEventsResponse"];
                 };
             };
             /** @description Validation Error */
