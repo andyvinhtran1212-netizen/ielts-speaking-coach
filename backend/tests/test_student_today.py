@@ -832,6 +832,38 @@ def test_today_gate_uses_the_learner_v2_rule_and_denies_on_lookup_error(monkeypa
     assert res.status_code == 404, res.text
 
 
+def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch, api):
+    """BUYER-LEARNER-V2-ACCESS-1 (D-354): a class learner who never opted in but
+    bought an online course gets Today v2 through the real learner_v2 rule, and
+    the page still lists the class assignments next to the online course."""
+    client, student_home = api
+    from services import entitlements, feature_flags, runtime_flags
+
+    feature_flags.clear_buyer_cache()
+    monkeypatch.setattr(student_home, "is_learner_v2_enabled", feature_flags.is_learner_v2_enabled)
+    monkeypatch.setattr(runtime_flags, "is_enabled",
+                        lambda key, default=False, on_error=False: key == "learner_v2")
+    monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: False)
+    monkeypatch.setattr(entitlements, "has_ever_had_online_course", lambda uid: uid == "u-1")
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    class_row = _row("class-1", due=_iso(datetime.now(timezone.utc) + timedelta(hours=20)))
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [class_row], False))
+    monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
+    try:
+        res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    finally:
+        feature_flags.clear_buyer_cache()
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["has_class"] is True
+    assert [r["item_id"] for r in body["assigned"]] == ["class-1"]
+    assert body["assigned_total_open"] == 1
+    assert [a["product_slug"] for a in body["access"]] == ["ielts-65"]
+
+
 # ── migration 420 (static; the hosted apply needs Andy's typed approval) ──────
 
 
