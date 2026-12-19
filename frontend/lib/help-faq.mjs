@@ -23,7 +23,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'dang-ky-khoa-online',
         q: 'Đăng ký khoá online thế nào?',
-        a: 'Chọn khoá, tạo đơn đăng ký, rồi chuyển khoản theo số tài khoản, số tiền và mã đơn hiện trên trang đơn (mỗi dòng có nút Sao chép). Admin đối chiếu rồi mở khoá cho bạn; trang đơn và trang Hôm nay hiện khoá ngay khi được mở.',
+        a: 'Chọn khoá, tạo đơn đăng ký, rồi chuyển khoản theo số tài khoản, số tiền và mã đơn hiện trên trang đơn (mỗi dòng có nút Sao chép). Admin đối chiếu rồi mở khoá cho bạn; trang đơn hiện khoá đã mở khi admin xác nhận xong.',
         link: 'Xem các khoá',
         href: '/courses',
       },

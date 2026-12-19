@@ -79,7 +79,10 @@ describe('help search model', () => {
     assert.doesNotMatch(item.a, /VietQR/);
     assert.doesNotMatch(item.a, /email khi khoá mở/);
     assert.match(item.a, /số tài khoản, số tiền và mã đơn hiện trên trang đơn \(mỗi dòng có nút Sao chép\)/);
-    assert.match(item.a, /trang đơn và trang Hôm nay hiện khoá ngay khi được mở/);
+    // Review on #3375: Today does not always show a newly opened course, so the
+    // order page is the one place promised to show it.
+    assert.match(item.a, /trang đơn hiện khoá đã mở khi admin xác nhận xong/);
+    assert.doesNotMatch(item.a, /Hôm nay/);
     assert.equal(item.href, '/courses');
   });
 
