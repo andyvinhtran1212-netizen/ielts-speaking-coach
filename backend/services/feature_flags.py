@@ -118,17 +118,16 @@ def is_vocab_curated_enabled(user_id: str) -> bool:
 # BUYER-LEARNER-V2-ACCESS-1 (D-354): confirming an order never writes
 # users.feature_flags, so a buyer of an online course counts as opted in
 # (``entitlements.has_ever_had_online_course``). That read fails closed and is
-# cached per user in this process: a yes for ``_BUYER_TTL_SECONDS``, a no only
-# for ``_NOT_BUYER_TTL_SECONDS`` so a buyer whose order was just confirmed is
-# not held on the old pages for a minute; errors are not cached, so the next
-# request reads again.
+# cached per user in this process, but only a yes (for ``_BUYER_TTL_SECONDS``):
+# a no and an error are never cached, so the first read after an order is
+# confirmed sees the new entitlement in every process ("Bắt đầu học" must land
+# on the course, not on /course/assigned).
 
 LEARNER_V2_USER_KEY = "learner_v2"
 LEARNER_V2_SWITCH = "learner_v2"
 LEARNER_V2_ALL = "learner_v2_all"
 
 _BUYER_TTL_SECONDS = 60.0
-_NOT_BUYER_TTL_SECONDS = 10.0
 _BUYER_CACHE_MAX = 4096
 _buyer_cache: dict[str, tuple[float, bool]] = {}
 _buyer_lock = threading.Lock()
@@ -150,7 +149,8 @@ def _cached_buyer(user_id: str) -> bool | None:
 def _online_buyer(user_id: str) -> bool:
     """True when the user has ever held an online-course entitlement.
 
-    Fail-closed: a read error is logged and answers False without caching.
+    Fail-closed: a read error is logged and answers False. Only a yes is
+    cached; a no is read again on the next request.
     """
     cached = _cached_buyer(user_id)
     if cached is not None:
@@ -163,12 +163,13 @@ def _online_buyer(user_id: str) -> bool:
         logger.warning("[feature_flags] online-course lookup failed user=%s (default deny): %s",
                        user_id, e.__class__.__name__)
         return False
+    if not value:
+        return False
     with _buyer_lock:
         if len(_buyer_cache) >= _BUYER_CACHE_MAX:
             _buyer_cache.clear()
-        ttl = _BUYER_TTL_SECONDS if value else _NOT_BUYER_TTL_SECONDS
-        _buyer_cache[user_id] = (time.monotonic() + ttl, value)
-    return value
+        _buyer_cache[user_id] = (time.monotonic() + _BUYER_TTL_SECONDS, True)
+    return True
 
 
 def is_learner_v2_enabled(user_id: str, *, per_user: bool | None = None) -> bool:

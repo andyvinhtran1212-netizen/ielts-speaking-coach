@@ -247,25 +247,20 @@ def test_buyer_yes_is_cached_for_sixty_seconds(monkeypatch):
     assert _entitlement_reads(db) == reads + 1
 
 
-def test_not_a_buyer_is_cached_for_ten_seconds_only(monkeypatch):
-    """A learner checked before the order is confirmed (order page, /auth/me)
-    sees the new UI at most 10 s after the confirmation, not 60 s."""
+def test_not_a_buyer_is_never_cached_so_a_confirmed_order_counts_at_once(monkeypatch):
+    """D-354 HOLD: a no read before the order was confirmed (order page,
+    /auth/me, check-active) must not survive the confirmation, or the first
+    "Bắt đầu học" click lands on /course/assigned."""
     now = [1000.0]
     monkeypatch.setattr(feature_flags.time, "monotonic", lambda: now[0])
     db = _db_for(monkeypatch, False, False, True, owned=[])
     assert feature_flags.is_learner_v2_enabled("u-1") is False
-    reads = _entitlement_reads(db)
-    assert reads == 1
-    db.owned["u-1"] = ["p-online"]  # order confirmed meanwhile
-    now[0] += 9
-    assert feature_flags.is_learner_v2_enabled("u-1") is False
     assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is False
-    assert _entitlement_reads(db) == reads  # still the cached no
-    now[0] += 1.5  # past 10 s
+    assert _entitlement_reads(db) == 2  # each no is a fresh read
+    db.owned["u-1"] = ["p-online"]  # order confirmed; no time passes
     assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
-    assert _entitlement_reads(db) == reads + 1
     assert feature_flags.is_learner_v2_enabled("u-1") is True
-    assert _entitlement_reads(db) == reads + 1  # the yes is now cached
+    assert _entitlement_reads(db) == 3  # the yes is now cached
 
 
 def _route_users(monkeypatch, db, *, is_active):
