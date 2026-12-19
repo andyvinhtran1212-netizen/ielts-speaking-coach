@@ -27,10 +27,17 @@ def _ago(**kw) -> str:
     return (NOW - timedelta(**kw)).isoformat()
 
 
-def _ent(eid, product_id, course_id, *, user_id=U_MINH, starts_days_ago=4, status="active", expires_in_days=180):
+def _ent(eid, product_id, course_id, *, user_id=U_MINH, starts_days_ago=4, status="active", expires_in_days=180,
+         source="enrollment_order", source_ref=None):
+    # Purchase rows point at a confirmed order "o-<eid>" seeded by the fixture.
     return {"id": eid, "user_id": user_id, "product_id": product_id, "course_id": course_id, "status": status,
+            "source": source, "source_ref": source_ref or f"o-{eid}",
             "starts_at": _ago(days=starts_days_ago),
             "expires_at": None if expires_in_days is None else (NOW + timedelta(days=expires_in_days)).isoformat()}
+
+
+def _orders(*ids, status="confirmed"):
+    return [{"id": f"o-{i}", "status": status} for i in ids]
 
 
 @pytest.fixture
@@ -51,6 +58,7 @@ def db(monkeypatch):
             {"id": "l-draft", "course_id": EMPTY_COURSE, "is_published": False},
         ],
         "entitlements": [_ent("e1", P_ONLINE, COURSE)],
+        "enrollment_orders": _orders("e1", "e2", "e3"),
         "course_lesson_progress": [],
     })
     for module in (directory, learner_attention, staff_scope, profile, learner_care_notes):
@@ -120,9 +128,66 @@ def test_c_access_without_an_end_date_counts(db):
     assert "bought_not_started" in _reasons(db)[1]
 
 
-def test_d_any_progress_row_on_the_course_clears_it(db):
-    db.rows["course_lesson_progress"] = [{"user_id": U_MINH, "lesson_id": "l2", "opened_at": None}]
+@pytest.mark.parametrize("row", [
+    {"opened_at": _ago(days=1), "completed_at": None},
+    {"opened_at": None, "completed_at": _ago(days=1)},
+])
+def test_d_an_opened_or_completed_lesson_clears_it(db, row):
+    db.rows["course_lesson_progress"] = [{"user_id": U_MINH, "lesson_id": "l2", **row}]
     assert "bought_not_started" not in _reasons(db)[1]
+
+
+def test_d_a_progress_row_with_nothing_opened_is_not_a_start(db):
+    """HOLD 5c226da: course_learner can write a row with both stamps empty."""
+    db.rows["course_lesson_progress"] = [{"user_id": U_MINH, "lesson_id": "l2", "opened_at": None,
+                                          "completed_at": None}]
+    assert "bought_not_started" in _reasons(db)[1]
+
+
+def test_d_progress_on_a_lesson_unpublished_later_still_counts(db):
+    """Codex P2: unpublishing a lesson keeps the learner's progress; the course
+    still has a published lesson, so it is available but already started."""
+    db.rows["course_lessons"].append({"id": "l-hidden", "course_id": COURSE, "is_published": False})
+    db.rows["course_lesson_progress"] = [{"user_id": U_MINH, "lesson_id": "l-hidden", "opened_at": _ago(days=2),
+                                          "completed_at": None}]
+    assert "bought_not_started" not in _reasons(db)[1]
+
+
+@pytest.mark.parametrize("source", ["admin_grant", "access_code", "class_conversion"])
+def test_k_access_not_bought_is_not_raised(db, source):
+    """HOLD 5c226da: only a confirmed purchase is "Mua khoá"."""
+    db.rows["entitlements"] = [_ent("e1", P_ONLINE, COURSE, starts_days_ago=20, source=source, source_ref="x-1")]
+    result, found = _reasons(db)
+    assert "bought_not_started" not in found and result.sources_failed == []
+
+
+def test_k_paid_order_versus_grant_side_by_side(db):
+    db.rows["entitlements"] = [_ent("e1", P_ONLINE, COURSE, starts_days_ago=5),
+                               _ent("g1", P_OTHER, OTHER_COURSE, starts_days_ago=9, source="admin_grant",
+                                    source_ref="req-1")]
+    assert _reasons(db)[1]["bought_not_started"] == "Mua khoá, chưa học: IELTS 6.5 online · 5 ngày"
+
+
+def test_k_an_old_grant_does_not_pull_a_new_purchase_over_the_threshold(db):
+    db.rows["entitlements"] = [_ent("g1", P_ONLINE, COURSE, starts_days_ago=30, source="admin_grant",
+                                    source_ref="req-1"),
+                               _ent("e1", P_ONLINE, COURSE, starts_days_ago=1)]
+    assert "bought_not_started" not in _reasons(db)[1]
+    db.rows["entitlements"][1] = _ent("e1", P_ONLINE, COURSE, starts_days_ago=4)
+    assert _reasons(db)[1]["bought_not_started"].endswith("· 4 ngày")
+
+
+def test_k_an_order_that_is_not_confirmed_is_not_raised(db):
+    db.rows["enrollment_orders"] = _orders("e1", status="cancelled")
+    assert "bought_not_started" not in _reasons(db)[1]
+    db.rows["enrollment_orders"] = []
+    assert "bought_not_started" not in _reasons(db)[1]
+
+
+def test_k_a_renewal_confirmed_from_an_order_counts(db):
+    renewal = {**_ent("e2", P_ONLINE, COURSE, starts_days_ago=6), "renews_entitlement_id": "e-old"}
+    db.rows["entitlements"] = [renewal]
+    assert _reasons(db)[1]["bought_not_started"].endswith("· 6 ngày")
 
 
 def test_e_progress_on_another_course_does_not_count(db):
@@ -138,7 +203,8 @@ def test_f_a_course_without_a_published_lesson_is_skipped(db):
     assert "bought_not_started" not in found and result.sources_failed == []
 
 
-@pytest.mark.parametrize("table", ["entitlements", "course_products", "course_lessons", "course_lesson_progress"])
+@pytest.mark.parametrize("table", ["entitlements", "enrollment_orders", "course_products", "course_lessons",
+                                   "course_lesson_progress"])
 def test_g_a_failed_read_names_the_source_and_keeps_other_reasons(db, table):
     db.fail.add(table)
     people = [_person(), {"key": "idle", "user_id": U_LAN, "has_account": True, "last_active_at": _ago(days=30)}]

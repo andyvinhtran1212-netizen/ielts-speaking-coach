@@ -540,17 +540,38 @@ def _rows_by_ids(table: str, columns: str, column: str, ids: Iterable[str], extr
 
 def _bought_not_started(user_ids: list[str], now: datetime, days: int,
                         *, hide_test: bool = False) -> dict[str, list[tuple[str, int]]]:
-    """user id -> [(course title, days held)] for online courses held at least
-    ``days`` days with no lesson progress. Raises when a read fails."""
-    ents = _rows_by_ids("entitlements", "id, user_id, product_id, course_id, status, starts_at, expires_at",
-                        "user_id", user_ids, extra=lambda q: q.eq("status", "active"))
+    """user id -> [(course title, days held)] for online courses BOUGHT at least
+    ``days`` days ago and never started. Raises when a read fails.
+
+    * Bought: only entitlements with ``source='enrollment_order'`` whose order
+      (``source_ref``) is confirmed. Renewals confirmed from an order carry the
+      same source, so they count; admin grants, access codes and class
+      conversions never do, and an older grant never moves the start of a new
+      purchase (the start is taken after this filter).
+    * Started: a progress row with ``opened_at`` or ``completed_at`` on ANY
+      lesson of the course, published or not (an admin may unpublish a lesson
+      the learner already opened). A progress row with both empty is not a
+      start. Publication only decides whether the course has anything to open.
+    """
+    ents = _rows_by_ids(
+        "entitlements", "id, user_id, product_id, course_id, source, source_ref, status, starts_at, expires_at",
+        "user_id", user_ids,
+        extra=lambda q: q.eq("status", "active").eq("source", "enrollment_order"))
     live = []
     for row in ents:
+        if row.get("source") != "enrollment_order" or not row.get("source_ref"):
+            continue
         expires = _parse(row.get("expires_at"))
         starts = _parse(row.get("starts_at"))
-        if starts is None or (row.get("expires_at") and (expires is None or expires <= now)):
+        if starts is None or starts > now or (row.get("expires_at") and (expires is None or expires <= now)):
             continue
         live.append((row, starts))
+    if not live:
+        return {}
+    confirmed = {str(o["id"]) for o in _rows_by_ids(
+        "enrollment_orders", "id, status", "id", [r.get("source_ref") for r, _ in live],
+        extra=lambda q: q.eq("status", "confirmed")) if o.get("id") and o.get("status") == "confirmed"}
+    live = [(r, s) for r, s in live if str(r.get("source_ref")) in confirmed]
     if not live:
         return {}
     products = {str(p["id"]): p for p in _rows_by_ids(
@@ -572,15 +593,16 @@ def _bought_not_started(user_ids: list[str], now: datetime, days: int,
     due = {key: value for key, value in held.items() if value[0] <= cutoff}
     if not due:
         return {}
-    lessons = _rows_by_ids("course_lessons", "id, course_id", "course_id", [c for _, c in due],
-                           extra=lambda q: q.eq("is_published", True))
+    lessons = _rows_by_ids("course_lessons", "id, course_id, is_published", "course_id", [c for _, c in due])
     course_of = {str(l["id"]): str(l.get("course_id") or "") for l in lessons if l.get("id")}
-    with_lessons = set(course_of.values())
+    with_lessons = {str(l.get("course_id") or "") for l in lessons if l.get("is_published") is True}
     due = {key: value for key, value in due.items() if key[1] in with_lessons}
     if not due:
         return {}
-    progress = _rows_by_ids("course_lesson_progress", "user_id, lesson_id", "user_id", [u for u, _ in due])
-    started = {(str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), "")) for r in progress}
+    progress = _rows_by_ids("course_lesson_progress", "user_id, lesson_id, opened_at, completed_at",
+                            "user_id", [u for u, _ in due])
+    started = {(str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), ""))
+               for r in progress if r.get("opened_at") or r.get("completed_at")}
     out: dict[str, list[tuple[str, int]]] = {}
     for (uid, course_id), (starts, title) in sorted(due.items(), key=lambda kv: kv[1][0]):
         if (uid, course_id) not in started:
