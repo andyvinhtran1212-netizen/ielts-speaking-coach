@@ -56,7 +56,7 @@ interface ListeningTest {
 type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; tests: ListeningTest[] }
-  | { status: 'error'; message: string };
+  | { status: 'error' };
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -147,6 +147,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   // D-328: say on the card, before the click, that a full test needs a wider
   // screen (PHONEGATE-0081). Measured once for the whole list; no analytics.
   const needsWiderScreen = useFullTestGate().decision === 'blocked';
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!accountKey) {
@@ -164,7 +165,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
         'window.api (listening full tests)',
       );
       if (!ready || disposed) {
-        if (!disposed) setState({ status: 'error', message: 'Không tải được danh sách bài thi.' });
+        if (!disposed) setState({ status: 'error' });
         return;
       }
 
@@ -174,7 +175,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
         setState({ status: 'ready', tests: normalizeTests(items) });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
-        setState({ status: 'error', message: 'Không tải được danh sách bài thi.' });
+        // The learner sees one fixed sentence; technical detail stays in the console.
+        console.warn('[listening full tests] list load failed', caught);
+        setState({ status: 'error' });
       }
     })();
 
@@ -182,7 +185,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
   const filteredTests = tests.filter((test) => {
@@ -196,10 +199,13 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   return (
     <ListeningTestsShell totalCount={totalCount}>
       {state.status === 'loading' ? (
-        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách tests…</div>
+        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách Full test…</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="error-banner" id="state-error" role="alert">{state.message}</div>
+        <div className="error-banner" id="state-error" role="alert">
+          Không tải được danh sách Full test. Vui lòng thử lại.{' '}
+          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
+        </div>
       ) : null}
       {state.status === 'ready' && !tests.length ? (
         <div className="empty-state" id="state-empty" role="status">
