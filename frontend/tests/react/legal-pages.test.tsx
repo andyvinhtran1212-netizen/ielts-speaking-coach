@@ -184,6 +184,26 @@ it('/terms exposes #hoan-tien on the Refund article while preserving #dieu-4 and
   expect(container.querySelectorAll('#hoan-tien')).toHaveLength(1);
 });
 
+// LEGAL-31-CREDIT-SCOPE-1 (D-221) + CREDIT-TERMS-3-1-TAIL-1 (D-337): clause 3.1
+// scopes credits to the skills of each course, and its tail no longer promises
+// a fixed carry-over (CREDIT_CARRY_* are env values, not captured on the order).
+it('/terms clause 3.1 scopes credits per course skill and defers expiry and carry-over to the course page', () => {
+  const { container } = render(<TermsPage />);
+  const section = container.querySelector('#dieu-3');
+  expect(section).toBeTruthy();
+  const text = section?.textContent ?? '';
+  expect(text).toContain(
+    'Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung.',
+  );
+  expect(text).toContain(
+    'Hạn dùng lượt ghi ở trang khoá lúc bạn đặt đơn và không muộn hơn ngày khoá hết hạn. Khi đăng ký lại, phần lượt được chuyển và thời gian bảo lưu theo trang khoá lúc bạn đăng ký lại.',
+  );
+  const page = container.textContent ?? '';
+  expect(page).not.toContain('dùng chung một kho lượt');
+  expect(page).not.toContain('tối đa 2 tháng');
+  expect(page).not.toContain('toàn bộ lượt');
+});
+
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {
   render(<TermsPage />);
   const toggle = screen.getByRole('button', { name: 'Mục lục' });
