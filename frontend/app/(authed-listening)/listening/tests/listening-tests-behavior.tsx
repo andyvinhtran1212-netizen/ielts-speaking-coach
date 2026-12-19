@@ -10,6 +10,7 @@ import {
   splitListeningCardScore,
 } from '@/lib/listening-card-facts.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningTestsShell } from './page-shell';
@@ -143,6 +144,9 @@ export function ListeningTestsBehavior() {
 function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  // D-328: say on the card, before the click, that a full test needs a wider
+  // screen (PHONEGATE-0081). Measured once for the whole list; no analytics.
+  const needsWiderScreen = useFullTestGate().decision === 'blocked';
 
   useEffect(() => {
     if (!accountKey) {
@@ -277,6 +281,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                       </span>
                     ) : null}
                     {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
+                    {needsWiderScreen && !resumable ? (
+                      <span className="lt-card-device">Cần máy tính hoặc máy tính bảng xoay ngang</span>
+                    ) : null}
                     {test.submittedAttemptCount > 0 ? (
                       <span><strong>{test.submittedAttemptCount}</strong> lượt làm</span>
                     ) : !cardCopy.resumeHint ? (
