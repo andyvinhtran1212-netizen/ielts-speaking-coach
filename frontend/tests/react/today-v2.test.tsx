@@ -596,6 +596,39 @@ it('TODAY-EMPTY-DAY-ACTIONS-1: shows EmptyDay actions for empty class, hides whe
   expect(secondaryPractice.className).toMatch(/secondary/);
 });
 
+// TODAY-ONLINE-NO-LESSONS-1 (D-337): copy chosen by `has_class` plus a live
+// online course, never by `access.kind` alone.
+const ONLINE_LIVE = { kind: 'online', state: 'active', title: 'IELTS 6.5', product_slug: 'ielts-65', expires_at: '2027-01-30T00:00:00Z', days_left: 42 };
+
+it('TODAY-ONLINE-NO-LESSONS-1: an online-only buyer with an empty day sees course copy and no "Bài được giao"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE] }));
+  const block = await screen.findByRole('region', { name: 'Khoá của bạn chưa có bài mới' });
+  expect(within(block).getByText('Trong lúc chờ, bạn vẫn luyện tập được.')).toBeTruthy();
+  expect(within(block).getByRole('link', { name: 'Luyện tập' }).getAttribute('href')).toBe('/practice');
+  expect(within(block).queryByRole('link', { name: 'Bài được giao' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
+it('TODAY-ONLINE-NO-LESSONS-1: a failed lesson read shows a retry state, never "chưa có bài mới"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE], degraded: ['course_state'] }));
+  const block = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(block).getByText(/Phần này chưa tải được/)).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
+it.each([
+  ['a class learner', { has_class: true, access: [] }],
+  ['a learner with both a class and an online course', { has_class: true, access: [ONLINE_LIVE] }],
+  ['an older backend without has_class', { access: [ONLINE_LIVE] }],
+  ['an online course that has expired', { has_class: false, access: [{ ...ONLINE_LIVE, state: 'expired' }] }],
+])('TODAY-ONLINE-NO-LESSONS-1: %s keeps the class copy and "Bài được giao"', async (_name, over) => {
+  mount(payload(over));
+  const block = await screen.findByRole('region', { name: 'Chưa có bài nào được giao' });
+  expect(within(block).getByRole('link', { name: 'Bài được giao' }).getAttribute('href')).toBe('/course/assigned');
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
+});
+
 it('TODAY-EMPTY-DAY-ACTIONS-1: hides EmptyDay completely when PRACTICE, ASSIGNED, and LIBRARY are all null', async () => {
   vi.resetModules();
   try {

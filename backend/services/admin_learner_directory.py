@@ -267,7 +267,7 @@ def directory(*, q: Optional[str], cohort_id: Optional[str], archived: bool, att
     undecided: list[str] = []
     if attention:
         result = learner_attention.compute(
-            [p.attention_input() for p in people], thresholds, hide_test=hide_test
+            [p.attention_input() for p in people], thresholds, hide_test=hide_test, include_commerce=True
         )
         failed += result.sources_failed
         if result.unread or (
@@ -291,7 +291,7 @@ def directory(*, q: Optional[str], cohort_id: Optional[str], archived: bool, att
     else:
         page_people = people[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
         result = learner_attention.compute(
-            [p.attention_input() for p in page_people], thresholds, hide_test=hide_test
+            [p.attention_input() for p in page_people], thresholds, hide_test=hide_test, include_commerce=True
         )
         failed += result.sources_failed
 

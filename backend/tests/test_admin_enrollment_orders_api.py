@@ -13,6 +13,7 @@ from postgrest.exceptions import APIError
 import main
 from routers import admin_commerce
 from services import enrollment_orders as eo
+from services.learner_email import OPEN_ALERT_SKIPS
 from tests._commerce_fake_db import FakeDB
 from tests.test_enrollment_orders_api import PRODUCT, _order
 
@@ -158,6 +159,9 @@ def test_late_filter_and_counts(client, world):
         "orders_overdue_lookup_failed",
         "today",
         "today_lookup_failed",
+        "open_alerts_waiting",
+        "open_alerts_unsent_after_open",
+        "open_alerts_lookup_failed",
     }
 
 
@@ -811,3 +815,259 @@ def test_counts_today_summary_received_missing_open_and_multipage_sum(client, wo
         "open": 3,
     }
     assert body["confirmed"] == 7
+
+
+# ── OPEN-ALERT-WAITING-COUNT-1 (D-332): "Báo cho tôi khi mở" counts ─────────────
+
+
+def _course(title, *, status="closed", is_public=True, archived_at=None, slug=None):
+    return {"slug": slug or title.lower().replace(" ", "-"), "title": title, "status": status,
+            "is_public": is_public, "archived_at": archived_at}
+
+
+def _alert_mail(mail_id, title, status, *, slug=None, error=None):
+    return {"id": mail_id, "template": "course_open_alert", "dedupe_key": f"open_alert:{mail_id}",
+            "to_email": f"{mail_id}@example.com", "status": status, "last_error_code": error,
+            "payload": {"alert_id": mail_id, "product_slug": slug or title.lower().replace(" ", "-"),
+                        "product_title": title, "unsubscribe_token": "t"}}
+
+
+def _alert(alert_id, product_id, course, *, notified_at=None, unsubscribed_at=None):
+    # The fake returns rows as stored, so each row carries the embedded
+    # course_products object PostgREST would return for the select.
+    return {"id": alert_id, "product_id": product_id, "email": f"{alert_id}@example.com",
+            "notified_at": notified_at, "unsubscribed_at": unsubscribed_at, "course_products": course}
+
+
+def _counts(client):
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_open_alerts_waiting_counts_pending_alerts_of_a_closed_public_course(client, world):
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", course), _alert("a2", "p1", course)]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 2}]
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+    assert "a1@example.com" not in str(counts)
+
+
+def test_open_alerts_of_an_open_course_are_unsent_not_waiting(client, world):
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", _course("Writing nền tảng", status="open")),
+        _alert("a2", "p2", _course("Speaking 7.0")),
+        _alert("a3", "p2", _course("Speaking 7.0")),
+        _alert("a4", "p3", _course("Reading 6.0")),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [
+        {"product_title": "Speaking 7.0", "waiting": 2},
+        {"product_title": "Reading 6.0", "waiting": 1},
+    ]
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 1, "not_queued": 1, "pending": 0, "failed": 0},
+    ]
+
+
+def test_open_alerts_queued_mail_still_counts_until_the_outbox_sends_it(client, world):
+    """HOLD f9a55d2: the sweep sets notified_at when it QUEUES the mail, so an
+    opened course whose alerts are all queued but pending/failed/skipped in the
+    outbox must still show as unsent. 'sent' (accepted by the mail provider,
+    not proof of inbox delivery) is the only status left out."""
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a3", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a4", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "pending"),
+        _alert_mail("a2", "Writing nền tảng", "failed", error="provider_5xx"),
+        _alert_mail("a3", "Writing nền tảng", "skipped", error="no_sender"),
+        _alert_mail("a4", "Writing nền tảng", "sent"),
+        # An order mail never counts here.
+        {"id": "o1", "template": "order_created", "dedupe_key": "order:x:created", "status": "failed",
+         "payload": {"order_code": "AVER-XXXXXX"}},
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 3, "not_queued": 0, "pending": 1, "failed": 2},
+    ]
+    assert "a1@example.com" not in str(counts)
+
+
+@pytest.mark.parametrize("skip", sorted(OPEN_ALERT_SKIPS))
+def test_open_alerts_a_deliberate_skip_is_not_unsent(client, world, skip):
+    """Phản biện (b218ebd9): the dispatcher skips on purpose when the reader
+    unsubscribed, changed e-mail, bought the course, or the course closed or
+    went away (learner_email.OPEN_ALERT_SKIPS). That row never changes again,
+    so counting it would warn "chưa gửi" for ever. Other skips still count."""
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a3", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "skipped", error=skip),
+        _alert_mail("a2", "Writing nền tảng", "skipped", error="send_check_missing"),
+        _alert_mail("a3", "Writing nền tảng", "skipped", error=None),
+    ]
+    assert _counts(client)["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 0, "pending": 0, "failed": 2},
+    ]
+
+
+def test_open_alerts_only_deliberate_skips_show_no_unsent_line(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "skipped", error="skipped_unsubscribed"),
+        _alert_mail("a2", "Writing nền tảng", "skipped", error="skipped_has_course"),
+    ]
+    assert _counts(client)["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_all_sent_shows_no_unsent_line(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", opened, notified_at=NOW.isoformat())]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "sent")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_not_queued_and_outbox_merge_per_course(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["course_open_alerts"].append(
+        _alert("b1", "p2", _course("Speaking 7.0", status="open"), notified_at=NOW.isoformat()))
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a2", "Writing nền tảng", "pending"),
+        _alert_mail("b1", "Speaking 7.0", "failed"),
+        # A mail whose alert row is gone is not tied to any course: dropped.
+        _alert_mail("zz", "Không rõ", "failed"),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 1, "pending": 1, "failed": 0},
+        {"product_title": "Speaking 7.0", "unsent": 1, "not_queued": 0, "pending": 0, "failed": 1},
+    ]
+
+
+@pytest.mark.parametrize("course", [
+    _course("Writing nền tảng", status="closed"),
+    _course("Writing nền tảng", status="open", is_public=False),
+    _course("Writing nền tảng", status="closed", is_public=False, archived_at=NOW.isoformat()),
+])
+def test_open_alerts_old_mail_of_a_course_no_longer_open_is_not_shown_as_opened(client, world, course):
+    """HOLD 11d9897: the course was open when the mail was queued, then got
+    closed, hidden or archived; a leftover failed/pending mail must not make
+    the screen say "{khoá} đã mở". The course is read through the alert row
+    (stable product_id), not the title/slug copied into the payload."""
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", course, notified_at=NOW.isoformat()),
+                                                _alert("a2", "p1", course, notified_at=NOW.isoformat())]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "failed"),
+                                                  _alert_mail("a2", "Writing nền tảng", "pending")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+
+
+def test_open_alerts_group_by_course_not_by_payload_title(client, world):
+    """A course renamed after the mail was queued still counts under its
+    current title, in one group."""
+    opened = _course("Writing 2.0", status="open")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+                                                _alert("a2", "p1", opened)]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "failed",
+                                                              slug="writing-cu")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing 2.0", "unsent": 2, "not_queued": 1, "pending": 0, "failed": 1},
+    ]
+
+
+def test_open_alerts_outbox_read_failure_is_isolated(client, world):
+    world["db"].broken.add("learner_email_outbox")
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+
+
+def test_open_alerts_skip_archived_and_hidden_courses(client, world):
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", _course("Đã lưu trữ", archived_at=NOW.isoformat())),
+        _alert("a2", "p2", _course("Ẩn", is_public=False)),
+        _alert("a3", "p3", _course("Ẩn đã mở", status="open", is_public=False)),
+        _alert("a4", "p4", None),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+
+
+def test_open_alerts_skip_notified_and_unsubscribed(client, world):
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", course, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", course, unsubscribed_at=NOW.isoformat()),
+        _alert("a3", "p1", _course("IELTS 6.5 online", status="open"), notified_at=NOW.isoformat()),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_read_failure_is_isolated(client, world):
+    world["db"].broken.add("course_open_alerts")
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert counts["today"]["open"] == 1 and counts["today_lookup_failed"] is False
+
+
+@pytest.mark.parametrize("code", ["PGRST205", "42P01"])
+def test_open_alerts_table_not_there_yet_hides_the_line_without_a_warning(client, world, monkeypatch, code):
+    db = world["db"]
+    real_table = db.table
+
+    class _Missing:
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            raise APIError({"message": "relation course_open_alerts does not exist", "code": code})
+
+    monkeypatch.setattr(db, "table", lambda name: _Missing() if name == "course_open_alerts" else real_table(name))
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is False
+    assert counts["awaiting_transfer"] == 1
+
+
+def test_open_alerts_count_every_page(client, world, monkeypatch):
+    monkeypatch.setattr(admin_commerce, "_PAGE", 2)
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [_alert(f"a{i}", "p1", course) for i in range(5)]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 5}]

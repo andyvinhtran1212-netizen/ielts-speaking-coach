@@ -46,6 +46,7 @@ _FINISHED = (None, "completed", "time_cap")   # quiz_sessions.ended_by of a fini
 _ACTIONS = {
     "late_streak": "Xem bài được giao",
     "inactive": "Gửi nhắc",
+    "bought_not_started": "Xem khoá và quyền",
     "band_drop": "Xem bài làm",
     "course_expiring": "Xem khoá và quyền",
     "low_credits": "Xem lượt chấm",
@@ -94,7 +95,8 @@ def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
         raise RuntimeError("thresholds unavailable")
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test)
+    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test,
+                                       include_commerce=True)
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
     if failed_sources is not None:
@@ -112,6 +114,12 @@ def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
         checked.append("late_streak")
     if thresholds.get("inactive_days") is not None and person.user is not None:
         checked.append("inactive")
+    if thresholds.get("not_started_days") is not None and person.user is not None:
+        # D-333: a failed course-access read is "chưa xác định", never "Không bật".
+        if "course_access" in result.sources_failed:
+            undecided.append("bought_not_started")
+        else:
+            checked.append("bought_not_started")
     if (thresholds.get("band_drop_tenths") is not None
             and (person.user is not None or person.student_id is not None)
             and "band_drop" not in undecided):
