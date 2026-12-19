@@ -225,7 +225,6 @@ export function regradeRequestCopy(essay) {
       buttonTitle: 'Gửi thắc mắc về điểm của bài này cho Aver',
       note: 'Trả lời trong 3 ngày · Mỗi bài được gửi 1 lần',
       reviewer: 'Aver',
-      timing: 'trong 3 ngày',
     };
   }
   return {
@@ -234,7 +233,6 @@ export function regradeRequestCopy(essay) {
     buttonTitle: 'Yêu cầu giáo viên chấm lại bài này',
     note: null,
     reviewer: 'giáo viên',
-    timing: 'thường trong vài ngày',
   };
 }
 

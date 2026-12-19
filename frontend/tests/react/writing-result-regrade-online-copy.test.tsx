@@ -97,7 +97,10 @@ describe('WR-REGRADE-ONLINE-COPY-1 — regrade copy follows where the essay came
     const text = dialog.textContent || '';
     expect(text).not.toMatch(/giáo viên|Giáo viên/);
     expect(text).not.toMatch(/vài ngày/);
-    expect(text).toMatch(/Aver sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, trong 3 ngày\./);
+    // Review on #3382: 3 days is the reply time, not the regrade time.
+    expect(text).toMatch(/Aver sẽ phản hồi thắc mắc của bạn trong 3 ngày\. Nếu cần chấm lại, Aver sẽ thông báo bước tiếp theo\./);
+    expect(text).not.toMatch(/chấm tay, trong 3 ngày/);
+    expect(dialog.querySelector('#regrade-hide-warning')?.textContent).toMatch(/phiếu kết quả hiện tại sẽ tạm ẩn/);
     expect(text).toMatch(/lý do để Aver xem lại/);
     expect(text).toMatch(/cho tới khi Aver chấm xong và trả bài mới/);
   }
