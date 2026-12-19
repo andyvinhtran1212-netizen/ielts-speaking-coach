@@ -14,6 +14,11 @@
 // - "Làm lại" ("Viết lại bài này") has no same-prompt route for Writing yet
 //   (spec plan 5.4, CHƯA KIỂM): `WRITING_RETRY_HREF` stays `null`, so the exit,
 //   its credit line and the empty-credits notice stay hidden until D-020.
+// - With a zero balance on an online (or unknown) source, the empty-credits
+//   notice reads `GET /api/me/courses` and site-info together
+//   (CREDITS-EMPTY-WIRE-ONLINE-1, D-325): exactly one active online course with
+//   Writing gives its renew button or the "contact Aver" block; none, several
+//   or a failed read keeps the generic line plus a link to /account.
 // - `review_mode` and `credit_source` come from `GET /my-essays/{id}` (RESULTSHEET-0065
 //   FR-051). `review_mode: null` is the column's own NULL (class/admin flow: the
 //   teacher reviews first); a key that is absent means the backend could not read it,
@@ -31,7 +36,10 @@ import { ResultPendingReview } from '@/components/ui/result/result-pending-revie
 import { RetryCreditLine } from '@/components/ui/result/retry-credit-line';
 import { useTodayNextLesson } from '@/components/ui/result/use-today-next-lesson';
 import styles from '@/components/ui/result/result-sheet.module.css';
+import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
+import { courseRenewHref, selectOnlineSkillCourse } from '@/lib/online-skill-course.mjs';
+import { normalizeSiteInfo, type SiteContact } from '@/lib/site-info-model.mjs';
 import {
   creditsEmpty,
   creditsLine,
@@ -46,7 +54,43 @@ import { RETRY_CREDIT_UNITS } from '@/lib/retry-credit-model.mjs';
 /** Route that restarts Writing on the same prompt: none exists yet, so the exit is hidden. */
 export const WRITING_RETRY_HREF: string | null = null;
 
+const ACCOUNT = liveHref({ href: '/account', today: null });
+
 type ReviewMode = 'ai_instant' | 'teacher_review' | null | undefined;
+/** What the empty-credits notice needs; `canRenew: null` is "no single course to name". */
+type Renewal = {
+  canRenew: boolean | null;
+  renewHref?: string;
+  renewCredits: number | null;
+  contact: SiteContact | null;
+};
+
+/** Never rejects: a failed read is `null`, so the notice falls back to its generic line. */
+async function readOrNull<T>(load: () => Promise<T>): Promise<T | null> {
+  try {
+    return await load();
+  } catch {
+    return null;
+  }
+}
+
+async function loadRenewal(signal: AbortSignal): Promise<Renewal> {
+  const [courses, site] = await Promise.all([
+    readOrNull(() => getBrowserJson('/api/me/courses', undefined, signal)),
+    readOrNull(() => getBrowserJson('/api/public/site-info', undefined, signal)),
+  ]);
+  const course = selectOnlineSkillCourse(courses, 'writing');
+  const href = course?.canRenew ? courseRenewHref(course, (path) => liveHref({ href: path, today: null })) : null;
+  // A renewable course whose renew page is not live (commerce off) has no
+  // button to show: fall back to the generic line and /account.
+  const canRenew = course ? (course.canRenew && !href ? null : course.canRenew) : null;
+  return {
+    canRenew,
+    renewHref: href ?? undefined,
+    renewCredits: course?.renewCredits ?? null,
+    contact: site ? normalizeSiteInfo(site).contact : null,
+  };
+}
 
 export function WritingPendingV2({ essay }: { essay: any }) {
   return (
@@ -75,6 +119,8 @@ export function WritingSourceV2({ feedback, essay }: { feedback: any; essay: any
 
 export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: boolean; essay?: any }) {
   const [credits, setCredits] = useState<SkillHubCredits | null>(null);
+  /** `null` until both reads have settled, so no link flashes before a renew button. */
+  const [renewal, setRenewal] = useState<Renewal | null>(null);
   const nextLesson = useTodayNextLesson();
   const retryHref = selfPracticeRetryHref(essay) ?? WRITING_RETRY_HREF;
 
@@ -109,10 +155,38 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
 
   const creditLine = creditsLine(credits, 'writing');
   const showEmpty = creditsEmpty(credits);
+  const source = essay?.credit_source;
+  // A class learner is sent to the teacher: no course or contact read for them.
+  const wantsRenewal = Boolean(retryHref) && showEmpty && source !== 'class';
+
+  useEffect(() => {
+    setRenewal(null);
+    if (!wantsRenewal) return undefined;
+    const abort = new AbortController();
+    void loadRenewal(abort.signal).then((next) => {
+      if (!abort.signal.aborted) setRenewal(next);
+    });
+    return () => abort.abort();
+  }, [wantsRenewal]);
+
   const retryExtra = retryHref && (showEmpty || creditLine?.kind === 'count') ? (
     <>
       <RetryCreditLine units={RETRY_CREDIT_UNITS.writing} balance={credits!.total} />
-      {showEmpty ? <CreditsEmptyNotice source={essay?.credit_source} className={styles.credit} /> : null}
+      {showEmpty ? (
+        <CreditsEmptyNotice
+          source={source}
+          canRenew={renewal?.canRenew}
+          renewHref={renewal?.renewHref}
+          renewCredits={renewal?.renewCredits}
+          contact={renewal?.contact}
+          className={styles.credit}
+        />
+      ) : null}
+      {showEmpty && renewal && renewal.canRenew === null && ACCOUNT ? (
+        <p className={styles.credit}>
+          <a className={styles.fixLink} href={ACCOUNT}>Xem khoá học và lượt AI</a>
+        </p>
+      ) : null}
     </>
   ) : null;
 

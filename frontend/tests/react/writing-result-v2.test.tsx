@@ -39,6 +39,8 @@ function delivered(essay: Record<string, unknown> = {}, feedback: Record<string,
 }
 
 let calls: string[] = [];
+/** Extra GET replies by path (an `Error` rejects), for the reads the base `mount` does not model. */
+let extra: Record<string, unknown> = {};
 
 function mount(
   body: unknown,
@@ -60,6 +62,7 @@ function mount(
     if (path === '/api/student/skill-hub?skill=writing') {
       return skillHub instanceof Error ? Promise.reject(skillHub) : Promise.resolve(skillHub ?? {});
     }
+    if (path in extra) return extra[path] instanceof Error ? Promise.reject(extra[path]) : Promise.resolve(extra[path]);
     return Promise.resolve({});
   });
   Object.defineProperty(window, 'api', { configurable: true, value: { get, getWith, post: vi.fn() } });
@@ -73,8 +76,9 @@ beforeEach(() => {
   Object.defineProperty(window, 'matchMedia', { configurable: true, value: () => ({ matches: false }) });
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   learnerV2.state = 'off';
+  extra = {};
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 it('flag off: the legacy sheet keeps mapped fix learn links, with no frame, no anchor and no extra request', async () => {
   mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />);
@@ -304,4 +308,101 @@ it('CREDIT-ERROR-COPY-1: passes essay.credit_source="class" to CreditsEmptyNotic
   expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
   expect(screen.getByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
   expect(screen.queryByText(/Đăng ký lại khoá/)).toBeNull();
+});
+
+// CREDITS-EMPTY-WIRE-ONLINE-1 (D-325): renew data and contact for the empty-credits notice.
+const EMPTY_HUB = { skill: 'writing', credits: { total: 0, metering: 'metered' }, degraded: [] };
+const SITE = { contact: { email: 'hello@averlearning.com', phone: null, zalo: null, reply_hours: '9:00 - 18:00' } };
+function onlineCourse(over: Record<string, unknown> = {}) {
+  return {
+    kind: 'online', state: 'active', expires_at: '2099-01-01T00:00:00Z', features: ['writing', 'speaking'],
+    can_renew: true, renew_order_code: null, ...over,
+  };
+}
+function mountEmpty(credit_source: string | null, courses: unknown, site: unknown = SITE) {
+  learnerV2.state = 'on';
+  extra = { '/api/me/courses': courses, '/api/public/site-info': site };
+  return mount(
+    delivered({ review_mode: 'ai_instant', credit_source, retry_eligible: true, retry_prompt_id: 'prompt-99' }),
+    <WritingResultBehavior />, undefined, {}, EMPTY_HUB,
+  );
+}
+const ACCOUNT_LINK = { name: 'Xem khoá học và lượt AI' };
+
+it('D-325: class source sends the learner to the teacher, whatever the course says, with no course read', async () => {
+  mountEmpty('class', { items: [onlineCourse()] });
+  expect(await screen.findByText(/Liên hệ giáo viên để được cấp thêm\./)).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+  expect(calls.includes('/api/me/courses')).toBe(false);
+  expect(calls.includes('/api/public/site-info')).toBe(false);
+});
+
+it('D-325: online source, one course that can renew: "Đăng ký lại khoá" goes where /account sends it', async () => {
+  vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  const view = mountEmpty('online', { items: [onlineCourse()] });
+  expect((await screen.findByRole('link', { name: 'Đăng ký lại khoá' })).getAttribute('href')).toBe('/courses');
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+  expect(calls.includes('/api/me/courses')).toBe(true);
+  expect(calls.includes('/api/public/site-info')).toBe(true);
+  view.unmount();
+
+  // A course that sends its credit count names it on the button.
+  mountEmpty('online', { items: [onlineCourse({ ai_credits: 20 })] });
+  expect(await screen.findByRole('link', { name: 'Đăng ký lại khoá · kèm 20 lượt' })).toBeTruthy();
+});
+
+it('D-325: a renewable course while /courses is not live: no dead button, the generic line plus /account', async () => {
+  mountEmpty('online', { items: [onlineCourse()] });
+  expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver/)).toBeNull();
+});
+
+it('D-325: online source, one course that cannot renew: contact Aver with the site contact', async () => {
+  mountEmpty('online', { items: [onlineCourse({ can_renew: false })] });
+  expect(await screen.findByText(/Liên hệ Aver để được cấp thêm lượt\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'hello@averlearning.com' }).getAttribute('href')).toBe('mailto:hello@averlearning.com');
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByRole('link', ACCOUNT_LINK)).toBeNull();
+});
+
+it('D-325: online source, cannot renew, site-info fails: the contact block falls back to /contact', async () => {
+  mountEmpty('online', { items: [onlineCourse({ can_renew: false })] }, new Error('site-info failed'));
+  expect(await screen.findByText(/Liên hệ Aver để được cấp thêm lượt\./)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Gửi lời nhắn qua trang Liên hệ' }).getAttribute('href')).toBe('/contact');
+});
+
+it.each([
+  ['no online course with Writing', { items: [onlineCourse({ features: ['speaking'] }), onlineCourse({ state: 'expired' })] }],
+  ['two online courses with Writing', { items: [onlineCourse(), onlineCourse({ can_renew: false })] }],
+  ['/api/me/courses fails', new Error('courses failed')],
+])('D-325: online source, %s: the generic line plus the /account link, page intact', async (_name, courses) => {
+  mountEmpty('online', courses);
+  expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');
+  expect(screen.getByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  expect(screen.getByText('Bài đang viết hoặc ghi âm được lưu nháp và không trừ lượt.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver|Liên hệ giáo viên/)).toBeNull();
+  // The rest of the sheet is still there.
+  const next = screen.getByRole('region', { name: 'Làm gì tiếp' });
+  expect(within(next).getByRole('link', { name: 'Viết lại bài này' })).toBeTruthy();
+  expect(document.querySelector('#band-display')?.textContent).toBe('Band 6.5');
+});
+
+it('D-325: no credit source on the essay stays generic with the /account link even when a course can renew', async () => {
+  mountEmpty(null, { items: [onlineCourse()] });
+  await screen.findByText('Bạn đã hết lượt chấm AI.');
+  await waitFor(() => expect(calls.includes('/api/me/courses')).toBe(true));
+  expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+});
+
+it('D-325: with credits left, neither the courses nor site-info is read', async () => {
+  learnerV2.state = 'on';
+  mount(delivered({ review_mode: 'ai_instant', credit_source: 'online', retry_eligible: true, retry_prompt_id: 'prompt-99' }),
+    <WritingResultBehavior />, undefined, {}, { skill: 'writing', credits: { total: 4, metering: 'metered' }, degraded: [] });
+  expect(await screen.findByText(/Bạn còn 4 lượt/)).toBeTruthy();
+  expect(calls.includes('/api/me/courses')).toBe(false);
+  expect(calls.includes('/api/public/site-info')).toBe(false);
 });
