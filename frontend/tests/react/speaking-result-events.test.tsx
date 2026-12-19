@@ -17,6 +17,8 @@ const ALLOWED_KEYS = ['question_count', 'is_revisit', 'question_index'];
 const runtime = vi.hoisted(() => ({
   session: null as any,
   nextLesson: null as null | { href: string; title?: string },
+  playPlans: [] as Array<'resolve' | 'reject' | 'not-allowed'>,
+  audioUrlCalls: 0,
 }));
 
 vi.mock('@/lib/auth/auth-provider', () => ({
@@ -32,10 +34,13 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
 vi.mock('@/lib/session-api', () => ({
   getSessionDetail: async () => runtime.session,
-  getSessionAudioUrls: async () => [
-    { response_id: 'r1', question_id: 'q1', url: 'https://cdn.test/q1.webm', expires_in: 3600 },
-    { response_id: 'r2', question_id: 'q2', url: 'https://cdn.test/q2.webm', expires_in: 3600 },
-  ],
+  getSessionAudioUrls: async () => {
+    const n = runtime.audioUrlCalls++;
+    return [
+      { response_id: 'r1', question_id: 'q1', url: `https://cdn.test/q1-${n}.webm`, expires_in: 3600 },
+      { response_id: 'r2', question_id: 'q2', url: `https://cdn.test/q2-${n}.webm`, expires_in: 3600 },
+    ];
+  },
 }));
 vi.mock('@/components/ui/result/use-today-next-lesson', () => ({
   useTodayNextLesson: () => runtime.nextLesson,
@@ -115,7 +120,13 @@ class MockAudio {
   onerror: null | (() => void) = null;
   ontimeupdate: null | (() => void) = null;
   constructor(src = '') { this.src = src; }
-  play = vi.fn(() => { this.paused = false; return Promise.resolve(); });
+  play = vi.fn(() => {
+    const plan = runtime.playPlans.shift() ?? 'resolve';
+    if (plan === 'reject') return Promise.reject(new Error('403 Forbidden'));
+    if (plan === 'not-allowed') return Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));
+    this.paused = false;
+    return Promise.resolve();
+  });
   pause = vi.fn(() => { this.paused = true; });
   load = vi.fn();
   addEventListener = vi.fn();
@@ -138,6 +149,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-12-19T09:20:00Z'));
   runtime.session = makeSession();
   runtime.nextLesson = null;
+  runtime.playPlans = [];
+  runtime.audioUrlCalls = 0;
   postWith = vi.fn(async () => ({}));
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -264,6 +277,40 @@ describe('Speaking result page events', () => {
     expect(named('speaking_weak_word_play').map(({ body }) => body)).toEqual([
       { event_name: 'speaking_weak_word_play', event_data: { question_index: 1 }, session_id: 'sess-1' },
     ]);
+  });
+
+  async function pressPlay(word: string) {
+    const play = await screen.findByRole('button', { name: `Nghe đoạn mình nói từ ${word}` });
+    await waitFor(() => expect((play as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { fireEvent.click(play); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    return play;
+  }
+
+  it('sends no weak_word_play when play() is refused and the refreshed URL fails too', async () => {
+    runtime.playPlans = ['reject', 'reject'];
+    await renderResult();
+    await pressPlay('mornings');
+    await screen.findByText('Không phát được audio. Hãy thử tải file về máy.');
+    expect(named('speaking_weak_word_play')).toEqual([]);
+  });
+
+  it('sends one weak_word_play when the refreshed URL plays after a refused first try', async () => {
+    runtime.playPlans = ['reject', 'resolve'];
+    await renderResult();
+    const play = await pressPlay('mornings');
+    await waitFor(() => expect(play.textContent).toBe('■ Dừng'));
+    expect(named('speaking_weak_word_play').map(({ body }) => body)).toEqual([
+      { event_name: 'speaking_weak_word_play', event_data: { question_index: 1 }, session_id: 'sess-1' },
+    ]);
+  });
+
+  it('sends no weak_word_play when the browser blocks playback', async () => {
+    runtime.playPlans = ['not-allowed'];
+    await renderResult();
+    await pressPlay('mornings');
+    await screen.findByText('Trình duyệt chặn tự phát — hãy bấm lại để nghe đoạn này.');
+    expect(named('speaking_weak_word_play')).toEqual([]);
   });
 
   it('sends speaking_result_next_click when "Bài tiếp" is clicked', async () => {

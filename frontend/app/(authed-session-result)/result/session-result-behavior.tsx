@@ -1189,7 +1189,13 @@ function QuestionAccordion({
   refreshedAudioUrls: Record<string, string>;
   sessionPart: number | null;
   onAudio: (key: string, questionId: string, url: string) => void;
-  onPlayWord: (key: string, questionId: string, url: string, window: WeakWordWindow) => void;
+  onPlayWord: (
+    key: string,
+    questionId: string,
+    url: string,
+    window: WeakWordWindow,
+    onStarted?: () => void,
+  ) => void;
   onSpeakSample: (word: string, locale?: string) => void;
   onDownload: (url: string, filename: string) => void;
   practiceMap: ReadonlyMap<string, string>;
@@ -1200,10 +1206,12 @@ function QuestionAccordion({
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
   return cards.map((card, questionIndex) => {
     const isOpen = open.has(card.key);
+    // D-358: counted only once the word's segment really starts playing
+    // (after a URL refresh too); a failed play or a stop press sends nothing.
     const playWord = (key: string, qId: string, url: string, wordWindow: WeakWordWindow) => {
-      // Pressing a playing word stops it; only a start counts as a play.
-      if (activeAudio !== key) trackSpeakingResultEvent('speaking_weak_word_play', sessionId, { question_index: questionIndex });
-      onPlayWord(key, qId, url, wordWindow);
+      onPlayWord(key, qId, url, wordWindow, () => {
+        trackSpeakingResultEvent('speaking_weak_word_play', sessionId, { question_index: questionIndex });
+      });
     };
     const questionId = String(card.questionId || card.response?.question_id || '');
     const hasOverride = Boolean(questionId && Object.prototype.hasOwnProperty.call(refreshedAudioUrls, questionId));
@@ -1512,6 +1520,7 @@ function ResultContent({
     questionId: string,
     initialUrl: string,
     segment?: WeakWordWindow | null,
+    onStarted?: () => void,
   ) => {
     stopSpeechSample();
     if (audioRef.current || activeAudio === key) {
@@ -1522,6 +1531,7 @@ function ResultContent({
     }
 
     const attemptId = ++playbackSeqRef.current;
+    let startReported = false;
 
     const startAttempt = (url: string, allowResign: boolean) => {
       if (!alive.current || playbackSeqRef.current !== attemptId) return;
@@ -1683,10 +1693,17 @@ function ResultContent({
           };
         }
         audio.muted = false;
+        const reportStarted = () => {
+          if (startReported || !isActiveAttempt()) return;
+          startReported = true;
+          onStarted?.();
+        };
         try {
           const playResult = audio.play();
           if (playResult && typeof playResult.then === 'function') {
-            playResult.catch((err) => handleFailure(err));
+            playResult.then(reportStarted, (err) => handleFailure(err));
+          } else {
+            reportStarted();
           }
         } catch (err) {
           handleFailure(err);
