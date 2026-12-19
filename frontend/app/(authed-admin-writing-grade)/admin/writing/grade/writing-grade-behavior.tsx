@@ -558,7 +558,7 @@ function LearnerWritingContextPanel({
   const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref })
     // D-310: the profile page 404s while ADMIN_FRAME_V2 is off; search the old roster instead.
     ?? (frameV2 ? null : adminLearnerProfileHref(
-      { email: detail?.student?.email, name: detail?.student?.full_name }, { frameV2: false }));
+      { code: detail?.student?.student_code, name: detail?.student?.full_name }, { frameV2: false }));
 
   const fetchContext = useCallback(async (manualRetry = false) => {
     if (!attemptsPath || inFlightRef.current || loadedRef.current) return;

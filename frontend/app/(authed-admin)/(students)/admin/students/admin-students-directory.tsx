@@ -115,8 +115,10 @@ function ProfileDialog({ profile, onClose }: { profile: ProfileState | null; onC
   );
 }
 
-export function AdminStudentsDirectory() {
+export function AdminStudentsDirectory({ initialQuery }: { initialQuery?: string } = {}) {
   const admin = useAdminProfile();
+  // D-310: links from other admin screens arrive as /admin/students?q=<code or name>.
+  const initialSearch = (initialQuery ?? '').trim();
   const [students, setStudents] = useState<Student[]>([]);
   const [cohorts, setCohorts] = useState<CohortOption[]>([]);
   const [hasSnapshot, setHasSnapshot] = useState(false);
@@ -124,8 +126,8 @@ export function AdminStudentsDirectory() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cohortError, setCohortError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [query, setQuery] = useState(initialSearch);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialSearch);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCohort, setBulkCohort] = useState('');
   const [draft, setDraft] = useState<StudentDraft | null>(null);
@@ -181,13 +183,13 @@ export function AdminStudentsDirectory() {
   }, []);
 
   useEffect(() => {
-    setStudents([]); setCohorts([]); setHasSnapshot(false); setBanner(null); setQuery(''); setDebouncedQuery(''); setSelected(new Set());
-    void Promise.all([loadStudents('', false), loadCohorts()]);
+    setStudents([]); setCohorts([]); setHasSnapshot(false); setBanner(null); setQuery(initialSearch); setDebouncedQuery(initialSearch); setSelected(new Set());
+    void Promise.all([loadStudents(initialSearch, false), loadCohorts()]);
     return () => { requestSequence.current += 1; };
-  }, [admin.id, loadStudents, loadCohorts]);
+  }, [admin.id, initialSearch, loadStudents, loadCohorts]);
 
   useEffect(() => {
-    if (!hasSnapshot && debouncedQuery === '') return;
+    if (!hasSnapshot && debouncedQuery === initialSearch) return;
     void loadStudents(debouncedQuery);
   }, [debouncedQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 

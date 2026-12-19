@@ -109,25 +109,28 @@ describe('Writing grading: profile link follows ADMIN_FRAME_V2', () => {
       .toBe(`/admin/learners/s-${SID}`);
   });
 
-  it('flag off with an e-mail: searches the old roster by e-mail, never opens /admin/learners', async () => {
+  it('flag off with a learner code: searches the old roster by the code, never by e-mail, never opens /admin/learners', async () => {
+    const details = await openContext(
+      { student_code: 'HV01', full_name: 'Nguyễn Văn Học', email: 'hoc@example.test' },
+      <AdminWritingGradeBehavior frameV2={false} />,
+    );
+    const link = within(details).getByRole('link', { name: 'Mở hồ sơ học viên' });
+    expect(link.getAttribute('href')).toBe('/admin/students?q=HV01');
+    expect(document.querySelector('a[href^="/admin/learners/"]')).toBeNull();
+  });
+
+  it('flag off with a name but no code: searches the old roster by name, not by e-mail', async () => {
     const details = await openContext(
       { full_name: 'Nguyễn Văn Học', email: 'hoc@example.test' },
       <AdminWritingGradeBehavior frameV2={false} />,
     );
-    const link = within(details).getByRole('link', { name: 'Mở hồ sơ học viên' });
-    expect(link.getAttribute('href')).toBe('/admin/students?q=hoc%40example.test');
-    expect(document.querySelector('a[href^="/admin/learners/"]')).toBeNull();
-  });
-
-  it('flag off with only a name: searches the old roster by name', async () => {
-    const details = await openContext({ full_name: 'Nguyễn Văn Học' }, <AdminWritingGradeBehavior frameV2={false} />);
     expect(within(details).getByRole('link', { name: 'Mở hồ sơ học viên' }).getAttribute('href'))
       .toBe(`/admin/students?q=${encodeURIComponent('Nguyễn Văn Học')}`);
     expect(document.querySelector('a[href^="/admin/learners/"]')).toBeNull();
   });
 
-  it('flag off with neither e-mail nor name: no profile link at all', async () => {
-    const details = await openContext({ student_code: 'HS-1' }, <AdminWritingGradeBehavior frameV2={false} />);
+  it('flag off with neither code nor name: no profile link at all', async () => {
+    const details = await openContext({ email: 'hoc@example.test' }, <AdminWritingGradeBehavior frameV2={false} />);
     expect(within(details).queryByRole('link', { name: 'Mở hồ sơ học viên' })).toBeNull();
     expect(document.querySelector('a[href^="/admin/learners/"]')).toBeNull();
   });

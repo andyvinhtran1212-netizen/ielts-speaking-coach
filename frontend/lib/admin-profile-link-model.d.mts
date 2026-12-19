@@ -1,4 +1,4 @@
 export function adminLearnerProfileHref(
-  who?: { ref?: string | null; email?: string | null; name?: string | null },
+  who?: { ref?: string | null; code?: string | null; name?: string | null },
   opts?: { frameV2?: boolean },
 ): string | null;

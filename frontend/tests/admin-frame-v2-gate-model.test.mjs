@@ -72,18 +72,26 @@ describe('adminLearnerProfileHref', () => {
     assert.equal(adminLearnerProfileHref({ name: 'Lan' }, { frameV2: true }), null);
   });
 
-  test('flag off: old roster search by e-mail, else by name, else no link', () => {
-    assert.equal(adminLearnerProfileHref({ ref: 's-1', email: 'a@b.test', name: 'Lan' }, { frameV2: false }),
-      '/admin/students?q=a%40b.test');
+  test('flag off: old roster search by learner code, else by full name, else no link', () => {
+    assert.equal(adminLearnerProfileHref({ ref: 's-1', code: ' HV01 ', name: 'Lan' }, { frameV2: false }),
+      '/admin/students?q=HV01');
+    assert.equal(adminLearnerProfileHref({ ref: 's-1', code: ' ', name: 'Lan' }, { frameV2: false }),
+      '/admin/students?q=Lan');
     assert.equal(adminLearnerProfileHref({ ref: 's-1', name: ' Nguyễn Lan ' }, { frameV2: false }),
       `/admin/students?q=${encodeURIComponent('Nguyễn Lan')}`);
-    assert.equal(adminLearnerProfileHref({ ref: 's-1', email: ' ', name: null }, { frameV2: false }), null);
+    assert.equal(adminLearnerProfileHref({ ref: 's-1', code: ' ', name: null }, { frameV2: false }), null);
     assert.equal(adminLearnerProfileHref({ ref: 's-1' }, { frameV2: false }), null);
     assert.equal(adminLearnerProfileHref(undefined, { frameV2: false }), null);
   });
 
+  test('flag off: an e-mail is never the search term (the roster search does not match e-mails)', () => {
+    assert.equal(adminLearnerProfileHref({ ref: 's-1', email: 'a@b.test' }, { frameV2: false }), null);
+    assert.equal(adminLearnerProfileHref({ ref: 's-1', email: 'a@b.test', name: 'Lan' }, { frameV2: false }),
+      '/admin/students?q=Lan');
+  });
+
   test('flag off never produces an /admin/learners link', () => {
-    const href = adminLearnerProfileHref({ ref: 's-1', email: 'a@b.test', name: 'Lan' }, { frameV2: false });
+    const href = adminLearnerProfileHref({ ref: 's-1', code: 'HV01', name: 'Lan' }, { frameV2: false });
     assert.ok(!href.startsWith('/admin/learners'));
   });
 });
