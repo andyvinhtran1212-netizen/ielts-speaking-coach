@@ -347,47 +347,95 @@ export function shiftSentenceRewriteAddresses(sentenceRewrites, removedIndex) {
 }
 
 /**
- * Card editors for the Coherence and Idea Development sections
- * (WR-GRADE-COHERENCE-IDEA-CARDS-1). Each entry is one card the grader can
- * edit, drop or restore. Text fields map to WritingFeedback in
- * backend/models/writing_feedback.py: CoherenceAnalysisItem (location optional)
- * and IdeaDevelopmentAnalysis (`paragraph` int is kept as is, never edited).
- * `suggestion` is SuggestionInstructionExample (example optional).
+ * Card editors for feedback sections that are a list of items
+ * (WR-GRADE-COHERENCE-IDEA-CARDS-1, WR-GRADE-LEXICAL-CARDS-1). Each item is one
+ * card the grader can edit, drop or restore. A section is either the list
+ * itself (Coherence, Idea Development) or an object holding the list under
+ * `listKey` (Lexical → `wordsToUpgrade`); other keys of that object are kept.
+ *
+ * Field shape: `key` (form key and property name), `parent` (nested object,
+ * e.g. `suggestion`), `kind` ('text' | 'lines' = array of strings edited one
+ * per line), `required` (non-empty after trim on every save),
+ * `requiredOnEdit` (only checked on a card the grader just changed) and
+ * `mustExist` (the key has to be present for cards to open at all).
+ * Models: backend/models/writing_feedback.py CoherenceAnalysisItem,
+ * IdeaDevelopmentAnalysis (`paragraph` int kept as is), LexicalAnalysis.
  */
+const SUGGESTION_FIELDS = [
+  { key: 'instruction', label: 'Hướng sửa', required: true, parent: 'suggestion' },
+  { key: 'example', label: 'Ví dụ', required: false, parent: 'suggestion' },
+];
+
+function freezeSection(section) {
+  return Object.freeze({
+    ...section,
+    fields: Object.freeze(section.fields.map((field) => Object.freeze({ kind: 'text', ...field }))),
+  });
+}
+
 export const ANALYSIS_CARD_SECTIONS = Object.freeze({
-  coherence: Object.freeze({
-    fields: Object.freeze([
-      Object.freeze({ key: 'location', label: 'Vị trí', required: false }),
-      Object.freeze({ key: 'issue', label: 'Vấn đề', required: true }),
-      Object.freeze({ key: 'explanation', label: 'Giải thích', required: true }),
-    ]),
+  coherence: freezeSection({
+    noun: 'ý',
+    fields: [
+      { key: 'location', label: 'Vị trí', required: false },
+      { key: 'issue', label: 'Vấn đề', required: true },
+      { key: 'explanation', label: 'Giải thích', required: true },
+      ...SUGGESTION_FIELDS,
+    ],
   }),
-  'idea-development': Object.freeze({
-    fields: Object.freeze([
-      Object.freeze({ key: 'originalIdea', label: 'Ý gốc', required: true }),
-      Object.freeze({ key: 'issue', label: 'Vấn đề', required: true }),
-      Object.freeze({ key: 'explanation', label: 'Giải thích', required: true }),
-    ]),
+  'idea-development': freezeSection({
+    noun: 'ý',
+    fields: [
+      { key: 'originalIdea', label: 'Ý gốc', required: true },
+      { key: 'issue', label: 'Vấn đề', required: true },
+      { key: 'explanation', label: 'Giải thích', required: true },
+      ...SUGGESTION_FIELDS,
+    ],
+  }),
+  lexical: freezeSection({
+    noun: 'từ',
+    listKey: 'wordsToUpgrade',
+    fields: [
+      { key: 'original', label: 'Từ gốc', required: true, mustExist: true },
+      { key: 'context', label: 'Ngữ cảnh', required: true, mustExist: true },
+      { key: 'category', label: 'Nhóm', required: true, mustExist: true },
+      { key: 'suggestions', label: 'Gợi ý (mỗi dòng một gợi ý)', kind: 'lines', requiredOnEdit: true, mustExist: true },
+    ],
   }),
 });
 
-export const ANALYSIS_SUGGESTION_FIELDS = Object.freeze([
-  Object.freeze({ key: 'instruction', label: 'Hướng sửa', required: true }),
-  Object.freeze({ key: 'example', label: 'Ví dụ', required: false }),
-]);
+/** Kept for callers of the first version: the nested suggestion fields. */
+export const ANALYSIS_SUGGESTION_FIELDS = Object.freeze(SUGGESTION_FIELDS.map((field) => Object.freeze({ kind: 'text', ...field })));
 
 function isPlainRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isOptionalString(value) {
-  return value === undefined || typeof value === 'string';
+function isStringList(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function fieldHolder(entry, field) {
+  if (!field.parent) return entry;
+  return isPlainRecord(entry[field.parent]) ? entry[field.parent] : null;
+}
+
+function fieldValueOk(value, field) {
+  if (value === undefined) return !field.mustExist;
+  return field.kind === 'lines' ? isStringList(value) : typeof value === 'string';
+}
+
+function sectionList(config, value) {
+  if (!config) return null;
+  if (!config.listKey) return Array.isArray(value) ? value : null;
+  return isPlainRecord(value) && Array.isArray(value[config.listKey]) ? value[config.listKey] : null;
 }
 
 /**
- * Cards open only for an array whose every entry is an object with an object
- * `suggestion` and string (or absent) text fields. `null` (analysis level too
- * low), a string `suggestion` or any other shape keeps the raw JSON editor.
+ * Cards open only when the section holds a list whose every entry is an
+ * object with the expected keys of the expected types (a nested `parent`
+ * must be an object). `null` (analysis level too low), a string `suggestion`
+ * or any other shape keeps the raw JSON editor.
  *
  * @param {string} sectionKey
  * @param {unknown} value
@@ -395,18 +443,27 @@ function isOptionalString(value) {
  */
 export function canEditAnalysisCards(sectionKey, value) {
   const config = ANALYSIS_CARD_SECTIONS[sectionKey];
-  if (!config || !Array.isArray(value)) return false;
-  return value.every((entry) => (
+  const list = sectionList(config, value);
+  if (!list) return false;
+  return list.every((entry) => (
     isPlainRecord(entry)
-    && config.fields.every((field) => isOptionalString(entry[field.key]))
-    && isPlainRecord(entry.suggestion)
-    && ANALYSIS_SUGGESTION_FIELDS.every((field) => isOptionalString(entry.suggestion[field.key]))
+    && config.fields.every((field) => {
+      const holder = fieldHolder(entry, field);
+      return holder !== null && fieldValueOk(holder[field.key], field);
+    })
   ));
+}
+
+function readField(entry, field) {
+  const holder = isPlainRecord(entry) ? fieldHolder(entry, field) : null;
+  const value = holder ? holder[field.key] : undefined;
+  if (field.kind === 'lines') return isStringList(value) ? value.join('\n') : '';
+  return typeof value === 'string' ? value : '';
 }
 
 /**
  * The text a card form starts with: one string per editable field, '' when
- * the key is absent.
+ * the key is absent; a 'lines' field is joined one item per line.
  *
  * @param {string} sectionKey
  * @param {unknown} entry
@@ -414,21 +471,30 @@ export function canEditAnalysisCards(sectionKey, value) {
  */
 export function analysisCardFormValues(sectionKey, entry) {
   const config = ANALYSIS_CARD_SECTIONS[sectionKey];
-  const record = isPlainRecord(entry) ? entry : {};
-  const suggestion = isPlainRecord(record.suggestion) ? record.suggestion : {};
   const out = {};
-  for (const field of config ? config.fields : []) {
-    out[field.key] = typeof record[field.key] === 'string' ? record[field.key] : '';
-  }
-  for (const field of ANALYSIS_SUGGESTION_FIELDS) {
-    out[field.key] = typeof suggestion[field.key] === 'string' ? suggestion[field.key] : '';
-  }
+  for (const field of config ? config.fields : []) out[field.key] = readField(entry, field);
   return out;
 }
 
+function isFieldEmpty(entry, field) {
+  const holder = fieldHolder(entry, field);
+  const value = holder ? holder[field.key] : undefined;
+  if (field.kind === 'lines') return !isStringList(value) || value.every((item) => !item.trim());
+  return typeof value !== 'string' || !value.trim();
+}
+
+function missingResult(missing) {
+  return {
+    ok: false,
+    missingFields: missing.map((field) => field.key),
+    error: `Không thể lưu khi còn trống: ${missing.map((field) => field.label).join(', ')}.`,
+  };
+}
+
 /**
- * Required fields are checked after trim(): Coherence needs issue,
- * explanation and suggestion.instruction; Idea Development also originalIdea.
+ * Required fields are checked after trim(). `requiredOnEdit` fields are not
+ * checked here (an old card with an empty list still saves); see
+ * applyAnalysisCardEdit.
  *
  * @param {string} sectionKey
  * @param {unknown} entry
@@ -439,42 +505,20 @@ export function validateAnalysisEntry(sectionKey, entry) {
   if (!config || !isPlainRecord(entry)) {
     return { ok: false, missingFields: [], error: 'Thẻ nhận xét không hợp lệ.' };
   }
-  const missing = [];
-  for (const field of config.fields) {
-    if (field.required && (typeof entry[field.key] !== 'string' || !entry[field.key].trim())) missing.push(field);
-  }
-  const suggestion = isPlainRecord(entry.suggestion) ? entry.suggestion : {};
-  for (const field of ANALYSIS_SUGGESTION_FIELDS) {
-    if (field.required && (typeof suggestion[field.key] !== 'string' || !suggestion[field.key].trim())) missing.push(field);
-  }
-  if (missing.length > 0) {
-    return {
-      ok: false,
-      missingFields: missing.map((field) => field.key),
-      error: `Không thể lưu khi còn trống: ${missing.map((field) => field.label).join(', ')}.`,
-    };
-  }
-  return { ok: true, missingFields: [], error: '' };
+  const missing = config.fields.filter((field) => field.required && isFieldEmpty(entry, field));
+  return missing.length ? missingResult(missing) : { ok: true, missingFields: [], error: '' };
 }
 
-function patchTextFields(source, fields, patch) {
-  const changes = {};
-  for (const field of fields) {
-    const next = patch?.[field.key];
-    if (typeof next !== 'string' || next === source[field.key]) continue;
-    const trimmed = next.trim();
-    // Never add a key the original did not have just because the box was left empty.
-    if (source[field.key] === undefined && !trimmed) continue;
-    changes[field.key] = trimmed;
-  }
-  return changes;
+function parseLines(text) {
+  return text.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
 /**
- * Apply a card form to one entry. The original object is spread so unknown
- * keys and `paragraph` stay exactly as they were; `suggestion` becomes
- * `{ ...original.suggestion, instruction, example }`. A field whose text was
- * not changed keeps its original value byte for byte.
+ * Apply a card form to one entry. The original object (and any nested
+ * `parent` object) is spread, so unknown keys and `paragraph` stay exactly as
+ * they were. A field whose text was not changed keeps its original value; an
+ * absent optional key is not added while its box stays empty. A card that was
+ * actually changed must also fill its `requiredOnEdit` fields.
  *
  * @param {string} sectionKey
  * @param {unknown} entry
@@ -487,24 +531,53 @@ export function applyAnalysisCardEdit(sectionKey, entry, patch) {
   if (!config) {
     return { ok: false, error: 'Mục này không có thẻ sửa.', missingFields: [], item: source };
   }
-  const sourceSuggestion = isPlainRecord(source.suggestion) ? source.suggestion : {};
-  const topChanges = patchTextFields(source, config.fields, patch);
-  const suggestionChanges = patchTextFields(sourceSuggestion, ANALYSIS_SUGGESTION_FIELDS, patch);
-  const item = Object.keys(suggestionChanges).length > 0
-    ? { ...source, ...topChanges, suggestion: { ...sourceSuggestion, ...suggestionChanges } }
-    : { ...source, ...topChanges };
+  const changes = {};
+  for (const field of config.fields) {
+    const next = patch?.[field.key];
+    if (typeof next !== 'string' || next === readField(source, field)) continue;
+    const holder = fieldHolder(source, field) || {};
+    let value;
+    if (field.kind === 'lines') {
+      value = parseLines(next);
+      if (holder[field.key] === undefined && value.length === 0) continue;
+    } else {
+      value = next.trim();
+      // Never add a key the original did not have just because the box was left empty.
+      if (holder[field.key] === undefined && !value) continue;
+    }
+    const bucket = field.parent || '';
+    changes[bucket] = { ...(changes[bucket] || {}), [field.key]: value };
+  }
+  let item = source;
+  if (Object.keys(changes).length > 0) {
+    item = { ...source, ...(changes[''] || {}) };
+    for (const [parent, values] of Object.entries(changes)) {
+      if (!parent) continue;
+      item[parent] = { ...(isPlainRecord(source[parent]) ? source[parent] : {}), ...values };
+    }
+  }
   const check = validateAnalysisEntry(sectionKey, item);
   if (!check.ok) return { ok: false, error: check.error, missingFields: check.missingFields, item: source };
-  return { ok: true, error: '', missingFields: [], item };
+  if (item !== source) {
+    const missing = config.fields.filter((field) => field.requiredOnEdit && isFieldEmpty(item, field));
+    if (missing.length) {
+      const result = missingResult(missing);
+      return { ok: false, error: result.error, missingFields: result.missingFields, item: source };
+    }
+  }
+  return { ok: true, error: '', missingFields: [], item: item === source ? { ...source } : item };
 }
 
 /**
- * @param {unknown} value
+ * @param {unknown} value  the section value
+ * @param {string} [sectionKey]  needed for sections that hold the list under a key
  * @returns {{ id: number, originalIndex: number, removed: boolean, data: Record<string, unknown> }[]}
  */
-export function createAnalysisCardEntries(value) {
-  if (!Array.isArray(value)) return [];
-  return value.map((entry, index) => ({
+export function createAnalysisCardEntries(value, sectionKey) {
+  const config = sectionKey ? ANALYSIS_CARD_SECTIONS[sectionKey] : null;
+  const list = config ? sectionList(config, value) : (Array.isArray(value) ? value : null);
+  if (!list) return [];
+  return list.map((entry, index) => ({
     id: index + 1,
     originalIndex: index,
     removed: false,
@@ -523,15 +596,21 @@ export function setAnalysisCardRemoved(entries, id, removed) {
 }
 
 /**
- * The section value to store after the card editor. A non-array original
- * (null stays null) is returned unchanged; `[]` only when the original was an
- * array and every card was dropped.
+ * The section value to store after the card editor. A value without a card
+ * list (null stays null) is returned unchanged. A plain list becomes the kept
+ * items (`[]` only when every card was dropped); a section object keeps all
+ * its other keys and gets the kept items under its `listKey`.
  *
  * @param {unknown} originalValue
  * @param {{ removed: boolean, data: Record<string, unknown> }[]} entries
+ * @param {string} [sectionKey]
  * @returns {unknown}
  */
-export function collectAnalysisCards(originalValue, entries) {
-  if (!Array.isArray(originalValue)) return originalValue;
-  return (Array.isArray(entries) ? entries : []).filter((entry) => !entry.removed).map((entry) => entry.data);
+export function collectAnalysisCards(originalValue, entries, sectionKey) {
+  const config = sectionKey ? ANALYSIS_CARD_SECTIONS[sectionKey] : null;
+  const kept = (Array.isArray(entries) ? entries : []).filter((entry) => !entry.removed).map((entry) => entry.data);
+  if (config?.listKey) {
+    return sectionList(config, originalValue) ? { ...originalValue, [config.listKey]: kept } : originalValue;
+  }
+  return Array.isArray(originalValue) ? kept : originalValue;
 }
