@@ -58,6 +58,11 @@ export const HELP_GROUPS = Object.freeze([
         a: '1 lượt = 1 bài Writing, hoặc 1 bài Speaking Part 2, hoặc 1 cụm Part 1 gồm 2–3 câu (Part 3 tính như Part 1). Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung. Bài của lớp dùng lượt lớp cấp cho bạn kèm mã. Luyện Listening, Reading, từ vựng, ngữ pháp không tính lượt.',
       },
       {
+        id: 'cham-cau-khoa-viet-cau',
+        q: 'Chấm câu trong khoá luyện viết câu có trừ lượt không?',
+        a: 'Chấm câu trong khoá luyện viết câu không trừ lượt chấm AI; mỗi người có giới hạn số lần chấm mỗi ngày.',
+      },
+      {
         id: 'cham-loi-mat-luot',
         q: 'Chấm lỗi có mất lượt không?',
         a: 'Không. Nếu hệ thống chấm lỗi, lượt được hoàn tự động và hiện thành dòng “Hoàn lượt” trong lịch sử lượt.',
