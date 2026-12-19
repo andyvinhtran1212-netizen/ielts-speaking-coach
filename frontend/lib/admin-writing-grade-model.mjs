@@ -666,7 +666,64 @@ export const ANALYSIS_FORM_SECTIONS = Object.freeze({
     ]),
     readOnly: Object.freeze([]),
   }),
+  // WR-GRADE-TRAJECTORY-TEXT-1: bandTrajectoryAnalysis is mostly computed.
+  // Only trend_explanation and next_target are text; the numbers stay
+  // read-only (writing_band_consistency.py sets current_band). See
+  // trajectoryTextLocked for when even the text is locked.
+  trajectory: Object.freeze({
+    matches: (value) => isPlainRecord(value),
+    fields: Object.freeze([
+      Object.freeze({ key: 'trend_explanation', label: 'Giải thích xu hướng', kind: 'text' }),
+      Object.freeze({ key: 'next_target', label: 'Mục tiêu kế tiếp', kind: 'text' }),
+    ]),
+    readOnly: Object.freeze([
+      Object.freeze({ key: 'current_band', label: 'Band bài này (chỉ xem)' }),
+      Object.freeze({ key: 'average_last_5', label: 'TB 5 bài gần nhất (chỉ xem)' }),
+      Object.freeze({ key: 'trend', label: 'Xu hướng (chỉ xem)' }),
+      Object.freeze({ key: 'criteria_breakdown', label: 'Theo tiêu chí (chỉ xem)' }),
+    ]),
+  }),
 });
+
+export const TRAJECTORY_TEXT_LOCK_MESSAGE = 'Chữ này sẽ được viết lại theo band mới khi lưu.';
+
+function bandNumber(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * The server rewrites trend_explanation and next_target
+ * (writing_band_consistency.py align_overall_band_feedback) whenever a save
+ * changes the overall band or current_band differs from it. So the two text
+ * boxes are locked when:
+ *  (a) the loaded trajectory's current_band differs from the loaded overall;
+ *  (b) the overall or any of the 4 criterion bands differ from the loaded ones;
+ *  (c) the overall about to be sent differs from the one the 4 criterion bands
+ *      give (when all 4 are set).
+ *
+ * @param {Record<string, unknown>} current  feedback in the workspace now
+ * @param {Record<string, unknown>} loaded   feedback as loaded from the server
+ * @returns {boolean}
+ */
+export function trajectoryTextLocked(current, loaded) {
+  const now = isPlainRecord(current) ? current : {};
+  const base = isPlainRecord(loaded) ? loaded : {};
+  const trajectory = isPlainRecord(base.bandTrajectoryAnalysis) ? base.bandTrajectoryAnalysis : {};
+  if (bandNumber(trajectory.current_band) !== bandNumber(base.overallBandScore)) return true;
+  if (bandNumber(now.overallBandScore) !== bandNumber(base.overallBandScore)) return true;
+  const nowCriteria = isPlainRecord(now.criteriaFeedback) ? now.criteriaFeedback : {};
+  const baseCriteria = isPlainRecord(base.criteriaFeedback) ? base.criteriaFeedback : {};
+  for (const [slot] of CRITERION_BAND_SLOTS) {
+    const a = isPlainRecord(nowCriteria[slot]) ? bandNumber(nowCriteria[slot].bandScore) : null;
+    const b = isPlainRecord(baseCriteria[slot]) ? bandNumber(baseCriteria[slot].bandScore) : null;
+    if (a !== b) return true;
+  }
+  const computed = computeIeltsOverallFromCriteria(now.criteriaFeedback);
+  if (computed != null && computed !== bandNumber(now.overallBandScore)) return true;
+  return false;
+}
 
 function formFieldHolder(value, field) {
   if (!field.parent) return value;

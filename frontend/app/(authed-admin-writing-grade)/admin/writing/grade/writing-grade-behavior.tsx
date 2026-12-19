@@ -32,6 +32,8 @@ import {
   analysisFormValues,
   applyAnalysisFormEdit,
   ANALYSIS_FORM_SECTIONS,
+  TRAJECTORY_TEXT_LOCK_MESSAGE,
+  trajectoryTextLocked,
   canEditMistakeCards,
   classifyInstructorReview,
   collectAnalysisCards,
@@ -504,6 +506,7 @@ function AnalysisFormEditor({
   onCancel,
   onSwitchJson,
   onDirtyChange,
+  locked = false,
 }: {
   sectionKey: string;
   value: unknown;
@@ -511,6 +514,7 @@ function AnalysisFormEditor({
   onCancel: () => void;
   onSwitchJson: (current: unknown) => void;
   onDirtyChange: (dirty: boolean) => void;
+  locked?: boolean;
 }) {
   const config = ANALYSIS_FORM_SECTIONS[sectionKey as keyof typeof ANALYSIS_FORM_SECTIONS];
   const fields = analysisFormFields(sectionKey, value) as AnalysisFormField[];
@@ -522,8 +526,13 @@ function AnalysisFormEditor({
     fields.filter((field) => field.kind === 'list').map((field) => [field.key, toListRows(initial[field.key])]),
   ));
   const [error, setError] = useState('');
+  // WR-GRADE-TRAJECTORY-TEXT-1: while locked, text boxes show and send the
+  // loaded text; the server rewrites it from the new band on save.
+  const shownTexts = locked
+    ? Object.fromEntries(Object.keys(texts).map((key) => [key, String(initial[key] ?? '')]))
+    : texts;
   const patch = (): Record<string, string | string[]> => ({
-    ...texts,
+    ...shownTexts,
     ...Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.filter((row) => !row.removed).map((row) => row.text)])),
   });
   const dirty = JSON.stringify(patch()) !== JSON.stringify(Object.fromEntries(fields.map((field) => [field.key, initial[field.key]])))
@@ -548,6 +557,7 @@ function AnalysisFormEditor({
         <button type="button" className="mistake-json-link" onClick={() => { const resolved = resolve(); if (resolved) onSwitchJson(resolved.next); }}>Sửa JSON</button>
       </div>
       <div className="mistake-edit-fields analysis-form-fields">
+        {locked ? <p className="aw-subtitle text-xs" role="status">{TRAJECTORY_TEXT_LOCK_MESSAGE}</p> : null}
         {fields.map((field) => (field.kind === 'list' ? (
           <fieldset className="mistake-edit-field analysis-form-list" key={field.key}>
             <legend>{field.label}</legend>
@@ -577,7 +587,8 @@ function AnalysisFormEditor({
             <span>{field.label}</span>
             <textarea
               rows={3}
-              value={texts[field.key] ?? ''}
+              disabled={locked}
+              value={shownTexts[field.key] ?? ''}
               onChange={(event) => {
                 const next = event.target.value;
                 setError('');
@@ -633,6 +644,7 @@ function FeedbackSection({
   onSaveAnalysisCards,
   onSwitchAnalysisJson,
   onAnalysisDirtyChange,
+  analysisLocked = false,
 }: {
   section: any;
   value: unknown;
@@ -665,6 +677,7 @@ function FeedbackSection({
   onSaveAnalysisCards: (next: unknown) => void;
   onSwitchAnalysisJson: (current: unknown) => void;
   onAnalysisDirtyChange: (dirty: boolean) => void;
+  analysisLocked?: boolean;
 }) {
   const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
   const analysisKind = analysisEditorKind(section.key, value);
@@ -715,6 +728,7 @@ function FeedbackSection({
               onCancel={onCancel}
               onSwitchJson={onSwitchAnalysisJson}
               onDirtyChange={onAnalysisDirtyChange}
+              locked={analysisLocked}
             />
           ) : showAnalysisCards ? (
             <AnalysisCardsEditor
@@ -1748,6 +1762,7 @@ export function AdminWritingGradeBehavior({
     : editing !== null
       && (editing in ANALYSIS_CARD_SECTIONS || editing in ANALYSIS_FORM_SECTIONS)
       && editRaw !== editInitialRaw;
+  const trajectoryLocked = trajectoryTextLocked(feedback, detail.feedback?.feedback_json);
   analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const hasOpenTextEdit =
     editing !== null
@@ -1921,6 +1936,7 @@ export function AdminWritingGradeBehavior({
                 onSaveAnalysisCards={(next) => saveAnalysisCardsDraft(section, next)}
                 onSwitchAnalysisJson={switchAnalysisToJson}
                 onAnalysisDirtyChange={setAnalysisCardsDirty}
+                analysisLocked={section.key === 'trajectory' && trajectoryLocked}
               />
             ))}
           </div>) : (
