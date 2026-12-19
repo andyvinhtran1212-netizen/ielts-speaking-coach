@@ -473,12 +473,29 @@ function syncDeliveredFeedbackNotice(essays: any[], ps: PageState) {
 // The submit modal is full-screen, so the page-level notice above sits behind
 // it. A blocked paste is reported in the in-modal notice above the textarea
 // (where the learner just pasted); it is cleared on every open/close.
-function showModalNotice(kind: 'success' | 'warning' | 'error', message: string) {
+function showModalNotice(
+  kind: 'success' | 'warning' | 'error',
+  message: string,
+  links?: { label: string; href: string }[],
+) {
   const notice = $('modal-notice');
   if (!notice) return;
   notice.className = 'wd-submit-notice is-' + kind;
   notice.setAttribute('role', kind === 'error' ? 'alert' : 'status');
   notice.textContent = message;
+  if (links?.length) {
+    // D-324: a way forward under the text (e.g. out of AI credits).
+    const actions = document.createElement('div');
+    actions.className = 'wd-notice-actions';
+    links.forEach((link) => {
+      const anchor = document.createElement('a');
+      anchor.className = 'wd-notice-action';
+      anchor.href = link.href;
+      anchor.textContent = link.label;
+      actions.appendChild(anchor);
+    });
+    notice.appendChild(actions);
+  }
   notice.classList.remove('hidden');
 }
 
