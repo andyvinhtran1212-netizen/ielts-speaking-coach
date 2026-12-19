@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  accessBannerView, assignedRows, creditRows, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
+  accessBannerView, assignedRows, creditRows, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -227,4 +227,25 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
     body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
     renewHref: '/courses/reading-70/enroll',
   });
+});
+
+test('emptyDayOnlineOnly needs has_class false and a live online course (TODAY-ONLINE-NO-LESSONS-1)', () => {
+  const online = { kind: 'online', state: 'active', title: 'IELTS 6.5' };
+  assert.equal(normalizeToday({ ...base, has_class: false }).hasClass, false);
+  assert.equal(normalizeToday({ ...base, has_class: true }).hasClass, true);
+  assert.equal(normalizeToday({ ...base }).hasClass, null);
+  assert.equal(normalizeToday({ ...base, has_class: 'yes' }).hasClass, null);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expiring' }] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expired' }] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: true, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, kind: 'class' }] })), false);
+  // D-337 HOLD: a failed lesson read is not "no lesson" — no empty day at all.
+  assert.equal(emptyDay(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  // Not an empty day (a lesson is waiting): no online-empty copy either.
+  assert.equal(emptyDayOnlineOnly(normalizeToday({
+    ...base, has_class: false, access: [online], next_lesson: { title: 'B1', href: '/course/1' },
+  })), false);
 });

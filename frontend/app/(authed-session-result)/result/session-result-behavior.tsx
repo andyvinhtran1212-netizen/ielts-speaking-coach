@@ -45,6 +45,7 @@ import {
 } from '@/lib/speaking-weak-word-playback.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 const EMPTY_AUDIO_MAP: Record<string, string> = {};
 
@@ -271,7 +272,7 @@ function GrammarResources({
     <section className="result-grammar-section">
       <div className="result-grammar-section__inner">
         <p className="result-card-eyebrow result-card-eyebrow--brand text-xs font-bold uppercase tracking-wider mb-1">
-          Grammar Resources
+          Bài ngữ pháp liên quan
         </p>
         <p className="result-grammar-sub text-sm mb-4">
           Bài học ngữ pháp liên quan đến lỗi hoặc điểm cần cải thiện trong bài của bạn
@@ -1911,7 +1912,7 @@ function ResultContent({
           <span className="result-meta-part text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full">
             Part {view.part}
           </span>
-          <span className="result-meta-topic text-lg font-semibold">{view.topic}</span>
+          <span className="result-meta-topic text-lg font-semibold">{topicLabel(view.topic)}</span>
         </div>
         <p className="result-meta-date text-sm">{formatDate(view.startedAt)}</p>
       </section>
@@ -1929,7 +1930,6 @@ function ResultContent({
         <div className="ds-band-hero mb-4 ds-fadein">
           <div className="ds-section-head" style={{ marginBottom: 8 }}>Band tổng quan</div>
           <BandValue className="ds-band-value" value={view.overall} />
-          <div className="ds-band-label">Overall Band Score</div>
           {formatBand(view.overall) !== '—' ? (
             <p className="text-xs mt-2" style={{ color: 'var(--av-text-secondary)' }}>
               Band ước tính: do AI chấm, không phải điểm thi IELTS chính thức.
