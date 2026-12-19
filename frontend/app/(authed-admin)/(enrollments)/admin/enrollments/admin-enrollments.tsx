@@ -22,7 +22,7 @@ import {
   adminOrdersQuery,
   bankEventRows,
   bankReadFailure,
-  bankUnmatchedCounts,
+  bankSummaryNote,
   belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
@@ -42,6 +42,7 @@ import {
   validateRequestInfoDraft,
   type AdminOrderCounts,
   type BankEventRow,
+  type BankSummary,
   type AdminOrderDetail,
   type AdminOrderView,
   type SubmittedOrderAction,
@@ -1622,6 +1623,7 @@ function BankUnmatched({
   onFindCode: (orderCode: string) => void;
 }) {
   const [rows, setRows] = useState<BankEventRow[] | null>(null);
+  const [summary, setSummary] = useState<BankSummary | null>(null);
   const [failure, setFailure] = useState<'hidden' | 'error' | null>(null);
   const [retry, setRetry] = useState(0);
 
@@ -1629,14 +1631,16 @@ function BankUnmatched({
     if (!ready) return;
     const controller = new AbortController();
     getUnmatchedBankEvents(controller.signal)
-      .then((items) => {
+      .then(({ items, summary: next }) => {
         if (controller.signal.aborted) return;
         setFailure(null);
         setRows(bankEventRows(items));
+        setSummary(next);
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
         setRows(null);
+        setSummary(null);
         setFailure(bankReadFailure(caught));
       });
     return () => controller.abort();
@@ -1645,7 +1649,8 @@ function BankUnmatched({
   // 503 bank_log_unavailable: no log table on this environment yet.
   if (failure === 'hidden') return null;
 
-  const counts = rows ? bankUnmatchedCounts(rows) : null;
+  const counts = rows ? summary : null;
+  const note = counts && failure === null ? bankSummaryNote(counts) : null;
   return (
     <section className="eo-bank" aria-labelledby="eo-bank-title" data-testid="bank-unmatched">
       <h2 className="eo-bank__title" id="eo-bank-title">
@@ -1656,6 +1661,7 @@ function BankUnmatched({
           </span>
         ) : null}
       </h2>
+      {note ? <p className="eo-muted" data-testid="bank-unmatched-note">{note}</p> : null}
       {failure === 'error' ? (
         <p role="alert" className="eo-bank__error">
           Chưa đọc được nhật ký tiền vào.{' '}

@@ -15678,6 +15678,13 @@ export interface components {
              */
             stuck: boolean;
         };
+        /** AdminBankEventCounts */
+        AdminBankEventCounts: {
+            /** Need Action */
+            need_action: number;
+            /** No Order */
+            no_order: number;
+        };
         /** AdminBankEventsResponse */
         AdminBankEventsResponse: {
             /** Items */
@@ -15692,6 +15699,13 @@ export interface components {
              * @default 100
              */
             limit: number;
+            counts: components["schemas"]["AdminBankEventCounts"];
+            /** Total */
+            total: number;
+            /** Truncated */
+            truncated: boolean;
+            /** Scan Complete */
+            scan_complete: boolean;
         };
         /** AdminBulkActionRequest */
         AdminBulkActionRequest: {

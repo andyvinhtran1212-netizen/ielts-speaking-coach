@@ -72,17 +72,20 @@ def test_lists_unmatched_of_30_days_newest_first_without_confirmed(world):
     res = world["client"].get(URL, headers=AUTH)
     assert res.status_code == 200, res.text
     body = res.json()
-    assert [i["id"] for i in body["items"]] == ["e-nocode", "e-refused", "e-amount", "e-account"]
+    # Waiting rows newest first; e-refused's order is confirmed (settled) → last.
+    assert [i["id"] for i in body["items"]] == ["e-nocode", "e-amount", "e-account", "e-refused"]
     assert body["window_days"] == 30 and body["limit"] == 100
-    refused = body["items"][1]
+    assert body["counts"] == {"need_action": 1, "no_order": 2}
+    assert (body["total"], body["truncated"], body["scan_complete"]) == (4, False, True)
+    refused = body["items"][3]
     assert refused == {
         "id": "e-refused", "received_at": refused["received_at"], "transaction_at": refused["transaction_at"],
         "amount_vnd": 1990000, "order_code": "AVER-9ABCDE", "order_id": "o2", "outcome": "rpc_refused",
         "rpc_error": "has_open_order", "content": "AVER9ABCDE", "stuck": False, "order_status": "confirmed",
     }
-    assert body["items"][2]["order_status"] == "transfer_reported"
+    assert body["items"][1]["order_status"] == "transfer_reported"
     # No order_id → no order_status, whatever the outcome.
-    assert body["items"][0]["order_status"] is None and body["items"][3]["order_status"] is None
+    assert body["items"][0]["order_status"] is None and body["items"][2]["order_status"] is None
     assert "provider_txn_id" not in str(body)
 
 
@@ -100,10 +103,54 @@ def test_processing_older_than_five_minutes_is_stuck(world):
     assert items == {"fresh": False, "old": True}
 
 
-def test_at_most_100_rows(world):
+def test_at_most_100_rows_but_counts_cover_the_whole_window(world):
     world["db"].tables["bank_webhook_events"] = [_event(f"e{i}", "no_code", minutes_ago=i) for i in range(130)]
-    items = world["client"].get(URL, headers=AUTH).json()["items"]
-    assert len(items) == 100 and items[0]["id"] == "e0"
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert len(body["items"]) == 100 and body["items"][0]["id"] == "e0"
+    assert body["counts"] == {"need_action": 0, "no_order": 130}
+    assert (body["total"], body["truncated"], body["scan_complete"]) == (130, True, True)
+
+
+def test_a_waiting_row_older_than_100_settled_ones_is_listed_and_counted(world):
+    """Andy's HOLD on #3400: the cut to 100 rows comes after the waiting rows
+    are put first, so an old waiting transfer is never hidden behind settled
+    ones and the header never says 0."""
+    db = world["db"]
+    db.tables["enrollment_orders"] = [{"id": f"o-done-{i}", "status": "confirmed" if i % 2 else "cancelled"}
+                                      for i in range(100)] + [{"id": "o-wait", "status": "transfer_reported"}]
+    db.tables["bank_webhook_events"] = [
+        _event(f"settled-{i}", "amount_mismatch", minutes_ago=i, order_code="AVER-7K2QXM", order_id=f"o-done-{i}")
+        for i in range(100)
+    ] + [_event("old-wait", "amount_mismatch", days_ago=20, order_code="AVER-9ABCDE", order_id="o-wait")]
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert body["items"][0]["id"] == "old-wait"
+    assert len(body["items"]) == 100
+    assert body["counts"] == {"need_action": 1, "no_order": 0}
+    assert (body["total"], body["truncated"]) == (101, True)
+
+
+def test_the_window_is_read_in_pages_and_order_ids_in_chunks(world, monkeypatch):
+    monkeypatch.setattr(mod, "PAGE", 40)
+    monkeypatch.setattr(mod, "ORDER_ID_CHUNK", 30)
+    db = world["db"]
+    db.tables["enrollment_orders"] = [{"id": f"o{i}", "status": "transfer_reported"} for i in range(90)]
+    db.tables["bank_webhook_events"] = [_event(f"e{i}", "amount_mismatch", minutes_ago=i, order_code="AVER-7K2QXM",
+                                               order_id=f"o{i}") for i in range(90)]
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert body["counts"] == {"need_action": 90, "no_order": 0}
+    assert body["total"] == 90 and body["scan_complete"] is True
+    reads = [t for t, op in db.calls if op == "select"]
+    assert reads.count("bank_webhook_events") == 3  # 40 + 40 + 10
+    assert reads.count("enrollment_orders") == 3  # 30 + 30 + 30
+
+
+def test_past_the_scan_cap_counts_are_marked_incomplete(world, monkeypatch):
+    monkeypatch.setattr(mod, "PAGE", 10)
+    monkeypatch.setattr(mod, "SCAN_MAX", 25)
+    world["db"].tables["bank_webhook_events"] = [_event(f"e{i}", "no_code", minutes_ago=i) for i in range(40)]
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert body["total"] == 25 and body["scan_complete"] is False
+    assert body["counts"] == {"need_action": 0, "no_order": 25}
 
 
 def _raising_table(monkeypatch, db, *, table, code):
@@ -159,3 +206,24 @@ def test_no_order_lookup_when_no_row_has_an_order(world):
 
 def test_only_the_unmatched_view_exists(world):
     assert world["client"].get("/admin/bank-webhook-events?outcome=confirmed", headers=AUTH).status_code == 422
+
+
+def test_header_counts_split_by_order_id_not_by_outcome(world):
+    db = world["db"]
+    db.tables["enrollment_orders"] = [
+        {"id": "o-wait", "status": "awaiting_transfer"}, {"id": "o-info", "status": "needs_info"},
+        {"id": "o-done", "status": "confirmed"}, {"id": "o-gone", "status": "cancelled"},
+    ]
+    db.tables["bank_webhook_events"] = [
+        _event("multi", "multi_code"), _event("nocode", "no_code"),
+        _event("stuck", "processing", minutes_ago=30),
+        _event("acct", "account_mismatch", order_code="AVER-7K2QXM", order_id="o-wait"),
+        _event("amount", "amount_mismatch", order_code="AVER-7K2QXM", order_id="o-info"),
+        _event("refused", "rpc_refused", rpc_error="x", order_code="AVER-7K2QXM", order_id="o-done"),
+        _event("late", "order_not_waiting", order_code="AVER-7K2QXM", order_id="o-gone"),
+    ]
+    body = world["client"].get(URL, headers=AUTH).json()
+    # multi_code / no_code / processing have no order → "không có đơn";
+    # account_mismatch WITH an order → "cần xử lý"; confirmed/cancelled → neither.
+    assert body["counts"] == {"need_action": 2, "no_order": 3}
+    assert [i["id"] for i in body["items"]][-2:] in (["refused", "late"], ["late", "refused"])

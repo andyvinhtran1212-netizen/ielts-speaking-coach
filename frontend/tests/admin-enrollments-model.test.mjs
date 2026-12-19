@@ -9,7 +9,8 @@ import {
   bankEventRows,
   bankOutcomeLabel,
   bankReadFailure,
-  bankUnmatchedCounts,
+  bankSummary,
+  bankSummaryNote,
   adminOrdersQuery,
   belowTuitionWarning,
   canCancelOrder,
@@ -420,20 +421,26 @@ test('rows: newest first; a row whose order is confirmed or cancelled is settled
   assert.deepEqual(rows.map((r) => r.settled), [false, false, false, true, true]);
 });
 
-test('header counts split by order_id, not by outcome', () => {
-  const rows = bankEventRows([
-    { id: '1', outcome: 'multi_code', received_at: '2026-12-19T01:00:00Z' },
-    { id: '2', outcome: 'no_code', received_at: '2026-12-19T02:00:00Z' },
-    { id: '3', outcome: 'processing', stuck: true, received_at: '2026-12-19T03:00:00Z' },
-    { id: '4', outcome: 'account_mismatch', order_id: 'o1', order_status: 'awaiting_transfer', received_at: '2026-12-19T04:00:00Z' },
-    { id: '5', outcome: 'amount_mismatch', order_id: 'o2', order_status: 'needs_info', received_at: '2026-12-19T05:00:00Z' },
-    { id: '6', outcome: 'rpc_refused', rpc_error: 'x', order_id: 'o3', order_status: 'confirmed', received_at: '2026-12-19T06:00:00Z' },
-    { id: '7', outcome: 'order_not_waiting', order_id: 'o4', order_status: 'cancelled', received_at: '2026-12-19T07:00:00Z' },
-  ]);
-  // multi_code, no_code and processing have no order → "không có đơn";
-  // account_mismatch WITH an order → "cần xử lý"; confirmed/cancelled → neither.
-  assert.deepEqual(bankUnmatchedCounts(rows), { needAction: 2, noOrder: 3 });
-  assert.deepEqual(bankUnmatchedCounts([]), { needAction: 0, noOrder: 0 });
+test('bankSummary takes the window counts from the route; malformed → null, never 0', () => {
+  const ok = { items: [{ id: '1' }], counts: { need_action: 2, no_order: 3 }, total: 140, truncated: true, scan_complete: true };
+  assert.deepEqual(bankSummary(ok), { needAction: 2, noOrder: 3, total: 140, shown: 1, truncated: true, complete: true });
+  assert.equal(bankSummary({ ...ok, counts: undefined }), null);
+  assert.equal(bankSummary({ ...ok, counts: { need_action: -1, no_order: 3 } }), null);
+  assert.equal(bankSummary({ ...ok, counts: { need_action: '2', no_order: 3 } }), null);
+  assert.equal(bankSummary({ ...ok, total: 1.5 }), null);
+  assert.equal(bankSummary({ ...ok, truncated: 'yes' }), null);
+  assert.equal(bankSummary({ ...ok, items: null }), null);
+  assert.equal(bankSummary(null), null);
+});
+
+test('bankSummaryNote: says when the list is cut or the window is past the scan cap', () => {
+  const base = { needAction: 0, noOrder: 0, total: 40, shown: 40, truncated: false, complete: true };
+  assert.equal(bankSummaryNote(base), null);
+  assert.equal(bankSummaryNote(null), null);
+  assert.equal(bankSummaryNote({ ...base, total: 140, shown: 100, truncated: true }),
+    'Đang hiện 100/140 dòng, dòng cần xử lý và không có đơn xếp trước. Số đếm tính trên cả 30 ngày.');
+  assert.equal(bankSummaryNote({ ...base, total: 5000, shown: 100, truncated: true, complete: false }),
+    'Có hơn 5.000 dòng trong 30 ngày: số đếm chỉ tính 5.000 dòng mới nhất.');
 });
 
 test('a failed read: only 503 bank_log_unavailable hides the block; anything else is an error, never 0 rows', () => {

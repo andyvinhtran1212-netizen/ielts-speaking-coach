@@ -203,6 +203,15 @@ export const BANK_OUTCOME_LABELS: Readonly<Record<string, string>>;
 export const BANK_STUCK_LABEL: string;
 export function bankOutcomeLabel(item: AdminBankEvent | null | undefined): string;
 export function bankEventRows(items: unknown): BankEventRow[];
-export function bankUnmatchedCounts(rows: readonly BankEventRow[]): { needAction: number; noOrder: number };
+export type BankSummary = {
+  needAction: number;
+  noOrder: number;
+  total: number;
+  shown: number;
+  truncated: boolean;
+  complete: boolean;
+};
+export function bankSummary(payload: unknown): BankSummary | null;
+export function bankSummaryNote(summary: BankSummary | null | undefined): string | null;
 export function bankReadFailure(caught: unknown): 'hidden' | 'error';
 export function openAlertLines(counts: AdminOrderCounts | null | undefined): OpenAlertLines;

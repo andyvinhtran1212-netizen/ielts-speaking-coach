@@ -101,7 +101,9 @@ function filterButton(pattern: RegExp): HTMLElement {
 }
 
 beforeEach(() => {
-  bankEventsAnswer = () => Promise.resolve({ items: [] });
+  bankEventsAnswer = () => Promise.resolve({
+    items: [], counts: { need_action: 0, no_order: 0 }, total: 0, truncated: false, scan_complete: true,
+  });
   countsState = {
     transfer_reported: 2,
     needs_info: 1,
@@ -2505,18 +2507,21 @@ describe('AdminEnrollments bank unmatched block', () => {
   });
   const apiError = (status: number, error_code: string) =>
     Object.assign(new Error('x'), { status, detail: { error_code, message: 'x' } });
+  // The route's own counts cover the whole 30-day window (not the listed rows).
+  const payload = (items: unknown[], needAction: number, noOrder: number, over: Record<string, unknown> = {}) => ({
+    items, counts: { need_action: needAction, no_order: noOrder }, total: items.length,
+    truncated: false, scan_complete: true, ...over,
+  });
 
   it('labels, header counts by order_id, and "Mở đơn" opens an order that is not in the table', async () => {
-    bankEventsAnswer = () => Promise.resolve({
-      items: [
+    bankEventsAnswer = () => Promise.resolve(payload([
         event({ id: 'ev-1', received_at: '2026-12-19T05:00:00Z', outcome: 'amount_mismatch',
           order_code: 'AVER-EF34GH', order_id: ORDER_2_ID, order_status: 'needs_info', content: 'AVER-EF34GH chuyen tien' }),
         event({ id: 'ev-2', received_at: '2026-12-19T04:00:00Z', outcome: 'multi_code' }),
         event({ id: 'ev-3', received_at: '2026-12-19T03:00:00Z', outcome: 'processing', stuck: true }),
         event({ id: 'ev-4', received_at: '2026-12-19T06:00:00Z', outcome: 'rpc_refused', rpc_error: 'already_confirmed',
           order_code: 'AVER-AB12CD', order_id: ORDER_1_ID, order_status: 'confirmed' }),
-      ],
-    });
+    ], 1, 2));
     render(<AdminEnrollments />);
     const block = await screen.findByTestId('bank-unmatched');
     const heading = await within(block).findByRole('heading', { name: /Tiền vào chưa khớp \(30 ngày\)/ });
@@ -2535,6 +2540,29 @@ describe('AdminEnrollments bank unmatched block', () => {
     fireEvent.click(within(items[0]).getByRole('button', { name: 'Mở đơn' }));
     const panel = await screen.findByRole('region', { name: 'Chi tiết đơn đăng ký' });
     await waitFor(() => expect(panel.textContent).toContain('AVER-EF34GH'));
+  });
+
+  it('header uses the window counts when the list is cut at 100 and says so (HOLD #3400)', async () => {
+    // 1 row listed of 150 in the window: the old waiting transfer is listed
+    // first and the header counts the whole window, never the cut list.
+    bankEventsAnswer = () => Promise.resolve(payload([
+      event({ id: 'ev-old', received_at: '2026-12-01T03:00:00Z', outcome: 'amount_mismatch',
+        order_code: 'AVER-EF34GH', order_id: ORDER_2_ID, order_status: 'needs_info' }),
+    ], 3, 7, { total: 150, truncated: true }));
+    render(<AdminEnrollments />);
+    const block = await screen.findByTestId('bank-unmatched');
+    const heading = await within(block).findByRole('heading', { name: /Tiền vào chưa khớp/ });
+    await waitFor(() => expect(heading.textContent).toContain('3 cần xử lý · 7 không có đơn'));
+    expect(within(block).getByTestId('bank-unmatched-note').textContent)
+      .toBe('Đang hiện 1/150 dòng, dòng cần xử lý và không có đơn xếp trước. Số đếm tính trên cả 30 ngày.');
+  });
+
+  it('a reply without the window counts is an error, never a computed 0', async () => {
+    bankEventsAnswer = () => Promise.resolve({ items: [event({ id: 'ev-1' })] });
+    render(<AdminEnrollments />);
+    const block = await screen.findByTestId('bank-unmatched');
+    expect((await within(block).findByRole('alert')).textContent).toContain('Chưa đọc được nhật ký tiền vào.');
+    expect(block.textContent).not.toContain('cần xử lý');
   });
 
   it('says so when nothing is unmatched', async () => {
@@ -2560,7 +2588,7 @@ describe('AdminEnrollments bank unmatched block', () => {
       calls += 1;
       return calls === 1
         ? Promise.reject(make())
-        : Promise.resolve({ items: [event({ id: 'ev-9', outcome: 'account_mismatch' })] });
+        : Promise.resolve(payload([event({ id: 'ev-9', outcome: 'account_mismatch' })], 0, 1));
     };
     render(<AdminEnrollments />);
     const block = await screen.findByTestId('bank-unmatched');

@@ -4,10 +4,18 @@ transfers the SePay webhook could not confirm by itself.
 Reads ``public.bank_webhook_events`` (migration of mục 320, schema contract
 ``schema-bank-webhook-events.md`` v1.3) with the service role, admin only,
 the last 30 days by ``received_at``, every outcome except ``confirmed``,
-newest first, at most 100 rows (no paging), plus ``order_status`` of the
-linked ``enrollment_orders`` row (null without ``order_id``). ``content`` is
-stored only for rows that hold an order code, so a ``no_code`` row never
-carries it.
+plus ``order_status`` of the linked ``enrollment_orders`` row (null without
+``order_id``). ``content`` is stored only for rows that hold an order code, so
+a ``no_code`` row never carries it.
+
+The whole 30-day window is read (in pages, up to ``SCAN_MAX`` rows) BEFORE
+the 100-row cut (Andy's HOLD on #3400): the header counts come from the whole
+window, and rows still waiting (an open order, or no order) come before rows
+whose order is already confirmed or cancelled, newest first inside each group.
+So a waiting transfer older than 100 settled ones is still listed and counted.
+``truncated`` says the list holds fewer rows than the window;
+``scan_complete`` is false only past ``SCAN_MAX`` rows (counts are then a
+lower bound).
 
 Errors are never an empty list. ONLY a missing table (mig 320 not applied:
 Postgres 42P01, or PostgREST PGRST205 "table not in the schema cache")
@@ -35,6 +43,10 @@ router = APIRouter(prefix="/admin", tags=["admin", "enrollment"])
 
 WINDOW_DAYS = 30
 LIMIT = 100
+PAGE = 1000
+SCAN_MAX = 5000
+ORDER_ID_CHUNK = 200
+SETTLED_ORDER_STATUSES = frozenset({"confirmed", "cancelled"})
 STALE_PROCESSING_MINUTES = 5
 _COLUMNS = "id, received_at, transaction_at, amount_vnd, order_code, order_id, outcome, rpc_error, content"
 
@@ -59,10 +71,22 @@ class AdminBankEvent(BaseModel):
     stuck: bool = False
 
 
+class AdminBankEventCounts(BaseModel):
+    # Rows linked to an order that is not confirmed/cancelled yet.
+    need_action: int
+    # Rows with no order_id, whatever the outcome.
+    no_order: int
+
+
 class AdminBankEventsResponse(BaseModel):
     items: list[AdminBankEvent]
     window_days: int = WINDOW_DAYS
     limit: int = LIMIT
+    # Over the whole 30-day window, not only the listed rows.
+    counts: AdminBankEventCounts
+    total: int
+    truncated: bool
+    scan_complete: bool
 
 
 _MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
@@ -83,14 +107,42 @@ def _read_failed() -> HTTPException:
 
 
 def _order_statuses(order_ids: list[str]) -> dict[str, str]:
-    if not order_ids:
-        return {}
-    res = (
-        supabase_admin.table("enrollment_orders").select("id, status")
-        .in_("id", order_ids)
-        .execute()
-    )
-    return {str(row.get("id")): row.get("status") for row in res.data or []}
+    out: dict[str, str] = {}
+    for start in range(0, len(order_ids), ORDER_ID_CHUNK):
+        res = (
+            supabase_admin.table("enrollment_orders").select("id, status")
+            .in_("id", order_ids[start:start + ORDER_ID_CHUNK])
+            .execute()
+        )
+        out.update({str(row.get("id")): row.get("status") for row in res.data or []})
+    return out
+
+
+def _scan_window(since: str) -> tuple[list[dict], bool]:
+    """Every non-confirmed row of the window, newest first, in pages; stops at
+    SCAN_MAX rows. Returns (rows, complete)."""
+    rows: list[dict] = []
+    while len(rows) < SCAN_MAX:
+        start = len(rows)
+        try:
+            res = (
+                supabase_admin.table("bank_webhook_events").select(_COLUMNS)
+                .gte("received_at", since)
+                .neq("outcome", "confirmed")
+                .order("received_at", desc=True)
+                .order("id", desc=True)
+                .range(start, min(start + PAGE, SCAN_MAX) - 1)
+                .execute()
+            )
+        except Exception as exc:
+            if getattr(exc, "code", None) in _MISSING_TABLE_CODES:
+                raise _TableMissing() from None
+            raise
+        page = list(res.data or [])
+        rows.extend(page)
+        if len(page) < min(PAGE, SCAN_MAX - start):
+            return rows, True
+    return rows, False
 
 
 def _parse(value) -> Optional[datetime]:
@@ -103,24 +155,12 @@ def _parse(value) -> Optional[datetime]:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def read_unmatched(now: datetime) -> list[dict]:
+def read_unmatched(now: datetime) -> dict:
     since = (now - timedelta(days=WINDOW_DAYS)).isoformat()
-    try:
-        res = (
-            supabase_admin.table("bank_webhook_events").select(_COLUMNS)
-            .gte("received_at", since)
-            .neq("outcome", "confirmed")
-            .order("received_at", desc=True)
-            .limit(LIMIT)
-            .execute()
-        )
-    except Exception as exc:
-        if getattr(exc, "code", None) in _MISSING_TABLE_CODES:
-            raise _TableMissing() from None
-        raise
+    rows, complete = _scan_window(since)
     stale_before = now - timedelta(minutes=STALE_PROCESSING_MINUTES)
     items = []
-    for row in res.data or []:
+    for row in rows:
         outcome = row.get("outcome")
         if outcome == "confirmed":
             continue
@@ -140,9 +180,25 @@ def read_unmatched(now: datetime) -> list[dict]:
             "stuck": outcome == "processing" and received is not None and received < stale_before,
         })
     statuses = _order_statuses(sorted({i["order_id"] for i in items if i["order_id"]}))
+    need_action = no_order = 0
     for item in items:
         item["order_status"] = statuses.get(item["order_id"]) if item["order_id"] else None
-    return items
+        if not item["order_id"]:
+            no_order += 1
+        elif item["order_status"] not in SETTLED_ORDER_STATUSES:
+            need_action += 1
+    # Stable sort: the scan is already newest first, so waiting rows keep that
+    # order and settled ones follow.
+    items.sort(key=lambda i: bool(i["order_id"]) and i["order_status"] in SETTLED_ORDER_STATUSES)
+    return {
+        "items": items[:LIMIT],
+        "window_days": WINDOW_DAYS,
+        "limit": LIMIT,
+        "counts": {"need_action": need_action, "no_order": no_order},
+        "total": len(items),
+        "truncated": len(items) > LIMIT,
+        "scan_complete": complete,
+    }
 
 
 @router.get("/bank-webhook-events", response_model=AdminBankEventsResponse)
@@ -150,7 +206,7 @@ async def list_bank_webhook_events(outcome: Literal["unmatched"] = Query("unmatc
                                    authorization: Optional[str] = Header(None)):
     await require_admin(authorization)
     try:
-        items = await asyncio.to_thread(read_unmatched, datetime.now(timezone.utc))
+        result = await asyncio.to_thread(read_unmatched, datetime.now(timezone.utc))
     except _TableMissing:
         logger.info("[bank-webhook] bank_webhook_events not there (mig 320 not applied)")
         raise _missing_table() from None
@@ -158,4 +214,4 @@ async def list_bank_webhook_events(outcome: Literal["unmatched"] = Query("unmatc
         logger.warning("[bank-webhook] unmatched read failed: %s code=%s", type(exc).__name__,
                        getattr(exc, "code", None))
         raise _read_failed() from None
-    return {"items": items, "window_days": WINDOW_DAYS, "limit": LIMIT}
+    return result

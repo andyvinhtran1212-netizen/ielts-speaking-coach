@@ -445,20 +445,40 @@ export function bankEventRows(items) {
     .map(({ time: _time, ...row }) => row);
 }
 
+function bankCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 /**
- * Header counts, split by order_id (not by outcome):
- * - needAction: has an order that is not confirmed/cancelled yet;
- * - noOrder: no order_id at all, whatever the outcome (no_code, multi_code,
- *   account_mismatch, processing…). They drift out after 30 days.
+ * Header numbers from the route, over the WHOLE 30-day window (the route
+ * splits by order_id, not by outcome, and reads the window before its
+ * 100-row cut): needAction = linked order not confirmed/cancelled yet;
+ * noOrder = no order_id at all. Null when the payload is malformed, so the
+ * caller shows an error rather than a wrong 0.
  */
-export function bankUnmatchedCounts(rows) {
-  let needAction = 0;
-  let noOrder = 0;
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row.orderId) noOrder += 1;
-    else if (!row.settled) needAction += 1;
+export function bankSummary(payload) {
+  const counts = payload && typeof payload === 'object' ? payload.counts : null;
+  const needAction = bankCount(counts?.need_action);
+  const noOrder = bankCount(counts?.no_order);
+  const total = bankCount(payload?.total);
+  const shown = Array.isArray(payload?.items) ? payload.items.length : null;
+  if (needAction === null || noOrder === null || total === null || shown === null
+      || typeof payload.truncated !== 'boolean' || typeof payload.scan_complete !== 'boolean') {
+    return null;
   }
-  return { needAction, noOrder };
+  return { needAction, noOrder, total, shown, truncated: payload.truncated, complete: payload.scan_complete };
+}
+
+/** One line under the header when the list does not hold every row, else null. */
+export function bankSummaryNote(summary) {
+  if (!summary) return null;
+  if (!summary.complete) {
+    return `Có hơn ${summary.total.toLocaleString('vi-VN')} dòng trong 30 ngày: số đếm chỉ tính ${summary.total.toLocaleString('vi-VN')} dòng mới nhất.`;
+  }
+  if (summary.truncated) {
+    return `Đang hiện ${summary.shown}/${summary.total.toLocaleString('vi-VN')} dòng, dòng cần xử lý và không có đơn xếp trước. Số đếm tính trên cả 30 ngày.`;
+  }
+  return null;
 }
 
 /**
