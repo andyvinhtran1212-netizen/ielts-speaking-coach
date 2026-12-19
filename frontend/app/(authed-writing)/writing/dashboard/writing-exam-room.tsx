@@ -29,6 +29,17 @@ function useSnapshot(controller: WritingRoomController): RoomSnapshot {
   return useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
 }
 
+/** D-324: where to go next, after the notice text (e.g. out of AI credits). */
+function NoticeLinks({ links }: { links: { label: string; href: string }[] }) {
+  return (
+    <>
+      {links.map((link, index) => (
+        <span key={link.href}>{index > 0 ? ' · ' : null}<a href={link.href}>{link.label}</a></span>
+      ))}
+    </>
+  );
+}
+
 type Step =
   | { kind: 'none' }
   | { kind: 'spell'; issues: Array<{ word: string; suggestions?: string[] }> }
@@ -137,7 +148,7 @@ export function WritingExamRoom({ controller }: { controller: WritingRoomControl
         <Button id="modal-close" variant="secondary" size="sm" disabled={busyClose} aria-label="Đóng bài viết và quay lại danh sách" onClick={() => void requestClose()}>Đóng bài</Button>
       ) : null}
       {timed ? <p className={styles.timer}>Bài viết có giới hạn thời gian: {s.totalMinutes} phút <span id="modal-timer-display">{formatLeft(s.remainingSeconds)}</span></p> : null}
-      {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'}>{s.notice.text}</Notice> : null}
+      {s.notice ? <Notice kind={s.notice.kind === 'success' ? 'success' : s.notice.kind} live={s.notice.kind === 'error' ? 'alert' : 'status'} action={s.notice.links?.length ? <NoticeLinks links={s.notice.links} /> : undefined}>{s.notice.text}</Notice> : null}
       <label className={styles.srOnly} htmlFor="modal-essay-textarea">Bài viết của bạn</label>
       <textarea
         id="modal-essay-textarea"
