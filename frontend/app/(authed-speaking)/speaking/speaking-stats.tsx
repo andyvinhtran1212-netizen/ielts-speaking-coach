@@ -56,7 +56,7 @@ function renderStats(summary: any) {
   if (summary?.last_session_at) {
     const d = new Date(summary.last_session_at);
     set('stat-last-date', d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }));
-    set('stat-last-topic', summary.last_topic || '—');
+    set('stat-last-topic', topicLabel(summary.last_topic) || '—');
   } else {
     set('stat-last-date', '—');
   }
