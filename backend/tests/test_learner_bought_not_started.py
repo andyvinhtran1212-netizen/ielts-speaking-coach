@@ -36,8 +36,8 @@ def _ent(eid, product_id, course_id, *, user_id=U_MINH, starts_days_ago=4, statu
             "expires_at": None if expires_in_days is None else (NOW + timedelta(days=expires_in_days)).isoformat()}
 
 
-def _orders(*ids, status="confirmed"):
-    return [{"id": f"o-{i}", "status": status} for i in ids]
+def _orders(*ids, status="confirmed", received_vnd=None):
+    return [{"id": f"o-{i}", "status": status, "received_vnd": received_vnd} for i in ids]
 
 
 @pytest.fixture
@@ -279,3 +279,14 @@ def test_j_profile_says_undecided_when_the_read_failed(db):
     assert "bought_not_started" in out["alerts"]["undecided"]
     assert "bought_not_started" not in out["alerts"]["checked_off"]
     assert "course_access" in out["sources_failed"]
+
+
+def test_k_a_confirmed_order_received_as_zero_is_not_a_purchase(db):
+    """HOLD 46347a0: received_vnd = 0 is an explicit "no money"; NULL is "amount
+    not written down" and still a purchase; a real amount is a purchase."""
+    db.rows["entitlements"] = [_ent("e1", P_ONLINE, COURSE, starts_days_ago=5),
+                               _ent("e2", P_OTHER, OTHER_COURSE, starts_days_ago=6)]
+    db.rows["enrollment_orders"] = [*_orders("e1", received_vnd=0), *_orders("e2", received_vnd=1990000)]
+    assert _reasons(db)[1]["bought_not_started"] == "Mua khoá, chưa học: Writing nền tảng · 6 ngày"
+    db.rows["enrollment_orders"] = [*_orders("e1", received_vnd=None), *_orders("e2", received_vnd=0)]
+    assert _reasons(db)[1]["bought_not_started"] == "Mua khoá, chưa học: IELTS 6.5 online · 5 ngày"

@@ -538,13 +538,23 @@ def _rows_by_ids(table: str, columns: str, column: str, ids: Iterable[str], extr
     return rows
 
 
+def _received_zero(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return int(value) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _bought_not_started(user_ids: list[str], now: datetime, days: int,
                         *, hide_test: bool = False) -> dict[str, list[tuple[str, int]]]:
     """user id -> [(course title, days held)] for online courses BOUGHT at least
     ``days`` days ago and never started. Raises when a read fails.
 
     * Bought: only entitlements with ``source='enrollment_order'`` whose order
-      (``source_ref``) is confirmed. Renewals confirmed from an order carry the
+      (``source_ref``) is confirmed and not recorded as received 0 đ
+      (``received_vnd`` NULL = amount not written down, still a purchase). Renewals confirmed from an order carry the
       same source, so they count; admin grants, access codes and class
       conversions never do, and an older grant never moves the start of a new
       purchase (the start is taken after this filter).
@@ -568,9 +578,14 @@ def _bought_not_started(user_ids: list[str], now: datetime, days: int,
         live.append((row, starts))
     if not live:
         return {}
+    # A confirmed order recorded as received 0 đ was not paid: excluded.
+    # received_vnd NULL means "amount not written down" (the admin screen has
+    # no field yet), not 0: the confirm still means a transfer was checked, so
+    # it counts as bought.
     confirmed = {str(o["id"]) for o in _rows_by_ids(
-        "enrollment_orders", "id, status", "id", [r.get("source_ref") for r, _ in live],
-        extra=lambda q: q.eq("status", "confirmed")) if o.get("id") and o.get("status") == "confirmed"}
+        "enrollment_orders", "id, status, received_vnd", "id", [r.get("source_ref") for r, _ in live],
+        extra=lambda q: q.eq("status", "confirmed"))
+        if o.get("id") and o.get("status") == "confirmed" and not _received_zero(o.get("received_vnd"))}
     live = [(r, s) for r, s in live if str(r.get("source_ref")) in confirmed]
     if not live:
         return {}
