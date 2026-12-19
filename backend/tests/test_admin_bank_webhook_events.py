@@ -140,7 +140,9 @@ def test_the_window_is_read_in_pages_and_order_ids_in_chunks(world, monkeypatch)
     assert body["counts"] == {"need_action": 90, "no_order": 0}
     assert body["total"] == 90 and body["scan_complete"] is True
     reads = [t for t, op in db.calls if op == "select"]
-    assert reads.count("bank_webhook_events") == 4  # 40 + 40 + 10 + the empty page that ends it
+    # 40 + 40 + 10, each followed by an (empty) same-timestamp tail read, and
+    # the empty "older" page that ends the scan.
+    assert reads.count("bank_webhook_events") == 7
     assert reads.count("enrollment_orders") == 3  # 30 + 30 + 30
 
 
@@ -156,8 +158,8 @@ def test_a_server_that_caps_pages_below_page_size_never_ends_the_scan_early(worl
 
         def __getattr__(self, name):
             attr = getattr(self._q, name)
-            if name == "range":
-                return lambda start, end: _Capped(attr(start, min(end, start + 499)))
+            if name == "limit":
+                return lambda n: _Capped(attr(min(n, 500)))
             if callable(attr) and name != "execute":
                 return lambda *a, **k: _Capped(attr(*a, **k))
             return attr
@@ -172,12 +174,54 @@ def test_a_server_that_caps_pages_below_page_size_never_ends_the_scan_early(worl
 
 def test_a_row_seen_on_two_pages_counts_once(world, monkeypatch):
     monkeypatch.setattr(mod, "PAGE", 2)
-    pages = [[_event("a", "no_code"), _event("b", "no_code")],
-             [_event("b", "no_code"), _event("c", "no_code")], []]
-    monkeypatch.setattr(mod, "_page", lambda *_a: pages.pop(0))
+    # first page, empty same-timestamp tail, an older page that repeats b,
+    # empty tail, empty older page (end).
+    pages = [[_event("a", "no_code"), _event("b", "no_code")], [],
+             [_event("b", "no_code"), _event("c", "no_code")], [], []]
+    monkeypatch.setattr(mod, "_page", lambda *_a, **_k: pages.pop(0))
     body = world["client"].get(URL, headers=AUTH).json()
     assert [i["id"] for i in body["items"]] == ["a", "b", "c"]
     assert body["counts"] == {"need_action": 0, "no_order": 3} and body["total"] == 3
+
+
+def test_a_row_that_leaves_the_set_between_pages_does_not_hide_the_next_one(world, monkeypatch):
+    """Andy's HOLD on #3400 (c704352): with OFFSET paging, a row of the page
+    just read that the webhook marks confirmed shrinks the set and the next
+    page skips the row right after the boundary. Keyset paging does not."""
+    monkeypatch.setattr(mod, "PAGE", 3)
+    db = world["db"]
+    db.tables["enrollment_orders"] = [{"id": "o-wait", "status": "transfer_reported"}]
+    rows = [_event(f"e{i}", "no_code", minutes_ago=i) for i in range(6)]
+    rows[3] = _event("e3", "amount_mismatch", minutes_ago=3, order_code="AVER-9ABCDE", order_id="o-wait")
+    db.tables["bank_webhook_events"] = rows
+    real_page = mod._page
+    calls = {"n": 0}
+
+    def _page(*a, **k):
+        out = real_page(*a, **k)
+        calls["n"] += 1
+        if calls["n"] == 1:  # after the first page, the webhook confirms e0
+            db.tables["bank_webhook_events"][0]["outcome"] = "confirmed"
+        return out
+
+    monkeypatch.setattr(mod, "_page", _page)
+    body = world["client"].get(URL, headers=AUTH).json()
+    ids = [i["id"] for i in body["items"]]
+    assert "e3" in ids  # never skipped at the page boundary
+    assert body["counts"] == {"need_action": 1, "no_order": 5}
+    assert body["total"] == 6 and body["scan_complete"] is True
+
+
+def test_rows_sharing_a_timestamp_across_a_page_boundary_are_all_read(world, monkeypatch):
+    monkeypatch.setattr(mod, "PAGE", 2)
+    at = (_now() - timedelta(minutes=5)).isoformat()
+    rows = [_event(f"e{i}", "no_code") for i in range(5)]
+    for row in rows:
+        row["received_at"] = at
+    world["db"].tables["bank_webhook_events"] = rows
+    body = world["client"].get(URL, headers=AUTH).json()
+    assert sorted(i["id"] for i in body["items"]) == [f"e{i}" for i in range(5)]
+    assert body["total"] == 5 and body["scan_complete"] is True
 
 
 def test_exactly_at_the_scan_cap_is_complete(world, monkeypatch):

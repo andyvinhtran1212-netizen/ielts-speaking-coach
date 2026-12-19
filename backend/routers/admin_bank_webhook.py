@@ -8,8 +8,8 @@ plus ``order_status`` of the linked ``enrollment_orders`` row (null without
 ``order_id``). ``content`` is stored only for rows that hold an order code, so
 a ``no_code`` row never carries it.
 
-The whole 30-day window is read (in pages until an empty one, up to
-``SCAN_MAX`` rows) BEFORE
+The whole 30-day window is read (keyset pages on (received_at, id) until an
+empty one, up to ``SCAN_MAX`` rows) BEFORE
 the 100-row cut (Andy's HOLD on #3400): the header counts come from the whole
 window, and rows still waiting (an open order, or no order) come before rows
 whose order is already confirmed or cancelled, newest first inside each group.
@@ -119,17 +119,24 @@ def _order_statuses(order_ids: list[str]) -> dict[str, str]:
     return out
 
 
-def _page(since: str, start: int, end: int) -> list[dict]:
+def _page(since: str, *, before: Optional[str] = None, same_at: Optional[str] = None,
+          before_id: Optional[str] = None) -> list[dict]:
+    """One keyset page in (received_at desc, id desc) order, never an OFFSET:
+    - first page: no cursor;
+    - ``same_at`` + ``before_id``: rows at exactly that received_at with a
+      smaller id (the tail of a timestamp the last page split);
+    - ``before``: rows strictly older than that received_at."""
     try:
-        res = (
+        q = (
             supabase_admin.table("bank_webhook_events").select(_COLUMNS)
             .gte("received_at", since)
             .neq("outcome", "confirmed")
-            .order("received_at", desc=True)
-            .order("id", desc=True)
-            .range(start, end)
-            .execute()
         )
+        if same_at is not None:
+            q = q.eq("received_at", same_at).lt("id", before_id)
+        elif before is not None:
+            q = q.lt("received_at", before)
+        res = q.order("received_at", desc=True).order("id", desc=True).limit(PAGE).execute()
     except Exception as exc:
         if getattr(exc, "code", None) in _MISSING_TABLE_CODES:
             raise _TableMissing() from None
@@ -138,27 +145,37 @@ def _page(since: str, start: int, end: int) -> list[dict]:
 
 
 def _scan_window(since: str) -> tuple[list[dict], bool]:
-    """Every non-confirmed row of the window, newest first, in pages; stops at
-    SCAN_MAX rows. Returns (rows, complete).
+    """Every non-confirmed row of the window, newest first; stops at SCAN_MAX
+    rows. Returns (rows, complete).
 
-    Only an EMPTY page ends the scan: a short page proves nothing, because the
-    server may cap a response below PAGE (PostgREST max-rows). Rows are
-    deduplicated by id (a row inserted between two pages shifts the offset)."""
+    Keyset paging on (received_at, id), not OFFSET (Andy's HOLD on #3400): a
+    row that leaves the set between two pages (the webhook marks it
+    confirmed) cannot shift the next page past a waiting row, and a short
+    page (PostgREST max-rows) is never taken as the end. Each step first
+    finishes the last page's timestamp (same received_at, smaller id), then
+    goes strictly older; only an empty "older" page ends the scan. Ids are
+    deduplicated as a last guard."""
     rows: list[dict] = []
     seen: set[str] = set()
-    offset = 0
-    while offset < SCAN_MAX:
-        page = _page(since, offset, min(offset + PAGE, SCAN_MAX) - 1)
-        if not page:
-            return rows, True
-        offset += len(page)
+    page = _page(since)
+    while page:
         for row in page:
             key = str(row.get("id"))
             if key not in seen:
                 seen.add(key)
                 rows.append(row)
-    # At the cap: one more row tells whether the window really holds more.
-    return rows, not _page(since, SCAN_MAX, SCAN_MAX)
+        if len(rows) >= SCAN_MAX:
+            del rows[SCAN_MAX:]
+            last = rows[-1]
+            more = (_page(since, same_at=last.get("received_at"), before_id=str(last.get("id")))
+                    or _page(since, before=last.get("received_at")))
+            return rows, not more
+        last = page[-1]
+        at, last_id = last.get("received_at"), str(last.get("id"))
+        if at is None:
+            return rows, False
+        page = _page(since, same_at=at, before_id=last_id) or _page(since, before=at)
+    return rows, True
 
 
 def _parse(value) -> Optional[datetime]:
