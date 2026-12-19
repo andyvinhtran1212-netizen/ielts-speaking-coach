@@ -694,7 +694,9 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
 
 # ── assembly ──────────────────────────────────────────────────────────────────
 
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access")
+# "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
+# so an empty day is never claimed while the course outline is unknown.
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state")
 
 
 async def get_resume_view(make_sb: Callable[[], Any], user_id: str, *, active: bool) -> Dict[str, Any]:
@@ -792,6 +794,8 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
     else:
         next_lesson_val = take("next_lesson", None)
         completed_course_val = take("completed_course", None) if next_lesson_val is None else None
+        if "next_lesson" in degraded or "completed_course" in degraded:
+            degraded.append("course_state")
     if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
         state = "learning"
     return {

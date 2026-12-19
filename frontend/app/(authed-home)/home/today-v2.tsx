@@ -514,6 +514,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Banner today={t} />
             {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
+            {!t.nextLesson && t.degraded.has('course_state') ? (
+              <Section title="Bài tiếp theo trong lộ trình"><BlockError title="Bài tiếp theo" /></Section>
+            ) : null}
             {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />

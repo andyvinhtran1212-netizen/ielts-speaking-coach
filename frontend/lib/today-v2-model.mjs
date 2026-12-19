@@ -424,7 +424,7 @@ export function hasAssignedWork(today) {
 
 /**
  * True when a learning/first_day screen has no course lesson, completed
- * course, or assigned work (and assigned data itself is not degraded), so the
+ * course, or assigned work (and neither assigned nor course data is degraded), so the
  * empty-day navigation fallback should appear.
  */
 export function emptyDay(today) {
@@ -435,6 +435,8 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
+    && !today.degraded?.has('course_state')
   );
 }
 

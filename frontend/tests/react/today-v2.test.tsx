@@ -591,6 +591,14 @@ it('TODAY-ONLINE-NO-LESSONS-1: an online-only buyer with an empty day sees cours
   expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
 });
 
+it('TODAY-ONLINE-NO-LESSONS-1: a failed lesson read shows a retry state, never "chưa có bài mới"', async () => {
+  mount(payload({ has_class: false, access: [ONLINE_LIVE], degraded: ['course_state'] }));
+  const block = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(block).getByText(/Phần này chưa tải được/)).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Khoá của bạn chưa có bài mới' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+});
+
 it.each([
   ['a class learner', { has_class: true, access: [] }],
   ['a learner with both a class and an online course', { has_class: true, access: [ONLINE_LIVE] }],

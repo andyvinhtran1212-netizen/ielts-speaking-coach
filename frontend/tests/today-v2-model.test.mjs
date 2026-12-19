@@ -241,6 +241,9 @@ test('emptyDayOnlineOnly needs has_class false and a live online course (TODAY-O
   assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: true, access: [online] })), false);
   assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, access: [online] })), false);
   assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, kind: 'class' }] })), false);
+  // D-337 HOLD: a failed lesson read is not "no lesson" — no empty day at all.
+  assert.equal(emptyDay(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
   // Not an empty day (a lesson is waiting): no online-empty copy either.
   assert.equal(emptyDayOnlineOnly(normalizeToday({
     ...base, has_class: false, access: [online], next_lesson: { title: 'B1', href: '/course/1' },
