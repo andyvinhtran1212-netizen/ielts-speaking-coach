@@ -403,20 +403,72 @@ export function bankOutcomeLabel(item) {
   return BANK_OUTCOME_LABELS[item.outcome] || String(item.outcome || '—');
 }
 
+// An order that is now confirmed or cancelled settles the row (derived, no
+// write): dimmed, sorted last, never counted.
+const BANK_SETTLED_ORDER_STATUSES = new Set(['confirmed', 'cancelled']);
+
+function bankTime(item) {
+  const t = Date.parse(item.received_at || '');
+  return Number.isFinite(t) ? t : 0;
+}
+
+/**
+ * Rows for the block: unsettled first, newest first inside each group.
+ * `settled` = the linked order is confirmed or cancelled.
+ */
 export function bankEventRows(items) {
   if (!Array.isArray(items)) return [];
-  return items
+  const rows = items
     .filter((item) => item && typeof item.id === 'string')
-    .map((item) => ({
-      id: item.id,
-      label: bankOutcomeLabel(item),
-      stuck: item.outcome === 'processing' && item.stuck === true,
-      amount: formatAdminVnd(item.amount_vnd),
-      at: formatAdminDateTime(item.transaction_at || item.received_at),
-      orderCode: typeof item.order_code === 'string' && item.order_code ? item.order_code : null,
-      orderId: typeof item.order_id === 'string' && item.order_id ? item.order_id : null,
-      rpcError: item.outcome === 'rpc_refused' && typeof item.rpc_error === 'string' ? item.rpc_error : null,
-      content: typeof item.order_code === 'string' && item.order_code && typeof item.content === 'string'
-        ? item.content : null,
-    }));
+    .map((item) => {
+      const orderId = typeof item.order_id === 'string' && item.order_id ? item.order_id : null;
+      const orderStatus = orderId && typeof item.order_status === 'string' ? item.order_status : null;
+      return {
+        id: item.id,
+        label: bankOutcomeLabel(item),
+        stuck: item.outcome === 'processing' && item.stuck === true,
+        amount: formatAdminVnd(item.amount_vnd),
+        at: formatAdminDateTime(item.transaction_at || item.received_at),
+        orderCode: typeof item.order_code === 'string' && item.order_code ? item.order_code : null,
+        orderId,
+        orderStatus,
+        orderStatusText: orderStatus ? orderStatusLabel(orderStatus) : null,
+        settled: !!orderStatus && BANK_SETTLED_ORDER_STATUSES.has(orderStatus),
+        rpcError: item.outcome === 'rpc_refused' && typeof item.rpc_error === 'string' ? item.rpc_error : null,
+        content: typeof item.order_code === 'string' && item.order_code && typeof item.content === 'string'
+          ? item.content : null,
+        time: bankTime(item),
+      };
+    });
+  return rows
+    .sort((a, b) => (Number(a.settled) - Number(b.settled)) || (b.time - a.time))
+    .map(({ time: _time, ...row }) => row);
+}
+
+/**
+ * Header counts, split by order_id (not by outcome):
+ * - needAction: has an order that is not confirmed/cancelled yet;
+ * - noOrder: no order_id at all, whatever the outcome (no_code, multi_code,
+ *   account_mismatch, processing…). They drift out after 30 days.
+ */
+export function bankUnmatchedCounts(rows) {
+  let needAction = 0;
+  let noOrder = 0;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row.orderId) noOrder += 1;
+    else if (!row.settled) needAction += 1;
+  }
+  return { needAction, noOrder };
+}
+
+/**
+ * What the block does with a failed read: 503 `bank_log_unavailable` (the log
+ * table is not on this environment yet) hides the block; anything else shows
+ * the block's own error with "Thử lại". Never an empty list.
+ */
+export function bankReadFailure(caught) {
+  const err = /** @type {any} */ (caught) || {};
+  const detail = err.detail && typeof err.detail === 'object' ? err.detail : null;
+  const code = detail?.error_code || detail?.code || err.error_code || null;
+  return err.status === 503 && code === 'bank_log_unavailable' ? 'hidden' : 'error';
 }

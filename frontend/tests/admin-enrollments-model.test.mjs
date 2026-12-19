@@ -8,6 +8,8 @@ import {
   adminOrderErrorText,
   bankEventRows,
   bankOutcomeLabel,
+  bankReadFailure,
+  bankUnmatchedCounts,
   adminOrdersQuery,
   belowTuitionWarning,
   canCancelOrder,
@@ -381,9 +383,10 @@ test('bank outcome labels: every unmatched outcome is plain Vietnamese; stuck pr
 test('bankEventRows keeps content only with an order code and rpc_error only for rpc_refused', () => {
   const rows = bankEventRows([
     { id: 'a', outcome: 'rpc_refused', amount_vnd: 90000, order_code: 'AVER-AB12CD', order_id: 'o1',
-      rpc_error: 'already_confirmed', content: 'AVER-AB12CD', received_at: '2026-12-19T03:00:00Z' },
-    { id: 'b', outcome: 'no_code', amount_vnd: 50000, order_code: null, order_id: null,
-      rpc_error: 'x', content: 'tien hoc', received_at: '2026-12-19T03:00:00Z' },
+      order_status: 'transfer_reported', rpc_error: 'already_confirmed', content: 'AVER-AB12CD',
+      received_at: '2026-12-19T03:00:00Z' },
+    { id: 'b', outcome: 'no_code', amount_vnd: 50000, order_code: null, order_id: null, order_status: 'confirmed',
+      rpc_error: 'x', content: 'tien hoc', received_at: '2026-12-19T02:00:00Z' },
     { outcome: 'no_code' },
     null,
   ]);
@@ -392,11 +395,52 @@ test('bankEventRows keeps content only with an order code and rpc_error only for
   assert.equal(rows[0].rpcError, 'already_confirmed');
   assert.equal(rows[0].content, 'AVER-AB12CD');
   assert.equal(rows[0].orderId, 'o1');
+  assert.equal(rows[0].orderStatus, 'transfer_reported');
   assert.equal(rows[0].amount, formatAdminVnd(90000));
   assert.equal(rows[1].content, null);
   assert.equal(rows[1].rpcError, null);
   assert.equal(rows[1].orderId, null);
+  // An order_status without an order_id is ignored: nothing to settle.
+  assert.equal(rows[1].orderStatus, null);
+  assert.equal(rows[1].settled, false);
   assert.equal(rows[1].stuck, false);
   assert.deepEqual(bankEventRows('nope'), []);
 });
 
+test('rows: newest first; a row whose order is confirmed or cancelled is settled and goes last', () => {
+  const rows = bankEventRows([
+    { id: 'old', outcome: 'no_code', received_at: '2026-12-10T00:00:00Z' },
+    { id: 'done', outcome: 'amount_mismatch', order_id: 'o1', order_status: 'confirmed', received_at: '2026-12-19T09:00:00Z' },
+    { id: 'new', outcome: 'multi_code', received_at: '2026-12-19T08:00:00Z' },
+    { id: 'gone', outcome: 'order_not_waiting', order_id: 'o2', order_status: 'cancelled', received_at: '2026-12-18T00:00:00Z' },
+    { id: 'expired', outcome: 'order_not_waiting', order_id: 'o3', order_status: 'expired', received_at: '2026-12-11T00:00:00Z' },
+  ]);
+  assert.deepEqual(rows.map((r) => r.id), ['new', 'expired', 'old', 'done', 'gone']);
+  assert.deepEqual(rows.map((r) => r.settled), [false, false, false, true, true]);
+});
+
+test('header counts split by order_id, not by outcome', () => {
+  const rows = bankEventRows([
+    { id: '1', outcome: 'multi_code', received_at: '2026-12-19T01:00:00Z' },
+    { id: '2', outcome: 'no_code', received_at: '2026-12-19T02:00:00Z' },
+    { id: '3', outcome: 'processing', stuck: true, received_at: '2026-12-19T03:00:00Z' },
+    { id: '4', outcome: 'account_mismatch', order_id: 'o1', order_status: 'awaiting_transfer', received_at: '2026-12-19T04:00:00Z' },
+    { id: '5', outcome: 'amount_mismatch', order_id: 'o2', order_status: 'needs_info', received_at: '2026-12-19T05:00:00Z' },
+    { id: '6', outcome: 'rpc_refused', rpc_error: 'x', order_id: 'o3', order_status: 'confirmed', received_at: '2026-12-19T06:00:00Z' },
+    { id: '7', outcome: 'order_not_waiting', order_id: 'o4', order_status: 'cancelled', received_at: '2026-12-19T07:00:00Z' },
+  ]);
+  // multi_code, no_code and processing have no order → "không có đơn";
+  // account_mismatch WITH an order → "cần xử lý"; confirmed/cancelled → neither.
+  assert.deepEqual(bankUnmatchedCounts(rows), { needAction: 2, noOrder: 3 });
+  assert.deepEqual(bankUnmatchedCounts([]), { needAction: 0, noOrder: 0 });
+});
+
+test('a failed read: only 503 bank_log_unavailable hides the block; anything else is an error, never 0 rows', () => {
+  const err = (status, error_code) => Object.assign(new Error('x'), { status, detail: { error_code } });
+  assert.equal(bankReadFailure(err(503, 'bank_log_unavailable')), 'hidden');
+  assert.equal(bankReadFailure(err(503, 'service_unavailable')), 'error');
+  assert.equal(bankReadFailure(err(500, 'bank_log_read_failed')), 'error');
+  assert.equal(bankReadFailure(err(500, 'bank_log_unavailable')), 'error');
+  assert.equal(bankReadFailure(new Error('network')), 'error');
+  assert.equal(bankReadFailure(null), 'error');
+});

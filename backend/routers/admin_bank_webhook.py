@@ -2,12 +2,18 @@
 transfers the SePay webhook could not confirm by itself.
 
 Reads ``public.bank_webhook_events`` (migration of mục 320, schema contract
-``schema-bank-webhook-events.md`` v1.1) with the service role, admin only,
+``schema-bank-webhook-events.md`` v1.3) with the service role, admin only,
 the last 30 days by ``received_at``, every outcome except ``confirmed``,
-newest first, at most 100 rows. ``content`` is stored only for rows that hold
-an order code, so a ``no_code`` row never carries it. A missing table or any
-read failure answers 503 ``bank_events_unavailable``; never an empty list.
-No write, no migration, no env.
+newest first, at most 100 rows (no paging), plus ``order_status`` of the
+linked ``enrollment_orders`` row (null without ``order_id``). ``content`` is
+stored only for rows that hold an order code, so a ``no_code`` row never
+carries it.
+
+Errors are never an empty list. ONLY a missing table (mig 320 not applied:
+Postgres 42P01, or PostgREST PGRST205 "table not in the schema cache")
+answers 503 ``bank_log_unavailable`` (the admin block hides itself); any other
+read failure answers 500 ``bank_log_read_failed`` (the block shows an error
+with "Thử lại"). No write, no migration, no env.
 """
 
 from __future__ import annotations
@@ -46,6 +52,8 @@ class AdminBankEvent(BaseModel):
     outcome: Outcome
     rpc_error: Optional[str] = None
     content: Optional[str] = None
+    # enrollment_orders.status of order_id; None when the row has no order.
+    order_status: Optional[str] = None
     # 'processing' older than STALE_PROCESSING_MINUTES: the webhook stopped
     # half way (row inserted, result never written).
     stuck: bool = False
@@ -57,9 +65,32 @@ class AdminBankEventsResponse(BaseModel):
     limit: int = LIMIT
 
 
-def _unavailable() -> HTTPException:
-    return HTTPException(503, detail={"error_code": "bank_events_unavailable",
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+class _TableMissing(Exception):
+    pass
+
+
+def _missing_table() -> HTTPException:
+    return HTTPException(503, detail={"error_code": "bank_log_unavailable",
+                                      "message": "Chưa có nhật ký tiền vào trên môi trường này."})
+
+
+def _read_failed() -> HTTPException:
+    return HTTPException(500, detail={"error_code": "bank_log_read_failed",
                                       "message": "Chưa đọc được nhật ký tiền vào."})
+
+
+def _order_statuses(order_ids: list[str]) -> dict[str, str]:
+    if not order_ids:
+        return {}
+    res = (
+        supabase_admin.table("enrollment_orders").select("id, status")
+        .in_("id", order_ids)
+        .execute()
+    )
+    return {str(row.get("id")): row.get("status") for row in res.data or []}
 
 
 def _parse(value) -> Optional[datetime]:
@@ -74,14 +105,19 @@ def _parse(value) -> Optional[datetime]:
 
 def read_unmatched(now: datetime) -> list[dict]:
     since = (now - timedelta(days=WINDOW_DAYS)).isoformat()
-    res = (
-        supabase_admin.table("bank_webhook_events").select(_COLUMNS)
-        .gte("received_at", since)
-        .neq("outcome", "confirmed")
-        .order("received_at", desc=True)
-        .limit(LIMIT)
-        .execute()
-    )
+    try:
+        res = (
+            supabase_admin.table("bank_webhook_events").select(_COLUMNS)
+            .gte("received_at", since)
+            .neq("outcome", "confirmed")
+            .order("received_at", desc=True)
+            .limit(LIMIT)
+            .execute()
+        )
+    except Exception as exc:
+        if getattr(exc, "code", None) in _MISSING_TABLE_CODES:
+            raise _TableMissing() from None
+        raise
     stale_before = now - timedelta(minutes=STALE_PROCESSING_MINUTES)
     items = []
     for row in res.data or []:
@@ -103,6 +139,9 @@ def read_unmatched(now: datetime) -> list[dict]:
             "content": row.get("content") if row.get("order_code") else None,
             "stuck": outcome == "processing" and received is not None and received < stale_before,
         })
+    statuses = _order_statuses(sorted({i["order_id"] for i in items if i["order_id"]}))
+    for item in items:
+        item["order_status"] = statuses.get(item["order_id"]) if item["order_id"] else None
     return items
 
 
@@ -112,8 +151,11 @@ async def list_bank_webhook_events(outcome: Literal["unmatched"] = Query("unmatc
     await require_admin(authorization)
     try:
         items = await asyncio.to_thread(read_unmatched, datetime.now(timezone.utc))
-    except Exception as exc:  # noqa: BLE001 — missing table (mig 320 not applied) or read failure
+    except _TableMissing:
+        logger.info("[bank-webhook] bank_webhook_events not there (mig 320 not applied)")
+        raise _missing_table() from None
+    except Exception as exc:  # noqa: BLE001 — any other read failure: 500, never an empty list
         logger.warning("[bank-webhook] unmatched read failed: %s code=%s", type(exc).__name__,
                        getattr(exc, "code", None))
-        raise _unavailable() from None
+        raise _read_failed() from None
     return {"items": items, "window_days": WINDOW_DAYS, "limit": LIMIT}

@@ -15670,6 +15670,8 @@ export interface components {
             rpc_error?: string | null;
             /** Content */
             content?: string | null;
+            /** Order Status */
+            order_status?: string | null;
             /**
              * Stuck
              * @default false

@@ -1,5 +1,5 @@
 """SEPAY-UNMATCHED-ADMIN-1 (mục 319): GET /admin/bank-webhook-events reads the
-webhook log of mục 320 (schema-bank-webhook-events.md v1.1). Route over a fake
+webhook log of mục 320 (schema-bank-webhook-events.md v1.3). Route over a fake
 database; no network, no source reading."""
 
 from __future__ import annotations
@@ -36,7 +36,8 @@ def _event(eid, outcome, *, minutes_ago=10, days_ago=0, amount=1990000, order_co
 @pytest.fixture
 def world(monkeypatch):
     state = {"admin": True}
-    db = FakeDB(tables={"bank_webhook_events": []})
+    db = FakeDB(tables={"bank_webhook_events": [], "enrollment_orders": [
+        {"id": "o1", "status": "transfer_reported"}, {"id": "o2", "status": "confirmed"}]})
     monkeypatch.setattr(mod, "supabase_admin", db)
 
     async def require_admin(authorization):
@@ -77,8 +78,11 @@ def test_lists_unmatched_of_30_days_newest_first_without_confirmed(world):
     assert refused == {
         "id": "e-refused", "received_at": refused["received_at"], "transaction_at": refused["transaction_at"],
         "amount_vnd": 1990000, "order_code": "AVER-9ABCDE", "order_id": "o2", "outcome": "rpc_refused",
-        "rpc_error": "has_open_order", "content": "AVER9ABCDE", "stuck": False,
+        "rpc_error": "has_open_order", "content": "AVER9ABCDE", "stuck": False, "order_status": "confirmed",
     }
+    assert body["items"][2]["order_status"] == "transfer_reported"
+    # No order_id → no order_status, whatever the outcome.
+    assert body["items"][0]["order_status"] is None and body["items"][3]["order_status"] is None
     assert "provider_txn_id" not in str(body)
 
 
@@ -102,27 +106,55 @@ def test_at_most_100_rows(world):
     assert len(items) == 100 and items[0]["id"] == "e0"
 
 
-def test_read_failure_is_503_never_an_empty_list(world):
-    world["db"].broken.add("bank_webhook_events")
-    res = world["client"].get(URL, headers=AUTH)
-    assert res.status_code == 503
-    assert res.json()["detail"]["error_code"] == "bank_events_unavailable"
+def _raising_table(monkeypatch, db, *, table, code):
+    real = db.table
 
-
-@pytest.mark.parametrize("code", ["PGRST205", "42P01"])
-def test_table_not_there_yet_is_503(world, monkeypatch, code):
-    db = world["db"]
-
-    class _Missing:
+    class _Raising:
         def __getattr__(self, _name):
             return lambda *_a, **_k: self
 
         def execute(self):
-            raise APIError({"message": "relation bank_webhook_events does not exist", "code": code})
+            raise APIError({"message": f"{table} failed", "code": code})
 
-    monkeypatch.setattr(db, "table", lambda name: _Missing())
+    monkeypatch.setattr(db, "table", lambda name: _Raising() if name == table else real(name))
+
+
+@pytest.mark.parametrize("code", ["PGRST205", "42P01"])
+def test_only_a_missing_table_is_503_bank_log_unavailable(world, monkeypatch, code):
+    _raising_table(monkeypatch, world["db"], table="bank_webhook_events", code=code)
     res = world["client"].get(URL, headers=AUTH)
-    assert res.status_code == 503 and res.json()["detail"]["error_code"] == "bank_events_unavailable"
+    assert res.status_code == 503
+    assert res.json()["detail"]["error_code"] == "bank_log_unavailable"
+
+
+@pytest.mark.parametrize("code", ["57014", "08006", "PGRST301", None])
+def test_any_other_log_read_failure_is_500_not_503(world, monkeypatch, code):
+    _raising_table(monkeypatch, world["db"], table="bank_webhook_events", code=code)
+    res = world["client"].get(URL, headers=AUTH)
+    assert res.status_code == 500
+    assert res.json()["detail"]["error_code"] == "bank_log_read_failed"
+
+
+def test_a_broken_read_is_500_never_an_empty_list(world):
+    world["db"].broken.add("bank_webhook_events")
+    res = world["client"].get(URL, headers=AUTH)
+    assert res.status_code == 500 and res.json()["detail"]["error_code"] == "bank_log_read_failed"
+
+
+def test_order_status_read_failure_is_500(world):
+    world["db"].tables["bank_webhook_events"] = [_event("e1", "amount_mismatch", order_code="AVER-7K2QXM",
+                                                        order_id="o1")]
+    world["db"].broken.add("enrollment_orders")
+    res = world["client"].get(URL, headers=AUTH)
+    assert res.status_code == 500 and res.json()["detail"]["error_code"] == "bank_log_read_failed"
+
+
+def test_no_order_lookup_when_no_row_has_an_order(world):
+    world["db"].tables["bank_webhook_events"] = [_event("e1", "no_code"), _event("e2", "multi_code")]
+    world["db"].broken.add("enrollment_orders")
+    res = world["client"].get(URL, headers=AUTH)
+    assert res.status_code == 200
+    assert [i["order_status"] for i in res.json()["items"]] == [None, None]
 
 
 def test_only_the_unmatched_view_exists(world):

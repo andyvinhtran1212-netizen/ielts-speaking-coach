@@ -2496,33 +2496,45 @@ describe('AdminEnrollments bank unmatched block', () => {
     amount_vnd: 90000,
     order_code: null,
     order_id: null,
+    order_status: null,
     outcome: 'no_code',
     rpc_error: null,
     content: null,
     stuck: false,
     ...over,
   });
+  const apiError = (status: number, error_code: string) =>
+    Object.assign(new Error('x'), { status, detail: { error_code, message: 'x' } });
 
-  it('lists unmatched money with plain labels; "Mở đơn" opens that order', async () => {
+  it('labels, header counts by order_id, and "Mở đơn" opens an order that is not in the table', async () => {
     bankEventsAnswer = () => Promise.resolve({
       items: [
-        event({ id: 'ev-1', outcome: 'amount_mismatch', order_code: 'AVER-AB12CD', order_id: ORDER_1_ID, content: 'AVER-AB12CD chuyen tien' }),
-        event({ id: 'ev-2', outcome: 'no_code' }),
-        event({ id: 'ev-3', outcome: 'processing', stuck: true }),
+        event({ id: 'ev-1', received_at: '2026-12-19T05:00:00Z', outcome: 'amount_mismatch',
+          order_code: 'AVER-EF34GH', order_id: ORDER_2_ID, order_status: 'needs_info', content: 'AVER-EF34GH chuyen tien' }),
+        event({ id: 'ev-2', received_at: '2026-12-19T04:00:00Z', outcome: 'multi_code' }),
+        event({ id: 'ev-3', received_at: '2026-12-19T03:00:00Z', outcome: 'processing', stuck: true }),
+        event({ id: 'ev-4', received_at: '2026-12-19T06:00:00Z', outcome: 'rpc_refused', rpc_error: 'already_confirmed',
+          order_code: 'AVER-AB12CD', order_id: ORDER_1_ID, order_status: 'confirmed' }),
       ],
     });
     render(<AdminEnrollments />);
     const block = await screen.findByTestId('bank-unmatched');
-    expect(await within(block).findByText('Số tiền khác học phí')).toBeTruthy();
-    expect(within(block).getByText('Không thấy mã đơn')).toBeTruthy();
+    const heading = await within(block).findByRole('heading', { name: /Tiền vào chưa khớp \(30 ngày\)/ });
+    await waitFor(() => expect(heading.textContent).toContain('1 cần xử lý · 2 không có đơn'));
+    expect(within(block).getByText('Số tiền khác học phí')).toBeTruthy();
+    expect(within(block).getByText('Có nhiều mã đơn')).toBeTruthy();
     expect(within(block).getByText('Chưa xử lý xong')).toBeTruthy();
-    expect(within(block).getByText(/Nội dung: AVER-AB12CD chuyen tien/)).toBeTruthy();
-    const open = within(block).getAllByRole('button', { name: 'Mở đơn' });
-    expect(open).toHaveLength(1);
-    fireEvent.click(open[0]);
-    await waitFor(() => {
-      expect(api.getWith.mock.calls.some(([path]) => String(path).startsWith(`/admin/enrollment-orders/${ORDER_1_ID}`))).toBe(true);
-    });
+    expect(within(block).getByText(/Nội dung: AVER-EF34GH chuyen tien/)).toBeTruthy();
+    // The settled row (order confirmed) is last even though it is the newest.
+    const items = within(block).getAllByRole('listitem');
+    expect(items[items.length - 1].textContent).toContain('Hệ thống từ chối xác nhận');
+    expect(items[items.length - 1].className).toContain('eo-bank__row--settled');
+
+    // ORDER_2 (needs_info) is not in the "Đã báo chuyển" table that is showing.
+    expect(screen.queryByRole('button', { name: 'AVER-EF34GH' })).toBeNull();
+    fireEvent.click(within(items[0]).getByRole('button', { name: 'Mở đơn' }));
+    const panel = await screen.findByRole('region', { name: 'Chi tiết đơn đăng ký' });
+    await waitFor(() => expect(panel.textContent).toContain('AVER-EF34GH'));
   });
 
   it('says so when nothing is unmatched', async () => {
@@ -2532,21 +2544,33 @@ describe('AdminEnrollments bank unmatched block', () => {
     expect(within(block).queryByRole('list')).toBeNull();
   });
 
-  it('a read failure shows an alert, not an empty list, and can reload', async () => {
+  it('503 bank_log_unavailable hides the block; the orders table still shows', async () => {
+    bankEventsAnswer = () => Promise.reject(apiError(503, 'bank_log_unavailable'));
+    render(<AdminEnrollments />);
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('bank-unmatched')).toBeNull());
+  });
+
+  it.each([
+    ['500', () => apiError(500, 'bank_log_read_failed')],
+    ['503 without the code', () => apiError(503, 'service_unavailable')],
+  ])('%s: the block shows its own error with "Thử lại", never "0", and the table still shows', async (_n, make) => {
     let calls = 0;
     bankEventsAnswer = () => {
       calls += 1;
       return calls === 1
-        ? Promise.reject(Object.assign(new Error('503'), { status: 503 }))
-        : Promise.resolve({ items: [event({ id: 'ev-9', outcome: 'multi_code' })] });
+        ? Promise.reject(make())
+        : Promise.resolve({ items: [event({ id: 'ev-9', outcome: 'account_mismatch' })] });
     };
     render(<AdminEnrollments />);
     const block = await screen.findByTestId('bank-unmatched');
     const alert = await within(block).findByRole('alert');
     expect(alert.textContent).toContain('Chưa đọc được nhật ký tiền vào.');
     expect(within(block).queryByText('Không có tiền vào chưa khớp.')).toBeNull();
-    fireEvent.click(within(block).getByRole('button', { name: 'Tải lại nhật ký' }));
-    expect(await within(block).findByText('Có nhiều mã đơn')).toBeTruthy();
+    expect(block.textContent).not.toContain('cần xử lý');
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    fireEvent.click(within(block).getByRole('button', { name: 'Thử lại đọc nhật ký tiền vào' }));
+    expect(await within(block).findByText('Sai tài khoản nhận')).toBeTruthy();
+    expect(within(block).getByRole('heading').textContent).toContain('0 cần xử lý · 1 không có đơn');
   });
 });
-

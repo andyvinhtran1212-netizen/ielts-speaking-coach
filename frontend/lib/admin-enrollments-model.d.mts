@@ -152,6 +152,7 @@ export type AdminBankEvent = {
   rpc_error?: string | null;
   content?: string | null;
   stuck?: boolean;
+  order_status?: string | null;
 };
 export type BankEventRow = {
   id: string;
@@ -161,6 +162,9 @@ export type BankEventRow = {
   at: string;
   orderCode: string | null;
   orderId: string | null;
+  orderStatus: string | null;
+  orderStatusText: string | null;
+  settled: boolean;
   rpcError: string | null;
   content: string | null;
 };
@@ -168,3 +172,5 @@ export const BANK_OUTCOME_LABELS: Readonly<Record<string, string>>;
 export const BANK_STUCK_LABEL: string;
 export function bankOutcomeLabel(item: AdminBankEvent | null | undefined): string;
 export function bankEventRows(items: unknown): BankEventRow[];
+export function bankUnmatchedCounts(rows: readonly BankEventRow[]): { needAction: number; noOrder: number };
+export function bankReadFailure(caught: unknown): 'hidden' | 'error';

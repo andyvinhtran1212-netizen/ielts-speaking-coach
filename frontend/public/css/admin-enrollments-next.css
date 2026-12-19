@@ -298,3 +298,12 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
 .eo-bank__error {
   margin: 0;
 }
+
+.eo-bank__counts {
+  font-weight: var(--av-fw-regular);
+}
+
+/* The linked order is now confirmed or cancelled: settled, kept for reference. */
+.eo-bank__row--settled {
+  opacity: 0.6;
+}

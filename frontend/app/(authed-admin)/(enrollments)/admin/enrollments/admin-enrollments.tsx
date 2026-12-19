@@ -21,6 +21,8 @@ import {
   adminOrderErrorText,
   adminOrdersQuery,
   bankEventRows,
+  bankReadFailure,
+  bankUnmatchedCounts,
   belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
@@ -136,6 +138,7 @@ export function AdminEnrollments() {
   const [detailError, setDetailError] = useState<Banner | null>(null);
 
   const [pageBanner, setPageBanner] = useState<Banner | null>(null);
+  const [bankReload, setBankReload] = useState(0);
 
   const [dialogKind, setDialogKind] = useState<ActionDialogKind>(null);
   const [dialogOrder, setDialogOrder] = useState<AdminOrderDetail | null>(null);
@@ -579,6 +582,8 @@ export function AdminEnrollments() {
       successText?: string,
       opts: { preserveBanner?: boolean } = {},
     ): Promise<LoadDetailResult> => {
+      // The bank block reads order_status: re-read it after every order action.
+      setBankReload((n) => n + 1);
       const rSeq = ++refreshSeqRef.current;
       if (successText) {
         enqueueConfirmedBanner(successText);
@@ -1059,7 +1064,16 @@ export function AdminEnrollments() {
         }
       />
 
-      <BankUnmatched ready={apiReady} onOpenOrder={selectOrder} />
+      <BankUnmatched
+        ready={apiReady}
+        reloadKey={bankReload}
+        onOpenOrder={selectOrder}
+        onFindCode={(code) => {
+          setSearchInput(code);
+          setSearchError(null);
+          setAppliedSearch(code);
+        }}
+      />
 
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
@@ -1594,34 +1608,66 @@ export function AdminEnrollments() {
 // SEPAY-UNMATCHED-ADMIN-1 (mục 319): transfers the SePay webhook could not
 // confirm by itself, for manual handling. Read only. A failed read shows its
 // own sentence, never an empty table.
-function BankUnmatched({ ready, onOpenOrder }: { ready: boolean; onOpenOrder: (orderId: string) => void }) {
+function BankUnmatched({
+  ready,
+  reloadKey,
+  onOpenOrder,
+  onFindCode,
+}: {
+  ready: boolean;
+  reloadKey: number;
+  onOpenOrder: (orderId: string) => void;
+  onFindCode: (orderCode: string) => void;
+}) {
   const [rows, setRows] = useState<BankEventRow[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [reload, setReload] = useState(0);
+  const [failure, setFailure] = useState<'hidden' | 'error' | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    setFailed(false);
-    setRows(null);
     getUnmatchedBankEvents(controller.signal)
       .then((items) => {
-        if (!controller.signal.aborted) setRows(bankEventRows(items));
+        if (controller.signal.aborted) return;
+        setFailure(null);
+        setRows(bankEventRows(items));
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+      .catch((caught) => {
+        if (controller.signal.aborted) return;
+        setRows(null);
+        setFailure(bankReadFailure(caught));
       });
     return () => controller.abort();
-  }, [ready, reload]);
+  }, [ready, reloadKey, retry]);
 
+  // 503 bank_log_unavailable: no log table on this environment yet.
+  if (failure === 'hidden') return null;
+
+  const counts = rows ? bankUnmatchedCounts(rows) : null;
   return (
-    <section className="eo-bank" aria-label="Tiền vào chưa khớp (30 ngày)" data-testid="bank-unmatched">
-      <h2 className="eo-bank__title">Tiền vào chưa khớp (30 ngày)</h2>
-      {failed ? (
+    <section className="eo-bank" aria-labelledby="eo-bank-title" data-testid="bank-unmatched">
+      <h2 className="eo-bank__title" id="eo-bank-title">
+        Tiền vào chưa khớp (30 ngày)
+        {counts && failure === null ? (
+          <span className="eo-bank__counts">
+            {' · '}{counts.needAction} cần xử lý · {counts.noOrder} không có đơn
+          </span>
+        ) : null}
+      </h2>
+      {failure === 'error' ? (
         <p role="alert" className="eo-bank__error">
           Chưa đọc được nhật ký tiền vào.{' '}
-          <button type="button" className="adm-btn-secondary eo-compact-action" onClick={() => setReload((n) => n + 1)}>
-            Tải lại nhật ký
+          <button
+            type="button"
+            className="adm-btn-secondary eo-compact-action"
+            aria-label="Thử lại đọc nhật ký tiền vào"
+            onClick={() => {
+              setFailure(null);
+              setRows(null);
+              setRetry((n) => n + 1);
+            }}
+          >
+            Thử lại
           </button>
         </p>
       ) : rows === null ? (
@@ -1631,7 +1677,7 @@ function BankUnmatched({ ready, onOpenOrder }: { ready: boolean; onOpenOrder: (o
       ) : (
         <ul className="eo-bank__list">
           {rows.map((row) => (
-            <li key={row.id} className="eo-bank__row">
+            <li key={row.id} className={row.settled ? 'eo-bank__row eo-bank__row--settled' : 'eo-bank__row'}>
               <div className="eo-events__meta">
                 <strong className={row.stuck ? 'eo-bank__stuck' : undefined}>{row.label}</strong>
                 <span>{row.at}</span>
@@ -1640,6 +1686,7 @@ function BankUnmatched({ ready, onOpenOrder }: { ready: boolean; onOpenOrder: (o
                 {row.amount}
                 {row.orderCode ? ` · ${row.orderCode}` : ''}
                 {row.rpcError ? ` · ${row.rpcError}` : ''}
+                {row.orderStatusText ? ` · Đơn: ${row.orderStatusText}` : ''}
               </div>
               {row.content ? <div className="eo-sub">Nội dung: {row.content}</div> : null}
               {row.orderId ? (
@@ -1649,6 +1696,14 @@ function BankUnmatched({ ready, onOpenOrder }: { ready: boolean; onOpenOrder: (o
                   onClick={() => onOpenOrder(row.orderId as string)}
                 >
                   Mở đơn
+                </button>
+              ) : row.orderCode ? (
+                <button
+                  type="button"
+                  className="adm-btn-secondary eo-compact-action"
+                  onClick={() => onFindCode(row.orderCode as string)}
+                >
+                  Tìm mã đơn
                 </button>
               ) : null}
             </li>
