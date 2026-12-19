@@ -470,8 +470,9 @@ function AnalysisCardsEditor({
   );
 }
 
-type AnalysisFormField = { key: string; label: string };
+type AnalysisFormField = { key: string; label: string; kind: 'text' | 'list' };
 type AnalysisReadOnlyField = { key: string; label: string };
+type AnalysisListRow = { id: number; text: string; removed: boolean };
 
 function readOnlyText(value: unknown): string {
   if (value == null) return '—';
@@ -488,8 +489,14 @@ function readOnlyText(value: unknown): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
-// WR-GRADE-SENTENCE-STRUCTURE-FORM-1: a section that is one object gets a form
-// for its text fields; computed keys are shown read-only and saved back as is.
+let analysisListRowSeq = 0;
+function toListRows(lines: unknown): AnalysisListRow[] {
+  return (Array.isArray(lines) ? lines : []).map((text) => ({ id: ++analysisListRowSeq, text: String(text), removed: false }));
+}
+
+// WR-GRADE-SENTENCE-STRUCTURE-FORM-1 / WR-GRADE-RECURRING-FORM-1: a section
+// that is one object gets a form for its text fields and line lists; computed
+// keys are shown read-only and saved back as is.
 function AnalysisFormEditor({
   sectionKey,
   value,
@@ -507,17 +514,31 @@ function AnalysisFormEditor({
 }) {
   const config = ANALYSIS_FORM_SECTIONS[sectionKey as keyof typeof ANALYSIS_FORM_SECTIONS];
   const fields = analysisFormFields(sectionKey, value) as AnalysisFormField[];
-  const initial = useMemo(() => analysisFormValues(sectionKey, value) as Record<string, string>, [sectionKey, value]);
-  const [values, setValues] = useState<Record<string, string>>(initial);
+  const initial = useMemo(() => analysisFormValues(sectionKey, value) as Record<string, string | string[]>, [sectionKey, value]);
+  const [texts, setTexts] = useState<Record<string, string>>(() => Object.fromEntries(
+    fields.filter((field) => field.kind !== 'list').map((field) => [field.key, String(initial[field.key] ?? '')]),
+  ));
+  const [lists, setLists] = useState<Record<string, AnalysisListRow[]>>(() => Object.fromEntries(
+    fields.filter((field) => field.kind === 'list').map((field) => [field.key, toListRows(initial[field.key])]),
+  ));
   const [error, setError] = useState('');
-  const dirty = fields.some((field) => (values[field.key] ?? '') !== (initial[field.key] ?? ''));
+  const patch = (): Record<string, string | string[]> => ({
+    ...texts,
+    ...Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.filter((row) => !row.removed).map((row) => row.text)])),
+  });
+  const dirty = JSON.stringify(patch()) !== JSON.stringify(Object.fromEntries(fields.map((field) => [field.key, initial[field.key]])))
+    || Object.values(lists).some((rows) => rows.some((row) => row.removed));
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
   const resolve = () => {
-    const result = applyAnalysisFormEdit(sectionKey, value, values);
+    const result = applyAnalysisFormEdit(sectionKey, value, patch());
     if (!result.ok) { setError(result.error); return null; }
     setError('');
     return { next: result.value };
+  };
+  const updateRows = (key: string, update: (rows: AnalysisListRow[]) => AnalysisListRow[]) => {
+    setError('');
+    setLists((current) => ({ ...current, [key]: update(current[key] || []) }));
   };
   const record = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   return (
@@ -527,20 +548,44 @@ function AnalysisFormEditor({
         <button type="button" className="mistake-json-link" onClick={() => { const resolved = resolve(); if (resolved) onSwitchJson(resolved.next); }}>Sửa JSON</button>
       </div>
       <div className="mistake-edit-fields analysis-form-fields">
-        {fields.map((field) => (
+        {fields.map((field) => (field.kind === 'list' ? (
+          <fieldset className="mistake-edit-field analysis-form-list" key={field.key}>
+            <legend>{field.label}</legend>
+            {(lists[field.key] || []).map((row, index) => (row.removed ? (
+              <div className="mistake-edit-undo" key={row.id}>
+                <span>Đã bỏ dòng{row.text.trim() ? `: "${row.text.trim()}"` : ''}</span>
+                <button type="button" className="btn" onClick={() => updateRows(field.key, (rows) => rows.map((item) => (item.id === row.id ? { ...item, removed: false } : item)))}>Hoàn tác</button>
+              </div>
+            ) : (
+              <div className="analysis-form-list__row" key={row.id}>
+                <input
+                  type="text"
+                  aria-label={`${field.label} dòng ${index + 1}`}
+                  value={row.text}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    updateRows(field.key, (rows) => rows.map((item) => (item.id === row.id ? { ...item, text: next } : item)));
+                  }}
+                />
+                <button type="button" className="btn btn-warn" aria-label={`Bỏ dòng ${index + 1}: ${field.label}`} onClick={() => updateRows(field.key, (rows) => rows.map((item) => (item.id === row.id ? { ...item, removed: true } : item)))}>Bỏ</button>
+              </div>
+            )))}
+            <button type="button" className="btn" onClick={() => updateRows(field.key, (rows) => [...rows, { id: ++analysisListRowSeq, text: '', removed: false }])}>+ Thêm dòng: {field.label}</button>
+          </fieldset>
+        ) : (
           <label className="mistake-edit-field" key={field.key}>
             <span>{field.label}</span>
             <textarea
               rows={3}
-              value={values[field.key] ?? ''}
+              value={texts[field.key] ?? ''}
               onChange={(event) => {
                 const next = event.target.value;
                 setError('');
-                setValues((current) => ({ ...current, [field.key]: next }));
+                setTexts((current) => ({ ...current, [field.key]: next }));
               }}
             />
           </label>
-        ))}
+        )))}
         {((config?.readOnly || []) as readonly AnalysisReadOnlyField[]).filter((field) => record[field.key] !== undefined).map((field) => (
           <p className="mistake-explanation analysis-form-readonly" key={field.key}>
             <strong>{field.label}:</strong> {readOnlyText(record[field.key])}
