@@ -54,7 +54,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'hoan-tien',
         q: 'Hoàn tiền thế nào?',
-        a: 'Trong 7 ngày kể từ ngày đơn được xác nhận, nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc chính sách này. Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…), chưa cần gửi số tài khoản. Chi tiết xem Điều khoản, mục Hoàn tiền.',
+        a: 'Trong 7 ngày kể từ ngày đơn được xác nhận, nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc chính sách này. Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…); đừng gửi số tài khoản trong yêu cầu đầu tiên. Chi tiết xem Điều khoản, mục Hoàn tiền.',
         link: 'Đọc mục Hoàn tiền',
         href: '/terms#hoan-tien',
       },
