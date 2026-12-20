@@ -418,7 +418,39 @@ it('RENEW-CREDITS-USABLE-FROM-1: credits_upcoming banner prints VN usable date, 
   expect(screen.queryByText(/Lượt của kỳ mới/)).toBeNull();
 });
 
-it('first_day renders the learning layout from the server state (FR-019)', async () => {
+it('first_day renders the FirstDay block with primary CTA to next_lesson.href, while learning keeps NextLesson (FR-019, TODAY-FIRST-DAY-1)', async () => {
+  const lesson = {
+    title: 'Bốn tiêu chí chấm Writing',
+    href: '/course/learn/W1/B01',
+    course_name: 'Writing for IELTS',
+    stage_no: 1,
+    lesson_no: 1,
+    lesson_count: 24,
+    video_seconds: 720,
+    practice_items: 3,
+    resume_seconds: 0,
+  };
+
+  const firstDayView = mount(payload({ state: 'first_day', next_lesson: lesson }));
+  expect(await screen.findByRole('heading', { name: 'Chào Minh Anh. Hôm nay bạn có 1 việc.' })).toBeTruthy();
+  const firstBlock = screen.getByRole('region', { name: 'Bài đầu tiên' });
+  expect(within(firstBlock).getByText('Khoá Writing for IELTS đã mở.')).toBeTruthy();
+  expect(within(firstBlock).getByText('Chặng 1 · Bài 1 trên 24')).toBeTruthy();
+  expect(within(firstBlock).getByText('Bốn tiêu chí chấm Writing')).toBeTruthy();
+  expect(within(firstBlock).getByText('Video 12 phút · 3 câu luyện')).toBeTruthy();
+  const startLink = within(firstBlock).getByRole('link', { name: 'Bắt đầu bài 1' });
+  expect(startLink.getAttribute('href')).toBe('/course/learn/W1/B01');
+  expect(within(firstBlock).getByRole('link', { name: 'Xem cả lộ trình' }).getAttribute('href')).toBe('/course');
+  expect(screen.queryByRole('region', { name: 'Bài tiếp theo trong lộ trình' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Chưa có bài nào được giao' })).toBeNull();
+  firstDayView.unmount();
+
+  const learningView = mount(payload({ state: 'learning', next_lesson: lesson }));
+  const nextBlock = await screen.findByRole('region', { name: 'Bài tiếp theo trong lộ trình' });
+  expect(within(nextBlock).getByRole('link', { name: 'Bắt đầu bài' }).getAttribute('href')).toBe('/course/learn/W1/B01');
+  expect(screen.queryByRole('region', { name: 'Bài đầu tiên' })).toBeNull();
+  learningView.unmount();
+
   mount(payload({ state: 'first_day' }));
   expect(await screen.findByRole('heading', { name: 'Hôm nay không có bài đến hạn.' })).toBeTruthy();
 });

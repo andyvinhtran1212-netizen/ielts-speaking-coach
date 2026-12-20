@@ -1,10 +1,13 @@
 // EXAMDRILL-0073 T001 (G08-T20): Quick Check in the practice room behind the
 // 'drill' flag. Real QuizPlayer, engine and outbox; only transport, auth and
 // navigation are synthetic.
+import { createRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuizPlayer } from '@/app/(authed-quiz-player)/quiz/quiz-player';
+import { QuizRoom } from '@/app/(authed-quiz-player)/quiz/quiz-room';
+import { type ReviewVocabBankController, useReviewVocabBank } from '@/lib/use-review-vocab-bank';
 import wire from '../fixtures/grammar-native-public-wire.json';
 
 const scope = vi.hoisted(() => ({ params: new URLSearchParams(), user: { id: 'learner-a' } as { id: string } | null, status: 'signed-in' }));
@@ -440,7 +443,11 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       if (url.endsWith('/resume')) return resume;
       return bankRead(url);
     });
-    apiMock.post = bankPost;
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
 
     render(<QuizPlayer />);
     await answerShown();
@@ -451,12 +458,17 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
     fireEvent.click(saveBtn);
 
     await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
-    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'alpha',
-      definition_vi: 'chữ cái đầu tiên',
-      context_sentence: 'Alpha particles move fast.',
-      category: 'topic',
-    });
+    expect(bankPost).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'alpha',
+        definition_vi: 'chữ cái đầu tiên',
+        context_sentence: 'Alpha particles move fast.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
   });
 
   it('hides save button in selectedCard Dialog when vocab bank stats fail (403)', async () => {
@@ -498,7 +510,11 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       if (url.endsWith('/resume')) return resume;
       return bankRead(url);
     });
-    apiMock.post = bankPost;
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
 
     const view = render(<QuizPlayer />);
     fireEvent.click(await screen.findByRole('button', { name: 'first' }));
@@ -508,12 +524,17 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
     const saveBtn = await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
     fireEvent.click(saveBtn);
     await within(dialog).findByRole('button', { name: 'Đã lưu vào sổ từ: alpha' });
-    expect(bankPost).toHaveBeenCalledWith('/api/vocabulary/bank/', {
-      headword: 'alpha',
-      definition_vi: 'chữ cái đầu tiên',
-      context_sentence: 'Alpha particles move fast.',
-      category: 'topic',
-    });
+    expect(bankPost).toHaveBeenCalledWith(
+      '/api/vocabulary/bank/',
+      {
+        headword: 'alpha',
+        definition_vi: 'chữ cái đầu tiên',
+        context_sentence: 'Alpha particles move fast.',
+        category: 'topic',
+      },
+      undefined,
+      expect.objectContaining({ assertSessionOwner: expect.any(Function) }),
+    );
 
     view.unmount();
     apiMock.getWith = vi.fn(async (url: string) => {
@@ -532,5 +553,177 @@ describe('K-D52-S036: Vocab Bank save button in QuizRoom selectedCard Dialog', (
       expect.objectContaining({ noRedirect: true }),
     ));
     expect(within(deniedDialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+  });
+
+  it('hides QuizRoom save button on first signed-out render while retaining ownerKey, and prevents retained saveWord even after same-user re-sign-in', async () => {
+    bankRead = vi.fn(async () => vocabBankPayload());
+    const bankPost = vi.fn(async () => ({
+      id: 'bank-alpha',
+      headword: 'alpha',
+      context_sentence: 'Alpha particles move fast.',
+      already_saved: false,
+    }));
+    const apiMock = (window as any).api;
+    apiMock.getWith = vi.fn(async (url: string) => {
+      if (url === '/api/vocabulary/bank/stats') return { total: 0 };
+      if (url === '/api/vocabulary/bank/') return [];
+      if (url.endsWith('/resume')) return resume;
+      return bankRead(url);
+    });
+    const basePostWith = apiMock.postWith;
+    apiMock.postWith = vi.fn(async (url: string, body: unknown, hdrs?: unknown, opts?: unknown) => {
+      if (url === '/api/vocabulary/bank/') return bankPost(url, body, hdrs, opts);
+      return basePostWith(url, body, hdrs, opts);
+    });
+
+    // 1. Full QuizPlayer integration: signed-in -> signed-out keeps QuizRoom mounted via retained ownerKey,
+    //    passes live vocabOwnerKey=null so save button hides immediately, and reloads on same-user re-sign-in.
+    const view = render(<QuizPlayer />);
+    await answerShown();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nhanh thẻ từ' }));
+
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+
+    const statsCallsBeforeSignOut = apiMock.getWith.mock.calls.filter(([u]: [string]) => u === '/api/vocabulary/bank/stats').length;
+    scope.status = 'signed-out';
+    scope.user = null;
+    view.rerender(<QuizPlayer />);
+
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(within(dialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+    expect(apiMock.getWith.mock.calls.filter(([u]: [string]) => u === '/api/vocabulary/bank/stats')).toHaveLength(statsCallsBeforeSignOut);
+
+    scope.status = 'signed-in';
+    scope.user = { id: 'learner-a' };
+    view.rerender(<QuizPlayer />);
+    await within(dialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    view.unmount();
+
+    // 2. Direct QuizRoom + live vocabOwnerKey probe: proves save button hides on the EXACT first
+    //    signed-out render (before effects) and retained saveWord returns { stale: true } with 0 postWith
+    //    calls while signed out and even after same-user ('learner-a') re-sign-in.
+    const payload = vocabBankPayload();
+    const renderStates: Array<{ bank: ReviewVocabBankController | null; domHasSaveDuringRender?: boolean }> = [];
+    let latestBank: ReviewVocabBankController | null = null;
+    const noop = () => {};
+    const asyncNoop = async () => {};
+
+    function RoomWithVocabProbe({ vocabOwnerKey }: { vocabOwnerKey: string | null }) {
+      const bank = useReviewVocabBank(true, vocabOwnerKey);
+      latestBank = bank;
+      renderStates.push({ bank });
+      return (
+        <QuizRoom
+          phase="play"
+          ownerKey="learner-a"
+          vocabOwnerKey={vocabOwnerKey}
+          sessionKey="session-1"
+          message=""
+          retryable={true}
+          bank={payload}
+          area={{
+            active: 'vocabulary',
+            grammar: false,
+            backHref: '/quiz',
+            backLabel: 'Quay lại',
+            lessonBackHref: null,
+            lessonBackLabel: '',
+            statsHref: '/vocabulary',
+            progressPrefix: 'Đã thuộc ',
+            masteredNoun: 'Từ đã thuộc',
+            hardestNoun: 'Từ hay sai',
+          }}
+          question={payload.questions[0]}
+          itemKey="alpha"
+          answerOrder={[0, 1, 2]}
+          options={payload.questions[0].options}
+          feedback={{
+            correct: true,
+            value: 0,
+            correctText: 'first',
+            explain: 'Check meaning.',
+            articleUrl: null,
+            cardKey: 'alpha',
+          }}
+          textAnswer=""
+          questionNo={1}
+          progress={{ mastered: 0, total: 2, remaining: 2 }}
+          result={null}
+          reviewRows={[]}
+          review={false}
+          masteryRetained={false}
+          saveUnconfirmed={false}
+          saveStatus={{ state: 'idle' }}
+          pending={0}
+          session="active"
+          startBusy={false}
+          resetBusy={false}
+          instruction="Chọn đáp án đúng"
+          renderText={(value) => <span>{String(value ?? '')}</span>}
+          formatDuration={(seconds) => `${seconds}s`}
+          stringList={() => []}
+          onText={noop}
+          onAnswer={noop}
+          onTextEnter={noop}
+          onNext={noop}
+          onReopen={noop}
+          onContinueLegacy={noop}
+          onReview={noop}
+          onReset={asyncNoop}
+          flush={async () => ({ unsaved: 0 })}
+          nextButtonRef={createRef<HTMLButtonElement>()}
+          reopenButtonRef={createRef<HTMLButtonElement>()}
+          textInputRef={createRef<HTMLInputElement>()}
+          promptRef={createRef<HTMLParagraphElement>()}
+          summaryHeadingRef={createRef<HTMLHeadingElement>()}
+        />
+      );
+    }
+
+    const roomView = render(<RoomWithVocabProbe vocabOwnerKey="learner-a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem nhanh thẻ từ' }));
+    const roomDialog = await screen.findByRole('dialog');
+    await within(roomDialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    await waitFor(() => expect(latestBank).not.toBeNull());
+    const epoch1Bank = latestBank!;
+
+    const firstSignedOutRenderIndex = renderStates.length;
+    roomView.rerender(<RoomWithVocabProbe vocabOwnerKey={null} />);
+    expect(renderStates[firstSignedOutRenderIndex]?.bank).toBeNull();
+    expect(latestBank).toBeNull();
+    expect(within(roomDialog).queryByRole('button', { name: /Lưu từ|sổ từ/ })).toBeNull();
+
+    const whileSignedOut = await epoch1Bank.saveWord({
+      headword: 'alpha',
+      definitionVi: 'chữ cái đầu tiên',
+      contextSentence: 'Alpha particles move fast.',
+    });
+    expect(whileSignedOut.stale).toBe(true);
+    expect(bankPost).toHaveBeenCalledTimes(0);
+
+    // Same-user re-sign-in creates a new epoch; retained epoch-1 saveWord remains permanently stale.
+    roomView.rerender(<RoomWithVocabProbe vocabOwnerKey="learner-a" />);
+    await within(roomDialog).findByRole('button', { name: 'Lưu từ kèm câu gốc: alpha' });
+    await waitFor(() => expect(latestBank).not.toBeNull());
+    expect(latestBank!.sessionKey).not.toBe(epoch1Bank.sessionKey);
+
+    const afterReSignIn = await epoch1Bank.saveWord({
+      headword: 'alpha',
+      definitionVi: 'chữ cái đầu tiên',
+      contextSentence: 'Alpha particles move fast.',
+    });
+    expect(afterReSignIn.stale).toBe(true);
+    expect(bankPost).toHaveBeenCalledTimes(0);
+
+    const activeSave = await latestBank!.saveWord({
+      headword: 'alpha',
+      definitionVi: 'chữ cái đầu tiên',
+      contextSentence: 'Alpha particles move fast.',
+    });
+    expect(activeSave.stale).toBeFalsy();
+    expect(activeSave.id).toBe('bank-alpha');
+    expect(bankPost).toHaveBeenCalledTimes(1);
+    roomView.unmount();
   });
 });
