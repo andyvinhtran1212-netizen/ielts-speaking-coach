@@ -9,7 +9,9 @@ import {
   confirmNotes,
   errorCode,
   formFromProduct,
+  isDefinitiveRefusal,
   isStale,
+  patchApplied,
   productRows,
 } from '../lib/admin-course-products-model.mjs';
 
@@ -161,5 +163,27 @@ describe('productRows and errorCode', () => {
     });
     assert.equal(errorCode(e), 'product_archived');
     assert.equal(errorCode(new Error('x')), null);
+  });
+});
+
+describe('patchApplied / isDefinitiveRefusal (reply lost after PATCH)', () => {
+  it('matches the stored form of every sent value', () => {
+    const p = product();
+    const body = { title: ' IELTS 7 ', features: ['writing', 'speaking', 'writing'], tuition_vnd: 4_000_000,
+      presentation: { ...p.presentation, level_to: '7.0', level_from: null } };
+    const stored = product({ title: 'IELTS 7', features: ['speaking', 'writing'], tuition_vnd: 4_000_000,
+      presentation: { level_to: '7.0', author: p.presentation.author, faq: p.presentation.faq } });
+    assert.equal(patchApplied(body, stored), true);
+    assert.equal(patchApplied(body, product()), false);
+    assert.equal(patchApplied({ short_title: null }, product({ short_title: null })), true);
+    assert.equal(patchApplied({ expected_open_on: '2027-01-05' }, product({ expected_open_on: '2027-01-05' })), true);
+    assert.equal(patchApplied(body, null), false);
+  });
+
+  it('only a 4xx is a definitive refusal', () => {
+    assert.equal(isDefinitiveRefusal({ status: 422 }), true);
+    assert.equal(isDefinitiveRefusal({ status: 409 }), true);
+    assert.equal(isDefinitiveRefusal({ status: 503 }), false);
+    assert.equal(isDefinitiveRefusal(new TypeError('Failed to fetch')), false);
   });
 });

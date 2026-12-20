@@ -30,7 +30,9 @@ import {
   confirmNotes,
   errorCode,
   formFromProduct,
+  isDefinitiveRefusal,
   isStale,
+  patchApplied,
   statusLabel,
   type ConfirmNote,
   type ProductChange,
@@ -41,6 +43,7 @@ import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 type Banner = { kind: 'success' | 'warning' | 'error'; text: string } | null;
 type Confirm = { body: ProductPatchBody; changes: ProductChange[]; notes: ConfirmNote[] };
 
+const UNCONFIRMED_TEXT = 'Chưa xác nhận đã lưu: không đọc được bản trên máy chủ. Bấm Tải lại để xem khoá đang có trước khi sửa tiếp.';
 const STALE_TEXT = 'Dữ liệu khoá vừa đổi ở nơi khác nên chưa lưu. Bấm Tải lại để xem bản mới rồi sửa lại.';
 
 function messageOf(caught: unknown, fallback: string) {
@@ -59,26 +62,32 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  // A write whose outcome is unknown (reply lost and the re-read failed):
+  // no further write until a fresh read shows what the server holds.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const sequence = useRef(0);
   const formRef = useRef<HTMLFormElement>(null);
 
-  const load = useCallback(async () => {
+  // → the product as the server holds it now (null when it does not exist),
+  // or undefined when the read failed.
+  const load = useCallback(async (): Promise<AdminCourseProduct | null | undefined> => {
     const seq = ++sequence.current;
     setLoadError(null);
     try {
       const fresh = await fetchCourseProduct(productId);
-      if (seq !== sequence.current) return false;
+      if (seq !== sequence.current) return undefined;
       setMissing(!fresh);
       setProduct(fresh);
       setForm(fresh ? formFromProduct(fresh) : null);
       setErrors({});
       setStale(false);
-      return true;
+      setUnconfirmed(false);
+      return fresh;
     } catch (caught) {
-      if (seq !== sequence.current) return false;
+      if (seq !== sequence.current) return undefined;
       console.warn('[admin-course-edit] load failed', caught);
       setLoadError(messageOf(caught, 'Chưa tải được khoá.'));
-      return false;
+      return undefined;
     }
   }, [productId]);
 
@@ -112,7 +121,7 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
 
   const review = (event: FormEvent) => {
     event.preventDefault();
-    if (!product || !form || archived) return;
+    if (!product || !form || archived || unconfirmed) return;
     setBanner(null);
     setSavedAt(null);
     const result = buildPatch(product, form);
@@ -142,6 +151,11 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
         setBanner({ kind: 'error', text: STALE_TEXT });
         return;
       }
+      const stamp = () => {
+        const at = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+        setSavedAt(at);
+        return at;
+      };
       try {
         await patchCourseProduct(productId, confirm.body);
       } catch (caught) {
@@ -151,23 +165,54 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
           await load();
           return;
         }
-        // 422 (value_required, CHECK) and others: the server's sentence as it is.
-        setConfirmError(messageOf(caught, 'Chưa lưu được khoá.'));
+        if (isDefinitiveRefusal(caught)) {
+          // 422 (value_required, CHECK) and other refusals: nothing was written;
+          // the server's sentence as it is.
+          setConfirmError(messageOf(caught, 'Chưa lưu được khoá.'));
+          return;
+        }
+        // Network error or 5xx after the PATCH left: the row may already be
+        // updated (the server writes before it re-reads for the reply). Read
+        // what is live instead of offering a blind retry.
+        console.warn('[admin-course-edit] patch outcome unknown', caught);
+        setConfirm(null);
+        const live = await load();
+        if (live === undefined) {
+          setUnconfirmed(true);
+          setBanner({ kind: 'error', text: UNCONFIRMED_TEXT });
+        } else if (live && patchApplied(confirm.body, live)) {
+          setBanner({ kind: 'success', text: `Đã lưu khoá lúc ${stamp()} (máy chủ trả lời lỗi nhưng bản trên máy chủ đã có thay đổi).` });
+        } else {
+          setBanner({ kind: 'error', text: 'Chưa lưu được khoá. Trang đã tải lại bản đang có trên máy chủ; kiểm tra rồi sửa lại nếu cần.' });
+        }
         return;
       }
       setConfirm(null);
       const fresh = await load();
-      const at = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-      setSavedAt(at);
-      setBanner(fresh ? { kind: 'success', text: `Đã lưu khoá lúc ${at}.` }
-        : { kind: 'warning', text: 'Đã lưu khoá, nhưng chưa tải lại được bản mới; bấm Tải lại.' });
+      const at = stamp();
+      if (fresh === undefined) {
+        setUnconfirmed(true);
+        setBanner({ kind: 'warning', text: `Đã lưu khoá lúc ${at}, nhưng chưa tải lại được bản mới. Bấm Tải lại trước khi sửa tiếp.` });
+      } else {
+        setBanner({ kind: 'success', text: `Đã lưu khoá lúc ${at}.` });
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  // The Tải lại buttons: a failed read keeps the page as it was and says so;
+  // an unconfirmed write stays blocked until a read succeeds.
+  const reload = async () => {
+    setBanner(null);
+    const fresh = await load();
+    if (fresh === undefined) {
+      setBanner({ kind: 'error', text: unconfirmed ? UNCONFIRMED_TEXT : 'Chưa tải lại được khoá. Thử lại sau ít phút.' });
+    }
+  };
+
   const err = (key: string) => (errors[key] ? <span className="acd-inline-error" role="alert">{errors[key]}</span> : null);
-  const readOnly = archived || busy;
+  const readOnly = archived || busy || unconfirmed;
   const featureSet = useMemo(() => new Set(form?.features ?? []), [form]);
 
   if (loadError && !product) {
@@ -205,12 +250,12 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
           </p>
         </div>
         <div className="cr-header__actions">
-          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => { setBanner(null); void load(); }}>Tải lại</button>
+          <button className="adm-btn-secondary" type="button" disabled={busy} onClick={() => void reload()}>Tải lại</button>
         </div>
       </header>
 
-      <StatusBanner banner={banner} action={stale ? (
-        <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => { setBanner(null); void load(); }}>Tải lại</button>
+      <StatusBanner banner={banner} action={stale || unconfirmed ? (
+        <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void reload()}>Tải lại</button>
       ) : undefined} />
       {archived ? (
         <p className="cr-warning" role="status">Khoá đã lưu trữ: chỉ xem, không sửa được.</p>
@@ -292,7 +337,7 @@ export function AdminCourseEdit({ productId }: { productId: string }) {
 
         {archived ? null : (
           <div className="ck-actions">
-            <button className="adm-btn-primary" type="submit" disabled={busy}>Lưu thay đổi</button>
+            <button className="adm-btn-primary" type="submit" disabled={busy || unconfirmed}>Lưu thay đổi</button>
             {savedAt ? <span className="ck-note" role="status">Đã lưu lúc {savedAt}</span> : null}
           </div>
         )}

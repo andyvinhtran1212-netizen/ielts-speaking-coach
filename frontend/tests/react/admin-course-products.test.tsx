@@ -188,6 +188,63 @@ describe('AdminCourseEdit', () => {
     expect(api.patch).not.toHaveBeenCalled();
   });
 
+  it('PATCH reply lost after the update committed: re-reads, shows the server values, no second PATCH', async () => {
+    api.patch.mockImplementationOnce((path: string, body: Product) => {
+      server = server.map((p) => (p.id === P1 ? { ...p, ...body, updated_at: '2026-12-20T03:00:00Z' } : p));
+      return Promise.reject(new TypeError('Failed to fetch'));
+    });
+    await openEdit();
+    fireEvent.change(input('Học phí'), { target: { value: '4000000' } });
+    fireEvent.change(input('Trạng thái'), { target: { value: 'open' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lưu' }));
+    expect(await screen.findByText(/^Đã lưu khoá lúc \d{2}:\d{2} \(máy chủ trả lời lỗi/)).toBeTruthy();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(input('Học phí').value).toBe('4000000');
+    expect((input('Trạng thái') as unknown as HTMLSelectElement).value).toBe('open');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a 5xx that wrote nothing: re-reads and says it was not saved, form on the server values', async () => {
+    api.patch.mockRejectedValueOnce(httpError(503, { error_code: 'orders_unavailable', message: 'Máy chủ bận.' }));
+    await openEdit();
+    fireEvent.change(input('Học phí'), { target: { value: '4000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lưu' }));
+    expect(await screen.findByText(/^Chưa lưu được khoá\. Trang đã tải lại bản đang có/)).toBeTruthy();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(input('Học phí').value).toBe('3500000');
+  });
+
+  it('reply lost and the re-read fails too: "Chưa xác nhận đã lưu", no write until a fresh read', async () => {
+    await openEdit();
+    api.patch.mockImplementationOnce((path: string, body: Product) => {
+      server = server.map((p) => (p.id === P1 ? { ...p, ...body } : p));
+      api.getWith.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      return Promise.reject(new TypeError('Failed to fetch'));
+    });
+    fireEvent.change(input('Học phí'), { target: { value: '4000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lưu' }));
+    expect(await screen.findByText(/^Chưa xác nhận đã lưu/)).toBeTruthy();
+    const save = screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    expect(input('Học phí').matches(':disabled')).toBe(true);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tải lại' })[0]);
+    await waitFor(() => expect(input('Học phí').value).toBe('4000000'));
+    expect((screen.getByRole('button', { name: 'Lưu thay đổi' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(api.patch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed Tải lại is shown next to the form, not hidden', async () => {
+    await openEdit();
+    api.getWith.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Tải lại' })[0]);
+    expect(await screen.findByText('Chưa tải lại được khoá. Thử lại sau ít phút.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'IELTS 6.5 Online' })).toBeTruthy();
+  });
+
   it('an untouched form does not call the server', async () => {
     await openEdit();
     fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));

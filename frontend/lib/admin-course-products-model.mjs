@@ -279,3 +279,32 @@ export function errorCode(caught) {
   const detail = caught && typeof caught === 'object' ? caught.detail : null;
   return detail && typeof detail === 'object' && typeof detail.error_code === 'string' ? detail.error_code : null;
 }
+
+// How the server stores a sent value (`_product_row`): trimmed text, sorted
+// unique features, presentation without null keys, a date as YYYY-MM-DD.
+function stored(key, value) {
+  if (value === null || value === undefined) return null;
+  if (key === 'features') return [...new Set(value)].sort();
+  if (key === 'presentation') {
+    return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== null && v !== undefined).sort(([a], [b]) => a.localeCompare(b)));
+  }
+  if (key === 'expected_open_on') return String(value).slice(0, 10);
+  if (typeof value === 'string') return value.trim();
+  return value;
+}
+
+/**
+ * After a PATCH whose answer was lost (network error, 5xx): did the server
+ * row end up with every value that was sent? Used to tell "saved, the reply
+ * was lost" from "not saved" without sending a second PATCH.
+ */
+export function patchApplied(body, current) {
+  if (!current) return false;
+  return Object.entries(body ?? {}).every(([key, value]) => JSON.stringify(stored(key, value)) === JSON.stringify(stored(key, current[key])));
+}
+
+/** True for an HTTP refusal the server decided (4xx): the write did not happen. */
+export function isDefinitiveRefusal(caught) {
+  const status = caught && typeof caught === 'object' ? Number(caught.status) : NaN;
+  return Number.isFinite(status) && status >= 400 && status < 500;
+}

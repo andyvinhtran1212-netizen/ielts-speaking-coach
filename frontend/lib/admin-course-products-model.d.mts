@@ -57,3 +57,5 @@ export type ConfirmNote = { kind: 'warning' | 'info'; text: string };
 export declare function confirmNotes(product: AdminCourseProduct, body: ProductPatchBody): ConfirmNote[];
 export declare function isStale(loaded: AdminCourseProduct | null, current: AdminCourseProduct | null): boolean;
 export declare function errorCode(caught: unknown): string | null;
+export declare function patchApplied(body: ProductPatchBody, current: AdminCourseProduct | null): boolean;
+export declare function isDefinitiveRefusal(caught: unknown): boolean;
