@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   SpeakingFullTestController,
+  createSpeakingRetryKeptReporter,
 } from '../public/js/speaking-full-test-controller.mjs';
 import { SpeakingSubmissionController } from '../public/js/speaking-submission-controller.mjs';
 
@@ -635,5 +636,147 @@ describe('Next Speaking Full Test integration', () => {
     );
     assert.match(PRACTICE, /_setFullTestCompletionPhase\('legacy-upload-error'\)/);
     assert.match(PRACTICE, /if \(info\) info\.style\.display = 'none'/);
+  });
+});
+
+describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating reporter', () => {
+  test('(e) invokes onRetryKept once on reject, skips on success, and skips after destroy', async () => {
+    const events = [];
+    let shouldFail = true;
+    let releaseInflight;
+    const err410 = Object.assign(new Error('expired'), { status: 410, code: 'session_expired' });
+    const { controller } = makeController({
+      submit: ({ questionId }) => {
+        if (questionId === 'q-inflight') {
+          return new Promise((_resolve, reject) => { releaseInflight = () => reject(err410); });
+        }
+        return shouldFail ? Promise.reject(err410) : Promise.resolve({ response_id: 'r-ok' });
+      },
+      onRetryKept: (payload) => events.push(payload),
+    });
+    controller.restore({ ownerId: 'user-a', currentSessionId: 'p1' });
+
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-fail', blob: {}, part: 1 }));
+    assert.equal(events.length, 1);
+    assert.equal(events[0].sessionId, 'p1');
+    assert.equal(events[0].questionId, 'q-fail');
+    assert.equal(events[0].part, 1);
+    assert.equal(events[0].error, err410);
+
+    shouldFail = false;
+    await controller.submitAnswer({ sessionId: 'p1', questionId: 'q-ok', blob: {}, part: 1 });
+    assert.equal(events.length, 1);
+
+    const inflight = controller.submitAnswer({ sessionId: 'p1', questionId: 'q-inflight', blob: {}, part: 2 });
+    await Promise.resolve();
+    controller.destroy();
+    releaseInflight();
+    await assert.rejects(inflight);
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-after', blob: {}, part: 3 }));
+    assert.equal(events.length, 1);
+  });
+
+  test('createSpeakingRetryKeptReporter deduplicates per session:question, enforces 6-key extra, and swallows reporter errors', () => {
+    const calls = [];
+    const reportRetryKept = createSpeakingRetryKeptReporter({
+      surface: 'full_test',
+      mode: 'test_full',
+      getReporter: () => (msg, extra, options) => calls.push({ msg, extra, options }),
+    });
+
+    reportRetryKept({
+      sessionId: 'ft-1',
+      questionId: 'q-1',
+      part: 2,
+      error: Object.assign(new Error('gone'), { status: 410, detail: { code: 'session_expired' } }),
+    });
+    reportRetryKept({
+      sessionId: 'ft-1',
+      questionId: 'q-1',
+      part: 2,
+      error: new Error('retry failed again'),
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].msg, 'speaking upload kept for retry');
+    assert.deepEqual(calls[0].options, { dedupeKey: 'speaking_upload_retry_kept:full_test:ft-1:q-1' });
+    assert.deepEqual(Object.keys(calls[0].extra).sort(), [
+      'code', 'mode', 'part', 'status', 'surface', 'type',
+    ]);
+    assert.deepEqual(calls[0].extra, {
+      type: 'speaking_upload_retry_kept',
+      surface: 'full_test',
+      part: 2,
+      mode: 'test_full',
+      status: 410,
+      code: 'session_expired',
+    });
+
+    reportRetryKept({
+      sessionId: 'ft-1',
+      questionId: 'q-2',
+      part: 2,
+      error: new Error('second question failed'),
+    });
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].options, { dedupeKey: 'speaking_upload_retry_kept:full_test:ft-1:q-2' });
+
+    const throwingReporter = createSpeakingRetryKeptReporter({
+      getReporter: () => () => { throw new Error('telemetry broke'); },
+    });
+    assert.doesNotThrow(() => throwingReporter({ sessionId: 'ft-2', questionId: 'q-2', error: new Error('net') }));
+  });
+
+  test('audio_too_short skips onRetryKept and reporter without poisoning seen, coerces non-string code to null, and retryFailed retains part', async () => {
+    const reports = [];
+    let reporterAvailable = false;
+    const reportRetryKept = createSpeakingRetryKeptReporter({
+      surface: 'full_test',
+      mode: 'test_full',
+      getReporter: () => (reporterAvailable ? (msg, extra) => reports.push({ msg, extra }) : null),
+    });
+
+    const tooShortTop = Object.assign(new Error('short'), { status: 422, code: 'audio_too_short' });
+    const tooShortDetail = Object.assign(new Error('short'), { status: 422, detail: { code: 'audio_too_short' } });
+    const badCodeObj = Object.assign(new Error('weird'), { status: 500, detail: { code: { nested: true } } });
+    const events = [];
+
+    const { controller } = makeController({
+      submit: ({ questionId }) => {
+        if (questionId === 'q-short') return Promise.reject(tooShortTop);
+        if (questionId === 'q-short-detail') return Promise.reject(tooShortDetail);
+        return Promise.reject(badCodeObj);
+      },
+      onRetryKept: (payload) => {
+        events.push(payload);
+        reportRetryKept(payload);
+      },
+    });
+    controller.restore({ ownerId: 'user-a', currentSessionId: 'p1' });
+
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-short', blob: {}, part: 2 }));
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-short-detail', blob: {}, part: 2 }));
+    assert.equal(events.length, 0);
+
+    reporterAvailable = true;
+    reportRetryKept({ sessionId: 'p1', questionId: 'q-retry-part', part: 2, error: tooShortTop });
+    reportRetryKept({ sessionId: 'p1', questionId: 'q-retry-part', part: 2, error: tooShortDetail });
+    assert.equal(reports.length, 0);
+
+    reporterAvailable = false;
+    await assert.rejects(controller.submitAnswer({ sessionId: 'p1', questionId: 'q-retry-part', blob: {}, part: 3 }));
+    assert.equal(events.length, 1);
+    assert.equal(reports.length, 0);
+
+    reporterAvailable = true;
+    await assert.rejects(controller.retryFailed());
+    assert.equal(reports.length, 1);
+    assert.deepEqual(reports[0].extra, {
+      type: 'speaking_upload_retry_kept',
+      surface: 'full_test',
+      part: 3,
+      mode: 'test_full',
+      status: 500,
+      code: null,
+    });
   });
 });

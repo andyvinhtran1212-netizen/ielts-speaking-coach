@@ -67,6 +67,63 @@ function acceptedFinalizePayload(payload, sessionIds) {
   return sessionIds.every((id) => returned.includes(id));
 }
 
+function isAudioTooShortError(error) {
+  return Boolean(
+    error
+    && (error.code === 'audio_too_short' || (error.detail && error.detail.code === 'audio_too_short')),
+  );
+}
+
+/**
+ * @param {{
+ *   surface?: string,
+ *   mode?: string | null,
+ *   getReporter?: (() => ((message: string, extra: Record<string, unknown>, options?: { dedupeKey?: string }) => void) | null | undefined) | null,
+ *   reportedKeys?: Set<string> | null,
+ * }} [options]
+ */
+export function createSpeakingRetryKeptReporter({
+  surface = 'full_test',
+  mode = 'test_full',
+  getReporter = null,
+  reportedKeys = null,
+} = {}) {
+  const seen = reportedKeys instanceof Set ? reportedKeys : new Set();
+  return function reportRetryKept({
+    sessionId,
+    questionId,
+    part = null,
+    error = null,
+  } = {}) {
+    try {
+      if (isAudioTooShortError(error)) return;
+      const key = `${cleanId(sessionId)}:${cleanId(questionId)}`;
+      if (seen.has(key)) return;
+      const reportError = typeof getReporter === 'function' ? getReporter() : null;
+      if (typeof reportError !== 'function') return;
+      seen.add(key);
+      const detail = error && error.detail;
+      const status = error && typeof error.status === 'number' && Number.isFinite(error.status)
+        ? error.status
+        : null;
+      const rawCode = error && (error.code || (detail && detail.code));
+      const code = typeof rawCode === 'string' && rawCode.trim()
+        ? rawCode.trim().slice(0, 64)
+        : null;
+      reportError('speaking upload kept for retry', {
+        type: 'speaking_upload_retry_kept',
+        surface,
+        part: part ?? null,
+        mode: mode ?? null,
+        status,
+        code,
+      }, { dedupeKey: `speaking_upload_retry_kept:${surface}:${key}` });
+    } catch {
+      // Telemetry must never break the retry flow.
+    }
+  };
+}
+
 export class SpeakingFullTestController {
   constructor(environment = {}) {
     this.storage = Object.prototype.hasOwnProperty.call(environment, 'storage')
@@ -75,6 +132,9 @@ export class SpeakingFullTestController {
     this.submit = environment.submit;
     this.finalize = environment.finalize;
     this.getSession = environment.getSession;
+    this.onRetryKept = typeof environment.onRetryKept === 'function'
+      ? environment.onRetryKept
+      : null;
     this.submissionSettleMs = Number.isFinite(environment.submissionSettleMs)
       ? Math.max(1, environment.submissionSettleMs)
       : DEFAULT_SUBMISSION_SETTLE_MS;
@@ -209,7 +269,7 @@ export class SpeakingFullTestController {
     return Array.from(this.confirmed.get(cleanId(sessionId)) || []);
   }
 
-  submitAnswer({ sessionId, questionId, blob, priorResponseId = null } = {}) {
+  submitAnswer({ sessionId, questionId, blob, priorResponseId = null, part = null } = {}) {
     if (this.disposed) return Promise.reject(this.#disposedError());
     if (this.finalizing) {
       return Promise.reject(new SpeakingFullTestError(
@@ -231,6 +291,7 @@ export class SpeakingFullTestController {
     if (existing && existing.blob === blob) return existing.promise;
 
     const item = { sessionId: sid, questionId: qid, blob, priorResponseId };
+    const entryPart = part ?? null;
     const run = () => Promise.resolve()
       .then(() => {
         if (this.disposed) throw this.#disposedError();
@@ -253,7 +314,21 @@ export class SpeakingFullTestController {
         return result;
       })
       .catch((error) => {
-        if (!this.disposed) this.retryable.set(key, { ...item, error });
+        if (!this.disposed) {
+          this.retryable.set(key, { ...item, part: entryPart, error });
+          if (!isAudioTooShortError(error)) {
+            try {
+              this.onRetryKept?.({
+                sessionId: sid,
+                questionId: qid,
+                part: entryPart,
+                error,
+              });
+            } catch {
+              // Telemetry must never break retry retention.
+            }
+          }
+        }
         throw error;
       });
     // A duplicate caller for the same Blob shares one mutation. A genuinely
