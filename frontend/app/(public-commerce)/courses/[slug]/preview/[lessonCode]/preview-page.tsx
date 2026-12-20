@@ -12,13 +12,26 @@ import { Button } from '@/components/ui/button';
 import { VideoPlayer } from '@/components/ui/video-player';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchPreviewLearnerHref } from '@/lib/commerce-client';
-import type { PreviewLesson } from '@/lib/commerce-types';
+import { courseRowLabel, enrollHref, formatVnd } from '@/lib/commerce-model.mjs';
+import type { CourseDetail, PreviewLesson } from '@/lib/commerce-types';
+import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
+import { stageHeading } from '@/lib/course-label.mjs';
 import { renderLessonBody } from '@/lib/lesson-body';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './preview-page.module.css';
 
-export function PreviewPage({ slug, lessonCode, lesson }: { slug: string; lessonCode: string; lesson: PreviewLesson }) {
+export function PreviewPage({
+  slug,
+  lessonCode,
+  lesson,
+  course = null,
+}: {
+  slug: string;
+  lessonCode: string;
+  lesson: PreviewLesson;
+  course?: CourseDetail | null;
+}) {
   const { status, user } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
   const courseHref = coursesHref(slug, { fallback: '/courses' }) ?? '/courses';
@@ -38,13 +51,22 @@ export function PreviewPage({ slug, lessonCode, lesson }: { slug: string; lesson
   }, [accountId, slug, lessonCode]);
 
   const { video } = lesson;
-  const stage = lesson.stage.title
-    ? `${lesson.stage.stage_no ? `Chặng ${lesson.stage.stage_no} · ` : ''}${lesson.stage.title}`
+  // A stage without a title shows no stage line (unchanged).
+  const stage = lesson.stage.title?.trim() ? stageHeading(lesson.stage.stage_no, lesson.stage.title) : null;
+  const courseCrumbLabel = course?.title?.trim() ? course.title.trim() : 'Khoá học này';
+  const isGuest = status === 'signed-out';
+  const courseOpen = course?.status === 'open';
+  const guestCanEnroll = isGuest && courseOpen;
+  const baseEnrollLabel = accessActionLabel('can_enroll') ?? COURSE_ACCESS_ACTIONS.enroll;
+  const feeText = courseOpen ? formatVnd(course?.tuition_vnd) : null;
+  const enrollLabel = feeText ? `${baseEnrollLabel} · ${feeText}` : baseEnrollLabel;
+  const nonOpenLabel = course && !courseOpen
+    ? courseRowLabel({ status: course.status, viewer: null })
     : null;
 
   return (
     <div className={styles.main}>
-      <Breadcrumb items={[{ label: 'Khoá học', href: '/courses' }, { label: 'Khoá học này', href: courseHref }, { label: 'Học thử' }]} />
+      <Breadcrumb items={[{ label: 'Khoá học', href: '/courses' }, { label: courseCrumbLabel, href: courseHref }, { label: 'Học thử' }]} />
       <header className={styles.header}>
         <p className={styles.kicker}>Bài học thử</p>
         {stage ? <p className={styles.stage}>{stage}</p> : null}
@@ -64,9 +86,17 @@ export function PreviewPage({ slug, lessonCode, lesson }: { slug: string; lesson
       {html ? <article className={styles.body} dangerouslySetInnerHTML={{ __html: html }} /> : null}
 
       <aside className={styles.cta} aria-label="Học tiếp khoá này">
+        {nonOpenLabel ? <span className={styles.ctaStatus}>{nonOpenLabel}</span> : null}
         <p className={styles.ctaText}>Đây là bài học thử. Xem chương trình và cách đăng ký ở trang khoá học.</p>
         <div className={styles.ctaLink}>
-          <Button variant="primary" href={courseHref}>Xem khoá học</Button>
+          {guestCanEnroll ? (
+            <>
+              <Button variant="primary" href={enrollHref(slug, false)}>{enrollLabel}</Button>
+              <Button variant="secondary" href={courseHref}>Xem khoá học</Button>
+            </>
+          ) : (
+            <Button variant="primary" href={courseHref}>Xem khoá học</Button>
+          )}
         </div>
       </aside>
     </div>

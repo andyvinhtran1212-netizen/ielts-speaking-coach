@@ -13,6 +13,7 @@ import { notFound } from 'next/navigation';
 
 import { getCourse } from '@/lib/commerce-api';
 import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
+import { getSiteInfo } from '@/lib/site-info';
 
 import { EnrollPage } from './enroll-page';
 
@@ -38,6 +39,6 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 }
 
 export default async function CourseEnrollPage({ params }: Params) {
-  const course = await courseOr404(params);
-  return <EnrollPage course={course} />;
+  const [course, site] = await Promise.all([courseOr404(params), getSiteInfo()]);
+  return <EnrollPage course={course} ordersOpen={site.orders_open} />;
 }

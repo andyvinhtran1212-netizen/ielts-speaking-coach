@@ -7,7 +7,8 @@ before it draws a form:
 
     {"contact": {"email", "phone", "zalo", "reply_hours"},
      "enroll": {"office_hours", "confirm_sla", "escalate_after"},
-     "login_code_enabled": bool, "enroll_prelearn_chapter1": bool}
+     "login_code_enabled": bool, "enroll_prelearn_chapter1": bool,
+     "orders_open": bool | null}
 
 Every text comes from an env setting; an empty or blank setting is ``null``
 so the page hides that line instead of printing a placeholder. The two flags
@@ -28,7 +29,7 @@ from fastapi import APIRouter, Response
 from pydantic import BaseModel
 
 from config import settings
-from services import runtime_flags
+from services import enrollment_orders, runtime_flags
 
 router = APIRouter(tags=["public"])
 
@@ -58,6 +59,7 @@ class SiteInfo(BaseModel):
     enroll: SiteEnroll
     login_code_enabled: bool
     enroll_prelearn_chapter1: bool
+    orders_open: Optional[bool] = None
 
 
 def _text(value: object) -> Optional[str]:
@@ -72,6 +74,21 @@ def _flag(key: str) -> bool:
         return runtime_flags.is_enabled(key, default=False, on_error=False) is True
     except Exception:  # noqa: BLE001 — any failure keeps the feature off
         return False
+
+
+def orders_open_state() -> Optional[bool]:
+    """Whether new course enrollment orders are currently accepted (D-269).
+
+    Uses ``orders_enabled()`` directly (never ``_flag``, which turns a DB lookup
+    outage into ``False`` and would falsely display "Tạm dừng nhận đơn").
+    """
+    try:
+        enabled = enrollment_orders.orders_enabled()
+        return bool(enabled and enrollment_orders.enrollment_config().ready)
+    except enrollment_orders.OrdersUnavailable:
+        return None
+    except Exception:  # noqa: BLE001 — lookup failure stays unknown (null)
+        return None
 
 
 def build_site_info() -> dict:
@@ -89,6 +106,7 @@ def build_site_info() -> dict:
         },
         "login_code_enabled": _flag(LOGIN_CODE_FLAG),
         "enroll_prelearn_chapter1": _flag(PRELEARN_FLAG),
+        "orders_open": orders_open_state(),
     }
 
 

@@ -1,0 +1,272 @@
+/* Quản lý đơn đăng ký /admin/enrollments (D-221 / ADMIN-ENROLLMENT-ORDERS-1). v1 tokens only. */
+.eo-shell {
+  width: min(1280px, calc(100vw - 328px));
+  margin: 0 auto;
+  padding: var(--av-space-2) var(--av-space-2) var(--av-space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-4);
+  min-width: 0;
+}
+aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100vw - 136px)); }
+.av-admin-frame-v2 .eo-shell { width: min(1280px, 100%); }
+@media (max-width: 900px) { .eo-shell { width: 100%; } }
+
+.eo-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--av-space-4);
+  flex-wrap: wrap;
+}
+.eo-header h1 { margin: 0; font-size: var(--av-fs-2xl); }
+.eo-header__sub {
+  margin: var(--av-space-1) 0 0;
+  color: var(--av-text-secondary);
+  font-size: var(--av-fs-sm);
+}
+
+.eo-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+}
+.eo-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  padding: var(--av-space-2) var(--av-space-3);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-pill);
+  background: var(--av-surface-card);
+  color: var(--av-text-secondary);
+  font-size: var(--av-fs-sm);
+  cursor: pointer;
+}
+.eo-tab.is-active {
+  border-color: var(--av-primary);
+  color: var(--av-text-primary);
+  font-weight: var(--av-fw-semibold);
+  background: color-mix(in srgb, var(--av-primary) 12%, var(--av-surface-card));
+}
+.eo-tab__count {
+  padding: 0 7px;
+  border-radius: var(--av-radius-pill);
+  background: var(--av-surface-sunken);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+}
+
+.eo-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+  align-items: flex-end;
+}
+.eo-search__field { flex: 1 1 280px; min-width: 0; }
+.eo-search__field input { width: 100%; }
+
+.eo-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: var(--av-space-4);
+  align-items: start;
+}
+@media (max-width: 1024px) {
+  .eo-workspace { grid-template-columns: 1fr; }
+}
+
+.eo-panel {
+  padding: var(--av-space-4);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-3);
+  min-width: 0;
+}
+.eo-panel h2,
+.eo-panel h3 {
+  margin: 0;
+  font-size: var(--av-fs-base);
+}
+
+.eo-table-scroll { overflow-x: auto; }
+.eo-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--av-fs-sm);
+}
+.eo-table th,
+.eo-table td {
+  padding: var(--av-space-2);
+  border-bottom: 1px solid var(--av-border-default);
+  text-align: left;
+  vertical-align: top;
+}
+.eo-table th {
+  color: var(--av-text-muted);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  white-space: nowrap;
+}
+.eo-table tr.is-selected {
+  background: color-mix(in srgb, var(--av-primary) 10%, transparent);
+}
+.eo-order-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--av-primary);
+  font: inherit;
+  font-weight: var(--av-fw-semibold);
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.eo-sub {
+  display: block;
+  color: var(--av-text-muted);
+  font-size: var(--av-fs-xs);
+  overflow-wrap: anywhere;
+}
+
+.eo-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--av-radius-pill);
+  border: 1px solid var(--av-border-default);
+  font-size: var(--av-fs-xs);
+  font-weight: var(--av-fw-semibold);
+  white-space: nowrap;
+}
+.eo-badge--warn {
+  color: var(--av-warning);
+  border-color: color-mix(in srgb, var(--av-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--av-warning) 12%, transparent);
+}
+.eo-badge--ok {
+  color: var(--av-success);
+  border-color: color-mix(in srgb, var(--av-success) 45%, transparent);
+  background: color-mix(in srgb, var(--av-success) 12%, transparent);
+}
+.eo-badge--err {
+  color: var(--av-error);
+  border-color: color-mix(in srgb, var(--av-error) 45%, transparent);
+  background: var(--av-error-soft);
+}
+
+.eo-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--av-space-3);
+  font-size: var(--av-fs-sm);
+  color: var(--av-text-secondary);
+}
+
+.eo-warning {
+  padding: var(--av-space-3);
+  border-radius: var(--av-radius-md);
+  border: 1px solid color-mix(in srgb, var(--av-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--av-warning) 12%, transparent);
+  color: var(--av-text-primary);
+  font-size: var(--av-fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.eo-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av-space-3);
+  font-size: var(--av-fs-sm);
+}
+@media (max-width: 640px) {
+  .eo-facts { grid-template-columns: 1fr; }
+}
+.eo-facts dt {
+  color: var(--av-text-muted);
+  font-size: var(--av-fs-xs);
+}
+.eo-facts dd {
+  margin: 2px 0 0;
+  color: var(--av-text-primary);
+  overflow-wrap: anywhere;
+}
+.eo-facts dd.eo-learner-note { white-space: pre-wrap; }
+
+.eo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+}
+
+.eo-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-2);
+  font-size: var(--av-fs-sm);
+}
+.eo-events li {
+  padding: var(--av-space-2) var(--av-space-3);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+  overflow-wrap: anywhere;
+}
+.eo-events__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--av-space-2);
+  justify-content: space-between;
+  font-size: var(--av-fs-xs);
+  color: var(--av-text-muted);
+}
+
+.eo-check {
+  display: flex;
+  align-items: center;
+  gap: var(--av-space-2);
+  font-size: var(--av-fs-sm);
+}
+
+.eo-muted {
+  color: var(--av-text-muted);
+  font-size: var(--av-fs-sm);
+  margin: 0;
+}
+
+/* ADMIN-ORDERS-BUTTON-CLASS-1 (D-319): compact row/detail buttons. Two-class
+   selectors out-rank the single-class .adm-btn-* rules in admin-components.css. */
+.eo-compact-action.adm-btn-primary,
+.eo-compact-action.adm-btn-secondary,
+.eo-compact-action.adm-btn-danger {
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-3);
+  font-size: var(--av-fs-sm);
+}
+
+@media (max-width: 640px) {
+  .eo-compact-action.adm-btn-primary,
+  .eo-compact-action.adm-btn-secondary,
+  .eo-compact-action.adm-btn-danger {
+    min-height: 44px;
+  }
+}
+
+/* OPEN-ALERT-WAITING-COUNT-1 (D-332): "Đang chờ mở" status line */
+.eo-open-alerts {
+  display: grid;
+  gap: var(--av-space-2);
+  margin: 0 0 var(--av-space-3);
+}
+
+.eo-open-alerts p {
+  margin: 0;
+}

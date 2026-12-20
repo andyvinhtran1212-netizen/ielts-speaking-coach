@@ -15,6 +15,7 @@ import { Button, PageState } from '@/components/ui';
 import { getCatalog } from '@/lib/commerce-api';
 import type { CourseItem } from '@/lib/commerce-types';
 import { publicCommerceEnabled } from '@/lib/public-commerce.mjs';
+import { getSiteInfo } from '@/lib/site-info';
 
 import { CourseCatalog } from './course-catalog';
 import styles from './courses.module.css';
@@ -28,8 +29,11 @@ export const metadata: Metadata = {
 async function CatalogBody() {
   await connection();
   let items: CourseItem[];
+  let ordersOpen: boolean | null = null;
   try {
-    items = (await getCatalog()).items ?? [];
+    const [catalog, site] = await Promise.all([getCatalog(), getSiteInfo()]);
+    items = catalog.items ?? [];
+    ordersOpen = site.orders_open;
   } catch {
     return (
       <PageState
@@ -40,7 +44,7 @@ async function CatalogBody() {
       />
     );
   }
-  return <CourseCatalog initialItems={items} />;
+  return <CourseCatalog initialItems={items} ordersOpen={ordersOpen} />;
 }
 
 export default function CoursesPage() {
