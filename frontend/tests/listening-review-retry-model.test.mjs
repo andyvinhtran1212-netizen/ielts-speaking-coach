@@ -28,14 +28,18 @@ test('only wrong or blank typed questions are offered', () => {
   assert.deepEqual(review.filter(listeningRetryCandidate).map((item) => item.q_num), [1, 2]);
 });
 
-test('the toggle is hidden on preview, report-only, without an attempt or without a candidate', () => {
-  const data = { attemptId: 'a1', preview: false, scoringPolicy: 'diagnostic', review };
+test('the toggle needs the server owner flag; hidden on preview, report-only, without an attempt or a candidate', () => {
+  const data = { attemptId: 'a1', preview: false, scoringPolicy: 'diagnostic', retryAllowed: true, review };
   assert.equal(listeningRetryOffered(data), true);
   assert.equal(listeningRetryOffered({ ...data, preview: true }), false);
   assert.equal(listeningRetryOffered({ ...data, scoringPolicy: 'report_only' }), false);
   assert.equal(listeningRetryOffered({ ...data, attemptId: null }), false);
   assert.equal(listeningRetryOffered({ ...data, review: [right, mcq, selfCheck] }), false);
   assert.equal(listeningRetryOffered(null), false);
+  // Fails closed: not the owner, or an older payload without the flag.
+  assert.equal(listeningRetryOffered({ ...data, retryAllowed: false }), false);
+  const { retryAllowed: _omitted, ...withoutFlag } = data;
+  assert.equal(listeningRetryOffered(withoutFlag), false);
 });
 
 test('a candidate stays hidden until its one re-try; others never hide; off restores all', () => {

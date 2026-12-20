@@ -22913,6 +22913,11 @@ export interface components {
             /** My Flagged Q Nums */
             my_flagged_q_nums?: number[];
             /**
+             * Retry Allowed
+             * @default false
+             */
+            retry_allowed: boolean;
+            /**
              * Programme Id
              * @default ielts
              */

@@ -328,3 +328,50 @@ def test_check_answer_covers_the_keep_change_branch(answer, ok):
     row = {"q_num": 5, "answer": "blue", "alternatives": [], "template_kind": "keep_change",
            "keep_change_action": "CHANGE", "printed_value": "red"}
     assert grader.check_answer(row, answer) == (ok, [])
+
+
+# ── who is offered the retry toggle (review payload) ─────────────────────────
+
+def _review_as(monkeypatch, *, caller, admin, attempt=None, sealed=False):
+    """GET the review as ``caller``. The review body is stubbed: only the
+    gate and the server-derived ``retry_allowed`` are under test."""
+    attempt = deepcopy(attempt or _ATTEMPT)
+    db = _DB(attempt, _exercises())
+    monkeypatch.setattr(L, "supabase_admin", db)
+    monkeypatch.setattr(L, "_require_auth", AsyncMock(return_value={"id": caller, "email": "c@x"}))
+    monkeypatch.setattr(L, "_is_admin", AsyncMock(return_value=admin))
+    monkeypatch.setattr(L, "_fetch_attempt_or_404", lambda _id, uid: (
+        deepcopy(attempt) if uid == attempt["user_id"] else (_ for _ in ()).throw(HTTPException(404, "Attempt not found"))))
+    monkeypatch.setattr(L, "_mock_sealed", lambda _a: sealed)
+    monkeypatch.setattr("services.mock_correction_service.capture_required_envelope", lambda *_: None)
+    monkeypatch.setattr(L.blackeye, "test_identity", lambda *_a, **_k: {"id": "t-uuid"})
+    monkeypatch.setattr(L.blackeye, "is_blackeye", lambda *_a, **_k: False)
+    monkeypatch.setattr(L.blackeye, "attempt_is_blackeye", lambda *_: False)
+    monkeypatch.setattr(L, "_assemble_listening_review", lambda a, *_x, **_k: {
+        "attempt_id": a["id"], "scoring_policy": a.get("scoring_policy") or "diagnostic", "review": []})
+    monkeypatch.setattr("services.review_notes.my_flagged_q_nums", lambda *_a, **_k: [])
+    return _run(L.get_listening_test_attempt_review(ATTEMPT_ID, authorization="Bearer t"))
+
+
+def test_learner_viewing_their_own_attempt_is_offered_the_retry(monkeypatch):
+    assert _review_as(monkeypatch, caller="U1", admin=False)["retry_allowed"] is True
+
+
+def test_admin_viewing_a_learner_attempt_is_not_offered_the_retry(monkeypatch):
+    """Whatever link the admin used (class console ``from=admin`` or a bare
+    bookmarked URL), the server answers for the attempt, not the URL."""
+    body = _review_as(monkeypatch, caller="ADMIN", admin=True)
+    assert body["attempt_id"] == ATTEMPT_ID
+    assert body["retry_allowed"] is False
+
+
+def test_report_only_and_an_admins_own_sealed_mock_are_not_offered(monkeypatch):
+    report_only = {**_ATTEMPT, "scoring_policy": "report_only"}
+    assert _review_as(monkeypatch, caller="U1", admin=False, attempt=report_only)["retry_allowed"] is False
+    assert _review_as(monkeypatch, caller="U1", admin=True, sealed=True)["retry_allowed"] is False
+    assert _review_as(monkeypatch, caller="U1", admin=True, sealed=False)["retry_allowed"] is True
+
+
+def test_retry_allowed_defaults_closed_in_the_contract():
+    from models.listening_programmes import ListeningAttemptReviewResponse
+    assert ListeningAttemptReviewResponse().retry_allowed is False
