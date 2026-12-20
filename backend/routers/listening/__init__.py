@@ -1759,6 +1759,11 @@ async def get_listening_analytics(
                 "scoring_policy,result_summary"
             )
             .eq("user_id", user_id)
+            # LISTENING-ANALYTICS-SEALED-MOCK-1: self-practice analytics only.
+            # A 4-skill mock's Listening attempt (sitting_id set) is read on the
+            # mock result page, which withholds it while the sitting is sealed;
+            # counting it here leaked its score before release.
+            .is_("sitting_id", "null")
             .order("created_at", desc=True)
             .order("id", desc=True)
         )
