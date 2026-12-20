@@ -185,6 +185,7 @@ export function AccountPage() {
 }
 
 function AccountContent({ email }: { email: string | null }) {
+  const trimmedEmail = typeof email === 'string' && email.trim() ? email.trim() : null;
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [history, setHistory] = useState<History>({ kind: 'idle' });
   const [reload, setReload] = useState(0);
@@ -316,6 +317,7 @@ function AccountContent({ email }: { email: string | null }) {
             ) : (
               <>
                 <p className={styles.muted}>Bạn chưa có khoá online nào.</p>
+                {trimmedEmail ? <p className={styles.muted}>{`Bạn đang đăng nhập bằng ${trimmedEmail}.`}</p> : null}
                 <EmptyOnlineActions />
               </>
             )}

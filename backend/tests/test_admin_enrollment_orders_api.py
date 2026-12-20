@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,6 +13,7 @@ from postgrest.exceptions import APIError
 import main
 from routers import admin_commerce
 from services import enrollment_orders as eo
+from services.learner_email import OPEN_ALERT_SKIPS
 from tests._commerce_fake_db import FakeDB
 from tests.test_enrollment_orders_api import PRODUCT, _order
 
@@ -142,12 +143,25 @@ def test_late_filter_and_counts(client, world):
     assert counts["expired"] == 2 and counts["expired_late_reported"] == 1 and counts["confirmed"] == 0
     assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
     assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert counts["today"] == {
+        "confirmed": 0,
+        "tuition_vnd_sum": 0,
+        "received_vnd_sum": 0,
+        "received_missing": 0,
+        "open": 0,
+    }
+    assert counts["today_lookup_failed"] is False
     assert set(counts) == set(eo.STATUSES) | {
         "expired_late_reported",
         "emails_stuck",
         "emails_stuck_lookup_failed",
         "orders_overdue",
         "orders_overdue_lookup_failed",
+        "today",
+        "today_lookup_failed",
+        "open_alerts_waiting",
+        "open_alerts_unsent_after_open",
+        "open_alerts_lookup_failed",
     }
 
 
@@ -548,3 +562,512 @@ def test_counts_isolated_lookup_failures_keep_other_counts_intact(client, world,
     assert counts2["awaiting_transfer"] == 1
     assert counts2["emails_stuck"] == 0
     assert counts2["emails_stuck_lookup_failed"] is False
+    assert counts2["today"]["open"] == 1
+    assert counts2["today_lookup_failed"] is False
+
+
+def test_counts_today_lookup_failure_isolated(client, world, monkeypatch):
+    monkeypatch.setattr(
+        admin_commerce,
+        "_today_summary",
+        lambda _now, _open: (_ for _ in ()).throw(RuntimeError("today boom")),
+    )
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    counts = res.json()
+    assert counts["today"] is None
+    assert counts["today_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["emails_stuck"] == 0
+    assert counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0
+    assert counts["orders_overdue_lookup_failed"] is False
+
+
+def test_confirmed_date_range_vn_boundaries_implicit_confirmed_and_search(client, world):
+    # Remove the default awaiting_transfer order and populate boundary cases around 2026-12-18 (VN, +07:00).
+    world["db"].tables["enrollment_orders"] = [
+        # 2026-12-17 23:59:59 +07:00 (= 2026-12-17T16:59:59Z) -> excluded before start of 2026-12-18 VN
+        {
+            **_order("AVER-PREV99", status="confirmed"),
+            "id": "10000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-17T16:59:59+00:00",
+            "created_at": "2026-12-17T16:00:00+00:00",
+        },
+        # 2026-12-18 00:00:00 +07:00 (= 2026-12-17T17:00:00Z) -> INCLUDED (exact start boundary)
+        {
+            **_order("AVER-START7", status="confirmed"),
+            "id": "20000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-17T17:00:00+00:00",
+            "created_at": "2026-12-17T17:00:00+00:00",
+        },
+        # 2026-12-18 23:59:59 +07:00 (= 2026-12-18T16:59:59Z) -> INCLUDED (inclusive end-of-day boundary)
+        {
+            **_order("AVER-END999", status="confirmed"),
+            "id": "30000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T23:59:59+07:00",
+            "created_at": "2026-12-18T16:00:00+00:00",
+        },
+        # 2026-12-19 00:00:00 +07:00 (= 2026-12-18T17:00:00Z) -> excluded (start of next VN day)
+        {
+            **_order("AVER-NEXT22", status="confirmed"),
+            "id": "40000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T17:00:00+00:00",
+            "created_at": "2026-12-18T17:00:00+00:00",
+        },
+        # Unconfirmed order inside window -> excluded by implicit status=confirmed
+        {
+            **_order("AVER-UNCNF2", status="awaiting_transfer"),
+            "id": "50000000-2222-3333-4444-555555555555",
+            "confirmed_at": "2026-12-18T05:00:00+00:00",
+            "created_at": "2026-12-18T05:00:00+00:00",
+        },
+    ]
+
+    res = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18", "confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert res.status_code == 200
+    codes = [item["order_code"] for item in res.json()["items"]]
+    assert codes == ["AVER-END999", "AVER-START7"]
+
+    # Explicit status=confirmed is compatible with date range, as is q filter.
+    res_explicit = client.get(
+        "/admin/enrollment-orders",
+        params={
+            "confirmed_from": "2026-12-18",
+            "confirmed_to": "2026-12-18",
+            "status": "confirmed",
+            "q": "averstart7",
+        },
+        headers=AUTH,
+    )
+    assert res_explicit.status_code == 200
+    assert [item["order_code"] for item in res_explicit.json()["items"]] == ["AVER-START7"]
+
+
+def test_confirmed_date_range_validation_422_cases(client, world):
+    # 1) confirmed_from > confirmed_to -> 422
+    r_reversed = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-19", "confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_reversed.status_code == 422
+    assert r_reversed.json()["detail"]["error_code"] == "invalid_date_range"
+
+    # 2) span > 92 days -> 422 (while 92 days is 200)
+    r_92 = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-01-01", "confirmed_to": "2026-04-03"},
+        headers=AUTH,
+    )
+    assert r_92.status_code == 200
+
+    r_93 = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-01-01", "confirmed_to": "2026-04-04"},
+        headers=AUTH,
+    )
+    assert r_93.status_code == 422
+    assert r_93.json()["detail"]["error_code"] == "invalid_date_range"
+
+    # 3) status != 'confirmed' with date range -> 422
+    for bad_status in ("awaiting_transfer", "transfer_reported", "needs_info", "expired", "cancelled"):
+        r_status = client.get(
+            "/admin/enrollment-orders",
+            params={
+                "confirmed_from": "2026-12-18",
+                "confirmed_to": "2026-12-18",
+                "status": bad_status,
+            },
+            headers=AUTH,
+        )
+        assert r_status.status_code == 422, bad_status
+        assert r_status.json()["detail"]["error_code"] == "conflicting_filters"
+
+    # 4) late=true with date range -> 422
+    r_late = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18", "confirmed_to": "2026-12-18", "late": "true"},
+        headers=AUTH,
+    )
+    assert r_late.status_code == 422
+    assert r_late.json()["detail"]["error_code"] == "conflicting_filters"
+
+    # 5) Single-sided date bound -> 422
+    r_half_from = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_from": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_half_from.status_code == 422
+    assert r_half_from.json()["detail"]["error_code"] == "invalid_date_range"
+
+    r_half_to = client.get(
+        "/admin/enrollment-orders",
+        params={"confirmed_to": "2026-12-18"},
+        headers=AUTH,
+    )
+    assert r_half_to.status_code == 422
+    assert r_half_to.json()["detail"]["error_code"] == "invalid_date_range"
+
+
+def test_counts_today_summary_received_missing_open_and_multipage_sum(client, world, monkeypatch):
+    vn_today = datetime.now(timezone.utc).astimezone(admin_commerce.VN_TZ).date()
+    start_vn = datetime.combine(vn_today, time(0, 0, 0), admin_commerce.VN_TZ)
+    end_vn = datetime.combine(vn_today, time(23, 59, 59), admin_commerce.VN_TZ)
+    prev_vn = start_vn - timedelta(seconds=1)
+    next_vn = datetime.combine(vn_today + timedelta(days=1), time(0, 0, 0), admin_commerce.VN_TZ)
+
+    # Force multi-page reading across 5 confirmed orders today (_PAGE=2 -> 3 pages).
+    monkeypatch.setattr(admin_commerce, "_PAGE", 2)
+    world["db"].max_rows = 2
+
+    world["db"].tables["enrollment_orders"] = [
+        # 5 confirmed orders today (VN): 2 have received_vnd=None, 1 has explicit 0, 2 have positive amounts.
+        {
+            **_order("AVER-TDAY01", status="confirmed"),
+            "id": "01000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_990_000,
+            "received_vnd": 1_990_000,
+            "confirmed_at": start_vn.astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY02", status="confirmed"),
+            "id": "02000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_990_000,
+            "received_vnd": None,
+            "confirmed_at": (start_vn + timedelta(hours=3)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY03", status="confirmed"),
+            "id": "03000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 2_500_000,
+            "received_vnd": 2_500_000,
+            "confirmed_at": (start_vn + timedelta(hours=8)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY04", status="confirmed"),
+            "id": "04000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_500_000,
+            "received_vnd": None,
+            "confirmed_at": (start_vn + timedelta(hours=14)).astimezone(timezone.utc).isoformat(),
+        },
+        {
+            **_order("AVER-TDAY05", status="confirmed"),
+            "id": "05000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 1_000_000,
+            "received_vnd": 0,
+            "confirmed_at": end_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Confirmed yesterday at 23:59:59 VN -> excluded from today
+        {
+            **_order("AVER-YEST99", status="confirmed"),
+            "id": "06000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 9_999_999,
+            "received_vnd": 9_999_999,
+            "confirmed_at": prev_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Confirmed tomorrow at 00:00:00 VN -> excluded from today
+        {
+            **_order("AVER-TMRW00", status="confirmed"),
+            "id": "07000000-2222-3333-4444-555555555555",
+            "tuition_vnd": 8_888_888,
+            "received_vnd": 8_888_888,
+            "confirmed_at": next_vn.astimezone(timezone.utc).isoformat(),
+        },
+        # Open orders: awaiting_transfer + transfer_reported + needs_info = 3
+        {
+            **_order("AVER-OPEN01", status="awaiting_transfer"),
+            "id": "08000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-OPEN02", status="transfer_reported"),
+            "id": "09000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-OPEN03", status="needs_info"),
+            "id": "0a000000-2222-3333-4444-555555555555",
+        },
+        # Terminal non-confirmed orders -> excluded from open
+        {
+            **_order("AVER-EXP001", status="expired"),
+            "id": "0b000000-2222-3333-4444-555555555555",
+        },
+        {
+            **_order("AVER-CAN001", status="cancelled"),
+            "id": "0c000000-2222-3333-4444-555555555555",
+        },
+    ]
+
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["today_lookup_failed"] is False
+    assert body["today"] == {
+        "confirmed": 5,
+        "tuition_vnd_sum": 8_980_000,
+        "received_vnd_sum": 4_490_000,
+        "received_missing": 2,
+        "open": 3,
+    }
+    assert body["confirmed"] == 7
+
+
+# ── OPEN-ALERT-WAITING-COUNT-1 (D-332): "Báo cho tôi khi mở" counts ─────────────
+
+
+def _course(title, *, status="closed", is_public=True, archived_at=None, slug=None):
+    return {"slug": slug or title.lower().replace(" ", "-"), "title": title, "status": status,
+            "is_public": is_public, "archived_at": archived_at}
+
+
+def _alert_mail(mail_id, title, status, *, slug=None, error=None):
+    return {"id": mail_id, "template": "course_open_alert", "dedupe_key": f"open_alert:{mail_id}",
+            "to_email": f"{mail_id}@example.com", "status": status, "last_error_code": error,
+            "payload": {"alert_id": mail_id, "product_slug": slug or title.lower().replace(" ", "-"),
+                        "product_title": title, "unsubscribe_token": "t"}}
+
+
+def _alert(alert_id, product_id, course, *, notified_at=None, unsubscribed_at=None):
+    # The fake returns rows as stored, so each row carries the embedded
+    # course_products object PostgREST would return for the select.
+    return {"id": alert_id, "product_id": product_id, "email": f"{alert_id}@example.com",
+            "notified_at": notified_at, "unsubscribed_at": unsubscribed_at, "course_products": course}
+
+
+def _counts(client):
+    res = client.get("/admin/enrollment-orders/counts", headers=AUTH)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_open_alerts_waiting_counts_pending_alerts_of_a_closed_public_course(client, world):
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", course), _alert("a2", "p1", course)]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 2}]
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+    assert "a1@example.com" not in str(counts)
+
+
+def test_open_alerts_of_an_open_course_are_unsent_not_waiting(client, world):
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", _course("Writing nền tảng", status="open")),
+        _alert("a2", "p2", _course("Speaking 7.0")),
+        _alert("a3", "p2", _course("Speaking 7.0")),
+        _alert("a4", "p3", _course("Reading 6.0")),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [
+        {"product_title": "Speaking 7.0", "waiting": 2},
+        {"product_title": "Reading 6.0", "waiting": 1},
+    ]
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 1, "not_queued": 1, "pending": 0, "failed": 0},
+    ]
+
+
+def test_open_alerts_queued_mail_still_counts_until_the_outbox_sends_it(client, world):
+    """HOLD f9a55d2: the sweep sets notified_at when it QUEUES the mail, so an
+    opened course whose alerts are all queued but pending/failed/skipped in the
+    outbox must still show as unsent. 'sent' (accepted by the mail provider,
+    not proof of inbox delivery) is the only status left out."""
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a3", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a4", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "pending"),
+        _alert_mail("a2", "Writing nền tảng", "failed", error="provider_5xx"),
+        _alert_mail("a3", "Writing nền tảng", "skipped", error="no_sender"),
+        _alert_mail("a4", "Writing nền tảng", "sent"),
+        # An order mail never counts here.
+        {"id": "o1", "template": "order_created", "dedupe_key": "order:x:created", "status": "failed",
+         "payload": {"order_code": "AVER-XXXXXX"}},
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 3, "not_queued": 0, "pending": 1, "failed": 2},
+    ]
+    assert "a1@example.com" not in str(counts)
+
+
+@pytest.mark.parametrize("skip", sorted(OPEN_ALERT_SKIPS))
+def test_open_alerts_a_deliberate_skip_is_not_unsent(client, world, skip):
+    """Phản biện (b218ebd9): the dispatcher skips on purpose when the reader
+    unsubscribed, changed e-mail, bought the course, or the course closed or
+    went away (learner_email.OPEN_ALERT_SKIPS). That row never changes again,
+    so counting it would warn "chưa gửi" for ever. Other skips still count."""
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a3", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "skipped", error=skip),
+        _alert_mail("a2", "Writing nền tảng", "skipped", error="send_check_missing"),
+        _alert_mail("a3", "Writing nền tảng", "skipped", error=None),
+    ]
+    assert _counts(client)["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 0, "pending": 0, "failed": 2},
+    ]
+
+
+def test_open_alerts_only_deliberate_skips_show_no_unsent_line(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a1", "Writing nền tảng", "skipped", error="skipped_unsubscribed"),
+        _alert_mail("a2", "Writing nền tảng", "skipped", error="skipped_has_course"),
+    ]
+    assert _counts(client)["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_all_sent_shows_no_unsent_line(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", opened, notified_at=NOW.isoformat())]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "sent")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_not_queued_and_outbox_merge_per_course(client, world):
+    opened = _course("Writing nền tảng", status="open")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", opened),
+        _alert("a2", "p1", opened, notified_at=NOW.isoformat()),
+    ]
+    world["db"].tables["course_open_alerts"].append(
+        _alert("b1", "p2", _course("Speaking 7.0", status="open"), notified_at=NOW.isoformat()))
+    world["db"].tables["learner_email_outbox"] = [
+        _alert_mail("a2", "Writing nền tảng", "pending"),
+        _alert_mail("b1", "Speaking 7.0", "failed"),
+        # A mail whose alert row is gone is not tied to any course: dropped.
+        _alert_mail("zz", "Không rõ", "failed"),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing nền tảng", "unsent": 2, "not_queued": 1, "pending": 1, "failed": 0},
+        {"product_title": "Speaking 7.0", "unsent": 1, "not_queued": 0, "pending": 0, "failed": 1},
+    ]
+
+
+@pytest.mark.parametrize("course", [
+    _course("Writing nền tảng", status="closed"),
+    _course("Writing nền tảng", status="open", is_public=False),
+    _course("Writing nền tảng", status="closed", is_public=False, archived_at=NOW.isoformat()),
+])
+def test_open_alerts_old_mail_of_a_course_no_longer_open_is_not_shown_as_opened(client, world, course):
+    """HOLD 11d9897: the course was open when the mail was queued, then got
+    closed, hidden or archived; a leftover failed/pending mail must not make
+    the screen say "{khoá} đã mở". The course is read through the alert row
+    (stable product_id), not the title/slug copied into the payload."""
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", course, notified_at=NOW.isoformat()),
+                                                _alert("a2", "p1", course, notified_at=NOW.isoformat())]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "failed"),
+                                                  _alert_mail("a2", "Writing nền tảng", "pending")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+
+
+def test_open_alerts_group_by_course_not_by_payload_title(client, world):
+    """A course renamed after the mail was queued still counts under its
+    current title, in one group."""
+    opened = _course("Writing 2.0", status="open")
+    world["db"].tables["course_open_alerts"] = [_alert("a1", "p1", opened, notified_at=NOW.isoformat()),
+                                                _alert("a2", "p1", opened)]
+    world["db"].tables["learner_email_outbox"] = [_alert_mail("a1", "Writing nền tảng", "failed",
+                                                              slug="writing-cu")]
+    counts = _counts(client)
+    assert counts["open_alerts_unsent_after_open"] == [
+        {"product_title": "Writing 2.0", "unsent": 2, "not_queued": 1, "pending": 0, "failed": 1},
+    ]
+
+
+def test_open_alerts_outbox_read_failure_is_isolated(client, world):
+    world["db"].broken.add("learner_email_outbox")
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+
+
+def test_open_alerts_skip_archived_and_hidden_courses(client, world):
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", _course("Đã lưu trữ", archived_at=NOW.isoformat())),
+        _alert("a2", "p2", _course("Ẩn", is_public=False)),
+        _alert("a3", "p3", _course("Ẩn đã mở", status="open", is_public=False)),
+        _alert("a4", "p4", None),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == []
+    assert counts["open_alerts_lookup_failed"] is False
+
+
+def test_open_alerts_skip_notified_and_unsubscribed(client, world):
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [
+        _alert("a1", "p1", course, notified_at=NOW.isoformat()),
+        _alert("a2", "p1", course, unsubscribed_at=NOW.isoformat()),
+        _alert("a3", "p1", _course("IELTS 6.5 online", status="open"), notified_at=NOW.isoformat()),
+    ]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == []
+    assert counts["open_alerts_unsent_after_open"] == []
+
+
+def test_open_alerts_read_failure_is_isolated(client, world):
+    world["db"].broken.add("course_open_alerts")
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is True
+    assert counts["awaiting_transfer"] == 1
+    assert counts["emails_stuck"] == 0 and counts["emails_stuck_lookup_failed"] is False
+    assert counts["orders_overdue"] == 0 and counts["orders_overdue_lookup_failed"] is False
+    assert counts["today"]["open"] == 1 and counts["today_lookup_failed"] is False
+
+
+@pytest.mark.parametrize("code", ["PGRST205", "42P01"])
+def test_open_alerts_table_not_there_yet_hides_the_line_without_a_warning(client, world, monkeypatch, code):
+    db = world["db"]
+    real_table = db.table
+
+    class _Missing:
+        def __getattr__(self, _name):
+            return lambda *_a, **_k: self
+
+        def execute(self):
+            raise APIError({"message": "relation course_open_alerts does not exist", "code": code})
+
+    monkeypatch.setattr(db, "table", lambda name: _Missing() if name == "course_open_alerts" else real_table(name))
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] is None
+    assert counts["open_alerts_unsent_after_open"] is None
+    assert counts["open_alerts_lookup_failed"] is False
+    assert counts["awaiting_transfer"] == 1
+
+
+def test_open_alerts_count_every_page(client, world, monkeypatch):
+    monkeypatch.setattr(admin_commerce, "_PAGE", 2)
+    course = _course("IELTS 6.5 online")
+    world["db"].tables["course_open_alerts"] = [_alert(f"a{i}", "p1", course) for i in range(5)]
+    counts = _counts(client)
+    assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 5}]
