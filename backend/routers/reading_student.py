@@ -2399,16 +2399,36 @@ def _fetch_diagnostic_attempt(attempt_id: str, user_id: str, *, is_admin: bool) 
 def _reading_diagnostic_payload(user_id: str, attempt_id: str | None, *, is_admin: bool) -> dict:
     """Sync body of ``GET /diagnostic``: call through ``asyncio.to_thread``."""
     attempts = _fetch_submitted_attempts_for_user(user_id)
+    # A mock attempt opened explicitly (released, or the admin's own) is shown
+    # as the current view only; it never joins the self-practice history that
+    # feeds aggregate accuracy and trend.
+    outside: dict | None = None
     if not attempts and attempt_id:
-        attempts = [_fetch_diagnostic_attempt(attempt_id, user_id, is_admin=is_admin)]
+        selected = _fetch_diagnostic_attempt(attempt_id, user_id, is_admin=is_admin)
+        if selected.get("sitting_id"):
+            outside = selected
+        else:
+            attempts = [selected]
     elif not attempts:
         return build_reading_diagnostic([], [], selected_attempt_id=attempt_id)
 
     selected_attempt_id = attempt_id
-    if selected_attempt_id:
+    if selected_attempt_id and outside is None:
         if not any(a.get("id") == selected_attempt_id for a in attempts):
             selected = _fetch_diagnostic_attempt(selected_attempt_id, user_id, is_admin=is_admin)
-            attempts = [selected] + [a for a in attempts if a.get("id") != selected_attempt_id]
+            if selected.get("sitting_id"):
+                outside = selected
+            else:
+                attempts = [selected] + [a for a in attempts if a.get("id") != selected_attempt_id]
+
+    if outside is not None:
+        current_skills = list((outside.get("skill_breakdown") or {}).keys())
+        return build_reading_diagnostic(
+            attempts,
+            _fetch_l2_skill_exercises(current_skills),
+            selected_attempt_id=selected_attempt_id,
+            selected_attempt=outside,
+        )
 
     current_attempt = attempts[0]
     if selected_attempt_id:

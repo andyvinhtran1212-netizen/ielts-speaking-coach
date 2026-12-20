@@ -132,3 +132,36 @@ def test_practice_attempt_id_is_unchanged(env):
     body = _get("practice-1")
     assert body["latest_attempt"]["attempt_id"] == "practice-1"
     assert body["latest_attempt"]["score"] == 21
+
+
+def test_released_mock_shows_its_detail_but_never_joins_the_practice_history(monkeypatch, env):
+    """A skill shared by practice and the released mock: the mock supplies the
+    current view; aggregate and trend stay self-practice only."""
+    older_practice = _row("practice-0", "2026-12-10T08:00:00Z", 18, 6.0, {"detail": (4, 10)})
+    practice = _row("practice-1", "2026-12-14T08:00:00Z", 21, 6.5, {"detail": (6, 10)})
+    released = _row("mock-released", "2026-12-15T08:00:00Z", 33, 7.5, {"detail": (10, 10)},
+                    sitting_id="sitting-released")
+    monkeypatch.setattr(R, "supabase_admin", _DB([older_practice, practice, released]))
+
+    body = _get("mock-released")
+    assert body["latest_attempt"]["attempt_id"] == "mock-released"
+    assert body["attempts_considered"] == 2
+    detail = next(s for s in body["skills"] if s["skill_tag"] == "detail")
+    assert detail["current"] == {"correct": 10, "total": 10, "accuracy_pct": 100}
+    assert detail["aggregate"] == {"correct": 10, "total": 20, "accuracy_pct": 50}
+    assert detail["trend"]["attempts_seen"] == 2
+    assert detail["trend"]["previous_accuracy_pct"] == 40
+
+    # The default view is unchanged by the mock's existence.
+    default = _get()
+    assert default["latest_attempt"]["attempt_id"] == "practice-1"
+    assert next(s for s in default["skills"] if s["skill_tag"] == "detail")["aggregate"]["total"] == 20
+
+
+def test_released_mock_as_the_only_attempt_has_an_empty_practice_history(monkeypatch, env):
+    monkeypatch.setattr(R, "supabase_admin", _DB([RELEASED]))
+    body = _get("mock-released")
+    assert body["latest_attempt"]["attempt_id"] == "mock-released"
+    assert body["attempts_considered"] == 0
+    detail = body["skills"][0]
+    assert detail["aggregate"]["total"] == 0 and detail["trend"]["attempts_seen"] == 0
