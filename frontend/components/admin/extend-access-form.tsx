@@ -18,6 +18,7 @@
 // The caller is told just before each send (onHold) so the hold exists even if
 // the dialog or the tab unmounts while the answer is pending; a confirmed
 // extension or a 4xx refusal releases it.
+import { courseLabel } from '@/lib/course-label.mjs';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, Field } from '@/components/admin-directory-ui';
 import {
@@ -165,7 +166,7 @@ export function ExtendAccessForm({
     <Dialog
       open={open}
       title="Gia hạn quyền học"
-      description={`Gia hạn quyền vào khoá “${courseTitle}” cho ${learnerName}. ${extendCreditNote(days, carryBalance)}`}
+      description={`Gia hạn quyền vào ${courseLabel(courseTitle)} cho ${learnerName}. ${extendCreditNote(days, carryBalance)}`}
       busy={busy}
       onClose={() => { if (!busy) onClose(); }}
       actions={(

@@ -22,7 +22,8 @@ const TAB_IDS = PROFILE_TABS.map((t) => t.id);
 export const TAB_PENDING = {
   'hoc-tap': 'Bảng bài làm mọi kỹ năng, lỗi lặp lại ở Writing và nhóm ngữ pháp yếu sẽ hiện ở đây khi có API bài làm của học viên.',
   'ghi-chu': 'Ghi chú chăm sóc và việc đã hẹn sẽ hiện ở đây khi có bảng ghi chú chăm sóc.',
-  'khoa-va-quyen': 'Khoá, hạn, quyền luyện lại và lượt chấm cần dữ liệu khoá học (G04); chi phí AI của học viên cần API chi phí.',
+  // Khoá và quyền is built (quyền, hạn, gia hạn, cấp khoá); only the AI cost is still missing.
+  'khoa-va-quyen': 'Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.',
   'nhat-ky': 'Nhật ký các thao tác trên tài khoản này sẽ hiện ở đây khi có API nhật ký.',
 };
 
