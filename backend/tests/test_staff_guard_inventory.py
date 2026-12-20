@@ -76,6 +76,7 @@ SOFT_ADMIN_ROUTES = {
     ("GET", "/health/async-db"): "saturation snapshot (PC-J275)",
     ("GET", "/api/listening/tests/attempts/{attempt_id}/review"): "other user's sealed attempt",
     ("GET", "/api/reading/test/attempts/{attempt_id}/review"): "other user's sealed attempt",
+    ("GET", "/api/reading/diagnostic"): "sealed mock attempt diagnostic (READING-DIAGNOSTIC-SEALED-MOCK-1)",
     ("POST", "/sessions"): "admin daily-quota bypass",
 }
 
@@ -620,12 +621,15 @@ _LIFECYCLE = ("expire_entitlements", "carry")
 
 
 def test_no_router_passes_client_input_to_expire_or_carry_writes():
-    """Only ``_expire_entitlements_after_confirm`` calls a lifecycle function
-    (``fn_credit_expire_entitlements``); its arguments are its own ``user_id``
-    parameter, constants and ``settings``, and the confirm route passes the
-    order's user read back from the database."""
+    """Only ``expire_entitlements_after_confirm`` (moved from the router to
+    ``services/enrollment_orders.py`` by SEPAY-STEP0-CONFIRM-EXTRACT-1) calls a
+    lifecycle function (``fn_credit_expire_entitlements``); its arguments are
+    its own ``user_id`` parameter, constants and ``settings``. That the user is
+    the order's, read back from the database and never from the request, is
+    now checked by behaviour in ``test_enrollment_confirm_service.py`` and
+    ``test_admin_enrollment_orders_api.py::test_confirm_lifecycle_ignores_body_fields``."""
     found = []
-    for path in sorted(ROUTERS_DIR.glob("*.py")):
+    for path in [*sorted(ROUTERS_DIR.glob("*.py")), ROUTERS_DIR.parent / "services" / "enrollment_orders.py"]:
         tree = ast.parse(path.read_text())
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -644,9 +648,4 @@ def test_no_router_passes_client_input_to_expire_or_carry_writes():
                           or (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
                               and value.value.id == "settings"))
                     assert ok, (path.stem, fn.name, ast.unparse(value))
-    assert found == [("admin_commerce", "_expire_entitlements_after_confirm", "fn_credit_expire_entitlements")]
-    confirm_src = inspect.getsource(commerce_module.confirm)
-    calls = [n for n in ast.walk(ast.parse(confirm_src)) if isinstance(n, ast.Call)
-             and any(isinstance(a, ast.Name) and a.id == "_expire_entitlements_after_confirm" for a in n.args)]
-    assert [ast.unparse(c.args[1]) for c in calls] == ["order['user']['id']"]
-    assert "order = await _reload(order_id)" in confirm_src
+    assert found == [("enrollment_orders", "expire_entitlements_after_confirm", "fn_credit_expire_entitlements")]

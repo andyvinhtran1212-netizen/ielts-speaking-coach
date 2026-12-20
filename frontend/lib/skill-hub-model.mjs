@@ -75,7 +75,13 @@ export function normalizeSkillHub(raw, skill) {
   return {
     skill,
     credits: credits && intOf(credits.total) !== null && metering
-      ? { total: credits.total, metering } : null,
+      ? {
+          total: credits.total,
+          skillTotal: intOf(credits.skill_total) !== null && credits.skill_total >= 0
+            ? credits.skill_total : null,
+          metering,
+        }
+      : null,
     resume: listOf(body.resume).map(recordOf).filter(Boolean).flatMap((r) => {
       const href = hrefOf(r.href);
       const title = textOf(r.title);
@@ -113,9 +119,12 @@ export function normalizeSkillHub(raw, skill) {
 /**
  * FR-116: only a metered skill with nothing left is "out of credits".
  * `not_metered` and `unknown` never are, whatever the balance says.
+ * Uses `skillTotal` when provided by the server (D-311 / CREDIT-BALANCE-BY-SKILL-1).
  */
 export function creditsEmpty(credits) {
-  return Boolean(credits) && credits.metering === 'metered' && credits.total === 0;
+  if (!credits || credits.metering !== 'metered') return false;
+  const count = Number.isInteger(credits.skillTotal) ? credits.skillTotal : credits.total;
+  return count === 0;
 }
 
 /**
@@ -125,14 +134,17 @@ export function creditsEmpty(credits) {
  * `unknown`, a missing block or any other skill says nothing.
  * Returns `null` or `{ kind: 'count' | 'empty' | 'not_metered', total }`
  * (`total` is `null` for `not_metered`).
+ * Prefers `skillTotal` when the server provides it (D-311).
  */
 export function creditsLine(credits, skill) {
   if (skill !== 'speaking' && skill !== 'writing') return null;
   if (!credits || !Number.isInteger(credits.total)) return null;
   if (credits.metering === 'not_metered') return { kind: 'not_metered', total: null };
   if (credits.metering !== 'metered') return null;
-  if (credits.total === 0) return { kind: 'empty', total: 0 };
-  return credits.total > 0 ? { kind: 'count', total: credits.total } : null;
+  const count = Number.isInteger(credits.skillTotal) ? credits.skillTotal : credits.total;
+  if (count < 0) return null;
+  if (count === 0) return { kind: 'empty', total: 0 };
+  return { kind: 'count', total: count };
 }
 
 const SOURCE_COPY = {

@@ -253,3 +253,39 @@ def test_merging_against_nothing_is_the_new_mark():
     new = mod.build_mark(response=_resp(), session=_SESSION)
     assert mod.merge_mark(new, None) == new
     assert mod.merge_mark(new, {}) == new
+
+
+# ── SPK-FLUENCY-DEGENERATE-1 (mục 282): tốc độ nói không hiện số vô lý ─────────
+
+
+def test_an_impossible_speed_gives_None_not_a_number():
+    # 500 words in 10 seconds = 3000 wpm: broken duration or STT hallucination.
+    assert mod.words_per_minute(" ".join(["word"] * 500), 10.0) is None
+
+
+def test_a_non_finite_duration_gives_None():
+    assert mod.words_per_minute("one two three four", float("nan")) is None
+    assert mod.words_per_minute("one two three four", float("inf")) is None
+    assert mod.words_per_minute("one two three four", float("-inf")) is None
+
+
+def test_the_ceiling_is_330_wpm_inclusive():
+    assert mod.MAX_PLAUSIBLE_WPS == 5.5
+    assert mod.words_per_minute(" ".join(["w"] * 330), 60.0) == 330.0
+    assert mod.words_per_minute(" ".join(["w"] * 331), 60.0) is None
+
+
+def test_the_ceiling_is_checked_before_rounding():
+    # 5501 words in 1000.1 s ≈ 330.03 wpm: rounds to 330.0 but is over the ceiling.
+    assert round(5501 / (1000.1 / 60.0), 1) == 330.0
+    assert mod.words_per_minute(" ".join(["w"] * 5501), 1000.1) is None
+
+
+def test_an_impossible_speed_is_not_stored_on_the_mark():
+    m = mod.build_mark(
+        response={"id": "r1", "overall_band": 6.0,
+                  "transcript": " ".join(["word"] * 500), "duration_seconds": 10.0},
+        session={"id": "s1", "user_id": "u1", "part": 1},
+    )
+    assert m is not None
+    assert m["words_per_minute"] is None

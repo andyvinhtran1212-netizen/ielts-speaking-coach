@@ -14,6 +14,7 @@ import {
   buildOtherClassGive,
   dueParts,
   homeworkDraft,
+  isOverdueAssignment,
   normalizeActionLog,
   normalizeAssignmentsPayload,
   normalizeCatalog,
@@ -98,8 +99,8 @@ function formatLogWhen(value: string | null) {
 
 function statusOf(row: ClassAssignment, now = Date.now()) {
   if (row.status === 'archived') return { label: 'Đã đóng', tone: 'is-archived' };
+  if (isOverdueAssignment(row, now)) return { label: 'Hết hạn', tone: 'is-archived' };
   const due = row.due_at ? Date.parse(row.due_at) : Number.NaN;
-  if (Number.isFinite(due) && due < now) return { label: 'Hết hạn', tone: 'is-archived' };
   if (Number.isFinite(due) && due <= now + 48 * 60 * 60 * 1000) return { label: 'Sắp đến hạn', tone: 'is-warning' };
   return { label: 'Đang mở', tone: 'is-active' };
 }
@@ -153,6 +154,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reconcileFailed, setReconcileFailed] = useState(false);
+  const [membershipDegraded, setMembershipDegraded] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
@@ -197,10 +199,11 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     try {
       const value = await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`);
       if (requestId !== listSequence.current) return null;
-      const normalized = normalizeAssignmentsPayload(value) as { assignments: ClassAssignment[]; reconcile_failed: boolean } | null;
+      const normalized = normalizeAssignmentsPayload(value) as { assignments: ClassAssignment[]; reconcile_failed: boolean; degraded?: string[] } | null;
       if (!normalized) throw new Error('Dữ liệu bài giao không đúng định dạng.');
       setAssignments(normalized.assignments);
       setReconcileFailed(normalized.reconcile_failed);
+      setMembershipDegraded(Boolean(normalized.degraded?.includes('membership')));
       setLoading(false);
       return normalized.assignments;
     } catch (caught) {
@@ -212,7 +215,7 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
   }, [cohortId]);
 
   useEffect(() => {
-    setAssignments(null); setError(null); setReconcileFailed(false); setBanner(null); setLoading(false);
+    setAssignments(null); setError(null); setReconcileFailed(false); setMembershipDegraded(false); setBanner(null); setLoading(false);
     setSearch(''); setStatus('all'); setEditor(null); setDueEditor(null); setBackfill(null); setConfirm(null);
     setActionLog(null); setLogOpen(false); setLogError('');
   }, [cohortId]);
@@ -344,8 +347,9 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
     setCoursePreviewLoading(false);
   }, [editor?.contentId, editor?.skill]);
 
-  const summary = useMemo(() => assignmentSummary(assignments || []), [assignments]);
-  const visible = useMemo(() => selectAssignments(assignments || [], { search, status }) as ClassAssignment[], [assignments, search, status]);
+  const renderNow = Date.now();
+  const summary = assignmentSummary(assignments || [], renderNow);
+  const visible = selectAssignments(assignments || [], { search, status }, renderNow) as ClassAssignment[];
   const pendingExplanationAssignments = useMemo(() => (assignments || []).filter((assignment) => {
     const policy = (assignment.content_config as { correction_policy?: { web_explanation_mode?: string; released_at?: string } }).correction_policy;
     return policy?.web_explanation_mode === 'admin_release' && !policy.released_at;
@@ -707,10 +711,11 @@ export function AdminClassHomework({ cohortId, courseId = null, members, refresh
       <ExerciseBookAdminEntry cohortId={cohortId} />
       {pendingExplanationAssignments.length ? <section className="acd-warning"><strong>Đang chờ duyệt web explanation</strong><div className="ach-section-actions">{pendingExplanationAssignments.map((assignment) => <button className="adm-btn-secondary adm-btn-sm" type="button" key={assignment.id} disabled={busy} onClick={() => setConfirm({ kind: 'release-explanations', assignment })}>{assignment.title}</button>)}</div></section> : null}
       {reconcileFailed && <div className="acd-warning" role="alert">Chưa đối chiếu được một số bài đã nộp; các con số bên dưới có thể còn thiếu. Tải lại để thử đối chiếu lại.</div>}
+      {membershipDegraded && <div className="acd-warning" role="alert">Chưa đọc được trạng thái rời lớp; học viên đã rời có thể vẫn đang được tính là chưa nộp.</div>}
       {error && <div className={assignments ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không đọc được danh sách bài giao</strong><span>{error}{assignments ? ' Danh sách dưới đây là ảnh chụp trước đó.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadAssignments()} disabled={loading}>Thử lại</button></div>}
-      <div className="acd-kpis" aria-label="Tóm tắt bài tập"><div className="acd-kpi"><span>Đang mở</span><strong>{assignments ? summary.open : '—'}</strong></div><div className="acd-kpi"><span>Sắp đến hạn</span><strong>{assignments ? summary.dueSoon : '—'}</strong></div><div className="acd-kpi"><span>Đã đóng</span><strong>{assignments ? summary.closed : '—'}</strong></div></div>
-      <div className="acx-roster-toolbar"><Field label="Tìm bài tập"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên bài, kỹ năng…" /></Field><Field label="Trạng thái"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tất cả</option><option value="open">Đang mở</option><option value="due-soon">Sắp đến hạn</option><option value="archived">Đã đóng</option></select></Field><span>{visible.length} / {assignments?.length || 0} bài</span></div>
-      {loading && !assignments ? <div className="acd-state"><strong>Đang đối chiếu bài giao…</strong><span>Hệ thống đang sửa sổ cái từ các lượt hoàn thành trước khi hiển thị.</span></div> : assignments && !assignments.length ? <div className="acd-state"><strong>Chưa giao bài nào</strong><span>Giao bài đầu tiên để học viên thấy công việc trong My Class.</span></div> : assignments && !visible.length ? <div className="acd-state"><strong>Không có bài khớp bộ lọc</strong><span>Thử đổi từ khoá hoặc trạng thái.</span></div> : assignments ? <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng bài tập của lớp, có thể cuộn ngang"><table className="acd-table ach-table"><thead><tr><th>Bài giao</th><th>Hạn nộp</th><th>Tình hình nộp</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map((assignment) => { const state = statusOf(assignment); const progress = assignment.progress; return <tr key={assignment.id}><td><div className="ach-title"><strong>{assignment.title}</strong><span className={`adm-status-pill ${state.tone}`}>{state.label}</span></div><small>{assignmentSub(assignment)} · {assignment.recipient_scope === 'subset' ? 'Theo nhóm' : 'Cả lớp'}</small></td><td className="ach-due-cell"><strong>{formatDue(assignment.due_at)}</strong><small>Giờ Việt Nam</small></td><td className="ach-progress-cell">{progress ? <div className="ach-progress"><strong>{progress.submitted}/{progress.assigned} đã nộp</strong>{progress.late > 0 && <span>{progress.late} nộp trễ</span>}{progress.missing > 0 && <span className="is-warning">{progress.missing} chưa nộp, đã quá hạn</span>}{progress.no_account > 0 && <span>{progress.no_account} chưa kích hoạt</span>}</div> : <span className="acd-unknown">Không đọc được</span>}</td><td><div className="ach-actions"><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => onOpenSubmissions?.(assignment)}>Nhận bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment, studentIds: [], error: '' })} disabled={busy}>Bù học viên</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openDue(assignment)} disabled={busy}>Đổi hạn</button>{assignment.status === 'archived' ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'published')} disabled={busy}>Mở lại</button> : progress == null || progress.submitted > 0 || assignment.timed_started_at ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'archived')} disabled={busy}>Đóng bài</button> : <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete', assignment })} disabled={busy}>Xóa</button>}</div></td></tr>; })}</tbody></table></div> : null}
+      <div className="acd-kpis" aria-label="Tóm tắt bài tập"><div className="acd-kpi"><span>Đang mở</span><strong>{assignments ? summary.open : '—'}</strong></div><div className="acd-kpi"><span>Sắp đến hạn</span><strong>{assignments ? summary.dueSoon : '—'}</strong></div><div className="acd-kpi"><span>Hết hạn</span><strong>{assignments ? summary.overdue : '—'}</strong></div><div className="acd-kpi"><span>Đã đóng</span><strong>{assignments ? summary.closed : '—'}</strong></div></div>
+      <div className="acx-roster-toolbar"><Field label="Tìm bài tập"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên bài, kỹ năng…" /></Field><Field label="Trạng thái"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tất cả</option><option value="open">Đang mở</option><option value="due-soon">Sắp đến hạn</option><option value="overdue">Hết hạn</option><option value="archived">Đã đóng</option></select></Field><span>{visible.length} / {assignments?.length || 0} bài</span></div>
+      {loading && !assignments ? <div className="acd-state"><strong>Đang đối chiếu bài giao…</strong><span>Hệ thống đang sửa sổ cái từ các lượt hoàn thành trước khi hiển thị.</span></div> : assignments && !assignments.length ? <div className="acd-state"><strong>Chưa giao bài nào</strong><span>Giao bài đầu tiên để học viên thấy công việc trong My Class.</span></div> : assignments && !visible.length ? <div className="acd-state"><strong>Không có bài khớp bộ lọc</strong><span>Thử đổi từ khoá hoặc trạng thái.</span></div> : assignments ? <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng bài tập của lớp, có thể cuộn ngang"><table className="acd-table ach-table"><thead><tr><th>Bài giao</th><th>Hạn nộp</th><th>Tình hình nộp</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map((assignment) => { const state = statusOf(assignment, renderNow); const progress = assignment.progress; return <tr key={assignment.id}><td><div className="ach-title"><strong>{assignment.title}</strong><span className={`adm-status-pill ${state.tone}`}>{state.label}</span></div><small>{assignmentSub(assignment)} · {assignment.recipient_scope === 'subset' ? 'Theo nhóm' : 'Cả lớp'}</small></td><td className="ach-due-cell"><strong>{formatDue(assignment.due_at)}</strong><small>Giờ Việt Nam</small></td><td className="ach-progress-cell">{progress ? <div className="ach-progress"><strong>{progress.submitted}/{progress.assigned} đã nộp</strong>{progress.late > 0 && <span>{progress.late} nộp trễ</span>}{progress.missing > 0 && <span className="is-warning">{progress.missing} chưa nộp, đã quá hạn</span>}{progress.no_account > 0 && <span>{progress.no_account} chưa kích hoạt</span>}{progress.left > 0 && <span className="is-left">{progress.left} đã rời lớp</span>}</div> : <span className="acd-unknown">Không đọc được</span>}</td><td><div className="ach-actions"><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => onOpenSubmissions?.(assignment)}>Nhận bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment, studentIds: [], error: '' })} disabled={busy}>Bù học viên</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openDue(assignment)} disabled={busy}>Đổi hạn</button>{assignment.status === 'archived' ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'published')} disabled={busy}>Mở lại</button> : progress == null || progress.submitted > 0 || assignment.timed_started_at ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'archived')} disabled={busy}>Đóng bài</button> : <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete', assignment })} disabled={busy}>Xóa</button>}</div></td></tr>; })}</tbody></table></div> : null}
 
       <details className="ach-log" open={logOpen} onToggle={(event) => { const open = event.currentTarget.open; setLogOpen(open); if (open && !actionLog && !logLoading) void loadLog(); }}><summary>Nhật ký thao tác — đổi hạn và trả bài</summary><div>{logLoading && !actionLog ? <p className="acd-muted">Đang tải…</p> : logError ? <div className="acd-inline-error" role="alert">Không đọc được nhật ký: {logError}</div> : actionLog && !actionLog.actions.length ? <p className="acd-muted">Chưa có thao tác nào được ghi.</p> : actionLog ? <>{actionLog.actions.map((row) => { const detail = actionDetail(row); return <article className="ach-log-row" key={row.id}><time>{formatLogWhen(row.created_at)}</time><div><strong>{row.action === 'due_change' ? 'Đổi hạn nộp' : row.action === 'return_work' ? 'Trả bài cho học viên' : row.action}</strong><span>{[row.assignment_title, row.student_name].filter(Boolean).join(' · ') || 'Không rõ đối tượng'} · {row.actor_email || 'không rõ ai'}</span>{detail && <small>{detail}</small>}</div></article>; })}{actionLog.has_more && actionLog.next_before && <button className="adm-btn-secondary" type="button" onClick={() => void loadLog(actionLog.next_before)} disabled={logLoading}>Xem thao tác cũ hơn</button>}</> : null}</div></details>
 

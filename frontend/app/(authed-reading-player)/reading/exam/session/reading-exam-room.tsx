@@ -63,6 +63,8 @@ export interface ReadingExamRoomProps {
   onWriteRightChange(canWrite: boolean): void;
   ask: ReadingAskItem[];
   onAskChoice(item: ReadingAskItem, choice: 'use-local' | 'keep-saved'): void;
+  clockRefreshFailed?: boolean;
+  onRetryClockRefresh?(): void;
   /** Preview strip, review-flag status and other notes above the panes. */
   notes?: ReactNode;
   /** The Options button for the top bar; its panel is `notes`. */
@@ -90,11 +92,21 @@ export function ReadingExamRoom(props: ReadingExamRoomProps) {
   const {
     title, subtitle, isFullTest, embedded, preview, attemptKey, ownerKey, exitHref, timer, saveStatus, sections, questions,
     currentQ, onJump, onToggleFlag, flagsReady, passage, questionPane, submit, flush, losesWork, session, secureCopy,
-    reloadFromServer, onWriteRightChange, ask, onAskChoice, notes, toolbar,
+    reloadFromServer, onWriteRightChange, ask, onAskChoice, clockRefreshFailed, onRetryClockRefresh, notes, toolbar,
   } = props;
   const layoutLeft = (
     <>
       {notes}
+      {clockRefreshFailed && onRetryClockRefresh ? (
+        <Notice
+          kind="warning"
+          lang="en"
+          live="alert"
+          action={<Button size="sm" variant="secondary" onClick={onRetryClockRefresh}>Try again</Button>}
+        >
+          {READING_START_UNREACHABLE_COPY}
+        </Notice>
+      ) : null}
       <AskPanel ask={ask} onAskChoice={onAskChoice} />
       {passage}
     </>

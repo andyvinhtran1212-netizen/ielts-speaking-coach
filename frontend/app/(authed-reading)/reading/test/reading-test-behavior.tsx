@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
+import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { positiveReadingInt, summarizeReadingMeta } from '@/lib/reading-test-meta.mjs';
@@ -181,7 +182,9 @@ function normalizeRecentAttempts(payload: unknown): RecentReadingAttempt[] {
       key: `${href}-${index}`,
       title: textValue(raw.title) || 'Bài thi Reading',
       kind: textValue(raw.kind) || 'Bài đã nộp',
-      submittedAt: textValue(raw.submitted_at).slice(0, 10),
+      // LIS-ANALYTICS-VN-DATE-1: dd/mm/yyyy on the Vietnam calendar day;
+      // a missing or unreadable date stays '' so the card says "ĐÃ NỘP".
+      submittedAt: formatVnDate(textValue(raw.submitted_at)) ?? '',
       scoreText: formatAttemptResult(raw.result),
       href,
     }];

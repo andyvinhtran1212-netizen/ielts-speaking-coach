@@ -47,6 +47,16 @@ function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'Lỗi không xác định.');
 }
 
+function isStaleComposeConflict(caught: unknown): boolean {
+  if (!caught || typeof caught !== 'object') return false;
+  const err = caught as { status?: unknown; detail?: unknown };
+  const code =
+    err.detail && typeof err.detail === 'object'
+      ? (err.detail as { error_code?: unknown }).error_code
+      : undefined;
+  return err.status === 409 && code === 'stale_version';
+}
+
 function readCompareQuery(params: URLSearchParams) {
   const essayIds = params.getAll('essay_id');
   const targets = params.getAll('as_instructor');
@@ -220,8 +230,9 @@ export function InstructorCompare() {
     setPending(true);
     setBanner(null);
     const path = instructorApiPath(`/instructor/essays/${encodeURIComponent(essayId)}/compose`, asInstructor);
+    const expectedCurrentVersion = snapshot.versions?.[0]?.version;
     try {
-      await window.api.post(path, instructorComposePayload(baseVersion, picks));
+      await window.api.post(path, instructorComposePayload(baseVersion, picks, expectedCurrentVersion));
       if (ownerId !== accountRef.current || mutationScope !== sequence.current) return;
       try {
         const canonical = await readCanonical(essayId, asInstructor);
@@ -237,6 +248,14 @@ export function InstructorCompare() {
       }
     } catch (caught) {
       if (ownerId !== accountRef.current || mutationScope !== sequence.current || deny(caught)) return;
+      if (isStaleComposeConflict(caught)) {
+        setNeedsReconcile(true);
+        setBanner({
+          tone: 'warning',
+          message: 'Bài đã có bản mới hơn, hãy tải lại. Hệ thống không tự gửi lại mutation.',
+        });
+        return;
+      }
       try {
         const canonical = await readCanonical(essayId, asInstructor);
         if (ownerId !== accountRef.current || mutationScope !== sequence.current) return;
