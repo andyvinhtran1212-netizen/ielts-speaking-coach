@@ -55,6 +55,15 @@ describe('WR-GRADE-RECURRING-FORM-1', () => {
     }));
   });
 
+  test('untouched lists with padded or empty lines are kept as is when only the summary changes', () => {
+    const value = recurring({ improvements: ['  Better articles  ', ''], stillRecurring: [' Thì quá khứ'] });
+    const untouched = applyAnalysisFormEdit(KEY, value, analysisFormValues(KEY, value));
+    assert.equal(untouched.value, value, 'same object when nothing changed');
+    const summaryOnly = applyAnalysisFormEdit(KEY, value, { ...analysisFormValues(KEY, value), summary: 'Tóm tắt mới.' });
+    assert.equal(summaryOnly.ok, true);
+    assert.deepEqual(summaryOnly.value, { ...value, summary: 'Tóm tắt mới.' });
+  });
+
   test('dropping a line then restoring it gives the original array back', () => {
     const value = recurring();
     const restored = applyAnalysisFormEdit(KEY, value, { ...analysisFormValues(KEY, value), stillRecurring: ['Thì quá khứ', 'Chia động từ'] });

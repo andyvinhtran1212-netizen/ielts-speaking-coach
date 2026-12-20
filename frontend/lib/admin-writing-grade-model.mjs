@@ -728,8 +728,9 @@ export function applyAnalysisFormEdit(sectionKey, value, patch) {
     const before = holder[field.key];
     const next = patch?.[field.key];
     if (field.kind === 'list') {
-      // Lines are trimmed and empty lines dropped; an unchanged list keeps the original array.
-      if (!Array.isArray(next)) continue;
+      // An unchanged list keeps the original array as is (even padded or
+      // empty lines); an edited list is trimmed and empty lines dropped.
+      if (!Array.isArray(next) || JSON.stringify(next) === JSON.stringify(before)) continue;
       const cleaned = next.filter((line) => typeof line === 'string').map((line) => line.trim()).filter(Boolean);
       if (JSON.stringify(cleaned) !== JSON.stringify(before)) {
         const bucket = field.parent || '';
