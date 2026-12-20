@@ -210,7 +210,17 @@ def test_type_order_is_response_type_then_template_kind_then_variant():
         {"payload": {"questions": [{"q_num": 5}]}},
     ]
     assert stats.question_types_from_exercises(rows) == {
-        1: "table_completion", 2: "single_choice", 3: "matching"}
+        1: "table_completion", 2: "mcq_3option", 3: "matching"}
+
+
+def test_aliases_fold_into_one_type():
+    rows = [{"payload": {"variant": "dictation_short_answer", "questions": [{"q_num": 1}]}},
+            {"payload": {"template_kind": "short_answer", "questions": [{"q_num": 2}]}},
+            {"payload": {"variant": "mcq_letter_label", "questions": [{"q_num": 3}]}},
+            {"payload": {"questions": [{"q_num": 4, "response_type": "map_label"}]}}]
+    assert stats.question_types_from_exercises(rows) == {
+        1: "short_answer", 2: "short_answer", 3: "plan_label", 4: "plan_label"}
+    assert set(stats.TYPE_ALIASES.values()) <= set(stats.DRILL_SKILL_BY_TYPE)
 
 
 def test_at_most_eight_types_weakest_first():

@@ -47,13 +47,18 @@ DRILL_SKILL_BY_TYPE: dict[str, str] = {
     "mcq_multi": "mcq_multi",
     "matching": "matching",
     "plan_label": "map",
+}
+
+# Codes that name the same question type as a template_kind above. They are
+# folded in before counting, so one type never shows as two rows.
+TYPE_ALIASES: dict[str, str] = {
     # variant, when an exercise has no template_kind
     "dictation_short_answer": "short_answer",
-    "mcq_letter_label": "map",
+    "mcq_letter_label": "plan_label",
     # response_type (practice forms)
-    "single_choice": "mcq",
+    "single_choice": "mcq_3option",
     "multiple_choice": "mcq_multi",
-    "map_label": "map",
+    "map_label": "plan_label",
 }
 
 
@@ -71,6 +76,7 @@ def question_types_from_exercises(exercise_rows: Iterable[dict]) -> dict[int, st
     Order per question: ``response_type`` -> the exercise's ``template_kind`` ->
     its ``variant``. ``template_kind`` comes before ``variant`` because the
     variant ``dictation_gap_fill`` lumps six completion layouts together.
+    Aliases (``TYPE_ALIASES``) fold into their template_kind name.
     """
     out: dict[int, str] = {}
     for row in exercise_rows or ():
@@ -87,7 +93,8 @@ def question_types_from_exercises(exercise_rows: Iterable[dict]) -> dict[int, st
                 continue
             kind = question.get("response_type") or template_kind or variant
             if isinstance(kind, str) and kind.strip():
-                out[q_num] = kind.strip()
+                kind = kind.strip()
+                out[q_num] = TYPE_ALIASES.get(kind, kind)
     return out
 
 
