@@ -115,3 +115,30 @@ def test_degenerate_input_adds_nothing_to_the_prompt():
     sig = fs.compute([_w("a", 2.0, 2.0), _w("b", 2.0, 2.0)])
     assert fs.summary_for_prompt(sig) == ""
     assert fs.summary_for_prompt(None) == ""
+
+
+def test_one_real_interval_plus_collapsed_words_gives_None():
+    # Andy's HOLD on #3425: one 10 ms word then two zero-length words used to
+    # yield 300 w/s with zero pauses and reach the prompt as "fluent".
+    words = [_w("a", 0.0, 0.01), _w("b", 0.01, 0.01), _w("c", 0.01, 0.01)]
+    assert fs.compute(words) is None
+    assert fs.summary_for_prompt(fs.compute(words)) == ""
+
+
+def test_two_tiny_intervals_with_collapsed_words_are_implausible():
+    # Two non-zero intervals but still ~100 w/s of phonation → suppressed.
+    words = [_w("a", 0.0, 0.01), _w("b", 0.01, 0.02)] + [_w(f"z{i}", 0.02, 0.02) for i in range(4)]
+    assert fs.compute(words) is None
+
+
+def test_whole_answer_faster_than_5_5_words_per_second_is_suppressed():
+    # 12 words of 0.1 s each, back to back: 10 w/s overall, over the shared ceiling.
+    words = [_w(f"w{i}", i * 0.1, i * 0.1 + 0.1) for i in range(12)]
+    assert fs.compute(words) is None
+
+
+def test_an_occasional_zero_length_word_does_not_drop_a_normal_answer():
+    words = [_w("I", 0.0, 0.3), _w("a", 0.4, 0.4), _w("like", 0.5, 0.8), _w("it", 0.9, 1.2)]
+    sig = fs.compute(words)
+    assert sig is not None
+    assert sig["n_words"] == 4

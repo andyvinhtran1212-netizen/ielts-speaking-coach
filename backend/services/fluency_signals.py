@@ -17,21 +17,37 @@ from __future__ import annotations
 
 import math
 
+from services.transcript_reliability import MAX_PLAUSIBLE_WPS
+
 # A gap between two words longer than this (seconds) counts as a hesitation pause.
 DEFAULT_PAUSE_THRESHOLD = 0.25
+
+# At least this many words must have a real (end > start) interval. Words that
+# collapse onto one instant are still kept for pauses and counts, but they
+# alone cannot carry the measurement.
+MIN_VOICED_WORDS = 2
+
+# Articulation rate excludes pauses, so it runs above the whole-recording rate.
+# Fast natural speech articulates around 5–6 words/s; above 10 words/s (under
+# 100 ms per word on average) the word timings have collapsed, not the speaker.
+MAX_PLAUSIBLE_ARTICULATION_WPS = 10.0
 
 
 def compute(words: list[dict], *, pause_threshold: float = DEFAULT_PAUSE_THRESHOLD) -> dict | None:
     """Fluency metrics from a list of ``{"word","start","end"}`` (seconds).
 
-    Returns None when there aren't ≥ 2 validly timed words to measure, or when
-    the timings collapse (zero phonation time or zero span) — degenerate
-    timestamps must not reach the grading prompt as fake evidence
-    (SPK-FLUENCY-DEGENERATE-1). All rates are in words/second; times in seconds,
+    Returns None when there aren't ≥ 2 validly timed words to measure, fewer
+    than ``MIN_VOICED_WORDS`` of them have a non-zero interval, the timings
+    collapse (zero phonation time or zero span), or the resulting rates are
+    implausible (speech rate above ``MAX_PLAUSIBLE_WPS`` or articulation rate
+    above ``MAX_PLAUSIBLE_ARTICULATION_WPS``). Degenerate timestamps must not
+    reach the grading prompt as fake evidence (SPK-FLUENCY-DEGENERATE-1). All rates are in words/second; times in seconds,
     rounded for logging/prompt use.
     """
     timed = [w for w in (words or []) if _has_times(w)]
     if len(timed) < 2:
+        return None
+    if sum(1 for w in timed if w["end"] > w["start"]) < MIN_VOICED_WORDS:
         return None
     timed.sort(key=lambda w: w["start"])
 
@@ -39,6 +55,10 @@ def compute(words: list[dict], *, pause_threshold: float = DEFAULT_PAUSE_THRESHO
     speech_span = timed[-1]["end"] - timed[0]["start"]
     articulation_time = sum(w["end"] - w["start"] for w in timed)
     if articulation_time <= 0 or speech_span <= 0:
+        return None
+    articulation_rate = n / articulation_time
+    speech_rate = n / speech_span
+    if articulation_rate > MAX_PLAUSIBLE_ARTICULATION_WPS or speech_rate > MAX_PLAUSIBLE_WPS:
         return None
 
     gaps = [
@@ -52,9 +72,9 @@ def compute(words: list[dict], *, pause_threshold: float = DEFAULT_PAUSE_THRESHO
         "n_words": n,
         "speech_span_s": round(speech_span, 2),
         # words per second of ACTUAL phonation — the FC-relevant "articulation rate"
-        "articulation_rate_wps": round(n / articulation_time, 2),
+        "articulation_rate_wps": round(articulation_rate, 2),
         # words per second including pauses — the coarse legacy-style rate
-        "speech_rate_wps": round(n / speech_span, 2),
+        "speech_rate_wps": round(speech_rate, 2),
         "n_pauses": len(gaps),
         "longest_pause_s": round(max(gaps), 2) if gaps else 0.0,
         "total_pause_s": round(total_pause, 2),
