@@ -103,6 +103,7 @@ _READING_CANONICAL_BINARY_ANSWERS: dict[str, tuple[str, str, str]] = {
 _READING_AUTHORED_INSTRUCTION_FIELDS = ("instruction", "word_limit")
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_SUMMARY_GAP_RE = re.compile(r"\{\{\s*(\d+)\s*\}\}")
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
                       r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 # Opening fence must be the very first line; body is everything after the
@@ -441,6 +442,17 @@ def _reading_paragraph_labels(labels: Any) -> list[str]:
     return labels.copy()
 
 
+def _is_valid_reading_option_list(opts: Any) -> bool:
+    return (
+        isinstance(opts, list)
+        and bool(opts)
+        and all(
+            isinstance(opt, dict) and _as_str(opt.get("label")) and _as_str(opt.get("text"))
+            for opt in opts
+        )
+    )
+
+
 def validate_reading_questions(questions: Any) -> list[dict]:
     """Validate the `questions` block (L1 comprehension Qs, L2 exercises, L3
     per-passage Qs all share this validator). Each item must follow the FLAT
@@ -471,9 +483,11 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         return errors
 
     seen_qnums: set = set()
+    active_summary: tuple[str, list[dict], set[int], str, str] | None = None
     for i, q in enumerate(questions):
         label = f"Câu hỏi #{i + 1}"
         if not isinstance(q, dict):
+            active_summary = None
             err(f"{label}: phải là các cặp key: value.")
             continue
         qn = q.get("q_num")
@@ -548,10 +562,17 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         # {label, text} entries. (Other Phase 1 types — T/F/NG, Y/N/NG,
         # *_completion, short_answer — don't need options.)
         opts = q.get("options")
+        tmpl = q.get("template")
+        summary_text = tmpl.get("summary_text") if isinstance(tmpl, dict) else None
+        has_summary_text = isinstance(summary_text, str) and bool(summary_text.strip())
+        q_instr = _as_str(q.get("instruction")) or ""
+        q_limit = (_as_str(q.get("word_limit")) or "").upper()
+        effective_opts: Any = opts
         has_valid_options = False
         option_labels_display: list[str] = []
         option_labels_norm: set[str] = set()
         if qtype in _READING_QUESTION_TYPES_REQUIRE_OPTIONS:
+            active_summary = None
             if not isinstance(opts, list) or not opts:
                 err(f"{label}: '{qtype}' bắt buộc có 'options:' "
                     "là danh sách không rỗng các mục {label, text} ở cấp "
@@ -567,16 +588,38 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                         break  # one option-shape error per question is enough
                 if not bad_opt:
                     has_valid_options = True
-        elif (
-            qtype not in _READING_CANONICAL_BINARY_ANSWERS
-            and isinstance(opts, list)
-            and opts
-            and all(
-                isinstance(opt, dict) and _as_str(opt.get("label")) and _as_str(opt.get("text"))
-                for opt in opts
-            )
-        ):
-            has_valid_options = True
+        elif qtype not in _READING_CANONICAL_BINARY_ANSWERS:
+            if _is_valid_reading_option_list(opts):
+                has_valid_options = True
+                if has_summary_text:
+                    gap_qnums = {int(m.group(1)) for m in _SUMMARY_GAP_RE.finditer(summary_text)}
+                    active_summary = (
+                        (qtype, opts, gap_qnums, q_instr, q_limit)
+                        if gap_qnums
+                        else None
+                    )
+                else:
+                    active_summary = None
+            elif (
+                (opts is None or opts == [])
+                and not has_summary_text
+                and active_summary is not None
+                and qtype == active_summary[0]
+                and isinstance(qn, int)
+                and not isinstance(qn, bool)
+                and qn in active_summary[2]
+                and (not q_instr or q_instr == active_summary[3])
+                and (not q_limit or q_limit == active_summary[4])
+            ):
+                # Flowing word-bank summaries store `options` only on the first
+                # question of the run (alongside `template.summary_text` with
+                # `{{N}}` markers); inherit that shared bank for subsequent gaps.
+                effective_opts = active_summary[1]
+                has_valid_options = True
+            else:
+                active_summary = None
+        else:
+            active_summary = None
 
         # READING-ANSWER-IN-OPTIONS-1 (D-244):
         # 1. Option-carrying questions: `answer` and `alternatives` must match
@@ -588,8 +631,8 @@ def validate_reading_questions(questions: Any) -> list[dict]:
         #    canonical trio (suggesting full "NOT GIVEN"); `alternatives` may
         #    retain shorthand aliases such as "F", "NG", "Y".
         if has_valid_options:
-            assert isinstance(opts, list)
-            option_labels_display = [_as_str(opt.get("label")) or "" for opt in opts]
+            assert isinstance(effective_opts, list)
+            option_labels_display = [_as_str(opt.get("label")) or "" for opt in effective_opts]
             option_labels_norm = {
                 norm for raw_lbl in option_labels_display
                 if (norm := normalize_answer(raw_lbl))

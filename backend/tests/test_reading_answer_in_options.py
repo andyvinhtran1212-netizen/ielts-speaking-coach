@@ -211,6 +211,39 @@ def test_option_alternatives_and_word_bank_summary_completion_checked_against_la
     assert validate_reading_questions([free_good]) == []
 
 
+def test_flowing_summary_word_bank_validates_non_first_gap_answers_and_alternatives():
+    lead = {
+        **_question("summary_completion", "C", options=_opts("A", "B", "C", "D"), q_num=27),
+        "prompt": "(see summary above)",
+        "template": {
+            "summary_text": "First {{27}} then {{28}} and {{29}}.",
+        },
+    }
+    gap_bad_ans = {
+        **_question("summary_completion", "Z", q_num=28),
+        "prompt": "(see summary above)",
+    }
+    gap_bad_alt = {
+        **_question("summary_completion", "B", alternatives=["X"], q_num=29, options=[]),
+        "prompt": "(see summary above)",
+    }
+    # Separate free-text summary_completion after the group must NOT inherit the bank.
+    trailing_free = _question("summary_completion", "twenty", q_num=30)
+
+    errors = validate_reading_questions([lead, gap_bad_ans, gap_bad_alt, trailing_free])
+    assert len(errors) == 2
+    assert "Câu hỏi #2" in errors[0]["message"]
+    assert "'Z'" in errors[0]["message"]
+    assert "Câu hỏi #3" in errors[1]["message"]
+    assert "alternatives" in errors[1]["message"]
+    assert "'X'" in errors[1]["message"]
+
+    # Valid non-first gaps pass cleanly against the shared word bank.
+    gap_ok_1 = {**_question("summary_completion", "a", q_num=28), "prompt": "(see summary above)"}
+    gap_ok_2 = {**_question("summary_completion", "D", alternatives=["d"], q_num=29, options=[]), "prompt": "(see summary above)"}
+    assert validate_reading_questions([lead, gap_ok_1, gap_ok_2, trailing_free]) == []
+
+
 # ── Dry-run every Reading file across all 4 repo directories ───────────
 
 
