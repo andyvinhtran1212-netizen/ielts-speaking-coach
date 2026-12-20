@@ -246,3 +246,100 @@ describe('HOME-CLASS-STRIP-REFRESH-1 (#258 / D-283)', () => {
     expect(call).toBe(3);
   });
 });
+
+async function renderStripWith(progress: Record<string, unknown>) {
+  mockHomeApi(() => Promise.resolve(makeClassSummary(0, { progress })));
+  render(
+    <>
+      <HomeShell />
+      <HomeBehavior />
+    </>,
+  );
+  await flushMicrotasks();
+  return {
+    strip: document.getElementById('class-strip') as HTMLElement,
+    card: document.getElementById('class-strip-card') as HTMLAnchorElement,
+    todo: document.getElementById('class-strip-todo') as HTMLElement,
+    alarm: document.getElementById('class-strip-alarm') as HTMLElement,
+    open: document.getElementById('class-strip-overdue-open'),
+    past: document.getElementById('class-strip-overdue-past'),
+  };
+}
+
+describe('HOME-STRIP-OVERDUE-SPLIT-1 (#281 / D-307)', () => {
+  it('real case MON-THURS 17/12: four closed exercises show a grey line, never a red one', async () => {
+    const view = await renderStripWith({ todo: 0, missing: 4, overdue_open: 0, overdue_past: 4 });
+
+    expect(view.strip.hidden).toBe(false);
+    expect((view.todo.parentElement as HTMLElement).textContent).toBe('0 bài cần nộp');
+    expect(view.open).toBeNull();
+    expect(view.past?.textContent).toBe('4 bài cũ đã quá hạn');
+    expect(view.alarm.textContent).toBe('4 bài cũ đã quá hạn');
+    expect(view.alarm.style.color).toBe('');
+    expect((view.past as HTMLElement).style.color).toBe('');
+    // The grey line sits inside the card link, which opens the class work list.
+    expect(view.past?.closest('a')).toBe(view.card);
+    expect(view.card.getAttribute('href')).toBe('/course/assigned');
+  });
+
+  it('adds still-submittable overdue work to the big count and shows it in red', async () => {
+    const view = await renderStripWith({ todo: 2, missing: 1, overdue_open: 1, overdue_past: 0 });
+
+    expect(view.todo.textContent).toBe('3');
+    expect(view.open?.textContent).toBe('1 bài quá hạn, vẫn nộp được');
+    expect((view.open as HTMLElement).style.color).toBe('var(--av-warning)');
+    expect(view.past).toBeNull();
+  });
+
+  it('shows both lines when overdue work is partly open and partly past', async () => {
+    const view = await renderStripWith({ todo: 1, missing: 6, overdue_open: 2, overdue_past: 4 });
+
+    expect(view.todo.textContent).toBe('3');
+    expect(view.alarm.textContent).toBe('2 bài quá hạn, vẫn nộp được · 4 bài cũ đã quá hạn');
+    expect((view.open as HTMLElement).style.color).toBe('var(--av-warning)');
+    expect((view.past as HTMLElement).style.color).toBe('');
+  });
+
+  it('shows no overdue line when nothing is overdue', async () => {
+    const view = await renderStripWith({ todo: 2, missing: 0, overdue_open: 0, overdue_past: 0 });
+
+    expect(view.todo.textContent).toBe('2');
+    expect(view.alarm.textContent).toBe('');
+  });
+
+  it('keeps the previous display when the backend does not send the new fields', async () => {
+    const view = await renderStripWith({ todo: 0, missing: 4 });
+
+    expect(view.todo.textContent).toBe('0');
+    expect(view.alarm.textContent).toBe('4 bài quá hạn');
+    expect(view.alarm.style.color).toBe('var(--av-warning)');
+    expect(view.open).toBeNull();
+    expect(view.past).toBeNull();
+  });
+
+  it('clears the split lines when a refresh loses the progress block', async () => {
+    let call = 0;
+    mockHomeApi(() => {
+      call += 1;
+      return Promise.resolve(call === 1
+        ? makeClassSummary(0, { progress: { todo: 0, missing: 4, overdue_open: 1, overdue_past: 3 } })
+        : makeClassSummary(null));
+    });
+    render(
+      <>
+        <HomeShell />
+        <HomeBehavior />
+      </>,
+    );
+    await flushMicrotasks();
+    const alarm = document.getElementById('class-strip-alarm') as HTMLElement;
+    expect(alarm.textContent).toBe('1 bài quá hạn, vẫn nộp được · 3 bài cũ đã quá hạn');
+
+    vi.advanceTimersByTime(61_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flushMicrotasks();
+    expect(call).toBe(2);
+    expect(alarm.textContent).toBe('');
+    expect(document.getElementById('class-strip-todo')?.textContent).toBe('—');
+  });
+});

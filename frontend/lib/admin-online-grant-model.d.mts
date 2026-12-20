@@ -70,4 +70,10 @@ export declare function grantMaybeLanded(pending: PendingGrant | null | undefine
 export declare function pendingGrantText(pending: PendingGrant | null | undefined, accessItems?: AccessHoldingItem[] | null): string;
 type HoldStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export declare function loadHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined): PendingGrant | null;
-export declare function saveHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined, pending: PendingGrant | null): void;
+export declare function saveHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined, pending: PendingGrant | null): boolean;
+export declare function readHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined): PendingGrant | null;
+export declare function writeHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined, pending: PendingGrant | null): boolean;
+export declare function subscribeHeldGrants(listener: () => void): () => void;
+export declare function heldGrantPersisted(userId: string): boolean;
+export declare function resetLiveHeldGrants(): void;
+export declare const HELD_GRANT_NOT_SAVED_TEXT: string;

@@ -24,10 +24,21 @@ export const QUEUE_ROWS = Object.freeze([
   { key: 'classes_unmetered', label: 'Lớp chưa chuyển sang đo lượt', href: '/admin/classes?metering=legacy' },
 ]);
 
-/** A link only when its page is live. */
-export function liveHref(href) {
+/**
+ * A link only when its page is live. A page of the new admin frame
+ * (`frameV2: true` in the route registry) also needs the ADMIN_FRAME_V2 flag:
+ * with it off that page answers 404, so the link is dropped (D-310). The
+ * caller passes the flag it got from the server; omitting it keeps the
+ * earlier behaviour (the Việc cần làm list renders only with the flag on).
+ * @param {string | null | undefined} href
+ * @param {{ frameV2?: boolean }} [opts]
+ */
+export function liveHref(href, { frameV2 = true } = {}) {
   if (!href) return null;
-  return routeFor(href.split('?')[0])?.status === 'live' ? href : null;
+  const route = routeFor(href.split('?')[0]);
+  if (route?.status !== 'live') return null;
+  if (route.frameV2 === true && frameV2 !== true) return null;
+  return href;
 }
 
 const record = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);

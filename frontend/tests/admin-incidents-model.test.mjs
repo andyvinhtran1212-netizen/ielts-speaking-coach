@@ -99,7 +99,7 @@ describe('incident routes', () => {
 
   it('the three old pages redirect only under ADMIN_FRAME_V2; /admin/feedback stays', () => {
     const helper = read('lib/admin-frame-redirect.ts');
-    assert.match(helper, /process\.env\.ADMIN_FRAME_V2 !== '1'/);
+    assert.match(helper, /if \(!isAdminFrameV2\(\)\) return;/);
     // TESTPOLICY-0057 / BACKEND-5XX-BY-ROUTE-1 (D-295): retired `/admin/error-logs` page.tsx
     // source-string check (`keep={level}`); verified behaviorally in
     // `frontend/tests/react/admin-overview-backend-5xx.test.tsx` (see docs/TEST_INVARIANT_LEDGER.md).
@@ -111,7 +111,7 @@ describe('incident routes', () => {
   });
 
   it('the inbox pages answer 404 while ADMIN_FRAME_V2 is off', () => {
-    assert.match(read('lib/admin-frame-redirect.ts'), /export function requireAdminFrameV2\(\): void \{\n  if \(process\.env\.ADMIN_FRAME_V2 !== '1'\) notFound\(\);/);
+    assert.match(read('lib/admin-frame-redirect.ts'), /export function requireAdminFrameV2\(\): void \{\n  if \(!isAdminFrameV2\(\)\) notFound\(\);/);
     for (const page of ['app/(authed-admin)/(incidents)/admin/incidents/page.tsx',
       'app/(authed-admin)/(incidents)/admin/incidents/[source]/[fingerprint]/page.tsx']) {
       assert.match(read(page), /requireAdminFrameV2\(\);/, page);
