@@ -225,6 +225,20 @@ it('/terms#hoan-tien shows the approved refund wording in 4.1, 4.2 and 7.1', () 
   expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
 });
 
+// PRIVACY-4-2-RETENTION-COPY-1 (D-336 câu 5): clause 4.2 of /privacy carries
+// the approved 10-year anonymised transaction-record retention wording verbatim.
+it('/privacy clause 4.2 shows the approved account deletion and 10-year retention wording', () => {
+  const { container } = render(<PrivacyPage />);
+  const retention = container.querySelector('#dieu-4')?.textContent ?? '';
+  expect(retention).toContain('4.2');
+  expect(retention).toContain('Thông tin tài khoản');
+  expect(retention).toContain(
+    'Khi bạn xoá tài khoản, chúng tôi xoá tên, email, ảnh đại diện, số điện thoại, thông tin đăng nhập và thư thông báo của bạn, cùng bài làm, bản ghi âm, nhận xét và ghi chú của bạn. Đơn đăng ký và lịch sử xử lý đơn, quyền học và sổ lượt chấm được giữ 10 năm làm chứng từ, gắn với một mã tài khoản đã ẩn danh, không còn tên hay email của bạn.',
+  );
+  // The whole page is still marked as a draft until legal review.
+  expect(container.textContent ?? '').toContain('Bản tạm, đang chờ duyệt pháp lý.');
+});
+
 it('the phone table of contents opens and closes, and picking an entry closes it', () => {
   render(<TermsPage />);
   const toggle = screen.getByRole('button', { name: 'Mục lục' });
