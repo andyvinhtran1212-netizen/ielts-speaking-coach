@@ -1960,14 +1960,17 @@
     return isFinite(number) ? number : null;
   }
 
-  function _nativeBandView(label, value) {
+  // missingTitle: tooltip for a missing band. A `not_sampled` answer (cờ
+  // pron_sample_window) was deliberately not sent to Azure, so its P is not
+  // "chưa đánh giá" (pending) — the caller passes the honest reason instead.
+  function _nativeBandView(label, value, missingTitle) {
     var number = _nativeFiniteNumber(value);
     return {
       label: label,
       tone: _pillColorMap[label] || 'fc',
       value: number == null ? null : Math.round(number * 2) / 2,
       display: number == null ? '—' : (Math.round(number * 2) / 2).toFixed(1),
-      title: number == null ? 'Chưa đánh giá phát âm' : '',
+      title: number == null ? (missingTitle || 'Chưa đánh giá phát âm') : '',
     };
   }
 
@@ -2115,6 +2118,16 @@
   }
 
   function _nativePronunciationView(pronunciation, responseId) {
+    if (pronunciation && pronunciation.status === 'not_sampled') {
+      // By design, not a failure: one answer per session carries the Azure
+      // sample. Never blame a technical fault or ask for a re-record here.
+      return responseId ? {
+        visible: true,
+        status: 'not_sampled',
+        message: 'Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm '
+          + 'trên một câu trả lời đủ dài, nên câu này không có điểm phát âm riêng.',
+      } : { visible: false, status: 'hidden' };
+    }
     if (!pronunciation || pronunciation.status !== 'completed'
         || _nativeFiniteNumber(pronunciation.pronunciation_score) == null) {
       return responseId ? {
@@ -2314,7 +2327,9 @@
         _nativeBandView('FC', payload.band_fc),
         _nativeBandView('LR', payload.band_lr),
         _nativeBandView('GRA', payload.band_gra),
-        _nativeBandView('P', payload.band_p),
+        _nativeBandView('P', payload.band_p,
+          payload.pronunciation && payload.pronunciation.status === 'not_sampled'
+            ? 'Câu này không được chọn để chấm phát âm' : ''),
       ] : [],
       transcriptVisible: !!payload.transcript,
       transcriptSegments: _nativeTranscriptSegments(payload.transcript, payload.grammar_check),
@@ -2375,7 +2390,7 @@
           _bandPill('FC',  data.band_fc)  +
           _bandPill('LR',  data.band_lr)  +
           _bandPill('GRA', data.band_gra) +
-          _bandPill('P',   data.band_p);
+          _bandPill('P',   data.band_p, _pronMissingTitle(data));
         bandsRow.style.display = 'flex';
       } else {
         bandsRow.style.display = 'none';
@@ -2529,6 +2544,14 @@
       if (pron && pron.status === 'completed' && pron.pronunciation_score != null) {
         _renderPronBlock(pronResult, pron);
         if (pronResult) { pronResult.style.display = ''; }
+        pronSection.style.display = '';
+      } else if (_currentResponseId && pron && pron.status === 'not_sampled') {
+        if (pronResult) {
+          pronResult.innerHTML =
+            '<p style="font-size:12px;color:rgba(255,255,255,0.28);line-height:1.6;font-style:italic;">'
+            + _esc(_nativePronunciationView(pron, _currentResponseId).message) + '</p>';
+          pronResult.style.display = '';
+        }
         pronSection.style.display = '';
       } else if (_currentResponseId) {
         if (pronResult) {
@@ -2884,7 +2907,12 @@
   // ── Feedback render helpers ───────────────────────────────────────────────────
 
   var _pillColorMap = { FC: 'fc', LR: 'lr', GRA: 'gra', P: 'p' };
-  function _bandPill(label, value) {
+  function _pronMissingTitle(data) {
+    return data && data.pronunciation && data.pronunciation.status === 'not_sampled'
+      ? 'Câu này không được chọn để chấm phát âm' : '';
+  }
+
+  function _bandPill(label, value, missingTitle) {
     var cls = _pillColorMap[label] || 'fc';
     // Audit 2026-07-02 — a null/NaN band (e.g. P when Azure pronunciation
     // hasn't been assessed) must render an HONEST placeholder ("—", tooltip
@@ -2893,7 +2921,7 @@
     var display = isFinite(num)
       ? (Math.round(num * 2) / 2).toFixed(1)
       : '—';
-    var titleAttr = isFinite(num) ? '' : ' title="Chưa đánh giá phát âm"';
+    var titleAttr = isFinite(num) ? '' : ' title="' + _esc(missingTitle || 'Chưa đánh giá phát âm') + '"';
     return '<div data-criterion="' + label + '"' + titleAttr + ' style="display:inline-flex;flex-direction:column;align-items:center;'
       + 'border-radius:10px;padding:6px 14px;margin:0 3px;" class="ds-band-pill ds-band-pill-' + cls + '">'
       + '<span style="font-size:10px;text-transform:uppercase;letter-spacing:.06em;'
@@ -5014,7 +5042,9 @@
           _nativeBandView('FC', payload.band_fc),
           _nativeBandView('LR', payload.band_lr),
           _nativeBandView('GRA', payload.band_gra),
-          _nativeBandView('P', payload.band_p),
+          _nativeBandView('P', payload.band_p,
+            payload.pronunciation && payload.pronunciation.status === 'not_sampled'
+              ? 'Câu này không được chọn để chấm phát âm' : ''),
         ] : [],
         transcriptVisible: !!payload.transcript,
         transcriptSegments: transcriptSegments,
@@ -5071,7 +5101,7 @@
         _bandPill('FC',  data.band_fc)  +
         _bandPill('LR',  data.band_lr)  +
         _bandPill('GRA', data.band_gra) +
-        _bandPill('P',   data.band_p)   +
+        _bandPill('P',   data.band_p, _pronMissingTitle(data))   +
         '</div>';
     }
 

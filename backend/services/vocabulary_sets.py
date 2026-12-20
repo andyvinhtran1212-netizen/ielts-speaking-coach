@@ -1,10 +1,24 @@
 """Shared content only; legacy wallet/SRS tables retain their owners."""
 import re
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from fastapi import HTTPException
 from models.vocabulary_sets import SharedCard, SetOut, SessionOut, SessionBrief
 from routers.exercises import _grade_d1
-from services.srs import update_srs
+from services.srs import due_cutoff, update_srs
+
+
+def is_review_due(next_review_at, cutoff: datetime | None = None) -> bool:
+    """True when `next_review_at` falls in or before the current VN study day."""
+    if not next_review_at:
+        return False
+    try:
+        dt = datetime.fromisoformat(str(next_review_at).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt <= (due_cutoff() if cutoff is None else cutoff)
 
 
 def rpc(db, name, params):
@@ -119,15 +133,24 @@ def progress_rows(db, user_id, ids):
     return (db.table("vocabulary_shared_progress").select("*").eq("user_id", user_id).in_("card_id", ids).execute().data or [])
 
 
-def set_out(db, row, user_id=None, detail=True, published=None, all_progress=None):
+def set_out(db, row, user_id=None, detail=True, published=None, all_progress=None, *, cutoff: datetime | None = None):
     published = published or (revision(db, row) if row["published_revision"] else None)
     source = {**row, **{k: published[k] for k in ("title", "description", "library", "course_ids", "cohort_ids")}} if user_id is not None and published else row
     cards = published["cards"] if user_id is not None and published else cards_by_ids(db, row["card_ids"])
     ids = [c["id"] for c in cards]
     progress = ([p for p in all_progress if p["card_id"] in ids] if all_progress is not None else progress_rows(db, user_id, ids)) if user_id else []
+    target_cutoff = due_cutoff() if cutoff is None else cutoff
+    progress_out = [
+        {
+            **{k: p[k] for k in ("card_id", "familiar", "recall_attempts", "recall_correct", "next_review_at", "review_count")},
+            "is_due": is_review_due(p.get("next_review_at"), target_cutoff),
+        }
+        for p in progress
+    ]
     return SetOut(**{k: source[k] for k in ("id", "title", "description", "status", "version", "published_revision", "library", "course_ids", "cohort_ids")},
                   card_ids=ids, cards=cards if detail else [],
-                  progress=[{k: p[k] for k in ("card_id", "familiar", "recall_attempts", "recall_correct", "next_review_at", "review_count")} for p in progress],
+                  progress=progress_out,
+                  due_count=sum(1 for p in progress_out if p["is_due"]),
                   mode_counts={m: len(study_items(cards, m)) for m in ("flashcards", "learn", "cloze", "test")},
                   published={k: published[k] for k in ("title", "library", "course_ids", "cohort_ids")} if published else None)
 

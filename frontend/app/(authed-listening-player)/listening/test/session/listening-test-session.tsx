@@ -59,6 +59,7 @@ import { FullTestNarrowNotice } from '@/components/exam-room/full-test-narrow-no
 import type { ExamRoomSession } from '@/components/exam-room/types';
 import { useFullTestGate, useLiveMockSectionAuthorization } from '@/lib/use-full-test-gate';
 import { ListeningTestRoom, type ListeningRoomSubmit } from './listening-test-room';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 import {
   ListeningTabNotice,
   flushListeningCoordinatorForHandover,
@@ -148,8 +149,7 @@ function GapInput({ qNum, value, onAnswer, ariaLabel, disabled = false }: {
     className="ft-q-input ielts-gap-input"
     data-q-num={qNum}
     aria-label={ariaLabel || `Answer ${qNum}`}
-    autoComplete="off"
-    spellCheck={false}
+    {...EXAM_TEXT_INPUT_PROPS}
     disabled={disabled}
     value={value}
     onChange={(event) => onAnswer(qNum, event.target.value)}
@@ -430,7 +430,7 @@ function KeepChangeTemplate({ questions, answers, onAnswer, disabled = false }: 
       </label>)}</div>
       <label htmlFor={`keep-change-text-${qNum}`}>Corrected value — Question {qNum}</label>
       <input type="text" id={`keep-change-text-${qNum}`} className="ft-q-input" data-q-num={qNum}
-        autoComplete="off" spellCheck={false} disabled={disabled || answer.choice !== 'CHANGE'} required={answer.choice === 'CHANGE'}
+        {...EXAM_TEXT_INPUT_PROPS} disabled={disabled || answer.choice !== 'CHANGE'} required={answer.choice === 'CHANGE'}
         value={answer.text} onChange={(event) => onAnswer(qNum, `CHANGE: ${event.target.value}`)} />
     </fieldset>;
   })}</div>;
@@ -479,11 +479,29 @@ function Exercise({ exercise, answers, saveStates, onAnswer, disabled = false }:
     ? `Flow chart for questions ${first}${first === last ? '' : ` to ${last}`}`
     : `Visual for questions ${first}${first === last ? '' : ` to ${last}`}`;
   const instructionParts = listeningInstructionParts(payload.instruction || payload.instructions);
+  const flowLetters = Array.isArray(payload?.metadata?.letter_options) && payload.metadata.letter_options.length
+    ? payload.metadata.letter_options
+    : Array.isArray(payload?.metadata?.match_options) ? payload.metadata.match_options : [];
+  const hasGapInputs = kind === 'keep_change'
+    || (['form_completion', 'table_completion', 'notes_completion', 'summary_completion', 'sentence_completion'].includes(kind) && templateCoversQuestions)
+    || (kind === 'flow_chart_completion' && flowHasRenderableSteps && flowLetters.length === 0)
+    || (kind === 'flow_chart_completion' && !flowHasRenderableSteps && !hasFlowOptionsBank)
+    || (kind === 'mcq_3option' && questions.some((question: any) => !Array.isArray(question?.options) || !question.options.length))
+    || (!['keep_change', 'form_completion', 'table_completion', 'notes_completion', 'summary_completion', 'sentence_completion', 'flow_chart_completion', 'mcq_3option', 'mcq_multi', 'matching', 'mcq_letter_label', 'plan_label'].includes(kind))
+    || (['form_completion', 'table_completion', 'notes_completion', 'summary_completion', 'sentence_completion'].includes(kind) && !templateCoversQuestions);
+  const showTelexHint = hasGapInputs && questions.some((question: any) => {
+    const qNum = validListeningQNum(question?.q_num);
+    if (qNum === null) return false;
+    const raw = answers.get(qNum) || '';
+    const value = kind === 'keep_change' ? listeningKeepChangeAnswer(raw).text : raw;
+    return hasVietnameseLetters(value);
+  });
   return <section className="ielts-question-block" data-template-kind={kind}>
     {questions.length ? <div className="ielts-block-header">{first === last ? `Question ${first}` : `Questions ${first}–${last}`}</div> : null}
     {instructionParts.length ? <div className="ielts-instruction">{instructionParts.map((part: any, index: number) => <p className={part.role ? `is-${part.role}` : undefined} key={index}><InlineText text={part.text} /></p>)}</div> : null}
     {supportingVisual ? <figure className="listening-next-supporting-visual"><img className="ielts-map-rendered" src={supportingVisual} alt={supportingVisualAlt} /></figure> : null}
     {content}
+    {hasGapInputs ? <p className="lr-telex-hint" role="status">{showTelexHint ? TELEX_WARNING_TEXT : ''}</p> : null}
     {affected.length ? <small className="listening-next-exercise-save" role="status">Questions {affected.join(', ')} have not finished saving.</small> : null}
   </section>;
 }

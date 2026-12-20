@@ -11,10 +11,18 @@ import openCourse from '../fixtures/commerce/course-detail-open.json';
 import bareCourse from '../fixtures/commerce/course-detail-bare.json';
 
 const auth = vi.hoisted(() => ({ status: 'signed-out' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a' }));
+const siteInfoMock = vi.hoisted(() => ({ fn: vi.fn() }));
+const getCourseMock = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: auth.status, user: auth.status === 'signed-in' ? { id: auth.id } : null }),
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
+vi.mock('@/lib/commerce-api', () => ({ getCourse: getCourseMock.fn }));
+
+import CourseSlugPage from '@/app/(public-commerce)/courses/[slug]/page';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const OPEN = openCourse as unknown as CourseDetail;
 const BARE = bareCourse as unknown as CourseDetail;
@@ -343,4 +351,76 @@ it('D-173 upcoming course + 503 open_alerts_unavailable: omits BottomBar CTA lin
   openAlertsHold = null;
   await act(async () => { releaseRetry(); });
   expect((await within(bar).findByRole('link', { name: 'Báo cho tôi khi mở' })).getAttribute('href')).toBe('#dang-ky');
+});
+
+it('D-286: CoursePage shows "Có câu hỏi trước khi đăng ký?" with first channel (email -> phone -> zalo), ignores reply_hours, hides when empty, and never prints order code', async () => {
+  // 1) All three set -> picks email
+  const view = render(
+    <CoursePage
+      course={OPEN}
+      contact={{
+        email: 'hi@averlearning.com',
+        phone: '0901 234 567',
+        zalo: 'https://zalo.me/aver',
+        reply_hours: '8:00–22:00',
+      }}
+    />,
+  );
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Email:/)).toBeTruthy();
+  expect(panel().getByRole('link', { name: 'hi@averlearning.com' }).getAttribute('href')).toBe('mailto:hi@averlearning.com');
+  expect(panel().queryByText('0901 234 567')).toBeNull();
+  expect(panel().queryByText('https://zalo.me/aver')).toBeNull();
+
+  // 2) Email empty -> picks phone
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: '', phone: '0901 234 567', zalo: 'https://zalo.me/aver', reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Điện thoại:/)).toBeTruthy();
+  expect(panel().getByRole('link', { name: '0901 234 567' }).getAttribute('href')).toBe('tel:0901234567');
+  expect(panel().queryByText('https://zalo.me/aver')).toBeNull();
+
+  // 3) Email + phone empty/placeholder -> picks zalo, and even with open_order never prints order code
+  auth.status = 'signed-in';
+  detail['learner-a'] = viewer(OPEN, { state: 'open_order', open_order_code: 'AVER-7K2QXM' });
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: null, phone: '0900 XXX XXX', zalo: 'https://zalo.me/aver', reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(await panel().findByRole('link', { name: 'Tiếp tục thanh toán' })).toBeTruthy();
+  const questionLine = panel().getByText(/Có câu hỏi trước khi đăng ký\? Zalo:/);
+  expect(questionLine.textContent).not.toContain('AVER-7K2QXM');
+  expect(document.body.textContent).not.toContain('AVER-7K2QXM');
+  expect(panel().getByRole('link', { name: 'https://zalo.me/aver' }).getAttribute('href')).toBe('https://zalo.me/aver');
+
+  // 4) Only reply_hours (no channel) -> hidden
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: null, phone: null, zalo: null, reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(panel().queryByText(/Có câu hỏi trước khi đăng ký\?/)).toBeNull();
+});
+
+it('D-286: CourseSlugPage degrades cleanly to hidden contact line when getSiteInfo fails', async () => {
+  getCourseMock.fn.mockResolvedValue(OPEN);
+  siteInfoMock.fn.mockRejectedValueOnce(new Error('site-info unavailable'));
+
+  const failElement = await CourseSlugPage({ params: Promise.resolve({ slug: 'khoa-a' }) });
+  render(failElement);
+  expect(panel().queryByText(/Có câu hỏi trước khi đăng ký\?/)).toBeNull();
+  cleanup();
+
+  siteInfoMock.fn.mockResolvedValueOnce({
+    ...emptySiteInfo(),
+    contact: { email: null, phone: '0987 654 321', zalo: 'https://zalo.me/aver', reply_hours: null },
+  });
+  const okElement = await CourseSlugPage({ params: Promise.resolve({ slug: 'khoa-a' }) });
+  render(okElement);
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Điện thoại:/)).toBeTruthy();
 });

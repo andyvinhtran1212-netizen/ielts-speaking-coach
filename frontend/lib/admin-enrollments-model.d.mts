@@ -222,6 +222,22 @@ export type SubmittedOrderAction =
       message: string;
     };
 
+export type AdminOrderConfigStatus = {
+  ordersEnabled: boolean | null;
+  ordersMissing: string[];
+  emailMissing: string[];
+  siteUrlProblem: 'missing' | 'invalid' | null;
+};
+
+export type AdminOrderConfigStrip = {
+  id: 'orders' | 'email';
+  title: string;
+  detail: string;
+};
+
+export function normalizeOrderConfigStatus(raw: unknown): AdminOrderConfigStatus | null;
+export function buildOrderConfigStrips(configStatus: AdminOrderConfigStatus | null | undefined): AdminOrderConfigStrip[];
+
 export function adminOrderErrorText(caught: unknown, actionLabel?: string): { stepUp: boolean; text: string };
 export function isAmbiguousOrderError(caught: unknown): boolean;
 export function isOrderActionConfirmed(

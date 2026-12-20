@@ -198,6 +198,49 @@ def test_overdue_closed_and_old_over_14d_excluded_from_soon_later_and_total():
     assert out["assigned_total_open"] == 3
 
 
+# ── classify_overdue (D-307): one rule for Today and the /home class strip ───
+
+
+@pytest.mark.parametrize("row,expected", [
+    # not overdue at all
+    (_row("future", due=_iso(NOW + timedelta(days=1))), None),
+    (_row("no-due"), None),
+    # overdue, still accepted, within 14 days (boundary included)
+    (_row("w-3d", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="pending"), "open"),
+    (_row("w-14d", due=_iso(NOW - timedelta(days=14)), missing=True, skill="writing", state="in_progress"), "open"),
+    (_row("w-nodue", missing=True, skill="writing", state="pending"), "open"),
+    # overdue, still accepted, older than 14 days
+    (_row("w-15d", due=_iso(NOW - timedelta(days=15)), missing=True, skill="writing", state="pending"), "old"),
+    # overdue and no longer accepted
+    (_row("r-2d", due=_iso(NOW - timedelta(days=2)), missing=True, skill="reading"), "closed"),
+    (_row("r-30d", due=_iso(NOW - timedelta(days=30)), missing=True, skill="reading"), "closed"),
+    (_row("w-graded", due=_iso(NOW - timedelta(days=2)), missing=True, skill="writing", state="graded"), "closed"),
+    (_row("w-graded-old", due=_iso(NOW - timedelta(days=40)), missing=True, skill="writing", state="graded"), "closed"),
+    ({**_row("c-expired", due=_iso(NOW - timedelta(days=1)), missing=True, skill="course"),
+      "course_action": "expired_pending"}, "closed"),
+])
+def test_classify_overdue(row, expected):
+    from services.student_assigned import classify_overdue
+    assert classify_overdue(row, NOW) == expected
+
+
+def test_closed_overdue_rows_do_not_change_today_overdue_old():
+    base = [
+        _row("writing-old", due=_iso(NOW - timedelta(days=20)), missing=True, skill="writing", state="pending"),
+        _row("writing-3d", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="pending"),
+    ]
+    closed = [
+        _row("reading-closed-old", due=_iso(NOW - timedelta(days=30)), missing=True, skill="reading"),
+        _row("writing-graded-old", due=_iso(NOW - timedelta(days=30)), missing=True, skill="writing", state="graded"),
+        {**_row("course-expired", due=_iso(NOW - timedelta(days=16)), missing=True, skill="course"),
+         "course_action": "expired_pending"},
+    ]
+    before = st.build_assigned(base, NOW)
+    after = st.build_assigned(base + closed, NOW)
+    assert before["assigned_overdue_old"] == 1
+    assert after == before
+
+
 def test_reopened_course_exercise_stays_open_and_counted():
     # Codex on #2604: a submitted course exercise the teacher reopened comes
     # back with a work action (retake, retry_full…) and is still owed.
@@ -572,6 +615,12 @@ def test_banner_rules():
     assert st.derive_banner("learning", [], {"total": 0, "has_source": True, "metered": False}, []) is None
     assert st.derive_banner("learning", [], {"total": 0, "has_source": False, "metered": True}, []) is None
     assert st.derive_banner("learning", [], {"total": 0, "has_source": True, "metered": True}, []) == "out_of_credits"
+    assert st.derive_banner(
+        "learning", [], {"total": 0, "upcoming_balance": 10, "has_source": True, "metered": True}, [],
+    ) == "credits_upcoming"
+    assert st.derive_banner(
+        "learning", [], {"total": 0, "upcoming_balance": 10, "has_source": True, "metered": False}, [],
+    ) is None
 
 
 # ── HTTP routes ───────────────────────────────────────────────────────────────
@@ -954,15 +1003,16 @@ def _g04_product(pid="p-online", cid="c-online", *, slug="ielts-6", title="IELTS
     }
 
 
-def _g04_access_item(*, expires_days=45, status="active", pid="p-online", cid="c-online",
-                     eid="e-1", product=None):
+def _g04_access_item(*, expires_days=45, starts_days=-20, status="active", pid="p-online", cid="c-online",
+                     eid="e-1", product=None, starts_at=None, expires_at=None):
     from services import entitlements as ent
 
     prod = _g04_product(pid, cid) if product is None else product
-    expires = None if expires_days is None else NOW + timedelta(days=expires_days)
+    starts = (NOW + timedelta(days=starts_days)) if starts_at is None else starts_at
+    expires = (None if expires_days is None else NOW + timedelta(days=expires_days)) if expires_at is None else expires_at
     return ent.AccessItem(
         course_id=cid, product_id=pid, kind=prod.get("kind"), source="enrollment_order",
-        starts_at=NOW - timedelta(days=20), expires_at=expires, status=status,
+        starts_at=starts, expires_at=expires, status=status,
         review_mode="ai_instant", features=("speaking", "writing"),
         entitlement_id=eid, product=prod,
     )
@@ -1025,7 +1075,12 @@ def test_g04_active_online_course_sets_learning_and_reads_once(monkeypatch):
     assert (row["product_slug"], row["title"], row["kind"], row["state"], row["days_left"], row["can_renew"]) == (
         "ielts-6", "IELTS 6.0", "online", "active", 45, False,
     )
-    assert out["credits"] == {"total": 12, "by_kind": {"online": 12}, "has_source": True, "metered": False}
+    assert out["credits"] == {
+        "total": 12, "by_kind": {"online": 12},
+        "by_skill": {"writing": 0, "speaking": 0}, "skill_total": None,
+        "upcoming_balance": 0, "upcoming_from": None,
+        "has_source": True, "metered": False,
+    }
 
 
 def test_g04_expiring_online_course_triggers_expiring_banner_unless_open_order(monkeypatch):
@@ -1141,7 +1196,142 @@ def test_g04_out_of_credits_gated_strictly_by_credit_metering_and_has_source(mon
     out_on = asyncio.run(st.get_today_concurrent(lambda: _DB({"users": [{"id": "u-1"}]}), "u-1", name="Minh", now=NOW))
     assert out_on["state"] == "learning"
     assert out_on["banner"] == "out_of_credits"
-    assert out_on["credits"] == {"total": 0, "by_kind": {"online": 0}, "has_source": True, "metered": True}
+    assert out_on["credits"] == {
+        "total": 0, "by_kind": {"online": 0},
+        "by_skill": {"writing": 0, "speaking": 0}, "skill_total": None,
+        "upcoming_balance": 0, "upcoming_from": None,
+        "has_source": True, "metered": True,
+    }
+
+
+def test_g04_renew_credits_usable_from_cases_and_response_model(monkeypatch, api):
+    client, student_home = api
+    db = _DB({"users": [{"id": "u-1"}]})
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+
+    real_now = datetime.now(timezone.utc)
+    renewal_starts = (real_now + timedelta(days=5)).replace(hour=17, minute=30, second=0, microsecond=0)
+    renewal_expires = renewal_starts + timedelta(days=90)
+    renewal_starts_iso = renewal_starts.isoformat().replace("+00:00", "Z")
+
+    # Case (i): learner spent all credits of the current term (e-old, ~5 days left)
+    # and renewed early (e-new starts when e-old expires, balance=10).
+    _wire_g04(
+        monkeypatch,
+        items=[
+            _g04_access_item(
+                eid="e-old", starts_at=real_now - timedelta(days=25),
+                expires_at=renewal_starts, status="active",
+            ),
+            _g04_access_item(eid="e-new", starts_at=renewal_starts, expires_at=renewal_expires, status="active"),
+        ],
+        balance={
+            "total": 0,
+            "items": [
+                {"entitlement_id": "e-old", "product_kind": "online", "balance": 0,
+                 "usable_from": _iso(real_now - timedelta(days=25))},
+                {"entitlement_id": "e-new", "product_kind": "online", "balance": 10,
+                 "usable_from": _iso(renewal_starts)},
+            ],
+        },
+        metering=True,
+    )
+    res_i = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res_i.status_code == 200, res_i.text
+    body_i = res_i.json()
+    assert body_i["state"] == "learning"
+    assert body_i["banner"] == "credits_upcoming"
+    assert body_i["credits"] == {
+        "total": 0,
+        "by_kind": {"online": 0},
+        "by_skill": {"writing": 0, "speaking": 0},
+        "skill_total": None,
+        "upcoming_balance": 10,
+        "upcoming_from": renewal_starts_iso,
+        "has_source": True,
+        "metered": True,
+    }
+
+    # Case (ii): credit_valid_days shorter than entitlement duration — old credit book
+    # closed early (absent from fn_credit_balance.items) and carry moved onto e-new
+    # whose starts_at is still in the future.
+    later_starts = (real_now + timedelta(days=10)).replace(hour=17, minute=30, second=0, microsecond=0)
+    later_starts_iso = later_starts.isoformat().replace("+00:00", "Z")
+    _wire_g04(
+        monkeypatch,
+        items=[
+            _g04_access_item(
+                eid="e-old-closed", starts_at=real_now - timedelta(days=20),
+                expires_at=later_starts, status="active",
+            ),
+            _g04_access_item(
+                eid="e-new-carry", starts_at=later_starts,
+                expires_at=later_starts + timedelta(days=90), status="active",
+            ),
+        ],
+        balance={
+            "total": 0,
+            "items": [
+                {"entitlement_id": "e-new-carry", "product_kind": "online", "balance": 13,
+                 "carry_balance": 3, "usable_from": _iso(later_starts)},
+            ],
+        },
+        metering=True,
+    )
+    res_ii = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res_ii.status_code == 200, res_ii.text
+    body_ii = res_ii.json()
+    assert body_ii["state"] == "learning"
+    assert body_ii["banner"] == "credits_upcoming"
+    assert body_ii["credits"] == {
+        "total": 0,
+        "by_kind": {"online": 0},
+        "by_skill": {"writing": 0, "speaking": 0},
+        "skill_total": None,
+        "upcoming_balance": 13,
+        "upcoming_from": later_starts_iso,
+        "has_source": True,
+        "metered": True,
+    }
+
+    # Multiple future grants on different dates count only grants starting at the
+    # earliest usable_from; grants tied on the earliest timestamp sum together.
+    second_prod = _g04_product("p-2", "c-2", slug="speaking-7", title="Speaking 7.0")
+    built_multi = st._build_credits({
+        "total": 0,
+        "items": [
+            {"entitlement_id": "e-2", "product_kind": "online", "balance": 8,
+             "usable_from": _iso(later_starts)},
+            {"entitlement_id": "e-1", "product_kind": "online", "balance": 10,
+             "usable_from": _iso(renewal_starts)},
+            {"entitlement_id": "e-3", "product_kind": "online", "balance": 5,
+             "usable_from": _iso(renewal_starts)},
+        ],
+    }, real_now)
+    assert built_multi["upcoming_balance"] == 15
+    assert built_multi["upcoming_from"] == renewal_starts_iso
+
+    _wire_g04(
+        monkeypatch,
+        items=[
+            _g04_access_item(eid="e-zero-future", starts_at=renewal_starts,
+                             expires_at=renewal_expires, status="active",
+                             pid="p-2", cid="c-2", product=second_prod),
+        ],
+        balance={
+            "total": 0,
+            "items": [
+                {"entitlement_id": "e-zero-future", "product_kind": "online", "balance": 0,
+                 "usable_from": _iso(renewal_starts)},
+            ],
+        },
+        metering=True,
+    )
+    res_zero = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res_zero.status_code == 200, res_zero.text
+    assert res_zero.json()["banner"] == "out_of_credits"
+    assert res_zero.json()["credits"]["upcoming_balance"] == 0
+    assert res_zero.json()["credits"]["upcoming_from"] is None
 
 
 def test_g04_read_failure_marks_access_degraded_without_500_on_http_route(monkeypatch, api):

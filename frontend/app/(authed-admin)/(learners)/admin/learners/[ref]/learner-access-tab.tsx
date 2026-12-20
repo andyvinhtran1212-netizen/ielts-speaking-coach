@@ -5,7 +5,7 @@
 // PATCH /admin/users/{id}/role (step-up through AdminAccessGate) and
 // DELETE /admin/cohorts/{id}/students/{student_id}. Every write is followed by
 // a canonical reload of the profile.
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf } from '@/components/admin-directory-ui';
@@ -32,7 +32,7 @@ import {
   unconfirmedExtendText,
   type UnconfirmedExtend,
 } from '@/lib/admin-extend-rule-model.mjs';
-import { loadHeldGrant, pendingGrant, pendingGrantText, saveHeldGrant, type PendingGrant, type ReadyGrant } from '@/lib/admin-online-grant-model.mjs';
+import { HELD_GRANT_NOT_SAVED_TEXT, heldGrantPersisted, pendingGrant, pendingGrantText, readHeldGrant, subscribeHeldGrants, writeHeldGrant, type ReadyGrant } from '@/lib/admin-online-grant-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -59,6 +59,16 @@ type Pending =
 /** The identity a pick or a confirm belongs to. */
 export function accessContext(adminId: string | null | undefined, learnerRef: string, detail: LearnerDetailWire): string {
   return JSON.stringify([adminId ?? '', learnerRef, detail.canonical_ref ?? detail.ref ?? '', detail.account?.user_id ?? '', detail.student_id ?? '']);
+}
+
+// sessionStorage, or null where it is missing or blocked (reading it can throw
+// in Safari): the page then keeps the holds alone.
+function sessionStore(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage : null;
+  } catch {
+    return null;
+  }
 }
 
 export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged }: {
@@ -119,30 +129,22 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   // A grant whose outcome is unknown, for this learner: reopened with the same
   // key until the server answers that key (granted or replay) or the admin
   // deliberately drops it. An access read never ends it.
-  // Kept in sessionStorage per learner, so switching profile tabs (which
-  // unmounts this one) or reloading does not drop the key.
-  const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(() => {
-    const pending = userId && typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
-    return userId && pending ? { userId, pending } : null;
-  });
-  if (userId && (grantHeld?.userId ?? null) !== userId) {
-    const pending = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
-    if (pending || grantHeld) setGrantHeld(pending ? { userId, pending } : null);
-  }
-  const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
+  // Kept per learner in the page (so switching profile tabs, which unmounts
+  // this one, keeps the key even when storage fails) and in sessionStorage (so
+  // a reload keeps it).
+  const heldGrant = useSyncExternalStore(subscribeHeldGrants,
+    () => (userId ? readHeldGrant(sessionStore(), userId) : null), () => null);
   const holdGrant = (uid: string, ready: ReadyGrant) => {
-    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    const stored = readHeldGrant(sessionStore(), uid);
     const pending = stored && stored.ready.body.request_key === ready.body.request_key ? stored : pendingGrant(ready, accessItems);
-    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, pending);
-    if (userRef.current === uid) setGrantHeld({ userId: uid, pending });
+    writeHeldGrant(sessionStore(), uid, pending);
   };
   // Only the request that is still held is released: a late answer to an
   // earlier key (discarded since) leaves the newer hold alone.
   const releaseGrant = (uid: string, requestKey: string) => {
-    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    const stored = readHeldGrant(sessionStore(), uid);
     if (!stored || stored.ready.body.request_key !== requestKey) return;
-    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, null);
-    if (userRef.current === uid) setGrantHeld((g) => (g && g.userId === uid && g.pending.ready.body.request_key === requestKey ? null : g));
+    writeHeldGrant(sessionStore(), uid, null);
   };
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
@@ -156,13 +158,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   // the old state may simply have run before the first write committed. Kept in
   // the page (so a profile-tab switch, which unmounts this tab, keeps them even
   // when storage fails) and in sessionStorage (so a reload keeps them).
-  const storage = () => {
-    try {
-      return typeof window !== 'undefined' ? window.sessionStorage : null;
-    } catch {
-      return null; // storage blocked: the page keeps the holds alone
-    }
-  };
+  const storage = sessionStore;
   const [unconfirmed, setUnconfirmed] = useState<{ userId: string; byId: Record<string, UnconfirmedExtend> } | null>(
     () => (userId ? { userId, byId: readUnconfirmedExtends(storage(), userId) } : null));
   if (userId && unconfirmed?.userId !== userId) setUnconfirmed({ userId, byId: readUnconfirmedExtends(storage(), userId) });
@@ -243,7 +239,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
 
   return (
     <div className="lp-access">
-      <p className="la-note" role="status">Chưa mở phần khoá học. {TAB_PENDING['khoa-va-quyen']}</p>
+      <p className="la-note" role="status">{TAB_PENDING['khoa-va-quyen']}</p>
 
       <section className="lp-block" aria-labelledby="lp-role">
         <h2 id="lp-role">Vai trò</h2>
@@ -271,7 +267,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
                 <button type="button" className="adm-btn-secondary" disabled={busy}
                   onClick={() => setGranting(userId)}>Cấp khoá online</button>
                 {heldGrant ? (
-                  <p className="la-warning" role="status">{pendingGrantText(heldGrant, accessItems)}{' '}
+                  <p className="la-warning" role="status">{pendingGrantText(heldGrant, accessItems)}{userId && !heldGrantPersisted(userId) ? ` ${HELD_GRANT_NOT_SAVED_TEXT}` : ''}{' '}
                     <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
                   </p>
                 ) : null}

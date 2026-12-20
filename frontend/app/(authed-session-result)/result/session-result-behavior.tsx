@@ -25,6 +25,11 @@ import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-sin
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { grammarArticleExerciseHref } from '@/lib/grammar-navigation-context.mjs';
+import {
+  hasVietnameseText,
+  pickEnglishVoice,
+  splitSampleSentences,
+} from '@/lib/sample-answer-speech.mjs';
 import { getSessionAudioUrls, getSessionDetail } from '@/lib/session-api';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
 import { normalizeMyClassResponse } from '@/lib/my-class-model.mjs';
@@ -1065,6 +1070,264 @@ function hasDetailedFeedback(feedback: any): boolean {
   );
 }
 
+let activeSampleSpeechOwner: symbol | null = null;
+const sampleSpeechOwnerListeners = new Set<(nextOwner: symbol | null) => void>();
+
+function claimSampleSpeechOwner(owner: symbol | null) {
+  activeSampleSpeechOwner = owner;
+  for (const listener of sampleSpeechOwnerListeners) listener(owner);
+}
+
+function releaseSampleSpeechOwner(owner: symbol): boolean {
+  if (activeSampleSpeechOwner !== owner) return false;
+  activeSampleSpeechOwner = null;
+  return true;
+}
+
+const WEAK_WORD_SPEECH_OWNER = Symbol('weak-word-speech');
+
+function SampleAnswerSpeech({
+  text,
+  onAnalytics,
+  onBeforePlay,
+}: {
+  text: string;
+  onAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
+  onBeforePlay?: () => void;
+}) {
+  const sentences = useMemo(() => splitSampleSentences(text), [text]);
+  const blockedByLanguage = useMemo(() => hasVietnameseText(text), [text]);
+  const [voice, setVoice] = useState<SpeechSynthesisVoice | null>(null);
+  const [mode, setMode] = useState<'idle' | 'listen' | 'shadow'>('idle');
+  const [shadowIndex, setShadowIndex] = useState(0);
+  const runIdRef = useRef(0);
+  const ownerRef = useRef<symbol | null>(null);
+  if (!ownerRef.current) ownerRef.current = Symbol('sample-speech');
+
+  const stopSpeech = useCallback(() => {
+    runIdRef.current += 1;
+    if (ownerRef.current && releaseSampleSpeechOwner(ownerRef.current)) {
+      if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+        window.speechSynthesis.cancel();
+      }
+    }
+    setMode('idle');
+  }, []);
+
+  useEffect(() => {
+    const owner = ownerRef.current;
+    const onOwnerChange = (nextOwner: symbol | null) => {
+      if (nextOwner !== owner) {
+        runIdRef.current += 1;
+        setMode('idle');
+      }
+    };
+    sampleSpeechOwnerListeners.add(onOwnerChange);
+    return () => {
+      sampleSpeechOwnerListeners.delete(onOwnerChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sentences.length || blockedByLanguage) {
+      setVoice(null);
+      return undefined;
+    }
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+    if (!synth || typeof synth.speak !== 'function' || typeof synth.getVoices !== 'function') {
+      setVoice(null);
+      return undefined;
+    }
+
+    const resolveVoice = () => pickEnglishVoice(synth.getVoices());
+    const immediate = resolveVoice();
+    if (immediate) {
+      setVoice(immediate);
+      return undefined;
+    }
+
+    let settled = false;
+    let timerId: number | null = null;
+    const onVoicesChanged = () => {
+      const matched = resolveVoice();
+      if (!matched || settled) return;
+      settled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+      setVoice(matched);
+    };
+
+    synth.addEventListener?.('voiceschanged', onVoicesChanged);
+    timerId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+      const late = resolveVoice();
+      if (late) setVoice(late);
+    }, 1000);
+
+    return () => {
+      settled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+    };
+  }, [sentences, blockedByLanguage]);
+
+  useEffect(() => {
+    const onPageHide = () => stopSpeech();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') stopSpeech();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      runIdRef.current += 1;
+      if (ownerRef.current && releaseSampleSpeechOwner(ownerRef.current)) {
+        if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+          window.speechSynthesis.cancel();
+        }
+      }
+    };
+  }, [stopSpeech]);
+
+  const speakSentence = useCallback((sentence: string, onDone?: () => void) => {
+    const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+    if (!synth || typeof synth.speak !== 'function' || !voice || voice.localService !== true) return;
+    const UtteranceCtor = typeof window.SpeechSynthesisUtterance === 'function'
+      ? window.SpeechSynthesisUtterance
+      : null;
+    const utterance = UtteranceCtor
+      ? new UtteranceCtor(sentence)
+      : ({ text: sentence, lang: '', rate: 1, voice: null } as unknown as SpeechSynthesisUtterance);
+    utterance.voice = voice;
+    utterance.lang = voice.lang || 'en-GB';
+    utterance.rate = 0.9;
+    if (onDone) {
+      utterance.onend = onDone;
+      utterance.onerror = onDone;
+    }
+    synth.speak(utterance);
+  }, [voice]);
+
+  const startListen = () => {
+    const synth = window.speechSynthesis;
+    if (!synth || !voice || voice.localService !== true || !sentences.length) return;
+    if (mode === 'listen') {
+      stopSpeech();
+      return;
+    }
+    onBeforePlay?.();
+    const runId = runIdRef.current + 1;
+    runIdRef.current = runId;
+    claimSampleSpeechOwner(ownerRef.current);
+    synth.cancel?.();
+    setMode('listen');
+    onAnalytics('listen', sentences.length);
+    sentences.forEach((sentence, index) => {
+      const isLast = index === sentences.length - 1;
+      speakSentence(sentence, isLast ? () => {
+        if (runIdRef.current === runId) {
+          if (ownerRef.current) releaseSampleSpeechOwner(ownerRef.current);
+          setMode('idle');
+        }
+      } : undefined);
+    });
+  };
+
+  const startShadow = () => {
+    const synth = window.speechSynthesis;
+    if (!synth || !voice || voice.localService !== true || !sentences.length) return;
+    onBeforePlay?.();
+    runIdRef.current += 1;
+    claimSampleSpeechOwner(ownerRef.current);
+    synth.cancel?.();
+    setMode('shadow');
+    setShadowIndex(0);
+    onAnalytics('shadow', sentences.length);
+    speakSentence(sentences[0]);
+  };
+
+  const replayShadowSentence = () => {
+    const synth = window.speechSynthesis;
+    if (!synth || !voice || voice.localService !== true || !sentences[shadowIndex]) return;
+    onBeforePlay?.();
+    claimSampleSpeechOwner(ownerRef.current);
+    synth.cancel?.();
+    speakSentence(sentences[shadowIndex]);
+  };
+
+  const nextShadowSentence = () => {
+    const nextIdx = shadowIndex + 1;
+    if (nextIdx >= sentences.length) {
+      stopSpeech();
+      return;
+    }
+    onBeforePlay?.();
+    claimSampleSpeechOwner(ownerRef.current);
+    setShadowIndex(nextIdx);
+    window.speechSynthesis?.cancel?.();
+    speakSentence(sentences[nextIdx]);
+  };
+
+  const canSpeak = Boolean(voice?.localService === true && sentences.length && !blockedByLanguage);
+  return (
+    <div>
+      <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
+        Bài nói mẫu
+      </div>
+      {canSpeak ? (
+        <div className="result-sample-controls">
+          <button
+            className={`result-sample-btn${mode === 'listen' ? ' is-active' : ''}`}
+            onClick={startListen}
+            type="button"
+          >
+            {mode === 'listen' ? '■ Dừng' : '▶ Nghe bài mẫu'}
+          </button>
+          {mode !== 'shadow' ? (
+            <button
+              className="result-sample-btn"
+              onClick={startShadow}
+              type="button"
+            >
+              Nhại từng câu
+            </button>
+          ) : (
+            <>
+              <span className="result-sample-progress" aria-live="polite">
+                Câu {shadowIndex + 1}/{sentences.length}
+              </span>
+              <button className="result-sample-btn" onClick={replayShadowSentence} type="button">
+                Đọc lại câu này
+              </button>
+              <button className="result-sample-btn is-active" onClick={nextShadowSentence} type="button">
+                {shadowIndex + 1 < sentences.length ? 'Câu kế' : 'Xong'}
+              </button>
+              <button className="result-sample-btn" onClick={stopSpeech} type="button">
+                Thoát
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
+      <div className="improved-block text-sm">
+        {mode === 'shadow' ? (
+          sentences.map((sentence, index) => (
+            <Fragment key={`${index}:${sentence}`}>
+              {index > 0 ? ' ' : null}
+              <span className={index === shadowIndex ? 'result-sample-sentence--active' : undefined}>
+                {sentence}
+              </span>
+            </Fragment>
+          ))
+        ) : text}
+      </div>
+    </div>
+  );
+}
+
 function QuestionFeedback({
   card,
   practiceMap,
@@ -1073,6 +1336,8 @@ function QuestionFeedback({
   activeAudio,
   onPlayWord,
   onSpeakSample,
+  onSampleAnalytics,
+  onBeforeSpeechPlay,
 }: {
   card: any;
   practiceMap: ReadonlyMap<string, string>;
@@ -1081,6 +1346,8 @@ function QuestionFeedback({
   activeAudio: string;
   onPlayWord: (key: string, qId: string, url: string, window: WeakWordWindow) => void;
   onSpeakSample: (word: string, locale?: string) => void;
+  onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
+  onBeforeSpeechPlay?: () => void;
 }) {
   const feedback = card.feedback;
   return (
@@ -1117,12 +1384,11 @@ function QuestionFeedback({
           <BulletSection items={feedback?.pronunciation_issues} title="Luyện phát âm — gợi ý chung" tone="var(--av-info)" />
           <Corrections corrections={feedback?.corrections} />
           {feedback?.sample_answer ? (
-            <div>
-              <div className="text-xs font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--av-primary)' }}>
-                Bài nói mẫu
-              </div>
-              <div className="improved-block text-sm">{feedback.sample_answer}</div>
-            </div>
+            <SampleAnswerSpeech
+              text={feedback.sample_answer}
+              onAnalytics={onSampleAnalytics}
+              onBeforePlay={onBeforeSpeechPlay}
+            />
           ) : null}
         </>
       ) : hasDetailedFeedback(feedback) ? (
@@ -1182,6 +1448,8 @@ function QuestionAccordion({
   onSpeakSample,
   onDownload,
   practiceMap,
+  onSampleAnalytics,
+  onBeforeSpeechPlay,
 }: {
   sessionId: string;
   cards: any[];
@@ -1199,6 +1467,8 @@ function QuestionAccordion({
   onSpeakSample: (word: string, locale?: string) => void;
   onDownload: (url: string, filename: string) => void;
   practiceMap: ReadonlyMap<string, string>;
+  onSampleAnalytics: (kind: 'listen' | 'shadow', sentences: number) => void;
+  onBeforeSpeechPlay?: () => void;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   // D-358: one `speaking_result_question_expand` per (session, question).
@@ -1294,7 +1564,9 @@ function QuestionAccordion({
             activeAudio={activeAudio}
             audioUrl={effectiveAudioUrl}
             card={card}
+            onBeforeSpeechPlay={onBeforeSpeechPlay}
             onPlayWord={playWord}
+            onSampleAnalytics={onSampleAnalytics}
             onSpeakSample={onSpeakSample}
             practiceMap={practiceMap}
             sessionPart={sessionPart}
@@ -1354,6 +1626,7 @@ function ResultContent({
   const retryInFlight = useRef(false);
   const openingNextInFlight = useRef(false);
   const retryRequestId = useRef('');
+  const sampleAnalyticsSent = useRef(new Set<'listen' | 'shadow'>());
   const alive = useRef(true);
   const openTrackedFor = useRef('');
 
@@ -1366,6 +1639,16 @@ function ResultContent({
       is_revisit: speakingResultIsRevisit(view.completedAt),
     });
   }, [sessionId, view]);
+
+  const reportSampleAnalytics = useCallback((kind: 'listen' | 'shadow', sentences: number) => {
+    if (sampleAnalyticsSent.current.has(kind)) return;
+    sampleAnalyticsSent.current.add(kind);
+    if (typeof window.api?.post !== 'function') return;
+    Promise.resolve(window.api.post('/api/analytics/events', {
+      event_name: kind === 'listen' ? 'speaking_sample_listen' : 'speaking_sample_shadow',
+      event_data: { sentences },
+    })).catch(() => {});
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
@@ -1457,6 +1740,9 @@ function ResultContent({
   }, [showToast]);
 
   const stopSpeechSample = useCallback(() => {
+    if (activeSampleSpeechOwner !== null) {
+      claimSampleSpeechOwner(null);
+    }
     if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
       try {
         window.speechSynthesis.cancel();
@@ -1499,7 +1785,9 @@ function ResultContent({
     alive.current = true;
     return () => {
       alive.current = false;
-      stopSpeechSample();
+      if (activeSampleSpeechOwner !== null) {
+        stopSpeechSample();
+      }
       stopActiveAudio();
       clearReadyAudio();
       actionControllers.current.forEach((controller) => controller.abort());
@@ -1514,6 +1802,11 @@ function ResultContent({
     const timer = window.setTimeout(() => setToast((current) => current?.id === toast.id ? null : current), 5000);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  const pauseActiveAudio = useCallback(() => {
+    stopActiveAudio();
+    setActiveAudio('');
+  }, [stopActiveAudio]);
 
   const playAudio = useCallback((
     key: string,
@@ -1808,18 +2101,24 @@ function ResultContent({
     }
     stopActiveAudio();
     setActiveAudio('');
+    claimSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
     try {
       synth.cancel?.();
       const utterance = new SpeechSynthesisUtterance(trimmed);
       utterance.voice = localVoice;
       utterance.lang = localVoice.lang;
+      utterance.onend = () => {
+        releaseSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
+      };
       utterance.onerror = (event) => {
+        releaseSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
         const err = (event as SpeechSynthesisErrorEvent | undefined)?.error;
         if (err === 'canceled' || err === 'interrupted') return;
         if (alive.current) showToast('Không phát được âm mẫu trên trình duyệt này.');
       };
       synth.speak(utterance);
     } catch (_) {
+      releaseSampleSpeechOwner(WEAK_WORD_SPEECH_OWNER);
       showToast('Không phát được âm mẫu trên trình duyệt này.');
     }
   }, [showToast, stopActiveAudio]);
@@ -2082,8 +2381,10 @@ function ResultContent({
             activeAudio={activeAudio}
             cards={view.cards}
             onAudio={playAudio}
+            onBeforeSpeechPlay={pauseActiveAudio}
             onDownload={downloadAudio}
             onPlayWord={playAudio}
+            onSampleAnalytics={reportSampleAnalytics}
             onSpeakSample={speakSample}
             practiceMap={grammarPracticeMap}
             refreshedAudioUrls={refreshedAudioUrls}

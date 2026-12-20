@@ -175,7 +175,7 @@ function Hub() {
   const resumable = data?.sessions?.find(s => !s.completed && available.has(s.set_id));
   const noAssignedSets = Boolean(data && !catalog.error && data.sets.length === 0);
   const canReviewSaved = flags.flashcards && (stats?.saved ?? 0) > 0;
-  const dueSets = data?.sets.filter(s => s.progress?.some(p => p.next_review_at && new Date(p.next_review_at).getTime() <= Date.now())) || [];
+  const dueSets = data?.sets.filter(s => (s.due_count ?? 0) > 0) || [];
   const names = (ids: string[], classes: string[]) => [...(data?.courses.filter(c => ids.includes(c.id)).map(c => c.name) || []), ...(data?.cohorts.filter(c => classes.includes(c.id)).map(c => c.name) || [])];
   return <main className="vs-workspace">
     <header><p className="vs-eyebrow">Vocabulary</p><h1>Học từ vựng</h1><p className="vs-meta">Bộ từ theo lớp, các cách học trong cùng một nơi.</p></header>

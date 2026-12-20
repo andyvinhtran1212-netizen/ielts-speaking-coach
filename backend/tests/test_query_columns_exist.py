@@ -105,6 +105,10 @@ _SCHEMA = {
         "grading_duration_ms", "created_at",
         "version", "source", "parent_version", "provenance",
     },
+    "student_cohort_memberships": {  # mig 227
+        "id", "student_id", "cohort_id", "is_active", "joined_at", "left_at",
+        "added_by", "created_at", "updated_at",
+    },
 }
 
 _SELECT = re.compile(

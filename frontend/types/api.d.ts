@@ -16666,7 +16666,7 @@ export interface components {
             /** Sources Failed */
             sources_failed: string[];
             /** Unavailable */
-            unavailable: "orders"[];
+            unavailable: string[];
             /** Content */
             content: components["schemas"]["SearchHit"][];
             /** Orders */
@@ -22246,7 +22246,7 @@ export interface components {
             /** Sources Failed */
             sources_failed: string[];
             /** Unavailable */
-            unavailable: "orders"[];
+            unavailable: string[];
         };
         /** InsufficientEvidenceResponse */
         InsufficientEvidenceResponse: {
@@ -24991,6 +24991,11 @@ export interface components {
              * @default 0
              */
             review_count: number;
+            /**
+             * Is Due
+             * @default false
+             */
+            is_due: boolean;
         };
         /** ProgressPatch */
         ProgressPatch: {
@@ -26877,6 +26882,11 @@ export interface components {
             cards?: components["schemas"]["SharedCard"][];
             /** Progress */
             progress?: components["schemas"]["ProgressOut"][];
+            /**
+             * Due Count
+             * @default 0
+             */
+            due_count: number;
             /** Mode Counts */
             mode_counts?: {
                 [key: string]: number;
@@ -27077,6 +27087,8 @@ export interface components {
         SkillHubCredits: {
             /** Total */
             total: number;
+            /** Skill Total */
+            skill_total?: number | null;
             /**
              * Metering
              * @enum {string}
@@ -28241,15 +28253,12 @@ export interface components {
              */
             has_class: boolean;
             /** Banner */
-            banner?: ("expiring" | "expired" | "out_of_credits") | null;
+            banner?: ("expiring" | "expired" | "out_of_credits" | "credits_upcoming") | null;
             /** Access */
             access?: {
                 [key: string]: unknown;
             }[];
-            /** Credits */
-            credits?: {
-                [key: string]: unknown;
-            } | null;
+            credits?: components["schemas"]["TodayCredits"] | null;
             /** Orders Open */
             orders_open?: {
                 [key: string]: unknown;
@@ -28531,6 +28540,38 @@ export interface components {
             lesson_count: number;
             /** Href */
             href: string;
+        };
+        /** TodayCredits */
+        TodayCredits: {
+            /** Total */
+            total: number;
+            /** By Kind */
+            by_kind?: {
+                [key: string]: number;
+            };
+            /** By Skill */
+            by_skill?: {
+                [key: string]: number;
+            };
+            /** Skill Total */
+            skill_total?: number | null;
+            /**
+             * Upcoming Balance
+             * @default 0
+             */
+            upcoming_balance: number;
+            /** Upcoming From */
+            upcoming_from?: string | null;
+            /**
+             * Has Source
+             * @default true
+             */
+            has_source: boolean;
+            /**
+             * Metered
+             * @default false
+             */
+            metered: boolean;
         };
         /** TodayGoal */
         TodayGoal: {
@@ -37110,6 +37151,8 @@ export interface operations {
         parameters: {
             query?: {
                 source?: ("errors" | "grading" | "feedback") | null;
+                origin?: ("backend" | "frontend") | null;
+                level?: ("error" | "warning" | "info") | null;
                 status?: "open" | "new" | "in_review" | "resolved" | "ignored" | "all";
                 sort?: "learners" | "last" | "count";
                 page?: number;

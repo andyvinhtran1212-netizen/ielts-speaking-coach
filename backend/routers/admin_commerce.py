@@ -33,6 +33,7 @@ from routers.admin import require_admin
 from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services import learner_email
 from services.learner_email import OPEN_ALERT_SKIPS
 from services import staff_guard
 from services.study_day import VN_TZ
@@ -237,12 +238,11 @@ def _like_literal(text: str) -> str:
     """An ILIKE pattern that matches ``text`` exactly (case-insensitive):
     ``\\``, ``%`` and ``_`` are escaped, so "a_b@x" never matches "axb@x"
     and "%@gmail.com" is not a wildcard listing."""
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return eo.like_literal(text)
 
 
 def _user_ids_by_email(q: str) -> list[str]:
-    res = supabase_admin.table("users").select("id").ilike("email", _like_literal(q)).limit(20).execute()
-    return [str(r["id"]) for r in (res.data or [])]
+    return eo.user_ids_by_email(q, db=supabase_admin)
 
 
 def search_orders(
@@ -254,34 +254,16 @@ def search_orders(
     confirmed_from: Optional[date] = None,
     confirmed_to: Optional[date] = None,
 ) -> list[dict]:
-    query = supabase_admin.table("enrollment_orders").select(eo.ORDER_COLUMNS)
-    if confirmed_from is not None and confirmed_to is not None:
-        start_utc = _vn_midnight_utc(confirmed_from).isoformat()
-        end_utc = _vn_midnight_utc(confirmed_to + timedelta(days=1)).isoformat()
-        query = (
-            query.eq("status", "confirmed")
-            .gte("confirmed_at", start_utc)
-            .lt("confirmed_at", end_utc)
-        )
-    elif late:
-        query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
-    elif status:
-        query = query.eq("status", status)
-    text = (q or "").strip()
-    if text:
-        if "@" in text:
-            ids = _user_ids_by_email(text)
-            if not ids:
-                return []
-            query = query.in_("user_id", ids)
-        else:
-            # Banks often drop the dash: AVER7K2QXM matches AVER-7K2QXM.
-            code = eo.normalize_order_code(text)
-            if code is None:
-                return []
-            query = query.eq("order_code", code)
-    query = eo.apply_cursor(query, cursor)
-    return list(query.order("created_at", desc=True).limit(limit + 1).execute().data or [])
+    return eo.search_orders(
+        status,
+        q,
+        late,
+        limit,
+        cursor,
+        confirmed_from=confirmed_from,
+        confirmed_to=confirmed_to,
+        db=supabase_admin,
+    )
 
 
 def _count(**filters) -> int:
@@ -593,6 +575,20 @@ def _detail(order: dict) -> dict:
     return view
 
 
+def order_config_status() -> dict:
+    """Names only — never a setting value."""
+    try:
+        enabled: Optional[bool] = eo.orders_enabled()
+    except eo.OrdersUnavailable:
+        enabled = None
+    return {
+        "orders_enabled": enabled,
+        "orders_missing": list(eo.enrollment_config().missing),
+        "email_missing": list(learner_email.transport().missing),
+        "site_url_problem": learner_email.site_url_problem(),
+    }
+
+
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 
@@ -633,7 +629,8 @@ async def list_orders(
             confirmed_to=confirmed_to,
         )
         shown, next_cursor = eo.page(rows, limit)
-        return {"items": _admin_views(shown), "next_cursor": next_cursor}
+        return {"items": _admin_views(shown), "next_cursor": next_cursor,
+                "config_status": order_config_status()}
 
     try:
         return await asyncio.to_thread(read)

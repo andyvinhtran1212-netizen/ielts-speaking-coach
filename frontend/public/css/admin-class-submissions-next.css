@@ -40,6 +40,9 @@
 .acs-tally-list > article[data-status='missing'] > i,
 .acs-tally-list > article[data-status='pending'] > i { background: var(--av-warning); }
 .acs-tally-list > article[data-status='no-account'] > i { background: var(--av-text-faint); }
+.acs-tally-list > article[data-status='left'] > i { background: var(--av-border-strong); }
+.acs-left-chip { display: inline-flex; align-items: center; width: fit-content; padding: 2px var(--av-space-2); border-radius: var(--av-radius-pill); background: var(--av-surface-sunken); border: 1px solid var(--av-border-default); color: var(--av-text-secondary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); }
+.acs-outcomes article[data-kind='left'] { border-left-color: var(--av-border-strong); }
 .acs-tally-list > article.has-flag > i { background: var(--av-error); }
 .acs-tally-list > article.has-flag.is-medium > i { background: var(--av-warning); }
 .acs-tally-list > article > div:nth-child(2) { min-width: 0; display: flex; flex-direction: column; gap: 4px; }

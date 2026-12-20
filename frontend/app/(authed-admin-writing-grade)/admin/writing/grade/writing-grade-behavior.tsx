@@ -12,6 +12,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { CommentBank } from '@/components/admin/comment-bank';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
@@ -38,6 +39,10 @@ import {
   trajectoryTextEdited,
   trajectoryTextLocked,
   canEditMistakeCards,
+  canEditTakeawayLines,
+  applyTakeawayLines,
+  takeawayLinesEmptied,
+  takeawaysToLines,
   classifyInstructorReview,
   collectAnalysisCards,
   computeIeltsOverallFromCriteria,
@@ -57,6 +62,7 @@ import {
   validateMistakeEntry,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { liveHref } from '@/lib/admin-todo-model.mjs';
+import { adminLearnerProfileHref } from '@/lib/admin-profile-link-model.mjs';
 import {
   buildLearnerWritingContextView,
   learnerRefForDetail,
@@ -621,6 +627,9 @@ function AnalysisFormEditor({
   );
 }
 
+type TakeawayLines = { strengths: string; areas: string };
+const TAKEAWAY_EMPTY_WARNING = 'Học viên sẽ không thấy ý nào ở mục này';
+
 function FeedbackSection({
   section,
   value,
@@ -642,6 +651,11 @@ function FeedbackSection({
   onSave,
   onCancel,
   onSwitchMistakesJson,
+  takeawaysMode,
+  takeawayLines,
+  onChangeTakeawayLines,
+  onSaveTakeawayLines,
+  onSwitchTakeawaysJson,
   onStartMistakeEdit,
   onChangeMistakeEdit,
   onApplyMistakeEdit,
@@ -678,6 +692,11 @@ function FeedbackSection({
   onSave: () => void;
   onCancel: () => void;
   onSwitchMistakesJson: () => void;
+  takeawaysMode: 'lines' | 'json';
+  takeawayLines: TakeawayLines;
+  onChangeTakeawayLines: (patch: Partial<TakeawayLines>) => void;
+  onSaveTakeawayLines: () => void;
+  onSwitchTakeawaysJson: () => void;
   onStartMistakeEdit: (entry: MistakeDraftEntry) => void;
   onChangeMistakeEdit: (patch: Partial<Pick<MistakeCardInlineEdit, 'original' | 'suggestion' | 'explanation'>>) => void;
   onApplyMistakeEdit: () => void;
@@ -699,6 +718,10 @@ function FeedbackSection({
   const isCardAnalysis = analysisKind !== null;
   const showAnalysisCards = editing && isCardAnalysis && analysisMode === 'cards';
   const isCriteriaSection = section.key === 'criteria';
+  const isTakeaways = section.key === 'key-takeaways';
+  const isLineTakeaways = isTakeaways && canEditTakeawayLines(value);
+  const showTakeawayLines = editing && isTakeaways && takeawaysMode === 'lines';
+  const takeawaysEmptied = showTakeawayLines ? takeawayLinesEmptied(value, takeawayLines) : { strengths: false, areas: false };
   const activeMistakeCount = mistakeEntries.filter((entry) => !entry.removed).length;
   return (
     <section id={`section-${section.key}`} className="grade-section" data-section={section.key}>
@@ -707,7 +730,7 @@ function FeedbackSection({
         {isCriteriaSection ? (
           <span className="review-timer-pill">Overall dự kiến: {humanOverall != null ? `Band ${humanOverall}` : 'Chưa đủ 4 tiêu chí'}</span>
         ) : (
-          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes || isCardAnalysis ? 'Sửa' : 'Sửa JSON'}</button>
+          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes || isCardAnalysis || isLineTakeaways ? 'Sửa' : 'Sửa JSON'}</button>
         )}
       </header>
       {isCriteriaSection ? (
@@ -740,7 +763,7 @@ function FeedbackSection({
       ) : null}
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
-        <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
+        <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards || showTakeawayLines ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
           {showAnalysisCards && analysisKind === 'form' ? (
             <AnalysisFormEditor
               sectionKey={section.key}
@@ -838,8 +861,44 @@ function FeedbackSection({
                 <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
               </div>
             </>
+          ) : showTakeawayLines ? (
+            <>
+              <div className="mistake-edit-toolbar">
+                <span className="mistake-edit-count" id="hint-takeaway-lines">Mỗi dòng một ý, không cần gõ gạch đầu dòng</span>
+                <button type="button" className="mistake-json-link" onClick={onSwitchTakeawaysJson}>Sửa JSON</button>
+              </div>
+              <div className="mistake-edit-fields">
+                <label className="mistake-edit-field">
+                  <span>Điểm mạnh (mỗi dòng một ý)</span>
+                  <textarea
+                    autoFocus
+                    rows={5}
+                    aria-describedby="hint-takeaway-lines"
+                    value={takeawayLines.strengths}
+                    onChange={(event) => onChangeTakeawayLines({ strengths: event.target.value })}
+                  />
+                </label>
+                {takeawaysEmptied.strengths ? <p className="aw-subtitle text-xs" role="status">{TAKEAWAY_EMPTY_WARNING}</p> : null}
+                <label className="mistake-edit-field">
+                  <span>Cần cải thiện (mỗi dòng một ý)</span>
+                  <textarea
+                    rows={5}
+                    aria-describedby="hint-takeaway-lines"
+                    value={takeawayLines.areas}
+                    onChange={(event) => onChangeTakeawayLines({ areas: event.target.value })}
+                  />
+                </label>
+                {takeawaysEmptied.areas ? <p className="aw-subtitle text-xs" role="status">{TAKEAWAY_EMPTY_WARNING}</p> : null}
+              </div>
+              <div className="edit-actions">
+                <button className="btn btn-primary" type="button" onClick={onSaveTakeawayLines}>Lưu vào draft</button>
+                <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+                <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
+              </div>
+            </>
           ) : (
             <>
+              {isTakeaways && !isLineTakeaways ? <p className="aw-subtitle text-xs mb-2">Mục này có dạng dữ liệu khác thường nên chỉ sửa được bằng JSON.</p> : null}
               {section.hint ? <p id={`hint-${section.key}`} className="aw-subtitle text-xs mb-2">{section.hint}</p> : null}
               <textarea
                 autoFocus
@@ -940,10 +999,11 @@ function RatingPanel({ detail, onSave }: { detail: any; onSave: (rating: number,
   );
 }
 
-function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: InstructorState; dirty: boolean; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
+function InstructorPanel({ accountId, state, dirty, onDeliver, onRelease }: { accountId: string; state: InstructorState; dirty: boolean; onDeliver: (note: string) => Promise<void>; onRelease: () => Promise<void> }) {
   const review = (state as any).review;
   const [note, setNote] = useState(review?.instructor_note || '');
   const [busy, setBusy] = useState(false);
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   if (state.kind === 'missing') return null;
   const mine = state.kind === 'mine';
   const delivered = state.kind === 'delivered';
@@ -957,7 +1017,8 @@ function InstructorPanel({ state, dirty, onDeliver, onRelease }: { state: Instru
     <aside id="instructor-panel" className={`instructor-panel${locked ? ' locked' : ''}${delivered ? ' delivered' : ''}`}>
       <div className="instructor-panel-title" id="instructor-panel-title">{title}</div>
       <div className="instructor-panel-meta" id="instructor-panel-meta">{meta}</div>
-      <textarea aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
+      <textarea ref={noteInputRef} aria-label="Tin nhắn cho học viên (tùy chọn)" id="instructor-note-input" maxLength={1000} disabled={!mine} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tin nhắn cho học viên…" />
+      <CommentBank accountId={accountId} scope="writing-message" value={note} maxLength={1000} disabled={!mine} textareaRef={noteInputRef} onInsert={setNote} />
       {mine ? <div className="instructor-panel-actions"><button className="btn btn-primary" type="button" disabled={busy || dirty} title={dirty ? 'Lưu & duyệt feedback trước khi trả bài.' : ''} onClick={() => void run(() => onDeliver(note.trim()))}>✓ Trả bài cho học viên</button><button className="btn" type="button" disabled={busy} onClick={() => void run(onRelease)}>↩ Release claim</button></div> : null}
       <p className="instructor-panel-hint">Lưu các edit bằng nút <strong>💾 Lưu &amp; duyệt</strong> trước khi trả bài.</p>
     </aside>
@@ -973,9 +1034,11 @@ type LearnerContextState =
 function LearnerWritingContextPanel({
   detail,
   resolveLiveHref = liveHref,
+  frameV2 = true,
 }: {
   detail: any;
   resolveLiveHref?: (href: string | null) => string | null;
+  frameV2?: boolean;
 }) {
   const [state, setState] = useState<LearnerContextState>({ phase: 'idle' });
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
@@ -995,7 +1058,10 @@ function LearnerWritingContextPanel({
   const visible = shouldShowLearnerWritingContext(detail);
   const learnerRef = learnerRefForDetail(detail);
   const attemptsPath = learnerWritingAttemptsPath(detail);
-  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref });
+  const profileLink = learnerWritingProfileHref(learnerRef, { resolveLiveHref })
+    // D-310: the profile page 404s while ADMIN_FRAME_V2 is off; search the old roster instead.
+    ?? (frameV2 ? null : adminLearnerProfileHref(
+      { code: detail?.student?.student_code, name: detail?.student?.full_name }, { frameV2: false }));
 
   const fetchContext = useCallback(async (manualRetry = false) => {
     if (!attemptsPath || inFlightRef.current || loadedRef.current) return;
@@ -1132,10 +1198,17 @@ function LearnerWritingContextPanel({
 }
 
 export function AdminWritingGradeBehavior({
-  resolveLiveHref = liveHref,
+  resolveLiveHref,
+  frameV2 = true,
 }: {
   resolveLiveHref?: (href: string | null) => string | null;
+  /** ADMIN_FRAME_V2, read on the server (page.tsx) and passed down. */
+  frameV2?: boolean;
 } = {}) {
+  const resolveHref = useMemo(
+    () => resolveLiveHref ?? ((href: string | null) => liveHref(href, { frameV2 })),
+    [resolveLiveHref, frameV2],
+  );
   const admin = useAdminProfile();
   const params = useSearchParams();
   const essayId = params?.get('id') || params?.get('essay_id') || '';
@@ -1152,6 +1225,8 @@ export function AdminWritingGradeBehavior({
   const [mistakeEntries, setMistakeEntries] = useState<MistakeDraftEntry[]>([]);
   const [mistakeCardEdit, setMistakeCardEdit] = useState<MistakeCardInlineEdit | null>(null);
   const [analysisMode, setAnalysisMode] = useState<'cards' | 'json'>('cards');
+  const [takeawaysMode, setTakeawaysMode] = useState<'lines' | 'json'>('json');
+  const [takeawayLines, setTakeawayLines] = useState<TakeawayLines>({ strengths: '', areas: '' });
   const [analysisCardsDirty, setAnalysisCardsDirty] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [lastSaved, setLastSaved] = useState('');
@@ -1159,6 +1234,7 @@ export function AdminWritingGradeBehavior({
   const [regradeOpen, setRegradeOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const instructorNoteEditRef = useRef<HTMLTextAreaElement | null>(null);
   const [reloading, setReloading] = useState(false);
   const [promptImage, setPromptImage] = useState('');
   const [reviewSeconds, setReviewSeconds] = useState(0);
@@ -1480,6 +1556,11 @@ export function AdminWritingGradeBehavior({
     const initialRaw = section.string ? String(value ?? '') : value == null ? '' : JSON.stringify(value, null, 2);
     setEditInitialRaw(initialRaw);
     setEditRaw(initialRaw);
+    // Key takeaways: two line boxes when the value survives the round trip,
+    // otherwise the JSON editor above stays as the only way in.
+    const lineTakeaways = section.key === 'key-takeaways' && canEditTakeawayLines(value);
+    setTakeawaysMode(lineTakeaways ? 'lines' : 'json');
+    if (lineTakeaways) setTakeawayLines(takeawaysToLines(value));
   };
   const closeMistakeEditor = () => {
     setEditing(null);
@@ -1577,6 +1658,25 @@ export function AdminWritingGradeBehavior({
     setEditError('');
     setEditInitialRaw(current == null ? '' : JSON.stringify(current, null, 2));
     setEditRaw(JSON.stringify(next, null, 2));
+  };
+  // Boxes left as opened hand back the very same object (null stays null):
+  // blind grading restores the unredacted prose only on an equal value.
+  const saveTakeawayLinesDraft = () => {
+    updateWorkspace((current) => ({
+      ...current,
+      dirty: true,
+      feedback: {
+        ...current.feedback,
+        [sectionKeyMap['key-takeaways']]: applyTakeawayLines(current.feedback[sectionKeyMap['key-takeaways']], takeawayLines),
+      },
+    }));
+    closeMistakeEditor();
+  };
+  const switchTakeawaysToJson = () => {
+    const next = applyTakeawayLines(feedback[sectionKeyMap['key-takeaways']], takeawayLines);
+    setTakeawaysMode('json');
+    setEditError('');
+    setEditRaw(next == null ? '' : JSON.stringify(next, null, 2));
   };
   const saveDraft = (section: any) => {
     const parsed = parseAdminGradeDraft(editRaw, Boolean(section.string));
@@ -1804,12 +1904,16 @@ export function AdminWritingGradeBehavior({
   const trajectoryDraftDiscarded = trajectoryLocked && trajectoryTextEdited(feedback, detail.feedback?.feedback_json);
   const loadedTrajectory = (detail.feedback?.feedback_json as any)?.bandTrajectoryAnalysis;
   analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
+  const takeawayLinesOpen = editing === 'key-takeaways' && takeawaysMode === 'lines';
+  const hasOpenTakeawayLineChanges = takeawayLinesOpen
+    && applyTakeawayLines(feedback[sectionKeyMap['key-takeaways']], takeawayLines) !== feedback[sectionKeyMap['key-takeaways']];
   const hasOpenTextEdit =
     editing !== null
     && !(editing === 'mistakes' && mistakesMode === 'cards')
     && !analysisCardsOpen
+    && !takeawayLinesOpen
     && editRaw !== (editing === 'instructor-note' ? view.workspace.instructorNote : editInitialRaw);
-  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges;
+  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges || hasOpenTakeawayLineChanges;
   const setCriterionBand = (slot: string, value: string) => {
     if (!blindActive && criteriaJsonDirty) return;
     setEditing((current) => (current === 'criteria' ? null : current));
@@ -1912,8 +2016,8 @@ export function AdminWritingGradeBehavior({
       ) : null}
 
       <RatingPanel key={`rating:${detail.id}:${detail.current_version ?? detail.feedback?.version ?? ''}:${reloadToken}:${ratingReloadEpoch}`} detail={detail} onSave={async (rating, note) => { await runMutation('rating', () => window.api.post(`/admin/writing/essays/${encodeURIComponent(essayId)}/grade-rating`, { rating, note })); }} />
-      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
-      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveLiveHref} />
+      <InstructorPanel key={`instructor:${(instructor as any).review?.id || detail.id}`} accountId={admin.id} state={instructor} dirty={dirty || saveBlocked} onDeliver={instructorDeliver} onRelease={instructorRelease} />
+      <LearnerWritingContextPanel key={`learner-context:${detail.id}:${detail.student?.id ?? ''}`} detail={detail} resolveLiveHref={resolveHref} frameV2={frameV2} />
 
       <div className="grade-body">
         {!blindActive ? (
@@ -1925,7 +2029,7 @@ export function AdminWritingGradeBehavior({
           <section id="section-essay" className="grade-section essay-section"><header className="section-header"><h2>📄 Bài viết gốc</h2></header><div id="prompt-box" className="aw-subtitle text-xs mb-2">{detail.prompt_text ? `📝 ${detail.prompt_text}` : ''}</div>{promptImage ? <img id="prompt-image" className="prompt-chart-img" role="button" tabIndex={0} src={promptImage} alt={`Hình đề Task 1: ${(detail.prompt_text || '').slice(0, 60)}`} aria-label="Xem ảnh đề bài Task 1 (phóng to)" onError={() => { const fallback = detail.prompt_image_url_fallback || ''; if (promptImage !== fallback) setPromptImage(fallback); else setPromptImage(''); }} onClick={() => window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.AvImageLightbox?.open(promptImage, 'Hình đề Task 1'); } }} /> : detail.task_type === 'task1_academic' && detail.prompt_image_lookup_failed ? <p className="prompt-chart-failed" role="status">⚠ Không tải được hình đề Task 1 (lỗi ký URL). Tải lại trang để thử lại.</p> : null}<pre id="essay-text" className="essay-original">{detail.essay_text || '—'}</pre></section>
 
           {!blindActive ? ADMIN_GRADE_TABS.map((tabItem: any) => <div key={tabItem.key} id={`panel-${tabItem.key}`} className={`tab-panel${tab === tabItem.key ? ' is-active' : ''}`} role="tabpanel" aria-labelledby={`tab-${tabItem.key}`} hidden={tab !== tabItem.key}>
-            {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
+            {tabItem.key === 'baimau' ? <section id="section-instructor-note" className="grade-section" data-section="instructor-note"><header className="section-header"><h2>📝 Note giảng viên</h2><button className="btn-edit" type="button" onClick={() => { setEditing('instructor-note'); setEditRaw(view.workspace.instructorNote); setEditError(''); }}>✏ Sửa</button></header>{editing !== 'instructor-note' ? <div className="section-content" dangerouslySetInnerHTML={{ __html: window.WritingRenderers?.renderInstructorNote(view.workspace.instructorNote) || '' }} /> : <div className="section-edit"><textarea ref={instructorNoteEditRef} autoFocus aria-label="Sửa: Note giảng viên" className="text-edit" rows={6} maxLength={5000} value={editRaw} onChange={(event) => setEditRaw(event.target.value)} /><CommentBank accountId={admin.id} scope="writing-note" value={editRaw} maxLength={5000} disabled={saveBlocked} textareaRef={instructorNoteEditRef} onInsert={setEditRaw} /><div className="edit-actions"><button className="btn btn-primary" type="button" onClick={() => void saveNote(editRaw)}>Lưu note</button><button className="btn" type="button" onClick={() => setEditing(null)}>Hủy</button><span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span></div></div>}</section> : null}
             {ADMIN_GRADE_SECTIONS.filter((section: any) => section.tab === tabItem.key && !(section.key === 'counterargument' && (feedback.counterargumentAnalysis == null || (typeof feedback.counterargumentAnalysis === 'object' && Object.keys(feedback.counterargumentAnalysis as object).length === 0)))).map((section: any) => (
               <FeedbackSection
                 key={section.key}
@@ -1949,6 +2053,11 @@ export function AdminWritingGradeBehavior({
                 onSave={() => saveDraft(section)}
                 onCancel={closeMistakeEditor}
                 onSwitchMistakesJson={switchMistakesToJson}
+                takeawaysMode={takeawaysMode}
+                takeawayLines={takeawayLines}
+                onChangeTakeawayLines={(patch) => setTakeawayLines((current) => ({ ...current, ...patch }))}
+                onSaveTakeawayLines={saveTakeawayLinesDraft}
+                onSwitchTakeawaysJson={switchTakeawaysToJson}
                 onStartMistakeEdit={(entry) => {
                   setEditError('');
                   setMistakeCardEdit({

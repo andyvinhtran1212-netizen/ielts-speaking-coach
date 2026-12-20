@@ -43,6 +43,9 @@ import {
   validateConfirmDraft,
   validateConfirmedDateRange,
   validateRequestInfoDraft,
+  buildOrderConfigStrips,
+  normalizeOrderConfigStatus,
+  type AdminOrderConfigStatus,
   type AdminOrderCounts,
   type AdminOrderDetail,
   type AdminOrderView,
@@ -126,13 +129,19 @@ function isValidationHttpError(caught: unknown): boolean {
   return status === 422;
 }
 
-export function AdminEnrollments() {
+export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: string } = {}) {
   const profile = useAdminProfile();
   const [apiReady, setApiReady] = useState(false);
 
-  const [filterKey, setFilterKey] = useState<string>('transfer_reported');
-  const [searchInput, setSearchInput] = useState<string>('');
-  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const trimmedInitialCode = trimOrderSearch(initialOrderCode ?? '');
+  const initialSeed =
+    trimmedInitialCode && !searchExceedsMaxCodePoints(trimmedInitialCode, MAX_SEARCH_LENGTH)
+      ? trimmedInitialCode
+      : '';
+
+  const [filterKey, setFilterKey] = useState<string>(() => (initialSeed ? 'all' : 'transfer_reported'));
+  const [searchInput, setSearchInput] = useState<string>(() => initialSeed);
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => initialSeed);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [reconcileDate, setReconcileDate] = useState<string>(() => currentVietnamDateIso());
   const [appliedConfirmedDate, setAppliedConfirmedDate] = useState<string | null>(null);
@@ -146,6 +155,7 @@ export function AdminEnrollments() {
   const [loadedQueryKey, setLoadedQueryKey] = useState<string>('');
   const [listLoading, setListLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const [configStatus, setConfigStatus] = useState<AdminOrderConfigStatus | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminOrderDetail | null>(null);
@@ -208,6 +218,7 @@ export function AdminEnrollments() {
   const csvAbortRef = useRef<AbortController | null>(null);
   const selectedIdRef = useRef(selectedId);
   const selectionRevisionRef = useRef(0);
+  const initialAutoSelectDoneRef = useRef(!initialSeed);
   const loadedQueryRef = useRef(loadedQueryKey);
   const loadedPageCountRef = useRef(1);
   const displayedPagesRef = useRef(1);
@@ -258,6 +269,22 @@ export function AdminEnrollments() {
       detailHeadingRef.current?.focus();
     }
   }, [orders]);
+
+  useEffect(() => {
+    if (initialAutoSelectDoneRef.current) return;
+    if (listLoading || loadedQueryKey !== queryKeyFor('all', initialSeed)) return;
+    initialAutoSelectDoneRef.current = true;
+    if (selectedIdRef.current || orders.length === 0) return;
+    const normalizedSeed = initialSeed.replace(/[\s-]+/g, '').toUpperCase();
+    const matched =
+      orders.find((o) => o.order_code.replace(/[\s-]+/g, '').toUpperCase() === normalizedSeed) ??
+      (orders.length === 1 ? orders[0] : null);
+    if (matched) {
+      selectionRevisionRef.current += 1;
+      selectedIdRef.current = matched.id;
+      setSelectedId(matched.id);
+    }
+  }, [initialSeed, listLoading, loadedQueryKey, orders]);
 
   useEffect(() => {
     if (!profile) return;
@@ -359,6 +386,7 @@ export function AdminEnrollments() {
           if (!mountedRef.current || opts.signal?.aborted || seq !== listSeqRef.current) {
             return false;
           }
+          setConfigStatus(normalizeOrderConfigStatus(res.config_status));
           pagesFetched += 1;
           for (const item of res.items) {
             if (!seenIds.has(item.id)) {
@@ -664,6 +692,7 @@ export function AdminEnrollments() {
   );
 
   const currentQueryKey = queryKeyFor(filterKey, appliedSearch, appliedConfirmedDate);
+  const configStrips = buildOrderConfigStrips(configStatus);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore || listLoading || countsLoadingRef.current) return;
@@ -693,6 +722,7 @@ export function AdminEnrollments() {
       ) {
         return;
       }
+      setConfigStatus(normalizeOrderConfigStatus(res.config_status));
       displayedPagesRef.current += 1;
       loadedPageCountRef.current = Math.max(loadedPageCountRef.current, displayedPagesRef.current);
       setOrders((prev) => {
@@ -1155,6 +1185,15 @@ export function AdminEnrollments() {
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
+  // ADMIN-SALES-MOBILE-390-1 (D-301): at < 640 px the three actions become a bar
+  // fixed to the bottom, so the detail panel reserves room for it.
+  const detailActionable = Boolean(
+    selectedId
+    && detail
+    && !detailLoading
+    && !detailError
+    && (canConfirmOrder(detail) || canRequestInfoOrder(detail) || canCancelOrder(detail)),
+  );
 
   return (
     <div className="eo-shell">
@@ -1174,6 +1213,17 @@ export function AdminEnrollments() {
           Làm mới
         </button>
       </header>
+
+      {configStrips.map((strip) => (
+        <section
+          key={strip.id}
+          className="eo-warning"
+          aria-label={strip.title}
+          data-config-strip={strip.id}
+        >
+          <strong>{strip.title}</strong> — {strip.detail}
+        </section>
+      ))}
 
       <StatusBanner
         banner={pageBanner}
@@ -1393,7 +1443,10 @@ export function AdminEnrollments() {
           )}
         </section>
 
-        <section className="eo-panel" aria-label="Chi tiết đơn đăng ký">
+        <section
+          className={`eo-panel${detailActionable ? ' eo-panel--has-bar' : ''}`}
+          aria-label="Chi tiết đơn đăng ký"
+        >
           <h2 ref={detailHeadingRef} tabIndex={-1}>
             Chi tiết đơn
           </h2>
@@ -1455,6 +1508,13 @@ export function AdminEnrollments() {
                     <dd>{formatAdminVnd(detail.overpaid_vnd)}</dd>
                   </div>
                 )}
+                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
+                  <div className="eo-facts__wide">
+                    <dt>Ghi chú của học viên</dt>
+                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
+                    <dd className="eo-learner-note">{detail.learner_note}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>Quyền học / AI</dt>
                   <dd>
@@ -1492,13 +1552,6 @@ export function AdminEnrollments() {
                     <dd>{formatAdminDateTime(detail.cancelled_at)}</dd>
                   </div>
                 )}
-                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
-                  <div>
-                    <dt>Ghi chú của học viên</dt>
-                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
-                    <dd className="eo-learner-note">{detail.learner_note}</dd>
-                  </div>
-                ) : null}
                 <div>
                   <dt>Phản hồi quản trị</dt>
                   <dd>
@@ -1522,7 +1575,7 @@ export function AdminEnrollments() {
                 )}
               </dl>
 
-              <div className="eo-actions">
+              <div className={`eo-actions${detailActionable ? ' eo-actions--bar' : ''}`}>
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
