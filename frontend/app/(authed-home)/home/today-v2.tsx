@@ -39,6 +39,8 @@ import {
   accessBannerView,
   assignedRows,
   creditRows,
+  creditTotalLabel,
+  creditsUpcomingCopy,
   emptyDay,
   emptyDayOnlineOnly,
   goalCopy,
@@ -72,6 +74,7 @@ const COURSES = liveHref({ href: '/courses', today: null });
 const COURSE = liveHref({ href: '/course', today: null });
 const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
+const ACCOUNT = liveHref({ href: '/account', today: null });
 const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
 const GRAMMAR = liveHref({ href: '/grammar', today: null });
@@ -220,6 +223,7 @@ function Credits({ today }: { today: Today }) {
   // Not there, failed, or a legacy class code with no credits: hidden, never 0 (FR-024).
   if (!today.credits || today.degraded.has('credits')) return null;
   const rows = creditRows(today.credits);
+  const scopeLabel = creditTotalLabel(today.credits);
   return (
     <Section title="Lượt chấm AI">
       <ul className={styles.list}>
@@ -230,6 +234,7 @@ function Credits({ today }: { today: Today }) {
           </li>
         ))}
       </ul>
+      {scopeLabel ? <p className={styles.meta}>{scopeLabel}</p> : null}
       {hasClassCredits(today.credits) ? (
         <p className={styles.meta}>Hết lượt thì liên hệ giáo viên để được cấp thêm.</p>
       ) : null}
@@ -281,12 +286,29 @@ function RepeatError({ today }: { today: Today }) {
 
 function Banner({ today }: { today: Today }) {
   if (today.degraded.has('access')) return null;
+  if (today.banner === 'credits_upcoming') {
+    return (
+      <Notice
+        kind="warning"
+        title={creditsUpcomingCopy(today.credits)}
+        live="none"
+        action={ACCOUNT ? (
+          <Button href={ACCOUNT} variant="secondary" size="sm">
+            Xem tài khoản
+          </Button>
+        ) : undefined}
+      >
+        Bài Writing và Speaking mới sẽ chấm được từ ngày bắt đầu kỳ mới.
+        Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
+      </Notice>
+    );
+  }
   if (today.banner === 'out_of_credits') {
-    // G07-T27's CreditsEmptyNotice is not on staging yet: the G03 Notice with its words.
     return (
       <Notice kind="warning" title="Bạn đã dùng hết lượt chấm AI." live="none">
         Bài Writing và Speaking mới chưa được chấm cho tới khi có thêm lượt.
         Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
+        {ACCOUNT ? <> <a className={styles.link} href={ACCOUNT}>Xem khoá học và lượt AI</a>.</> : null}
       </Notice>
     );
   }

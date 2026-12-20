@@ -1071,4 +1071,135 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
       rmSync(temp, { recursive: true, force: true });
     }
   });
+
+  test('uses staging 3-dot diff when a frontend topic branch syncs origin/staging (merge or rebase), keeping lockdown checks and failing closed on backend/non-staging diffs', () => {
+    const { temp, main, remote, env, git, commitFiles, resetMarkers, pytestMarker } = setupFastPathRepo();
+    try {
+      // 1. Cut frontend-only topic branch from base staging (S0) and push it (remote_oid = C1).
+      git(main, 'checkout', '-qb', 'topic/fe-sync-staging', 'staging');
+      commitFiles({ 'frontend/lib/fe-sync.mjs': 'export const ok = 1;\n' }, 'frontend change');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-sync-staging'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      // 2. Advance origin/staging to S1 with a backend change + excluded frontend/lib/backend.ts change.
+      git(main, 'checkout', '-q', 'staging');
+      commitFiles({
+        'backend/main.py': 'print("upstream staging backend")\n',
+        'frontend/lib/backend.ts': 'export const server = true;\n',
+      }, 'upstream staging backend + excluded file');
+      git(main, 'push', '--no-verify', '-q', 'origin', 'staging');
+      git(main, 'fetch', 'origin', 'staging');
+
+      // 3. Merge origin/staging into the frontend-only topic branch -> pushing M must skip full pytest
+      //    while still running all 4 PostgREST lockdown checks.
+      git(main, 'checkout', '-q', 'topic/fe-sync-staging');
+      git(main, 'merge', '--no-edit', '-q', 'origin/staging');
+      resetMarkers();
+      const mergeLog = path.join(temp, 'fe-merge-sync.log');
+      const mergeOut = execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-sync-staging'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: mergeLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.match(mergeOut, /using staging 3-dot diff base/);
+      assert.match(mergeOut, /skipping full backend pytest/);
+      assert.match(mergeOut, /running frontend PostgREST lockdown checks/);
+      const mergeRan = readFileSync(mergeLog, 'utf8');
+      assert.match(mergeRan, /test_migration_320_client_write_lockdown\.py/);
+      assert.match(mergeRan, /test_migration_345_admin_inline_policies\.py/);
+      assert.match(mergeRan, /test_migration_347_listening_tests_client_revoke\.py/);
+      assert.match(mergeRan, /test_migration_351_dashboard_rpcs_client_revoke\.py/);
+      assert.doesNotMatch(mergeRan, /tests\/ -q/);
+
+      // 4. Advance origin/staging again (S2, backend change), rebase a frontend-only branch onto S2,
+      //    and force-push over the old remote_oid -> must also use 3-dot diff and skip full pytest.
+      git(main, 'checkout', '-qb', 'topic/fe-rebase-staging', 'origin/staging');
+      commitFiles({ 'frontend/lib/fe-rebase.mjs': 'export const r = 1;\n' }, 'frontend rebase branch');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-rebase-staging'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      git(main, 'checkout', '-q', 'staging');
+      commitFiles({ 'backend/main.py': 'print("upstream S2")\n' }, 'upstream staging S2');
+      git(main, 'push', '--no-verify', '-q', 'origin', 'staging');
+      git(main, 'fetch', 'origin', 'staging');
+      git(main, 'checkout', '-q', 'topic/fe-rebase-staging');
+      git(main, 'rebase', '-q', 'origin/staging');
+      resetMarkers();
+      const rebaseLog = path.join(temp, 'fe-rebase-sync.log');
+      const rebaseOut = execFileSync('git', ['push', '--force', 'origin', 'HEAD:refs/heads/topic/fe-rebase-staging'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: rebaseLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.match(rebaseOut, /using staging 3-dot diff base/);
+      assert.match(rebaseOut, /skipping full backend pytest/);
+      assert.match(rebaseOut, /running frontend PostgREST lockdown checks/);
+      assert.doesNotMatch(readFileSync(rebaseLog, 'utf8'), /tests\/ -q/);
+
+      // 5. Fail closed: merge commit that ALSO edits a backend file (e.g. conflict resolution) runs full pytest.
+      git(main, 'checkout', '-qb', 'topic/fe-merge-backend-edit', 'origin/staging~1');
+      commitFiles({ 'frontend/lib/fe-conflict.mjs': 'export const c = 1;\n' }, 'fe before merge edit');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-merge-backend-edit'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      git(main, 'merge', '--no-commit', '--no-ff', '-q', 'origin/staging');
+      writeFileSync(path.join(main, 'backend/main.py'), 'print("manual merge backend edit")\n');
+      git(main, 'add', 'backend/main.py');
+      git(main, 'commit', '-qm', 'merge staging with backend edit');
+      resetMarkers();
+      const conflictLog = path.join(temp, 'fe-merge-be-edit.log');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-merge-backend-edit'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: conflictLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true);
+      assert.match(readFileSync(conflictLog, 'utf8'), /tests\/ -q/, 'backend edit in merge commit must run full pytest');
+
+      // 6. Fail closed: merging a NON-staging backend branch into a frontend branch runs full pytest.
+      git(main, 'checkout', '-qb', 'topic/other-be', 'origin/staging');
+      commitFiles({ 'backend/main.py': 'print("non-staging backend")\n' }, 'other backend branch');
+      git(main, 'checkout', '-qb', 'topic/fe-merge-other-be', 'origin/staging');
+      commitFiles({ 'frontend/lib/fe-other.mjs': 'export const o = 1;\n' }, 'fe before non-staging merge');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-merge-other-be'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      git(main, 'merge', '--no-edit', '-q', 'topic/other-be');
+      resetMarkers();
+      const otherLog = path.join(temp, 'fe-merge-other-be.log');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/fe-merge-other-be'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: otherLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true);
+      assert.match(readFileSync(otherLog, 'utf8'), /tests\/ -q/, 'merging non-staging backend branch must run full pytest');
+
+      // 7. Fail closed: topic branch with an existing backend commit merged with newer staging still runs full pytest.
+      git(main, 'checkout', '-qb', 'topic/be-sync-staging', 'origin/staging~1');
+      commitFiles({ 'backend/config.py': 'VALUE = 1\n' }, 'branch backend change');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/be-sync-staging'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      git(main, 'merge', '--no-edit', '-q', 'origin/staging');
+      resetMarkers();
+      const beMergeLog = path.join(temp, 'be-merge-sync.log');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/be-sync-staging'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: beMergeLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true);
+      assert.match(readFileSync(beMergeLog, 'utf8'), /tests\/ -q/, 'branch with own backend commit must still run full pytest after staging sync');
+
+      // 8. Fail closed: empty 3-dot diff (branch synced to exact origin/staging) runs full pytest.
+      git(main, 'checkout', '-qb', 'topic/empty-3dot', 'origin/staging~1');
+      commitFiles({ 'frontend/lib/temp-fe.mjs': 'export const t = 1;\n' }, 'temp fe');
+      execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/empty-3dot'], {
+        cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      git(main, 'reset', '--hard', 'origin/staging');
+      resetMarkers();
+      const emptyLog = path.join(temp, 'empty-3dot.log');
+      execFileSync('git', ['push', '--force', 'origin', 'HEAD:refs/heads/topic/empty-3dot'], {
+        cwd: main, env: { ...env, HOOK_PYTEST_LOG: emptyLog }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      assert.equal(existsSync(pytestMarker), true);
+      assert.match(readFileSync(emptyLog, 'utf8'), /tests\/ -q/, 'empty 3-dot diff vs staging must fail closed and run full pytest');
+      assert.equal(git(remote, 'rev-parse', 'refs/heads/topic/empty-3dot'), git(main, 'rev-parse', 'origin/staging'));
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
 });

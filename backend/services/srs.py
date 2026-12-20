@@ -23,16 +23,49 @@ past datetime's range.  Without the cap, ~20 'easy' ratings starting from
 interval=1 push the schedule out to 10^11 days and OverflowError.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 # Public so frontend / docs can list the supported ratings without duplicating
 # the literal in two places.
 VALID_RATINGS = ("again", "hard", "good", "easy")
 
+# Study days roll over at 04:00 Vietnam time (Anki-style) so reviewing at
+# 23:50 VN with interval=1 does not resurface 10 minutes later at midnight.
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+STUDY_DAY_ROLLOVER_HOUR_VN = 4
+
 _EASE_FLOOR = 1.3
 _EASE_CAP = 3.0
 _INTERVAL_CAP = 36500  # days — matches Anki's default upper bound.
+
+
+def due_cutoff(now: datetime | None = None) -> datetime:
+    """Return the inclusive UTC cutoff for cards due in `now`'s VN study day.
+
+    A Vietnam study day runs from 04:00 Asia/Ho_Chi_Minh to 03:59:59.999999 the
+    next calendar day. Callers keep `next_review_at <= due_cutoff(now)` without
+    pulling in reviews scheduled exactly at the next 04:00 VN rollover.
+    """
+    if now is None:
+        current = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        current = now.replace(tzinfo=timezone.utc)
+    else:
+        current = now
+    now_vn = current.astimezone(VN_TZ)
+    study_date = (
+        now_vn.date()
+        if now_vn.hour >= STUDY_DAY_ROLLOVER_HOUR_VN
+        else (now_vn.date() - timedelta(days=1))
+    )
+    next_rollover_vn = datetime.combine(
+        study_date + timedelta(days=1),
+        time(STUDY_DAY_ROLLOVER_HOUR_VN, 0),
+        tzinfo=VN_TZ,
+    )
+    return (next_rollover_vn - timedelta(microseconds=1)).astimezone(timezone.utc)
 
 
 def update_srs(review: Any, rating: str, floor: int = 0) -> dict:

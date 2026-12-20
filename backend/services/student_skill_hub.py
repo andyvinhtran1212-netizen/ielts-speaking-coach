@@ -106,7 +106,12 @@ def _credits_for(user_id: str, skill: str) -> Tuple[Optional[Dict[str, Any]], bo
         return None, False
     try:
         from routers.me_access import fetch_credit_balance
-        from services.credits import CreditUnavailable, charge_plan
+        from services.credits import (
+            CreditUnavailable,
+            charge_plan,
+            fetch_product_features,
+            skill_balance,
+        )
     except ModuleNotFoundError as exc:
         # G04-T03 (#2485) not merged yet: no source, so no line and no
         # `degraded` (FR-118: a source that does not exist yet is empty).
@@ -116,13 +121,21 @@ def _credits_for(user_id: str, skill: str) -> Tuple[Optional[Dict[str, Any]], bo
             return None, False
         raise
 
-    total = int(fetch_credit_balance(user_id).get("total") or 0)  # raises → degraded, no line
+    balance = fetch_credit_balance(user_id)  # raises → degraded, no line
+    total = int(balance.get("total") or 0)
+    raw_items = balance.get("items")
+    items = raw_items if isinstance(raw_items, list) else []
+    # Raises → degraded, no line (never falls back to unfiltered total, D-311).
+    features_by_product = fetch_product_features(
+        b.get("product_id") for b in items if isinstance(b, dict)
+    )
+    skill_total = skill_balance(items, features_by_product, skill, datetime.now(timezone.utc))
     try:
         metering = "metered" if charge_plan(user_id, feature).metered else "not_metered"
     except CreditUnavailable as exc:
         logger.warning("[skill-hub] charge_plan unavailable user=%s skill=%s: %s", user_id, skill, exc)
-        return {"total": total, "metering": "unknown"}, True
-    return {"total": total, "metering": metering}, False
+        return {"total": total, "skill_total": skill_total, "metering": "unknown"}, True
+    return {"total": total, "skill_total": skill_total, "metering": metering}, False
 
 
 # ── resume (FR-112) ───────────────────────────────────────────────────────────

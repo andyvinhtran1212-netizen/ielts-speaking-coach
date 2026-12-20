@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { creditsEmpty, creditsLine } from '../lib/skill-hub-model.mjs';
+import { creditsEmpty, creditsLine, normalizeSkillHub } from '../lib/skill-hub-model.mjs';
 
 test('creditsLine handles metered, not_metered, unknown, missing credits and non-AI skills', () => {
   assert.deepEqual(creditsLine({ total: 5, metering: 'metered' }, 'speaking'), { kind: 'count', total: 5 });
@@ -22,4 +22,20 @@ test('creditsLine rejects invalid totals or metering and stays consistent with c
   assert.equal(creditsEmpty({ total: 0, metering: 'not_metered' }), false);
   assert.equal(creditsEmpty({ total: 0, metering: 'unknown' }), false);
   assert.equal(creditsEmpty(null), false);
+});
+
+test('skillTotal overrides total in creditsLine and creditsEmpty for metered skills (D-311)', () => {
+  const hub = normalizeSkillHub({
+    skill: 'writing',
+    credits: { total: 120, skill_total: 0, metering: 'metered' },
+  }, 'writing');
+  assert.deepEqual(hub.credits, { total: 120, skillTotal: 0, metering: 'metered' });
+  assert.deepEqual(creditsLine(hub.credits, 'writing'), { kind: 'empty', total: 0 });
+  assert.equal(creditsEmpty(hub.credits), true);
+
+  assert.deepEqual(creditsLine({ total: 120, skillTotal: 35, metering: 'metered' }, 'writing'), { kind: 'count', total: 35 });
+  assert.equal(creditsEmpty({ total: 120, skillTotal: 35, metering: 'metered' }), false);
+
+  assert.deepEqual(creditsLine({ total: 120, skillTotal: 0, metering: 'not_metered' }, 'writing'), { kind: 'not_metered', total: null });
+  assert.equal(creditsEmpty({ total: 120, skillTotal: 0, metering: 'not_metered' }), false);
 });

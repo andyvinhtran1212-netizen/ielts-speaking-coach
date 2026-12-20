@@ -13,12 +13,32 @@ const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   year: 'numeric',
 });
 
+const VN_DAY_MONTH = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  day: '2-digit',
+  month: '2-digit',
+});
+
 /** dd/mm/yyyy in Vietnam time, or null for a missing or unreadable value. */
 export function formatVnDate(iso) {
   if (typeof iso !== 'string' || !iso) return null;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return null;
   return VN_DATE.format(new Date(ms));
+}
+
+/** dd/mm in Vietnam time (`Asia/Ho_Chi_Minh`), or null for a missing or unreadable value. */
+export function formatVnDayMonth(iso) {
+  if (typeof iso !== 'string') return null;
+  const raw = iso.trim();
+  if (!raw) return null;
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
+  const ms = Date.parse(normalized);
+  if (Number.isNaN(ms)) return null;
+  const parts = VN_DAY_MONTH.formatToParts(new Date(ms));
+  const day = parts.find((p) => p.type === 'day')?.value;
+  const month = parts.find((p) => p.type === 'month')?.value;
+  return day && month ? `${day}/${month}` : null;
 }
 
 const int = (v) => (Number.isInteger(v) ? v : null);
@@ -51,6 +71,7 @@ function normalizeCourse(row) {
     canRenew: row.can_renew === true,
     renewOrderCode: typeof row.renew_order_code === 'string' ? row.renew_order_code : null,
     balance: int(credits.balance),
+    usableFrom: typeof credits.usable_from === 'string' ? credits.usable_from : null,
     carryBalance: int(credits.carry_balance),
     carryExpiresAt: typeof credits.carry_expires_at === 'string' ? credits.carry_expires_at : null,
   };
@@ -80,6 +101,10 @@ export function normalizeMyCourses(raw) {
     .filter((c) => c && (c.state === 'active' || c.state === 'expired'));
   const credits = raw.credits && typeof raw.credits === 'object' ? raw.credits : {};
   const byKind = credits.by_kind && typeof credits.by_kind === 'object' ? credits.by_kind : {};
+  const bySkillRaw = credits.by_skill && typeof credits.by_skill === 'object' ? credits.by_skill : null;
+  const bySkill = bySkillRaw && int(bySkillRaw.writing) !== null && int(bySkillRaw.speaking) !== null
+    ? { writing: int(bySkillRaw.writing), speaking: int(bySkillRaw.speaking) }
+    : null;
   return {
     online: rows.filter((c) => c.kind === 'online').sort(byUrgency),
     // `kind: null` is G04's class membership or a legacy class code: a class
@@ -87,6 +112,7 @@ export function normalizeMyCourses(raw) {
     classes: rows.filter((c) => c.kind === 'class' || c.kind === 'repractice' || c.kind === null).sort(byUrgency),
     total: int(credits.total),
     byKind: { online: int(byKind.online), class: int(byKind.class) },
+    bySkill,
     contentVisibleUntil: typeof raw.content_visible_until === 'string' ? raw.content_visible_until : null,
   };
 }
@@ -99,6 +125,21 @@ export function courseTimeLine(course) {
   }
   const date = formatVnDate(course.expiresAt);
   return date ? `Đã hết hạn ngày ${date}` : 'Đã hết hạn';
+}
+
+/** "{n} lượt chấm AI", or "{n} lượt chấm AI · dùng được từ DD/MM" when usable_from > now. */
+export function courseCreditsLine(course, nowMs = Date.now()) {
+  if (!course || course.balance === null) return null;
+  if (course.balance > 0 && typeof course.usableFrom === 'string' && course.usableFrom) {
+    const raw = course.usableFrom.trim();
+    const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
+    const ms = Date.parse(normalized);
+    if (Number.isFinite(ms) && ms > nowMs) {
+      const from = formatVnDayMonth(raw);
+      if (from) return `${course.balance} lượt chấm AI · dùng được từ ${from}`;
+    }
+  }
+  return `${course.balance} lượt chấm AI`;
 }
 
 /** The carried-credit line (FR-060); null when nothing was carried. */
@@ -114,6 +155,18 @@ export function carryLine(course) {
 export function contentVisibleLine(courses) {
   const until = formatVnDate(courses?.contentVisibleUntil ?? null);
   return until ? `Bài đã nộp và nhận xét xem được đến hết ${until}.` : null;
+}
+
+/**
+ * D-311 / CREDIT-BALANCE-BY-SKILL-1: "Writing: N · Speaking: M" under the total
+ * when the two per-skill usable balances differ; null for shared packages or
+ * when per-skill data is absent.
+ */
+export function creditSkillLine(courses) {
+  const bySkill = courses?.bySkill;
+  if (!bySkill || !Number.isInteger(bySkill.writing) || !Number.isInteger(bySkill.speaking)) return null;
+  if (bySkill.writing === bySkill.speaking) return null;
+  return `Writing: ${bySkill.writing} · Speaking: ${bySkill.speaking}`;
 }
 
 /** One line per credit source the learner actually has (`credits.by_kind`). */

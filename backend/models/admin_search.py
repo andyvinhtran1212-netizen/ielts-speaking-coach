@@ -3,7 +3,7 @@ G09-T05)."""
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import BaseModel, Field
 
@@ -27,11 +27,10 @@ class InstructorSearchOut(BaseModel):
     # Groups whose read failed: empty here because unreadable, not because
     # nothing matched.
     sources_failed: list[str]
-    unavailable: list[Literal["orders"]]
+    unavailable: list[str]
 
 
 class AdminSearchOut(InstructorSearchOut):
     content: list[SearchHit] = Field(max_length=3)
-    # G04 enrollment orders. G04 has no read API yet: always empty and named
-    # in ``unavailable``.
+    # G04 enrollment orders (matched by order code or exact buyer e-mail; never returns e-mail).
     orders: list[SearchHit] = Field(max_length=3)

@@ -138,8 +138,29 @@ def wire(monkeypatch):
             raise state["assigned"]
         return state["assigned"]
 
+    def fetch_features(product_ids):
+        if isinstance(state.get("features"), Exception):
+            raise state["features"]
+        return state.get("features", {})
+
+    def skill_bal(items, features_by_product, skill, now):
+        from services.entitlements import parse_ts
+        total = 0
+        for item in items or ():
+            if not isinstance(item, dict):
+                continue
+            usable_from = parse_ts(item.get("usable_from"))
+            if usable_from is not None and usable_from > now:
+                continue
+            pid = str(item.get("product_id") or "")
+            if skill in (features_by_product.get(pid) or ()):
+                total += int(item.get("balance") or 0)
+        return total
+
     credits = types.ModuleType("services.credits")
     credits.charge_plan, credits.CreditUnavailable = plan, _CreditUnavailable
+    credits.fetch_product_features = fetch_features
+    credits.skill_balance = skill_bal
     me = types.ModuleType("routers.me_access")
     me.fetch_credit_balance = balance
     monkeypatch.setitem(sys.modules, "services.credits", credits)
@@ -194,15 +215,15 @@ def test_metering_metered_not_metered_unknown_with_zero_balance(wire, skill):
     db = _DB(_base_tables())
     wire["total"] = 0
     out = _run(db, skill)
-    assert out["credits"] == {"total": 0, "metering": "metered"}
+    assert out["credits"] == {"total": 0, "skill_total": 0, "metering": "metered"}
     assert "credits" not in out["degraded"]
 
     wire["plan"] = _ChargePlan(False, "legacy_class")
-    assert _run(db, skill)["credits"] == {"total": 0, "metering": "not_metered"}
+    assert _run(db, skill)["credits"] == {"total": 0, "skill_total": 0, "metering": "not_metered"}
 
     wire["plan"] = _CreditUnavailable("charge_plan_read")
     out = _run(db, skill)
-    assert out["credits"] == {"total": 0, "metering": "unknown"}
+    assert out["credits"] == {"total": 0, "skill_total": 0, "metering": "unknown"}
     assert "credits" in out["degraded"]
 
 

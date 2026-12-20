@@ -456,6 +456,78 @@ export function isOrderActionConfirmed(submission, previous, fresh) {
   return false;
 }
 
+const ALLOWED_ORDER_CONFIG_NAMES = new Set([
+  'ENROLLMENT_PAY_HOURS',
+  'ENROLL_BANK_BIN',
+  'ENROLL_BANK_NAME',
+  'ENROLL_BANK_ACCOUNT_NO',
+  'ENROLL_BANK_ACCOUNT_NAME',
+]);
+const ALLOWED_EMAIL_CONFIG_NAMES = new Set(['RESEND_API_KEY', 'LEARNER_EMAIL_FROM']);
+
+/** Whitelist the config_status payload: only known variable names and problem codes survive. */
+export function normalizeOrderConfigStatus(raw) {
+  if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const names = (value, allowed) => (Array.isArray(value) ? value : []).filter((n) => allowed.has(n));
+  return {
+    ordersEnabled: typeof raw.orders_enabled === 'boolean' ? raw.orders_enabled : null,
+    ordersMissing: names(raw.orders_missing, ALLOWED_ORDER_CONFIG_NAMES),
+    emailMissing: names(raw.email_missing, ALLOWED_EMAIL_CONFIG_NAMES),
+    siteUrlProblem: raw.site_url_problem === 'missing' || raw.site_url_problem === 'invalid' ? raw.site_url_problem : null,
+  };
+}
+
+export function buildOrderConfigStrips(configStatus) {
+  if (!configStatus) return [];
+  const strips = [];
+
+  if (configStatus.ordersEnabled === false && configStatus.ordersMissing.length > 0) {
+    strips.push({
+      id: 'orders',
+      title: 'Nhận đơn đang tắt',
+      detail: 'Đơn đăng ký đang tạm dừng: cờ enrollment_orders tắt; thiếu cấu hình: ' + configStatus.ordersMissing.join(', ') + '.',
+    });
+  } else if (configStatus.ordersEnabled === false) {
+    strips.push({
+      id: 'orders',
+      title: 'Nhận đơn đang tắt',
+      detail: 'Đơn đăng ký đang tạm dừng: cờ enrollment_orders tắt.',
+    });
+  } else if (configStatus.ordersMissing.length > 0) {
+    strips.push({
+      id: 'orders',
+      title: 'Đơn đăng ký đang tạm dừng',
+      detail: 'Thiếu cấu hình: ' + configStatus.ordersMissing.join(', ') + '.',
+    });
+  } else if (configStatus.ordersEnabled === null) {
+    strips.push({
+      id: 'orders',
+      title: 'Chưa đọc được cờ nhận đơn',
+      detail: 'Không kiểm tra được cờ enrollment_orders; trạng thái nhận đơn hiện chưa xác định.',
+    });
+  }
+
+  const mailPart =
+    configStatus.emailMissing.length > 0
+      ? 'Thư cho người mua chưa gửi được: thiếu ' + configStatus.emailMissing.join(', ') + '.'
+      : '';
+  let urlPart = '';
+  if (configStatus.siteUrlProblem === 'missing') {
+    urlPart = 'PUBLIC_SITE_URL trống: thư cho người mua bị bỏ link (thư không có link).';
+  } else if (configStatus.siteUrlProblem === 'invalid') {
+    urlPart = 'PUBLIC_SITE_URL không phải https: cần bắt đầu bằng https://.';
+  }
+  if (mailPart || urlPart) {
+    strips.push({
+      id: 'email',
+      title: configStatus.emailMissing.length > 0 ? 'Email học viên chưa gửi được' : 'Cấu hình email học viên',
+      detail: [mailPart, urlPart].filter(Boolean).join(' '),
+    });
+  }
+
+  return strips;
+}
+
 // OPEN-ALERT-WAITING-COUNT-1 (D-332): one status line from the /counts
 // "Báo cho tôi khi mở" groups. A failed count never shows as 0; a missing
 // table (null lists, no failure flag) or nobody waiting shows nothing.

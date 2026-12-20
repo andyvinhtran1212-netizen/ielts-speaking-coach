@@ -10,7 +10,7 @@ import { courseLabel } from './course-label.mjs';
 import { normalizeClassAssignment } from './my-class-model.mjs';
 
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
-const BANNERS = new Set(['expiring', 'expired', 'out_of_credits']);
+const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
 const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
@@ -83,7 +83,14 @@ function normalizeCredits(value) {
   const klass = countOf(byKind.class);
   if (online !== null) rows.push({ kind: 'online', remaining: online });
   if (klass !== null) rows.push({ kind: 'class', remaining: klass });
-  return { total, rows };
+  const upcomingBalance = countOf(row.upcoming_balance) ?? 0;
+  const upcomingFrom = upcomingBalance > 0 ? textOf(row.upcoming_from) || null : null;
+  const rawBySkill = objectOf(row.by_skill);
+  const bySkill = rawBySkill && countOf(rawBySkill.writing) !== null && countOf(rawBySkill.speaking) !== null
+    ? { writing: countOf(rawBySkill.writing), speaking: countOf(rawBySkill.speaking) }
+    : null;
+  const skillTotal = countOf(row.skill_total);
+  return { total, rows, bySkill, skillTotal, upcomingBalance, upcomingFrom };
 }
 
 function normalizeOrder(value) {
@@ -243,6 +250,20 @@ export function creditRows(credits) {
   return [{ kind: 'total', remaining: credits.total, label: 'Lượt chấm AI còn' }];
 }
 
+/**
+ * D-311 / CREDIT-BALANCE-BY-SKILL-1: scope line for Today's shared credit card.
+ * Single skill → "N lượt Writing" / "N lượt Speaking"; multiple → "N lượt (tổng)".
+ */
+export function creditTotalLabel(credits) {
+  if (!credits || !Number.isInteger(credits.total) || credits.total <= 0) return null;
+  const bySkill = credits.bySkill;
+  if (!bySkill || !Number.isInteger(bySkill.writing) || !Number.isInteger(bySkill.speaking)) return null;
+  if (bySkill.writing === credits.total && bySkill.speaking === 0) return `${credits.total} lượt Writing`;
+  if (bySkill.speaking === credits.total && bySkill.writing === 0) return `${credits.total} lượt Speaking`;
+  if (bySkill.writing > 0 && bySkill.speaking > 0) return `${credits.total} lượt (tổng)`;
+  return null;
+}
+
 /** True when the class source is present (class wording under the number). */
 export function hasClassCredits(credits) {
   return Boolean(credits?.rows.some((row) => row.kind === 'class'));
@@ -290,6 +311,16 @@ function parseExpiryMs(value) {
   const normalized = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00+07:00` : raw;
   const time = Date.parse(normalized);
   return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
+}
+
+/** Headline copy for `credits_upcoming` banner (RENEW-CREDITS-USABLE-FROM-1 / D-285). */
+export function creditsUpcomingCopy(credits) {
+  const count = countOf(credits?.upcomingBalance) ?? 0;
+  const from = vnDayMonthCopy(credits?.upcomingFrom);
+  if (count > 0 && from) return `Lượt của kỳ mới (${count}) dùng được từ ${from}.`;
+  if (count > 0) return `Lượt của kỳ mới (${count}) chưa tới ngày bắt đầu.`;
+  if (from) return `Lượt của kỳ mới dùng được từ ${from}.`;
+  return 'Lượt của kỳ mới chưa tới ngày bắt đầu.';
 }
 
 /**

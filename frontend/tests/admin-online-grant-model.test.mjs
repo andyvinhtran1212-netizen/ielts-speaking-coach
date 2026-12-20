@@ -18,6 +18,10 @@ import {
   grantMaybeLanded,
   loadHeldGrant,
   saveHeldGrant,
+  readHeldGrant,
+  writeHeldGrant,
+  heldGrantPersisted,
+  resetLiveHeldGrants,
 } from '../lib/admin-online-grant-model.mjs';
 
 const UID = '10000000-0000-4000-8000-000000000001';
@@ -238,5 +242,20 @@ describe('held request storage', () => {
     const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); }, removeItem() {} };
     assert.equal(loadHeldGrant(throwing, UID), null);
     assert.doesNotThrow(() => saveHeldGrant(throwing, UID, pendingGrant(ready, [])));
+  });
+
+  test('the page keeps the held request when storage refuses it, wins over storage, and can release it', () => {
+    resetLiveHeldGrants();
+    const refusing = { getItem: () => null, setItem() { throw new Error('full'); }, removeItem() { throw new Error('denied'); } };
+    const held = pendingGrant(ready, []);
+    assert.equal(saveHeldGrant(refusing, UID, held), false);
+    assert.equal(writeHeldGrant(refusing, UID, held), false);
+    assert.deepEqual(readHeldGrant(refusing, UID), held);
+    assert.equal(heldGrantPersisted(UID), false);
+    assert.equal(readHeldGrant(refusing, 'other-user'), null);
+    assert.equal(heldGrantPersisted('other-user'), true);
+    writeHeldGrant(refusing, UID, null);
+    assert.equal(readHeldGrant(refusing, UID), null);
+    resetLiveHeldGrants();
   });
 });

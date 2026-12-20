@@ -9,12 +9,14 @@ import {
   adminOrderSweepAlerts,
   adminOrdersQuery,
   belowTuitionWarning,
+  buildOrderConfigStrips,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
   formatAdminVnd,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  normalizeOrderConfigStatus,
   openAlertLines,
   orderEmailErrorReasonLabel,
   orderEmailStatusView,
@@ -365,6 +367,73 @@ test('ORDER-EMAILS-VISIBLE-1: Vietnamese email labels, skipped reason split, and
     assert.match(a.text, /⚠/);
     assert.doesNotMatch(a.text, /\b0\b/);
   }
+});
+
+test('normalizeOrderConfigStatus whitelists names and codes; buildOrderConfigStrips covers every state', () => {
+  assert.equal(normalizeOrderConfigStatus(null), null);
+  assert.equal(normalizeOrderConfigStatus(undefined), null);
+  assert.equal(normalizeOrderConfigStatus('x'), null);
+  assert.equal(normalizeOrderConfigStatus([]), null);
+
+  const cleaned = normalizeOrderConfigStatus({
+    orders_enabled: 'yes',
+    orders_missing: ['ENROLL_BANK_NAME', 'SECRET_VALUE_123', 42],
+    email_missing: ['RESEND_API_KEY', 're_live_key', 'ENROLL_BANK_BIN'],
+    site_url_problem: 'http://leak.example',
+  });
+  assert.deepEqual(cleaned, {
+    ordersEnabled: null,
+    ordersMissing: ['ENROLL_BANK_NAME'],
+    emailMissing: ['RESEND_API_KEY'],
+    siteUrlProblem: null,
+  });
+  assert.equal(normalizeOrderConfigStatus({ site_url_problem: 'invalid' }).siteUrlProblem, 'invalid');
+
+  const status = (raw) =>
+    normalizeOrderConfigStatus({
+      orders_enabled: true,
+      orders_missing: [],
+      email_missing: [],
+      site_url_problem: null,
+      ...raw,
+    });
+
+  assert.deepEqual(buildOrderConfigStrips(null), []);
+  assert.deepEqual(buildOrderConfigStrips(status({})), []);
+
+  const paused = buildOrderConfigStrips(status({ orders_enabled: false }));
+  assert.equal(paused.length, 1);
+  assert.equal(paused[0].id, 'orders');
+  assert.equal(paused[0].title, 'Nhận đơn đang tắt');
+  assert.match(paused[0].detail, /cờ enrollment_orders tắt/);
+
+  const pausedMissing = buildOrderConfigStrips(status({ orders_enabled: false, orders_missing: ['ENROLL_BANK_NAME'] }));
+  assert.match(pausedMissing[0].detail, /thiếu cấu hình: ENROLL_BANK_NAME/);
+
+  const missing = buildOrderConfigStrips(status({ orders_missing: ['ENROLL_BANK_ACCOUNT_NO', 'ENROLL_BANK_NAME'] }));
+  assert.equal(missing[0].title, 'Đơn đăng ký đang tạm dừng');
+  assert.match(missing[0].detail, /ENROLL_BANK_ACCOUNT_NO, ENROLL_BANK_NAME/);
+
+  const outage = buildOrderConfigStrips(status({ orders_enabled: null }));
+  assert.equal(outage[0].title, 'Chưa đọc được cờ nhận đơn');
+
+  const mail = buildOrderConfigStrips(status({ email_missing: ['RESEND_API_KEY', 'LEARNER_EMAIL_FROM'] }));
+  assert.equal(mail.length, 1);
+  assert.equal(mail[0].id, 'email');
+  assert.equal(mail[0].title, 'Email học viên chưa gửi được');
+  assert.match(mail[0].detail, /RESEND_API_KEY, LEARNER_EMAIL_FROM/);
+
+  const urlMissing = buildOrderConfigStrips(status({ site_url_problem: 'missing' }));
+  assert.equal(urlMissing[0].title, 'Cấu hình email học viên');
+  assert.match(urlMissing[0].detail, /bị bỏ link/);
+
+  const urlInvalid = buildOrderConfigStrips(status({ site_url_problem: 'invalid' }));
+  assert.match(urlInvalid[0].detail, /không phải https/);
+
+  const both = buildOrderConfigStrips(
+    status({ orders_enabled: false, email_missing: ['RESEND_API_KEY'], site_url_problem: 'missing' }),
+  );
+  assert.deepEqual(both.map((s) => s.id), ['orders', 'email']);
 });
 
 // ORDER-RECEIVED-TOTAL-LABEL-1 (D-296)

@@ -1321,7 +1321,7 @@ async def my_class(
 
     # Counts come from the same list the page renders, so the summary can never
     # disagree with the rows underneath it.
-    progress = _progress_summary(assignments) if "assignments" not in degraded else None
+    progress = _progress_summary(assignments, now) if "assignments" not in degraded else None
 
     result: Dict[str, Any] = {
         "has_class": True,
@@ -1391,14 +1391,22 @@ def _class_meta_for(cohort_ids: list) -> tuple[Dict[str, tuple], bool]:
     return out, True
 
 
-def _progress_summary(assignments: list) -> Dict[str, Any]:
+def _progress_summary(assignments: list, now: datetime) -> Dict[str, Any]:
     """Counts for the header strip.
 
     `missing` is work whose deadline has passed with nothing submitted — the
     number worth acting on. A course hand-in reopened for remaining sections or
     retry moves back to `todo`; its preserved receipt must not make Home claim
     there is no work left. Everything else not yet due is also `todo`.
+
+    `missing` splits in two, by the rule Today uses (`classify_overdue`):
+    `overdue_open` is still accepted and recent, `overdue_past` is closed or
+    older than the cut-off. `overdue_open + overdue_past == missing`; `todo`
+    and `missing` keep their meaning for the pages that read them.
     """
+    # Lazy: services.student_today (imported by student_assigned) reads this module.
+    from services.student_assigned import classify_overdue
+
     total = len(assignments)
     submitted = sum(1 for a in assignments
                     if a["submitted_at"]
@@ -1406,12 +1414,16 @@ def _progress_summary(assignments: list) -> Dict[str, Any]:
     late = sum(1 for a in assignments
                if a["is_late"]
                and a.get("course_action") not in _COURSE_WORK_ACTIONS)
-    missing = sum(1 for a in assignments if a["is_missing"])
+    missing_rows = [a for a in assignments if a["is_missing"]]
+    missing = len(missing_rows)
+    overdue_open = sum(1 for a in missing_rows if classify_overdue(a, now) == "open")
     return {
         "total":     total,
         "submitted": submitted,
         "todo":      total - submitted - missing,
         "missing":   missing,
+        "overdue_open": overdue_open,
+        "overdue_past": missing - overdue_open,
         "late":      late,
         # Punctuality over recorded hand-ins only: dividing by `total` would
         # drag the figure down for work that is not due yet.
