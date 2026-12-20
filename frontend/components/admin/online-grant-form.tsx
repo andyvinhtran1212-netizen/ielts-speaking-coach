@@ -47,19 +47,21 @@ type Props = {
   resume?: Ready | null;
   /** `sent` is true once a request went out: the caller reads access again before reopening. */
   onClose: (sent: boolean) => void;
+  /** Called with the request just before it is sent: hold it. */
+  onHold: (userId: string, ready: Ready) => void;
   /**
-   * Called with the request just before it is sent (hold it), and with null
-   * once the server answered that key or refused it for good (release it).
-   * Called even after the dialog unmounted.
+   * Called once the server answered this request key or refused it for good,
+   * even after the dialog unmounted. Release the hold only if it is still
+   * this key: a late answer must not clear another request held since.
    */
-  onHold: (userId: string, ready: Ready | null) => void;
+  onRelease: (userId: string, requestKey: string) => void;
   /** The admin checked and drops a resumed request, to open a new one. */
   onDiscard?: () => void;
   /** Called after the server confirmed the grant (or its replay). */
   onGranted: (text: string) => Promise<void> | void;
 };
 
-export function OnlineGrantForm({ userId, learnerName, accessItems, resume = null, onClose, onHold, onDiscard, onGranted }: Props) {
+export function OnlineGrantForm({ userId, learnerName, accessItems, resume = null, onClose, onHold, onRelease, onDiscard, onGranted }: Props) {
   // One key for this dialog, kept across Gửi lại and the MFA step-up (or the resumed request's key).
   const [requestKey] = useState(() => resume?.body.request_key ?? newRequestKey());
   const [products, setProducts] = useState<GrantableProduct[] | null>(null);
@@ -122,7 +124,7 @@ export function OnlineGrantForm({ userId, learnerName, accessItems, resume = nul
     try {
       const reply = await postGrant(ready.body);
       const outcome = onlineGrantOutcome(reply, ready.product.title, learnerName);
-      if (outcome.kind !== 'uncertain') onHold(userId, null);
+      if (outcome.kind !== 'uncertain') onRelease(userId, ready.body.request_key);
       if (!mounted.current) return;
       if (outcome.kind === 'uncertain') {
         setFailure({ kind: 'uncertain', canRetry: true, message: outcome.text });
@@ -133,7 +135,7 @@ export function OnlineGrantForm({ userId, learnerName, accessItems, resume = nul
     } catch (caught) {
       const view = onlineGrantErrorView(caught);
       // A definite refusal granted nothing under this key; anything else stays held.
-      if (!view.canRetry) onHold(userId, null);
+      if (!view.canRetry) onRelease(userId, ready.body.request_key);
       if (mounted.current) setFailure(view);
     } finally {
       if (mounted.current) setBusy(false);
