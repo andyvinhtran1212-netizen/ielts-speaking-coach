@@ -481,17 +481,41 @@ async function loadClassStrip(api: any, cancelled: () => boolean) {
 
   // Khối assignments suy giảm nghĩa là ta KHÔNG BIẾT con số. Nói vậy, đừng in
   // ra một con số không ai tính.
+  // Máy chủ mới tách `missing` thành hai: `overdue_open` (quá hạn, vẫn nộp
+  // được) và `overdue_past` (đã đóng hoặc quá cũ). Máy chủ cũ không gửi hai
+  // trường này — khi đó giữ nguyên cách hiện trước đây.
+  const split = !!p && typeof p.overdue_open === 'number' && typeof p.overdue_past === 'number';
   const todoEl = $('class-strip-todo');
-  if (todoEl) todoEl.textContent = p && p.todo != null ? String(p.todo) : '—';
+  if (todoEl) {
+    todoEl.textContent = p && p.todo != null
+      ? String(split ? p.todo + p.overdue_open : p.todo) : '—';
+  }
 
   const alarm = $('class-strip-alarm') as HTMLElement | null;
   if (alarm) {
-    if (p && p.missing > 0) {
+    alarm.textContent = '';
+    alarm.style.color = '';
+    if (split) {
+      // Chỉ bài còn nộp được mới mang chữ đỏ. Bài đã đóng xuống dòng xám: học
+      // viên không còn nộp được nên không được gọi là việc "cần nộp". Cả thẻ đã
+      // là liên kết tới /course/assigned, nơi có nhóm "Quá hạn".
+      if (p.overdue_open > 0) {
+        const open = document.createElement('span');
+        open.id = 'class-strip-overdue-open';
+        open.style.color = 'var(--av-warning)';
+        open.textContent = p.overdue_open + ' bài quá hạn, vẫn nộp được';
+        alarm.appendChild(open);
+      }
+      if (p.overdue_past > 0) {
+        if (alarm.childNodes.length) alarm.appendChild(document.createTextNode(' · '));
+        const past = document.createElement('span');
+        past.id = 'class-strip-overdue-past';
+        past.textContent = p.overdue_past + ' bài cũ đã quá hạn';
+        alarm.appendChild(past);
+      }
+    } else if (p && p.missing > 0) {
       alarm.textContent = p.missing + ' bài quá hạn';
       alarm.style.color = 'var(--av-warning)';
-    } else {
-      alarm.textContent = '';
-      alarm.style.color = '';
     }
   }
   if (strip) strip.hidden = false;

@@ -217,3 +217,24 @@ it('renders localized Vietnamese section headings including instructor note whil
 
   expect(screen.queryByText(/Key Takeaways|Idea Development|Counterargument|Note từ giáo viên/)).toBeNull();
 });
+
+// Item 287 (WR-GRADE-TAKEAWAYS-LINES-1): no heading over two empty lists.
+it.each([
+  { strengths: [], areasForImprovement: [] },
+  { strengths: [] },
+  {},
+  null,
+])('hides the Key takeaways section when both lists are empty (%j)', async (keyTakeaways) => {
+  mount(payload({ ...FEEDBACK_JSON, keyTakeaways }));
+  expect(await screen.findByRole('heading', { name: '📊 Tổng quan' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeNull();
+  expect(document.getElementById('section-key-takeaways')).toBeNull();
+});
+
+it.each([
+  { strengths: ['Good'], areasForImprovement: [] },
+  { strengths: [], areasForImprovement: ['Phát triển ý rõ hơn'] },
+])('keeps the Key takeaways section when one list has an item (%j)', async (keyTakeaways) => {
+  mount(payload({ ...FEEDBACK_JSON, keyTakeaways }));
+  expect(await screen.findByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeTruthy();
+});

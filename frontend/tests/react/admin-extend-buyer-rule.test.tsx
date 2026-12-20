@@ -15,6 +15,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
 
 import { AdminLearnerProfile } from '@/app/(authed-admin)/(learners)/admin/learners/[ref]/admin-learner-profile';
+import { resetLiveUnconfirmed } from '@/lib/admin-extend-rule-model.mjs';
 
 const UID = '10000000-0000-0000-0000-000000000001';
 const SID = '20000000-0000-0000-0000-000000000002';
@@ -56,6 +57,8 @@ beforeEach(() => {
   });
   api.post.mockReset();
   Object.assign(window, { api });
+  window.sessionStorage.clear();
+  resetLiveUnconfirmed(); // a fresh page per test
 });
 
 afterEach(() => {
@@ -119,6 +122,25 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(box.textContent).toContain('Khoá này đã gia hạn 1 lần, lần gần nhất ngày 12/12/2026, lý do: “Đi thi”.');
     expect(box.textContent).toContain('Bạn vẫn gia hạn được nếu có lý do riêng.');
     expect(submit.disabled).toBe(false);
+  });
+
+  it('the dialog names the course once: no "khoá “Khoá …”" when the title already says Khoá', async () => {
+    accessBody = { items: [{ ...onlineItem, short_title: 'Khoá Ngữ pháp nền tảng' }], events: [] };
+    const { dialog } = await openDialog('Khoá Ngữ pháp nền tảng');
+    expect(dialog.textContent).toContain('Gia hạn quyền vào Khoá Ngữ pháp nền tảng cho Nguyễn Minh Anh.');
+    expect(dialog.textContent).not.toMatch(/khoá\s*“?Khoá/i);
+    cleanup();
+    accessBody = { items: [onlineItem], events: [] };
+    const second = await openDialog();
+    expect(second.dialog.textContent).toContain('Gia hạn quyền vào khoá IELTS 6.5 cho Nguyễn Minh Anh.');
+  });
+
+  it('the tab no longer says the course part is not open; only the AI cost is still pending', async () => {
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    expect(screen.queryByText(/Chưa mở phần khoá học/)).toBeNull();
+    expect(screen.queryByText(/G04/)).toBeNull();
+    expect(screen.getByText('Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.')).toBeTruthy();
   });
 
   it('carried-over credits: the description says they keep their own expiry', async () => {
@@ -203,6 +225,116 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
     expect(within(dialog).queryByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeNull();
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('storage refuses the write: an unchanged read keeps the hold on the open tab and after a tab switch, and says a reload would lose it', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+    const { zone, reason, submit } = await openDialog();
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    // The recovery read shows the old state (no extend event, same expiry).
+    await waitFor(() => expect(accessReads()).toBe(2));
+    const notice = await within(zone).findByText(/IELTS 6\.5: Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả/);
+    expect(notice.textContent).toContain('tải lại trang sẽ mất nó');
+    expect(window.sessionStorage.length).toBe(0);
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+
+    // Kiểm tra lại with the state still unchanged keeps the hold.
+    fireEvent.click(within(zone).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => expect(accessReads()).toBe(3));
+    expect(within(zone).getByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+
+    // A profile-tab switch (unmount, mount) on the same page keeps it too.
+    cleanup();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const again = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    await waitFor(() => expect(accessReads()).toBe(4));
+    expect(await within(again).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    fireEvent.click(within(again).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect((within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('the extension is held before it is sent: leaving the tab while the answer is pending keeps it unconfirmed after coming back', async () => {
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    const dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    let answer!: (value: unknown) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), { target: { value: 'Học viên ốm' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    // Switching to another profile tab unmounts Khoá và quyền; the access read still shows the old state.
+    cleanup();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const again = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    expect(await within(again).findByText(/IELTS 6\.5: Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    fireEvent.click(within(again).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    const reopened = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect(within(reopened).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeTruthy();
+    expect((within(reopened).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Huỷ' }));
+
+    // The late answer confirms the extension: the hold is released.
+    answer({ status: 'extended', entitlement: { id: E_ONLINE, expires_at: '2027-02-13T10:00:00Z', credits_expire_at: '2027-02-13T10:00:00Z' } });
+    await waitFor(() => expect(window.sessionStorage.length).toBe(0));
+    fireEvent.click(within(again).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => expect(within(again).queryByText(/vừa gửi chưa rõ kết quả/)).toBeNull());
+  });
+
+  it('a late answer to an earlier send does not release the hold taken by a later send', async () => {
+    const first = render(<AdminLearnerProfile learnerRef={U} />);
+    let zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    let answerA!: (value: unknown) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { answerA = resolve; }));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), { target: { value: 'Lần A' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    // Back on the tab, still unconfirmed: the admin ticks and sends B, whose answer is lost.
+    const second = render(<AdminLearnerProfile learnerRef={U} />);
+    zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    await within(zone).findByText(/vừa gửi chưa rõ kết quả/);
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.click(within(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).getByRole('checkbox'));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), { target: { value: 'Lần B' } });
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+
+    // A's late confirmation arrives; the admin leaves the tab and comes back (access still unchanged).
+    answerA({ status: 'extended', entitlement: { id: E_ONLINE, expires_at: '2027-02-13T10:00:00Z', credits_expire_at: '2027-02-13T10:00:00Z' } });
+    await new Promise((r) => setTimeout(r, 0));
+    second.unmount();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    expect(await within(zone).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect((within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a 4xx refusal releases the hold and keeps the dialog', async () => {
+    const { dialog, reason, submit, zone } = await openDialog();
+    api.post.mockRejectedValueOnce(Object.assign(new Error('Quyền học đã bị thu hồi.'), { status: 409, code: 'entitlement_revoked' }));
+    fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(within(dialog).getByRole('alert')).toBeTruthy());
+    expect(window.sessionStorage.length).toBe(0);
+    expect(within(zone).queryByText(/vừa gửi chưa rõ kết quả/)).toBeNull();
   });
 
   it('a 5xx is an unknown outcome too: closes and reads access again', async () => {

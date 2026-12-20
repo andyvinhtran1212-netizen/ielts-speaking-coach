@@ -238,12 +238,61 @@ export function loadHeldGrant(storage, userId) {
   }
 }
 
+/** Persists one learner's held request; false when storage is missing or refuses the write. */
 export function saveHeldGrant(storage, userId, pending) {
-  if (!userId) return;
+  if (!userId || !storage) return false;
   try {
-    if (pending) storage?.setItem(HOLD_PREFIX + userId, JSON.stringify(pending));
-    else storage?.removeItem(HOLD_PREFIX + userId);
+    if (pending) storage.setItem(HOLD_PREFIX + userId, JSON.stringify(pending));
+    else storage.removeItem(HOLD_PREFIX + userId);
+    return true;
   } catch {
-    /* storage unavailable: the hold stays in memory only */
+    return false;
   }
 }
+
+// The live held requests of this page, per learner. They outlive an unmount of
+// the tab and win over storage, so a storage that cannot be written (or read)
+// never loses the key on a profile-tab switch or blocks its release. Storage
+// only carries the hold across a reload.
+// A tab mounted after a switch sees a release made by the dialog of the
+// unmounted one through the listeners.
+const liveHeldGrants = new Map();
+const heldGrantListeners = new Set();
+
+/**
+ * This page's held request for a learner; storage is read only when the page
+ * has none yet, and that read is kept, so the same object comes back until the
+ * next write (a stable snapshot for useSyncExternalStore).
+ */
+export function readHeldGrant(storage, userId) {
+  if (!userId) return null;
+  if (!liveHeldGrants.has(userId)) liveHeldGrants.set(userId, { pending: loadHeldGrant(storage, userId), persisted: true });
+  return liveHeldGrants.get(userId).pending;
+}
+
+/** Replaces a learner's held request in the page and in storage; returns whether storage took it. */
+export function writeHeldGrant(storage, userId, pending) {
+  if (!userId) return false;
+  const persisted = saveHeldGrant(storage, userId, pending);
+  liveHeldGrants.set(userId, { pending: pending ?? null, persisted });
+  for (const listener of [...heldGrantListeners]) listener();
+  return persisted;
+}
+
+/** Calls `listener` after every write of a held request; returns the unsubscribe. */
+export function subscribeHeldGrants(listener) {
+  heldGrantListeners.add(listener);
+  return () => { heldGrantListeners.delete(listener); };
+}
+
+/** False when the last write of this learner's held request could not be stored: a reload would lose it. */
+export function heldGrantPersisted(userId) {
+  return liveHeldGrants.get(userId)?.persisted ?? true;
+}
+
+/** Forgets the page's held requests (a fresh page load); for tests. */
+export function resetLiveHeldGrants() {
+  liveHeldGrants.clear();
+}
+
+export const HELD_GRANT_NOT_SAVED_TEXT = 'Trình duyệt không lưu được yêu cầu này: tải lại trang sẽ mất mã yêu cầu, nên đừng tải lại trước khi Gửi lại xong.';

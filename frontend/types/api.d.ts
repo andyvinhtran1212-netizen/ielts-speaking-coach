@@ -24991,6 +24991,11 @@ export interface components {
              * @default 0
              */
             review_count: number;
+            /**
+             * Is Due
+             * @default false
+             */
+            is_due: boolean;
         };
         /** ProgressPatch */
         ProgressPatch: {
@@ -26877,6 +26882,11 @@ export interface components {
             cards?: components["schemas"]["SharedCard"][];
             /** Progress */
             progress?: components["schemas"]["ProgressOut"][];
+            /**
+             * Due Count
+             * @default 0
+             */
+            due_count: number;
             /** Mode Counts */
             mode_counts?: {
                 [key: string]: number;
