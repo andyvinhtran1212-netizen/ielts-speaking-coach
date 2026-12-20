@@ -127,7 +127,7 @@ export function speakingRoomSlots(view: any, activeState: string): { mode: Speak
       ) : null,
       part2Speaking: activeState === 'p2c' ? (
         <div className="av2-root" data-room-slot="part2-speaking" style={SLOT_STYLE}>
-          <RecordingStatus substate="recording" timer={view.part2?.speakTimer || ''} duration="" level={level} paused={rec.paused === true} strings={strings} />
+          <RecordingStatus substate="recording" timer={view.part2?.speakTimer || ''} duration="" level={level} paused={rec.paused === true} strings={strings} live={false} />
         </div>
       ) : null,
     },

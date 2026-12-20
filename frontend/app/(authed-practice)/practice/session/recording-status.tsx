@@ -50,6 +50,7 @@ export function RecordingStatus({
   paused = false,
   strings,
   now,
+  live = true,
 }: {
   substate: RecordingSubstate;
   timer: string;
@@ -58,6 +59,7 @@ export function RecordingStatus({
   paused?: boolean;
   strings: Strings;
   now?: () => number;
+  live?: boolean;
 }) {
   const silent = useSilence(substate === 'recording', level, now);
   const phase = recordingPhase(substate, paused, silent);
@@ -71,8 +73,8 @@ export function RecordingStatus({
     <div
       className="practice-room-rec-status text-sm"
       data-rec-phase={phase}
-      role="status"
-      aria-live="polite"
+      role={live ? 'status' : undefined}
+      aria-live={live ? 'polite' : undefined}
       aria-label={strings.recRegion}
       style={{ display: 'flex', gap: 8, alignItems: 'baseline', justifyContent: 'center', flexWrap: 'wrap', margin: '0 0 12px' }}
     >
