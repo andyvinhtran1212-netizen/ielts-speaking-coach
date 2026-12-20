@@ -19,6 +19,7 @@ function buildPayload(overrides: Record<string, unknown> = {}) {
     status: 'submitted',
     preview: false,
     scoring_policy: 'diagnostic',
+    retry_allowed: true,
     score: 1,
     max_score: 3,
     band_estimate: null,
@@ -169,13 +170,31 @@ describe('Listening review "Thử lại câu sai trước"', () => {
     expect(paletteButton(1).className).toContain('is-retry-pending');
   });
 
-  it('offers no toggle when an admin opens a learner attempt from the class console', async () => {
-    window.history.replaceState(null, '', '/listening/review?attempt_id=attempt-retry&from=admin');
+  it.each([
+    ['the class console link', '/listening/review?attempt_id=attempt-retry&from=admin'],
+    ['a bare bookmarked link', '/listening/review?attempt_id=attempt-retry'],
+  ])('offers no toggle when an admin opens a learner attempt through %s', async (_label, url) => {
+    window.history.replaceState(null, '', url);
+    authState.user = { id: 'admin-viewer' };
+    install(buildPayload({ retry_allowed: false }));
     const view = render(<ListeningReviewWorkspace />);
     await waitFor(() => expect(card(view.container, 1)).toBeTruthy());
     expect(screen.queryByRole('button', { name: 'Thử lại câu sai trước' })).toBeNull();
     expect(within(card(view.container, 1)).getByText('Đáp án:')).toBeTruthy();
     expect(postWith).not.toHaveBeenCalled();
+  });
+
+  it('offers no toggle when the review payload has no owner flag', async () => {
+    const { retry_allowed: _omitted, ...older } = buildPayload();
+    install(older);
+    const view = render(<ListeningReviewWorkspace />);
+    await waitFor(() => expect(card(view.container, 1)).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Thử lại câu sai trước' })).toBeNull();
+  });
+
+  it('offers the toggle to the learner viewing their own attempt', async () => {
+    render(<ListeningReviewWorkspace />);
+    expect(await screen.findByRole('button', { name: 'Thử lại câu sai trước' })).toBeTruthy();
   });
 
   it('offers no toggle on admin preview or a report-only attempt', async () => {

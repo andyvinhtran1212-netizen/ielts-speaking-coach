@@ -647,8 +647,7 @@ export function ListeningReviewWorkspace() {
     ownerKey: ownerKey || '',
   });
   const visibleItems = useMemo(() => (data?.review || []).filter((item: any) => listeningReviewMatchesFilter(item, filter)), [data, filter]);
-  const retryAdminView = Boolean(params && (params.adminTestId || params.from === 'admin'));
-  const retryOffered = useMemo(() => listeningRetryOffered(data, { adminView: retryAdminView }), [data, retryAdminView]);
+  const retryOffered = useMemo(() => listeningRetryOffered(data), [data]);
   const retrying = retryOffered && retryOn;
   const retryResults = useMemo(
     () => (retryStore.owner !== null && retryStore.owner === ownerKey ? retryStore.results : new Map<number, string>()),

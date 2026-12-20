@@ -302,6 +302,9 @@ class ListeningAttemptReviewResponse(BaseModel):
     result_summary: dict[str, Any] = Field(default_factory=dict)
     # LEARNERCORE-0063 FR-109: questions the caller already flagged.
     my_flagged_q_nums: list[int] = Field(default_factory=list)
+    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the caller owns the attempt and may use
+    # the owner-only recheck. Absent or False → the review offers no retry.
+    retry_allowed: bool = False
     programme_id: str = "ielts"
     listening_lesson_id: str | None = None
     form_purpose: str | None = None
