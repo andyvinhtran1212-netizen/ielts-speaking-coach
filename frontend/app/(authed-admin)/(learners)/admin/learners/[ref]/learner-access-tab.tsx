@@ -128,12 +128,19 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
     if (pending || grantHeld) setGrantHeld(pending ? { userId, pending } : null);
   }
   const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
-  const holdGrant = (uid: string, ready: ReadyGrant | null) => {
+  const holdGrant = (uid: string, ready: ReadyGrant) => {
     const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
-    const pending = !ready ? null
-      : stored && stored.ready.body.request_key === ready.body.request_key ? stored : pendingGrant(ready, accessItems);
+    const pending = stored && stored.ready.body.request_key === ready.body.request_key ? stored : pendingGrant(ready, accessItems);
     if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, pending);
-    if (userRef.current === uid) setGrantHeld(pending ? { userId: uid, pending } : null);
+    if (userRef.current === uid) setGrantHeld({ userId: uid, pending });
+  };
+  // Only the request that is still held is released: a late answer to an
+  // earlier key (discarded since) leaves the newer hold alone.
+  const releaseGrant = (uid: string, requestKey: string) => {
+    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    if (!stored || stored.ready.body.request_key !== requestKey) return;
+    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, null);
+    if (userRef.current === uid) setGrantHeld((g) => (g && g.userId === uid && g.pending.ready.body.request_key === requestKey ? null : g));
   };
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
@@ -380,8 +387,9 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           accessItems={accessItems}
           resume={heldGrant?.ready ?? null}
           onHold={holdGrant}
+          onRelease={releaseGrant}
           onDiscard={() => {
-            holdGrant(granting, null);
+            if (heldGrant) releaseGrant(granting, heldGrant.ready.body.request_key);
             setGranting(null);
             if (mounted.current) setAccessTick((n) => n + 1);
           }}

@@ -302,6 +302,48 @@ describe('ADMIN-GRANT-ONLINE-COURSE-1 (D-382)', () => {
     await waitFor(() => expect(within(section).queryByText(/chưa rõ kết quả/)).toBeNull());
   });
 
+  it('a late answer to a discarded request does not clear the request held since: B keeps its locked body and key', async () => {
+    const first = render(<AdminLearnerProfile learnerRef={U} />);
+    const f = await openGrant();
+    await fillAndConfirm(f, 'Yêu cầu A');
+    let answerA!: (value: unknown) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { answerA = resolve; }));
+    fireEvent.click(within(f.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(1));
+    const keyA = (grantCalls()[0][1] as { request_key: string }).request_key;
+    first.unmount();
+
+    // Back on the tab: A is resumed; the admin deliberately drops it and sends B, whose answer is lost.
+    const second = render(<AdminLearnerProfile learnerRef={U} />);
+    const g = await openGrant();
+    fireEvent.click(within(g.dialog).getByRole('checkbox'));
+    fireEvent.click(within(g.dialog).getByRole('button', { name: 'Bỏ yêu cầu này' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cấp khoá online' })).toBeNull());
+    const h = await openGrant();
+    await fillAndConfirm(h, 'Yêu cầu B');
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(within(h.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(within(h.dialog).getByRole('alert').textContent).toContain('Chưa rõ đã cấp hay chưa.'));
+    const bodyB = grantCalls()[1][1] as { request_key: string };
+    expect(bodyB.request_key).not.toBe(keyA);
+    fireEvent.click(within(h.dialog).getAllByRole('button', { name: 'Đóng' }).find((b) => b.textContent === 'Đóng')!);
+
+    // A's late confirmation arrives, then the admin leaves the tab and comes back.
+    answerA({ status: 'granted', entitlement: { id: 'e-a' } });
+    await new Promise((r) => setTimeout(r, 0));
+    second.unmount();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const section = await screen.findByRole('region', { name: 'Cấp khoá' });
+    expect(await within(section).findByText(/chưa rõ kết quả/)).toBeTruthy();
+    const again = await openGrant();
+    expect(again.reason.value).toBe('Yêu cầu B');
+    for (const input of [again.course, again.days, again.credits, again.reason]) expect(input.disabled).toBe(true);
+    api.post.mockResolvedValueOnce({ status: 'replay', entitlement: { id: 'e-b' } });
+    fireEvent.click(within(again.dialog).getByRole('button', { name: 'Gửi lại' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(3));
+    expect(grantCalls()[2][1]).toEqual(bodyB);
+  });
+
   it.each([
     [409, 'request_key_conflict', 'Mã yêu cầu này đã dùng cho một thao tác khác. Tải lại trang rồi làm lại.'],
     [422, 'note_contains_contact', 'Lý do không được chứa email hay số điện thoại. Chỉ ghi lý do nghiệp vụ.'],
