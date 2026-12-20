@@ -1288,3 +1288,39 @@ Under `WRITING-SAVE-STALE-GUARD-2` (`D-266`), `frontend/app/(authed-instructor-c
 | Retired source regex (`instructor-compare-next.test.mjs:148`) | Replacement (executes `instructorComposePayload` & renders `<InstructorCompare />` in RTL) |
 |---|---|
 | `assert.match(VIEW, /await window\.api\.post\(path, instructorComposePayload\(baseVersion, picks\)\)/)` | `frontend/tests/instructor-compare-next.test.mjs` tests `instructorComposePayload(1, picks, 2)` directly, and `frontend/tests/react/instructor-compare-labels-s076.test.tsx` renders `<InstructorCompare />`, asserts `POST /instructor/essays/essay-1/compose` receives `expected_current_version: 2`, and verifies `409 stale_version` renders `'Bài đã có bản mới hơn, hãy tải lại. Hệ thống không tự gửi lại mutation.'` with `post` called once |
+
+## Order confirm moved to a service — 2026-12-19 (SEPAY-STEP0-CONFIRM-EXTRACT-1 / D-342)
+
+The confirm logic (RPC → read the order → `fn_credit_expire_entitlements`) moved from `backend/routers/admin_commerce.py::confirm` to `backend/services/enrollment_orders.py::confirm_order` so the bank webhook can reuse it. Per `TESTPOLICY-0057`, the source-reading assertions that pinned the call inside the router were replaced by behaviour tests:
+
+| Retired source assertion | Replacement |
+|---|---|
+| `test_staff_guard_inventory.py::test_no_router_passes_client_input_to_expire_or_carry_writes`: `inspect.getsource(confirm)` must pass `order['user']['id']` and contain `order = await _reload(order_id)`; the lifecycle call must live in `admin_commerce._expire_entitlements_after_confirm` | The AST scan now covers `routers/*.py` + `services/enrollment_orders.py` and expects only `enrollment_orders.expire_entitlements_after_confirm`. `test_enrollment_confirm_service.py::test_confirmed_runs_rpc_then_reads_the_order_then_expires_for_the_db_user` calls `confirm_order` with a fake DB and checks the order of calls and that `p_user_id` is the user read from `enrollment_orders`; `test_admin_enrollment_orders_api.py::test_confirm_lifecycle_ignores_body_fields` (unchanged) checks body fields never reach it through the route |
+| `test_migration_385_credit_lifecycle.py::test_callers_pass_server_config`: text of `routers/admin_commerce.py` contains `settings.CREDIT_CARRY_PERCENT` / `CREDIT_CARRY_VALID_DAYS` | Same behaviour test asserts `p_carry_percent`/`p_carry_valid_days` equal the patched settings values (the sweep script check stays) |
+
+## Listening Full test / Mini test list retry and status copy behavioral replacement — 2026-12-19 (LISTENING-LIST-RETRY-1 / D-331 / backlog 302)
+
+Under `LISTENING-LIST-RETRY-1` (`D-331`), `frontend/app/(authed-listening)/listening/tests/listening-tests-behavior.tsx` and `frontend/app/(authed-listening)/listening/mini-test/listening-mini-test-behavior.tsx` add a `retryToken` to the list-load effect, a "Thử lại" button inside the `role="alert"` banner, and status copy that matches the page title ("Đang tải danh sách Full test…", "Không tải được danh sách Full test. Vui lòng thử lại.", and the Mini test equivalents). The Full test banner no longer prints `state.message`; the technical error goes to `console.warn`. Per `TESTPOLICY-0057`, four source-reading regexes that pinned the old dependency list and the old copy were retired and replaced by executable React Testing Library assertions:
+
+| Retired source regex | Replacement (renders `<ListeningTestsBehavior />` / `<ListeningMiniTestBehavior />` with a faked `window.api.getWith`) |
+|---|---|
+| `frontend/tests/listening-tests-next-behavior.test.mjs:33`: `assert.match(BEHAVIOR, /\[accountKey\]/)` | `frontend/tests/react/listening-list-retry.test.tsx` asserts one failed load, then exactly one more `getWith` call per "Thử lại" click, and the list rendered after the second load. Account keying stays pinned by the retained `key={accountKey \|\| status}` assertion. |
+| `frontend/tests/listening-tests-next-behavior.test.mjs:61`: `assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./)` | `frontend/tests/react/listening-list-retry.test.tsx` asserts the rendered alert text "Không tải được danh sách Full test. Vui lòng thử lại." without technical detail, and the loading `role="status"` text "Đang tải danh sách Full test…"; `frontend/tests/react/listening-w5b-behavior.test.tsx` asserts the same alert for the page-guard overflow case. |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs:33`: `assert.match(BEHAVIOR, /\[accountKey\]/)` | Same retry test, Mini test case. |
+| `frontend/tests/listening-mini-test-next-behavior.test.mjs:59`: `assert.match(BEHAVIOR, /Không tải được danh sách mini tests\. Vui lòng thử lại\./)` | Same retry test, Mini test case: alert "Không tải được danh sách Mini test. Vui lòng thử lại." and status "Đang tải danh sách Mini test…". |
+
+## Listening review gate moved into a shared helper — 2026-12-20 (LIS-REVIEW-RETRY-FIRST-1 / D-178 / backlog 140)
+
+`get_listening_test_attempt_review` now runs its owner/Black Eye/submitted/sealed/confidence gate through `_listening_review_gate` (via `run_in_threadpool`), which the new read-only recheck route reuses with `allow_admin=False`. The route source no longer names `_fetch_attempt_or_404` or `_mock_sealed`.
+
+| Retired source assertion | Replacement (behaviour) |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_or_404" in lis and "_mock_sealed" in lis` for `get_listening_test_attempt_review` (the Reading half stays) | `backend/tests/test_listening_review_endpoint.py::test_map_signing_runs_only_after_existing_review_guards` (unchanged) calls the review route and asserts 401/404/409/403/409 for auth, owner, status, sealed and confidence; `backend/tests/test_listening_review_recheck.py` asserts the same gate on the recheck route (404 other user, no admin bypass, 409 not submitted, 403 sealed, 409 confidence, Black Eye 422/404). |
+
+## Writing history filter moved into one helper — 2026-12-20 (WR-HISTORY-SITTING-FILTER-1 / D-380 / item 360)
+
+`get_recurring_patterns`, `get_band_trajectory` and `get_sentence_structure_history` now build their essay filter through `_graded_history_essays` (student, not deleted, no mock sitting, status delivered). The source text names `is_("writing_essays.deleted_at"` once, not three times.
+
+| Retired source assertion | Replacement (behaviour) |
+|---|---|
+| `backend/tests/test_writing_soft_delete.py::test_read_path_filters_deleted_at[services/writing_history.py-3]`: at least 3 `deleted_at` filter strings in `services/writing_history.py` | `backend/tests/test_writing_history.py::test_recurring_patterns_skip_mock_sitting_and_undelivered_essays`, `::test_sentence_structure_history_skips_mock_sitting_and_undelivered_essays`, `::test_history_below_threshold_once_mock_and_undelivered_essays_are_left_out` run all three functions against a fake DB that applies the filters, with a deleted essay, a mock-sitting essay, undelivered essays and another student's essay in the data; none is counted. The other entries of that parametrized test stay. |

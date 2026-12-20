@@ -118,18 +118,31 @@ export function EnrollPage({
   course: CourseDetail;
   ordersOpen?: boolean | null;
 }) {
-  const { status, user } = useAuth();
+  const { status, user, signOut } = useAuth();
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
+  // "Đăng nhập lại" signs out first and only then goes to /login: /login with a
+  // live session sends the visitor straight back to `next` (a loop). While it
+  // runs, the signed-out redirect below stays off, or it would navigate in the
+  // middle of the revoke and the session would come back on the next load.
+  const leaving = useRef(false);
   useEffect(() => {
-    if (status === 'signed-out') window.location.replace(enrollHref(initial.slug, false));
+    if (status === 'signed-out' && !leaving.current) window.location.replace(enrollHref(initial.slug, false));
   }, [status, initial.slug]);
+  const signInAgain = useCallback(async () => {
+    if (leaving.current) return;
+    leaving.current = true;
+    try { await signOut(); } catch { /* a failed sign-out must not trap the button */ }
+    window.location.assign(enrollHref(initial.slug, false));
+  }, [signOut, initial.slug]);
   return <EnrollmentForm key={JSON.stringify([accountId, initial.slug])}
-    initial={initial} accountId={accountId} email={user?.email ?? ''} ordersOpen={ordersOpen} />;
+    initial={initial} accountId={accountId} email={user?.email ?? ''} onSignInAgain={signInAgain}
+    ordersOpen={ordersOpen} />;
 }
 
-function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
-  initial: CourseDetail; accountId: string | null; email: string; ordersOpen?: boolean | null;
+function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }: {
+  initial: CourseDetail; accountId: string | null; email: string; onSignInAgain: () => void;
+  ordersOpen?: boolean | null;
 }) {
   const [course, setCourse] = useState<CourseDetail>(initial);
   const [read, setRead] = useState<ViewerRead>('waiting');
@@ -243,6 +256,7 @@ function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="error"
           title="Chưa tải được thông tin đăng ký của bạn"
           body="Chưa có đơn nào được tạo. Bạn thử lại nhé."
@@ -271,6 +285,7 @@ function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="empty"
           label={blockedLabel}
           title={blockedTitle}
@@ -292,6 +307,7 @@ function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
       <div className={styles.page}>
         {crumb}
         <PageState
+          headingLevel={1}
           kind="empty"
           title={ORDERS_PAUSED_LABEL}
           body={ORDERS_PAUSED_MESSAGE}
@@ -347,7 +363,9 @@ function EnrollmentForm({ initial, accountId, email, ordersOpen }: {
               <Notice
                 kind={failure.final ? 'warning' : 'error'}
                 live="alert"
-                action={failure.final ? <Button variant="secondary" href={courseHref}>Về trang khoá</Button> : undefined}
+                action={failure.action === 'login'
+                  ? <Button variant="secondary" onClick={onSignInAgain}>Đăng nhập lại</Button>
+                  : failure.final ? <Button variant="secondary" href={courseHref}>Về trang khoá</Button> : undefined}
               >
                 {failure.message}
               </Notice>

@@ -10,7 +10,7 @@ import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-direc
 import { LearnerSummary } from '@/components/admin/learner-summary';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import {
-  assignLearnersToCohort,
+  assignLearnersToCohortOutcome,
   createDirectoryLearner,
   getLearnerDirectory,
   getLearnerSummary,
@@ -45,10 +45,11 @@ import {
   profileHref,
 } from '@/lib/admin-learners-model.mjs';
 import { normalizeCohortPicker, studentDraft, validateStudentDraft } from '@/lib/admin-students-model.mjs';
+import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 type State = ReturnType<typeof parseDirectoryQuery>;
-type Banner = { kind: 'success' | 'error'; text: string } | null;
+type Banner = { kind: 'success' | 'warning' | 'error'; text: string } | null;
 type Cohort = { id: string; name: string };
 type Draft = ReturnType<typeof studentDraft> & { error?: string };
 type Quick = { row: LearnerRowWire; summary: LearnerSummaryWire | null; failed: string[]; error: string | null };
@@ -148,10 +149,11 @@ export function AdminLearners() {
     router.push(`${pathname}${directoryQueryString({ ...state, page: 1, ...next })}`);
   }
 
-  const reload = async (success: string) => {
+  const reload = async (outcome: string | { kind: 'success' | 'warning'; text: string }) => {
+    const bannerOutcome = typeof outcome === 'string' ? { kind: 'success' as const, text: outcome } : outcome;
     const fresh = await load(current.current);
-    setBanner(fresh ? { kind: 'success', text: success }
-      : { kind: 'error', text: `${success} Chưa tải lại được danh bạ; bấm Tải lại.` });
+    setBanner(fresh ? bannerOutcome
+      : { kind: 'error', text: `${bannerOutcome.text} Chưa tải lại được danh bạ; bấm Tải lại.` });
   };
 
   const items = data?.items ?? [];
@@ -180,10 +182,14 @@ export function AdminLearners() {
     if (!ids.length) { setBanner({ kind: 'error', text: 'Không ai trong số đã chọn có hồ sơ học viên để thêm vào lớp.' }); return; }
     setBusy(true); setBanner(null);
     try {
-      const assigned = await assignLearnersToCohort(bulkCohort, ids);
+      const out = await assignLearnersToCohortOutcome(bulkCohort, ids);
       setSelected(new Map()); setBulkCohort('');
       const skippedText = skipped.length ? ` Bỏ qua ${skipped.length} người chưa có hồ sơ học viên: ${skipped.join(', ')}.` : '';
-      await reload(`Đã thêm ${assigned} học viên vào lớp; các lớp khác giữ nguyên.${skippedText}`);
+      const bannerOutcome = formatLateJoinerAssignBanner(
+        `Đã thêm ${out.assigned} học viên vào lớp; các lớp khác giữ nguyên.${skippedText}`,
+        out,
+      ) as { kind: 'success' | 'warning'; text: string };
+      await reload(bannerOutcome);
     } catch (caught) {
       setBanner({ kind: 'error', text: messageOf(caught) });
     } finally { setBusy(false); }

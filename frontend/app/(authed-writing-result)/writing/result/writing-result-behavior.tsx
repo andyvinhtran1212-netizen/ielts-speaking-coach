@@ -12,6 +12,7 @@ import {
   classifyWritingResult,
   countWritingWords,
   formatWritingDate,
+  regradeRequestCopy,
   regradeStatusText,
   selectWritingResultView,
   selectWritingTips,
@@ -214,6 +215,7 @@ function WritingResultReady({
   accountKey?: string;
 }) {
   const { essay, feedback, feedbackJson: fj, instructorNote } = view;
+  const regradeCopy = regradeRequestCopy(essay);
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [regradeRequest, setRegradeRequest] = useState<any>(undefined);
   const [regradeModal, setRegradeModal] = useState(false);
@@ -526,10 +528,11 @@ function WritingResultReady({
             {downloadError ? <span id="download-error" className="download-error" role="alert">{downloadError}</span> : null}
             <button id="btn-print" className="btn-icon" title="In bài viết" onClick={() => window.print()}><ActionIcon kind="print" /> In</button>
             {regradeRequest === null ? (
-              <button id="btn-regrade-request" className="btn-icon" title="Yêu cầu giáo viên chấm lại bài này" onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
-                <ActionIcon kind="regrade" /> Yêu cầu chấm lại
+              <button id="btn-regrade-request" className="btn-icon" title={regradeCopy.buttonTitle} onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
+                <ActionIcon kind="regrade" /> {regradeCopy.button}
               </button>
             ) : null}
+            {regradeRequest === null && regradeCopy.note ? <span id="regrade-online-note" className="regrade-status">{regradeCopy.note}</span> : null}
             {regradeStatusText(regradeRequest) ? <span id="regrade-status" className="regrade-status">{regradeStatusText(regradeRequest)}</span> : null}
           </div>
         </header>
@@ -609,7 +612,7 @@ function WritingResultReady({
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>
 
-      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giáo viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi giáo viên chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi giáo viên chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
+      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để {regradeCopy.reviewer} xem lại (50–500 ký tự).</p><p className="wr-modal__hint">{regradeCopy.online ? 'Aver sẽ phản hồi thắc mắc của bạn trong 3 ngày. Nếu cần chấm lại, Aver sẽ thông báo bước tiếp theo.' : 'Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày.'} Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi {regradeCopy.reviewer} chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi {regradeCopy.reviewer} chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
       {selectedTip ? <div id="tip-reco-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="tip-reco-title"><div id="tip-reco-backdrop" className="wr-modal__backdrop" onClick={() => setSelectedTip(null)} /><div ref={tipDialogRef} className="wr-modal__panel wr-modal__panel--wide" tabIndex={-1}><button ref={tipCloseRef} id="tip-reco-close" type="button" className="wr-modal__close" aria-label="Đóng" onClick={() => setSelectedTip(null)}>✕</button><h2 id="tip-reco-title" className="wr-modal__title">{selectedTip.title || ''}</h2><div id="tip-reco-body" className="md-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedTip.body_markdown || '') }} /></div></div> : null}
     </>
   );

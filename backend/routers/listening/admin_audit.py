@@ -22,6 +22,7 @@ from config import settings
 from services.errors import clip_user_value, describe_parse_error
 from database import supabase_admin
 from services import listening_audit as listening_audit_svc
+from services import listening_fulltest_import
 
 from ._common import (
     _assemble_listening_review, _same_timestamp, _sign_map_image_url, _upload_audio_to_bucket,
@@ -496,12 +497,18 @@ async def admin_edit_exercise_question(
         questions[q_idx] = {**questions[q_idx], "prompt": body.prompt}
         changed.append("prompt")
     if body.options is not None:
+        if body.options and not listening_fulltest_import.option_letters_for_question(options=body.options):
+            raise HTTPException(422, "Câu này: danh sách options không có nhãn chữ cái hợp lệ.")
         if shared_option_bank:
             metadata = dict(payload.get("metadata") or {})
             if body.options:
                 metadata["match_options"] = body.options
+                metadata["letter_options"] = listening_fulltest_import.option_letters_for_question(
+                    options=body.options
+                )
             else:
                 metadata.pop("match_options", None)
+                metadata.pop("letter_options", None)
             payload["metadata"] = metadata
         else:
             q_obj = dict(questions[q_idx])
@@ -572,6 +579,44 @@ async def admin_edit_exercise_question(
             changed.append("printed_value")
         questions[q_idx] = {**question, "printed_value": printed}
         answers[a_idx] = {**ans, **synced}
+
+    if any(v is not None for v in (body.answer, body.alternatives, body.options)):
+        meta_after = payload.get("metadata") or {}
+        check_all_in_block = shared_option_bank and body.options is not None
+        q_by_num = {_int(q.get("q_num")): q for q in questions if _int(q.get("q_num")) is not None}
+        a_by_num = {_int(a.get("q_num")): a for a in answers if _int(a.get("q_num")) is not None}
+        target_q_nums = sorted(q_by_num) if check_all_in_block else [q_num]
+        mismatches: list[tuple[int, list[str], list[str]]] = []
+        for qn_check in target_q_nums:
+            q_entry = q_by_num.get(qn_check)
+            a_entry = a_by_num.get(qn_check)
+            if q_entry is None or a_entry is None:
+                continue
+            q_opts = None if shared_option_bank else q_entry.get("options")
+            valid_letters = listening_fulltest_import.option_letters_for_question(
+                options=q_opts, metadata=meta_after
+            )
+            if not valid_letters:
+                continue
+            outside = listening_fulltest_import.answer_outside_options(
+                a_entry.get("answer"),
+                a_entry.get("alternatives"),
+                options=q_opts,
+                metadata=meta_after,
+                reject_blank_answer=(qn_check == q_num and body.answer is not None),
+            )
+            if outside:
+                mismatches.append((qn_check, outside, valid_letters))
+        if mismatches:
+            bad_q_nums = [qn_m for qn_m, _, _ in mismatches]
+            details = "; ".join(
+                f"Q{qn_m} ({', '.join(repr(clip_user_value(v, 32)) for v in bad_vals)} không thuộc {clip_user_value('/'.join(allowed), 32)})"
+                for qn_m, bad_vals, allowed in mismatches
+            )
+            raise HTTPException(
+                422,
+                f"Đáp án nằm ngoài lựa chọn cho câu {clip_user_value(bad_q_nums, 64)}: {clip_user_value(details, 200)}.",
+            )
 
     payload["questions"] = questions
     payload["answers"] = answers

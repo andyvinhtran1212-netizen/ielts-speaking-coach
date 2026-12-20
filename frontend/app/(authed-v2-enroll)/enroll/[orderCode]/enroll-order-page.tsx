@@ -40,7 +40,7 @@ import {
   whenText,
   type EnrollOrder,
 } from '@/lib/enroll-order-model.mjs';
-import { missingOrderRedirectHref } from '@/lib/orders-model.mjs';
+import { missingOrderRedirectHref, normalizeOrderCode } from '@/lib/orders-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { courseEnrollHref, courseHubHref } from '@/lib/public-commerce.mjs';
 
@@ -225,13 +225,35 @@ function OrderContent({ code, email }: { code: string; email: string | null }) {
     return <div className={styles.page}><PageState kind="loading" title="Đang tải đơn đăng ký…" /></div>;
   }
   if (load.kind === 'error' || !order) {
+    // ENROLL-ORDER-ERROR-REASSURE-1 (D-320): the learner may already have paid.
+    // The code comes from the URL only (no API call); a malformed one is not shown.
+    const shownCode = normalizeOrderCode(code);
     return (
       <div className={styles.page}>
         <PageState
           kind="error"
           title="Chưa tải được đơn đăng ký"
-          body="Kết nối có thể đang chập chờn."
-          action={<Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button>}
+          body={(
+            <>
+              {shownCode ? <><strong>Mã đơn: {shownCode}</strong><br /></> : null}
+              Kết nối có thể đang chập chờn. Trang chỉ chưa tải được, đơn của bạn không bị ảnh hưởng.
+              Nếu bạn đã chuyển khoản, đừng chuyển lại: chúng tôi đối chiếu khoản chuyển theo mã đơn.
+            </>
+          )}
+          action={(
+            <>
+              <div className={styles.actions}>
+                <Button variant="primary" onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button>
+                {contactHref ? <Button variant="secondary" href={contactHref}>Hỏi về đơn này</Button> : null}
+              </div>
+              {contactHref ? (
+                <p className={styles.note}>
+                  {shownCode ? `Cần trao đổi về đơn ${shownCode}? ` : ''}Ghi kèm mã đơn khi gửi câu hỏi.
+                </p>
+              ) : null}
+              <p className={styles.back}><a href={ORDERS}>‹ Đơn đăng ký của tôi</a></p>
+            </>
+          )}
         />
       </div>
     );
@@ -428,7 +450,7 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   return (
     <>
       <Header eyebrow={`${order.title} · Thanh toán`} title={`Chuyển khoản cho đơn ${order.code}`}>
-        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng đã gửi tới {email} ngay khi tạo đơn, kèm đường dẫn quay lại trang này.</p> : null}
+        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
       </Header>
       {payBy ? (
         <p className={styles.hold}>
@@ -599,7 +621,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <dt>Tài khoản</dt>
           <dd>Đã kích hoạt. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng dành cho tài khoản đã kích hoạt.</dd>
         </div>
-        {email ? <div><dt>Email xác nhận</dt><dd>đã gửi tới {email}</dd></div> : null}
+        {email ? <div><dt>Email xác nhận</dt><dd>gửi tới {email}</dd></div> : null}
       </dl>
       <div className={styles.actions}>
         <Button variant="primary" href={start}>Bắt đầu học</Button>

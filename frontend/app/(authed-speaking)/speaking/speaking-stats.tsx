@@ -21,6 +21,7 @@ import {
   buildFullTestP1Map, escHtml, fmtRelTime,
   historyHasActiveFilters, modeBadgeForSession, resolveSpeakingHistoryAction, roundHalf,
 } from '@/lib/speaking-stats.mjs';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -55,7 +56,7 @@ function renderStats(summary: any) {
   if (summary?.last_session_at) {
     const d = new Date(summary.last_session_at);
     set('stat-last-date', d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }));
-    set('stat-last-topic', summary.last_topic || '—');
+    set('stat-last-topic', topicLabel(summary.last_topic) || '—');
   } else {
     set('stat-last-date', '—');
   }
@@ -170,7 +171,7 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
               <td class="px-5 py-3.5 text-xs" style="color:var(--av-text-secondary);">${date}${retentionChip ? '<br>' + retentionChip : ''}</td>
               <td class="px-5 py-3.5 text-xs font-semibold" style="color:var(--av-primary);">Part ${s.part || '?'}</td>
               <td class="px-5 py-3.5 text-xs">${modeBadge}</td>
-              <td class="px-5 py-3.5 text-xs max-w-[200px] truncate" style="color:var(--av-text-secondary);">${escHtml(s.topic || '—')}</td>
+              <td class="px-5 py-3.5 text-xs max-w-[200px] truncate" style="color:var(--av-text-secondary);">${escHtml(topicLabel(s.topic) || '—')}</td>
               <td class="px-5 py-3.5 text-center">${band}</td>
               <td class="px-5 py-3.5 text-center">${viewBtn}</td>
             </tr>`;

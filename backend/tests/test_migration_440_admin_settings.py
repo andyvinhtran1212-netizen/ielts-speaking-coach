@@ -29,7 +29,7 @@ ROLLBACK_SQL = (MIGRATIONS / "rollback" / "440_admin_settings.sql").read_text(en
 ACTOR = "00000000-0000-0000-0000-0000000004a0"
 # Keys added after immutable migration 440 under 0-migration decisions (D-235: band_drop_tenths);
 # ops_thresholds._resolve supplies their defaults until an admin edits them via fn_admin_settings_merge.
-POST_440_KEYS = frozenset({"band_drop_tenths"})
+POST_440_KEYS = frozenset({"band_drop_tenths", "not_started_days"})
 
 
 def _available() -> bool:

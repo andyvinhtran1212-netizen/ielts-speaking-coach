@@ -17,6 +17,8 @@ import {
 } from '@/lib/writing-exam-room-model.mjs';
 import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
 
+import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
+
 type Any = Record<string, any>;
 const NO_REDIRECT = { noRedirect: true };
 const PASTE_BLOCK_THRESHOLD = 200;
@@ -28,7 +30,7 @@ const SUBMIT_RETRY_MS = 5000;
 
 export type RoomSubmitOutcome = 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual';
 export type RoomSaveView = 'idle' | 'saving' | 'saved' | 'retrying' | 'failed';
-export type RoomNotice = { kind: 'warning' | 'error' | 'success'; text: string } | null;
+export type RoomNotice = { kind: 'warning' | 'error' | 'success'; text: string; links?: NoticeLink[] } | null;
 export type CloseResult =
   | { kind: 'closed' }
   | { kind: 'unsaved'; copyKept: boolean; lastSavedLabel: string | null };
@@ -354,10 +356,14 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         scheduleSubmitRetry(auto, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
       } else if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) {
         helper().remove(host.accountId, assignmentId);
+        // D-324: credits and entitlement are told apart by error_code, not by the bare status.
+        const credit = submitCreditNotice(err, status);
         const text402 = status === 402 ? 'Bạn đã hết lượt chấm. Bài và bản nháp của bạn vẫn được giữ.' : null;
         publish({
           outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto,
-          notice: { kind: 'error', text: text402 ?? 'Chưa nộp được bài. Bài và bản nháp của bạn vẫn được giữ; hãy thử lại sau ít phút.' },
+          notice: credit
+            ? { kind: 'error', ...credit }
+            : { kind: 'error', text: text402 ?? 'Chưa nộp được bài. Bài và bản nháp của bạn vẫn được giữ; hãy thử lại sau ít phút.' },
         });
       } else if (auto) {
         scheduleSubmitRetry(true, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));

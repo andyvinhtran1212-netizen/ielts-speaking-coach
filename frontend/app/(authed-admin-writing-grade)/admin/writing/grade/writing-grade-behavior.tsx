@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type SetStateAction,
 } from 'react';
 import { useSearchParams } from 'next/navigation';
 
@@ -16,24 +17,43 @@ import { registerNavigationGuard } from '@/lib/navigation-guard';
 import {
   ADMIN_GRADE_SECTIONS,
   ADMIN_GRADE_TABS,
+  ANALYSIS_CARD_SECTIONS,
   CRITERION_BAND_SLOTS,
   REGRADE_LEVELS,
   adminGradeActionState,
   adminGradeRequestKey,
   adminGradeTaskLabel,
+  analysisCardFormValues,
+  applyAnalysisCardEdit,
+  applyCriterionText,
   applyHumanCriterionBands,
+  analysisEditorKind,
+  analysisFormFields,
+  analysisFormValues,
+  applyAnalysisFormEdit,
+  ANALYSIS_FORM_SECTIONS,
+  TRAJECTORY_TEXT_LOCK_MESSAGE,
+  TRAJECTORY_DRAFT_DISCARD_WARNING,
+  restoreTrajectoryText,
+  trajectoryTextEdited,
+  trajectoryTextLocked,
   canEditMistakeCards,
   classifyInstructorReview,
+  collectAnalysisCards,
   computeIeltsOverallFromCriteria,
+  createAnalysisCardEntries,
   extractCriterionBands,
+  extractCriterionTexts,
   formatReviewMinutesLabel,
   formatReviewTimer,
   isBlindGradingIncomplete,
   parseAdminGradeDraft,
   readAdminGradeQueue,
   selectKeyedAdminState,
+  setAnalysisCardRemoved,
   shiftSentenceRewriteAddresses,
   updateMistakeEntry,
+  validateAnalysisEntry,
   validateMistakeEntry,
 } from '@/lib/admin-writing-grade-model.mjs';
 import { liveHref } from '@/lib/admin-todo-model.mjs';
@@ -90,6 +110,7 @@ type ConfirmAction =
   | { kind: 'reload-stale' };
 
 const QUEUE_KEY = 'gradeQueue';
+const ANALYSIS_PENDING_WARNING = 'Mục đang sửa (thẻ, khung hoặc JSON) còn thay đổi chưa đưa vào draft. Bấm "Lưu vào draft" hoặc "Hủy" ở mục đó trước.';
 const STALE_DELIVER_WARNING = 'Bài viết đã có bản nhận xét mới hơn. Vui lòng tải lại bài trước khi trả bài.';
 
 function messageOf(caught: unknown) {
@@ -236,6 +257,370 @@ function CriterionBandPickers({
   );
 }
 
+/** WR-GRADE-CRITERION-FEEDBACK-1: one comment box per criterion, written to `criteriaFeedback[slot].feedback` only. */
+function CriterionTextFields({
+  criteriaFeedback,
+  disabled,
+  onChange,
+}: {
+  criteriaFeedback: unknown;
+  disabled: boolean;
+  onChange: (slot: string, value: string) => void;
+}) {
+  const fields = extractCriterionTexts(criteriaFeedback) as { slot: string; label: string; text: string }[];
+  if (!fields.length) return null;
+  return (
+    <div id="criteria-text-fields" style={{ marginBottom: '0.875rem' }}>
+      <details className="aw-subtitle text-xs" style={{ marginBottom: '0.5rem' }}>
+        <summary>Giải thích</summary>
+        <p style={{ marginTop: '0.375rem' }}>
+          Nhận xét ở đây là phần học viên đọc dưới từng tiêu chí. Sửa chữ không đổi band từng tiêu chí hay Overall;
+          phần giải thích và tiêu đề của tiêu chí giữ nguyên (cần sửa thì dùng Sửa JSON).
+        </p>
+      </details>
+      <div className="blind-grading-panel__grid">
+        {fields.map(({ slot, label, text }) => {
+          const empty = !text.trim();
+          return (
+            <label key={slot} className="blind-criterion-field">
+              <span>Nhận xét · {label}</span>
+              <textarea
+                aria-label={`Nhận xét ${label}`}
+                aria-invalid={empty || undefined}
+                disabled={disabled}
+                rows={4}
+                value={text}
+                onChange={(event) => onChange(slot, event.target.value)}
+              />
+              {empty ? (
+                <span className="edit-error" role="status">Nhận xét đang trống: học viên sẽ thấy ô trống ở tiêu chí này.</span>
+              ) : null}
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+type AnalysisCardEntry = ReturnType<typeof createAnalysisCardEntries>[number] & { error?: string };
+type AnalysisCardField = { key: string; label: string; kind: 'text' | 'lines'; required?: boolean; requiredOnEdit?: boolean };
+type AnalysisCardInlineEdit = { id: number; values: Record<string, string>; error: string };
+
+// WR-GRADE-COHERENCE-IDEA-CARDS-1: one card per Coherence / Idea Development
+// item with Sửa / Bỏ ý này / Hoàn tác. Separate from the mistakes card block on
+// purpose; "Sửa JSON" still opens the raw editor.
+function AnalysisCardsEditor({
+  sectionKey,
+  value,
+  onSave,
+  onCancel,
+  onSwitchJson,
+  onDirtyChange,
+}: {
+  sectionKey: string;
+  value: unknown;
+  onSave: (next: unknown) => void;
+  onCancel: () => void;
+  onSwitchJson: (current: unknown) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
+  const config = ANALYSIS_CARD_SECTIONS[sectionKey as keyof typeof ANALYSIS_CARD_SECTIONS];
+  const [entries, setEntries] = useState<AnalysisCardEntry[]>(() => createAnalysisCardEntries(value, sectionKey));
+  const [cardEdit, setCardEdit] = useState<AnalysisCardInlineEdit | null>(null);
+  const [error, setError] = useState('');
+  const dirty = cardEdit !== null
+    || entries.some((entry) => entry.removed)
+    || JSON.stringify(collectAnalysisCards(value, entries, sectionKey)) !== JSON.stringify(value);
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
+  const applyInlineEdit = (): AnalysisCardEntry[] | null => {
+    if (!cardEdit) return entries;
+    const idx = entries.findIndex((entry) => entry.id === cardEdit.id && !entry.removed);
+    if (idx < 0) { setCardEdit(null); return entries; }
+    const result = applyAnalysisCardEdit(sectionKey, entries[idx].data, cardEdit.values);
+    if (!result.ok) {
+      setCardEdit({ ...cardEdit, error: result.error });
+      setError(result.error);
+      return null;
+    }
+    const updated = entries.map((entry, entryIdx) => (entryIdx === idx ? { ...entry, data: result.item, error: undefined } : entry));
+    setEntries(updated);
+    setCardEdit(null);
+    setError('');
+    return updated;
+  };
+  // Opening another card first commits the open one (same checks as Xong), so
+  // typed text is never dropped; an invalid open card stays open with its error.
+  const startEdit = (id: number) => {
+    const resolved = cardEdit && cardEdit.id !== id ? applyInlineEdit() : entries;
+    if (!resolved) return;
+    const target = resolved.find((entry) => entry.id === id && !entry.removed);
+    if (!target) return;
+    setError('');
+    setCardEdit({ id, values: analysisCardFormValues(sectionKey, target.data), error: '' });
+  };
+  const save = () => {
+    const resolved = applyInlineEdit();
+    if (!resolved) return;
+    let firstError = '';
+    const checked = resolved.map((entry) => {
+      if (entry.removed) return entry;
+      const check = validateAnalysisEntry(sectionKey, entry.data);
+      if (!check.ok) {
+        if (!firstError) firstError = check.error;
+        return { ...entry, error: check.error };
+      }
+      return entry.error ? { ...entry, error: undefined } : entry;
+    });
+    if (firstError) { setEntries(checked); setError(firstError); return; }
+    onSave(collectAnalysisCards(value, checked, sectionKey));
+  };
+  const switchJson = () => {
+    const resolved = applyInlineEdit();
+    if (!resolved) return;
+    onSwitchJson(collectAnalysisCards(value, resolved, sectionKey));
+  };
+  const active = entries.filter((entry) => !entry.removed).length;
+  const fields = (config?.fields || []) as readonly AnalysisCardField[];
+  const noun: string = config?.noun || 'ý';
+  return (
+    <>
+      <div className="mistake-edit-toolbar">
+        <span className="mistake-edit-count">Đang giữ {active}/{entries.length} {noun}</span>
+        <button type="button" className="mistake-json-link" onClick={switchJson}>Sửa JSON</button>
+      </div>
+      <div className="mistake-edit-list">
+        {entries.map((entry) => {
+          const form = analysisCardFormValues(sectionKey, entry.data);
+          const headline = String(form.originalIdea || form.issue || form.original || '').trim();
+          if (entry.removed) {
+            return (
+              <div className="mistake-edit-undo" key={entry.id}>
+                <span>Đã bỏ {noun}{headline ? `: "${headline}"` : ''}</span>
+                <button type="button" className="btn" onClick={() => { setError(''); setEntries((current) => setAnalysisCardRemoved(current, entry.id, false)); }}>Hoàn tác</button>
+              </div>
+            );
+          }
+          const isEditing = cardEdit?.id === entry.id;
+          const paragraph = entry.data.paragraph;
+          return (
+            <article className="mistake-card mistake-medium mistake-edit-card analysis-edit-card" key={entry.id} data-analysis-card={entry.originalIndex}>
+              <div className="mistake-edit-card__top">
+                <div className="mistake-header">
+                  {paragraph !== undefined ? <span className="mistake-type-badge">Đoạn {String(paragraph)}</span> : null}
+                  {form.location ? <span className="mistake-criterion">{form.location}</span> : null}
+                </div>
+                {!isEditing ? (
+                  <div className="mistake-edit-card__btns">
+                    <button type="button" className="btn" onClick={() => startEdit(entry.id)}>Sửa</button>
+                    <button
+                      type="button"
+                      className="btn btn-warn"
+                      onClick={() => {
+                        setError('');
+                        if (cardEdit?.id === entry.id) setCardEdit(null);
+                        setEntries((current) => setAnalysisCardRemoved(current, entry.id, true).map((item) => (item.id === entry.id ? { ...item, error: undefined } : item)));
+                      }}
+                    >
+                      Bỏ {noun} này
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              {isEditing ? (
+                <div className="mistake-edit-fields">
+                  {fields.map((field) => (
+                    <label className="mistake-edit-field" key={field.key}>
+                      <span>{field.label}{field.required || field.requiredOnEdit ? ' *' : ''}</span>
+                      <textarea
+                        rows={field.kind === 'lines' || field.key === 'explanation' || field.key === 'instruction' ? 3 : 2}
+                        value={cardEdit.values[field.key] ?? ''}
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          setCardEdit((current) => (current ? { ...current, values: { ...current.values, [field.key]: next }, error: '' } : current));
+                        }}
+                      />
+                    </label>
+                  ))}
+                  {cardEdit.error ? <p className="mistake-edit-card-error" role="alert">{cardEdit.error}</p> : null}
+                  <div className="mistake-edit-card__btns">
+                    <button type="button" className="btn btn-primary" onClick={() => { void applyInlineEdit(); }}>Xong</button>
+                    <button type="button" className="btn" onClick={() => { setCardEdit(null); setError(''); }}>Hủy</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {fields.filter((field) => field.key !== 'location' && form[field.key]).map((field) => (
+                    <p className="mistake-explanation" key={field.key}>
+                      <strong>{field.kind === 'lines' ? 'Gợi ý' : field.label}:</strong>{' '}
+                      {field.kind === 'lines' ? form[field.key].split('\n').join(', ') : form[field.key]}
+                    </p>
+                  ))}
+                  {entry.error ? <p className="mistake-edit-card-error" role="alert">{entry.error}</p> : null}
+                </>
+              )}
+            </article>
+          );
+        })}
+        {active === 0 ? <p className="mistake-edit-empty">Không còn {noun} nào — bấm Lưu vào draft sẽ lưu danh sách rỗng.</p> : null}
+      </div>
+      <div className="edit-actions">
+        <button className="btn btn-primary" type="button" onClick={save}>Lưu vào draft</button>
+        <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+        <span className="edit-error" role={error ? 'alert' : undefined}>{error}</span>
+      </div>
+    </>
+  );
+}
+
+type AnalysisFormField = { key: string; label: string; kind: 'text' | 'list' };
+type AnalysisReadOnlyField = { key: string; label: string };
+type AnalysisListRow = { id: number; text: string; removed: boolean };
+
+function readOnlyText(value: unknown): string {
+  if (value == null) return '—';
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (item && typeof item === 'object') {
+        const record = item as Record<string, unknown>;
+        const label = String(record.pattern ?? record.title ?? '').trim();
+        return record.count != null ? `${label} (${String(record.count)})` : label;
+      }
+      return String(item);
+    }).filter(Boolean).join('; ') || '—';
+  }
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+let analysisListRowSeq = 0;
+function toListRows(lines: unknown): AnalysisListRow[] {
+  return (Array.isArray(lines) ? lines : []).map((text) => ({ id: ++analysisListRowSeq, text: String(text), removed: false }));
+}
+
+// WR-GRADE-SENTENCE-STRUCTURE-FORM-1 / WR-GRADE-RECURRING-FORM-1: a section
+// that is one object gets a form for its text fields and line lists; computed
+// keys are shown read-only and saved back as is.
+function AnalysisFormEditor({
+  sectionKey,
+  value,
+  onSave,
+  onCancel,
+  onSwitchJson,
+  onDirtyChange,
+  locked = false,
+  lockedTexts,
+}: {
+  sectionKey: string;
+  value: unknown;
+  onSave: (next: unknown) => void;
+  onCancel: () => void;
+  onSwitchJson: (current: unknown) => void;
+  onDirtyChange: (dirty: boolean) => void;
+  locked?: boolean;
+  lockedTexts?: Record<string, unknown>;
+}) {
+  const config = ANALYSIS_FORM_SECTIONS[sectionKey as keyof typeof ANALYSIS_FORM_SECTIONS];
+  const fields = analysisFormFields(sectionKey, value) as AnalysisFormField[];
+  const initial = useMemo(() => analysisFormValues(sectionKey, value) as Record<string, string | string[]>, [sectionKey, value]);
+  const [texts, setTexts] = useState<Record<string, string>>(() => Object.fromEntries(
+    fields.filter((field) => field.kind !== 'list').map((field) => [field.key, String(initial[field.key] ?? '')]),
+  ));
+  const [lists, setLists] = useState<Record<string, AnalysisListRow[]>>(() => Object.fromEntries(
+    fields.filter((field) => field.kind === 'list').map((field) => [field.key, toListRows(initial[field.key])]),
+  ));
+  const [error, setError] = useState('');
+  // WR-GRADE-TRAJECTORY-TEXT-1: while locked, the boxes show the server-loaded
+  // text (the server rewrites it from the new band on save), take no input and
+  // change nothing; "Sửa JSON" is not offered either.
+  const sentTexts = locked
+    ? Object.fromEntries(Object.keys(texts).map((key) => [key, String(initial[key] ?? '')]))
+    : texts;
+  const shownTexts = locked
+    ? Object.fromEntries(Object.keys(texts).map((key) => [key, String((lockedTexts ?? initial)[key] ?? '')]))
+    : texts;
+  const patch = (): Record<string, string | string[]> => ({
+    ...sentTexts,
+    ...Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.filter((row) => !row.removed).map((row) => row.text)])),
+  });
+  const dirty = JSON.stringify(patch()) !== JSON.stringify(Object.fromEntries(fields.map((field) => [field.key, initial[field.key]])))
+    || Object.values(lists).some((rows) => rows.some((row) => row.removed));
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  const resolve = () => {
+    const result = applyAnalysisFormEdit(sectionKey, value, patch());
+    if (!result.ok) { setError(result.error); return null; }
+    setError('');
+    return { next: result.value };
+  };
+  const updateRows = (key: string, update: (rows: AnalysisListRow[]) => AnalysisListRow[]) => {
+    setError('');
+    setLists((current) => ({ ...current, [key]: update(current[key] || []) }));
+  };
+  const record = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return (
+    <>
+      <div className="mistake-edit-toolbar">
+        <span className="mistake-edit-count">Sửa từng ô; số liệu chỉ xem</span>
+        {locked ? null : <button type="button" className="mistake-json-link" onClick={() => { const resolved = resolve(); if (resolved) onSwitchJson(resolved.next); }}>Sửa JSON</button>}
+      </div>
+      <div className="mistake-edit-fields analysis-form-fields">
+        {locked ? <p className="aw-subtitle text-xs" role="status">{TRAJECTORY_TEXT_LOCK_MESSAGE}</p> : null}
+        {fields.map((field) => (field.kind === 'list' ? (
+          <fieldset className="mistake-edit-field analysis-form-list" key={field.key}>
+            <legend>{field.label}</legend>
+            {(lists[field.key] || []).map((row, index) => (row.removed ? (
+              <div className="mistake-edit-undo" key={row.id}>
+                <span>Đã bỏ dòng{row.text.trim() ? `: "${row.text.trim()}"` : ''}</span>
+                <button type="button" className="btn" onClick={() => updateRows(field.key, (rows) => rows.map((item) => (item.id === row.id ? { ...item, removed: false } : item)))}>Hoàn tác</button>
+              </div>
+            ) : (
+              <div className="analysis-form-list__row" key={row.id}>
+                <input
+                  type="text"
+                  aria-label={`${field.label} dòng ${index + 1}`}
+                  value={row.text}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    updateRows(field.key, (rows) => rows.map((item) => (item.id === row.id ? { ...item, text: next } : item)));
+                  }}
+                />
+                <button type="button" className="btn btn-warn" aria-label={`Bỏ dòng ${index + 1}: ${field.label}`} onClick={() => updateRows(field.key, (rows) => rows.map((item) => (item.id === row.id ? { ...item, removed: true } : item)))}>Bỏ</button>
+              </div>
+            )))}
+            <button type="button" className="btn" onClick={() => updateRows(field.key, (rows) => [...rows, { id: ++analysisListRowSeq, text: '', removed: false }])}>+ Thêm dòng: {field.label}</button>
+          </fieldset>
+        ) : (
+          <label className="mistake-edit-field" key={field.key}>
+            <span>{field.label}</span>
+            <textarea
+              rows={3}
+              disabled={locked}
+              value={shownTexts[field.key] ?? ''}
+              onChange={(event) => {
+                const next = event.target.value;
+                setError('');
+                setTexts((current) => ({ ...current, [field.key]: next }));
+              }}
+            />
+          </label>
+        )))}
+        {((config?.readOnly || []) as readonly AnalysisReadOnlyField[]).filter((field) => record[field.key] !== undefined).map((field) => (
+          <p className="mistake-explanation analysis-form-readonly" key={field.key}>
+            <strong>{field.label}:</strong> {readOnlyText(record[field.key])}
+          </p>
+        ))}
+      </div>
+      <div className="edit-actions">
+        <button className="btn btn-primary" type="button" onClick={() => { const resolved = resolve(); if (resolved) onSave(resolved.next); }}>Lưu vào draft</button>
+        <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+        <span className="edit-error" role={error ? 'alert' : undefined}>{error}</span>
+      </div>
+    </>
+  );
+}
+
 function FeedbackSection({
   section,
   value,
@@ -246,9 +631,12 @@ function FeedbackSection({
   mistakeEntries,
   mistakeCardEdit,
   criterionBands,
+  criteriaFeedback,
+  showCriterionText,
   humanOverall,
   criteriaJsonDirty,
   onChangeCriterionBand,
+  onChangeCriterionText,
   onOpen,
   onRaw,
   onSave,
@@ -261,6 +649,14 @@ function FeedbackSection({
   onRemoveMistake,
   onUndoMistake,
   onSaveMistakeCards,
+  analysisMode,
+  onSaveAnalysisCards,
+  onSwitchAnalysisJson,
+  onAnalysisDirtyChange,
+  analysisLocked = false,
+  analysisLockedTexts,
+  trajectoryDraftDiscarded = false,
+  onRestoreTrajectory,
 }: {
   section: any;
   value: unknown;
@@ -271,9 +667,12 @@ function FeedbackSection({
   mistakeEntries: MistakeDraftEntry[];
   mistakeCardEdit: MistakeCardInlineEdit | null;
   criterionBands: Record<string, string>;
+  criteriaFeedback: unknown;
+  showCriterionText: boolean;
   humanOverall: number | null;
   criteriaJsonDirty: boolean;
   onChangeCriterionBand: (slot: string, value: string) => void;
+  onChangeCriterionText: (slot: string, value: string) => void;
   onOpen: () => void;
   onRaw: (value: string) => void;
   onSave: () => void;
@@ -286,8 +685,19 @@ function FeedbackSection({
   onRemoveMistake: (id: number) => void;
   onUndoMistake: (id: number) => void;
   onSaveMistakeCards: () => void;
+  analysisMode: 'cards' | 'json';
+  onSaveAnalysisCards: (next: unknown) => void;
+  onSwitchAnalysisJson: (current: unknown) => void;
+  onAnalysisDirtyChange: (dirty: boolean) => void;
+  analysisLocked?: boolean;
+  analysisLockedTexts?: Record<string, unknown>;
+  trajectoryDraftDiscarded?: boolean;
+  onRestoreTrajectory?: () => void;
 }) {
   const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
+  const analysisKind = analysisEditorKind(section.key, value);
+  const isCardAnalysis = analysisKind !== null;
+  const showAnalysisCards = editing && isCardAnalysis && analysisMode === 'cards';
   const isCriteriaSection = section.key === 'criteria';
   const activeMistakeCount = mistakeEntries.filter((entry) => !entry.removed).length;
   return (
@@ -297,7 +707,7 @@ function FeedbackSection({
         {isCriteriaSection ? (
           <span className="review-timer-pill">Overall dự kiến: {humanOverall != null ? `Band ${humanOverall}` : 'Chưa đủ 4 tiêu chí'}</span>
         ) : (
-          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes ? 'Sửa' : 'Sửa JSON'}</button>
+          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes || isCardAnalysis ? 'Sửa' : 'Sửa JSON'}</button>
         )}
       </header>
       {isCriteriaSection ? (
@@ -307,6 +717,13 @@ function FeedbackSection({
             disabled={criteriaJsonDirty}
             onChange={onChangeCriterionBand}
           />
+          {showCriterionText ? (
+            <CriterionTextFields
+              criteriaFeedback={criteriaFeedback}
+              disabled={criteriaJsonDirty}
+              onChange={onChangeCriterionText}
+            />
+          ) : null}
           {criteriaJsonDirty ? (
             <p className="aw-subtitle text-xs" style={{ marginTop: '0.5rem' }} role="status">Lưu hoặc huỷ phần JSON đang sửa trước</p>
           ) : null}
@@ -315,10 +732,36 @@ function FeedbackSection({
           </div>
         </div>
       ) : null}
+      {trajectoryDraftDiscarded ? (
+        <div className="aw-alert aw-alert--warn" role="alert">
+          <p>{TRAJECTORY_DRAFT_DISCARD_WARNING}</p>
+          <button type="button" className="btn" onClick={onRestoreTrajectory}>Bỏ phần sửa chữ</button>
+        </div>
+      ) : null}
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
-        <div className={section.key === 'mistakes' && mistakesMode === 'cards' ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
-          {section.key === 'mistakes' && mistakesMode === 'cards' ? (
+        <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
+          {showAnalysisCards && analysisKind === 'form' ? (
+            <AnalysisFormEditor
+              sectionKey={section.key}
+              value={value}
+              onSave={onSaveAnalysisCards}
+              onCancel={onCancel}
+              onSwitchJson={onSwitchAnalysisJson}
+              onDirtyChange={onAnalysisDirtyChange}
+              locked={analysisLocked}
+              lockedTexts={analysisLockedTexts}
+            />
+          ) : showAnalysisCards ? (
+            <AnalysisCardsEditor
+              sectionKey={section.key}
+              value={value}
+              onSave={onSaveAnalysisCards}
+              onCancel={onCancel}
+              onSwitchJson={onSwitchAnalysisJson}
+              onDirtyChange={onAnalysisDirtyChange}
+            />
+          ) : section.key === 'mistakes' && mistakesMode === 'cards' ? (
             <>
               <div className="mistake-edit-toolbar">
                 <span className="mistake-edit-count">Đang giữ {activeMistakeCount}/{mistakeEntries.length} lỗi</span>
@@ -701,13 +1144,15 @@ export function AdminWritingGradeBehavior({
   const [ratingReloadEpoch, setRatingReloadEpoch] = useState(0);
   const [gradeState, setGradeState] = useState<KeyedGradeView>({ key: '', value: { phase: 'loading' } });
   const [tab, setTab] = useState<TabKey>('tongquan');
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditingState] = useState<string | null>(null);
   const [editRaw, setEditRaw] = useState('');
   const [editInitialRaw, setEditInitialRaw] = useState('');
   const [editError, setEditError] = useState('');
   const [mistakesMode, setMistakesMode] = useState<'cards' | 'json'>('cards');
   const [mistakeEntries, setMistakeEntries] = useState<MistakeDraftEntry[]>([]);
   const [mistakeCardEdit, setMistakeCardEdit] = useState<MistakeCardInlineEdit | null>(null);
+  const [analysisMode, setAnalysisMode] = useState<'cards' | 'json'>('cards');
+  const [analysisCardsDirty, setAnalysisCardsDirty] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [lastSaved, setLastSaved] = useState('');
   const [hideScores, setHideScores] = useState(false);
@@ -729,6 +1174,27 @@ export function AdminWritingGradeBehavior({
   const setMessage = useCallback((tone: 'success' | 'warn' | 'error', message: string) => {
     setNotice({ tone, message }); notify(tone, message);
   }, []);
+  // Coherence / Idea Development card drafts live inside AnalysisCardsEditor,
+  // not in workspace.feedback. While it holds changes not yet in the draft,
+  // anything that would drop them (opening another section) or act on the
+  // feedback without them (Lưu & duyệt, Lưu & bài kế, trả bài, copy, tải file,
+  // chấm lại) is refused with a visible warning; "Lưu vào draft" or "Hủy" are
+  // the explicit ways out. Updated every render below.
+  const analysisGuardRef = useRef<{ editing: string | null; dirty: boolean }>({ editing: null, dirty: false });
+  const blockOnPendingAnalysisCards = useCallback(() => {
+    if (!analysisGuardRef.current.dirty) return false;
+    setMessage('warn', ANALYSIS_PENDING_WARNING);
+    return true;
+  }, [setMessage]);
+  const analysisSwitchBlocked = useCallback((next: string) => {
+    const guard = analysisGuardRef.current;
+    if (!guard.editing || next === guard.editing) return false;
+    return blockOnPendingAnalysisCards();
+  }, [blockOnPendingAnalysisCards]);
+  const setEditing = useCallback((next: SetStateAction<string | null>) => {
+    if (typeof next === 'string' && analysisSwitchBlocked(next)) return;
+    setEditingState(next);
+  }, [analysisSwitchBlocked]);
 
   useEffect(() => {
     if (!requestKey || !essayId) {
@@ -798,7 +1264,7 @@ export function AdminWritingGradeBehavior({
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!workspace?.dirty) return;
+      if (!workspace?.dirty && !analysisGuardRef.current.dirty) return;
       event.preventDefault(); event.returnValue = '';
     };
     return registerNavigationGuard(beforeUnload);
@@ -819,6 +1285,11 @@ export function AdminWritingGradeBehavior({
 
   const saveAll = useCallback(async () => {
     if (!workspace || workspace.saveState || mutationRef.current.has('save') || mutationRef.current.has('reload')) return false;
+    if (blockOnPendingAnalysisCards()) return false;
+    const loadedFeedback = workspace.detail.feedback?.feedback_json;
+    if (trajectoryTextLocked(workspace.feedback, loadedFeedback) && trajectoryTextEdited(workspace.feedback, loadedFeedback)) {
+      setMessage('warn', TRAJECTORY_DRAFT_DISCARD_WARNING); return false;
+    }
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
@@ -924,7 +1395,7 @@ export function AdminWritingGradeBehavior({
         : `Save failed: ${messageOf(caught)}`);
       return false;
     }
-  }, [essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
+  }, [blockOnPendingAnalysisCards, essayId, reviewSeconds, runMutation, saveIdentity, setMessage, updateWorkspace, workspace]);
 
   const reloadLatestEssay = useCallback(async () => {
     if (!essayId || mutationRef.current.has('reload') || mutationRef.current.has('save')) return;
@@ -980,6 +1451,9 @@ export function AdminWritingGradeBehavior({
   }) : null;
 
   const openEditor = (section: any) => {
+    // Re-opening the same section would rebuild it from the workspace and
+    // drop the open edits too, so any pending analysis edit blocks here.
+    if (blockOnPendingAnalysisCards()) return;
     const value = feedback[sectionKeyMap[section.key]];
     setEditing(section.key); setEditError('');
     setMistakeCardEdit(null);
@@ -995,6 +1469,12 @@ export function AdminWritingGradeBehavior({
       })));
       return;
     }
+    if (analysisEditorKind(section.key, value) !== null) {
+      setAnalysisMode('cards');
+      setMistakeEntries([]);
+      return;
+    }
+    setAnalysisMode('json');
     setMistakesMode('json');
     setMistakeEntries([]);
     const initialRaw = section.string ? String(value ?? '') : value == null ? '' : JSON.stringify(value, null, 2);
@@ -1085,9 +1565,34 @@ export function AdminWritingGradeBehavior({
     setEditError('');
     setEditRaw(JSON.stringify(activeItems, null, 2));
   };
+  const saveAnalysisCardsDraft = (section: any, next: unknown) => {
+    updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: next } }));
+    closeMistakeEditor();
+  };
+  const switchAnalysisToJson = (next: unknown) => {
+    // The baseline is the section as it stands in the workspace, so card
+    // edits carried into the textarea count as pending until "Lưu vào draft".
+    const current = editing ? feedback[sectionKeyMap[editing]] : undefined;
+    setAnalysisMode('json');
+    setEditError('');
+    setEditInitialRaw(current == null ? '' : JSON.stringify(current, null, 2));
+    setEditRaw(JSON.stringify(next, null, 2));
+  };
   const saveDraft = (section: any) => {
     const parsed = parseAdminGradeDraft(editRaw, Boolean(section.string));
     if (!parsed.ok) { setEditError(parsed.error || 'JSON không hợp lệ.'); return; }
+    if (section.key === 'trajectory') {
+      // The band-change lock holds in JSON too: new text in trend_explanation /
+      // next_target would be rewritten by the server, so it is refused.
+      const loadedFeedback = detail.feedback?.feedback_json;
+      const nextFeedback = { ...feedback, [sectionKeyMap[section.key]]: parsed.value };
+      if (trajectoryTextLocked(nextFeedback, loadedFeedback)
+        && trajectoryTextEdited(nextFeedback, feedback)
+        && trajectoryTextEdited(nextFeedback, loadedFeedback)) {
+        setEditError(`${TRAJECTORY_TEXT_LOCK_MESSAGE} Không đổi được trend_explanation / next_target khi band đã đổi.`);
+        return;
+      }
+    }
     updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: parsed.value } }));
     closeMistakeEditor();
   };
@@ -1111,7 +1616,7 @@ export function AdminWritingGradeBehavior({
     } catch (caught) { setMessage('error', `Copy failed: ${messageOf(caught)}`); }
   };
   const copyFeedback = async () => {
-    if (saveBlocked) return;
+    if (saveBlocked || blockOnPendingAnalysisCards()) return;
     if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'copy' }); return; }
     await executeCopyFeedback();
   };
@@ -1131,7 +1636,7 @@ export function AdminWritingGradeBehavior({
     } catch (caught) { setMessage('error', `Download failed: ${messageOf(caught)}`); }
   };
   const downloadDocx = async () => {
-    if (saveBlocked) return;
+    if (saveBlocked || blockOnPendingAnalysisCards()) return;
     if (dirty) { setConfirmAction({ kind: 'save-before', operation: 'download' }); return; }
     await executeDownloadDocx();
   };
@@ -1150,6 +1655,7 @@ export function AdminWritingGradeBehavior({
       setMessage('warn', STALE_DELIVER_WARNING);
       return;
     }
+    if (blockOnPendingAnalysisCards()) return;
     if (dirty) { setMessage('error', 'Có chỉnh sửa chưa lưu. Bấm Lưu & duyệt trước khi trả bài.'); return; }
     if (!actions.canDeliver) return;
     setConfirmAction({ kind: 'deliver' });
@@ -1194,7 +1700,7 @@ export function AdminWritingGradeBehavior({
       return;
     }
     const review = (instructor as any).review;
-    if (!review || dirty || saveBlocked) return;
+    if (!review || dirty || saveBlocked || blockOnPendingAnalysisCards()) return;
     setConfirmAction({ kind: 'instructor-deliver', note });
   };
   const executeInstructorRelease = async () => {
@@ -1209,7 +1715,7 @@ export function AdminWritingGradeBehavior({
   };
   const instructorRelease = async () => {
     const review = (instructor as any).review;
-    if (!review) return;
+    if (!review || blockOnPendingAnalysisCards()) return;
     setConfirmAction({ kind: 'instructor-release' });
   };
   const handleConfirmAction = async () => {
@@ -1283,11 +1789,27 @@ export function AdminWritingGradeBehavior({
             : [],
         )
     );
+  const analysisCardsOpen =
+    editing !== null
+    && analysisMode === 'cards'
+    && analysisEditorKind(editing, feedback[sectionKeyMap[editing]]) !== null;
+  // Pending edits of a card/form section in either mode: cards or form not
+  // yet in the draft, or a JSON textarea that differs from the workspace section.
+  const hasOpenAnalysisCardChanges = analysisCardsOpen
+    ? analysisCardsDirty
+    : editing !== null
+      && (editing in ANALYSIS_CARD_SECTIONS || editing in ANALYSIS_FORM_SECTIONS)
+      && editRaw !== editInitialRaw;
+  const trajectoryLocked = trajectoryTextLocked(feedback, detail.feedback?.feedback_json);
+  const trajectoryDraftDiscarded = trajectoryLocked && trajectoryTextEdited(feedback, detail.feedback?.feedback_json);
+  const loadedTrajectory = (detail.feedback?.feedback_json as any)?.bandTrajectoryAnalysis;
+  analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const hasOpenTextEdit =
     editing !== null
     && !(editing === 'mistakes' && mistakesMode === 'cards')
+    && !analysisCardsOpen
     && editRaw !== (editing === 'instructor-note' ? view.workspace.instructorNote : editInitialRaw);
-  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges;
+  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges;
   const setCriterionBand = (slot: string, value: string) => {
     if (!blindActive && criteriaJsonDirty) return;
     setEditing((current) => (current === 'criteria' ? null : current));
@@ -1302,6 +1824,16 @@ export function AdminWritingGradeBehavior({
         },
         { preserveOverall: !blindActive },
       ),
+    }));
+  };
+
+  const setCriterionText = (slot: string, value: string) => {
+    if (blindActive || criteriaJsonDirty) return;
+    setEditing((current) => (current === 'criteria' ? null : current));
+    updateWorkspace((current) => ({
+      ...current,
+      dirty: true,
+      feedback: applyCriterionText(current.feedback, slot, value),
     }));
   };
 
@@ -1346,7 +1878,7 @@ export function AdminWritingGradeBehavior({
             title={blindActive ? 'Chế độ chấm mù: nhập đủ 4 điểm tiêu chí và lưu trước khi tải .docx.' : undefined}
             onClick={() => void downloadDocx()}
           >⬇ Tải .docx</button>
-          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
+          <button id="btn-regrade" className="btn btn-warn" type="button" onClick={() => { if (blockOnPendingAnalysisCards()) return; if (dirty) setConfirmAction({ kind: 'regrade-dirty' }); else setRegradeOpen(true); }}>🔄 Chấm lại</button>
           <label id="hide-subbands-wrap" className="hide-subbands-toggle"><input type="checkbox" checked={hideScores} onChange={(event) => setHideScores(event.target.checked)} /> Ẩn điểm</label>
           {tier !== 'instructor' ? <button id="btn-deliver" className="btn btn-success" type="button" disabled={!actions.canDeliver} onClick={deliver}>✓ Trả bài cho học viên</button> : null}
           {actions.canRevoke ? <button id="btn-revoke" className="btn btn-warn" type="button" onClick={revoke}>↩ Thu hồi bài</button> : null}
@@ -1406,9 +1938,12 @@ export function AdminWritingGradeBehavior({
                 mistakeEntries={mistakeEntries}
                 mistakeCardEdit={mistakeCardEdit}
                 criterionBands={criterionBands}
+                criteriaFeedback={(feedback as any).criteriaFeedback}
+                showCriterionText={!blindActive}
                 humanOverall={humanOverall}
                 criteriaJsonDirty={criteriaJsonDirty}
                 onChangeCriterionBand={setCriterionBand}
+                onChangeCriterionText={setCriterionText}
                 onOpen={() => openEditor(section)}
                 onRaw={setEditRaw}
                 onSave={() => saveDraft(section)}
@@ -1437,6 +1972,17 @@ export function AdminWritingGradeBehavior({
                   setMistakeEntries((current) => current.map((entry) => (entry.id === id ? { ...entry, removed: false, error: undefined } : entry)));
                 }}
                 onSaveMistakeCards={saveMistakeCardsDraft}
+                analysisMode={analysisMode}
+                onSaveAnalysisCards={(next) => saveAnalysisCardsDraft(section, next)}
+                onSwitchAnalysisJson={switchAnalysisToJson}
+                onAnalysisDirtyChange={setAnalysisCardsDirty}
+                analysisLocked={section.key === 'trajectory' && trajectoryLocked}
+                analysisLockedTexts={section.key === 'trajectory' && loadedTrajectory && typeof loadedTrajectory === 'object' ? loadedTrajectory : {}}
+                trajectoryDraftDiscarded={section.key === 'trajectory' && trajectoryDraftDiscarded}
+                onRestoreTrajectory={() => updateWorkspace((current) => ({
+                  ...current,
+                  feedback: restoreTrajectoryText(current.feedback, current.detail.feedback?.feedback_json) as typeof current.feedback,
+                }))}
               />
             ))}
           </div>) : (
