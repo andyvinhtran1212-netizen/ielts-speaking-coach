@@ -31,6 +31,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -283,8 +284,8 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)
-        : caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+        : learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       clearOpening();
     }
   }, [accountId, clearOpening, router]);
