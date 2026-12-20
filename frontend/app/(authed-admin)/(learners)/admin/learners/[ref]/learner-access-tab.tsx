@@ -10,13 +10,25 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf } from '@/components/admin-directory-ui';
 import { ExtendAccessForm } from '@/components/admin/extend-access-form';
+import { OnlineGrantForm } from '@/components/admin/online-grant-form';
 import { RevokeAccessForm } from '@/components/admin/revoke-access-form';
 import {
   actionableEntitlements,
   getUserAccess,
+  type AccessItemWire,
   type ActionableEntitlement,
+  type EntitlementEventWire,
   type RevocableEntitlement,
 } from '@/lib/admin-learner-entitlements';
+import {
+  extendCountText,
+  extendHistory,
+  reconcileExtend,
+  unconfirmedExtend,
+  unconfirmedExtendText,
+  type UnconfirmedExtend,
+} from '@/lib/admin-extend-rule-model.mjs';
+import { loadHeldGrant, pendingGrant, pendingGrantText, saveHeldGrant, type PendingGrant, type ReadyGrant } from '@/lib/admin-online-grant-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -95,22 +107,79 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   // G04 course access (FR-046, D-278): which entitlements can be extended or revoked.
   const userId = account?.user_id ?? null;
   const [entitlements, setEntitlements] = useState<ActionableEntitlement[] | null>(null);
+  // ADMIN-EXTEND-BUYER-RULE-1 (D-379): extend/grant/revoke history, read with access.
+  const [events, setEvents] = useState<EntitlementEventWire[]>([]);
+  // ADMIN-GRANT-ONLINE-COURSE-1 (D-382): the raw rows, to warn before a second grant of the same course.
+  const [accessItems, setAccessItems] = useState<AccessItemWire[]>([]);
+  const [granting, setGranting] = useState<string | null>(null);
+  // A grant whose outcome is unknown, for this learner: reopened with the same
+  // key until the server answers that key (granted or replay) or the admin
+  // deliberately drops it. An access read never ends it.
+  // Kept in sessionStorage per learner, so switching profile tabs (which
+  // unmounts this one) or reloading does not drop the key.
+  const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(() => {
+    const pending = userId && typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
+    return userId && pending ? { userId, pending } : null;
+  });
+  if (userId && (grantHeld?.userId ?? null) !== userId) {
+    const pending = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
+    if (pending || grantHeld) setGrantHeld(pending ? { userId, pending } : null);
+  }
+  const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
+  const holdGrant = (uid: string, ready: ReadyGrant) => {
+    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    const pending = stored && stored.ready.body.request_key === ready.body.request_key ? stored : pendingGrant(ready, accessItems);
+    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, pending);
+    if (userRef.current === uid) setGrantHeld({ userId: uid, pending });
+  };
+  // Only the request that is still held is released: a late answer to an
+  // earlier key (discarded since) leaves the newer hold alone.
+  const releaseGrant = (uid: string, requestKey: string) => {
+    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    if (!stored || stored.ready.body.request_key !== requestKey) return;
+    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, null);
+    if (userRef.current === uid) setGrantHeld((g) => (g && g.userId === uid && g.pending.ready.body.request_key === requestKey ? null : g));
+  };
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
   // (CR 7102582818): another learner closes them, and a late answer is ignored.
-  const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string }) | null>(null);
+  const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string; kind: string | null; carryBalance: number; expiresAt: string | null }) | null>(null);
   const [revoking, setRevoking] = useState<(RevocableEntitlement & { userId: string }) | null>(null);
   const [accessTick, setAccessTick] = useState(0);
+  // Extensions whose answer was lost, per entitlement, for this learner only.
+  // Kept until an access read shows the write landed: a read that still shows
+  // the old state may simply have run before the first write committed.
+  const [unconfirmed, setUnconfirmed] = useState<{ userId: string; byId: Record<string, UnconfirmedExtend> } | null>(null);
+  const pendingById = unconfirmed && unconfirmed.userId === userId ? unconfirmed.byId : {};
   const userRef = useRef(userId);
   userRef.current = userId;
   useEffect(() => {
     setExtending((e) => (e && e.userId !== userId ? null : e));
+    setGranting((g) => (g && g !== userId ? null : g));
     setRevoking((r) => (r && r.userId !== userId ? null : r));
-    setEntitlements(null); setAccessError('');
+    setEntitlements(null); setEvents([]); setAccessItems([]); setAccessError('');
     if (!userId) return;
     let live = true;
     getUserAccess(userId)
-      .then((out) => { if (live) setEntitlements(actionableEntitlements(out.items)); })
+      .then((out) => {
+        if (!live) return;
+        const nextEvents = Array.isArray(out.events) ? out.events : [];
+        const nextEntitlements = actionableEntitlements(out.items);
+        setEvents(nextEvents);
+        const nextItems = Array.isArray(out.items) ? out.items : [];
+        setAccessItems(nextItems);
+        setEntitlements(nextEntitlements);
+        setUnconfirmed((u) => {
+          if (!u || u.userId !== userId) return null;
+          const byId: Record<string, UnconfirmedExtend> = {};
+          for (const [id, pending] of Object.entries(u.byId)) {
+            const now = nextEntitlements.find((e) => e.entitlementId === id);
+            const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null });
+            if (state === 'unconfirmed') byId[id] = pending;
+          }
+          return Object.keys(byId).length ? { userId, byId } : null;
+        });
+      })
       .catch((caught) => {
         if (!live) return;
         console.warn('[learner-access] access read failed', caught);
@@ -174,6 +243,24 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         )}
       </section>
 
+      <section className="lp-block" aria-labelledby="lp-grant">
+        <h2 id="lp-grant">Cấp khoá</h2>
+        <p>Cấp quyền vào một khoá cho {name} (thay bước gõ lệnh trong Console). Mỗi lần cấp hỏi lại trước khi gửi.</p>
+        {!userId ? <p className="la-note">Người này chưa có tài khoản đăng nhập nên chưa cấp khoá được.</p>
+          : entitlements === null ? (accessError ? null : <p className="la-note" role="status">Đang đọc quyền học…</p>)
+            : (
+              <>
+                <button type="button" className="adm-btn-secondary" disabled={busy}
+                  onClick={() => setGranting(userId)}>Cấp khoá online</button>
+                {heldGrant ? (
+                  <p className="la-warning" role="status">{pendingGrantText(heldGrant, accessItems)}{' '}
+                    <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
+                  </p>
+                ) : null}
+              </>
+            )}
+      </section>
+
       <section className="lp-block lp-danger" aria-labelledby="lp-danger">
         <h2 id="lp-danger">Vùng nguy hiểm</h2>
         <p>Các thao tác dưới đây ảnh hưởng quyền học của {name}. Mỗi thao tác hỏi lại trước khi thực hiện.</p>
@@ -192,16 +279,25 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           </div>
           {entitlements?.length ? (
             <div className="lp-danger__actions">
-              {entitlements.map((e) => (
-                <Fragment key={e.entitlementId}>
-                  <button type="button" className="adm-btn-secondary" disabled={busy}
-                    onClick={() => userId && setExtending({ entitlementId: e.entitlementId, title: e.title, userId })}>Gia hạn {e.title}</button>
-                  {e.revocable ? (
+              {entitlements.map((e) => {
+                const extendedText = extendCountText(extendHistory(events, e.entitlementId));
+                return (
+                  <Fragment key={e.entitlementId}>
                     <button type="button" className="adm-btn-secondary" disabled={busy}
-                      onClick={() => userId && setRevoking({ entitlementId: e.entitlementId, title: e.title, userId })}>Thu hồi {e.title}</button>
-                  ) : null}
-                </Fragment>
-              ))}
+                      onClick={() => userId && setExtending({ entitlementId: e.entitlementId, title: e.title, userId, kind: e.kind, carryBalance: e.carryBalance, expiresAt: e.expiresAt })}>Gia hạn {e.title}</button>
+                    {extendedText ? <span className="la-note">{e.title}: {extendedText}</span> : null}
+                    {pendingById[e.entitlementId] ? (
+                      <p className="la-warning" role="status">{e.title}: {unconfirmedExtendText(pendingById[e.entitlementId])}{' '}
+                        <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
+                      </p>
+                    ) : null}
+                    {e.revocable ? (
+                      <button type="button" className="adm-btn-secondary" disabled={busy}
+                        onClick={() => userId && setRevoking({ entitlementId: e.entitlementId, title: e.title, userId })}>Thu hồi {e.title}</button>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
             </div>
           ) : null}
         </div>
@@ -242,11 +338,53 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           entitlementId={extending.entitlementId}
           courseTitle={extending.title}
           learnerName={name}
+          kind={extending.kind}
+          carryBalance={extending.carryBalance}
+          history={extendHistory(events, extending.entitlementId)}
+          unconfirmed={pendingById[extending.entitlementId] ?? null}
           onClose={() => setExtending(null)}
+          onUncertain={async (errorText, days) => {
+            if (!mounted.current || userRef.current !== extending.userId) return;
+            // No request key on the route: hold the entitlement as unconfirmed
+            // against the state the dialog was opened on, and read access again
+            // (the buttons wait for it). Only a read that shows the write clears it.
+            const pending = unconfirmedExtend({ entitlementId: extending.entitlementId, days,
+              history: extendHistory(events, extending.entitlementId), expiresAt: extending.expiresAt });
+            setUnconfirmed((u) => ({ userId: extending.userId,
+              byId: { ...(u && u.userId === extending.userId ? u.byId : {}), [pending.entitlementId]: pending } }));
+            setAccessTick((n) => n + 1);
+            await onChanged({ kind: 'error', text: errorText });
+          }}
           onExtended={async (bannerText) => {
             if (!mounted.current || userRef.current !== extending.userId) return;
             setAccessTick((n) => n + 1);
             await onChanged({ kind: 'success', text: bannerText });
+          }}
+        />
+      ) : null}
+
+      {granting && granting === userId ? (
+        <OnlineGrantForm
+          userId={granting}
+          learnerName={name}
+          accessItems={accessItems}
+          resume={heldGrant?.ready ?? null}
+          onHold={holdGrant}
+          onRelease={releaseGrant}
+          onDiscard={() => {
+            if (heldGrant) releaseGrant(granting, heldGrant.ready.body.request_key);
+            setGranting(null);
+            if (mounted.current) setAccessTick((n) => n + 1);
+          }}
+          onClose={(sent) => {
+            setGranting(null);
+            // A request went out (granted, refused or lost): read access again
+            // before the button is offered for a new dialog and a new key.
+            if (sent && mounted.current && userRef.current === granting) setAccessTick((n) => n + 1);
+          }}
+          onGranted={async (text) => {
+            if (!mounted.current || userRef.current !== granting) return;
+            await onChanged({ kind: 'success', text });
           }}
         />
       ) : null}

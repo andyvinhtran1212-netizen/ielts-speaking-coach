@@ -356,7 +356,8 @@ def test_number_forms_option_still_upgrades_old_attempts(monkeypatch, capsys):
     script.main()
     attempt_writes = [p for t, p in db.updates if t == "listening_test_attempts"]
     assert attempt_writes and attempt_writes[0]["score"] == 1
-    assert attempt_writes[0]["grading_details"][0]["rules"] == ["number_forms"]
+    # With D-376 (item 356) the opt-in applies both new rules.
+    assert attempt_writes[0]["grading_details"][0]["rules"] == ["number_forms", "answer_forms"]
 
 
 # ── submit passes the flag; the review contract tolerates the mark ──────────

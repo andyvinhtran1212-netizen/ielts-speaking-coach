@@ -1619,12 +1619,14 @@ async def check_listening_practice_answer(
 
     # D-368: the flag's value at the time of the call; a flip mid-attempt is
     # accepted (the submit marks with the value at submit time).
+    # D-376 rides the same flag: both rule sets on or off together.
     number_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
 
     def _grade(ans_text: str) -> bool:
         merged = [a for a in stored if a.get("q_num") != body.q_num]
         merged.append({"q_num": body.q_num, "user_answer": ans_text})
-        res = grader.grade_attempt(merged, answer_key, number_forms=number_forms)
+        res = grader.grade_attempt(merged, answer_key, number_forms=number_forms,
+                                   answer_forms=number_forms and grader.answer_forms_allowed(attempt))
         row = next((r for r in res["per_question"] if r.get("q_num") == body.q_num), None)
         return bool(row and row.get("correct"))
 
@@ -1837,9 +1839,10 @@ async def submit_listening_test_attempt(
     from services import mock_correction_service
     answer_key = await run_in_threadpool(_listening_answer_key_for_attempt, attempt, ex_res.data or [])
 
+    new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
     result = grader.grade_attempt(
-        graded_answers, answer_key,
-        number_forms=bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED))
+        graded_answers, answer_key, number_forms=new_forms,
+        answer_forms=new_forms and grader.answer_forms_allowed(attempt))
     now_iso = datetime.now(timezone.utc).isoformat()
 
     finalized = (
@@ -2242,7 +2245,7 @@ def _recheck_listening_answer(attempt: dict, q_num: int, user_answer: str) -> di
     stored_row = next((r for r in (attempt.get("grading_details") or [])
                        if isinstance(r, dict) and r.get("q_num") == q_num), None)
     correct, _alternatives = grader.check_answer(
-        row, user_answer, number_forms=grader.row_uses_number_forms(stored_row))
+        row, user_answer, **grader.row_rule_flags(stored_row))
     return {"q_num": q_num, "correct": bool(correct)}
 
 

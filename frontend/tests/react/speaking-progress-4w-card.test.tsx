@@ -95,10 +95,27 @@ describe('SpeakingProgress4wCard (SPK-PROGRESS-4W-1)', () => {
 
     render(<SpeakingProgress4wCard />);
     const card = await screen.findByTestId('speaking-progress-4w-card');
-    expect(card.textContent).toContain('Cần ít nhất 2 tuần có bài tự luyện để thấy xu hướng.');
+    expect(card.textContent).toContain('Cần ít nhất 2 tuần có điểm phát âm, trôi chảy hoặc tốc độ nói để thấy xu hướng.');
     expect(within(card).getByRole('link', { name: 'Luyện Speaking' }).getAttribute('href')).toBe('#catalog');
     expect(card.querySelector('svg')).toBeNull();
     expect(within(card).queryByRole('table')).toBeNull();
+  });
+
+  it('practice sessions without component scores still get the empty prompt, which names the scores it needs', async () => {
+    // Staging QA 20/12: two completed self-practice sessions in "7 ngày qua"
+    // with no band_p / band_fc / pace. The prompt must not read as "practise
+    // for two weeks" to someone who already did.
+    const getWith = vi.fn(async () => payload([
+      {}, {}, { n_sessions: 1, n_answers: 3 }, { n_sessions: 2, n_answers: 6 },
+    ]));
+    (window as unknown as { api: unknown }).api = { getWith };
+
+    render(<SpeakingProgress4wCard />);
+    const card = await screen.findByTestId('speaking-progress-4w-card');
+    expect(card.textContent).toContain('Cần ít nhất 2 tuần có điểm phát âm, trôi chảy hoặc tốc độ nói để thấy xu hướng.');
+    expect(card.textContent).not.toContain('có bài tự luyện để thấy xu hướng');
+    expect(card.querySelector('svg')).toBeNull();
+    expect(within(card).getByRole('link', { name: 'Luyện Speaking' }).getAttribute('href')).toBe('#catalog');
   });
 
   it('a load failure shows an error with "Thử lại" and never a zero line; retry reloads', async () => {
