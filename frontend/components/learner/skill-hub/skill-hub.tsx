@@ -20,7 +20,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { LearnerFrame } from '@/components/learner/learner-frame';
-import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
+import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
 import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
 import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
@@ -191,7 +191,7 @@ function SpeakingTracking() {
       <h2 className={styles.blockTitle}>Theo dõi bài nói</h2>
       <div className={styles.speakingCards}>
         <SpeakingWeakPhonemesCard />
-        <SpeakingPaceTrendCard />
+        <SpeakingProgress4wCard />
         <SpeakingShortAnswersCard />
       </div>
     </section>
@@ -200,9 +200,9 @@ function SpeakingTracking() {
 
 function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   const label = SKILL_LABELS[hub.skill];
-  if (hub.degraded.has('catalog')) return <Section title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
+  if (hub.degraded.has('catalog')) return <Section id="catalog" title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
   return (
-    <Section title="Kho bài luyện">
+    <Section id="catalog" title="Kho bài luyện">
       {hub.catalog.length ? (
         <ul className={styles.grid}>
           {hub.catalog.map((g) => (
