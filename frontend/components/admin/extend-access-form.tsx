@@ -20,7 +20,7 @@ import {
   validateExtend,
 } from '@/lib/admin-practice-grant-model.mjs';
 import { postEntitlementExtend } from '@/lib/admin-practice-grant-api';
-import { extendDefaultDays, extendRuleWarnings, type ExtendHistory } from '@/lib/admin-extend-rule-model.mjs';
+import { extendCreditNote, extendDefaultDays, extendRuleWarnings, type ExtendHistory } from '@/lib/admin-extend-rule-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 
 /** A 4xx answer is a refusal the server made: nothing was extended. */
@@ -38,6 +38,8 @@ type Props = {
   kind?: string | null;
   /** Extensions already made on this entitlement. */
   history?: ExtendHistory | null;
+  /** Credits carried over from an earlier course on this entitlement (keep their own expiry). */
+  carryBalance?: number;
   onClose: () => void;
   /**
    * Called when the outcome is unknown (network error, 5xx, no confirmation):
@@ -56,6 +58,7 @@ export function ExtendAccessForm({
   learnerName,
   kind = null,
   history = null,
+  carryBalance = 0,
   onClose,
   onUncertain,
   onExtended,
@@ -127,7 +130,7 @@ export function ExtendAccessForm({
     <Dialog
       open={open}
       title="Gia hạn quyền học"
-      description={`Gia hạn quyền vào khoá “${courseTitle}” cho ${learnerName}. Lượt bảo lưu giữ hạn cũ.`}
+      description={`Gia hạn quyền vào khoá “${courseTitle}” cho ${learnerName}. ${extendCreditNote(days, carryBalance)}`}
       busy={busy}
       onClose={() => { if (!busy) onClose(); }}
       actions={(

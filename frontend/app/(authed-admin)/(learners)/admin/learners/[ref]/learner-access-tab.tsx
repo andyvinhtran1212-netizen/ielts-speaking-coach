@@ -101,7 +101,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
   // (CR 7102582818): another learner closes them, and a late answer is ignored.
-  const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string; kind: string | null }) | null>(null);
+  const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string; kind: string | null; carryBalance: number }) | null>(null);
   const [revoking, setRevoking] = useState<(RevocableEntitlement & { userId: string }) | null>(null);
   const [accessTick, setAccessTick] = useState(0);
   const userRef = useRef(userId);
@@ -204,7 +204,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
                 return (
                   <Fragment key={e.entitlementId}>
                     <button type="button" className="adm-btn-secondary" disabled={busy}
-                      onClick={() => userId && setExtending({ entitlementId: e.entitlementId, title: e.title, userId, kind: e.kind })}>Gia hạn {e.title}</button>
+                      onClick={() => userId && setExtending({ entitlementId: e.entitlementId, title: e.title, userId, kind: e.kind, carryBalance: e.carryBalance })}>Gia hạn {e.title}</button>
                     {extendedText ? <span className="la-note">{e.title}: {extendedText}</span> : null}
                     {e.revocable ? (
                       <button type="button" className="adm-btn-secondary" disabled={busy}
@@ -254,6 +254,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           courseTitle={extending.title}
           learnerName={name}
           kind={extending.kind}
+          carryBalance={extending.carryBalance}
           history={extendHistory(events, extending.entitlementId)}
           onClose={() => setExtending(null)}
           onUncertain={async (errorText) => {

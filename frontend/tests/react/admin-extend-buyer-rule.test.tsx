@@ -89,7 +89,10 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.change(days, { target: { value: '15' } });
     const box = warning(dialog)!;
     expect(box.textContent).toContain('Luật người mua: mỗi lần gia hạn tối đa 14 ngày; bạn đang nhập 15 ngày.');
-    expect(box.textContent).toContain('Lượt của khoá này được cộng 15 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ.');
+    expect(box.textContent).toContain('Bạn vẫn gia hạn được nếu có lý do riêng.');
+    // No carried-over credits: the description names only this course's credits.
+    expect(dialog.textContent).toContain('Lượt của khoá này được cộng 15 ngày.');
+    expect(dialog.textContent).not.toContain('lượt bảo lưu');
     expect(submit.disabled).toBe(false);
 
     api.post.mockResolvedValue({ status: 'extended', entitlement: { id: E_ONLINE, expires_at: '2027-02-14T10:00:00Z',
@@ -114,8 +117,15 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(days.value).toBe('14');
     const box = warning(dialog)!;
     expect(box.textContent).toContain('Khoá này đã gia hạn 1 lần, lần gần nhất ngày 12/12/2026, lý do: “Đi thi”.');
-    expect(box.textContent).toContain('Lượt của khoá này được cộng 14 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ.');
+    expect(box.textContent).toContain('Bạn vẫn gia hạn được nếu có lý do riêng.');
     expect(submit.disabled).toBe(false);
+  });
+
+  it('carried-over credits: the description says they keep their own expiry', async () => {
+    accessBody = { items: [{ ...onlineItem, credits: { balance: 8, usable_from: null, usable_until: null,
+      carry_balance: 3, carry_expires_at: '2027-01-05T10:00:00Z' } }], events: [] };
+    const { dialog } = await openDialog();
+    expect(dialog.textContent).toContain('Lượt của khoá này được cộng 14 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ.');
   });
 
   it('a repractice entitlement keeps 30 days and no buyer-rule warning', async () => {

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {
   BUYER_EXTEND_DAYS_MAX,
   extendCountText,
+  extendCreditNote,
   extendDefaultDays,
   extendHistory,
   extendRuleWarnings,
@@ -67,11 +68,11 @@ describe('extendRuleWarnings', () => {
     assert.deepEqual(extendRuleWarnings({ kind: 'online', days: '14', history: NONE }), []);
   });
 
-  test('15 days warns and says the course credits move by the same days', () => {
+  test('15 days warns and says the admin may still go ahead', () => {
     const lines = extendRuleWarnings({ kind: 'online', days: '15', history: NONE });
     assert.deepEqual(lines, [
       'Luật người mua: mỗi lần gia hạn tối đa 14 ngày; bạn đang nhập 15 ngày.',
-      'Lượt của khoá này được cộng 15 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ. Bạn vẫn gia hạn được nếu có lý do riêng.',
+      'Bạn vẫn gia hạn được nếu có lý do riêng.',
     ]);
   });
 
@@ -81,7 +82,7 @@ describe('extendRuleWarnings', () => {
     assert.equal(lines.length, 2);
     // 18:30Z is the next day in Vietnam.
     assert.equal(lines[0], 'Khoá này đã gia hạn 1 lần, lần gần nhất ngày 11/12/2026, lý do: “Ốm”. Luật người mua: mỗi khoá gia hạn một lần.');
-    assert.equal(lines[1], 'Lượt của khoá này được cộng 14 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ. Bạn vẫn gia hạn được nếu có lý do riêng.');
+    assert.equal(lines[1], 'Bạn vẫn gia hạn được nếu có lý do riêng.');
   });
 
   test('only an online course is held to the rule', () => {
@@ -95,6 +96,20 @@ describe('extendRuleWarnings', () => {
     assert.deepEqual(extendRuleWarnings({ kind: 'online', days: '', history: NONE }), []);
     assert.deepEqual(extendRuleWarnings({ kind: 'online', days: 'abc', history: NONE }), []);
     const lines = extendRuleWarnings({ kind: 'online', days: '', history: { count: 1, lastAt: null, lastReason: null } });
-    assert.deepEqual(lines, ['Khoá này đã gia hạn 1 lần. Luật người mua: mỗi khoá gia hạn một lần.']);
+    assert.deepEqual(lines, ['Khoá này đã gia hạn 1 lần. Luật người mua: mỗi khoá gia hạn một lần.', 'Bạn vẫn gia hạn được nếu có lý do riêng.']);
+  });
+});
+
+describe('extendCreditNote (sheet AdminGiaHanTheoLuat; RPC 384)', () => {
+  test('without carried-over credits: only the course credits line', () => {
+    assert.equal(extendCreditNote('14', 0), 'Lượt của khoá này được cộng 14 ngày.');
+    assert.equal(extendCreditNote(30, null), 'Lượt của khoá này được cộng 30 ngày.');
+  });
+  test('with carried-over credits: they keep their own expiry', () => {
+    assert.equal(extendCreditNote('14', 5), 'Lượt của khoá này được cộng 14 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ.');
+  });
+  test('days not parsed yet: no number guessed', () => {
+    assert.equal(extendCreditNote('', 0), 'Lượt của khoá này được cộng thêm số ngày gia hạn.');
+    assert.equal(extendCreditNote('abc', 2), 'Lượt của khoá này được cộng thêm số ngày gia hạn; lượt bảo lưu từ khoá trước giữ hạn cũ.');
   });
 });

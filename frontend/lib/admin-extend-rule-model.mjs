@@ -55,8 +55,21 @@ export function extendRuleWarnings({ kind, days, history }) {
   if (Number.isFinite(d) && d > BUYER_EXTEND_DAYS_MAX) {
     lines.push(`Luật người mua: mỗi lần gia hạn tối đa ${BUYER_EXTEND_DAYS_MAX} ngày; bạn đang nhập ${d.toLocaleString('vi-VN')} ngày.`);
   }
-  if (lines.length && Number.isFinite(d) && d >= 1) {
-    lines.push(`Lượt của khoá này được cộng ${d.toLocaleString('vi-VN')} ngày; lượt bảo lưu từ khoá trước giữ hạn cũ. Bạn vẫn gia hạn được nếu có lý do riêng.`);
-  }
+  // The credit consequence is in the dialog description (extendCreditNote), always on screen.
+  if (lines.length) lines.push('Bạn vẫn gia hạn được nếu có lý do riêng.');
   return lines;
+}
+
+/**
+ * What the extension does to the credits (RPC 384: credits_expire_at moves by
+ * the same days, carry_expires_at does not). The carry half is said only when
+ * this entitlement holds carried-over credits.
+ */
+export function extendCreditNote(days, carryBalance) {
+  const text = String(days ?? '').trim();
+  const d = /^\d+$/.test(text) ? Number(text) : NaN;
+  const head = Number.isFinite(d) && d >= 1
+    ? `Lượt của khoá này được cộng ${d.toLocaleString('vi-VN')} ngày`
+    : 'Lượt của khoá này được cộng thêm số ngày gia hạn';
+  return Number(carryBalance) > 0 ? `${head}; lượt bảo lưu từ khoá trước giữ hạn cũ.` : `${head}.`;
 }
