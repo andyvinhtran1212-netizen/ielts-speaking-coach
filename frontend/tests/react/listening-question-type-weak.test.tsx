@@ -104,6 +104,20 @@ describe('LIS-QTYPE-WEAK-1 — /listening/analytics "Theo dạng câu"', () => {
     expect(screen.getByText('Làm thêm vài đề để thấy dạng câu hay sai.')).toBeTruthy();
   });
 
+  it('keeps answers from edited tests out of the verdict and says how many', async () => {
+    analytics({
+      window_days: 30, degraded: false, tentative_questions: 12,
+      items: [{ type: 'plan_label', questions: 0, tests: 0, accuracy: null, tentative_questions: 12, enough_data: false, weak: false, practice_skill: null }],
+    });
+    const heading = await screen.findByRole('heading', { name: 'Theo dạng câu' });
+    const section = heading.closest('section') as HTMLElement;
+    const row = section.querySelector('[data-question-type="plan_label"]') as HTMLElement;
+    expect(within(row).getByText('—')).toBeTruthy();
+    expect(within(row).getByText('Chưa đủ bài')).toBeTruthy();
+    expect(within(row).queryByRole('link')).toBeNull();
+    expect(within(section).getByText('12 câu thuộc đề đã được sửa sau khi bạn làm, nên chưa tính vào nhận xét.')).toBeTruthy();
+  });
+
   it('renders nothing for this section when the backend sends no block', async () => {
     window.api.getWith = vi.fn(async () => BASE);
     render(<ListeningAnalyticsBehavior />);

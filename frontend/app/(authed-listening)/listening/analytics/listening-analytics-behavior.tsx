@@ -76,6 +76,7 @@ interface QuestionTypeMetric {
 interface QuestionTypeBlock {
   windowDays: number;
   degraded: boolean;
+  tentativeQuestions: number;
   items: QuestionTypeMetric[];
 }
 
@@ -147,6 +148,7 @@ function normalizeQuestionTypes(value: unknown): QuestionTypeBlock | null {
   return {
     windowDays: nonNegativeNumber(raw.window_days),
     degraded: raw.degraded === true,
+    tentativeQuestions: nonNegativeNumber(raw.tentative_questions),
     items,
   };
 }
@@ -303,6 +305,11 @@ function QuestionTypeSection({ block }: { block: QuestionTypeBlock }) {
             ))}
           </tbody>
         </table>
+      ) : null}
+      {block.tentativeQuestions > 0 ? (
+        <p className="analytics-empty-inline" id="question-type-tentative">
+          {block.tentativeQuestions} câu thuộc đề đã được sửa sau khi bạn làm, nên chưa tính vào nhận xét.
+        </p>
       ) : null}
       {block.degraded ? (
         <p className="analytics-empty-inline" id="question-type-degraded">Chưa đọc được nội dung của một vài đề, nên bảng có thể thiếu.</p>

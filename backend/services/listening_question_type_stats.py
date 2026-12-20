@@ -110,42 +110,61 @@ def is_graded_row(row: dict) -> bool:
 def aggregate_question_types(attempts: Iterable[dict]) -> list[dict]:
     """Count graded questions per type.
 
-    Each attempt is ``{"test_id", "grading_details", "types": {q_num: type}}``.
+    Each attempt is ``{"test_id", "grading_details", "types": {q_num: type},
+    "tentative_types": {q_num: type}}``. ``types`` holds mappings known to be
+    the ones the learner answered (a submission snapshot, or exercise rows not
+    edited since the submission); ``tentative_types`` holds mappings read from
+    rows edited after it, which may no longer describe the question answered.
     Callers pass first submitted attempts only, so each test appears once.
+
+    Only certain rows feed ``questions``/``accuracy``/``weak`` and the practice
+    link; tentative rows are only counted in ``tentative_questions``.
     """
     buckets: dict[str, dict[str, Any]] = {}
+
+    def bucket_for(kind: str) -> dict[str, Any]:
+        return buckets.setdefault(kind, {"questions": 0, "correct": 0, "tests": set(), "tentative": 0})
+
     for attempt in attempts:
         types = attempt.get("types") or {}
+        tentative_types = attempt.get("tentative_types") or {}
         test_id = attempt.get("test_id")
         for row in attempt.get("grading_details") or ():
             if not is_graded_row(row):
                 continue
-            kind = types.get(row.get("q_num"))
-            if not kind or kind in UNGRADED_TYPES:
+            q_num = row.get("q_num")
+            kind = types.get(q_num)
+            if kind and kind not in UNGRADED_TYPES:
+                bucket = bucket_for(kind)
+                bucket["questions"] += 1
+                bucket["correct"] += int(row["correct"])
+                bucket["tests"].add(test_id)
                 continue
-            bucket = buckets.setdefault(kind, {"questions": 0, "correct": 0, "tests": set()})
-            bucket["questions"] += 1
-            bucket["correct"] += int(row["correct"])
-            bucket["tests"].add(test_id)
+            kind = tentative_types.get(q_num)
+            if kind and kind not in UNGRADED_TYPES:
+                bucket_for(kind)["tentative"] += 1
 
     items = []
     for kind, bucket in buckets.items():
         questions = bucket["questions"]
         tests = len(bucket["tests"])
-        accuracy = round(bucket["correct"] / questions, 4)
+        accuracy = round(bucket["correct"] / questions, 4) if questions else None
         enough = questions >= MIN_QUESTIONS and tests >= MIN_TESTS
+        weak = enough and accuracy < WEAK_BELOW
         items.append({
             "type": kind,
             "questions": questions,
             "correct": bucket["correct"],
             "tests": tests,
             "accuracy": accuracy,
+            "tentative_questions": bucket["tentative"],
             "enough_data": enough,
-            "weak": enough and accuracy < WEAK_BELOW,
-            "practice_skill": drill_skill_for(kind),
+            "weak": weak,
+            # The practice link is a recommendation: only for a weak type.
+            "practice_skill": drill_skill_for(kind) if weak else None,
         })
     # Types with enough data first, weakest first; then the rest, most
-    # questions first. The type name breaks ties so the order is stable.
+    # certain questions first. The type name breaks ties so the order is stable.
     items.sort(key=lambda item: (
         not item["enough_data"],
         item["accuracy"] if item["enough_data"] else -item["questions"],

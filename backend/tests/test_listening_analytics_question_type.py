@@ -24,15 +24,19 @@ def _iso(days_ago: float) -> str:
     return (NOW - timedelta(days=days_ago)).isoformat().replace("+00:00", "Z")
 
 
-def _exercises(content_id: str, *, form_kind: str = "form_completion") -> list[dict]:
+EDITED_LONG_AGO = _iso(60)
+
+
+def _exercises(content_id: str, *, form_kind: str = "form_completion",
+               updated_at: str = EDITED_LONG_AGO) -> list[dict]:
     """q1-4 form gaps (template_kind), q5-6 MCQ (variant only), q7 open rubric."""
     return [
-        {"id": f"{content_id}-a", "content_id": content_id, "payload": {
+        {"id": f"{content_id}-a", "content_id": content_id, "updated_at": updated_at, "payload": {
             "variant": "dictation_gap_fill", "template_kind": form_kind,
             "questions": [{"q_num": n} for n in (1, 2, 3, 4)]}},
-        {"id": f"{content_id}-b", "content_id": content_id, "payload": {
+        {"id": f"{content_id}-b", "content_id": content_id, "updated_at": updated_at, "payload": {
             "variant": "mcq_3option", "questions": [{"q_num": 5}, {"q_num": 6}]}},
-        {"id": f"{content_id}-c", "content_id": content_id, "payload": {
+        {"id": f"{content_id}-c", "content_id": content_id, "updated_at": updated_at, "payload": {
             "variant": "dictation_short_answer",
             "questions": [{"q_num": 7, "response_type": "open_rubric"}]}},
     ]
@@ -93,7 +97,8 @@ def test_weak_type_needs_ten_questions_on_three_tests(monkeypatch):
     mcq = items["mcq_3option"]
     assert (mcq["questions"], mcq["tests"]) == (6, 3)
     assert mcq["enough_data"] is False and mcq["weak"] is False
-    assert mcq["practice_skill"] == "mcq"
+    assert mcq["practice_skill"] is None   # a link is a recommendation: weak types only
+    assert form["tentative_questions"] == 0 and block["tentative_questions"] == 0
 
     assert block["attempts_used"] == 3 and block["degraded"] is False
     assert [item["type"] for item in block["items"]] == ["form_completion", "mcq_3option"]
@@ -130,6 +135,37 @@ def test_a_sealed_mock_attempt_changes_nothing(monkeypatch):
     assert after == before
 
 
+def test_content_edited_after_submission_never_earns_a_weak_label_or_drill(monkeypatch):
+    """HOLD on #3431: after the attempts, t1-t3 are edited so q1-4 become a map
+    task. The saved rows carry no type, so those answers must not be counted as
+    map questions behind "Hay sai" or a practice link."""
+    canned = _db(_base_attempts())
+    canned["listening_exercises"] = []
+    for test in ("t1", "t2", "t3"):
+        canned["listening_exercises"] += _exercises(f"c-{test}", form_kind="plan_label", updated_at=_iso(0.01))
+    block = _run(monkeypatch, canned)
+    items = {item["type"]: item for item in block["items"]}
+
+    assert "form_completion" not in items
+    plan = items["plan_label"]
+    assert (plan["questions"], plan["tentative_questions"]) == (0, 12)
+    assert plan["accuracy"] is None and plan["weak"] is False and plan["practice_skill"] is None
+    assert block["tentative_questions"] == 18   # 12 map/form + 6 MCQ rows from edited blocks
+    assert not any(item["weak"] or item["practice_skill"] for item in block["items"])
+
+
+def test_only_the_edited_block_turns_tentative(monkeypatch):
+    canned = _db(_base_attempts())
+    for row in canned["listening_exercises"]:
+        if row["id"].endswith("-b"):   # the MCQ block of every test is edited later
+            row["updated_at"] = _iso(0.01)
+    block = _run(monkeypatch, canned)
+    items = {item["type"]: item for item in block["items"]}
+    assert items["form_completion"]["weak"] is True
+    assert items["form_completion"]["practice_skill"] == "form"
+    assert (items["mcq_3option"]["questions"], items["mcq_3option"]["tentative_questions"]) == (0, 6)
+
+
 def test_frozen_paper_uses_the_attempts_snapshot(monkeypatch):
     attempt = _attempt(1, "t1", 1, _details(0, 0), paper_revision=3)
     canned = _db([attempt])
@@ -143,7 +179,8 @@ def test_frozen_paper_uses_the_attempts_snapshot(monkeypatch):
     items = {item["type"]: item for item in block["items"]}
     # The current content says form/MCQ; the snapshot of this attempt says matching.
     assert set(items) == {"matching"}
-    assert items["matching"]["questions"] == 6 and items["matching"]["practice_skill"] == "matching"
+    # A snapshot is what the learner answered: certain, even if content changed later.
+    assert items["matching"]["questions"] == 6 and items["matching"]["tentative_questions"] == 0
 
 
 def test_unreadable_test_content_degrades_without_failing(monkeypatch):

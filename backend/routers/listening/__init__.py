@@ -1718,18 +1718,27 @@ def _parse_created_at(value) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def _listening_question_types_by_attempt(attempts: list[dict]) -> tuple[dict[str, dict[int, str]], bool]:
-    """q_num -> question type for each attempt, keyed by attempt id.
+def _listening_question_types_by_attempt(
+    attempts: list[dict],
+) -> tuple[dict[str, tuple[dict[int, str], dict[int, str]]], bool]:
+    """Question types for each attempt, keyed by attempt id, as
+    ``(certain, tentative)`` maps of q_num -> type.
 
     An attempt with a frozen paper (``paper_revision``) reads its submission
-    snapshot, as the review page does; any other attempt reads the test's
-    current exercises. A test whose content cannot be read is skipped and the
-    result is marked degraded; it never fails the whole analytics response.
+    snapshot, as the review page does: all certain. Any other attempt reads the
+    test's current exercises; a stored grading row carries no question type, so
+    a row is certain only when its exercise was not edited after the attempt
+    was submitted (``listening_exercises.updated_at``, advanced by trigger on
+    every update since mig 208). A row edited later, or with no timestamp, may
+    describe a different question at the same number: tentative.
+
+    A test whose content cannot be read is skipped and the result is marked
+    degraded; it never fails the whole analytics response.
     """
     from services.listening_question_type_stats import question_types_from_exercises
     from services.mock_review_context import load_review_snapshot
 
-    out: dict[str, dict[int, str]] = {}
+    out: dict[str, tuple[dict[int, str], dict[int, str]]] = {}
     degraded = False
     current: list[dict] = []
     for attempt in attempts:
@@ -1745,10 +1754,10 @@ def _listening_question_types_by_attempt(attempts: list[dict]) -> tuple[dict[str
         if snapshot is None:
             current.append(attempt)
             continue
-        out[str(attempt["id"])] = question_types_from_exercises(snapshot["marking_rows"])
+        out[str(attempt["id"])] = (question_types_from_exercises(snapshot["marking_rows"]), {})
 
     test_ids = sorted({str(a["test_id"]) for a in current if a.get("test_id")})
-    types_by_test: dict[str, dict[int, str]] = {}
+    rows_by_test: dict[str, list[dict]] = {}
     if test_ids:
         try:
             content_rows = (
@@ -1759,23 +1768,36 @@ def _listening_question_types_by_attempt(attempts: list[dict]) -> tuple[dict[str
             exercise_rows = []
             if test_by_content:
                 exercise_rows = (
-                    supabase_admin.table("listening_exercises").select("content_id,payload")
+                    supabase_admin.table("listening_exercises").select("content_id,payload,updated_at")
                     .in_("content_id", sorted(test_by_content)).execute().data or []
                 )
-            rows_by_test: dict[str, list[dict]] = {}
             for row in exercise_rows:
                 test_id = test_by_content.get(str(row.get("content_id")))
                 if test_id:
                     rows_by_test.setdefault(test_id, []).append(row)
-            for test_id, rows in rows_by_test.items():
-                types_by_test[test_id] = question_types_from_exercises(rows)
         except Exception as exc:  # noqa: BLE001 — degrade, never 500
             logger.warning("[listening] analytics question types unreadable: %s", exc)
             degraded = True
     for attempt in current:
-        types = types_by_test.get(str(attempt.get("test_id")))
-        if types:
-            out[str(attempt["id"])] = types
+        rows = rows_by_test.get(str(attempt.get("test_id"))) or []
+        submitted = _parse_created_at(attempt.get("submitted_at")) or _parse_created_at(attempt.get("created_at"))
+        unchanged, edited = [], []
+        for row in rows:
+            updated = _parse_created_at(row.get("updated_at"))
+            if submitted is not None and updated is not None and updated <= submitted:
+                unchanged.append(row)
+            else:
+                edited.append(row)
+        certain = question_types_from_exercises(unchanged)
+        tentative = {
+            q: kind for q, kind in question_types_from_exercises(edited).items()
+            if q not in certain
+        }
+        # Two rows claiming one question number: neither can be trusted.
+        for q in set(certain) & set(question_types_from_exercises(edited)):
+            tentative[q] = certain.pop(q)
+        if certain or tentative:
+            out[str(attempt["id"])] = (certain, tentative)
         else:
             degraded = True
     return out, degraded
@@ -1808,9 +1830,11 @@ def _listening_question_type_block(
     )
     used = [
         {"test_id": raw.get("test_id"), "grading_details": raw.get("grading_details") or [],
-         "types": types_by_attempt[str(raw["id"])]}
+         "types": types_by_attempt[str(raw["id"])][0],
+         "tentative_types": types_by_attempt[str(raw["id"])][1]}
         for raw in attempts if str(raw["id"]) in types_by_attempt
     ]
+    items = stats.aggregate_question_types(used)
     return {
         "window_days": (now - window_start).days,
         "attempts_used": len(used),
@@ -1818,7 +1842,10 @@ def _listening_question_type_block(
         "min_questions": stats.MIN_QUESTIONS,
         "min_tests": stats.MIN_TESTS,
         "weak_below": stats.WEAK_BELOW,
-        "items": stats.aggregate_question_types(used),
+        # Graded answers whose question type comes from content edited after
+        # the attempt: counted apart, never behind "Hay sai" or a drill link.
+        "tentative_questions": sum(item["tentative_questions"] for item in items),
+        "items": items,
     }
 
 
