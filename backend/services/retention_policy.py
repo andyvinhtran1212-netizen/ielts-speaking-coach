@@ -62,9 +62,10 @@ def window_from_access(items: Iterable[ent.AccessItem], now: datetime,
                        days_after: Optional[int] = None, *,
                        member_course_ids: Iterable = ()) -> ContentWindow:
     """``member_course_ids``: the learner's active class courses, read
-    separately because ``build_access`` drops a membership for a course that
-    also has an ``entitlements`` row (plan 5.18, display only). A live class
-    keeps content open even when that row has expired."""
+    separately because ``build_access`` drops a membership when a currently live,
+    started ``entitlements`` row exists for that course (plan 5.18 / D-235,
+    display only). A live class keeps content open even when an entitlement
+    has expired."""
     items = list(items)
     days_after = after_expiry_days() if days_after is None else days_after
     if any(True for _ in member_course_ids):

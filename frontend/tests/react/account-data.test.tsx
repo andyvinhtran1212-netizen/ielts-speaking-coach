@@ -340,3 +340,148 @@ describe('/account: Dữ liệu của tôi (FR-010…FR-012)', () => {
     expect(within(dataBlock()).getByRole('button', { name: 'Yêu cầu lại' })).toBeTruthy();
   });
 });
+
+// ACCOUNT-DELETE-PURCHASE-WARNING-1 (D-289): the send form warns about an open
+// online course or an unfinished order; it never blocks sending, and the pending
+// screen reads neither route.
+describe('/account: danger zone purchase warning (ACCOUNT-DELETE-PURCHASE-WARNING-1)', () => {
+  const ORDERS_PATH = '/api/enrollment-orders/me?limit=50';
+  let orders: unknown;
+  let courses: unknown;
+  let ordersError: unknown;
+  let coursesError: unknown;
+  const warnings = () => within(zone()).queryAllByText(/Xoá tài khoản thì mất quyền học|đang chờ xác nhận/);
+
+  beforeEach(() => {
+    orders = { items: [], next_cursor: null };
+    courses = { items: [], credits: { total: 0, by_kind: { online: 0, class: 0 } } };
+    ordersError = null;
+    coursesError = null;
+    getWith.mockImplementation(async (path: string, headers?: unknown) => {
+      if (path === ORDERS_PATH) {
+        urls.push(path);
+        if (ordersError) throw ordersError;
+        return orders;
+      }
+      if (path === '/api/me/courses') {
+        urls.push(path);
+        if (coursesError) throw coursesError;
+        return courses;
+      }
+      return getWithImpl(path, headers);
+    });
+  });
+
+  const onlineCourse = (over: Record<string, unknown> = {}) => ({
+    course_code: 'LISTEN', title: 'Listening for IELTS', kind: 'online', source: 'entitlement', state: 'active',
+    expires_at: '2027-01-14T18:30:00Z', days_left: 27, credits: null, ...over,
+  });
+  const order = (status: string, code: string) => ({ order_code: code, status, product: { slug: 'x', title: 'Khoá X' } });
+
+  it('nothing open: no warning block, the button works as before', async () => {
+    orders = { items: [order('confirmed', 'AVER-AAAAAA'), order('expired', 'AVER-BBBBBB'), order('cancelled', 'AVER-CCCCCC')] };
+    courses = { items: [onlineCourse({ kind: 'class', source: 'cohort' }), onlineCourse({ state: 'expired', days_left: 0 })] };
+    await mount();
+    expect(urls).toContain(ORDERS_PATH);
+    expect(warnings()).toEqual([]);
+    expect(within(zone()).queryByText(/Mở đơn/)).toBeNull();
+    fireEvent.change(within(zone()).getByLabelText(/Gõ email đăng nhập/), { target: { value: 'minh.anh@x.test' } });
+    expect(sendButton().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('an online course still running: says the learner loses it, with the Vietnam date', async () => {
+    courses = { items: [onlineCourse()] };
+    await mount();
+    expect(zone().textContent).toContain('Bạn đang có khoá Listening for IELTS còn hạn tới 15/01/2027. Xoá tài khoản thì mất quyền học khoá này.');
+  });
+
+  it('an open order (awaiting / reported / needs info) names the code and links to it; settled orders do not count', async () => {
+    orders = { items: [
+      order('awaiting_transfer', 'AVER-K7QM2X'), order('transfer_reported', 'AVER-T2R3PD'), order('needs_info', 'AVER-N4I5FO'),
+      order('confirmed', 'AVER-CONF22'), order('expired', 'AVER-EXPR33'), order('cancelled', 'AVER-CANC44'),
+    ] };
+    await mount();
+    for (const code of ['AVER-K7QM2X', 'AVER-T2R3PD', 'AVER-N4I5FO']) {
+      expect(zone().textContent).toContain(`Đơn ${code} đang chờ xác nhận.`);
+      expect(within(zone()).getByRole('link', { name: `Mở đơn ${code}` }).getAttribute('href')).toBe(`/enroll/${code}`);
+    }
+    for (const code of ['AVER-CONF22', 'AVER-EXPR33', 'AVER-CANC44']) expect(zone().textContent).not.toContain(code);
+    expect(zone().textContent).toContain('không báo chuyển khoản hay bổ sung cho đơn này được nữa. Cần hỏi, liên hệ trước khi xoá.');
+    expect(zone().textContent).not.toMatch(/hoàn tiền|hoàn khoản|học phí không tự hoàn/);
+    fireEvent.change(within(zone()).getByLabelText(/Gõ email đăng nhập/), { target: { value: 'minh.anh@x.test' } });
+    expect(sendButton().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('an API that fails hides only its own warning; the send button stays usable', async () => {
+    orders = { items: [order('awaiting_transfer', 'AVER-K7QM2X')] };
+    courses = { items: [onlineCourse()] };
+    coursesError = apiError(503, { error_code: 'access_unavailable' });
+    await mount();
+    expect(zone().textContent).toContain('Đơn AVER-K7QM2X đang chờ xác nhận.');
+    expect(zone().textContent).not.toContain('mất quyền học khoá này');
+    cleanup();
+
+    ordersError = apiError(503, { error_code: 'orders_unavailable' });
+    coursesError = null;
+    await mount();
+    expect(zone().textContent).toContain('mất quyền học khoá này');
+    expect(zone().textContent).not.toContain('đang chờ xác nhận');
+    cleanup();
+
+    ordersError = new Error('Failed to fetch');
+    coursesError = new Error('Failed to fetch');
+    state.postReply['/api/account/deletion-request'] = {
+      status: 'pending', requested_at: '2026-11-23T05:00:00Z', erase_after: '2026-12-23T05:00:00Z',
+      sessions_revoked: true, email_sent: true,
+    };
+    await mount();
+    expect(warnings()).toEqual([]);
+    fireEvent.change(within(zone()).getByLabelText(/Gõ email đăng nhập/), { target: { value: 'minh.anh@x.test' } });
+    await act(async () => { fireEvent.click(sendButton()); });
+    await settle();
+    expect(posts).toEqual([{ path: '/api/account/deletion-request', body: { confirm_email: 'minh.anh@x.test' } }]);
+  });
+
+  it('a deletion request already open: neither purchase route is read', async () => {
+    state.deletion = { status: 'pending', requested_at: '2026-11-23T05:00:00Z', erase_after: '2026-12-23T05:00:00Z' };
+    orders = { items: [order('awaiting_transfer', 'AVER-K7QM2X')] };
+    courses = { items: [onlineCourse()] };
+    await mount();
+    expect(screen.queryByRole('region', { name: 'Yêu cầu xoá tài khoản và dữ liệu' })).toBeNull();
+    expect(urls).not.toContain(ORDERS_PATH);
+    expect(urls.filter((u) => !u.startsWith('/api/account/'))).toEqual([]);
+  });
+
+  it('a staff account reads neither route and sees no warning', async () => {
+    state.me = { status: 'ready', me: { role: 'instructor' } };
+    orders = { items: [order('awaiting_transfer', 'AVER-K7QM2X')] };
+    await mount();
+    expect(urls).not.toContain(ORDERS_PATH);
+    expect(zone().textContent).not.toContain('đang chờ xác nhận');
+  });
+
+  it('follows next_cursor across pages so 50 newer terminal orders do not hide an older unresolved order', async () => {
+    const fiftyTerminal = Array.from({ length: 50 }, (_, i) => order(i % 2 === 0 ? 'cancelled' : 'expired', `AVER-OLD${String(i).padStart(2, '0')}`));
+    const page2Path = `${ORDERS_PATH}&cursor=cur-page-2`;
+    getWith.mockImplementation(async (path: string, headers?: unknown) => {
+      if (path === ORDERS_PATH) {
+        urls.push(path);
+        return { items: fiftyTerminal, next_cursor: 'cur-page-2' };
+      }
+      if (path === page2Path) {
+        urls.push(path);
+        return { items: [order('transfer_reported', 'AVER-PAGE2A')], next_cursor: null };
+      }
+      if (path === '/api/me/courses') {
+        urls.push(path);
+        return courses;
+      }
+      return getWithImpl(path, headers);
+    });
+    await mount();
+    expect(urls).toContain(ORDERS_PATH);
+    expect(urls).toContain(page2Path);
+    expect(zone().textContent).toContain('Đơn AVER-PAGE2A đang chờ xác nhận.');
+    expect(within(zone()).getByRole('link', { name: 'Mở đơn AVER-PAGE2A' }).getAttribute('href')).toBe('/enroll/AVER-PAGE2A');
+  });
+});

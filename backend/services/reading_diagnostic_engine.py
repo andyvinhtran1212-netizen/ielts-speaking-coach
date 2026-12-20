@@ -124,12 +124,25 @@ def build_reading_diagnostic(
     l2_exercises: list[dict[str, Any]],
     *,
     selected_attempt_id: str | None = None,
+    selected_attempt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """``attempts`` is the history behind aggregate accuracy and trend.
+
+    ``selected_attempt`` (READING-DIAGNOSTIC-SEALED-MOCK-1) is an attempt shown
+    as the "current" view WITHOUT joining that history, e.g. a released mock
+    attempt opened explicitly: its own skills are shown, the self-practice
+    aggregate and trend stay unchanged.
+    """
     submitted_attempts = [
         a for a in attempts
         if a.get("status") == "submitted" and _normalize_skill_breakdown(a.get("skill_breakdown"))
     ]
-    if not submitted_attempts:
+    outside = (selected_attempt
+               if selected_attempt is not None
+               and selected_attempt.get("status") == "submitted"
+               and _normalize_skill_breakdown(selected_attempt.get("skill_breakdown"))
+               else None)
+    if not submitted_attempts and outside is None:
         return {
             "selected_attempt_id": selected_attempt_id,
             "attempts_considered": 0,
@@ -140,8 +153,8 @@ def build_reading_diagnostic(
             "watch_skill_tags": [],
         }
 
-    selected = None
-    if selected_attempt_id:
+    selected = outside
+    if selected is None and selected_attempt_id:
         for attempt in submitted_attempts:
             if attempt.get("id") == selected_attempt_id:
                 selected = attempt

@@ -18,7 +18,7 @@ vi.mock('@/lib/admin-mfa-api', () => ({
   }),
 }));
 
-import { AdminAccessGate } from '@/components/admin-access-gate';
+import { ADMIN_STEP_UP_EVENT, AdminAccessGate } from '@/components/admin-access-gate';
 import { getAdminMfaStatus } from '@/lib/admin-mfa-api';
 import { ACCOUNT_INACTIVE_EVENT, bannerDismissKey } from '@/lib/admin-mfa-model.mjs';
 
@@ -80,6 +80,30 @@ describe('AdminAccessGate assurance', () => {
     renderGate();
     expect(await screen.findByText('ADMIN DATA')).toBeTruthy();
     expect(document.getElementById('admin-mfa-report-only')).toBeNull();
+  });
+
+  it('report-only AAL1 with embed=1: renders children, suppresses duplicate banner, and keeps AdminStepUpDialog mounted', async () => {
+    wire.status = { aal: 'aal1', enforce: false, verified_factor_count: 0, next_step: 'enroll' };
+    const originalLocation = window.location;
+    const prevHref = window.location.pathname + window.location.search;
+    try {
+      window.history.replaceState(null, '', '/admin/users?tab=codes&embed=1');
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...originalLocation, pathname: '/admin/users', search: '?tab=codes&embed=1', replace, reload: vi.fn() },
+      });
+      renderGate();
+      expect(await screen.findByText('ADMIN DATA')).toBeTruthy();
+      expect(document.getElementById('admin-mfa-report-only')).toBeNull();
+      const resolve = vi.fn();
+      act(() => {
+        window.dispatchEvent(new CustomEvent(ADMIN_STEP_UP_EVENT, { detail: { resolve }, cancelable: true }));
+      });
+      expect(await screen.findByRole('dialog')).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+      window.history.replaceState(null, '', prevHref || '/admin/users?tab=codes');
+    }
   });
 
   it('refuses an inactive admin with the denied state and asks no assurance', async () => {

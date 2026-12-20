@@ -136,6 +136,7 @@ await page.route('**/*', async (route) => {
   const parsed = new URL(url);
   const fixtureApiRequest = parsed.pathname === '/auth/me'
     || parsed.pathname === '/admin/overview'
+    || parsed.pathname === '/admin/error-logs/stats'
     || parsed.pathname === '/admin/ai-usage'
     || parsed.pathname === '/admin/dashboard/overview'
     || parsed.pathname === '/admin/dashboard/trends';
@@ -156,6 +157,26 @@ await page.route('**/*', async (route) => {
   }
   if (parsed.pathname === '/admin/overview') {
     return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(overviewPayload) });
+  }
+  if (parsed.pathname === '/admin/error-logs/stats') {
+    return route.fulfill({
+      status: 200,
+      headers: cors,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        total: 12,
+        undismissed: 4,
+        last_24h: 3,
+        last_7d: 5,
+        backend_5xx_24h: {
+          routes_affected: 0,
+          severity: 'none',
+          top_routes: [],
+          truncated: false,
+          lookup_failed: false,
+        },
+      }),
+    });
   }
   if (parsed.pathname === '/admin/ai-usage') {
     return route.fulfill({

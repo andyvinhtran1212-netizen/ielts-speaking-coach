@@ -1170,10 +1170,6 @@ def log_progress(*, user_id: str, session_id: str, attempts: list[dict], word_st
                     attempt_rows, on_conflict="client_id", ignore_duplicates=True
                 ).execute()
         except Exception as exc:  # noqa: BLE001
-            _log_backend_error(
-                message=f"quiz progress: attempts upsert failed: {exc}",
-                user_id=user_id, url=f"/api/quiz/sessions/{session_id}/progress",
-                extra={"stage": "attempts", "n_attempts": len(attempt_rows)})
             detail = str(exc)
             if timed_course and "timed_course_progress_expired" in detail:
                 raise HTTPException(
@@ -1188,6 +1184,10 @@ def log_progress(*, user_id: str, session_id: str, attempts: list[dict], word_st
                 raise HTTPException(
                     409, "Cấu hình thời gian của bài không hợp lệ.",
                 ) from exc
+            _log_backend_error(
+                message=f"quiz progress: attempts upsert failed: {exc}",
+                user_id=user_id, url=f"/api/quiz/sessions/{session_id}/progress",
+                extra={"stage": "attempts", "n_attempts": len(attempt_rows)})
             logger.error("[quiz] attempts write failed session=%s: %s", session_id, exc, exc_info=True)
             raise HTTPException(500, "Không ghi được câu trả lời. Vui lòng thử lại.") from None
         # Feed only the NEWLY-inserted attempts into the KP evidence store. With
