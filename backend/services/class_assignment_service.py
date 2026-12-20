@@ -473,8 +473,9 @@ def progress_for_assignments(
     assignments: List[Dict[str, Any]],
     *,
     now: Optional[datetime] = None,
+    degraded: Optional[List[str]] = None,
 ) -> Dict[str, Dict[str, int]]:
-    """assignment_id → {assigned, submitted, late, missing, no_account}.
+    """assignment_id → {assigned, submitted, late, missing, no_account, left}.
 
     `late` and `missing` are computed here from timestamps, never read from a
     column — see the module docstring. `now` is injectable so the boundary
@@ -484,19 +485,27 @@ def progress_for_assignments(
     Em ấy chưa từng THẤY bài — gọi đó là "không nộp" là đổ cho em một việc em
     không có cách nào làm, và giáo viên sẽ đi nhắc nhầm người.
 
-    Đây cũng là chỗ hai màn hình admin dễ nói khác nhau nhất: bảng tổng kết từng
-    học viên đã tách riêng nhóm này, nên nếu ở đây gộp vào `missing` thì cùng một
-    bài giao sẽ hiện hai con số khác nhau ở hai chỗ.
+    Học viên ĐÃ RỜI LỚP trước (hoặc đúng) hạn — hay ở bài không có hạn — mà
+    chưa nộp thì vào `left` và không cộng vào `assigned` (khớp mẫu số `total`
+    của bảng tổng kết từng học viên, D-315). Đọc membership lỗi thì ghi
+    `"membership"` vào `degraded` và giữ số như cũ.
     """
+    from services.class_membership_service import (
+        left_before_due,
+        left_memberships_for_cohort,
+    )
+
     now = now or datetime.now(timezone.utc)
     due_by_id: Dict[str, Optional[datetime]] = {}
+    cohort_by_id: Dict[str, Optional[str]] = {}
     for a in assignments:
         raw = a.get("due_at")
         due_by_id[a["id"]] = datetime.fromisoformat(raw) if raw else None
+        cohort_by_id[a["id"]] = str(a["cohort_id"]) if a.get("cohort_id") else None
 
     out: Dict[str, Dict[str, int]] = {
         a["id"]: {"assigned": 0, "submitted": 0, "late": 0, "missing": 0,
-                  "no_account": 0}
+                  "no_account": 0, "left": 0}
         for a in assignments
     }
 
@@ -504,26 +513,54 @@ def progress_for_assignments(
     unactivated = _students_without_account(db, {i["student_id"] for i in items
                                                  if i.get("student_id")})
 
+    sids_by_cohort: Dict[str, set] = {}
+    for item in items:
+        cid = cohort_by_id.get(item.get("assignment_id"))
+        sid = item.get("student_id")
+        if cid and sid and not item.get("submitted_at"):
+            sids_by_cohort.setdefault(cid, set()).add(str(sid))
+
+    left_by_cohort: Dict[str, Dict[str, str]] = {}
+    for cid, c_sids in sids_by_cohort.items():
+        try:
+            left_by_cohort[cid] = left_memberships_for_cohort(db, cid, c_sids)
+        except Exception as exc:
+            logger.warning("[class] left membership lookup failed cohort=%s: %s", cid, exc)
+            left_by_cohort[cid] = {}
+            if degraded is not None and "membership" not in degraded:
+                degraded.append("membership")
+
     for item in items:
         bucket = out.get(item["assignment_id"])
         if bucket is None:
             continue
-        bucket["assigned"] += 1
 
         due = due_by_id.get(item["assignment_id"])
         submitted_at = item.get("submitted_at")
+        cid = cohort_by_id.get(item["assignment_id"])
+        sid = item.get("student_id")
+        left_at = left_by_cohort.get(cid, {}).get(str(sid)) if (cid and sid) else None
         if submitted_at:
+            bucket["assigned"] += 1
             bucket["submitted"] += 1
             if due and datetime.fromisoformat(submitted_at) > due:
                 bucket["late"] += 1
-        elif item.get("student_id") in unactivated:
+        elif left_at and left_before_due(left_at, due):
+            # Đã rời/chuyển lớp trước hạn (hoặc bài không có hạn) và chưa nộp:
+            # tách khỏi `assigned` và `missing` để khớp bảng từng học viên.
+            bucket["left"] += 1
+        elif sid in unactivated:
             # Chưa kích hoạt tài khoản: em ấy chưa từng thấy bài. Đếm riêng —
             # xem docstring.
+            bucket["assigned"] += 1
             bucket["no_account"] += 1
         elif due and due < now:
             # Past the deadline with nothing submitted. Not a stored state: it
             # becomes true on its own as the clock passes, with no job to run.
+            bucket["assigned"] += 1
             bucket["missing"] += 1
+        else:
+            bucket["assigned"] += 1
 
     return out
 
