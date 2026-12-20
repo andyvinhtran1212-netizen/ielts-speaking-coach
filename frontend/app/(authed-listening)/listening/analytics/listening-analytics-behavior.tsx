@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { listeningQuestionTypeLabel, listeningSkillPracticeHref } from '@/lib/listening-question-types';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -187,7 +188,8 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
     return {
       key: `${attemptId || textValue(raw.test_id) || 'attempt'}-${index}`,
       title: textValue(raw.title) || (isModeKey(type) ? MODE_LABELS[type] : type),
-      date: textValue(raw.created_at).slice(0, 10),
+      // LIS-ANALYTICS-VN-DATE-1: dd/mm/yyyy on the Vietnam calendar day.
+      date: formatVnDate(textValue(raw.created_at)) || '',
       scoreText: reportOnly
         ? status === 'submitted' ? raw.assisted === true ? 'đã hoàn thành · có hỗ trợ' : 'đã hoàn thành · độc lập' : status === 'abandoned' ? 'bỏ dở' : 'đang làm'
         : accuracy === null
@@ -218,6 +220,12 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
       reviewNeededCount: nonNegativeNumber(reportOnly.review_needed_count),
     },
   };
+}
+
+/** "07/12" from a backend VN-day key "2026-12-07"; anything else → "". */
+export function vnDayMonth(date: string): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
+  return match ? `${match[2]}/${match[1]}` : '';
 }
 
 function percent(value: number | null): string {
@@ -398,7 +406,7 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
         <div className="day-chart" id="day-chart">
           {data.byDay.map((day) => {
             const height = Math.max(4, Math.round((day.count / maxCount) * 100));
-            const title = `${day.date} — ${day.count} lượt${
+            const title = `${vnDayMonth(day.date)} — ${day.count} lượt${
               day.avgScore === null ? '' : `, TB ${Math.round(day.avgScore * 100)}%`
             }`;
             return (
@@ -415,7 +423,7 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
           })}
         </div>
         <div className="day-labels" id="day-labels">
-          {data.byDay.map((day) => <div key={day.key}>{day.date.slice(5)}</div>)}
+          {data.byDay.map((day) => <div key={day.key}>{vnDayMonth(day.date)}</div>)}
         </div>
       </section>
 
