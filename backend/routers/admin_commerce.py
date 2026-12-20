@@ -1059,7 +1059,40 @@ def _product_archived() -> HTTPException:
     return _error(409, "product_archived", "Sản phẩm đã lưu trữ, không sửa được.")
 
 
+def _feature_in_use(learners: int, open_orders: int) -> HTTPException:
+    return _error(409, "feature_in_use",
+                  f"Khoá đang có {learners} học viên và {open_orders} đơn đang mở: chưa bỏ được kỹ năng, "
+                  "vì người đã mua hoặc đã đặt sẽ mất kỹ năng đó. Thêm kỹ năng thì được.")
+
+
+def _guard_feature_removal(product_id: str, row: dict) -> None:
+    """Item 355 (D-375): a learner's access reads ``features`` of the product
+    live (``entitlements.has_feature_entitlement``, the credit RPC's
+    ``v_skill = ANY (p.features)``) and a pending order gets them when it is
+    confirmed, so a skill cannot be taken off while the product has an active
+    learner (started or not) or an open order. Counted by ``_product_counts``,
+    the same rule as the list and the archive. Check-then-write, not atomic:
+    an order created between the count and the update still gets through
+    (admin-only route; a hard guard needs an RPC)."""
+    if "features" not in row:
+        return
+    current = _product_or_404(product_id)
+    if current.get("archived_at"):
+        raise _product_archived()
+    removed = set(current.get("features") or ()) - set(row["features"] or ())
+    if not removed:
+        return
+    # Count by the id the database returned, as the list does
+    # (``_product_views``): the path's id may be spelled differently (case)
+    # from the keys ``_product_counts`` builds from rows, and a missed key
+    # would read as zero and let a sold skill go.
+    view = _product_views([current])[0]
+    if view["open_orders"] or view["active_learners"]:
+        raise _feature_in_use(view["active_learners"], view["open_orders"])
+
+
 def update_product(product_id: str, row: dict) -> dict:
+    _guard_feature_removal(product_id, row)
     if not row:
         if _product_or_404(product_id).get("archived_at"):
             raise _product_archived()
