@@ -1170,7 +1170,7 @@ describe('K-03 / K-08: fast-path diff filter, fail-closed guards, and metadata p
 
       // 7. Fail closed: topic branch with an existing backend commit merged with newer staging still runs full pytest.
       git(main, 'checkout', '-qb', 'topic/be-sync-staging', 'origin/staging~1');
-      commitFiles({ 'backend/service_new.py': 'VALUE = 1\n' }, 'branch backend change');
+      commitFiles({ 'backend/config.py': 'VALUE = 1\n' }, 'branch backend change');
       execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/topic/be-sync-staging'], {
         cwd: main, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       });
