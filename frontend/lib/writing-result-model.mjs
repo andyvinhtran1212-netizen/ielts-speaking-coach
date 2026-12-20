@@ -1,3 +1,4 @@
+import { parseReviewVocabEntry } from './review-vocab-save.mjs';
 import { countWords } from './writing-word-count.mjs';
 
 export const WRITING_TASK_LABELS = Object.freeze({
@@ -253,4 +254,63 @@ export function regradeStatusText(request) {
 export function selectWritingResultView(resultState, requestKey) {
   if (resultState?.key === requestKey && resultState.value) return resultState.value;
   return { kind: 'loading' };
+}
+
+const LEXICAL_ORIGINAL_FIELDS = ['originalWord', 'original', 'word', 'from'];
+const LEXICAL_UPGRADE_FIELDS = ['suggestedUpgrade', 'upgrade', 'suggestion', 'upgraded', 'to', 'improved'];
+
+function lexicalWordArray(value) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== 'object') return null;
+  if (Array.isArray(value.wordsToUpgrade)) return value.wordsToUpgrade;
+  if (Array.isArray(value.upgrades)) return value.upgrades;
+  if (Array.isArray(value.suggestions)) return value.suggestions;
+  return null;
+}
+
+/**
+ * Extract up to `limit` (default 8) deduplicated upgrade vocabulary entries
+ * round-robin from `lexicalAnalysis` for the Writing result save box.
+ * @param {unknown} lexicalValue
+ * @param {number} [limit=8]
+ * @returns {Array<{ entry: import('./review-vocab-save.mjs').ParsedReviewVocabEntry, original: string }>}
+ */
+export function writingUpgradeSaveRows(lexicalValue, limit = 8) {
+  const rawWords = lexicalWordArray(lexicalValue);
+  if (!Array.isArray(rawWords) || rawWords.length === 0 || limit <= 0) return [];
+
+  const items = [];
+  for (const item of rawWords) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const origRaw = LEXICAL_ORIGINAL_FIELDS.map((k) => item[k]).find((v) => typeof v === 'string' && v.trim());
+    const original = origRaw ? origRaw.trim() : '';
+    let candidates = [];
+    if (Array.isArray(item.suggestions) && item.suggestions.length > 0) {
+      candidates = item.suggestions;
+    } else {
+      const single = LEXICAL_UPGRADE_FIELDS.map((k) => item[k]).find((v) => typeof v === 'string' && v.trim());
+      if (single) candidates = [single];
+    }
+    if (candidates.length > 0) items.push({ original, candidates });
+  }
+
+  if (items.length === 0) return [];
+  const maxRounds = Math.max(...items.map((it) => it.candidates.length));
+  const rows = [];
+  const seen = new Set();
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    for (const item of items) {
+      if (rows.length >= limit) return rows;
+      const rawCandidate = item.candidates[round];
+      if (typeof rawCandidate !== 'string') continue;
+      const entry = parseReviewVocabEntry(rawCandidate);
+      if (!entry.headword) continue;
+      const dedupKey = entry.headword.toLowerCase();
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      rows.push({ entry, original: item.original });
+    }
+  }
+  return rows;
 }
