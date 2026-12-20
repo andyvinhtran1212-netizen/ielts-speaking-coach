@@ -10,10 +10,12 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useAdminProfile } from '@/components/admin-access-gate';
 import { Dialog, messageOf } from '@/components/admin-directory-ui';
 import { ExtendAccessForm } from '@/components/admin/extend-access-form';
+import { OnlineGrantForm } from '@/components/admin/online-grant-form';
 import { RevokeAccessForm } from '@/components/admin/revoke-access-form';
 import {
   actionableEntitlements,
   getUserAccess,
+  type AccessItemWire,
   type ActionableEntitlement,
   type EntitlementEventWire,
   type RevocableEntitlement,
@@ -26,6 +28,7 @@ import {
   unconfirmedExtendText,
   type UnconfirmedExtend,
 } from '@/lib/admin-extend-rule-model.mjs';
+import { loadHeldGrant, pendingGrant, pendingGrantText, saveHeldGrant, type PendingGrant, type ReadyGrant } from '@/lib/admin-online-grant-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -106,6 +109,37 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   const [entitlements, setEntitlements] = useState<ActionableEntitlement[] | null>(null);
   // ADMIN-EXTEND-BUYER-RULE-1 (D-379): extend/grant/revoke history, read with access.
   const [events, setEvents] = useState<EntitlementEventWire[]>([]);
+  // ADMIN-GRANT-ONLINE-COURSE-1 (D-382): the raw rows, to warn before a second grant of the same course.
+  const [accessItems, setAccessItems] = useState<AccessItemWire[]>([]);
+  const [granting, setGranting] = useState<string | null>(null);
+  // A grant whose outcome is unknown, for this learner: reopened with the same
+  // key until the server answers that key (granted or replay) or the admin
+  // deliberately drops it. An access read never ends it.
+  // Kept in sessionStorage per learner, so switching profile tabs (which
+  // unmounts this one) or reloading does not drop the key.
+  const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(() => {
+    const pending = userId && typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
+    return userId && pending ? { userId, pending } : null;
+  });
+  if (userId && (grantHeld?.userId ?? null) !== userId) {
+    const pending = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
+    if (pending || grantHeld) setGrantHeld(pending ? { userId, pending } : null);
+  }
+  const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
+  const holdGrant = (uid: string, ready: ReadyGrant) => {
+    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    const pending = stored && stored.ready.body.request_key === ready.body.request_key ? stored : pendingGrant(ready, accessItems);
+    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, pending);
+    if (userRef.current === uid) setGrantHeld({ userId: uid, pending });
+  };
+  // Only the request that is still held is released: a late answer to an
+  // earlier key (discarded since) leaves the newer hold alone.
+  const releaseGrant = (uid: string, requestKey: string) => {
+    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    if (!stored || stored.ready.body.request_key !== requestKey) return;
+    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, null);
+    if (userRef.current === uid) setGrantHeld((g) => (g && g.userId === uid && g.pending.ready.body.request_key === requestKey ? null : g));
+  };
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
   // (CR 7102582818): another learner closes them, and a late answer is ignored.
@@ -121,8 +155,9 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   userRef.current = userId;
   useEffect(() => {
     setExtending((e) => (e && e.userId !== userId ? null : e));
+    setGranting((g) => (g && g !== userId ? null : g));
     setRevoking((r) => (r && r.userId !== userId ? null : r));
-    setEntitlements(null); setEvents([]); setAccessError('');
+    setEntitlements(null); setEvents([]); setAccessItems([]); setAccessError('');
     if (!userId) return;
     let live = true;
     getUserAccess(userId)
@@ -131,6 +166,8 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         const nextEvents = Array.isArray(out.events) ? out.events : [];
         const nextEntitlements = actionableEntitlements(out.items);
         setEvents(nextEvents);
+        const nextItems = Array.isArray(out.items) ? out.items : [];
+        setAccessItems(nextItems);
         setEntitlements(nextEntitlements);
         setUnconfirmed((u) => {
           if (!u || u.userId !== userId) return null;
@@ -204,6 +241,24 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
               onClick={() => { if (account) open({ ctx, kind: 'role', userId: account.user_id, from: account.role, to: nextRole, name }); }}>Đổi vai trò</button>
           </div>
         )}
+      </section>
+
+      <section className="lp-block" aria-labelledby="lp-grant">
+        <h2 id="lp-grant">Cấp khoá</h2>
+        <p>Cấp quyền vào một khoá cho {name} (thay bước gõ lệnh trong Console). Mỗi lần cấp hỏi lại trước khi gửi.</p>
+        {!userId ? <p className="la-note">Người này chưa có tài khoản đăng nhập nên chưa cấp khoá được.</p>
+          : entitlements === null ? (accessError ? null : <p className="la-note" role="status">Đang đọc quyền học…</p>)
+            : (
+              <>
+                <button type="button" className="adm-btn-secondary" disabled={busy}
+                  onClick={() => setGranting(userId)}>Cấp khoá online</button>
+                {heldGrant ? (
+                  <p className="la-warning" role="status">{pendingGrantText(heldGrant, accessItems)}{' '}
+                    <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
+                  </p>
+                ) : null}
+              </>
+            )}
       </section>
 
       <section className="lp-block lp-danger" aria-labelledby="lp-danger">
@@ -304,6 +359,32 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
             if (!mounted.current || userRef.current !== extending.userId) return;
             setAccessTick((n) => n + 1);
             await onChanged({ kind: 'success', text: bannerText });
+          }}
+        />
+      ) : null}
+
+      {granting && granting === userId ? (
+        <OnlineGrantForm
+          userId={granting}
+          learnerName={name}
+          accessItems={accessItems}
+          resume={heldGrant?.ready ?? null}
+          onHold={holdGrant}
+          onRelease={releaseGrant}
+          onDiscard={() => {
+            if (heldGrant) releaseGrant(granting, heldGrant.ready.body.request_key);
+            setGranting(null);
+            if (mounted.current) setAccessTick((n) => n + 1);
+          }}
+          onClose={(sent) => {
+            setGranting(null);
+            // A request went out (granted, refused or lost): read access again
+            // before the button is offered for a new dialog and a new key.
+            if (sent && mounted.current && userRef.current === granting) setAccessTick((n) => n + 1);
+          }}
+          onGranted={async (text) => {
+            if (!mounted.current || userRef.current !== granting) return;
+            await onChanged({ kind: 'success', text });
           }}
         />
       ) : null}
