@@ -41,6 +41,7 @@ import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
+from services.srs import due_cutoff
 from urllib.parse import urlencode
 
 from config import settings
@@ -632,12 +633,12 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
 
     due_count = 0
     try:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        cutoff_iso = due_cutoff().isoformat()
         due_res = (
             sb.table("flashcard_reviews")
             .select("id", count="exact")
             .eq("user_id", user_id)
-            .lte("next_review_at", now_iso)
+            .lte("next_review_at", cutoff_iso)
             .limit(1)
             .execute()
         )
