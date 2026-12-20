@@ -353,16 +353,24 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           history={extendHistory(events, extending.entitlementId)}
           unconfirmed={pendingById[extending.entitlementId] ?? null}
           onClose={() => setExtending(null)}
-          onHold={(entitlementId, days) => {
+          onHold={(entitlementId, days, token) => {
             // No request key on the route: hold against the state the dialog was
-            // opened on (an older hold for the same entitlement is kept, stricter).
+            // opened on. An older hold for the same entitlement keeps its
+            // baseline (stricter) and now belongs to this send.
             const uid = extending.userId;
             const byId = { ...loadUnconfirmedExtends(storage(), uid) };
-            if (days === null) delete byId[entitlementId];
-            else if (!byId[entitlementId]) {
-              byId[entitlementId] = unconfirmedExtend({ entitlementId, days,
+            byId[entitlementId] = byId[entitlementId]
+              ? { ...byId[entitlementId], days, token }
+              : unconfirmedExtend({ entitlementId, days, token,
                 history: extendHistory(events, entitlementId), expiresAt: extending.expiresAt });
-            }
+            putUnconfirmed(uid, byId);
+          }}
+          onRelease={(entitlementId, token) => {
+            // Only the send that holds it now releases it.
+            const uid = extending.userId;
+            const byId = { ...loadUnconfirmedExtends(storage(), uid) };
+            if (byId[entitlementId]?.token !== token) return;
+            delete byId[entitlementId];
             putUnconfirmed(uid, byId);
           }}
           onUncertain={async (errorText) => {

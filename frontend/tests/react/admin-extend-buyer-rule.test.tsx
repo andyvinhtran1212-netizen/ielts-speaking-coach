@@ -234,6 +234,43 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     await waitFor(() => expect(within(again).queryByText(/vừa gửi chưa rõ kết quả/)).toBeNull());
   });
 
+  it('a late answer to an earlier send does not release the hold taken by a later send', async () => {
+    const first = render(<AdminLearnerProfile learnerRef={U} />);
+    let zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    fireEvent.click(await within(zone).findByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    let answerA!: (value: unknown) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { answerA = resolve; }));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), { target: { value: 'Lần A' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    // Back on the tab, still unconfirmed: the admin ticks and sends B, whose answer is lost.
+    const second = render(<AdminLearnerProfile learnerRef={U} />);
+    zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    await within(zone).findByText(/vừa gửi chưa rõ kết quả/);
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    fireEvent.click(within(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).getByRole('checkbox'));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), { target: { value: 'Lần B' } });
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Gia hạn quyền' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+
+    // A's late confirmation arrives; the admin leaves the tab and comes back (access still unchanged).
+    answerA({ status: 'extended', entitlement: { id: E_ONLINE, expires_at: '2027-02-13T10:00:00Z', credits_expire_at: '2027-02-13T10:00:00Z' } });
+    await new Promise((r) => setTimeout(r, 0));
+    second.unmount();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    expect(await within(zone).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect((within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('a 4xx refusal releases the hold and keeps the dialog', async () => {
     const { dialog, reason, submit, zone } = await openDialog();
     api.post.mockRejectedValueOnce(Object.assign(new Error('Quyền học đã bị thu hồi.'), { status: 409, code: 'entitlement_revoked' }));

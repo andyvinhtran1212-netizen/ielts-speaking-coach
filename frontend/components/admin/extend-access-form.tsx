@@ -25,7 +25,7 @@ import {
   extendResultText,
   validateExtend,
 } from '@/lib/admin-practice-grant-model.mjs';
-import { postEntitlementExtend } from '@/lib/admin-practice-grant-api';
+import { newRequestKey, postEntitlementExtend } from '@/lib/admin-practice-grant-api';
 import {
   UNCONFIRMED_CONFIRM_LABEL,
   extendCreditNote,
@@ -63,12 +63,14 @@ type Props = {
    * Without it the error stays in the dialog as before.
    */
   onUncertain?: (errorText: string, days: number) => Promise<void> | void;
+  /** Called just before the request is sent: hold the entitlement as unconfirmed for this send. */
+  onHold?: (entitlementId: string, days: number, token: string) => void;
   /**
-   * Called with the days just before the request is sent (hold the entitlement
-   * as unconfirmed), and with null once the server confirmed the extension or
-   * refused it with a 4xx (release it). Called even after the dialog unmounted.
+   * Called once the server confirmed this send or refused it with a 4xx, even
+   * after the dialog unmounted. Release only if the hold still belongs to this
+   * send: a late answer must not clear a hold taken by a later send.
    */
-  onHold?: (entitlementId: string, days: number | null) => void;
+  onRelease?: (entitlementId: string, token: string) => void;
   /** Called after the server confirmed the extension; the caller refetches. */
   onExtended?: (bannerText: string) => Promise<void> | void;
 };
@@ -85,6 +87,7 @@ export function ExtendAccessForm({
   onClose,
   onUncertain,
   onHold,
+  onRelease,
   onExtended,
 }: Props) {
   const defaultDays = extendDefaultDays(kind);
@@ -124,10 +127,11 @@ export function ExtendAccessForm({
     }
     setBusy(true);
     setError(null);
-    onHold?.(entitlementId, check.body.days);
+    const token = newRequestKey();
+    onHold?.(entitlementId, check.body.days, token);
     try {
       const out = await postEntitlementExtend(entitlementId, check.body);
-      if (out && out.status === 'extended' && out.entitlement) onHold?.(entitlementId, null);
+      if (out && out.status === 'extended' && out.entitlement) onRelease?.(entitlementId, token);
       if (!out || out.status !== 'extended' || !out.entitlement) {
         const text = 'Chưa nhận được xác nhận gia hạn từ máy chủ. Tải lại trang để kiểm tra.';
         if (onUncertain) {
@@ -143,7 +147,7 @@ export function ExtendAccessForm({
       if (mountedRef.current) onClose();
     } catch (caught) {
       // A 4xx refusal extended nothing; anything else may still commit.
-      if (refusedByServer(caught)) onHold?.(entitlementId, null);
+      if (refusedByServer(caught)) onRelease?.(entitlementId, token);
       if (onUncertain && !refusedByServer(caught)) {
         // The request may have committed: read access again before any retry.
         const why = learnerErrorMessage(caught) ?? extendErrorText(caught);
