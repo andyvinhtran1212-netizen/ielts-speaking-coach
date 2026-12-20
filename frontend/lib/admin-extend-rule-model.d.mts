@@ -22,3 +22,6 @@ export declare function reconcileExtend(
   now: { history: ExtendHistory | null | undefined; expiresAt: string | null | undefined },
 ): 'landed' | 'unconfirmed';
 export declare function unconfirmedExtendText(pending: UnconfirmedExtend | null | undefined): string;
+type UnconfirmedStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export declare function loadUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined): Record<string, UnconfirmedExtend>;
+export declare function saveUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined, byId: Record<string, UnconfirmedExtend> | null): void;

@@ -24,6 +24,8 @@ import {
   extendCountText,
   extendHistory,
   reconcileExtend,
+  loadUnconfirmedExtends,
+  saveUnconfirmedExtends,
   unconfirmedExtend,
   unconfirmedExtendText,
   type UnconfirmedExtend,
@@ -139,13 +141,23 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string; kind: string | null; carryBalance: number; expiresAt: string | null }) | null>(null);
   const [revoking, setRevoking] = useState<(RevocableEntitlement & { userId: string }) | null>(null);
   const [accessTick, setAccessTick] = useState(0);
-  // Extensions whose answer was lost, per entitlement, for this learner only.
-  // Kept until an access read shows the write landed: a read that still shows
-  // the old state may simply have run before the first write committed.
-  const [unconfirmed, setUnconfirmed] = useState<{ userId: string; byId: Record<string, UnconfirmedExtend> } | null>(null);
+  // Extensions whose answer is not known, per entitlement, for this learner
+  // only. Held just before the send and kept until the server confirms, a 4xx
+  // refuses, or an access read shows the write landed: a read that still shows
+  // the old state may simply have run before the first write committed. Kept in
+  // sessionStorage so a profile-tab switch (which unmounts this tab) or a
+  // reload does not drop them.
+  const storage = () => (typeof window !== 'undefined' ? window.sessionStorage : null);
+  const [unconfirmed, setUnconfirmed] = useState<{ userId: string; byId: Record<string, UnconfirmedExtend> } | null>(
+    () => (userId ? { userId, byId: loadUnconfirmedExtends(storage(), userId) } : null));
+  if (userId && unconfirmed?.userId !== userId) setUnconfirmed({ userId, byId: loadUnconfirmedExtends(storage(), userId) });
   const pendingById = unconfirmed && unconfirmed.userId === userId ? unconfirmed.byId : {};
   const userRef = useRef(userId);
   userRef.current = userId;
+  const putUnconfirmed = (uid: string, byId: Record<string, UnconfirmedExtend>) => {
+    saveUnconfirmedExtends(storage(), uid, byId);
+    if (userRef.current === uid) setUnconfirmed({ userId: uid, byId });
+  };
   useEffect(() => {
     setExtending((e) => (e && e.userId !== userId ? null : e));
     setGranting((g) => (g && g !== userId ? null : g));
@@ -162,16 +174,14 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         const nextItems = Array.isArray(out.items) ? out.items : [];
         setAccessItems(nextItems);
         setEntitlements(nextEntitlements);
-        setUnconfirmed((u) => {
-          if (!u || u.userId !== userId) return null;
-          const byId: Record<string, UnconfirmedExtend> = {};
-          for (const [id, pending] of Object.entries(u.byId)) {
-            const now = nextEntitlements.find((e) => e.entitlementId === id);
-            const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null });
-            if (state === 'unconfirmed') byId[id] = pending;
-          }
-          return Object.keys(byId).length ? { userId, byId } : null;
-        });
+        const held = loadUnconfirmedExtends(storage(), userId);
+        const byId: Record<string, UnconfirmedExtend> = {};
+        for (const [id, pending] of Object.entries(held)) {
+          const now = nextEntitlements.find((e) => e.entitlementId === id);
+          const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null });
+          if (state === 'unconfirmed') byId[id] = pending;
+        }
+        putUnconfirmed(userId, byId);
       })
       .catch((caught) => {
         if (!live) return;
@@ -336,15 +346,22 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           history={extendHistory(events, extending.entitlementId)}
           unconfirmed={pendingById[extending.entitlementId] ?? null}
           onClose={() => setExtending(null)}
-          onUncertain={async (errorText, days) => {
+          onHold={(entitlementId, days) => {
+            // No request key on the route: hold against the state the dialog was
+            // opened on (an older hold for the same entitlement is kept, stricter).
+            const uid = extending.userId;
+            const byId = { ...loadUnconfirmedExtends(storage(), uid) };
+            if (days === null) delete byId[entitlementId];
+            else if (!byId[entitlementId]) {
+              byId[entitlementId] = unconfirmedExtend({ entitlementId, days,
+                history: extendHistory(events, entitlementId), expiresAt: extending.expiresAt });
+            }
+            putUnconfirmed(uid, byId);
+          }}
+          onUncertain={async (errorText) => {
             if (!mounted.current || userRef.current !== extending.userId) return;
-            // No request key on the route: hold the entitlement as unconfirmed
-            // against the state the dialog was opened on, and read access again
-            // (the buttons wait for it). Only a read that shows the write clears it.
-            const pending = unconfirmedExtend({ entitlementId: extending.entitlementId, days,
-              history: extendHistory(events, extending.entitlementId), expiresAt: extending.expiresAt });
-            setUnconfirmed((u) => ({ userId: extending.userId,
-              byId: { ...(u && u.userId === extending.userId ? u.byId : {}), [pending.entitlementId]: pending } }));
+            // Read access again (the buttons wait for it); the hold stays until a
+            // read shows the write landed.
             setAccessTick((n) => n + 1);
             await onChanged({ kind: 'error', text: errorText });
           }}

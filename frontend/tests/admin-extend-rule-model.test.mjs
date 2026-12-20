@@ -11,7 +11,9 @@ import {
   extendDefaultDays,
   extendHistory,
   extendRuleWarnings,
+  loadUnconfirmedExtends,
   reconcileExtend,
+  saveUnconfirmedExtends,
   unconfirmedExtend,
   unconfirmedExtendText,
 } from '../lib/admin-extend-rule-model.mjs';
@@ -141,5 +143,33 @@ describe('an extension whose answer was lost', () => {
     assert.match(text, /^Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả: máy chủ có thể vẫn đang ghi/);
     assert.match(text, /chỉ gia hạn lại khi chắc lần trước không được ghi\.$/);
     assert.match(unconfirmedExtendText(unconfirmedExtend({ entitlementId: E1, days: null, history: null, expiresAt: null })), /^Lần gia hạn vừa gửi chưa rõ/);
+  });
+});
+
+describe('unconfirmed extension storage', () => {
+  const memory = () => {
+    const map = new Map();
+    return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+  };
+  const pending = unconfirmedExtend({ entitlementId: E1, days: 14, history: { count: 0 }, expiresAt: '2027-01-30T10:00:00Z' });
+
+  test('round-trips per learner; an empty map removes the entry', () => {
+    const storage = memory();
+    saveUnconfirmedExtends(storage, 'u1', { [E1]: pending });
+    assert.deepEqual(loadUnconfirmedExtends(storage, 'u1'), { [E1]: pending });
+    assert.deepEqual(loadUnconfirmedExtends(storage, 'u2'), {});
+    saveUnconfirmedExtends(storage, 'u1', {});
+    assert.equal(storage.getItem('aver:admin-extend-unconfirmed:u1'), null);
+  });
+
+  test('broken JSON, mismatched ids and a failing storage read as nothing held', () => {
+    const storage = memory();
+    storage.setItem('aver:admin-extend-unconfirmed:u1', '{oops');
+    assert.deepEqual(loadUnconfirmedExtends(storage, 'u1'), {});
+    storage.setItem('aver:admin-extend-unconfirmed:u1', JSON.stringify({ [E2]: pending, [E1]: pending }));
+    assert.deepEqual(Object.keys(loadUnconfirmedExtends(storage, 'u1')), [E1]);
+    const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); }, removeItem() {} };
+    assert.deepEqual(loadUnconfirmedExtends(throwing, 'u1'), {});
+    assert.doesNotThrow(() => saveUnconfirmedExtends(throwing, 'u1', { [E1]: pending }));
   });
 });
