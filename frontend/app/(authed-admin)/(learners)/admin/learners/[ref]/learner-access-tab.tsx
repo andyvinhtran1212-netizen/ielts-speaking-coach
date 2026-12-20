@@ -28,7 +28,7 @@ import {
   unconfirmedExtendText,
   type UnconfirmedExtend,
 } from '@/lib/admin-extend-rule-model.mjs';
-import { pendingGrant, pendingGrantText, reconcileGrant, type PendingGrant } from '@/lib/admin-online-grant-model.mjs';
+import { pendingGrant, pendingGrantText, type PendingGrant } from '@/lib/admin-online-grant-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -113,7 +113,8 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   const [accessItems, setAccessItems] = useState<AccessItemWire[]>([]);
   const [granting, setGranting] = useState<string | null>(null);
   // A grant whose outcome is unknown, for this learner: reopened with the same
-  // key until a read shows one more active entitlement of that course.
+  // key until the server answers that key (granted or replay) or the admin
+  // deliberately drops it. An access read never ends it.
   const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(null);
   const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
   const [accessError, setAccessError] = useState('');
@@ -144,7 +145,6 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         setEvents(nextEvents);
         const nextItems = Array.isArray(out.items) ? out.items : [];
         setAccessItems(nextItems);
-        setGrantHeld((g) => (g && g.userId === userId && reconcileGrant(g.pending, nextItems) === 'pending' ? g : null));
         setEntitlements(nextEntitlements);
         setUnconfirmed((u) => {
           if (!u || u.userId !== userId) return null;
@@ -230,7 +230,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
                 <button type="button" className="adm-btn-secondary" disabled={busy}
                   onClick={() => setGranting(userId)}>Cấp khoá online</button>
                 {heldGrant ? (
-                  <p className="la-warning" role="status">{pendingGrantText(heldGrant)}{' '}
+                  <p className="la-warning" role="status">{pendingGrantText(heldGrant, accessItems)}{' '}
                     <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
                   </p>
                 ) : null}

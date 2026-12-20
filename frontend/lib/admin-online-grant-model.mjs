@@ -191,20 +191,29 @@ export const DISCARD_GRANT_CONFIRM_LABEL = 'Tôi đã kiểm tra lại: yêu c�
 /**
  * A send whose outcome is still unknown (lost answer, 5xx, MFA not done). The
  * tab keeps it, with the same key and body, so the next "Cấp khoá online"
- * reopens it locked instead of a new dialog with a new key: a read that still
- * shows no new entitlement may have run before the first write committed.
+ * reopens it locked instead of a new dialog with a new key. Only the server's
+ * answer to that exact key (granted or replay) or a deliberate discard ends it:
+ * an access read proves nothing about this request, since it may run before the
+ * write commits, or show another grant of the same course.
  */
 export function pendingGrant(ready, accessItems) {
   return { ready, baseline: activeSameProduct(accessItems, ready?.product) };
 }
 
-/** 'landed' once a read shows one more active entitlement of that course; otherwise 'pending'. */
-export function reconcileGrant(pending, accessItems) {
-  if (!pending) return 'landed';
-  return activeSameProduct(accessItems, pending.ready?.product) > pending.baseline ? 'landed' : 'pending';
+/**
+ * True when a read shows more active entitlements of that course than when the
+ * request was held. Only a hint for the notice: it may be this request or
+ * another grant, so it never ends the hold.
+ */
+export function grantMaybeLanded(pending, accessItems) {
+  if (!pending) return false;
+  return activeSameProduct(accessItems, pending.ready?.product) > pending.baseline;
 }
 
-export function pendingGrantText(pending) {
+export function pendingGrantText(pending, accessItems = null) {
   const title = pending?.ready?.product?.title || 'khoá';
-  return `Yêu cầu cấp “${title}” chưa rõ kết quả. Bấm Cấp khoá online để gửi lại đúng yêu cầu đó (không cấp trùng), hoặc Kiểm tra lại sau ít phút.`;
+  const hint = grantMaybeLanded(pending, accessItems)
+    ? ' Đã thấy thêm một quyền của khoá này, nhưng chưa chắc là của yêu cầu đó.'
+    : '';
+  return `Yêu cầu cấp “${title}” chưa rõ kết quả.${hint} Bấm Cấp khoá online rồi Gửi lại để máy chủ xác nhận đúng yêu cầu đó (cùng mã, không cấp trùng).`;
 }

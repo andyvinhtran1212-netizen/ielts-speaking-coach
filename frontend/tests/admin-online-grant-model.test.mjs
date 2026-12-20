@@ -15,7 +15,7 @@ import {
   validateOnlineGrant,
   pendingGrant,
   pendingGrantText,
-  reconcileGrant,
+  grantMaybeLanded,
 } from '../lib/admin-online-grant-model.mjs';
 
 const UID = '10000000-0000-4000-8000-000000000001';
@@ -188,15 +188,18 @@ describe('a grant whose outcome is unknown', () => {
     assert.equal(pendingGrant(ready, held).ready.body.request_key, KEY);
   });
 
-  test('a read with nothing new keeps it; one more active entitlement of that course clears it', () => {
+  test('another active entitlement of that course is only a hint, never proof for this request', () => {
     const pending = pendingGrant(ready, []);
-    assert.equal(reconcileGrant(pending, []), 'pending');
-    assert.equal(reconcileGrant(pending, [{ entitlement_id: 'e9', product_slug: 'lop-toi', state: 'active' }]), 'pending');
-    assert.equal(reconcileGrant(pending, held), 'landed');
-    assert.equal(reconcileGrant(pendingGrant(ready, held), held), 'pending');
+    assert.equal(grantMaybeLanded(pending, []), false);
+    assert.equal(grantMaybeLanded(pending, [{ entitlement_id: 'e9', product_slug: 'lop-toi', state: 'active' }]), false);
+    assert.equal(grantMaybeLanded(pending, held), true);
+    assert.equal(grantMaybeLanded(pendingGrant(ready, held), held), false);
   });
 
-  test('the tab notice names the course and the no-duplicate resend', () => {
-    assert.match(pendingGrantText(pendingGrant(ready, [])), /^Yêu cầu cấp “IELTS 6\.5” chưa rõ kết quả\. Bấm Cấp khoá online để gửi lại đúng yêu cầu đó \(không cấp trùng\)/);
+  test('the tab notice names the course and asks for a same-key resend; the hint never says it landed', () => {
+    const pending = pendingGrant(ready, []);
+    assert.equal(pendingGrantText(pending, []),
+      'Yêu cầu cấp “IELTS 6.5” chưa rõ kết quả. Bấm Cấp khoá online rồi Gửi lại để máy chủ xác nhận đúng yêu cầu đó (cùng mã, không cấp trùng).');
+    assert.match(pendingGrantText(pending, held), /Đã thấy thêm một quyền của khoá này, nhưng chưa chắc là của yêu cầu đó\./);
   });
 });
