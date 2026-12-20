@@ -32,6 +32,11 @@ import {
   analysisFormValues,
   applyAnalysisFormEdit,
   ANALYSIS_FORM_SECTIONS,
+  TRAJECTORY_TEXT_LOCK_MESSAGE,
+  TRAJECTORY_DRAFT_DISCARD_WARNING,
+  restoreTrajectoryText,
+  trajectoryTextEdited,
+  trajectoryTextLocked,
   canEditMistakeCards,
   classifyInstructorReview,
   collectAnalysisCards,
@@ -504,6 +509,8 @@ function AnalysisFormEditor({
   onCancel,
   onSwitchJson,
   onDirtyChange,
+  locked = false,
+  lockedTexts,
 }: {
   sectionKey: string;
   value: unknown;
@@ -511,6 +518,8 @@ function AnalysisFormEditor({
   onCancel: () => void;
   onSwitchJson: (current: unknown) => void;
   onDirtyChange: (dirty: boolean) => void;
+  locked?: boolean;
+  lockedTexts?: Record<string, unknown>;
 }) {
   const config = ANALYSIS_FORM_SECTIONS[sectionKey as keyof typeof ANALYSIS_FORM_SECTIONS];
   const fields = analysisFormFields(sectionKey, value) as AnalysisFormField[];
@@ -522,8 +531,17 @@ function AnalysisFormEditor({
     fields.filter((field) => field.kind === 'list').map((field) => [field.key, toListRows(initial[field.key])]),
   ));
   const [error, setError] = useState('');
+  // WR-GRADE-TRAJECTORY-TEXT-1: while locked, the boxes show the server-loaded
+  // text (the server rewrites it from the new band on save), take no input and
+  // change nothing; "Sửa JSON" is not offered either.
+  const sentTexts = locked
+    ? Object.fromEntries(Object.keys(texts).map((key) => [key, String(initial[key] ?? '')]))
+    : texts;
+  const shownTexts = locked
+    ? Object.fromEntries(Object.keys(texts).map((key) => [key, String((lockedTexts ?? initial)[key] ?? '')]))
+    : texts;
   const patch = (): Record<string, string | string[]> => ({
-    ...texts,
+    ...sentTexts,
     ...Object.fromEntries(Object.entries(lists).map(([key, rows]) => [key, rows.filter((row) => !row.removed).map((row) => row.text)])),
   });
   const dirty = JSON.stringify(patch()) !== JSON.stringify(Object.fromEntries(fields.map((field) => [field.key, initial[field.key]])))
@@ -545,9 +563,10 @@ function AnalysisFormEditor({
     <>
       <div className="mistake-edit-toolbar">
         <span className="mistake-edit-count">Sửa từng ô; số liệu chỉ xem</span>
-        <button type="button" className="mistake-json-link" onClick={() => { const resolved = resolve(); if (resolved) onSwitchJson(resolved.next); }}>Sửa JSON</button>
+        {locked ? null : <button type="button" className="mistake-json-link" onClick={() => { const resolved = resolve(); if (resolved) onSwitchJson(resolved.next); }}>Sửa JSON</button>}
       </div>
       <div className="mistake-edit-fields analysis-form-fields">
+        {locked ? <p className="aw-subtitle text-xs" role="status">{TRAJECTORY_TEXT_LOCK_MESSAGE}</p> : null}
         {fields.map((field) => (field.kind === 'list' ? (
           <fieldset className="mistake-edit-field analysis-form-list" key={field.key}>
             <legend>{field.label}</legend>
@@ -577,7 +596,8 @@ function AnalysisFormEditor({
             <span>{field.label}</span>
             <textarea
               rows={3}
-              value={texts[field.key] ?? ''}
+              disabled={locked}
+              value={shownTexts[field.key] ?? ''}
               onChange={(event) => {
                 const next = event.target.value;
                 setError('');
@@ -633,6 +653,10 @@ function FeedbackSection({
   onSaveAnalysisCards,
   onSwitchAnalysisJson,
   onAnalysisDirtyChange,
+  analysisLocked = false,
+  analysisLockedTexts,
+  trajectoryDraftDiscarded = false,
+  onRestoreTrajectory,
 }: {
   section: any;
   value: unknown;
@@ -665,6 +689,10 @@ function FeedbackSection({
   onSaveAnalysisCards: (next: unknown) => void;
   onSwitchAnalysisJson: (current: unknown) => void;
   onAnalysisDirtyChange: (dirty: boolean) => void;
+  analysisLocked?: boolean;
+  analysisLockedTexts?: Record<string, unknown>;
+  trajectoryDraftDiscarded?: boolean;
+  onRestoreTrajectory?: () => void;
 }) {
   const isCardMistakes = section.key === 'mistakes' && canEditMistakeCards(value);
   const analysisKind = analysisEditorKind(section.key, value);
@@ -704,6 +732,12 @@ function FeedbackSection({
           </div>
         </div>
       ) : null}
+      {trajectoryDraftDiscarded ? (
+        <div className="aw-alert aw-alert--warn" role="alert">
+          <p>{TRAJECTORY_DRAFT_DISCARD_WARNING}</p>
+          <button type="button" className="btn" onClick={onRestoreTrajectory}>Bỏ phần sửa chữ</button>
+        </div>
+      ) : null}
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
         <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
@@ -715,6 +749,8 @@ function FeedbackSection({
               onCancel={onCancel}
               onSwitchJson={onSwitchAnalysisJson}
               onDirtyChange={onAnalysisDirtyChange}
+              locked={analysisLocked}
+              lockedTexts={analysisLockedTexts}
             />
           ) : showAnalysisCards ? (
             <AnalysisCardsEditor
@@ -1250,6 +1286,10 @@ export function AdminWritingGradeBehavior({
   const saveAll = useCallback(async () => {
     if (!workspace || workspace.saveState || mutationRef.current.has('save') || mutationRef.current.has('reload')) return false;
     if (blockOnPendingAnalysisCards()) return false;
+    const loadedFeedback = workspace.detail.feedback?.feedback_json;
+    if (trajectoryTextLocked(workspace.feedback, loadedFeedback) && trajectoryTextEdited(workspace.feedback, loadedFeedback)) {
+      setMessage('warn', TRAJECTORY_DRAFT_DISCARD_WARNING); return false;
+    }
     const reviewKind = workspace.instructor.kind;
     const instructorWritable = reviewKind === 'missing' || reviewKind === 'mine';
     if (!adminGradeActionState(workspace.detail.status).canSave || !instructorWritable) {
@@ -1541,6 +1581,18 @@ export function AdminWritingGradeBehavior({
   const saveDraft = (section: any) => {
     const parsed = parseAdminGradeDraft(editRaw, Boolean(section.string));
     if (!parsed.ok) { setEditError(parsed.error || 'JSON không hợp lệ.'); return; }
+    if (section.key === 'trajectory') {
+      // The band-change lock holds in JSON too: new text in trend_explanation /
+      // next_target would be rewritten by the server, so it is refused.
+      const loadedFeedback = detail.feedback?.feedback_json;
+      const nextFeedback = { ...feedback, [sectionKeyMap[section.key]]: parsed.value };
+      if (trajectoryTextLocked(nextFeedback, loadedFeedback)
+        && trajectoryTextEdited(nextFeedback, feedback)
+        && trajectoryTextEdited(nextFeedback, loadedFeedback)) {
+        setEditError(`${TRAJECTORY_TEXT_LOCK_MESSAGE} Không đổi được trend_explanation / next_target khi band đã đổi.`);
+        return;
+      }
+    }
     updateWorkspace((current) => ({ ...current, dirty: true, feedback: { ...current.feedback, [sectionKeyMap[section.key]]: parsed.value } }));
     closeMistakeEditor();
   };
@@ -1748,6 +1800,9 @@ export function AdminWritingGradeBehavior({
     : editing !== null
       && (editing in ANALYSIS_CARD_SECTIONS || editing in ANALYSIS_FORM_SECTIONS)
       && editRaw !== editInitialRaw;
+  const trajectoryLocked = trajectoryTextLocked(feedback, detail.feedback?.feedback_json);
+  const trajectoryDraftDiscarded = trajectoryLocked && trajectoryTextEdited(feedback, detail.feedback?.feedback_json);
+  const loadedTrajectory = (detail.feedback?.feedback_json as any)?.bandTrajectoryAnalysis;
   analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
   const hasOpenTextEdit =
     editing !== null
@@ -1921,6 +1976,13 @@ export function AdminWritingGradeBehavior({
                 onSaveAnalysisCards={(next) => saveAnalysisCardsDraft(section, next)}
                 onSwitchAnalysisJson={switchAnalysisToJson}
                 onAnalysisDirtyChange={setAnalysisCardsDirty}
+                analysisLocked={section.key === 'trajectory' && trajectoryLocked}
+                analysisLockedTexts={section.key === 'trajectory' && loadedTrajectory && typeof loadedTrajectory === 'object' ? loadedTrajectory : {}}
+                trajectoryDraftDiscarded={section.key === 'trajectory' && trajectoryDraftDiscarded}
+                onRestoreTrajectory={() => updateWorkspace((current) => ({
+                  ...current,
+                  feedback: restoreTrajectoryText(current.feedback, current.detail.feedback?.feedback_json) as typeof current.feedback,
+                }))}
               />
             ))}
           </div>) : (
