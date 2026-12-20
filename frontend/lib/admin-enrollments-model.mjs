@@ -711,3 +711,109 @@ export function openAlertLines(counts) {
     failed: false,
   };
 }
+
+// ADMIN-ORDERS-7DAY-CARD-1 (D-337): 4-block read-only summary for the VN
+// rolling window returned in `counts.window_summary`. Channel attribution is
+// intentionally omitted until H10 / item 280 exists.
+function shortVnDay(isoDay) {
+  if (typeof isoDay !== 'string') return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
+  return m ? `${m[3]}/${m[2]}` : isoDay;
+}
+
+function formatHours(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  return `${value.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} giờ`;
+}
+
+export function buildSevenDayCardView(counts) {
+  const raw = counts?.window_summary;
+  if (!raw || typeof raw !== 'object') return null;
+  const days = typeof raw.days === 'number' && raw.days > 0 ? raw.days : 7;
+  const startLabel = shortVnDay(raw.start_day);
+  const endLabel = shortVnDay(raw.end_day);
+  const windowLabel = startLabel && endLabel
+    ? `${startLabel}–${endLabel} (giờ VN, ${days} ngày)`
+    : `${days} ngày gần nhất (giờ VN)`;
+
+  const byCourse = raw.by_course_error === true
+    ? { kind: 'error', text: 'Không tải được số đơn theo khoá.' }
+    : Array.isArray(raw.by_course)
+      ? {
+          kind: 'ready',
+          rows: raw.by_course.filter((r) => r && typeof r.product_title === 'string' && typeof r.count === 'number'),
+        }
+      : { kind: 'error', text: 'Không tải được số đơn theo khoá.' };
+
+  let funnel;
+  if (raw.funnel_error === true || !raw.funnel || typeof raw.funnel !== 'object') {
+    funnel = { kind: 'error', text: 'Không tải được phễu đơn.' };
+  } else {
+    const f = raw.funnel;
+    const reportedParts = [
+      `${f.reported} đã báo chuyển`,
+      f.late_reported > 0 ? `(gồm ${f.late_reported} báo muộn)` : null,
+    ].filter(Boolean).join(' ');
+    const confirmedParts = [
+      `${f.confirmed} đã xác nhận`,
+      f.confirmed_after_expire > 0 ? `(gồm ${f.confirmed_after_expire} xác nhận đơn hết hạn)` : null,
+    ].filter(Boolean).join(' ');
+    const moneyParts = [
+      `Đã nhận: ${formatAdminVnd(f.received_vnd_sum)}`,
+      f.received_missing > 0 ? `(${f.received_missing} đơn chưa ghi số tiền thực nhận)` : null,
+    ].filter(Boolean).join(' ');
+    const priorLine = f.confirmed_from_prior_error === true
+      ? 'Không tải được số đơn tạo trước được xác nhận trong cửa sổ.'
+      : typeof f.confirmed_from_prior === 'number'
+        ? `Xác nhận trong ${days} ngày (đơn tạo trước): ${f.confirmed_from_prior}`
+        : null;
+    funnel = {
+      kind: 'ready',
+      primaryLine: `${f.created} tạo → ${reportedParts} → ${confirmedParts}`,
+      otherLine: `Hết hạn: ${f.expired} · Huỷ: ${f.cancelled}`,
+      moneyLine: moneyParts,
+      priorLine,
+    };
+  }
+
+  let waitTime;
+  if (raw.wait_time_error === true || !raw.wait_time || typeof raw.wait_time !== 'object') {
+    waitTime = { kind: 'error', text: 'Không tải được thời gian chờ xác nhận.' };
+  } else {
+    const w = raw.wait_time;
+    waitTime = {
+      kind: 'ready',
+      statsLine: w.count > 0
+        ? `Trung vị: ${formatHours(w.median_hours)} · Lâu nhất: ${formatHours(w.max_hours)} · Quá 12 giờ: ${w.over_12h} đơn`
+        : 'Chưa có đơn báo chuyển lần đầu trong cửa sổ.',
+      countLine: `Tổng: ${w.count} đơn (đang mở: ${w.open_count})`,
+      definition: 'Tính theo giờ lịch từ lần báo chuyển đầu tiên (event report_transfer đầu tiên) trong cửa sổ đến lúc xác nhận, hoặc đến hiện tại nếu đơn còn mở.',
+    };
+  }
+
+  let learningStart;
+  if (raw.learning_start_error === true || !raw.learning_start || typeof raw.learning_start !== 'object') {
+    learningStart = { kind: 'error', text: 'Không tải được số người mua đã bắt đầu học.' };
+  } else {
+    const l = raw.learning_start;
+    learningStart = {
+      kind: 'ready',
+      primaryLine: `${l.started}/${l.buyers} người mua đã mở hoặc hoàn thành bài học`,
+      noteLine: l.without_lessons > 0
+        ? `${l.without_lessons} người mua khoá chưa có bài học đã đăng.`
+        : null,
+    };
+  }
+
+  return {
+    title: `${days} ngày qua`,
+    windowLabel,
+    byCourse,
+    funnel,
+    waitTime,
+    learningStart,
+    channelsNote: typeof raw.channels_note === 'string' && raw.channels_note.trim()
+      ? `Kênh: ${raw.channels_note}`
+      : 'Kênh: chưa có sự kiện, chờ H10/mục 280.',
+  };
+}

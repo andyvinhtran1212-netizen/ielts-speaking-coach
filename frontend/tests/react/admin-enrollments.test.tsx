@@ -2954,3 +2954,123 @@ describe('AdminEnrollments config strips', () => {
     expect(view.container.querySelector('[data-config-strip="email"]')).not.toBeNull();
   });
 });
+
+describe('ADMIN-ORDERS-7DAY-CARD-1 (D-337)', () => {
+  it('renders all 4 blocks, wait-time definition, channels note, and isolated block errors', async () => {
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 2,
+          expired: 1,
+          cancelled: 1,
+          expired_late_reported: 1,
+          window_summary: {
+            days: 7,
+            start_day: '2026-12-15',
+            end_day: '2026-12-21',
+            by_course: [
+              { product_title: 'IELTS Reading Pro', count: 3 },
+              { product_title: 'IELTS Writing Core', count: 2 },
+            ],
+            by_course_error: false,
+            funnel: {
+              created: 5,
+              reported: 3,
+              late_reported: 1,
+              confirmed: 2,
+              confirmed_after_expire: 1,
+              expired: 1,
+              cancelled: 1,
+              tuition_vnd_sum: 5000000,
+              received_vnd_sum: 2000000,
+              received_missing: 1,
+              confirmed_from_prior: 2,
+              confirmed_from_prior_error: false,
+            },
+            funnel_error: false,
+            wait_time: null,
+            wait_time_error: true,
+            learning_start: {
+              buyers: 2,
+              started: 1,
+              without_lessons: 0,
+            },
+            learning_start_error: false,
+            channels: null,
+            channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+          },
+        });
+      }
+      return Promise.resolve({ items: [], next_cursor: null });
+    });
+
+    render(<AdminEnrollments />);
+    const card = await screen.findByRole('region', { name: '7 ngày qua' });
+    expect(within(card).getByText('15/12–21/12 (giờ VN, 7 ngày)')).toBeTruthy();
+    expect(within(card).getByText('IELTS Reading Pro')).toBeTruthy();
+    expect(within(card).getByText(/5 tạo → 3 đã báo chuyển \(gồm 1 báo muộn\) → 2 đã xác nhận \(gồm 1 xác nhận đơn hết hạn\)/)).toBeTruthy();
+    expect(within(card).getByText(/1 đơn chưa ghi số tiền thực nhận/)).toBeTruthy();
+    expect(within(card).getByText('Xác nhận trong 7 ngày (đơn tạo trước): 2')).toBeTruthy();
+    // Isolated block failure leaves other blocks intact.
+    expect(within(card).getByText('Không tải được thời gian chờ xác nhận.')).toBeTruthy();
+    expect(within(card).getByText('1/2 người mua đã mở hoặc hoàn thành bài học')).toBeTruthy();
+    expect(within(card).getByText(/chưa có sự kiện, chờ H10\/mục 280/)).toBeTruthy();
+  });
+
+  it('renders wait-time metrics and explicit definition when wait_time succeeds', async () => {
+    api.getWith.mockImplementation((path: string) => {
+      if (path === '/admin/enrollment-orders/counts') {
+        return Promise.resolve({
+          awaiting_transfer: 0,
+          transfer_reported: 1,
+          needs_info: 0,
+          confirmed: 2,
+          expired: 0,
+          cancelled: 0,
+          expired_late_reported: 0,
+          window_summary: {
+            days: 7,
+            start_day: '2026-12-15',
+            end_day: '2026-12-21',
+            by_course: [],
+            by_course_error: false,
+            funnel: {
+              created: 0,
+              reported: 0,
+              late_reported: 0,
+              confirmed: 0,
+              confirmed_after_expire: 0,
+              expired: 0,
+              cancelled: 0,
+              tuition_vnd_sum: 0,
+              received_vnd_sum: 0,
+              received_missing: 0,
+            },
+            funnel_error: false,
+            wait_time: {
+              count: 3,
+              open_count: 1,
+              median_hours: 20,
+              max_hours: 26,
+              over_12h: 2,
+            },
+            wait_time_error: false,
+            learning_start: { buyers: 0, started: 0, without_lessons: 0 },
+            learning_start_error: false,
+            channels: null,
+            channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+          },
+        });
+      }
+      return Promise.resolve({ items: [], next_cursor: null });
+    });
+
+    render(<AdminEnrollments />);
+    const card = await screen.findByRole('region', { name: '7 ngày qua' });
+    expect(within(card).getByText(/Trung vị: 20 giờ · Lâu nhất: 26 giờ · Quá 12 giờ: 2 đơn/)).toBeTruthy();
+    expect(within(card).getByText(/lần báo chuyển đầu tiên \(event report_transfer đầu tiên\)/)).toBeTruthy();
+  });
+});

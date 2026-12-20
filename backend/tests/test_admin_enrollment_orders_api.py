@@ -153,6 +153,8 @@ def test_late_filter_and_counts(client, world):
         "open": 0,
     }
     assert counts["today_lookup_failed"] is False
+    assert counts["window_summary"]["days"] == 7
+    assert counts["window_summary"]["channels"] is None
     assert set(counts) == set(eo.STATUSES) | {
         "expired_late_reported",
         "emails_stuck",
@@ -164,6 +166,7 @@ def test_late_filter_and_counts(client, world):
         "open_alerts_waiting",
         "open_alerts_unsent_after_open",
         "open_alerts_lookup_failed",
+        "window_summary",
     }
 
 

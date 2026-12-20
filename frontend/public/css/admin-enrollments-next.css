@@ -392,3 +392,64 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
 .eo-open-alerts p {
   margin: 0;
 }
+
+/* ADMIN-ORDERS-7DAY-CARD-1 (D-337): read-only 7-day summary card (390/1280) */
+.eo-seven-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-3);
+}
+.eo-seven-day__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--av-space-2);
+}
+.eo-seven-day__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--av-space-3);
+}
+@media (max-width: 639.98px) {
+  .eo-seven-day__grid {
+    grid-template-columns: 1fr;
+  }
+}
+.eo-seven-day__block {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-1);
+  padding: var(--av-space-3);
+  border: 1px solid var(--av-border-default);
+  border-radius: var(--av-radius-md);
+  background: var(--av-surface-sunken);
+  overflow-wrap: anywhere;
+}
+.eo-seven-day__block p {
+  margin: 0;
+}
+.eo-seven-day__heading {
+  margin: 0;
+  font-size: var(--av-fs-sm);
+  font-weight: 600;
+  color: var(--av-text-primary);
+}
+.eo-seven-day__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--av-space-1);
+  font-size: var(--av-fs-sm);
+}
+.eo-seven-day__list li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--av-space-2);
+}
+.eo-seven-day__channels {
+  margin: 0;
+}

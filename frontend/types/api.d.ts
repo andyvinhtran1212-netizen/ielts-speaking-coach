@@ -16001,6 +16001,7 @@ export interface components {
              * @default false
              */
             open_alerts_lookup_failed: boolean;
+            window_summary?: components["schemas"]["AdminEnrollmentOrdersWindowSummary"] | null;
         };
         /** AdminEnrollmentOrderDetailResponse */
         AdminEnrollmentOrderDetailResponse: {
@@ -16079,6 +16080,47 @@ export interface components {
             received_missing: number;
             /** Open */
             open: number;
+        };
+        /** AdminEnrollmentOrdersWindowSummary */
+        AdminEnrollmentOrdersWindowSummary: {
+            /** Days */
+            days: number;
+            /** Start Day */
+            start_day: string;
+            /** End Day */
+            end_day: string;
+            /** By Course */
+            by_course?: components["schemas"]["AdminWindowCourseCount"][] | null;
+            /**
+             * By Course Error
+             * @default false
+             */
+            by_course_error: boolean;
+            funnel?: components["schemas"]["AdminWindowFunnel"] | null;
+            /**
+             * Funnel Error
+             * @default false
+             */
+            funnel_error: boolean;
+            wait_time?: components["schemas"]["AdminWindowWaitTime"] | null;
+            /**
+             * Wait Time Error
+             * @default false
+             */
+            wait_time_error: boolean;
+            learning_start?: components["schemas"]["AdminWindowLearningStart"] | null;
+            /**
+             * Learning Start Error
+             * @default false
+             */
+            learning_start_error: boolean;
+            /** Channels */
+            channels?: null;
+            /**
+             * Channels Note
+             * @default chưa có sự kiện, chờ H10/mục 280
+             */
+            channels_note: string;
         };
         /** AdminEntitlementEvent */
         AdminEntitlementEvent: {
@@ -17045,6 +17087,70 @@ export interface components {
             /** Cohort Lookup Failed */
             cohort_lookup_failed: boolean;
             code_summary: components["schemas"]["AdminUserCodeSummaryOut"];
+        };
+        /** AdminWindowCourseCount */
+        AdminWindowCourseCount: {
+            /** Product Id */
+            product_id?: string | null;
+            /** Product Title */
+            product_title: string;
+            /** Count */
+            count: number;
+        };
+        /** AdminWindowFunnel */
+        AdminWindowFunnel: {
+            /** Created */
+            created: number;
+            /** Reported */
+            reported: number;
+            /** Late Reported */
+            late_reported: number;
+            /** Confirmed */
+            confirmed: number;
+            /** Confirmed After Expire */
+            confirmed_after_expire: number;
+            /** Expired */
+            expired: number;
+            /** Cancelled */
+            cancelled: number;
+            /** Tuition Vnd Sum */
+            tuition_vnd_sum: number;
+            /** Received Vnd Sum */
+            received_vnd_sum: number;
+            /** Received Missing */
+            received_missing: number;
+            /** Confirmed From Prior */
+            confirmed_from_prior?: number | null;
+            /**
+             * Confirmed From Prior Error
+             * @default false
+             */
+            confirmed_from_prior_error: boolean;
+        };
+        /** AdminWindowLearningStart */
+        AdminWindowLearningStart: {
+            /** Buyers */
+            buyers: number;
+            /** Started */
+            started: number;
+            /** Without Lessons */
+            without_lessons: number;
+        };
+        /** AdminWindowWaitTime */
+        AdminWindowWaitTime: {
+            /** Count */
+            count: number;
+            /** Open Count */
+            open_count: number;
+            /** Median Hours */
+            median_hours?: number | null;
+            /** Max Hours */
+            max_hours?: number | null;
+            /**
+             * Over 12H
+             * @default 0
+             */
+            over_12h: number;
         };
         /** AdminWritingQueuePageOut */
         AdminWritingQueuePageOut: {
@@ -33616,7 +33722,9 @@ export interface operations {
     };
     counts_admin_enrollment_orders_counts_get: {
         parameters: {
-            query?: never;
+            query?: {
+                days?: number;
+            };
             header?: {
                 authorization?: string | null;
             };

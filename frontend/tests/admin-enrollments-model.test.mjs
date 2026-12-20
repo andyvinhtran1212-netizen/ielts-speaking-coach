@@ -11,6 +11,7 @@ import {
   belowTuitionWarning,
   buildConfirmedOrdersCsv,
   buildOrderConfigStrips,
+  buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
@@ -607,4 +608,57 @@ test('openAlertLines: waiting, unsent, failure and hidden cases (OPEN-ALERT-WAIT
   // Malformed or zero groups are dropped, never shown as "0 người".
   assert.deepEqual(openAlertLines({ open_alerts_waiting: [{ product_title: 'A', waiting: 0 }, { waiting: 3 }, null] }),
     { waiting: null, unsent: null, failed: false });
+});
+
+test('ADMIN-ORDERS-7DAY-CARD-1: buildSevenDayCardView formats 4 blocks and isolates per-block errors', () => {
+  assert.equal(buildSevenDayCardView({}), null);
+  assert.equal(buildSevenDayCardView({ window_summary: null }), null);
+
+  const view = buildSevenDayCardView({
+    window_summary: {
+      days: 7,
+      start_day: '2026-12-15',
+      end_day: '2026-12-21',
+      by_course: [{ product_title: 'Course A', count: 2 }],
+      by_course_error: false,
+      funnel: {
+        created: 5,
+        reported: 3,
+        late_reported: 1,
+        confirmed: 2,
+        confirmed_after_expire: 1,
+        expired: 1,
+        cancelled: 1,
+        tuition_vnd_sum: 5000000,
+        received_vnd_sum: 2000000,
+        received_missing: 1,
+        confirmed_from_prior: 2,
+        confirmed_from_prior_error: false,
+      },
+      funnel_error: false,
+      wait_time: {
+        count: 3,
+        open_count: 1,
+        median_hours: 20,
+        max_hours: 26,
+        over_12h: 2,
+      },
+      wait_time_error: false,
+      learning_start: null,
+      learning_start_error: true,
+      channels: null,
+      channels_note: 'chưa có sự kiện, chờ H10/mục 280',
+    },
+  });
+  assert.equal(view.title, '7 ngày qua');
+  assert.equal(view.windowLabel, '15/12–21/12 (giờ VN, 7 ngày)');
+  assert.deepEqual(view.byCourse, { kind: 'ready', rows: [{ product_title: 'Course A', count: 2 }] });
+  assert.equal(view.funnel.kind, 'ready');
+  assert.match(view.funnel.primaryLine, /5 tạo → 3 đã báo chuyển \(gồm 1 báo muộn\) → 2 đã xác nhận \(gồm 1 xác nhận đơn hết hạn\)/);
+  assert.equal(view.funnel.priorLine, 'Xác nhận trong 7 ngày (đơn tạo trước): 2');
+  assert.equal(view.waitTime.kind, 'ready');
+  assert.match(view.waitTime.statsLine, /Trung vị: 20 giờ/);
+  assert.match(view.waitTime.definition, /event report_transfer đầu tiên/);
+  assert.equal(view.learningStart.kind, 'error');
+  assert.match(view.channelsNote, /chưa có sự kiện, chờ H10\/mục 280/);
 });
