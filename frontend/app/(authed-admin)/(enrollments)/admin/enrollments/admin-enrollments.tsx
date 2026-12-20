@@ -1022,6 +1022,15 @@ export function AdminEnrollments() {
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
+  // ADMIN-SALES-MOBILE-390-1 (D-301): at < 640 px the three actions become a bar
+  // fixed to the bottom, so the detail panel reserves room for it.
+  const detailActionable = Boolean(
+    selectedId
+    && detail
+    && !detailLoading
+    && !detailError
+    && (canConfirmOrder(detail) || canRequestInfoOrder(detail) || canCancelOrder(detail)),
+  );
 
   return (
     <div className="eo-shell">
@@ -1191,7 +1200,10 @@ export function AdminEnrollments() {
           )}
         </section>
 
-        <section className="eo-panel" aria-label="Chi tiết đơn đăng ký">
+        <section
+          className={`eo-panel${detailActionable ? ' eo-panel--has-bar' : ''}`}
+          aria-label="Chi tiết đơn đăng ký"
+        >
           <h2 ref={detailHeadingRef} tabIndex={-1}>
             Chi tiết đơn
           </h2>
@@ -1253,6 +1265,13 @@ export function AdminEnrollments() {
                     <dd>{formatAdminVnd(detail.overpaid_vnd)}</dd>
                   </div>
                 )}
+                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
+                  <div className="eo-facts__wide">
+                    <dt>Ghi chú của học viên</dt>
+                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
+                    <dd className="eo-learner-note">{detail.learner_note}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>Quyền học / AI</dt>
                   <dd>
@@ -1290,13 +1309,6 @@ export function AdminEnrollments() {
                     <dd>{formatAdminDateTime(detail.cancelled_at)}</dd>
                   </div>
                 )}
-                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
-                  <div>
-                    <dt>Ghi chú của học viên</dt>
-                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
-                    <dd className="eo-learner-note">{detail.learner_note}</dd>
-                  </div>
-                ) : null}
                 <div>
                   <dt>Phản hồi quản trị</dt>
                   <dd>
@@ -1320,7 +1332,7 @@ export function AdminEnrollments() {
                 )}
               </dl>
 
-              <div className="eo-actions">
+              <div className={`eo-actions${detailActionable ? ' eo-actions--bar' : ''}`}>
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
