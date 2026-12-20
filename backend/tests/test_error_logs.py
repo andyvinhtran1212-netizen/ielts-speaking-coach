@@ -901,3 +901,98 @@ class TestDogfoodEndpoint:
             monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", railway)
         r = client.post("/admin/error-logs/test?error_type=warning", headers=_ADMIN_AUTH)
         assert r.status_code == 200
+
+
+def test_expired_timed_course_409_does_not_log_backend_error_or_count_as_5xx(client, fake_db, monkeypatch):
+    """PRRT_kwDOR6Uds87GqzUf: expected timed-course 409 conflicts must not inflate backend_5xx_24h."""
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    import services.quiz_service.sessions as quiz_sessions
+
+    class _FailingRpc:
+        def rpc(self, *_a, **_k):
+            return self
+
+        def execute(self):
+            raise RuntimeError("timed_course_progress_expired")
+
+    monkeypatch.setattr(quiz_sessions, "supabase_admin", _FailingRpc())
+    monkeypatch.setattr(quiz_sessions, "_owned_session", lambda *_a, **_k: {
+        "id": "11111111-1111-1111-1111-111111111111",
+        "user_id": "u1",
+        "bank_id": "b1",
+        "class_assignment_item_id": "item-1",
+        "grammar_reset_at": None,
+    })
+    monkeypatch.setattr(quiz_sessions, "_assert_quiz_progress_writable", lambda *_a, **_k: {
+        "timed": True,
+        "completion_mode": "single_attempt",
+    })
+    monkeypatch.setattr(quiz_sessions, "_grammar_bank_for_session", lambda *_a, **_k: None)
+    logged: list[dict] = []
+    monkeypatch.setattr(quiz_sessions, "_log_backend_error", lambda **kw: logged.append(kw))
+
+    with pytest.raises(HTTPException) as exc_info:
+        quiz_sessions.log_progress(
+            user_id="u1",
+            session_id="11111111-1111-1111-1111-111111111111",
+            attempts=[{"item_key": "q1", "is_correct": True}],
+            word_stats=[],
+        )
+
+    assert exc_info.value.status_code == 409
+    assert logged == []
+
+    now = datetime.now(timezone.utc)
+    # Explicit 4xx row is skipped; unhandled legacy row (no status_code/error_code) still counts as 500.
+    _seed(
+        fake_db,
+        source="backend",
+        level="error",
+        url="/api/quiz/sessions/11111111-1111-1111-1111-111111111111/progress",
+        extra={"stage": "attempts", "status_code": 409},
+        occurred_at=(now - timedelta(minutes=2)).isoformat(),
+    )
+    _seed(
+        fake_db,
+        source="backend",
+        level="error",
+        url="/api/quiz/sessions/22222222-2222-2222-2222-222222222222/progress",
+        extra={"stage": "attempts"},
+        occurred_at=(now - timedelta(minutes=1)).isoformat(),
+    )
+    r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    agg = r.json()["backend_5xx_24h"]
+    assert agg["routes_affected"] == 1
+    assert agg["top_routes"][0]["url"] == "/api/quiz/sessions/:id/progress"
+    assert agg["top_routes"][0]["rows"] == 1
+    assert agg["top_routes"][0]["status_code"] == 500
+
+
+def test_backend_5xx_canonicalizes_concrete_session_ids_to_one_route(client, fake_db):
+    """PRRT_kwDOR6Uds87GqzUi: concrete UUID session paths collapse to one route template."""
+    now = datetime.now(timezone.utc)
+    session_ids = [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222",
+        "33333333-3333-3333-3333-333333333333",
+    ]
+    for idx, sid in enumerate(session_ids):
+        _seed(
+            fake_db,
+            source="backend",
+            level="error",
+            url=f"/api/quiz/sessions/{sid}/progress",
+            extra={"stage": "attempts"},
+            occurred_at=(now - timedelta(minutes=idx + 1)).isoformat(),
+        )
+
+    r = client.get("/admin/error-logs/stats", headers=_ADMIN_AUTH)
+    assert r.status_code == 200
+    agg = r.json()["backend_5xx_24h"]
+    assert agg["routes_affected"] == 1
+    assert agg["severity"] == "warning"
+    assert agg["top_routes"][0]["url"] == "/api/quiz/sessions/:id/progress"
+    assert agg["top_routes"][0]["rows"] == 3
+    assert agg["top_routes"][0]["minutes"] == 3

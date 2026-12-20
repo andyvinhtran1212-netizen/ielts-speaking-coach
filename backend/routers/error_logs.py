@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from config import settings
 from database import supabase_admin
 from services.cors_policy import resolve_tier
+from services.error_log_grouping import normalize_path
 from routers.admin import require_admin
 from routers.auth import get_supabase_user
 
@@ -1133,7 +1134,8 @@ def _compute_backend_5xx_24h(now: datetime) -> dict:
         if not isinstance(row, dict) or row.get("level") != "error":
             continue
         raw_url = row.get("url")
-        url = raw_url.strip() if isinstance(raw_url, str) and raw_url.strip() else _UNMATCHED_ROUTE
+        normalized = normalize_path(raw_url) if isinstance(raw_url, str) and raw_url.strip() else ""
+        url = normalized or _UNMATCHED_ROUTE
         extra = row.get("extra") if isinstance(row.get("extra"), dict) else {}
         raw_code = extra.get("error_code")
         error_code = (
@@ -1147,6 +1149,8 @@ def _compute_backend_5xx_24h(now: datetime) -> dict:
             if isinstance(raw_status, int) and not isinstance(raw_status, bool)
             else (500 if error_code == "unhandled" else None)
         )
+        if status_code is not None and status_code < 500:
+            continue
 
         occurred_raw = row.get("occurred_at")
         occurred_str = occurred_raw if isinstance(occurred_raw, str) and occurred_raw else None

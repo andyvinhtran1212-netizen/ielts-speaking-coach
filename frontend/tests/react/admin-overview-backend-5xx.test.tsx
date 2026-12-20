@@ -262,16 +262,16 @@ describe('AdminErrorLogs — URL filter init & ADMIN_FRAME_V2 redirect', () => {
       AdminErrorLogsPage({
         searchParams: Promise.resolve({ source: 'backend', level: 'error' }),
       }),
-    ).rejects.toThrow('NEXT_REDIRECT:/admin/incidents?source=errors&level=error');
+    ).rejects.toThrow('NEXT_REDIRECT:/admin/incidents?source=errors&origin=backend&level=error');
 
     await expect(
       AdminErrorLogsPage({
-        searchParams: Promise.resolve({ source: 'backend', level: 'invalid' }),
+        searchParams: Promise.resolve({ source: 'invalid', level: 'invalid' }),
       }),
     ).rejects.toThrow('NEXT_REDIRECT:/admin/incidents?source=errors');
 
     expect(navState.redirectCalls).toEqual([
-      '/admin/incidents?source=errors&level=error',
+      '/admin/incidents?source=errors&origin=backend&level=error',
       '/admin/incidents?source=errors',
     ]);
   });

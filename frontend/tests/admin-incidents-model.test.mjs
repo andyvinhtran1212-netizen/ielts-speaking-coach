@@ -14,22 +14,26 @@ const FP = 'a'.repeat(40);
 
 describe('incident inbox URL state', () => {
   it('defaults to open groups, learners first, page 1, all sources', () => {
-    assert.deepEqual(parseInboxQuery(''), { source: null, status: 'open', sort: 'learners', page: 1 });
+    assert.deepEqual(parseInboxQuery(''), { source: null, origin: null, level: null, status: 'open', sort: 'learners', page: 1 });
     assert.equal(inboxQueryString(parseInboxQuery('')), '');
   });
 
   it('keeps known values and drops unknown ones', () => {
     assert.deepEqual(parseInboxQuery('?source=grading&status=resolved&sort=count&page=3'),
-      { source: 'grading', status: 'resolved', sort: 'count', page: 3 });
-    assert.deepEqual(parseInboxQuery('source=x&status=y&sort=z&page=-2'),
-      { source: null, status: 'open', sort: 'learners', page: 1 });
-    assert.equal(inboxQueryString({ source: 'errors', status: 'all', sort: 'last', page: 2 }),
-      '?source=errors&status=all&sort=last&page=2');
+      { source: 'grading', origin: null, level: null, status: 'resolved', sort: 'count', page: 3 });
+    assert.deepEqual(parseInboxQuery('?source=errors&origin=backend&level=error&status=open&sort=learners&page=1'),
+      { source: 'errors', origin: 'backend', level: 'error', status: 'open', sort: 'learners', page: 1 });
+    assert.deepEqual(parseInboxQuery('source=x&origin=server&level=critical&status=y&sort=z&page=-2'),
+      { source: null, origin: null, level: null, status: 'open', sort: 'learners', page: 1 });
+    assert.equal(inboxQueryString({ source: 'errors', origin: 'backend', level: 'error', status: 'all', sort: 'last', page: 2 }),
+      '?source=errors&origin=backend&level=error&status=all&sort=last&page=2');
   });
 
   it('builds the API query and the group link', () => {
     assert.equal(groupsApiQuery({ source: 'feedback', status: 'open', sort: 'learners', page: 1 }).toString(),
       'status=open&sort=learners&page=1&source=feedback');
+    assert.equal(groupsApiQuery({ source: 'errors', origin: 'backend', level: 'error', status: 'open', sort: 'learners', page: 1 }).toString(),
+      'status=open&sort=learners&page=1&source=errors&origin=backend&level=error');
     assert.equal(groupHref({ source: 'errors', fingerprint: FP }), `/admin/incidents/errors/${FP}`);
     assert.equal(learnerHref('u-1'), '/admin/learners/u-1');
   });
