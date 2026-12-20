@@ -15,6 +15,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
 
 import { AdminLearnerProfile } from '@/app/(authed-admin)/(learners)/admin/learners/[ref]/admin-learner-profile';
+import { resetLiveUnconfirmed } from '@/lib/admin-extend-rule-model.mjs';
 
 const UID = '10000000-0000-0000-0000-000000000001';
 const SID = '20000000-0000-0000-0000-000000000002';
@@ -57,6 +58,7 @@ beforeEach(() => {
   api.post.mockReset();
   Object.assign(window, { api });
   window.sessionStorage.clear();
+  resetLiveUnconfirmed(); // a fresh page per test
 });
 
 afterEach(() => {
@@ -203,6 +205,41 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
     dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
     expect(within(dialog).queryByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('storage refuses the write: an unchanged read keeps the hold on the open tab and after a tab switch, and says a reload would lose it', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+    const { zone, reason, submit } = await openDialog();
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    // The recovery read shows the old state (no extend event, same expiry).
+    await waitFor(() => expect(accessReads()).toBe(2));
+    const notice = await within(zone).findByText(/IELTS 6\.5: Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả/);
+    expect(notice.textContent).toContain('tải lại trang sẽ mất nó');
+    expect(window.sessionStorage.length).toBe(0);
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect(within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeTruthy();
+    expect((within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+
+    // Kiểm tra lại with the state still unchanged keeps the hold.
+    fireEvent.click(within(zone).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => expect(accessReads()).toBe(3));
+    expect(within(zone).getByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+
+    // A profile-tab switch (unmount, mount) on the same page keeps it too.
+    cleanup();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const again = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    await waitFor(() => expect(accessReads()).toBe(4));
+    expect(await within(again).findByText(/vừa gửi chưa rõ kết quả/)).toBeTruthy();
+    fireEvent.click(within(again).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect((within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement).disabled).toBe(true);
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 

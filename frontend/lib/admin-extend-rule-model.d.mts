@@ -25,4 +25,9 @@ export declare function reconcileExtend(
 export declare function unconfirmedExtendText(pending: UnconfirmedExtend | null | undefined): string;
 type UnconfirmedStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export declare function loadUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined): Record<string, UnconfirmedExtend>;
-export declare function saveUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined, byId: Record<string, UnconfirmedExtend> | null): void;
+export declare function saveUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined, byId: Record<string, UnconfirmedExtend> | null): boolean;
+export declare function readUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined): Record<string, UnconfirmedExtend>;
+export declare function writeUnconfirmedExtends(storage: UnconfirmedStorage | null | undefined, userId: string | null | undefined, byId: Record<string, UnconfirmedExtend> | null): boolean;
+export declare function unconfirmedPersisted(userId: string): boolean;
+export declare function resetLiveUnconfirmed(): void;
+export declare const UNCONFIRMED_NOT_SAVED_TEXT: string;

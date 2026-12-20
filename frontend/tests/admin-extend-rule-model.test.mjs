@@ -14,6 +14,10 @@ import {
   loadUnconfirmedExtends,
   reconcileExtend,
   saveUnconfirmedExtends,
+  readUnconfirmedExtends,
+  writeUnconfirmedExtends,
+  unconfirmedPersisted,
+  resetLiveUnconfirmed,
   unconfirmedExtend,
   unconfirmedExtendText,
 } from '../lib/admin-extend-rule-model.mjs';
@@ -172,5 +176,32 @@ describe('unconfirmed extension storage', () => {
     const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); }, removeItem() {} };
     assert.deepEqual(loadUnconfirmedExtends(throwing, 'u1'), {});
     assert.doesNotThrow(() => saveUnconfirmedExtends(throwing, 'u1', { [E1]: pending }));
+    assert.equal(saveUnconfirmedExtends(throwing, 'u1', { [E1]: pending }), false);
+    assert.equal(saveUnconfirmedExtends(null, 'u1', { [E1]: pending }), false);
+  });
+
+  test('the page keeps a hold when storage refuses the write, and says a reload would lose it', () => {
+    resetLiveUnconfirmed();
+    const refusing = { getItem: () => null, setItem() { throw new Error('full'); }, removeItem() {} };
+    assert.equal(writeUnconfirmedExtends(refusing, 'u1', { [E1]: pending }), false);
+    // Storage reads as empty, the page still holds it.
+    assert.deepEqual(readUnconfirmedExtends(refusing, 'u1'), { [E1]: pending });
+    assert.equal(unconfirmedPersisted('u1'), false);
+    assert.deepEqual(readUnconfirmedExtends(refusing, 'u2'), {});
+    assert.equal(unconfirmedPersisted('u2'), true);
+    resetLiveUnconfirmed();
+  });
+
+  test('the page wins over storage once it has written; a fresh page reads storage', () => {
+    resetLiveUnconfirmed();
+    const storage = memory();
+    assert.equal(writeUnconfirmedExtends(storage, 'u1', { [E1]: pending }), true);
+    assert.equal(unconfirmedPersisted('u1'), true);
+    storage.removeItem('aver:admin-extend-unconfirmed:u1');
+    assert.deepEqual(readUnconfirmedExtends(storage, 'u1'), { [E1]: pending });
+    resetLiveUnconfirmed();
+    saveUnconfirmedExtends(storage, 'u1', { [E1]: pending });
+    assert.deepEqual(readUnconfirmedExtends(storage, 'u1'), { [E1]: pending });
+    resetLiveUnconfirmed();
   });
 });

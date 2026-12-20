@@ -139,12 +139,47 @@ export function loadUnconfirmedExtends(storage, userId) {
   }
 }
 
+/** Persists one learner's holds; false when storage is missing or refuses the write. */
 export function saveUnconfirmedExtends(storage, userId, byId) {
-  if (!userId) return;
+  if (!userId || !storage) return false;
   try {
-    if (byId && Object.keys(byId).length) storage?.setItem(UNCONFIRMED_PREFIX + userId, JSON.stringify(byId));
-    else storage?.removeItem(UNCONFIRMED_PREFIX + userId);
+    if (byId && Object.keys(byId).length) storage.setItem(UNCONFIRMED_PREFIX + userId, JSON.stringify(byId));
+    else storage.removeItem(UNCONFIRMED_PREFIX + userId);
+    return true;
   } catch {
-    /* storage unavailable: the hold stays in memory only */
+    return false;
   }
 }
+
+// The live holds of this page, per learner. They outlive an unmount of the tab
+// and win over storage, so a failed storage write (or a storage that cannot be
+// read) never makes an unchanged access read drop a hold the page still knows.
+// Storage only carries holds across a reload.
+const liveUnconfirmed = new Map();
+
+/** This page's holds for a learner; storage is read only when the page has none yet. */
+export function readUnconfirmedExtends(storage, userId) {
+  if (!userId) return {};
+  const live = liveUnconfirmed.get(userId);
+  return live ? { ...live.byId } : loadUnconfirmedExtends(storage, userId);
+}
+
+/** Replaces a learner's holds in the page and in storage; returns whether storage took them. */
+export function writeUnconfirmedExtends(storage, userId, byId) {
+  if (!userId) return false;
+  const persisted = saveUnconfirmedExtends(storage, userId, byId);
+  liveUnconfirmed.set(userId, { byId: { ...(byId ?? {}) }, persisted });
+  return persisted;
+}
+
+/** False when the last write of this learner's holds could not be stored: a reload would lose them. */
+export function unconfirmedPersisted(userId) {
+  return liveUnconfirmed.get(userId)?.persisted ?? true;
+}
+
+/** Forgets the page's holds (a fresh page load); for tests. */
+export function resetLiveUnconfirmed() {
+  liveUnconfirmed.clear();
+}
+
+export const UNCONFIRMED_NOT_SAVED_TEXT = 'Trình duyệt không lưu được dấu giữ này: tải lại trang sẽ mất nó, nên đừng tải lại trước khi kiểm tra xong.';
