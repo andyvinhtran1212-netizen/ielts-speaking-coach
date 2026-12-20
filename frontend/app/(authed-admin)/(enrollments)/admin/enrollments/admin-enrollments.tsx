@@ -22,6 +22,7 @@ import {
   adminOrdersQuery,
   belowTuitionWarning,
   buildConfirmedOrdersCsv,
+  buildSevenDayCardView,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
@@ -1182,6 +1183,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
     ) : null;
   const sweepAlerts = adminOrderSweepAlerts(counts);
   const todaySummary = formatTodayReconcileSummary(counts);
+  const sevenDayCard = buildSevenDayCardView(counts);
   const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
   const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
   const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
@@ -1310,6 +1312,78 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
           </button>
         </div>
       </section>
+
+      {sevenDayCard && (
+        <section className="eo-panel eo-seven-day" aria-label={sevenDayCard.title}>
+          <div className="eo-seven-day__header">
+            <h2 className="eo-reconcile__title">{sevenDayCard.title}</h2>
+            <span className="eo-muted">{sevenDayCard.windowLabel}</span>
+          </div>
+          <div className="eo-seven-day__grid">
+            <div className="eo-seven-day__block" aria-label="Đơn theo khoá">
+              <h3 className="eo-seven-day__heading">Đơn theo khoá</h3>
+              {sevenDayCard.byCourse.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.byCourse.text}</p>
+              ) : sevenDayCard.byCourse.rows.length === 0 ? (
+                <p className="eo-muted">Chưa có đơn nào trong cửa sổ.</p>
+              ) : (
+                <ul className="eo-seven-day__list">
+                  {sevenDayCard.byCourse.rows.map((row) => (
+                    <li key={row.product_title}>
+                      <span>{row.product_title}</span>
+                      <strong>{row.count}</strong>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="eo-seven-day__block" aria-label="Phễu đơn tạo trong cửa sổ">
+              <h3 className="eo-seven-day__heading">Phễu đơn tạo trong cửa sổ</h3>
+              {sevenDayCard.funnel.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.funnel.text}</p>
+              ) : (
+                <>
+                  <p className="eo-reconcile__line">{sevenDayCard.funnel.primaryLine}</p>
+                  <p className="eo-muted">{sevenDayCard.funnel.otherLine}</p>
+                  <p className="eo-muted">{sevenDayCard.funnel.moneyLine}</p>
+                  {sevenDayCard.funnel.priorLine && (
+                    <p className="eo-muted">{sevenDayCard.funnel.priorLine}</p>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="eo-seven-day__block" aria-label="Thời gian chờ xác nhận">
+              <h3 className="eo-seven-day__heading">Thời gian chờ xác nhận</h3>
+              {sevenDayCard.waitTime.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.waitTime.text}</p>
+              ) : (
+                <>
+                  <p className="eo-reconcile__line">{sevenDayCard.waitTime.statsLine}</p>
+                  <p className="eo-muted">{sevenDayCard.waitTime.countLine}</p>
+                  <p className="eo-muted">{sevenDayCard.waitTime.definition}</p>
+                </>
+              )}
+            </div>
+
+            <div className="eo-seven-day__block" aria-label="Người mua đã bắt đầu học">
+              <h3 className="eo-seven-day__heading">Người mua đã bắt đầu học</h3>
+              {sevenDayCard.learningStart.kind === 'error' ? (
+                <p className="eo-warning" role="status">{sevenDayCard.learningStart.text}</p>
+              ) : (
+                <>
+                  <p className="eo-reconcile__line">{sevenDayCard.learningStart.primaryLine}</p>
+                  {sevenDayCard.learningStart.noteLine && (
+                    <p className="eo-muted">{sevenDayCard.learningStart.noteLine}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+          <p className="eo-muted eo-seven-day__channels">{sevenDayCard.channelsNote}</p>
+        </section>
+      )}
 
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {

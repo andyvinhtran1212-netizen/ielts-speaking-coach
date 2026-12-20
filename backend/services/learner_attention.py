@@ -547,6 +547,37 @@ def _received_zero(value: Any) -> bool:
         return False
 
 
+def started_course_pairs(pairs: Iterable[tuple[str, str]]) -> tuple[set[str], set[tuple[str, str]]]:
+    """Shared item-304 join (``course_lessons.course_id = entitlements.course_id``).
+
+    Given ``(user_id, course_id)`` pairs, returns
+    ``(courses_with_published_lessons, started_pairs)``. A pair counts as
+    started when ``course_lesson_progress`` has ``opened_at`` or
+    ``completed_at`` on ANY lesson of that course (published or not); a row
+    with both empty is not a start. Raises when a read fails.
+    """
+    unique_pairs = {(str(u), str(c)) for u, c in pairs if u and c}
+    if not unique_pairs:
+        return set(), set()
+    lessons = _rows_by_ids(
+        "course_lessons", "id, course_id, is_published", "course_id", [c for _, c in unique_pairs]
+    )
+    course_of = {str(l["id"]): str(l.get("course_id") or "") for l in lessons if l.get("id")}
+    with_lessons = {str(l.get("course_id") or "") for l in lessons if l.get("is_published") is True}
+    active_users = [u for u, c in unique_pairs if c in with_lessons]
+    if not active_users:
+        return with_lessons, set()
+    progress = _rows_by_ids(
+        "course_lesson_progress", "user_id, lesson_id, opened_at, completed_at",
+        "user_id", active_users,
+    )
+    started = {
+        (str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), ""))
+        for r in progress if r.get("opened_at") or r.get("completed_at")
+    }
+    return with_lessons, started
+
+
 def _bought_not_started(user_ids: list[str], now: datetime, days: int,
                         *, hide_test: bool = False) -> dict[str, list[tuple[str, int]]]:
     """user id -> [(course title, days held)] for online courses BOUGHT at least
@@ -608,16 +639,10 @@ def _bought_not_started(user_ids: list[str], now: datetime, days: int,
     due = {key: value for key, value in held.items() if value[0] <= cutoff}
     if not due:
         return {}
-    lessons = _rows_by_ids("course_lessons", "id, course_id, is_published", "course_id", [c for _, c in due])
-    course_of = {str(l["id"]): str(l.get("course_id") or "") for l in lessons if l.get("id")}
-    with_lessons = {str(l.get("course_id") or "") for l in lessons if l.get("is_published") is True}
+    with_lessons, started = started_course_pairs(due.keys())
     due = {key: value for key, value in due.items() if key[1] in with_lessons}
     if not due:
         return {}
-    progress = _rows_by_ids("course_lesson_progress", "user_id, lesson_id, opened_at, completed_at",
-                            "user_id", [u for u, _ in due])
-    started = {(str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), ""))
-               for r in progress if r.get("opened_at") or r.get("completed_at")}
     out: dict[str, list[tuple[str, int]]] = {}
     for (uid, course_id), (starts, title) in sorted(due.items(), key=lambda kv: kv[1][0]):
         if (uid, course_id) not in started:

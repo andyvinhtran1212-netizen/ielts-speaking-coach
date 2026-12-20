@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import statistics
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal, Optional
 from uuid import UUID
@@ -33,9 +34,11 @@ from routers.admin import require_admin
 from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services import learner_attention
 from services import learner_email
 from services.learner_email import OPEN_ALERT_SKIPS
 from services import staff_guard
+from services import test_data_visibility
 from services.study_day import VN_TZ
 
 logger = logging.getLogger(__name__)
@@ -166,6 +169,56 @@ class AdminEnrollmentOrdersTodaySummary(BaseModel):
     open: int
 
 
+class AdminWindowCourseCount(BaseModel):
+    product_title: str
+    count: int
+
+
+class AdminWindowFunnel(BaseModel):
+    created: int
+    reported: int
+    late_reported: int
+    confirmed: int
+    confirmed_after_expire: int
+    expired: int
+    cancelled: int
+    tuition_vnd_sum: int
+    received_vnd_sum: int
+    received_missing: int
+    confirmed_from_prior: Optional[int] = None
+    confirmed_from_prior_error: bool = False
+
+
+class AdminWindowWaitTime(BaseModel):
+    count: int
+    open_count: int
+    median_hours: Optional[float] = None
+    max_hours: Optional[float] = None
+    over_12h: int = 0
+
+
+class AdminWindowLearningStart(BaseModel):
+    buyers: int
+    started: int
+    without_lessons: int
+
+
+class AdminEnrollmentOrdersWindowSummary(BaseModel):
+    days: int
+    start_day: str
+    end_day: str
+    by_course: Optional[list[AdminWindowCourseCount]] = None
+    by_course_error: bool = False
+    funnel: Optional[AdminWindowFunnel] = None
+    funnel_error: bool = False
+    wait_time: Optional[AdminWindowWaitTime] = None
+    wait_time_error: bool = False
+    learning_start: Optional[AdminWindowLearningStart] = None
+    learning_start_error: bool = False
+    channels: None = None
+    channels_note: str = "chưa có sự kiện, chờ H10/mục 280"
+
+
 class AdminOpenAlertWaiting(BaseModel):
     product_title: str
     waiting: int
@@ -202,6 +255,8 @@ class AdminEnrollmentOrderCountsResponse(BaseModel):
     open_alerts_waiting: Optional[list[AdminOpenAlertWaiting]] = None
     open_alerts_unsent_after_open: Optional[list[AdminOpenAlertUnsent]] = None
     open_alerts_lookup_failed: bool = False
+    # ADMIN-ORDERS-7DAY-CARD-1 (D-337): read-only 7-day VN window summary.
+    window_summary: Optional[AdminEnrollmentOrdersWindowSummary] = None
 
 
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
@@ -454,7 +509,322 @@ def _today_summary(now: datetime, open_count: int) -> dict:
     }
 
 
-def order_counts() -> dict:
+def _test_user_ids(user_ids) -> set[str]:
+    """Return user IDs whose email belongs to the staging test domain."""
+    ids = sorted({str(i) for i in user_ids if i})
+    test_ids: set[str] = set()
+    for offset in range(0, len(ids), _ALERT_ID_CHUNK):
+        chunk = ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("users")
+            .select("id, email")
+            .in_("id", c)
+            .order("id")
+        ):
+            if test_data_visibility.is_test_email(row.get("email")):
+                test_ids.add(str(row["id"]))
+    return test_ids
+
+
+def _filter_test_orders(rows: list[dict], *, hide_test: bool) -> list[dict]:
+    if not hide_test or not rows:
+        return rows
+    test_uids = _test_user_ids(r.get("user_id") for r in rows)
+    if not test_uids:
+        return rows
+    return [r for r in rows if str(r.get("user_id") or "") not in test_uids]
+
+
+def _window_by_course(cohort: list[dict]) -> list[dict]:
+    counts: dict[str, int] = {}
+    for row in cohort:
+        title = str(row.get("product_title") or "—")
+        counts[title] = counts.get(title, 0) + 1
+    return [
+        {"product_title": title, "count": count}
+        for title, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
+
+def _window_funnel(
+    cohort: list[dict],
+    start_iso: str,
+    end_iso: str,
+    *,
+    hide_test: bool,
+) -> dict:
+    reported = 0
+    late_reported = 0
+    confirmed = 0
+    confirmed_after_expire = 0
+    expired = 0
+    cancelled = 0
+    tuition_vnd_sum = 0
+    received_vnd_sum = 0
+    received_missing = 0
+    for row in cohort:
+        if row.get("transfer_reported_at") is not None or row.get("late_transfer_reported_at") is not None:
+            reported += 1
+        if row.get("late_transfer_reported_at") is not None:
+            late_reported += 1
+        status = row.get("status")
+        if status == "confirmed":
+            confirmed += 1
+            if row.get("reopened_at") is not None:
+                confirmed_after_expire += 1
+            tuition_vnd_sum += int(row.get("tuition_vnd") or 0)
+            received = row.get("received_vnd")
+            if received is None:
+                received_missing += 1
+            else:
+                received_vnd_sum += int(received)
+        elif status == "expired":
+            expired += 1
+        elif status == "cancelled":
+            cancelled += 1
+
+    confirmed_from_prior: Optional[int] = None
+    confirmed_from_prior_error = False
+    try:
+        prior_rows = _paged_rows(
+            lambda: (
+                supabase_admin.table("enrollment_orders")
+                .select("id, user_id")
+                .eq("status", "confirmed")
+                .gte("confirmed_at", start_iso)
+                .lt("confirmed_at", end_iso)
+                .lt("created_at", start_iso)
+                .order("id")
+            )
+        )
+        prior_rows = _filter_test_orders(prior_rows, hide_test=hide_test)
+        confirmed_from_prior = len(prior_rows)
+    except Exception as exc:  # noqa: BLE001 — keep cohort funnel intact if prior count fails
+        logger.warning("[admin-enroll] window prior-confirmed failed: %s", type(exc).__name__)
+        confirmed_from_prior_error = True
+
+    return {
+        "created": len(cohort),
+        "reported": reported,
+        "late_reported": late_reported,
+        "confirmed": confirmed,
+        "confirmed_after_expire": confirmed_after_expire,
+        "expired": expired,
+        "cancelled": cancelled,
+        "tuition_vnd_sum": tuition_vnd_sum,
+        "received_vnd_sum": received_vnd_sum,
+        "received_missing": received_missing,
+        "confirmed_from_prior": confirmed_from_prior,
+        "confirmed_from_prior_error": confirmed_from_prior_error,
+    }
+
+
+def _window_wait_time(
+    now: datetime,
+    start_iso: str,
+    end_iso: str,
+    *,
+    hide_test: bool,
+) -> dict:
+    events = _paged_rows(
+        lambda: (
+            supabase_admin.table("enrollment_order_events")
+            .select("id, order_id, created_at")
+            .eq("action", "report_transfer")
+            .gte("created_at", start_iso)
+            .lt("created_at", end_iso)
+            .order("created_at")
+            .order("id")
+        )
+    )
+    first_in_window: dict[str, datetime] = {}
+    for ev in events:
+        oid = str(ev.get("order_id") or "")
+        ts = eo.ent.parse_ts(ev.get("created_at"))
+        if not oid or ts is None:
+            continue
+        prev = first_in_window.get(oid)
+        if prev is None or ts < prev:
+            first_in_window[oid] = ts
+    candidate_ids = sorted(first_in_window.keys())
+    if not candidate_ids:
+        return {"count": 0, "open_count": 0, "median_hours": None, "max_hours": None, "over_12h": 0}
+
+    prior_reported: set[str] = set()
+    for offset in range(0, len(candidate_ids), _ALERT_ID_CHUNK):
+        chunk = candidate_ids[offset:offset + _ALERT_ID_CHUNK]
+        for ev in _paged_rows(
+            lambda c=chunk: (
+                supabase_admin.table("enrollment_order_events")
+                .select("id, order_id")
+                .eq("action", "report_transfer")
+                .in_("order_id", c)
+                .lt("created_at", start_iso)
+                .order("id")
+            )
+        ):
+            oid = str(ev.get("order_id") or "")
+            if oid:
+                prior_reported.add(oid)
+
+    eligible_ids = [oid for oid in candidate_ids if oid not in prior_reported]
+    if not eligible_ids:
+        return {"count": 0, "open_count": 0, "median_hours": None, "max_hours": None, "over_12h": 0}
+
+    orders: list[dict] = []
+    for offset in range(0, len(eligible_ids), _ALERT_ID_CHUNK):
+        chunk = eligible_ids[offset:offset + _ALERT_ID_CHUNK]
+        orders.extend(
+            _paged_rows(
+                lambda c=chunk: (
+                    supabase_admin.table("enrollment_orders")
+                    .select("id, user_id, status, confirmed_at")
+                    .in_("id", c)
+                    .order("id")
+                )
+            )
+        )
+    orders = _filter_test_orders(orders, hide_test=hide_test)
+
+    waits: list[float] = []
+    open_count = 0
+    for order in orders:
+        oid = str(order.get("id") or "")
+        start_ts = first_in_window.get(oid)
+        if start_ts is None:
+            continue
+        status = order.get("status")
+        if status == "confirmed":
+            end_ts = eo.ent.parse_ts(order.get("confirmed_at"))
+            if end_ts is None:
+                continue
+        elif status in eo.OPEN_STATUSES:
+            end_ts = now
+            open_count += 1
+        else:
+            continue
+        waits.append(max(0.0, (end_ts - start_ts).total_seconds() / 3600.0))
+
+    if not waits:
+        return {"count": 0, "open_count": 0, "median_hours": None, "max_hours": None, "over_12h": 0}
+    return {
+        "count": len(waits),
+        "open_count": open_count,
+        "median_hours": round(statistics.median(waits), 1),
+        "max_hours": round(max(waits), 1),
+        "over_12h": sum(1 for h in waits if h > 12.0),
+    }
+
+
+def _window_learning_start(cohort: list[dict]) -> dict:
+    confirmed_ids = sorted({
+        str(row["id"])
+        for row in cohort
+        if row.get("id")
+        and row.get("status") == "confirmed"
+        and not learner_attention._received_zero(row.get("received_vnd"))
+    })
+    if not confirmed_ids:
+        return {"buyers": 0, "started": 0, "without_lessons": 0}
+    ent_rows: list[dict] = []
+    for offset in range(0, len(confirmed_ids), _ALERT_ID_CHUNK):
+        chunk = confirmed_ids[offset:offset + _ALERT_ID_CHUNK]
+        ent_rows.extend(
+            _paged_rows(
+                lambda c=chunk: (
+                    supabase_admin.table("entitlements")
+                    .select("id, user_id, course_id, source, source_ref")
+                    .eq("source", "enrollment_order")
+                    .in_("source_ref", c)
+                    .order("id")
+                )
+            )
+        )
+    pairs = {
+        (str(row.get("user_id") or ""), str(row.get("course_id") or ""))
+        for row in ent_rows
+        if row.get("source") == "enrollment_order" and row.get("user_id") and row.get("course_id")
+    }
+    if not pairs:
+        return {"buyers": 0, "started": 0, "without_lessons": 0}
+    with_lessons, started_pairs = learner_attention.started_course_pairs(pairs)
+    buyers = len({uid for uid, cid in pairs if cid in with_lessons})
+    started = len({uid for uid, cid in started_pairs if (uid, cid) in pairs and cid in with_lessons})
+    without_lessons = len({uid for uid, cid in pairs if cid not in with_lessons})
+    return {"buyers": buyers, "started": started, "without_lessons": without_lessons}
+
+
+def _window_summary(now: datetime, *, days: int = 7, hide_test: bool = False) -> dict:
+    vn_today = now.astimezone(VN_TZ).date()
+    vn_start_day = vn_today - timedelta(days=days - 1)
+    start_iso = _vn_midnight_utc(vn_start_day).isoformat()
+    end_iso = _vn_midnight_utc(vn_today + timedelta(days=1)).isoformat()
+
+    out: dict[str, object] = {
+        "days": days,
+        "start_day": vn_start_day.isoformat(),
+        "end_day": vn_today.isoformat(),
+        "by_course": None,
+        "by_course_error": False,
+        "funnel": None,
+        "funnel_error": False,
+        "wait_time": None,
+        "wait_time_error": False,
+        "learning_start": None,
+        "learning_start_error": False,
+        "channels": None,
+        "channels_note": "chưa có sự kiện, chờ H10/mục 280",
+    }
+
+    cohort: Optional[list[dict]] = None
+    try:
+        raw_cohort = _paged_rows(
+            lambda: (
+                supabase_admin.table("enrollment_orders")
+                .select(
+                    "id, user_id, product_title, status, tuition_vnd, received_vnd, "
+                    "created_at, transfer_reported_at, late_transfer_reported_at, "
+                    "confirmed_at, reopened_at, expired_at, cancelled_at"
+                )
+                .gte("created_at", start_iso)
+                .lt("created_at", end_iso)
+                .order("id")
+            )
+        )
+        cohort = _filter_test_orders(raw_cohort, hide_test=hide_test)
+    except Exception as exc:  # noqa: BLE001 — isolated cohort failure leaves wait_time working
+        logger.warning("[admin-enroll] window cohort read failed: %s", type(exc).__name__)
+        out["by_course_error"] = True
+        out["funnel_error"] = True
+        out["learning_start_error"] = True
+
+    if cohort is not None:
+        try:
+            out["by_course"] = _window_by_course(cohort)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-enroll] window by_course failed: %s", type(exc).__name__)
+            out["by_course_error"] = True
+        try:
+            out["funnel"] = _window_funnel(cohort, start_iso, end_iso, hide_test=hide_test)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-enroll] window funnel failed: %s", type(exc).__name__)
+            out["funnel_error"] = True
+        try:
+            out["learning_start"] = _window_learning_start(cohort)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[admin-enroll] window learning_start failed: %s", type(exc).__name__)
+            out["learning_start_error"] = True
+
+    try:
+        out["wait_time"] = _window_wait_time(now, start_iso, end_iso, hide_test=hide_test)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[admin-enroll] window wait_time failed: %s", type(exc).__name__)
+        out["wait_time_error"] = True
+
+    return out
+
+
+def order_counts(*, days: int = 7, hide_test: bool = False) -> dict:
     now = datetime.now(timezone.utc)
     counts: dict[str, object] = {status: _count(status=status) for status in eo.STATUSES}
     res = (
@@ -494,6 +864,7 @@ def order_counts() -> dict:
         logger.warning("[admin-enroll] today summary failed: %s", type(exc).__name__)
         counts["today"] = None
         counts["today_lookup_failed"] = True
+    counts["window_summary"] = _window_summary(now, days=days, hide_test=hide_test)
     return counts
 
 
@@ -640,10 +1011,22 @@ async def list_orders(
 
 
 @router.get("/enrollment-orders/counts", response_model=AdminEnrollmentOrderCountsResponse)
-async def counts(authorization: Optional[str] = Header(None)):
-    await require_admin(authorization)
+async def counts(
+    authorization: Optional[str] = Header(None),
+    days: int = Query(7, ge=1, le=_MAX_CONFIRMED_RANGE_DAYS),
+):
+    admin_user = await require_admin(authorization)
+
+    def read():
+        hide_test = test_data_visibility.hide_for(
+            email=admin_user.get("email") if isinstance(admin_user, dict) else None,
+            user_id=admin_user.get("id") if isinstance(admin_user, dict) else None,
+            is_admin=True,
+        )
+        return order_counts(days=days, hide_test=hide_test)
+
     try:
-        return await asyncio.to_thread(order_counts)
+        return await asyncio.to_thread(read)
     except Exception as exc:
         logger.warning("[admin-enroll] counts failed: %s", type(exc).__name__)
         raise _unavailable() from None

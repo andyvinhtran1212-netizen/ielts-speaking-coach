@@ -121,6 +121,72 @@ export type AdminOpenAlertUnsent = {
   failed: number;
 };
 
+export type AdminWindowCourseCount = {
+  product_title: string;
+  count: number;
+};
+
+export type AdminWindowFunnel = {
+  created: number;
+  reported: number;
+  late_reported: number;
+  confirmed: number;
+  confirmed_after_expire: number;
+  expired: number;
+  cancelled: number;
+  tuition_vnd_sum: number;
+  received_vnd_sum: number;
+  received_missing: number;
+  confirmed_from_prior?: number | null;
+  confirmed_from_prior_error?: boolean;
+};
+
+export type AdminWindowWaitTime = {
+  count: number;
+  open_count: number;
+  median_hours: number | null;
+  max_hours: number | null;
+  over_12h: number;
+};
+
+export type AdminWindowLearningStart = {
+  buyers: number;
+  started: number;
+  without_lessons: number;
+};
+
+export type AdminOrdersWindowSummary = {
+  days: number;
+  start_day: string;
+  end_day: string;
+  by_course?: AdminWindowCourseCount[] | null;
+  by_course_error?: boolean;
+  funnel?: AdminWindowFunnel | null;
+  funnel_error?: boolean;
+  wait_time?: AdminWindowWaitTime | null;
+  wait_time_error?: boolean;
+  learning_start?: AdminWindowLearningStart | null;
+  learning_start_error?: boolean;
+  channels?: null;
+  channels_note?: string;
+};
+
+export type SevenDayCardView = {
+  title: string;
+  windowLabel: string;
+  byCourse: { kind: 'error'; text: string } | { kind: 'ready'; rows: AdminWindowCourseCount[] };
+  funnel:
+    | { kind: 'error'; text: string }
+    | { kind: 'ready'; primaryLine: string; otherLine: string; moneyLine: string; priorLine: string | null };
+  waitTime:
+    | { kind: 'error'; text: string }
+    | { kind: 'ready'; statsLine: string; countLine: string; definition: string };
+  learningStart:
+    | { kind: 'error'; text: string }
+    | { kind: 'ready'; primaryLine: string; noteLine: string | null };
+  channelsNote: string;
+};
+
 /** GET /admin/enrollment-orders/counts. The number fields drive the tab badges. */
 export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
   emails_stuck?: number | null;
@@ -132,6 +198,7 @@ export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
   open_alerts_waiting?: AdminOpenAlertWaiting[] | null;
   open_alerts_unsent_after_open?: AdminOpenAlertUnsent[] | null;
   open_alerts_lookup_failed?: boolean;
+  window_summary?: AdminOrdersWindowSummary | null;
 };
 
 export type OpenAlertLines = { waiting: string | null; unsent: string | null; failed: boolean };
@@ -252,3 +319,4 @@ export function isOrderActionConfirmed(
     | undefined,
 ): boolean;
 export function openAlertLines(counts: AdminOrderCounts | null | undefined): OpenAlertLines;
+export function buildSevenDayCardView(counts: AdminOrderCounts | null | undefined): SevenDayCardView | null;
