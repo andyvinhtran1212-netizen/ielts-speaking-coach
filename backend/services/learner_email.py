@@ -105,6 +105,21 @@ def _reply_to() -> Optional[str]:
     return (settings.LEARNER_EMAIL_REPLY_TO or "").strip() or None
 
 
+# Andy's approved extension rule (D-367 line 1, 20/12), word for word. The same
+# sentence is the /help answer ``gia-han-co-ly-do`` (frontend/lib/help-faq.mjs);
+# both are pinned to frontend/tests/fixtures/extension-policy.json by tests on
+# each side, so the letter and the help page cannot drift apart.
+EXTENSION_POLICY = (
+    "Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, "
+    "tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày."
+)
+
+# The course_expiring letter only invites re-enrolment when an order could be
+# made the day it is read: a re-enrol window shorter than the 7-day mark would
+# still refuse the learner as "already enrolled".
+MIN_RENEW_WINDOW_DAYS = 7
+
+
 # ── Rendering ────────────────────────────────────────────────────────────────
 
 
@@ -249,9 +264,11 @@ def _open_alert_fields(payload: dict) -> dict:
 
 
 def _course_expiring_fields(payload: dict) -> dict:
-    """COURSE-EXPIRING-EMAIL-1: the exact end time, a credits line only when
-    the credits end on another day, and the course page to enrol again. No
-    promise of an extension or refund."""
+    """COURSE-EXPIRING-EMAIL-1: the exact end time and a credits line only
+    when the credits end on another day. COURSE-EXPIRING-RENEW-LINE-1: the
+    approved extension rule (``EXTENSION_POLICY``, only when replies reach
+    someone) and the course page to enrol again, only when ``renew_open`` was
+    set at send time (the course takes orders then). No promise of a refund."""
     expires_at = vn_time(payload.get("expires_at")) or ""
     expires_on = vn_date(payload.get("expires_at")) or ""
     credits_on = vn_date(payload.get("credits_expire_at")) or ""
@@ -264,11 +281,12 @@ def _course_expiring_fields(payload: dict) -> dict:
         credits_line = f"\nLượt chấm AI của khoá dùng được tới {credits_at}.\n"
     base, slug = _site_base(), str(payload.get("product_slug") or "")
     renew_line = ""
-    if base and slug:
+    if base and slug and payload.get("renew_open") is True:
         renew_line = f"\nMuốn học tiếp sau thời điểm này: đăng ký lại tại {base}/courses/{quote(slug, safe='')}\n"
     lead = "còn dưới 1 ngày" if payload.get("mark") == "1d" else "còn dưới 7 ngày"
-    return {"expires_at": expires_at, "time_left": lead,
-            "credits_expiry_line": credits_line, "renew_line": renew_line}
+    extension_line = f"\n{EXTENSION_POLICY}\n" if _reply_to() else ""
+    return {"expires_at": expires_at, "time_left": lead, "credits_expiry_line": credits_line,
+            "extension_line": extension_line, "renew_line": renew_line}
 
 
 def template_fields(template: str, payload: dict, user: dict) -> dict:
@@ -524,6 +542,22 @@ def payload_invalid(row: dict) -> bool:
     return not str(payload.get("product_slug") or "").strip()
 
 
+def renew_open(product_slug: str) -> bool:
+    """Whether a learner could order this course again right now: orders on
+    and configured, a re-enrol window of at least ``MIN_RENEW_WINDOW_DAYS`` and
+    a listed course with status ``open``. Raises on a read error (the caller
+    drops the line and still sends)."""
+    slug = (product_slug or "").strip()
+    if not slug:
+        return False
+    cfg = orders.enrollment_config()
+    if not cfg.ready or cfg.renew_window_days < MIN_RENEW_WINDOW_DAYS:
+        return False
+    if not orders.orders_enabled():
+        return False
+    return orders.product_buyable(orders.fetch_product_by_slug(slug))
+
+
 def still_wanted(row: dict, now: datetime) -> bool:
     payload = row.get("payload") or {}
     if row.get("template") == "order_pay_reminder":
@@ -604,6 +638,14 @@ async def _send_row(row: dict, config: TransportConfig, now: datetime, client: A
                     product_slug = None
                 if product_slug:
                     payload["product_slug"] = product_slug
+        if row.get("template") == "course_expiring":
+            # Decided per send, from the course as it is now; a failed read
+            # only drops the re-enrol line, the letter still goes out.
+            try:
+                payload["renew_open"] = await run(renew_open, str(payload.get("product_slug") or ""))
+            except Exception as exc:
+                logger.warning("[mail] row=%s renew check failed: %s", row.get("id"), type(exc).__name__)
+                payload["renew_open"] = False
         try:
             email = render(row["template"], payload, user or {})
         except TemplateMissing:
