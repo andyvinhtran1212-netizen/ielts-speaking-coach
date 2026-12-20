@@ -13,8 +13,14 @@ export function listeningRetryCandidate(item) {
   return !listeningReviewIsChoiceShape(item);
 }
 
-/** The toggle exists only on a learner's own scored review with something to re-try. */
+/**
+ * The toggle exists only on a learner's own scored review with something to
+ * re-try. The recheck route is owner-only, so ownership comes from the server
+ * (`retry_allowed`), never from the URL; a payload without it offers nothing.
+ * @param {any} data
+ */
 export function listeningRetryOffered(data) {
+  if (!data || data.retryAllowed !== true) return false;
   if (!data || data.preview || !data.attemptId) return false;
   if (data.scoringPolicy === 'report_only') return false;
   return (data.review || []).some(listeningRetryCandidate);

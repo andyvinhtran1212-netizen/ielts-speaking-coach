@@ -17,6 +17,7 @@ import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
+import { stageHeading } from '@/lib/course-label.mjs';
 import { courseEnrollHref, coursesHref } from '@/lib/public-commerce.mjs';
 import { replaceAcrossTrees } from '@/lib/tree-replace';
 import {
@@ -274,7 +275,7 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
         {phase.lessons.stages.map((stage, index) => (
           <div key={stage.no ?? index} className={styles.stage}>
             <h3 className={styles.subTitle}>
-              {[stage.no ? `Chặng ${stage.no}` : null, stage.title].filter(Boolean).join(' · ') || 'Bài học'}
+              {stageHeading(stage.no, stage.title) || 'Bài học'}
             </h3>
             <ul className={styles.list}>
               {stage.lessons.map((lesson) => {

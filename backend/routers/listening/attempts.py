@@ -2176,6 +2176,16 @@ async def get_listening_test_attempt_review(
     from services.review_notes import my_flagged_q_nums
     review["my_flagged_q_nums"] = await asyncio.to_thread(
         my_flagged_q_nums, supabase_admin, attempt_id=attempt_id, user_id=user["id"])
+    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the recheck route is owner-only with no
+    # admin bypass, so "Thử lại câu sai trước" is offered only when the caller
+    # owns the attempt. An admin reading a learner's review gets False whatever
+    # URL they came from; an admin's own still-sealed mock gets False too.
+    retry_allowed = (
+        attempt.get("user_id") == user["id"]
+        and (review.get("scoring_policy") or attempt.get("scoring_policy") or "diagnostic") != "report_only")
+    if retry_allowed and is_admin:
+        retry_allowed = not await run_in_threadpool(_mock_sealed, attempt)
+    review["retry_allowed"] = bool(retry_allowed)
     return review
 
 

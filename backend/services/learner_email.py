@@ -47,6 +47,7 @@ from urllib.parse import quote
 from config import settings
 from database import supabase_admin
 from services import course_expiry_mail
+from services.course_label import course_label
 from services import enrollment_orders as orders
 from services import entitlements as ent
 from services.owner_alerts import (
@@ -277,6 +278,10 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         "email": user.get("email") or "",
         "order_code": payload.get("order_code") or "",
         "product_title": payload.get("product_title") or "",
+        # COURSE-LABEL-NO-DOUBLE-1: "khoá X" without doubling a title that
+        # already starts with "Khoá"; _cap opens a sentence.
+        "course_label": course_label(payload.get("product_title")),
+        "course_label_cap": course_label(payload.get("product_title"), capital=True),
         "tuition": vnd(payload.get("tuition_vnd")),
         "pay_by": vn_time(payload.get("pay_by")) or "",
         "order_link_line": _order_link(payload.get("order_code")),

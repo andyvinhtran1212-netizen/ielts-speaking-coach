@@ -51,6 +51,25 @@ export const HELP_GROUPS = Object.freeze([
         q: 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?',
         a: 'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình; tiến độ của bạn được giữ. Vào trang của khoá: nếu có nút "Đăng ký lại", bấm và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
       },
+      {
+        id: 'gia-han-co-ly-do',
+        q: 'Bận việc, có tạm dừng khoá được không?',
+        a: 'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
+        link: 'Liên hệ',
+        href: '/contact',
+      },
+      {
+        id: 'doi-khoa',
+        q: 'Muốn đổi sang khoá khác thì làm thế nào?',
+        a: 'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+        link: 'Điều khoản hoàn tiền',
+        href: '/terms#hoan-tien',
+      },
+      {
+        id: 'chuyen-nhuong',
+        q: 'Cho người khác dùng khoá của tôi được không?',
+        a: 'Khoá và tài khoản dành cho một người, không chuyển nhượng cho người khác.',
+      },
     ],
   },
   {

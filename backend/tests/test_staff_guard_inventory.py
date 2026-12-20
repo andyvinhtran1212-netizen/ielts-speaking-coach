@@ -76,6 +76,7 @@ SOFT_ADMIN_ROUTES = {
     ("GET", "/health/async-db"): "saturation snapshot (PC-J275)",
     ("GET", "/api/listening/tests/attempts/{attempt_id}/review"): "other user's sealed attempt",
     ("GET", "/api/reading/test/attempts/{attempt_id}/review"): "other user's sealed attempt",
+    ("GET", "/api/reading/diagnostic"): "sealed mock attempt diagnostic (READING-DIAGNOSTIC-SEALED-MOCK-1)",
     ("POST", "/sessions"): "admin daily-quota bypass",
 }
 

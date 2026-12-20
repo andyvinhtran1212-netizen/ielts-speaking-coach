@@ -323,6 +323,21 @@ it('TODAY-ACCESS-RENEW-1: expiring & expired banners show course title, VN dd/mm
   expect(screen.queryByRole('link', { name: 'Đăng ký lại' })).toBeNull();
   noSlugView.unmount();
 
+  // COURSE-LABEL-NO-DOUBLE-1 (D-362): a title that already starts with "Khoá" is not doubled.
+  const prefixedView = mount(payload({
+    state: 'learning',
+    banner: 'expiring',
+    access: [
+      {
+        kind: 'online', state: 'active', title: 'Khóa Speaking cấp tốc', product_slug: null,
+        expires_at: '2026-11-27T08:00:00Z', days_left: 4, can_renew: true,
+      },
+    ],
+  }));
+  expect(await screen.findByText('Khóa Speaking cấp tốc hết hạn ngày 27/11 (còn 4 ngày).')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/Kho[áa]\s+Kh[oó]/);
+  prefixedView.unmount();
+
   // 4) Revoked or can_renew=false -> omits renew button.
   const revokedOnlyView = mount(payload({
     state: 'no_course',
