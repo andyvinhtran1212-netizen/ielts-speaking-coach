@@ -7,6 +7,8 @@ import {
   analysisFormValues,
   applyAnalysisFormEdit,
   applyHumanCriterionBands,
+  restoreTrajectoryText,
+  trajectoryTextEdited,
   trajectoryTextLocked,
 } from '../lib/admin-writing-grade-model.mjs';
 
@@ -80,5 +82,28 @@ describe('trajectoryTextLocked', () => {
   test('(c) the overall sent differs from the one the 4 criteria give → locked', () => {
     const loaded = feedback({ overallBandScore: 7, bandTrajectoryAnalysis: trajectory({ current_band: 7 }) });
     assert.equal(trajectoryTextLocked(loaded, loaded), true);
+  });
+});
+
+describe('WR-GRADE-TRAJECTORY-TEXT-1 draft text vs loaded text', () => {
+  test('edited only when trend_explanation or next_target differ from the loaded feedback', () => {
+    const loaded = feedback();
+    assert.equal(trajectoryTextEdited(feedback(), loaded), false);
+    assert.equal(trajectoryTextEdited(feedback({ bandTrajectoryAnalysis: trajectory({ average_last_5: 9 }) }), loaded), false);
+    assert.equal(trajectoryTextEdited(feedback({ bandTrajectoryAnalysis: trajectory({ next_target: 'Khác.' }) }), loaded), true);
+    assert.equal(trajectoryTextEdited(feedback({ bandTrajectoryAnalysis: null }), loaded), false);
+  });
+
+  test('restore puts the loaded text back, removes a key the loaded data lacked, keeps the rest', () => {
+    const loaded = feedback({ bandTrajectoryAnalysis: trajectory({ next_target: undefined }) });
+    delete loaded.bandTrajectoryAnalysis.next_target;
+    const current = feedback({ overallBandScore: 7, bandTrajectoryAnalysis: trajectory({ trend_explanation: 'Sửa.', next_target: 'Mới.' }) });
+    const restored = restoreTrajectoryText(current, loaded);
+    assert.equal(restored.overallBandScore, 7);
+    assert.equal(restored.bandTrajectoryAnalysis.trend_explanation, 'Band tăng đều.');
+    assert.equal('next_target' in restored.bandTrajectoryAnalysis, false);
+    assert.equal(restored.bandTrajectoryAnalysis.model_note, 'keep-me');
+    const unchanged = feedback();
+    assert.equal(restoreTrajectoryText(unchanged, feedback()), unchanged);
   });
 });

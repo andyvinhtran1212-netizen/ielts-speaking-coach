@@ -109,6 +109,12 @@ async function openTrajectory() {
   return document.getElementById('edit-trajectory') as HTMLElement;
 }
 
+function openSectionAgain() {
+  const section = document.getElementById('section-trajectory') as HTMLElement;
+  fireEvent.click(within(section).getByRole('button', { name: /^✏ Sửa/ }));
+  return document.getElementById('edit-trajectory') as HTMLElement;
+}
+
 function savedTrajectory() {
   fireEvent.click(screen.getByRole('button', { name: /^💾 Lưu & duyệt/ }));
   return patch.mock.calls[0][1].bandTrajectoryAnalysis;
@@ -151,6 +157,49 @@ describe('WR-GRADE-TRAJECTORY-TEXT-1 Diễn biến band', () => {
     const saved = savedTrajectory();
     expect(saved.trend_explanation).toBe('Band tăng đều.');
     expect(saved.next_target).toBe('Lên 7.0.');
+  });
+
+  it('a locked form offers no Sửa JSON; a JSON draft opened before the lock cannot change the text', async () => {
+    setupApi();
+    const traj = await openTrajectory();
+    fireEvent.click(within(traj).getByRole('button', { name: 'Sửa JSON' }));
+    const edit = () => document.getElementById('edit-trajectory') as HTMLElement;
+    const area = within(edit()).getByLabelText(/Sửa JSON:/) as HTMLTextAreaElement;
+    fireEvent.change(area, { target: { value: JSON.stringify({ ...TRAJECTORY, next_target: 'Sửa trong JSON.' }) } });
+    fireEvent.change(screen.getByLabelText(/^Band Lexical/), { target: { value: '8' } });
+    fireEvent.click(within(edit()).getByRole('button', { name: 'Lưu vào draft' }));
+    expect(within(edit()).getByText(/Không đổi được trend_explanation \/ next_target/)).toBeTruthy();
+    fireEvent.click(within(edit()).getByRole('button', { name: 'Hủy' }));
+
+    const reopened = openSectionAgain();
+    expect(within(reopened).queryByRole('button', { name: 'Sửa JSON' })).toBeNull();
+    expect(within(reopened).getByText(LOCK)).toBeTruthy();
+  });
+
+  it('text saved to the draft before a band change is flagged, blocks Lưu & duyệt, and Bỏ phần sửa chữ restores the loaded text', async () => {
+    setupApi();
+    const traj = await openTrajectory();
+    fireEvent.change(within(traj).getByLabelText('Mục tiêu kế tiếp'), { target: { value: 'Lên 7.5.' } });
+    fireEvent.click(within(traj).getByRole('button', { name: 'Lưu vào draft' }));
+    expect(screen.queryByRole('button', { name: 'Bỏ phần sửa chữ' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/^Band Lexical/), { target: { value: '8' } });
+    const section = document.getElementById('section-trajectory') as HTMLElement;
+    expect(within(section).getAllByText(/phần sửa chữ ở Diễn biến band sẽ bị viết lại/).length).toBeGreaterThan(0);
+
+    const reopened = openSectionAgain();
+    expect((within(reopened).getByLabelText('Mục tiêu kế tiếp') as HTMLTextAreaElement).value).toBe('Lên 7.0.');
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Hủy' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /^💾 Lưu & duyệt/ }));
+    expect(patch).not.toHaveBeenCalled();
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Bỏ phần sửa chữ' }));
+    expect(within(section).queryByRole('button', { name: 'Bỏ phần sửa chữ' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^💾 Lưu & duyệt/ }));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][1].bandTrajectoryAnalysis.next_target).toBe('Lên 7.0.');
+    expect(patch.mock.calls[0][1].bandTrajectoryAnalysis.trend_explanation).toBe('Band tăng đều.');
   });
 
   it('locks at once when the loaded current_band already differs from the overall', async () => {

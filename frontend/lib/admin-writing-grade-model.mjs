@@ -725,6 +725,45 @@ export function trajectoryTextLocked(current, loaded) {
   return false;
 }
 
+const TRAJECTORY_TEXT_KEYS = Object.freeze(['trend_explanation', 'next_target']);
+
+export const TRAJECTORY_DRAFT_DISCARD_WARNING =
+  'Band đã đổi nên phần sửa chữ ở Diễn biến band sẽ bị viết lại theo band mới khi lưu. '
+  + 'Bấm "Bỏ phần sửa chữ" ở mục Diễn biến band rồi lưu lại.';
+
+function trajectoryOf(feedback) {
+  return isPlainRecord(feedback) && isPlainRecord(feedback.bandTrajectoryAnalysis)
+    ? feedback.bandTrajectoryAnalysis
+    : null;
+}
+
+/**
+ * Whether trend_explanation / next_target in `current` differ from the
+ * server-loaded feedback (a key present on one side only counts as a change).
+ */
+export function trajectoryTextEdited(current, loaded) {
+  const now = trajectoryOf(current);
+  const base = trajectoryOf(loaded);
+  if (!now) return false;
+  return TRAJECTORY_TEXT_KEYS.some((key) => now[key] !== (base ? base[key] : undefined));
+}
+
+/**
+ * Put trend_explanation / next_target of `current` back to the server-loaded
+ * values (removing a key the loaded feedback did not have). Other keys stay.
+ * Returns `current` itself when nothing differs.
+ */
+export function restoreTrajectoryText(current, loaded) {
+  if (!trajectoryTextEdited(current, loaded)) return current;
+  const base = trajectoryOf(loaded) || {};
+  const next = { ...trajectoryOf(current) };
+  for (const key of TRAJECTORY_TEXT_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(base, key)) next[key] = base[key];
+    else delete next[key];
+  }
+  return { ...current, bandTrajectoryAnalysis: next };
+}
+
 function formFieldHolder(value, field) {
   if (!field.parent) return value;
   return value[field.parent] === undefined ? undefined : (isPlainRecord(value[field.parent]) ? value[field.parent] : null);
