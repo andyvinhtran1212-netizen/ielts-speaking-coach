@@ -86,9 +86,13 @@ def test_register_policy_and_rollback():
 
 
 def test_callers_pass_server_config():
-    """Sweep step 4 and the after-confirm call pass the two config values."""
+    """Sweep step 4 passes the two config values. The after-confirm call moved
+    to ``services/enrollment_orders.py`` (SEPAY-STEP0-CONFIRM-EXTRACT-1); its
+    arguments are checked by behaviour in
+    ``test_enrollment_confirm_service.py::test_confirmed_runs_rpc_then_reads_the_order_then_expires_for_the_db_user``
+    (see docs/TEST_INVARIANT_LEDGER.md)."""
     root = MIGRATIONS.parent
-    for path in ("scripts/enrollment_sweep.py", "routers/admin_commerce.py"):
+    for path in ("scripts/enrollment_sweep.py",):
         text = (root / path).read_text(encoding="utf-8")
         assert '"fn_credit_expire_entitlements"' in text
         assert "settings.CREDIT_CARRY_PERCENT" in text and "settings.CREDIT_CARRY_VALID_DAYS" in text

@@ -44,7 +44,8 @@ def config(monkeypatch):
     for name, value in (("LEARNER_EMAIL_FROM", "hocvien@averlearning.com"), ("LEARNER_EMAIL_REPLY_TO", ""),
                         ("PUBLIC_SITE_URL", "https://www.averlearning.com/"), ("ENROLLMENT_PAY_HOURS", 48),
                         ("ENROLL_BANK_BIN", "970436"), ("ENROLL_BANK_NAME", "Vietcombank"),
-                        ("ENROLL_BANK_ACCOUNT_NO", "0123456789"), ("ENROLL_BANK_ACCOUNT_NAME", "CONG TY AVER")):
+                        ("ENROLL_BANK_ACCOUNT_NO", "0123456789"), ("ENROLL_BANK_ACCOUNT_NAME", "CONG TY AVER"),
+                        ("ENROLL_CONFIRM_SLA_TEXT", ""), ("SITE_CONTACT_REPLY_HOURS", "")):
         monkeypatch.setattr(s, name, value)
     monkeypatch.setenv("RESEND_API_KEY", "re_test_key")
 
@@ -98,6 +99,105 @@ def test_no_site_url_drops_the_link_line_but_still_renders(monkeypatch):
     monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", "")
     text = le.render("order_created", BASE, USER).text
     assert "/enroll/" not in text and "\n\n\n" not in text
+
+
+# ── ORDER-EMAILS-SLA-CONTACT-1 (mục 328) ─────────────────────────────────────
+
+SLA_SENTENCE = "Khoá mở sau khi chúng tôi nhận được học phí và đối chiếu xong."
+ASK_LETTERS = ("order_created", "order_confirmed", "order_pay_reminder")
+
+
+def _set(monkeypatch, *, sla="", hours="", reply_to=""):
+    monkeypatch.setattr(le.settings, "ENROLL_CONFIRM_SLA_TEXT", sla)
+    monkeypatch.setattr(le.settings, "SITE_CONTACT_REPLY_HOURS", hours)
+    monkeypatch.setattr(le.settings, "LEARNER_EMAIL_REPLY_TO", reply_to)
+
+
+def _lines(text):
+    return [line for line in text.split("\n") if line.strip()]
+
+
+@pytest.mark.parametrize("template", list(PAYLOADS))
+@pytest.mark.parametrize("sla", ["", "  2 giờ làm việc  "])
+@pytest.mark.parametrize("hours", ["", " 8:00–22:00 "])
+@pytest.mark.parametrize("reply_to", ["", "hotro@averlearning.com"])
+@pytest.mark.parametrize("site_url", ["", "https://www.averlearning.com/"])
+def test_order_letters_render_with_or_without_the_new_settings(monkeypatch, template, sla, hours, reply_to,
+                                                               site_url):
+    _set(monkeypatch, sla=sla, hours=hours, reply_to=reply_to)
+    monkeypatch.setattr(le.settings, "PUBLIC_SITE_URL", site_url)
+    email = le.render(template, PAYLOADS[template], USER)
+    text = email.subject + "\n" + email.text
+    assert "{" not in text and "}" not in text and "()" not in text
+    assert "\n\n\n" not in email.text
+    assert "trong trong" not in text
+
+
+def test_created_letter_says_the_confirm_time_right_after_the_opening_sentence(monkeypatch):
+    _set(monkeypatch, sla="  2 giờ làm việc (8:00–22:00)  ")
+    lines = _lines(le.render("order_created", BASE, USER).text)
+    at = lines.index("Bạn vừa tạo đơn đăng ký Khoá Writing for IELTS. " + SLA_SENTENCE)
+    assert lines[at + 1] == "Thời gian xác nhận: 2 giờ làm việc (8:00–22:00)."
+    assert sum("Thời gian xác nhận" in line for line in lines) == 1
+
+
+@pytest.mark.parametrize("sla", ["", "   "])
+def test_no_confirm_time_without_the_setting(monkeypatch, sla):
+    _set(monkeypatch, sla=sla)
+    text = le.render("order_created", BASE, USER).text
+    assert "Thời gian xác nhận" not in text
+    lines = _lines(text)
+    at = lines.index("Bạn vừa tạo đơn đăng ký Khoá Writing for IELTS. " + SLA_SENTENCE)
+    assert lines[at + 1].startswith("Học phí:")
+
+
+@pytest.mark.parametrize("template", ASK_LETTERS)
+@pytest.mark.parametrize(("hours", "expected"), [
+    (" 8:00–22:00 hằng ngày ", "Cần hỏi: trả lời thư này (8:00–22:00 hằng ngày)."),
+    ("", "Cần hỏi: trả lời thư này."),
+    ("   ", "Cần hỏi: trả lời thư này."),
+])
+def test_ask_line_sits_right_before_the_signature(monkeypatch, template, hours, expected):
+    _set(monkeypatch, hours=hours, reply_to="hotro@averlearning.com")
+    lines = _lines(le.render(template, PAYLOADS[template], USER).text)
+    sign = lines.index("Aver Learning")
+    assert lines[sign - 1] == expected
+    assert sum(line.startswith("Cần hỏi") for line in lines) == 1
+
+
+@pytest.mark.parametrize("template", ASK_LETTERS)
+def test_no_ask_line_when_replies_reach_nobody(monkeypatch, template):
+    # Without LEARNER_EMAIL_REPLY_TO a reply lands on the sending address.
+    _set(monkeypatch, hours="8:00–22:00", reply_to="")
+    text = le.render(template, PAYLOADS[template], USER).text
+    assert "Cần hỏi" not in text
+
+
+@pytest.mark.parametrize("reply_to", ["", "hotro@averlearning.com"])
+def test_needs_info_keeps_its_own_ask_line(monkeypatch, reply_to):
+    _set(monkeypatch, sla="2 giờ", hours="8:00–22:00", reply_to=reply_to)
+    lines = _lines(le.render("order_needs_info", PAYLOADS["order_needs_info"], USER).text)
+    assert [line for line in lines if line.startswith("Cần hỏi")] == ["Cần hỏi: trả lời thư này."]
+    assert lines[lines.index("Aver Learning") - 1] == "Cần hỏi: trả lời thư này."
+    assert not any("Thời gian xác nhận" in line for line in lines)
+
+
+def test_reminder_no_longer_says_the_order_reopens_by_itself():
+    text = le.render("order_pay_reminder", BASE, USER).text
+    assert "tự mở lại" not in text
+    assert ("Đừng chuyển lại; khi chúng tôi đối chiếu thấy khoản chuyển khớp mã đơn, đơn mở lại và khoá mở; "
+            "có thể chậm hơn một chút.") in text
+
+
+@pytest.mark.parametrize("template", ["account_deletion_requested", "account_erased", "account_export_ready",
+                                      "course_open_alert"])
+def test_other_letters_still_render_with_the_new_fields(monkeypatch, template):
+    _set(monkeypatch, sla="2 giờ", hours="8:00–22:00", reply_to="hotro@averlearning.com")
+    payload = {"product_slug": "writing", "product_title": "Writing", "unsubscribe_token": "t",
+               "erase_after": NOW.isoformat(), "expires_at": NOW.isoformat()}
+    email = le.render(template, payload, USER)
+    assert "{" not in email.text and "}" not in email.text
+    assert "Thời gian xác nhận" not in email.text
 
 
 def test_missing_template_raises():
@@ -427,3 +527,153 @@ def test_send_direct_warns_after_config_missing_without_pii(monkeypatch, caplog)
     messages = [rec.getMessage() for rec in caplog.records]
     assert any("learner_email_transport_unconfigured" in msg for msg in messages)
     assert not any("learner_email_site_url_" in msg for msg in messages)
+
+
+# ── CREDIT-WINDOW-ENROLL-AND-MAIL-1 (D-299) ──────────────────────────────────
+
+
+def test_template_fields_order_confirmed_credit_expiry_cases():
+    base_confirmed = dict(PAYLOADS["order_confirmed"])  # NOW + 180d -> 15/05/2027 VN, 40 credits
+
+    # 1. Different Vietnam day (including UTC->VN midnight rollover: 18:30Z on 15/01 -> 01:30, 16/01 VN)
+    diff_payload = {**base_confirmed, "credits_expire_at": "2027-01-15T18:30:00Z"}
+    diff_fields = le.template_fields("order_confirmed", diff_payload, USER)
+    assert diff_fields["expires_on"] == "15/05/2027"
+    assert diff_fields["credits_line"] == "đã cộng 40 lượt, dùng tới 01:30, 16/01/2027"
+    rendered = le.render("order_confirmed", diff_payload, USER)
+    assert "Lượt chấm AI: đã cộng 40 lượt, dùng tới 01:30, 16/01/2027" in rendered.text
+    assert "hết ngày" not in diff_fields["credits_line"]
+    stripped = rendered.subject + "\n" + rendered.text
+    for allowed in FORBIDDEN_EXCEPTIONS:
+        stripped = stripped.replace(allowed, "")
+    assert FORBIDDEN.search(stripped) is None
+
+    # 2. Same Vietnam day (different UTC dates that map to the same 15/05/2027 Vietnam date) -> old sentence
+    same_vn_day_payload = {
+        **base_confirmed,
+        "expires_at": "2027-05-15T15:00:00Z",         # 22:00 15/05/2027 VN
+        "credits_expire_at": "2027-05-14T18:00:00Z",  # 01:00 15/05/2027 VN
+    }
+    assert le.template_fields("order_confirmed", same_vn_day_payload, USER)["credits_line"] == "đã cộng 40 lượt"
+
+    # 3. Missing data (missing credits_expire_at, or missing expires_at) -> old sentence
+    assert le.template_fields("order_confirmed", base_confirmed, USER)["credits_line"] == "đã cộng 40 lượt"
+    assert le.template_fields(
+        "order_confirmed",
+        {**base_confirmed, "credits_expire_at": None},
+        USER,
+    )["credits_line"] == "đã cộng 40 lượt"
+    assert le.template_fields(
+        "order_confirmed",
+        {**base_confirmed, "expires_at": None, "credits_expire_at": "2027-01-15T18:30:00Z"},
+        USER,
+    )["credits_line"] == "đã cộng 40 lượt"
+
+    # 4. Zero credits -> "khoá này không kèm lượt chấm AI"
+    zero_fields = le.template_fields(
+        "order_confirmed",
+        {**base_confirmed, "ai_credits": 0, "credits_expire_at": "2027-01-15T18:30:00Z"},
+        USER,
+    )
+    assert zero_fields["credits_line"] == "khoá này không kèm lượt chấm AI"
+
+
+def test_dispatch_order_confirmed_enriches_payload_copy_with_credit_expiry(world):
+    ent_id = "0e000000-0000-0000-0000-000000000099"
+    world["db"].tables["enrollment_orders"][0]["entitlement_id"] = ent_id
+    world["db"].tables["entitlements"] = [
+        {"id": ent_id, "credits_expire_at": (NOW + timedelta(days=60)).isoformat()},
+    ]
+    original_payload = dict(PAYLOADS["order_confirmed"])
+    world["outbox"].append(_row("r-conf-1", template="order_confirmed", payload=original_payload))
+
+    summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    assert world["outbox"][0]["status"] == "sent"
+    # Must copy payload rather than mutating the outbox row payload dict in place.
+    assert "credits_expire_at" not in original_payload
+    assert "credits_expire_at" not in world["outbox"][0]["payload"]
+    expected_vn = le.vn_time((NOW + timedelta(days=60)).isoformat())
+    assert f"Lượt chấm AI: đã cộng 40 lượt, dùng tới {expected_vn}" in world["sent"][0]["body"]["text"]
+
+
+def test_dispatch_order_confirmed_read_failure_sends_fallback_without_backoff(world, monkeypatch, caplog):
+    def boom(_order_id: str):
+        raise RuntimeError("entitlements PostgREST 503")
+
+    monkeypatch.setattr(le, "fetch_credit_expiry", boom)
+    world["outbox"].append(_row("r-conf-err", template="order_confirmed", payload=dict(PAYLOADS["order_confirmed"])))
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    assert (world["outbox"][0]["status"], world["outbox"][0]["attempts"]) == ("sent", 1)
+    assert "Lượt chấm AI: đã cộng 40 lượt\n" in world["sent"][0]["body"]["text"]
+    assert "dùng tới " not in world["sent"][0]["body"]["text"]
+    assert any("credit expiry read failed: RuntimeError" in rec.getMessage() for rec in caplog.records)
+    assert USER["email"] not in "\n".join(rec.getMessage() for rec in caplog.records)
+
+
+def test_dispatch_order_confirmed_zero_credits_skips_credit_expiry_read(world, monkeypatch):
+    called = []
+
+    def spy_fetch(order_id: str):
+        called.append(order_id)
+        return "2027-01-15T00:00:00Z"
+
+    monkeypatch.setattr(le, "fetch_credit_expiry", spy_fetch)
+    zero_payload = {**PAYLOADS["order_confirmed"], "ai_credits": 0}
+    world["outbox"].append(_row("r-conf-zero", template="order_confirmed", payload=zero_payload))
+    world["db"].calls.clear()
+
+    summary = world["dispatch"]()
+
+    assert summary.sent == 1
+    assert called == []
+    assert ("entitlements", "select") not in world["db"].calls
+    # ORDER-CONFIRMED-START-LINK-1 (item 341): the order is now read exactly
+    # once, for the product slug of the "Bắt đầu học" link, never for credits.
+    assert world["db"].calls.count(("enrollment_orders", "select")) == 1
+    assert "Lượt chấm AI: khoá này không kèm lượt chấm AI" in world["sent"][0]["body"]["text"]
+
+
+# ── ORDER-CONFIRMED-START-LINK-1 (item 341, D-360) ───────────────────────────
+
+
+def test_dispatch_order_confirmed_has_start_link_to_the_bought_course(world):
+    product_id = "0c000000-0000-0000-0000-000000000041"
+    world["db"].tables["enrollment_orders"][0]["product_id"] = product_id
+    world["db"].tables["course_products"] = [{"id": product_id, "slug": "writing-ielts"}]
+    world["outbox"].append(_row("r-start-1", template="order_confirmed",
+                                payload={**PAYLOADS["order_confirmed"], "ai_credits": 0}))
+
+    summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    text = world["sent"][0]["body"]["text"]
+    assert "Bắt đầu học: https://www.averlearning.com/course?product=writing-ielts\n" in text
+    assert text.index("Bắt đầu học:") < text.index("Mở trang đơn đăng ký:")
+    assert "product_slug" not in world["outbox"][0]["payload"]
+
+
+@pytest.mark.parametrize("case", ["no_product", "read_fails"])
+def test_dispatch_order_confirmed_without_slug_sends_without_start_link(world, monkeypatch, caplog, case):
+    if case == "read_fails":
+        def boom(_order_id: str):
+            raise RuntimeError("course_products PostgREST 503")
+        monkeypatch.setattr(le, "fetch_order_product_slug", boom)
+    world["outbox"].append(_row("r-start-2", template="order_confirmed",
+                                payload={**PAYLOADS["order_confirmed"], "ai_credits": 0}))
+
+    with caplog.at_level(logging.WARNING, logger=le.logger.name):
+        summary = world["dispatch"]()
+
+    assert (summary.sent, summary.retry, summary.failed) == (1, 0, 0)
+    assert (world["outbox"][0]["status"], world["outbox"][0]["attempts"]) == ("sent", 1)
+    text = world["sent"][0]["body"]["text"]
+    assert "Bắt đầu học" not in text
+    assert "Mở trang đơn đăng ký: https://www.averlearning.com/enroll/AVER-7K2QXM" in text
+    if case == "read_fails":
+        assert any("product slug read failed: RuntimeError" in rec.getMessage() for rec in caplog.records)

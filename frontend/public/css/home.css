@@ -727,3 +727,30 @@ section { margin-bottom: var(--av-space-12); }
   .value-num.is-loading,
   .js-val.is-loading { animation: none; }
 }
+
+
+/* ── HOME-V2-PREHYDRATE-HINT-1: waiting frame before hydration ──────
+ * Set only by AuthedShell's anti-flash script, before first paint, when this
+ * browser remembers learner_v2 'on' for its one signed-in account (see
+ * lib/auth/learner-v2-prehydrate-script.mjs). Without the attribute none of
+ * these rules apply, so everyone else gets the page exactly as before.
+ * HomeTreeSwitch removes the attribute once React has decided, and the script
+ * itself removes it after 6 s, so the legacy tree can never stay hidden. */
+html[data-lv2-hint="on"] aver-chrome,
+html[data-lv2-hint="on"] .shell {
+  display: none;
+}
+
+html[data-lv2-hint="on"] body::before {
+  content: "Đang mở Hôm nay";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--av-surface-page);
+  color: var(--av-text-secondary);
+  font-family: var(--av-font-sans);
+  font-size: 1rem;
+}

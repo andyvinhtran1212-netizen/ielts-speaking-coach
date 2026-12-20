@@ -133,18 +133,54 @@ export function parseOptionalVnd(raw) {
   return { ok: true, value: n };
 }
 
-export function validateConfirmDraft(order, draft) {
-  const parsed = parseOptionalVnd(draft?.receivedVndRaw);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
-  const note = String(draft?.note ?? '').trim();
-  if (note.length > 500) return { ok: false, error: 'Ghi chú tối đa 500 ký tự.' };
+// ORDER-RECEIVED-TOTAL-LABEL-1 (D-296): `enrollment_orders` keeps ONE received_vnd
+// column and the backend reads it as the TOTAL received for the order (an
+// overpayment needs a note, an underpayment letter prints it), so both boxes ask
+// for the total, including top-up transfers, with the same label and hint.
+export const RECEIVED_TOTAL_LABEL = 'Tổng số tiền đã nhận cho đơn này';
+export const RECEIVED_TOTAL_HINT = 'Cộng cả các lần chuyển bù.';
+
+/**
+ * Where a typed total stands against the order's tuition: 'empty' | 'invalid' |
+ * 'below' | 'equal' | 'above' (with the parsed `value`). Drives the live warning
+ * and the note requirement in the confirm box.
+ */
+export function receivedAgainstTuition(order, raw) {
+  const parsed = parseOptionalVnd(raw);
+  if (!parsed.ok) return { state: 'invalid', value: null };
+  if (parsed.value === null) return { state: 'empty', value: null };
   const tuition = typeof order?.tuition_vnd === 'number' ? order.tuition_vnd : 0;
-  if (parsed.value !== null && parsed.value > tuition && !note) {
-    return { ok: false, error: 'Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.' };
-  }
+  if (parsed.value < tuition) return { state: 'below', value: parsed.value };
+  if (parsed.value > tuition) return { state: 'above', value: parsed.value };
+  return { state: 'equal', value: parsed.value };
+}
+
+export function belowTuitionWarning(order) {
+  const tuition = typeof order?.tuition_vnd === 'number' ? order.tuition_vnd : 0;
+  return `Thấp hơn học phí ${formatAdminVnd(tuition)}: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`;
+}
+
+export function validateConfirmDraft(order, draft) {
+  // The expired-order gate comes first: it says why the box cannot be used at all.
   const allowExpired = Boolean(draft?.allowExpired);
   if (order?.status === 'expired' && !allowExpired) {
     return { ok: false, error: 'Đơn đã hết hạn: cần đánh dấu cho phép mở lại đơn hết hạn.' };
+  }
+  const parsed = parseOptionalVnd(draft?.receivedVndRaw);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  // Required (the backend keeps it optional, so only this box can insist): an
+  // empty box left received_vnd NULL on most confirmed orders.
+  if (parsed.value === null) {
+    return { ok: false, error: `Nhập ${RECEIVED_TOTAL_LABEL.toLowerCase()} (cộng cả các lần chuyển bù).` };
+  }
+  const note = String(draft?.note ?? '').trim();
+  if (note.length > 500) return { ok: false, error: 'Ghi chú tối đa 500 ký tự.' };
+  const tuition = typeof order?.tuition_vnd === 'number' ? order.tuition_vnd : 0;
+  if (parsed.value < tuition && !note) {
+    return { ok: false, error: `${belowTuitionWarning(order)} Cần ghi chú lý do.` };
+  }
+  if (parsed.value > tuition && !note) {
+    return { ok: false, error: 'Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.' };
   }
   return {
     ok: true,
@@ -409,4 +445,43 @@ export function buildOrderConfigStrips(configStatus) {
   }
 
   return strips;
+}
+
+// OPEN-ALERT-WAITING-COUNT-1 (D-332): one status line from the /counts
+// "Báo cho tôi khi mở" groups. A failed count never shows as 0; a missing
+// table (null lists, no failure flag) or nobody waiting shows nothing.
+function alertGroups(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((g) => g && typeof g.product_title === 'string' && Number.isInteger(g.waiting) && g.waiting > 0);
+}
+
+// Unsent groups count mail not yet handed to the mail provider: not queued yet,
+// queued but pending in the outbox, or failed/skipped. Queued is not sent.
+function unsentGroups(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((g) => g && typeof g.product_title === 'string' && Number.isInteger(g.unsent) && g.unsent > 0);
+}
+
+function unsentDetail(g) {
+  const parts = [
+    Number.isInteger(g.not_queued) && g.not_queued > 0 ? `${g.not_queued} chưa xếp hàng` : null,
+    Number.isInteger(g.pending) && g.pending > 0 ? `${g.pending} chờ gửi` : null,
+    Number.isInteger(g.failed) && g.failed > 0 ? `${g.failed} lỗi` : null,
+  ].filter(Boolean);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
+export function openAlertLines(counts) {
+  if (counts?.open_alerts_lookup_failed === true) return { waiting: null, unsent: null, failed: true };
+  const waiting = alertGroups(counts?.open_alerts_waiting);
+  const unsent = unsentGroups(counts?.open_alerts_unsent_after_open);
+  return {
+    waiting: waiting.length
+      ? `Đang chờ mở: ${waiting.map((g) => `${g.product_title} · ${g.waiting} người`).join(' · ')}`
+      : null,
+    unsent: unsent.length
+      ? unsent.map((g) => `⚠ ${g.product_title} đã mở, chưa gửi thư: ${g.unsent}${unsentDetail(g)}`).join(' · ')
+      : null,
+    failed: false,
+  };
 }

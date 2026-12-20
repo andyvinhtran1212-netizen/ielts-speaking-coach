@@ -15,8 +15,11 @@ import {
 import {
   ORDER_FILTER_TABS,
   ORDER_INFO_KIND_LABELS,
+  RECEIVED_TOTAL_HINT,
+  RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrdersQuery,
+  belowTuitionWarning,
   canCancelOrder,
   canConfirmOrder,
   canRequestInfoOrder,
@@ -24,8 +27,10 @@ import {
   formatAdminVnd,
   isAmbiguousOrderError,
   isOrderActionConfirmed,
+  openAlertLines,
   orderEventLabel,
   orderStatusLabel,
+  receivedAgainstTuition,
   searchExceedsMaxCodePoints,
   trimOrderSearch,
   validateCancelDraft,
@@ -1014,17 +1019,16 @@ export function AdminEnrollments() {
     dialogLockedAfterAmbiguousError && dialogAmbiguousTarget ? (
       <button
         type="button"
-        className="av-button av-button--secondary"
+        className="adm-btn-secondary"
         onClick={() => void verifyOrderAfterAmbiguousOutcome(dialogAmbiguousTarget)}
         disabled={dialogBusy || dialogVerifying}
       >
         {dialogVerifying ? 'Đang kiểm tra…' : 'Kiểm tra lại'}
       </button>
     ) : null;
-  const confirmHint =
-    dialogOrder?.received_vnd != null
-      ? `Để trống để giữ nguyên số tiền đã ghi nhận (${formatAdminVnd(dialogOrder.received_vnd)}); nếu học viên đã chuyển bù, hãy nhập tổng số tiền đã nhận.`
-      : 'Để trống nếu chưa ghi nhận số tiền riêng (hệ thống giữ trống trừ khi bạn nhập số tiền thực nhận).';
+  const confirmStanding = receivedAgainstTuition(dialogOrder, confirmDraft.receivedVndRaw);
+  const confirmNoteRequired = confirmStanding.state === 'below' || confirmStanding.state === 'above';
+  const dialogTuition = typeof dialogOrder?.tuition_vnd === 'number' ? dialogOrder.tuition_vnd : null;
 
   return (
     <div className="eo-shell">
@@ -1037,7 +1041,7 @@ export function AdminEnrollments() {
         </div>
         <button
           type="button"
-          className="av-button av-button--secondary av-button--sm"
+          className="adm-btn-secondary eo-compact-action"
           onClick={() => void refreshWorkspace(selectedId)}
           disabled={!apiReady || listLoading}
         >
@@ -1062,7 +1066,7 @@ export function AdminEnrollments() {
           pageBanner?.kind === 'error' ? (
             <button
               type="button"
-              className="av-button av-button--secondary av-button--sm"
+              className="adm-btn-secondary eo-compact-action"
               onClick={() => void refreshWorkspace(selectedId)}
             >
               Thử lại
@@ -1070,6 +1074,8 @@ export function AdminEnrollments() {
           ) : undefined
         }
       />
+
+      <OpenAlertsLine counts={counts} />
 
       <div className="eo-tabs" role="group" aria-label="Bộ lọc trạng thái đơn đăng ký">
         {ORDER_FILTER_TABS.map((tab) => {
@@ -1108,13 +1114,13 @@ export function AdminEnrollments() {
             />
           </Field>
         </div>
-        <button type="submit" className="av-button av-button--primary av-button--sm" disabled={!apiReady}>
+        <button type="submit" className="adm-btn-primary eo-compact-action" disabled={!apiReady}>
           Tìm
         </button>
         {appliedSearch && (
           <button
             type="button"
-            className="av-button av-button--secondary av-button--sm"
+            className="adm-btn-secondary eo-compact-action"
             onClick={handleClearSearch}
           >
             Xoá lọc
@@ -1193,7 +1199,7 @@ export function AdminEnrollments() {
               <span>Còn đơn tiếp theo</span>
               <button
                 type="button"
-                className="av-button av-button--secondary av-button--sm"
+                className="adm-btn-secondary eo-compact-action"
                 onClick={() => void handleLoadMore()}
                 disabled={loadingMore || listLoading || countsLoading}
               >
@@ -1208,7 +1214,7 @@ export function AdminEnrollments() {
             Chi tiết đơn
           </h2>
           {!selectedId ? (
-            <p className="eo-muted">Chọn một đơn ở danh sách bên trái để kiểm tra thông tin và xử lý.</p>
+            <p className="eo-muted">Chọn một đơn trong danh sách để kiểm tra thông tin và xử lý.</p>
           ) : detailLoading ? (
             <p className="eo-muted" role="status">
               Đang tải chi tiết đơn…
@@ -1219,7 +1225,7 @@ export function AdminEnrollments() {
               action={
                 <button
                   type="button"
-                  className="av-button av-button--secondary av-button--sm"
+                  className="adm-btn-secondary eo-compact-action"
                   onClick={() => void loadDetail(selectedId)}
                 >
                   Thử lại
@@ -1302,10 +1308,13 @@ export function AdminEnrollments() {
                     <dd>{formatAdminDateTime(detail.cancelled_at)}</dd>
                   </div>
                 )}
-                <div>
-                  <dt>Ghi chú học viên</dt>
-                  <dd>{detail.learner_note || '—'}</dd>
-                </div>
+                {typeof detail.learner_note === 'string' && detail.learner_note.trim() ? (
+                  <div>
+                    <dt>Ghi chú của học viên</dt>
+                    {/* Typed by the buyer: shown only as a React text node (never HTML or Markdown). */}
+                    <dd className="eo-learner-note">{detail.learner_note}</dd>
+                  </div>
+                ) : null}
                 <div>
                   <dt>Phản hồi quản trị</dt>
                   <dd>
@@ -1333,7 +1342,7 @@ export function AdminEnrollments() {
                 {canConfirmOrder(detail) && (
                   <button
                     type="button"
-                    className="av-button av-button--primary av-button--sm"
+                    className="adm-btn-primary eo-compact-action"
                     onClick={() => openActionDialog('confirm')}
                   >
                     Xác nhận
@@ -1342,7 +1351,7 @@ export function AdminEnrollments() {
                 {canRequestInfoOrder(detail) && (
                   <button
                     type="button"
-                    className="av-button av-button--secondary av-button--sm"
+                    className="adm-btn-secondary eo-compact-action"
                     onClick={() => openActionDialog('request_info')}
                   >
                     Hỏi thêm
@@ -1351,7 +1360,7 @@ export function AdminEnrollments() {
                 {canCancelOrder(detail) && (
                   <button
                     type="button"
-                    className="av-button av-button--danger av-button--sm"
+                    className="adm-btn-danger eo-compact-action"
                     onClick={() => openActionDialog('cancel')}
                   >
                     Huỷ đơn
@@ -1402,7 +1411,7 @@ export function AdminEnrollments() {
           <>
             <button
               type="button"
-              className="av-button av-button--secondary"
+              className="adm-btn-secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
@@ -1411,7 +1420,7 @@ export function AdminEnrollments() {
             {retryVerifyAction}
             <button
               type="button"
-              className="av-button av-button--primary"
+              className="adm-btn-primary"
               onClick={() => void handleConfirmSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
@@ -1421,19 +1430,35 @@ export function AdminEnrollments() {
         }
       >
         <StatusBanner banner={dialogError} />
-        <Field label="Số tiền thực nhận (VND)" hint={confirmHint}>
+        <Field label={RECEIVED_TOTAL_LABEL} hint={RECEIVED_TOTAL_HINT}>
           <input
             id="eo-confirm-received"
             type="text"
             inputMode="numeric"
+            required
+            aria-required="true"
             value={confirmDraft.receivedVndRaw}
             onChange={(event) =>
               setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: event.target.value }))
             }
-            placeholder={String(dialogOrder?.tuition_vnd ?? '')}
           />
         </Field>
-        <Field label="Ghi chú nội bộ (tuỳ chọn)">
+        {dialogTuition !== null && (
+          <button
+            type="button"
+            id="eo-confirm-received-tuition"
+            className="adm-btn-secondary"
+            onClick={() =>
+              setConfirmDraft((prev) => ({ ...prev, receivedVndRaw: String(dialogTuition) }))
+            }
+          >
+            Đúng bằng học phí ({formatAdminVnd(dialogTuition)})
+          </button>
+        )}
+        {confirmStanding.state === 'below' && (
+          <p className="eo-warning" role="status">{belowTuitionWarning(dialogOrder)}</p>
+        )}
+        <Field label={confirmNoteRequired ? 'Ghi chú nội bộ (bắt buộc)' : 'Ghi chú nội bộ (tuỳ chọn)'}>
           <textarea
             id="eo-confirm-note"
             rows={2}
@@ -1465,7 +1490,7 @@ export function AdminEnrollments() {
           <>
             <button
               type="button"
-              className="av-button av-button--secondary"
+              className="adm-btn-secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
@@ -1474,7 +1499,7 @@ export function AdminEnrollments() {
             {retryVerifyAction}
             <button
               type="button"
-              className="av-button av-button--primary"
+              className="adm-btn-primary"
               onClick={() => void handleRequestInfoSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
@@ -1498,11 +1523,11 @@ export function AdminEnrollments() {
           </select>
         </Field>
         <Field
-          label="Số tiền đã nhận (VND)"
+          label={RECEIVED_TOTAL_LABEL}
           hint={
             requestInfoDraft.infoKind === 'underpaid'
-              ? `Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
-              : 'Tuỳ chọn.'
+              ? `${RECEIVED_TOTAL_HINT} Bắt buộc nhập số tiền nhỏ hơn ${formatAdminVnd(dialogOrder?.tuition_vnd ?? 0)}.`
+              : `${RECEIVED_TOTAL_HINT} Tuỳ chọn.`
           }
         >
           <input
@@ -1537,7 +1562,7 @@ export function AdminEnrollments() {
           <>
             <button
               type="button"
-              className="av-button av-button--secondary"
+              className="adm-btn-secondary"
               onClick={closeActionDialog}
               disabled={dialogBusy || dialogVerifying}
             >
@@ -1546,7 +1571,7 @@ export function AdminEnrollments() {
             {retryVerifyAction}
             <button
               type="button"
-              className="av-button av-button--danger"
+              className="adm-btn-danger"
               onClick={() => void handleCancelSubmit()}
               disabled={dialogBusy || dialogLockedAfterAmbiguousError}
             >
@@ -1578,6 +1603,20 @@ export function AdminEnrollments() {
           />
         </Field>
       </Dialog>
+    </div>
+  );
+}
+
+// OPEN-ALERT-WAITING-COUNT-1 (D-332): who is waiting for which course to open,
+// and courses already open whose alert mail has not gone out yet. No emails.
+function OpenAlertsLine({ counts }: { counts: AdminOrderCounts }) {
+  const lines = openAlertLines(counts);
+  if (!lines.failed && !lines.waiting && !lines.unsent) return null;
+  return (
+    <div className="eo-open-alerts" role="status" data-testid="open-alerts-line">
+      {lines.failed ? <p className="eo-warning">Đang chờ mở: ⚠ chưa đếm được</p> : null}
+      {lines.waiting ? <p className="eo-muted">{lines.waiting}</p> : null}
+      {lines.unsent ? <p className="eo-warning">{lines.unsent}</p> : null}
     </div>
   );
 }

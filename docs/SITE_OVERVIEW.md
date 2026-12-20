@@ -237,6 +237,7 @@ to `/`; the historical source file is not a separately served marketing page.
 | Page | Audience | Purpose · operation |
 |---|---|---|
 | `/admin/users` | admin | All users (role, activation, sessions-today). |
+| `/admin/courses` · `/admin/courses/[id]` | admin | Online course products (item 347): list with open orders and active learners; edit tuition, status, public flag, length, AI credits, features, level. Saves send only changed fields after a confirm dialog and a fresh re-read; archived products are view-only. |
 | `/admin/enrollments` | admin | Bank-transfer enrollment orders (D-221): status filter counts, email/code search, order detail + events, and confirm/request-info/cancel actions. |
 | `/admin/learners` | admin | Search and filter the learner directory in the new admin frame. |
 | `/admin/learners/[ref]` | admin | Read the learner's profile, shared summary, and five tabs in the new admin frame. Tổng quan reads `/admin/learners/{ref}/overview` and resolves conflicting goals through `…/goal/resolve`. |

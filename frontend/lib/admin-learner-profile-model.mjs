@@ -57,16 +57,28 @@ export const BLOCK_LABEL = {
   assigned: 'Bài được giao',
   scores: 'Điểm theo thời gian',
   assignments: 'Bài được giao (có bài chưa xác định được)',
+  course_access: 'Khoá và quyền (mua khoá online)',
 };
 
 /** @type {Record<string, string>} */
 export const ALERT_LABEL = {
   late_streak: 'nộp trễ liên tiếp',
   inactive: 'không hoạt động',
+  bought_not_started: 'mua khoá, chưa học',
   band_drop: 'điểm tụt',
   course_expiring: 'quyền khoá sắp hết hạn',
   low_credits: 'sắp hết lượt chấm',
 };
+
+/**
+ * LEARNER-BOUGHT-NOT-STARTED-1 (D-333): the profile tab an alert's action opens,
+ * or null when the action is text only.
+ * @param {string} code
+ * @returns {string | null}
+ */
+export function alertActionTab(code) {
+  return code === 'bought_not_started' ? 'khoa-va-quyen' : null;
+}
 
 /**
  * @param {any} alerts
