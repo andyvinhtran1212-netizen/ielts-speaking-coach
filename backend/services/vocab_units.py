@@ -351,7 +351,7 @@ def get_user_mastery(
         .execute()
     ) if kp_ids else []
     units_by_kp = {str(unit["kp_id"]): unit for unit in units}
-    now = datetime.now(timezone.utc)
+    cutoff = due_cutoff()
     items: list[dict[str, Any]] = []
     counts = {
         "not_started": 0,
@@ -371,7 +371,7 @@ def get_user_mastery(
         if due and state in {"controlled", "transfer_ready", "retained"}:
             try:
                 parsed = datetime.fromisoformat(str(due).replace("Z", "+00:00"))
-                if parsed <= now:
+                if parsed <= cutoff:
                     state = "needs_refresh"
             except ValueError:
                 pass

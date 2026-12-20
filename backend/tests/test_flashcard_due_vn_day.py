@@ -342,6 +342,20 @@ def test_all_due_readers_agree_on_single_fixture(monkeypatch):
     assert len(today["due"]) == 2
     assert {item["kp_id"] for item in today["due"]} == {"kp-c1", "kp-c2"}
 
+    # 5b. Vocab units mastery agrees with today under the same 04:00 VN study-day cutoff.
+    mastery = vu.get_user_mastery(user_id)
+    meaning_states = {
+        item["kp_id"]: item["state"]
+        for item in mastery["items"]
+        if item["dimension"] == "meaning"
+    }
+    assert meaning_states == {
+        "kp-c1": "needs_refresh",
+        "kp-c2": "needs_refresh",
+        "kp-c3": "controlled",
+        "kp-c4": "controlled",
+    }
+
     # 6. Vocabulary sets SetOut / ProgressOut (due_count & is_due)
     out = vs_svc.set_out(db, set_row, user_id=user_id, detail=True, published=revision_row, all_progress=progress_rows)
     assert out.due_count == 2
