@@ -305,6 +305,147 @@ def backfill_assignment_items(
             "student_count": rows[0].get("student_count") or 0}
 
 
+LATE_JOINER_WRITING_INLINE_CAP = 50
+LATE_JOINER_UNDATED_WINDOW = timedelta(days=14)
+
+
+def _is_late_joiner_class_assignment_eligible(
+    row: Dict[str, Any], now_dt: datetime,
+) -> bool:
+    from services.cohort_assignment_service import parse_deadline
+
+    if (row.get("status") or "") != "published":
+        return False
+    if (row.get("recipient_scope") or "class") != "class":
+        return False
+
+    due_raw = row.get("due_at")
+    if due_raw is not None and str(due_raw).strip() != "":
+        try:
+            due_dt = parse_deadline(due_raw)
+        except (TypeError, ValueError):
+            return False
+        return due_dt is not None and due_dt > now_dt
+
+    anchor_raw = row.get("publish_at") or row.get("created_at")
+    if anchor_raw is None or str(anchor_raw).strip() == "":
+        return False
+    try:
+        anchor_dt = parse_deadline(anchor_raw)
+    except (TypeError, ValueError):
+        return False
+    return anchor_dt is not None and anchor_dt >= (now_dt - LATE_JOINER_UNDATED_WINDOW)
+
+
+def _backfill_error_tag(exc: Exception) -> str:
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, dict):
+        code = detail.get("code")
+        if isinstance(code, str) and code.strip():
+            return code.strip()
+    return exc.__class__.__name__
+
+
+def backfill_late_joiner(
+    db,
+    cohort_id: str,
+    student_ids: Any,
+    *,
+    now: Optional[datetime] = None,
+    failure_reasons: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Backfill open Writing gives and open class-ledger assignments for late joiners.
+
+    1a. Writing (`backfill_cohort_writing_assignments` per learner) runs inline only
+        when `len(ids) <= 50`; batches `> 50` skip inline Writing and set
+        `backfill_partial=True` while still running step 1b for the full batch.
+    1b. One `SELECT` on `class_assignments` for `status='published'`,
+        `recipient_scope='class'`, and either `due_at > now` or
+        `due_at IS NULL AND coalesce(publish_at, created_at) >= now - 14 days`,
+        then one `backfill_assignment_items` RPC call per eligible assignment.
+
+    Best-effort: any Writing or RPC failure sets `backfill_failed=True` without
+    raising so roster assignment and code activation still succeed.
+    """
+    from services import cohort_assignment_service
+
+    cohort_str = str(cohort_id)
+    ids = list(dict.fromkeys(
+        str(sid) for sid in (student_ids or []) if sid is not None and str(sid).strip()
+    ))
+    if not ids:
+        return {"backfilled": 0, "backfill_failed": False, "backfill_partial": False}
+
+    now_dt = cohort_assignment_service.parse_deadline(now) or datetime.now(timezone.utc)
+    backfilled = 0
+    failed = False
+    partial = len(ids) > LATE_JOINER_WRITING_INLINE_CAP
+
+    if not partial:
+        for sid in ids:
+            try:
+                w_out = cohort_assignment_service.backfill_cohort_writing_assignments(
+                    db, student_id=sid, cohort_id=cohort_str, now=now_dt,
+                )
+                backfilled += int((w_out or {}).get("created_count") or 0)
+            except Exception as exc:  # noqa: BLE001
+                tag = _backfill_error_tag(exc)
+                if failure_reasons is not None:
+                    failure_reasons.append(tag)
+                logger.warning(
+                    "[late-joiner] writing backfill failed cohort=%s student=%s: %s",
+                    cohort_str, sid, tag,
+                )
+                failed = True
+
+    try:
+        rows = _paged(
+            db,
+            "class_assignments",
+            "id, status, recipient_scope, due_at, publish_at, created_at",
+            lambda q: q.eq("cohort_id", cohort_str).eq("status", "published"),
+        )
+    except Exception as exc:  # noqa: BLE001
+        tag = _backfill_error_tag(exc)
+        if failure_reasons is not None:
+            failure_reasons.append(tag)
+        logger.warning(
+            "[late-joiner] class_assignments read failed cohort=%s: %s",
+            cohort_str, tag,
+        )
+        return {
+            "backfilled": backfilled,
+            "backfill_failed": True,
+            "backfill_partial": partial,
+        }
+
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        if not _is_late_joiner_class_assignment_eligible(row, now_dt):
+            continue
+        try:
+            c_out = backfill_assignment_items(
+                db, assignment_id=str(row["id"]), student_ids=ids,
+            )
+            backfilled += int((c_out or {}).get("added") or 0)
+        except Exception as exc:  # noqa: BLE001
+            tag = _backfill_error_tag(exc)
+            if failure_reasons is not None:
+                failure_reasons.append(tag)
+            logger.warning(
+                "[late-joiner] assignment backfill failed cohort=%s assignment=%s: %s",
+                cohort_str, row.get("id"), tag,
+            )
+            failed = True
+
+    return {
+        "backfilled": backfilled,
+        "backfill_failed": failed,
+        "backfill_partial": partial,
+    }
+
+
 def _items_for_assignments(db, assignment_ids: List[str]) -> List[Dict[str, Any]]:
     """Items of the given assignments — ids chunked, rows paged.
 

@@ -51,6 +51,6 @@ export default async function CourseSlugPage({ params }: Params) {
     courseOr404(params),
     getSiteInfo().catch(() => emptySiteInfo()),
   ]);
-  const contact = (site ?? emptySiteInfo()).contact;
-  return <CoursePage course={course} contact={contact} />;
+  const resolved = site ?? emptySiteInfo();
+  return <CoursePage course={course} contact={resolved.contact} ordersOpen={resolved.orders_open} />;
 }

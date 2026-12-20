@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 
 import { AdminStepUpDialog } from '@/app/(authed-admin-mfa)/admin/mfa/admin-mfa';
 import { AdminTestDataToggle } from '@/components/admin-test-data-toggle';
+import { isEmbedSearch } from '@/lib/admin-frame-model.mjs';
 import { getAdminMfaStatus } from '@/lib/admin-mfa-api';
 import {
   ACCOUNT_INACTIVE_EVENT,
@@ -205,5 +206,6 @@ export function AdminAccessGate({ children }: { children: ReactNode }) {
   if (access.phase === 'error') {
     return <div id="state-error" className="adm-access-state" role="alert"><h2 className="adm-access-state__title aw-state-denied__title">Không xác minh được quyền</h2><p className="adm-access-state__message">{access.message}</p><button className="adm-access-state__action adm-access-state__button" type="button" onClick={() => window.location.reload()}>Tải lại</button></div>;
   }
-  return <>{access.reportOnly && <AdminMfaReportOnlyBanner accountKey={accountKey} />}<AdminProfileContext.Provider value={access.profile}><AdminTestDataToggle />{children}</AdminProfileContext.Provider><AdminStepUpDialog open={stepUpOpen} onVerified={() => settleStepUp(true)} onClose={() => settleStepUp(false)} /></>;
+  const showReportOnlyBanner = access.reportOnly && !(typeof window !== 'undefined' && isEmbedSearch(window.location.search));
+  return <>{showReportOnlyBanner && <AdminMfaReportOnlyBanner accountKey={accountKey} />}<AdminProfileContext.Provider value={access.profile}><AdminTestDataToggle />{children}</AdminProfileContext.Provider><AdminStepUpDialog open={stepUpOpen} onVerified={() => settleStepUp(true)} onClose={() => settleStepUp(false)} /></>;
 }

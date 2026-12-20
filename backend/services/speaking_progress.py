@@ -19,8 +19,11 @@ Ghi 0 sẽ kéo mọi phép trung bình xuống và bịa ra một xu hướng k
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Dict, List, Optional
+
+from services.transcript_reliability import MAX_PLAUSIBLE_WPS
 
 # Bao nhiêu âm vị / từ / nhãn lỗi thì đủ. Mục đích là thấy cái LẶP LẠI qua nhiều
 # bài, không phải dựng lại toàn bộ bản đánh giá — giữ nhiều hơn chỉ làm bảng to
@@ -64,13 +67,24 @@ def words_per_minute(transcript: Optional[str],
 
     Bài dưới 3 giây thì con số này vô nghĩa (một từ trong 2 giây thành 30 wpm),
     nên trả None thay vì một số gây hiểu nhầm.
+
+    Thời lượng không hữu hạn (NaN/inf) hoặc tốc độ vượt
+    ``MAX_PLAUSIBLE_WPS`` (330 từ/phút) cũng trả None: đó là thời lượng hỏng
+    hoặc STT ảo giác, không phải tốc độ thật. So trần trên số chưa làm tròn.
     """
-    if not transcript or not duration_seconds or duration_seconds < 3.0:
+    if not transcript or not duration_seconds:
+        return None
+    if isinstance(duration_seconds, bool) or not isinstance(duration_seconds, (int, float)):
+        return None
+    if not math.isfinite(duration_seconds) or duration_seconds < 3.0:
         return None
     n = len(_WORD.findall(transcript))
     if not n:
         return None
-    return round(n / (duration_seconds / 60.0), 1)
+    wpm = n / (duration_seconds / 60.0)
+    if wpm > MAX_PLAUSIBLE_WPS * 60:
+        return None
+    return round(wpm, 1)
 
 
 def _nbest_words(payload: Dict[str, Any]) -> List[Dict[str, Any]]:

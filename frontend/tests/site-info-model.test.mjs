@@ -18,6 +18,7 @@ test('a failed or missing answer is every field null and every flag false', () =
     enroll: { office_hours: null, confirm_sla: null, escalate_after: null },
     login_code_enabled: false,
     enroll_prelearn_chapter1: false,
+    orders_open: null,
   };
   assert.deepEqual(emptySiteInfo(), empty);
   for (const raw of [null, undefined, 'oops', [], { contact: 'x', enroll: 3 }]) {
@@ -32,10 +33,14 @@ test('texts are trimmed; blank, non-string and placeholder values are null', () 
   assert.equal(siteText('0900 XXX XXX'), null);
 });
 
-test('flags are on only for a literal true', () => {
-  const info = normalizeSiteInfo({ login_code_enabled: 'true', enroll_prelearn_chapter1: true });
+test('flags are on only for a literal true; orders_open preserves boolean or null', () => {
+  const info = normalizeSiteInfo({ login_code_enabled: 'true', enroll_prelearn_chapter1: true, orders_open: 'false' });
   assert.equal(info.login_code_enabled, false);
   assert.equal(info.enroll_prelearn_chapter1, true);
+  assert.equal(info.orders_open, null);
+  assert.equal(normalizeSiteInfo({ orders_open: true }).orders_open, true);
+  assert.equal(normalizeSiteInfo({ orders_open: false }).orders_open, false);
+  assert.equal(normalizeSiteInfo({ orders_open: null }).orders_open, null);
 });
 
 test('the enrol texts pass through', () => {

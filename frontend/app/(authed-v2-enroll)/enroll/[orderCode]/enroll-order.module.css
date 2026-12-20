@@ -29,6 +29,11 @@
 .supplement { display: grid; gap: var(--av2-space-6); justify-items: start; margin-top: var(--av2-space-7); }
 .supplement > :first-child { width: 100%; }
 
+.wrongMemo { margin: var(--av2-space-6) 0 0; }
+.wrongMemoToggle { background: none; border: 0; padding: var(--av2-space-2) 0; font: inherit; font-size: var(--av2-fs-14); color: var(--av2-link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
+.wrongMemoToggle:disabled { color: var(--av2-muted); cursor: not-allowed; text-decoration: none; }
+.wrongMemoPanel { margin-top: var(--av2-space-4); }
+
 .timeline { margin: 0 0 var(--av2-space-6); padding-left: var(--av2-space-7); }
 .timeline li { margin-bottom: var(--av2-space-3); }
 .pollStopped { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av2-space-6); }

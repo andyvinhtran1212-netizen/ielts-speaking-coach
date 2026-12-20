@@ -75,3 +75,48 @@ it('shows Vietnamese impersonation audit copy and reconcile success copy while p
   expect(await screen.findByText('Đã đọc lại và xác nhận trạng thái mới nhất.')).toBeTruthy();
   expect(screen.queryByText('Đã đọc lại và xác nhận trạng thái canonical.')).toBeNull();
 });
+
+it('sends expected_current_version from snapshot.versions[0].version and renders stale_version warning banner without replaying POST (D-266 / #242)', async () => {
+  Object.defineProperty(window, 'WritingRenderers', {
+    configurable: true,
+    value: { SECTION_KEYS: {}, SECTION_RENDERERS: {} },
+  });
+  const getMock = vi.fn(async () => VERSIONS_PAYLOAD);
+  const postMock = vi.fn(async () => {
+    throw Object.assign(new Error('Stale version conflict'), {
+      status: 409,
+      detail: {
+        error_code: 'stale_version',
+        message: 'Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác.',
+        current_version: 3,
+      },
+    });
+  });
+  Object.defineProperty(window, 'api', {
+    configurable: true,
+    value: { get: getMock, post: postMock },
+  });
+
+  render(<InstructorCompare />);
+  await screen.findByRole('button', { name: 'Tạo bản ghép và đặt hiện hành' });
+
+  fireEvent.change(screen.getByLabelText('Nội dung còn lại lấy từ phiên bản'), {
+    target: { value: '1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo bản ghép và đặt hiện hành' }));
+
+  expect(
+    await screen.findByText('Bài đã có bản mới hơn, hãy tải lại. Hệ thống không tự gửi lại mutation.'),
+  ).toBeTruthy();
+  expect(postMock).toHaveBeenCalledTimes(1);
+  expect(postMock.mock.calls[0][1]).toEqual({
+    base_version: 1,
+    mainCriterion: 2,
+    coherenceCohesion: 2,
+    lexicalResource: 2,
+    grammaticalRange: 2,
+    expected_current_version: 2,
+  });
+  expect(screen.getByRole('button', { name: 'Đọc lại trạng thái' })).toBeTruthy();
+  expect((screen.getByLabelText('Nội dung còn lại lấy từ phiên bản') as HTMLSelectElement).value).toBe('1');
+});

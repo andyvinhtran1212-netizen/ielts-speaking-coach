@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 
+import { formatVnDate } from '@/lib/account-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { listeningQuestionTypeLabel, listeningSkillPracticeHref } from '@/lib/listening-question-types';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 const RANGES = [
@@ -61,8 +63,27 @@ interface ReportOnlyMetric {
   reviewNeededCount: number;
 }
 
+interface QuestionTypeMetric {
+  type: string;
+  label: string;
+  questions: number;
+  tests: number;
+  accuracy: number | null;
+  enoughData: boolean;
+  weak: boolean;
+  practiceHref: string | null;
+}
+
+interface QuestionTypeBlock {
+  windowDays: number;
+  degraded: boolean;
+  tentativeQuestions: number;
+  items: QuestionTypeMetric[];
+}
+
 interface AnalyticsData {
   totalAttempts: number;
+  byQuestionType: QuestionTypeBlock | null;
   byMode: Record<ModeKey, ModeMetric>;
   byDay: DayMetric[];
   recentAttempts: RecentAttempt[];
@@ -105,6 +126,34 @@ function normalizeMode(value: unknown): ModeMetric {
   };
 }
 
+function normalizeQuestionTypes(value: unknown): QuestionTypeBlock | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+  const items = rawItems.flatMap((entry) => {
+    const item = objectValue(entry);
+    const type = textValue(item.type);
+    if (!type) return [];
+    const enoughData = item.enough_data === true;
+    return [{
+      type,
+      label: listeningQuestionTypeLabel(type),
+      questions: nonNegativeNumber(item.questions),
+      tests: nonNegativeNumber(item.tests),
+      accuracy: finiteNumber(item.accuracy),
+      enoughData,
+      weak: enoughData && item.weak === true,
+      practiceHref: listeningSkillPracticeHref(item.practice_skill),
+    }];
+  }).slice(0, 8);
+  return {
+    windowDays: nonNegativeNumber(raw.window_days),
+    degraded: raw.degraded === true,
+    tentativeQuestions: nonNegativeNumber(raw.tentative_questions),
+    items,
+  };
+}
+
 function isModeKey(value: string): value is ModeKey {
   return Object.prototype.hasOwnProperty.call(MODE_LABELS, value);
 }
@@ -139,7 +188,8 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
     return {
       key: `${attemptId || textValue(raw.test_id) || 'attempt'}-${index}`,
       title: textValue(raw.title) || (isModeKey(type) ? MODE_LABELS[type] : type),
-      date: textValue(raw.created_at).slice(0, 10),
+      // LIS-ANALYTICS-VN-DATE-1: dd/mm/yyyy on the Vietnam calendar day.
+      date: formatVnDate(textValue(raw.created_at)) || '',
       scoreText: reportOnly
         ? status === 'submitted' ? raw.assisted === true ? 'đã hoàn thành · có hỗ trợ' : 'đã hoàn thành · độc lập' : status === 'abandoned' ? 'bỏ dở' : 'đang làm'
         : accuracy === null
@@ -157,6 +207,7 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
   const reportOnly = objectValue(root.report_only);
   return {
     totalAttempts: nonNegativeNumber(root.total_attempts),
+    byQuestionType: normalizeQuestionTypes(root.by_question_type),
     byMode,
     byDay,
     recentAttempts,
@@ -169,6 +220,12 @@ function normalizeAnalytics(payload: unknown): AnalyticsData {
       reviewNeededCount: nonNegativeNumber(reportOnly.review_needed_count),
     },
   };
+}
+
+/** "07/12" from a backend VN-day key "2026-12-07"; anything else → "". */
+export function vnDayMonth(date: string): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(date);
+  return match ? `${match[2]}/${match[1]}` : '';
 }
 
 function percent(value: number | null): string {
@@ -214,6 +271,59 @@ function RangeTabs({ range, onChange }: { range: RangeKey; onChange: (range: Ran
         </button>
       ))}
     </div>
+  );
+}
+
+function QuestionTypeSection({ block }: { block: QuestionTypeBlock }) {
+  const hasEnoughData = block.items.some((item) => item.enoughData);
+  const windowText = block.windowDays > 0 ? `${block.windowDays} ngày gần nhất` : 'khoảng đang xem';
+  return (
+    <section className="section-card question-type-panel" id="question-type-panel" aria-labelledby="question-type-heading">
+      <div className="analytics-section-head">
+        <div><p>Điểm yếu</p><h2 id="question-type-heading">Theo dạng câu</h2></div>
+        <span>Lượt nộp đầu của mỗi đề, {windowText}</span>
+      </div>
+      {!hasEnoughData ? (
+        <p className="analytics-empty-inline" id="question-type-empty">Làm thêm vài đề để thấy dạng câu hay sai.</p>
+      ) : null}
+      {block.items.length ? (
+        <table className="mode-table question-type-table">
+          <thead>
+            <tr>
+              <th>Dạng câu</th>
+              <th className="num">Số câu</th>
+              <th className="num">Đúng</th>
+              <th>Nhận xét</th>
+            </tr>
+          </thead>
+          <tbody id="question-type-body">
+            {block.items.map((item) => (
+              <tr data-question-type={item.type} data-weak={item.weak ? '1' : '0'} key={item.type}>
+                <td data-label="Dạng câu">{item.label}</td>
+                <td className="num" data-label="Số câu">{item.questions}</td>
+                <td className="num" data-label="Đúng">{percent(item.accuracy)}</td>
+                <td data-label="Nhận xét">
+                  {item.weak ? <strong className="question-type-flag">Hay sai</strong> : null}
+                  {!item.enoughData ? <span className="question-type-note">Chưa đủ bài</span> : null}
+                  {item.weak && item.practiceHref ? (
+                    <a className="question-type-practice" href={item.practiceHref}>Luyện dạng câu này <span aria-hidden="true">→</span></a>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {block.tentativeQuestions > 0 ? (
+        <p className="analytics-empty-inline" id="question-type-tentative">
+          {block.tentativeQuestions} câu thuộc đề đã được sửa sau khi bạn làm, nên chưa tính vào nhận xét.
+        </p>
+      ) : null}
+      {block.degraded ? (
+        <p className="analytics-empty-inline" id="question-type-degraded">Chưa đọc được nội dung của một vài đề, nên bảng có thể thiếu.</p>
+      ) : null}
+      <p className="analytics-empty-inline question-type-caption">Tính theo điểm đã chấm của từng lượt.</p>
+    </section>
   );
 }
 
@@ -289,12 +399,14 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
         </table>
       </section>
 
+      {data.byQuestionType ? <QuestionTypeSection block={data.byQuestionType} /> : null}
+
       <section className="section-card">
         <div className="analytics-section-head"><div><p>Xu hướng</p><h2>14 ngày gần nhất</h2></div><span>Chiều cao cột = số lượt làm</span></div>
         <div className="day-chart" id="day-chart">
           {data.byDay.map((day) => {
             const height = Math.max(4, Math.round((day.count / maxCount) * 100));
-            const title = `${day.date} — ${day.count} lượt${
+            const title = `${vnDayMonth(day.date)} — ${day.count} lượt${
               day.avgScore === null ? '' : `, TB ${Math.round(day.avgScore * 100)}%`
             }`;
             return (
@@ -311,7 +423,7 @@ function AnalyticsSurface({ data }: { data: AnalyticsData }) {
           })}
         </div>
         <div className="day-labels" id="day-labels">
-          {data.byDay.map((day) => <div key={day.key}>{day.date.slice(5)}</div>)}
+          {data.byDay.map((day) => <div key={day.key}>{vnDayMonth(day.date)}</div>)}
         </div>
       </section>
 
