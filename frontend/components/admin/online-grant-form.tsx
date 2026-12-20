@@ -10,9 +10,11 @@
 // dialog, let the caller read access again, and open a new one (new key).
 // MFA: window.api.post shows the shared step-up prompt and resends the same
 // body; when the prompt is not taken, the 403 is shown and Gửi lại resends.
-// Closing while the outcome is still unknown hands the request back to the
-// caller, which reopens it (same key, same body, locked) instead of a new key:
-// an access read that shows nothing new may have run before the write committed.
+// Just before each send the request is handed to the caller to hold (same key,
+// same body); it is released only on the server's answer to that key (granted,
+// replay) or a definite refusal. A dialog closed or unmounted meanwhile is
+// reopened from the hold, locked, instead of a new key: an access read that
+// shows nothing new may have run before the write committed.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, Field, messageOf } from '@/components/admin-directory-ui';
 import { getCourseProducts, newRequestKey, postGrant } from '@/lib/admin-practice-grant-api';
@@ -43,18 +45,21 @@ type Props = {
   accessItems: AccessHoldingItem[];
   /** A request sent earlier whose outcome is still unknown: reopened locked, same key and body. */
   resume?: Ready | null;
+  /** `sent` is true once a request went out: the caller reads access again before reopening. */
+  onClose: (sent: boolean) => void;
   /**
-   * `sent` is true once a request went out: the caller reads access again
-   * before reopening. `unresolved` is that request while its outcome is unknown.
+   * Called with the request just before it is sent (hold it), and with null
+   * once the server answered that key or refused it for good (release it).
+   * Called even after the dialog unmounted.
    */
-  onClose: (sent: boolean, unresolved: Ready | null) => void;
+  onHold: (userId: string, ready: Ready | null) => void;
   /** The admin checked and drops a resumed request, to open a new one. */
   onDiscard?: () => void;
   /** Called after the server confirmed the grant (or its replay). */
   onGranted: (text: string) => Promise<void> | void;
 };
 
-export function OnlineGrantForm({ userId, learnerName, accessItems, resume = null, onClose, onDiscard, onGranted }: Props) {
+export function OnlineGrantForm({ userId, learnerName, accessItems, resume = null, onClose, onHold, onDiscard, onGranted }: Props) {
   // One key for this dialog, kept across Gửi lại and the MFA step-up (or the resumed request's key).
   const [requestKey] = useState(() => resume?.body.request_key ?? newRequestKey());
   const [products, setProducts] = useState<GrantableProduct[] | null>(null);
@@ -113,25 +118,29 @@ export function OnlineGrantForm({ userId, learnerName, accessItems, resume = nul
     setBusy(true);
     setSent(true);
     setFailure(null);
+    onHold(userId, ready);
     try {
       const reply = await postGrant(ready.body);
-      if (!mounted.current) return;
       const outcome = onlineGrantOutcome(reply, ready.product.title, learnerName);
+      if (outcome.kind !== 'uncertain') onHold(userId, null);
+      if (!mounted.current) return;
       if (outcome.kind === 'uncertain') {
         setFailure({ kind: 'uncertain', canRetry: true, message: outcome.text });
         return;
       }
       await onGranted(outcome.text);
-      if (mounted.current) onClose(true, null);
+      if (mounted.current) onClose(true);
     } catch (caught) {
-      if (mounted.current) setFailure(onlineGrantErrorView(caught));
+      const view = onlineGrantErrorView(caught);
+      // A definite refusal granted nothing under this key; anything else stays held.
+      if (!view.canRetry) onHold(userId, null);
+      if (mounted.current) setFailure(view);
     } finally {
       if (mounted.current) setBusy(false);
     }
   };
 
-  // Still unknown (lost answer, 5xx, MFA not done): hand the request back to be resumed.
-  const close = () => { if (!busy) onClose(sent, sent && ready && failure?.canRetry ? ready : null); };
+  const close = () => { if (!busy) onClose(sent); };
 
   return (
     <Dialog

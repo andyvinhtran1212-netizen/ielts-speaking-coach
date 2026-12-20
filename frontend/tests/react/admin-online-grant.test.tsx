@@ -71,6 +71,7 @@ beforeEach(() => {
   });
   api.post.mockReset();
   Object.assign(window, { api });
+  window.sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -272,6 +273,33 @@ describe('ADMIN-GRANT-ONLINE-COURSE-1 (D-382)', () => {
     fireEvent.click(within(h.dialog).getByRole('button', { name: 'Cấp khoá' }));
     await waitFor(() => expect(grantCalls()).toHaveLength(3));
     expect((grantCalls()[2][1] as { request_key: string }).request_key).not.toBe(first.request_key);
+  });
+
+  it('the request is held before it is sent: leaving the tab while the answer is pending and coming back resumes the same body and key', async () => {
+    const first = render(<AdminLearnerProfile learnerRef={U} />);
+    const f = await openGrant();
+    await fillAndConfirm(f);
+    let answer!: (value: unknown) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(within(f.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(1));
+    const sentBody = grantCalls()[0][1];
+    // Switching to another profile tab unmounts Khoá và quyền while the answer is still pending.
+    first.unmount();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const section = await screen.findByRole('region', { name: 'Cấp khoá' });
+    expect(await within(section).findByText(/Yêu cầu cấp “IELTS 6\.5” chưa rõ kết quả/)).toBeTruthy();
+    const g = await openGrant();
+    for (const input of [g.course, g.days, g.credits, g.reason]) expect(input.disabled).toBe(true);
+    expect(g.reason.value).toBe('Chuyển khoản tay đơn AVER-0042');
+    api.post.mockResolvedValueOnce({ status: 'replay', entitlement: { id: 'e-a' } });
+    fireEvent.click(within(g.dialog).getByRole('button', { name: 'Gửi lại' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(2));
+    expect(grantCalls()[1][1]).toEqual(sentBody);
+    expect(await screen.findByText(/^Đã cấp từ trước: “IELTS 6\.5”/)).toBeTruthy();
+    // The first, late answer arrives after the hold was already released: nothing comes back.
+    answer({ status: 'granted', entitlement: { id: 'e-a' } });
+    await waitFor(() => expect(within(section).queryByText(/chưa rõ kết quả/)).toBeNull());
   });
 
   it.each([

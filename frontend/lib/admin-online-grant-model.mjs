@@ -217,3 +217,31 @@ export function pendingGrantText(pending, accessItems = null) {
     : '';
   return `Yêu cầu cấp “${title}” chưa rõ kết quả.${hint} Bấm Cấp khoá online rồi Gửi lại để máy chủ xác nhận đúng yêu cầu đó (cùng mã, không cấp trùng).`;
 }
+
+// The held request lives in sessionStorage, per learner, so it survives a
+// switch to another profile tab (which unmounts Khoá và quyền) and a reload.
+const HOLD_PREFIX = 'aver:admin-online-grant-held:';
+
+export function loadHeldGrant(storage, userId) {
+  if (!userId) return null;
+  try {
+    const raw = storage?.getItem(HOLD_PREFIX + userId);
+    if (!raw) return null;
+    const value = JSON.parse(raw);
+    const body = value?.ready?.body;
+    if (!body || typeof body.request_key !== 'string' || body.user_id !== userId || !value.ready.product) return null;
+    return { ready: value.ready, baseline: Number(value.baseline) || 0 };
+  } catch {
+    return null;
+  }
+}
+
+export function saveHeldGrant(storage, userId, pending) {
+  if (!userId) return;
+  try {
+    if (pending) storage?.setItem(HOLD_PREFIX + userId, JSON.stringify(pending));
+    else storage?.removeItem(HOLD_PREFIX + userId);
+  } catch {
+    /* storage unavailable: the hold stays in memory only */
+  }
+}

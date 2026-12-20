@@ -16,6 +16,8 @@ import {
   pendingGrant,
   pendingGrantText,
   grantMaybeLanded,
+  loadHeldGrant,
+  saveHeldGrant,
 } from '../lib/admin-online-grant-model.mjs';
 
 const UID = '10000000-0000-4000-8000-000000000001';
@@ -201,5 +203,34 @@ describe('a grant whose outcome is unknown', () => {
     assert.equal(pendingGrantText(pending, []),
       'Yêu cầu cấp “IELTS 6.5” chưa rõ kết quả. Bấm Cấp khoá online rồi Gửi lại để máy chủ xác nhận đúng yêu cầu đó (cùng mã, không cấp trùng).');
     assert.match(pendingGrantText(pending, held), /Đã thấy thêm một quyền của khoá này, nhưng chưa chắc là của yêu cầu đó\./);
+  });
+});
+
+describe('held request storage', () => {
+  const memory = () => {
+    const map = new Map();
+    return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+  };
+  const ready = validateOnlineGrant(draft(), products, opts());
+
+  test('round-trips per learner and is removed on release', () => {
+    const storage = memory();
+    const pending = pendingGrant(ready, []);
+    saveHeldGrant(storage, UID, pending);
+    assert.deepEqual(loadHeldGrant(storage, UID), pending);
+    assert.equal(loadHeldGrant(storage, 'other-user'), null);
+    saveHeldGrant(storage, UID, null);
+    assert.equal(loadHeldGrant(storage, UID), null);
+  });
+
+  test('broken or foreign values and a failing storage read as nothing held', () => {
+    const storage = memory();
+    storage.setItem(`aver:admin-online-grant-held:${UID}`, '{not json');
+    assert.equal(loadHeldGrant(storage, UID), null);
+    storage.setItem(`aver:admin-online-grant-held:${UID}`, JSON.stringify({ ready: { ...ready, body: { ...ready.body, user_id: 'someone-else' } } }));
+    assert.equal(loadHeldGrant(storage, UID), null);
+    const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); }, removeItem() {} };
+    assert.equal(loadHeldGrant(throwing, UID), null);
+    assert.doesNotThrow(() => saveHeldGrant(throwing, UID, pendingGrant(ready, [])));
   });
 });

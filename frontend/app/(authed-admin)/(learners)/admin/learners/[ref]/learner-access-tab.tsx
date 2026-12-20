@@ -28,7 +28,7 @@ import {
   unconfirmedExtendText,
   type UnconfirmedExtend,
 } from '@/lib/admin-extend-rule-model.mjs';
-import { pendingGrant, pendingGrantText, type PendingGrant } from '@/lib/admin-online-grant-model.mjs';
+import { loadHeldGrant, pendingGrant, pendingGrantText, saveHeldGrant, type PendingGrant, type ReadyGrant } from '@/lib/admin-online-grant-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -115,8 +115,24 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   // A grant whose outcome is unknown, for this learner: reopened with the same
   // key until the server answers that key (granted or replay) or the admin
   // deliberately drops it. An access read never ends it.
-  const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(null);
+  // Kept in sessionStorage per learner, so switching profile tabs (which
+  // unmounts this one) or reloading does not drop the key.
+  const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(() => {
+    const pending = userId && typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
+    return userId && pending ? { userId, pending } : null;
+  });
+  if (userId && (grantHeld?.userId ?? null) !== userId) {
+    const pending = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, userId) : null;
+    if (pending || grantHeld) setGrantHeld(pending ? { userId, pending } : null);
+  }
   const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
+  const holdGrant = (uid: string, ready: ReadyGrant | null) => {
+    const stored = typeof window !== 'undefined' ? loadHeldGrant(window.sessionStorage, uid) : null;
+    const pending = !ready ? null
+      : stored && stored.ready.body.request_key === ready.body.request_key ? stored : pendingGrant(ready, accessItems);
+    if (typeof window !== 'undefined') saveHeldGrant(window.sessionStorage, uid, pending);
+    if (userRef.current === uid) setGrantHeld(pending ? { userId: uid, pending } : null);
+  };
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
   // (CR 7102582818): another learner closes them, and a late answer is ignored.
@@ -346,19 +362,14 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           learnerName={name}
           accessItems={accessItems}
           resume={heldGrant?.ready ?? null}
+          onHold={holdGrant}
           onDiscard={() => {
-            setGrantHeld(null);
+            holdGrant(granting, null);
             setGranting(null);
             if (mounted.current) setAccessTick((n) => n + 1);
           }}
-          onClose={(sent, unresolved) => {
+          onClose={(sent) => {
             setGranting(null);
-            if (userRef.current === granting) {
-              setGrantHeld(unresolved
-                ? { userId: granting, pending: heldGrant && heldGrant.ready.body.request_key === unresolved.body.request_key
-                  ? heldGrant : pendingGrant(unresolved, accessItems) }
-                : null);
-            }
             // A request went out (granted, refused or lost): read access again
             // before the button is offered for a new dialog and a new key.
             if (sent && mounted.current && userRef.current === granting) setAccessTick((n) => n + 1);

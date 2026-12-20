@@ -68,3 +68,6 @@ export declare const DISCARD_GRANT_CONFIRM_LABEL: string;
 export declare function pendingGrant(ready: ReadyGrant, accessItems: AccessHoldingItem[] | null | undefined): PendingGrant;
 export declare function grantMaybeLanded(pending: PendingGrant | null | undefined, accessItems: AccessHoldingItem[] | null | undefined): boolean;
 export declare function pendingGrantText(pending: PendingGrant | null | undefined, accessItems?: AccessHoldingItem[] | null): string;
+type HoldStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export declare function loadHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined): PendingGrant | null;
+export declare function saveHeldGrant(storage: HoldStorage | null | undefined, userId: string | null | undefined, pending: PendingGrant | null): void;
