@@ -127,10 +127,9 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
     # extended after a failed or incomplete hand-in) keeps its receipt but
     # comes back with a work action; it is still open, as /api/class/me counts it.
     from routers.class_student import _COURSE_WORK_ACTIONS
-    from services.student_assigned import accepting_for
+    from services.student_assigned import classify_overdue
 
     horizon = _end_of_tomorrow_vn(now)
-    overdue_old_cutoff = now - timedelta(days=14)
     soon: List[Tuple[Tuple, Dict[str, Any]]] = []
     later = 0
     overdue_old = 0
@@ -138,13 +137,13 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
         if row.get("submitted_at") and row.get("course_action") not in _COURSE_WORK_ACTIONS:
             continue
         due = _parse_ts((row.get("assignment") or {}).get("due_at"))
-        overdue = bool(row.get("is_missing")) or (due is not None and due < now)
-        if overdue:
+        overdue = classify_overdue(row, now)
+        if overdue is not None:
             # Closed overdue tasks still appear under "Quá hạn" on /course/assigned
             # (FR-096), never in Today's actionable N/list or due-later count.
-            if not accepting_for(row, now):
+            if overdue == "closed":
                 continue
-            if due is not None and due < overdue_old_cutoff:
+            if overdue == "old":
                 overdue_old += 1
                 continue
             key = (0, due or horizon, str(row.get("item_id") or ""))
@@ -464,9 +463,13 @@ def _build_credits(
         usable_from = ent.parse_ts(b.get("usable_from"))
         if usable_from is not None and usable_from > now:
             if item_balance > 0:
-                upcoming_balance += item_balance
+                # Only count grants available at the earliest usable_from timestamp
+                # so the banner never overpromises later-starting grants.
                 if upcoming_from_dt is None or usable_from < upcoming_from_dt:
                     upcoming_from_dt = usable_from
+                    upcoming_balance = item_balance
+                elif usable_from == upcoming_from_dt:
+                    upcoming_balance += item_balance
             continue
         by_kind[key] += item_balance
     total = int(balance.get("total") or 0)

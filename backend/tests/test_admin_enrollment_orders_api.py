@@ -11,8 +11,9 @@ from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
 import main
-from routers import admin_commerce
+from routers import admin_commerce, site_info
 from services import enrollment_orders as eo
+from services import learner_email, runtime_flags
 from services.learner_email import OPEN_ALERT_SKIPS
 from tests._commerce_fake_db import FakeDB
 from tests.test_enrollment_orders_api import PRODUCT, _order
@@ -77,7 +78,8 @@ def world(monkeypatch):
 
     db.handlers = {"fn_enrollment_order_confirm": confirm, "fn_enrollment_order_admin_action": admin_action,
                    "fn_credit_expire_entitlements": lifecycle}
-    for module in (eo, admin_commerce):
+    runtime_flags.clear_cache()
+    for module in (eo, admin_commerce, runtime_flags):
         monkeypatch.setattr(module, "supabase_admin", db)
 
     async def require_admin(authorization):
@@ -1071,3 +1073,87 @@ def test_open_alerts_count_every_page(client, world, monkeypatch):
     world["db"].tables["course_open_alerts"] = [_alert(f"a{i}", "p1", course) for i in range(5)]
     counts = _counts(client)
     assert counts["open_alerts_waiting"] == [{"product_title": "IELTS 6.5 online", "waiting": 5}]
+
+
+_ORDER_SETTINGS = {"ENROLLMENT_PAY_HOURS": 48, "ENROLL_BANK_BIN": "970436", "ENROLL_BANK_NAME": "VCB",
+                   "ENROLL_BANK_ACCOUNT_NO": "0123456789", "ENROLL_BANK_ACCOUNT_NAME": "AVER"}
+
+
+def _ready_config(monkeypatch):
+    for name, value in _ORDER_SETTINGS.items():
+        monkeypatch.setattr(eo.settings, name, value)
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.setattr(learner_email.settings, "LEARNER_EMAIL_FROM", "Aver <noreply@averlearning.com>")
+    monkeypatch.setattr(learner_email.settings, "PUBLIC_SITE_URL", "https://averlearning.com")
+
+
+def _set_flag(world, enabled):
+    world["db"].tables["runtime_flags"] = [{"key": "enrollment_orders", "enabled": enabled}]
+    runtime_flags.clear_cache()
+
+
+def _config_status(client):
+    res = client.get("/admin/enrollment-orders", headers=AUTH)
+    assert res.status_code == 200
+    return res.json()["config_status"]
+
+
+def test_list_config_status_ready_paused_missing_and_flag_outage(client, world, monkeypatch):
+    _ready_config(monkeypatch)
+    _set_flag(world, True)
+    assert _config_status(client) == {"orders_enabled": True, "orders_missing": [], "email_missing": [],
+                                      "site_url_problem": None}
+
+    _set_flag(world, False)
+    monkeypatch.setattr(eo.settings, "ENROLL_BANK_ACCOUNT_NO", "")
+    monkeypatch.setattr(eo.settings, "ENROLL_BANK_NAME", "  ")
+    status = _config_status(client)
+    assert status["orders_enabled"] is False
+    assert status["orders_missing"] == ["ENROLL_BANK_NAME", "ENROLL_BANK_ACCOUNT_NO"]
+
+    world["db"].broken.add("runtime_flags")
+    runtime_flags.clear_cache()
+    assert _config_status(client)["orders_enabled"] is None
+
+
+def test_list_config_status_email_vars_site_url_and_never_leaks_values(client, world, monkeypatch):
+    _ready_config(monkeypatch)
+    _set_flag(world, True)
+
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.setattr(learner_email.settings, "LEARNER_EMAIL_FROM", "")
+    assert _config_status(client)["email_missing"] == ["RESEND_API_KEY", "LEARNER_EMAIL_FROM"]
+
+    monkeypatch.setattr(learner_email.settings, "PUBLIC_SITE_URL", "")
+    assert _config_status(client)["site_url_problem"] == "missing"
+    monkeypatch.setattr(learner_email.settings, "PUBLIC_SITE_URL", "http://averlearning.com")
+    assert _config_status(client)["site_url_problem"] == "invalid"
+
+    # Learner-email variables never close orders on the public site info.
+    site_info._cache.clear()
+    info = client.get("/api/public/site-info")
+    assert info.status_code == 200
+    assert info.json()["orders_open"] is True
+
+    sentinels = {"ENROLL_BANK_BIN": "sentinel-bin-111", "ENROLL_BANK_NAME": "sentinel-bank-name-222",
+                 "ENROLL_BANK_ACCOUNT_NO": "sentinel-acct-no-333",
+                 "ENROLL_BANK_ACCOUNT_NAME": "sentinel-acct-name-444"}
+    for name, value in sentinels.items():
+        monkeypatch.setattr(eo.settings, name, value)
+    monkeypatch.setattr(learner_email.settings, "LEARNER_EMAIL_FROM", "sentinel-from@sentinel.internal")
+    monkeypatch.setattr(learner_email.settings, "PUBLIC_SITE_URL", "http://sentinel-public-url.internal")
+    monkeypatch.setenv("RESEND_API_KEY", "re_sentinel_secret_key_999")
+    res = client.get("/admin/enrollment-orders", headers=AUTH)
+    assert res.status_code == 200
+    config_json = repr(res.json()["config_status"])
+    all_sentinels = [*sentinels.values(), "sentinel-from@sentinel.internal", "sentinel-public-url.internal",
+                     "re_sentinel_secret_key_999"]
+    for value in all_sentinels:
+        assert value not in config_json
+    for mail_secret in ("sentinel-from@sentinel.internal", "sentinel-public-url.internal",
+                        "re_sentinel_secret_key_999"):
+        assert mail_secret not in res.text
+    empty_res = client.get("/admin/enrollment-orders", params={"status": "confirmed"}, headers=AUTH)
+    assert empty_res.status_code == 200
+    for value in all_sentinels:
+        assert value not in empty_res.text

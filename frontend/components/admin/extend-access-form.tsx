@@ -15,6 +15,10 @@
 // That read cannot prove the lost try failed (it may still be committing), so
 // while the caller holds the entitlement as unconfirmed the dialog says so and
 // sends only after the admin ticks that they checked (no plain retry).
+// The caller is told just before each send (onHold) so the hold exists even if
+// the dialog or the tab unmounts while the answer is pending; a confirmed
+// extension or a 4xx refusal releases it.
+import { courseLabel } from '@/lib/course-label.mjs';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, Field } from '@/components/admin-directory-ui';
 import {
@@ -22,7 +26,7 @@ import {
   extendResultText,
   validateExtend,
 } from '@/lib/admin-practice-grant-model.mjs';
-import { postEntitlementExtend } from '@/lib/admin-practice-grant-api';
+import { newRequestKey, postEntitlementExtend } from '@/lib/admin-practice-grant-api';
 import {
   UNCONFIRMED_CONFIRM_LABEL,
   extendCreditNote,
@@ -60,6 +64,14 @@ type Props = {
    * Without it the error stays in the dialog as before.
    */
   onUncertain?: (errorText: string, days: number) => Promise<void> | void;
+  /** Called just before the request is sent: hold the entitlement as unconfirmed for this send. */
+  onHold?: (entitlementId: string, days: number, token: string) => void;
+  /**
+   * Called once the server confirmed this send or refused it with a 4xx, even
+   * after the dialog unmounted. Release only if the hold still belongs to this
+   * send: a late answer must not clear a hold taken by a later send.
+   */
+  onRelease?: (entitlementId: string, token: string) => void;
   /** Called after the server confirmed the extension; the caller refetches. */
   onExtended?: (bannerText: string) => Promise<void> | void;
 };
@@ -75,6 +87,8 @@ export function ExtendAccessForm({
   unconfirmed = null,
   onClose,
   onUncertain,
+  onHold,
+  onRelease,
   onExtended,
 }: Props) {
   const defaultDays = extendDefaultDays(kind);
@@ -114,8 +128,11 @@ export function ExtendAccessForm({
     }
     setBusy(true);
     setError(null);
+    const token = newRequestKey();
+    onHold?.(entitlementId, check.body.days, token);
     try {
       const out = await postEntitlementExtend(entitlementId, check.body);
+      if (out && out.status === 'extended' && out.entitlement) onRelease?.(entitlementId, token);
       if (!out || out.status !== 'extended' || !out.entitlement) {
         const text = 'Chưa nhận được xác nhận gia hạn từ máy chủ. Tải lại trang để kiểm tra.';
         if (onUncertain) {
@@ -130,6 +147,8 @@ export function ExtendAccessForm({
       await onExtended?.(text);
       if (mountedRef.current) onClose();
     } catch (caught) {
+      // A 4xx refusal extended nothing; anything else may still commit.
+      if (refusedByServer(caught)) onRelease?.(entitlementId, token);
       if (onUncertain && !refusedByServer(caught)) {
         // The request may have committed: read access again before any retry.
         const why = learnerErrorMessage(caught) ?? extendErrorText(caught);
@@ -147,7 +166,7 @@ export function ExtendAccessForm({
     <Dialog
       open={open}
       title="Gia hạn quyền học"
-      description={`Gia hạn quyền vào khoá “${courseTitle}” cho ${learnerName}. ${extendCreditNote(days, carryBalance)}`}
+      description={`Gia hạn quyền vào ${courseLabel(courseTitle)} cho ${learnerName}. ${extendCreditNote(days, carryBalance)}`}
       busy={busy}
       onClose={() => { if (!busy) onClose(); }}
       actions={(

@@ -304,11 +304,11 @@ function Banner({ today }: { today: Today }) {
     );
   }
   if (today.banner === 'out_of_credits') {
-    // G07-T27's CreditsEmptyNotice is not on staging yet: the G03 Notice with its words.
     return (
       <Notice kind="warning" title="Bạn đã dùng hết lượt chấm AI." live="none">
         Bài Writing và Speaking mới chưa được chấm cho tới khi có thêm lượt.
         Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
+        {ACCOUNT ? <> <a className={styles.link} href={ACCOUNT}>Xem khoá học và lượt AI</a>.</> : null}
       </Notice>
     );
   }

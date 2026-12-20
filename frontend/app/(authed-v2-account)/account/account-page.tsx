@@ -33,6 +33,7 @@ import { DataExportBlock, DeleteAccountZone, PendingDeletionNotice } from '@/com
 import { useLearnerMe } from '@/components/learner/learner-frame';
 import { normalizeDeletion, type DeletionView } from '@/lib/account-data-model.mjs';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { courseRenewHref } from '@/lib/online-skill-course.mjs';
 import {
   carryLine,
   classMeIncomplete,
@@ -87,11 +88,7 @@ async function read<Path extends ApiGetPath>(path: Path, signal?: AbortSignal, q
 }
 
 function renewHref(course: MyCourse): string | null {
-  if (course.renewOrderCode) {
-    const order = liveHref({ href: `/enroll/${encodeURIComponent(course.renewOrderCode)}`, today: null });
-    if (order) return order;
-  }
-  return COURSES;
+  return courseRenewHref(course, (href) => liveHref({ href, today: null }));
 }
 
 function EmptyOnlineActions() {

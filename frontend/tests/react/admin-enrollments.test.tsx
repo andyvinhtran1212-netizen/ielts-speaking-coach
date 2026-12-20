@@ -214,6 +214,41 @@ describe('AdminEnrollments', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });
 
+  it('ADMIN-SALES-MOBILE-390-1: learner note sits right under the money facts; the action bar and its reserved room exist only while an action is possible', async () => {
+    const factLabels = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('.eo-facts dt')).map((dt) => dt.textContent);
+
+    const first = render(<AdminEnrollments />);
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Em da CK qua VCB', { selector: 'dd' })).toBeTruthy();
+    let labels = factLabels(first.container);
+    expect(labels[labels.indexOf('Ghi chú của học viên') - 1]).toBe('Đã nhận');
+    const actions = first.container.querySelector('.eo-actions') as HTMLElement;
+    expect(actions.classList.contains('eo-actions--bar')).toBe(true);
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual(['Xác nhận', 'Hỏi thêm', 'Huỷ đơn']);
+    expect(first.container.querySelector('section[aria-label="Chi tiết đơn đăng ký"]')?.classList.contains('eo-panel--has-bar')).toBe(true);
+    cleanup();
+
+    // A confirmed order with an overpayment: the note follows "Chuyển dư", and no bar is reserved.
+    detailsById[ORDER_1_ID] = makeDetail(makeOrder({
+      id: ORDER_1_ID,
+      order_code: 'AVER-AB12CD',
+      status: 'confirmed',
+      received_vnd: 2600000,
+      overpaid_vnd: 100000,
+      confirmed_at: '2026-12-15T06:00:00Z',
+    }));
+    const second = render(<AdminEnrollments />);
+    fireEvent.click(filterButton('Tất cả'));
+    fireEvent.click(await screen.findByRole('button', { name: 'AVER-AB12CD' }));
+    expect(await screen.findByText('Chuyển dư')).toBeTruthy();
+    labels = factLabels(second.container);
+    expect(labels[labels.indexOf('Ghi chú của học viên') - 1]).toBe('Chuyển dư');
+    expect(second.container.querySelector('.eo-actions--bar')).toBeNull();
+    expect(second.container.querySelector('.eo-panel--has-bar')).toBeNull();
+    expect(screen.getByText('Đơn ở trạng thái kết thúc, không còn thao tác thay đổi.')).toBeTruthy();
+  });
+
   it('uses the standard admin button classes everywhere on the screen (ADMIN-ORDERS-BUTTON-CLASS-1)', async () => {
     const view = render(<AdminEnrollments />);
     const noLegacyButtonClass = () => {
@@ -2537,5 +2572,67 @@ describe('AdminEnrollments open-alert line', () => {
     await renderWith(extra as Partial<AdminOrderCounts>);
     expect(screen.queryByTestId('open-alerts-line')).toBeNull();
     expect(screen.queryByText(/Đang chờ mở/)).toBeNull();
+  });
+});
+
+describe('AdminEnrollments config strips', () => {
+  type ConfigStatusPayload = Record<string, unknown> | undefined;
+
+  function serveConfigStatus(current: { value: ConfigStatusPayload }) {
+    const base = api.getWith.getMockImplementation()!;
+    api.getWith.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      const res = await base(path, ...rest);
+      if (path.startsWith('/admin/enrollment-orders?') && current.value !== undefined) {
+        return { ...res, config_status: current.value };
+      }
+      return res;
+    });
+  }
+
+  const READY = { orders_enabled: true, orders_missing: [], email_missing: [], site_url_problem: null };
+
+  it('renders neither strip when everything is ready', async () => {
+    serveConfigStatus({ value: READY });
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByRole('button', { name: 'AVER-AB12CD' })).toBeTruthy();
+    expect(view.container.querySelector('[data-config-strip]')).toBeNull();
+  });
+
+  it('shows the paused strip when the orders flag is off', async () => {
+    serveConfigStatus({ value: { ...READY, orders_enabled: false } });
+    render(<AdminEnrollments />);
+    expect(await screen.findByText('Nhận đơn đang tắt')).toBeTruthy();
+    expect(screen.getByText(/cờ enrollment_orders tắt/)).toBeTruthy();
+  });
+
+  it('names missing order variables and clears the strip on refresh once ready', async () => {
+    const current: { value: ConfigStatusPayload } = {
+      value: { ...READY, orders_missing: ['ENROLL_BANK_ACCOUNT_NO', 'ENROLL_BANK_NAME'] },
+    };
+    serveConfigStatus(current);
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByText(/ENROLL_BANK_ACCOUNT_NO, ENROLL_BANK_NAME/)).toBeTruthy();
+
+    current.value = READY;
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-config-strip="orders"]')).toBeNull();
+    });
+  });
+
+  it('shows the learner email strip for missing variables and site URL problems', async () => {
+    const current: { value: ConfigStatusPayload } = {
+      value: { ...READY, email_missing: ['RESEND_API_KEY', 'LEARNER_EMAIL_FROM'], site_url_problem: 'missing' },
+    };
+    serveConfigStatus(current);
+    const view = render(<AdminEnrollments />);
+    expect(await screen.findByText('Email học viên chưa gửi được')).toBeTruthy();
+    expect(screen.getByText(/RESEND_API_KEY, LEARNER_EMAIL_FROM/)).toBeTruthy();
+    expect(screen.getByText(/bị bỏ link/)).toBeTruthy();
+
+    current.value = { ...READY, site_url_problem: 'invalid' };
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
+    expect(await screen.findByText(/PUBLIC_SITE_URL không phải https/)).toBeTruthy();
+    expect(view.container.querySelector('[data-config-strip="email"]')).not.toBeNull();
   });
 });

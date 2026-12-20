@@ -71,6 +71,18 @@ function isEmpty(value: unknown) {
     || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
 }
 
+// Item 287: no "Điều cần nhớ" heading over two empty lists.
+function takeawayListEmpty(list: unknown) {
+  return list == null || (Array.isArray(list) ? list.length === 0 : typeof list === 'string' && !list.trim());
+}
+
+function takeawaysEmpty(value: unknown) {
+  if (isEmpty(value)) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return takeawayListEmpty(record.strengths) && takeawayListEmpty(record.areasForImprovement);
+}
+
 function ChevronLeft() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
@@ -262,6 +274,7 @@ function WritingResultReady({
     (sectionKey === 'criteria' && hideScores)
     || (sectionKey === 'counterargument' && isEmpty(value))
     || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
+    || (sectionKey === 'key-takeaways' && takeawaysEmpty(value))
   );
 
   useEffect(() => {
