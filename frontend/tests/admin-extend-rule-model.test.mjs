@@ -11,7 +11,13 @@ import {
   extendDefaultDays,
   extendHistory,
   extendRuleWarnings,
+  loadUnconfirmedExtends,
   reconcileExtend,
+  saveUnconfirmedExtends,
+  readUnconfirmedExtends,
+  writeUnconfirmedExtends,
+  unconfirmedPersisted,
+  resetLiveUnconfirmed,
   unconfirmedExtend,
   unconfirmedExtendText,
 } from '../lib/admin-extend-rule-model.mjs';
@@ -122,7 +128,8 @@ describe('an extension whose answer was lost', () => {
   const pending = unconfirmedExtend({ entitlementId: E1, days: '14', history: before, expiresAt: '2027-01-30T10:00:00Z' });
 
   test('is recorded against the state the dialog was opened on', () => {
-    assert.deepEqual(pending, { entitlementId: E1, days: 14, count: 1, expiresAt: '2027-01-30T10:00:00Z' });
+    assert.deepEqual(pending, { entitlementId: E1, days: 14, count: 1, expiresAt: '2027-01-30T10:00:00Z', token: null });
+    assert.equal(unconfirmedExtend({ entitlementId: E1, days: 14, history: before, expiresAt: null, token: 't-1' }).token, 't-1');
   });
 
   test('a read that still shows the old state does not clear it (the write may still be committing)', () => {
@@ -141,5 +148,60 @@ describe('an extension whose answer was lost', () => {
     assert.match(text, /^Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả: máy chủ có thể vẫn đang ghi/);
     assert.match(text, /chỉ gia hạn lại khi chắc lần trước không được ghi\.$/);
     assert.match(unconfirmedExtendText(unconfirmedExtend({ entitlementId: E1, days: null, history: null, expiresAt: null })), /^Lần gia hạn vừa gửi chưa rõ/);
+  });
+});
+
+describe('unconfirmed extension storage', () => {
+  const memory = () => {
+    const map = new Map();
+    return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+  };
+  const pending = unconfirmedExtend({ entitlementId: E1, days: 14, history: { count: 0 }, expiresAt: '2027-01-30T10:00:00Z' });
+
+  test('round-trips per learner; an empty map removes the entry', () => {
+    const storage = memory();
+    saveUnconfirmedExtends(storage, 'u1', { [E1]: pending });
+    assert.deepEqual(loadUnconfirmedExtends(storage, 'u1'), { [E1]: pending });
+    assert.deepEqual(loadUnconfirmedExtends(storage, 'u2'), {});
+    saveUnconfirmedExtends(storage, 'u1', {});
+    assert.equal(storage.getItem('aver:admin-extend-unconfirmed:u1'), null);
+  });
+
+  test('broken JSON, mismatched ids and a failing storage read as nothing held', () => {
+    const storage = memory();
+    storage.setItem('aver:admin-extend-unconfirmed:u1', '{oops');
+    assert.deepEqual(loadUnconfirmedExtends(storage, 'u1'), {});
+    storage.setItem('aver:admin-extend-unconfirmed:u1', JSON.stringify({ [E2]: pending, [E1]: pending }));
+    assert.deepEqual(Object.keys(loadUnconfirmedExtends(storage, 'u1')), [E1]);
+    const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); }, removeItem() {} };
+    assert.deepEqual(loadUnconfirmedExtends(throwing, 'u1'), {});
+    assert.doesNotThrow(() => saveUnconfirmedExtends(throwing, 'u1', { [E1]: pending }));
+    assert.equal(saveUnconfirmedExtends(throwing, 'u1', { [E1]: pending }), false);
+    assert.equal(saveUnconfirmedExtends(null, 'u1', { [E1]: pending }), false);
+  });
+
+  test('the page keeps a hold when storage refuses the write, and says a reload would lose it', () => {
+    resetLiveUnconfirmed();
+    const refusing = { getItem: () => null, setItem() { throw new Error('full'); }, removeItem() {} };
+    assert.equal(writeUnconfirmedExtends(refusing, 'u1', { [E1]: pending }), false);
+    // Storage reads as empty, the page still holds it.
+    assert.deepEqual(readUnconfirmedExtends(refusing, 'u1'), { [E1]: pending });
+    assert.equal(unconfirmedPersisted('u1'), false);
+    assert.deepEqual(readUnconfirmedExtends(refusing, 'u2'), {});
+    assert.equal(unconfirmedPersisted('u2'), true);
+    resetLiveUnconfirmed();
+  });
+
+  test('the page wins over storage once it has written; a fresh page reads storage', () => {
+    resetLiveUnconfirmed();
+    const storage = memory();
+    assert.equal(writeUnconfirmedExtends(storage, 'u1', { [E1]: pending }), true);
+    assert.equal(unconfirmedPersisted('u1'), true);
+    storage.removeItem('aver:admin-extend-unconfirmed:u1');
+    assert.deepEqual(readUnconfirmedExtends(storage, 'u1'), { [E1]: pending });
+    resetLiveUnconfirmed();
+    saveUnconfirmedExtends(storage, 'u1', { [E1]: pending });
+    assert.deepEqual(readUnconfirmedExtends(storage, 'u1'), { [E1]: pending });
+    resetLiveUnconfirmed();
   });
 });

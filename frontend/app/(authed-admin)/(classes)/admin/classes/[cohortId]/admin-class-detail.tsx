@@ -118,7 +118,7 @@ function EmptyState({ title, text, action }: { title: string; text: string; acti
   return <div className="acd-state"><strong>{title}</strong><span>{text}</span>{action}</div>;
 }
 
-export function AdminClassDetail({ cohortId }: { cohortId: string }) {
+export function AdminClassDetail({ cohortId, frameV2 = true }: { cohortId: string; frameV2?: boolean }) {
   const profile = useAdminProfile();
   const [tab, setTab] = useState<DetailTab>('roster');
   const [roster, setRoster] = useState<RosterPayload | null>(null);
@@ -687,6 +687,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
           key={repeatErrors.cohort_id}
           payload={repeatErrors}
           profileAction={{ kind: 'link' }}
+          frameV2={frameV2}
         />
       )}
 
