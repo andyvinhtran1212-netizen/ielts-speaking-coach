@@ -1,3 +1,4 @@
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
@@ -16,7 +17,7 @@ async function AdminMockTestsBody({ searchParams }: { searchParams: Promise<Reco
   // MOCKORG-0086 FR-140 (G09-T32): with the new admin frame the page is the
   // exam list. The console stays reachable at ?view=console until the
   // one-exam page (G09-T34) replaces it.
-  if (process.env.ADMIN_FRAME_V2 === '1' && view !== 'console') {
+  if (isAdminFrameV2() && view !== 'console') {
     return (
       <aver-admin-chrome active="mock-tests" subsection="manage">
         <AdminAccessGate>

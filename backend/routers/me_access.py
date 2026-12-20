@@ -127,6 +127,9 @@ def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[s
             "expires_at": _iso(item.expires_at),
             "days_left": ent.days_left(item.expires_at, now),
             "review_mode": item.review_mode,
+            # ACCOUNT-LEGACY-CODE-LABEL-1: the skills the row opens, so /account can
+            # name them on a legacy activation code. A new key only: the others stay.
+            "features": list(item.features),
             "can_renew": ent.can_renew(product=product, state=item.status, expires_at=item.expires_at,
                                        has_open_order=bool(order_code),
                                        window_days=settings.ENROLL_RENEW_WINDOW_DAYS, now=now)

@@ -111,7 +111,7 @@ it('omits criteria missing in either session', async () => {
 it('does not render comparison block when previous_same_topic or current overall_band is null', async () => {
   api.session = makeSession({ previous_same_topic: null });
   render(<SessionResultBehavior />);
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   expect(screen.queryByRole('region', { name: 'So với lần trước cùng chủ đề' })).toBeNull();
 
   cleanup();
@@ -124,6 +124,6 @@ it('does not render comparison block when previous_same_topic or current overall
     },
   });
   render(<SessionResultBehavior />);
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   expect(screen.queryByRole('region', { name: 'So với lần trước cùng chủ đề' })).toBeNull();
 });

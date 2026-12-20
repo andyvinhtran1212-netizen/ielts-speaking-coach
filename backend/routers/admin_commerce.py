@@ -20,21 +20,23 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Path, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from config import settings
 from database import supabase_admin
 from models.admin_credits import AdminCreditAdjustResponse, AdminUserAccessResponse, AdminUserCreditsResponse
 from routers.admin import require_admin
 from services import credits
 from services import enrollment_orders as eo
 from services import entitlements as ent
+from services import learner_email
+from services.learner_email import OPEN_ALERT_SKIPS
 from services import staff_guard
+from services.study_day import VN_TZ
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,11 @@ router = APIRouter(prefix="/admin", tags=["admin", "enrollment"])
 
 _UUID = r"^[0-9a-fA-F-]{36}$"
 _UNAVAILABLE = "Chưa xử lý được đơn đăng ký. Vui lòng thử lại."
+_SAFE_MAIL_ERROR_RE = re.compile(r"^[a-z0-9_]+$")
+_EMAILS_STUCK_MINUTES = 30
+_ORDERS_OVERDUE_MINUTES = 15
+_MAX_CONFIRMED_RANGE_DAYS = 92
+_PAGE = 1000
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -74,7 +81,148 @@ class AdminCancel(BaseModel):
     confirm_order_code: str = Field(min_length=6, max_length=20)
 
 
+class AdminOrderProduct(BaseModel):
+    slug: Optional[str] = None
+    title: Optional[str] = None
+    short_title: Optional[str] = None
+
+
+class AdminOrderTransfer(BaseModel):
+    bank_bin: Optional[str] = None
+    bank_name: Optional[str] = None
+    account_no: str
+    account_name: Optional[str] = None
+    amount_vnd: int
+    memo: Optional[str] = None
+    vietqr_payload: Optional[str] = None
+    qr_image_url: Optional[str] = None
+
+
+class AdminOrderUser(BaseModel):
+    id: str
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+
+
+class AdminOrderEvent(BaseModel):
+    at: Optional[str] = None
+    action: Optional[str] = None
+    from_status: Optional[str] = None
+    to_status: Optional[str] = None
+    actor_kind: Optional[str] = None
+    actor_id: Optional[str] = None
+    note: Optional[str] = None
+
+
+class AdminOrderEmail(BaseModel):
+    template: str
+    status: str
+    attempts: int
+    last_error_code: Optional[str] = None
+    created_at: Optional[str] = None
+    sent_at: Optional[str] = None
+    next_attempt_at: Optional[str] = None
+
+
+class AdminEnrollmentOrderDetailResponse(BaseModel):
+    id: str
+    order_code: Optional[str] = None
+    status: Optional[str] = None
+    product: AdminOrderProduct
+    tuition_vnd: int
+    access_days: Optional[int] = None
+    ai_credits: Optional[int] = None
+    credit_valid_days: Optional[int] = None
+    pay_by: Optional[str] = None
+    created_at: Optional[str] = None
+    transfer_reported_at: Optional[str] = None
+    late_transfer_reported_at: Optional[str] = None
+    confirmed_at: Optional[str] = None
+    reopened_at: Optional[str] = None
+    info_kind: Optional[str] = None
+    received_vnd: Optional[int] = None
+    overpaid_vnd: Optional[int] = None
+    admin_message: Optional[str] = None
+    supplement_by: Optional[str] = None
+    cancel_reason: Optional[str] = None
+    cancel_note: Optional[str] = None
+    cancelled_at: Optional[str] = None
+    entitlement_expires_at: Optional[str] = None
+    credits_granted: Optional[int] = None
+    transfer: Optional[AdminOrderTransfer] = None
+    learner_note: Optional[str] = None
+    user: AdminOrderUser
+    events: list[AdminOrderEvent]
+    other_open_order_code: Optional[str] = None
+    emails: Optional[list[AdminOrderEmail]] = None
+    emails_lookup_failed: bool = False
+
+
+class AdminEnrollmentOrdersTodaySummary(BaseModel):
+    confirmed: int
+    tuition_vnd_sum: int
+    received_vnd_sum: int
+    received_missing: int
+    open: int
+
+
+class AdminOpenAlertWaiting(BaseModel):
+    product_title: str
+    waiting: int
+
+
+class AdminOpenAlertUnsent(BaseModel):
+    """An open course whose alert mail has not been handed to the mail
+    provider, split by where it stands: not queued by the sweep, queued in the
+    outbox and still pending, or ended failed/skipped. ``unsent`` is their sum."""
+    product_title: str
+    unsent: int
+    not_queued: int
+    pending: int
+    failed: int
+
+
+class AdminEnrollmentOrderCountsResponse(BaseModel):
+    awaiting_transfer: int
+    transfer_reported: int
+    needs_info: int
+    confirmed: int
+    expired: int
+    cancelled: int
+    expired_late_reported: int
+    emails_stuck: Optional[int] = None
+    emails_stuck_lookup_failed: bool = False
+    orders_overdue: Optional[int] = None
+    orders_overdue_lookup_failed: bool = False
+    today: Optional[AdminEnrollmentOrdersTodaySummary] = None
+    today_lookup_failed: bool = False
+    # OPEN-ALERT-WAITING-COUNT-1 (D-332): pending "Báo cho tôi khi mở" alerts
+    # per course. None + lookup_failed=False also means migration 394's table
+    # is not there yet (the line stays hidden, no standing warning).
+    open_alerts_waiting: Optional[list[AdminOpenAlertWaiting]] = None
+    open_alerts_unsent_after_open: Optional[list[AdminOpenAlertUnsent]] = None
+    open_alerts_lookup_failed: bool = False
+
+
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
+
+
+def _vn_midnight_utc(day: date) -> datetime:
+    return datetime.combine(day, time.min, VN_TZ).astimezone(timezone.utc)
+
+
+def _paged_rows(build) -> list[dict]:
+    out: list[dict] = []
+    start = 0
+    while True:
+        page = build().range(start, start + _PAGE - 1).execute().data or []
+        out.extend(page)
+        if len(page) < _PAGE:
+            return out
+        start += _PAGE
+
+
+_paged = _paged_rows
 
 
 def _users(user_ids) -> dict[str, dict]:
@@ -98,10 +246,25 @@ def _user_ids_by_email(q: str) -> list[str]:
     return [str(r["id"]) for r in (res.data or [])]
 
 
-def search_orders(status: Optional[str], q: Optional[str], late: bool, limit: int,
-                  cursor: Optional[str]) -> list[dict]:
+def search_orders(
+    status: Optional[str],
+    q: Optional[str],
+    late: bool,
+    limit: int,
+    cursor: Optional[str],
+    confirmed_from: Optional[date] = None,
+    confirmed_to: Optional[date] = None,
+) -> list[dict]:
     query = supabase_admin.table("enrollment_orders").select(eo.ORDER_COLUMNS)
-    if late:
+    if confirmed_from is not None and confirmed_to is not None:
+        start_utc = _vn_midnight_utc(confirmed_from).isoformat()
+        end_utc = _vn_midnight_utc(confirmed_to + timedelta(days=1)).isoformat()
+        query = (
+            query.eq("status", "confirmed")
+            .gte("confirmed_at", start_utc)
+            .lt("confirmed_at", end_utc)
+        )
+    elif late:
         query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
     elif status:
         query = query.eq("status", status)
@@ -129,13 +292,227 @@ def _count(**filters) -> int:
     return int(query.limit(1).execute().count or 0)
 
 
+def _sanitize_mail_error_code(raw: object) -> Optional[str]:
+    if raw is None:
+        return None
+    if isinstance(raw, str) and _SAFE_MAIL_ERROR_RE.fullmatch(raw):
+        return raw
+    return "other"
+
+
+def _outbox_order_count(build) -> int:
+    query = supabase_admin.table("learner_email_outbox").select("id", count="exact").like("dedupe_key", "order:%")
+    return int(build(query).limit(1).execute().count or 0)
+
+
+def _count_emails_stuck(now: datetime) -> int:
+    pending_cutoff = (now - timedelta(minutes=_EMAILS_STUCK_MINUTES)).isoformat()
+    failed = _outbox_order_count(lambda q: q.eq("status", "failed"))
+    skipped_total = _outbox_order_count(lambda q: q.eq("status", "skipped"))
+    skipped_benign = _outbox_order_count(lambda q: q.eq("status", "skipped").eq("last_error_code", "no_longer_applies"))
+    pending_stuck = _outbox_order_count(lambda q: q.eq("status", "pending").lt("next_attempt_at", pending_cutoff))
+    return failed + max(0, skipped_total - skipped_benign) + pending_stuck
+
+
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
+
+
+def _alert_product(row: dict) -> Optional[dict]:
+    product = row.get("course_products")
+    if isinstance(product, list):
+        product = product[0] if product else None
+    return product if isinstance(product, dict) else None
+
+
+_ALERT_ID_CHUNK = 100
+
+
+def _live_open_product(product: Optional[dict]) -> bool:
+    return bool(product) and product.get("status") == "open" and product.get("is_public") is True \
+        and product.get("archived_at") is None
+
+
+def _count_open_alerts() -> tuple[list[dict], list[dict]]:
+    """Alerts per public, unarchived course, counted in Python (no RPC/view,
+    0 migrations).
+
+    * waiting: not notified, not unsubscribed, course not open yet.
+    * unsent after open, only for a course that is open, public and not
+      archived NOW: the sweep sets ``notified_at`` when it QUEUES the mail
+      (394_course_open_alerts.sql:301-316, ``notify_result='queued'``), so a
+      null ``notified_at`` only means "not queued yet". Mail still on its way
+      or that ended badly is read from ``learner_email_outbox`` (template
+      ``course_open_alert``): ``pending`` is not handed to the mail provider
+      yet, ``failed``/``skipped`` never were. ``sent`` only means the provider
+      accepted it (not proof of inbox delivery) and is not counted here.
+      Outbox rows are tied to their course through ``payload.alert_id`` →
+      ``course_open_alerts.product_id`` (stable), never through the title or
+      slug copied into the payload, so a course closed, hidden or archived
+      since is dropped instead of being shown as "đã mở"."""
+    rows = _paged_rows(
+        lambda: supabase_admin.table("course_open_alerts")
+        .select("id, product_id, course_products(title, status, is_public, archived_at)")
+        .is_("notified_at", "null")
+        .is_("unsubscribed_at", "null")
+        .order("id")
+    )
+    waiting: dict[str, dict] = {}
+    unsent: dict[str, dict] = {}
+
+    def unsent_entry(key: str, title: str) -> dict:
+        return unsent.setdefault(key, {"product_title": title, "unsent": 0,
+                                       "not_queued": 0, "pending": 0, "failed": 0})
+
+    for row in rows:
+        product = _alert_product(row)
+        if not product or product.get("is_public") is not True or product.get("archived_at") is not None:
+            continue
+        key = str(row.get("product_id") or "")
+        title = str(product.get("title") or "")
+        if product.get("status") == "open":
+            unsent_entry(key, title)["not_queued"] += 1
+            continue
+        entry = waiting.setdefault(key, {"product_title": title, "waiting": 0})
+        entry["waiting"] += 1
+
+    mails = _paged_rows(
+        lambda: supabase_admin.table("learner_email_outbox")
+        # Only the alert id out of the payload: it also carries the reader's
+        # unsubscribe token, which this count has no use for.
+        .select("id, status, last_error_code, alert_id:payload->>alert_id")
+        .eq("template", "course_open_alert")
+        .in_("status", ["pending", "failed", "skipped"])
+        .order("id")
+    )
+    mail_alert: list[tuple[str, str]] = []
+    for mail in mails:
+        # A deliberate skip (reader unsubscribed, changed e-mail, bought the
+        # course, course closed or gone: learner_email.OPEN_ALERT_SKIPS) is not
+        # unsent mail; other skips (send_check_missing, no_recipient…) are.
+        if mail.get("status") == "skipped" and mail.get("last_error_code") in OPEN_ALERT_SKIPS:
+            continue
+        alert_id = str(mail.get("alert_id") or "")
+        if alert_id:
+            mail_alert.append((alert_id, "pending" if mail.get("status") == "pending" else "failed"))
+    alert_ids = sorted({a for a, _ in mail_alert})
+    alert_product: dict[str, tuple[str, dict]] = {}
+    for offset in range(0, len(alert_ids), _ALERT_ID_CHUNK):
+        chunk = alert_ids[offset:offset + _ALERT_ID_CHUNK]
+        for row in _paged_rows(
+            lambda c=chunk: supabase_admin.table("course_open_alerts")
+            .select("id, product_id, course_products(title, status, is_public, archived_at)")
+            .in_("id", c)
+            .order("id")
+        ):
+            product = _alert_product(row)
+            if _live_open_product(product):
+                alert_product[str(row.get("id"))] = (str(row.get("product_id") or ""), product)
+    for alert_id, bucket in mail_alert:
+        found = alert_product.get(alert_id)
+        if found is None:
+            continue
+        key, product = found
+        unsent_entry(key, str(product.get("title") or ""))[bucket] += 1
+
+    for entry in unsent.values():
+        entry["unsent"] = entry["not_queued"] + entry["pending"] + entry["failed"]
+
+    return (
+        sorted(waiting.values(), key=lambda g: (-g["waiting"], g["product_title"])),
+        sorted(unsent.values(), key=lambda g: (-g["unsent"], g["product_title"])),
+    )
+
+
+def _count_orders_overdue(now: datetime) -> int:
+    overdue_cutoff = (now - timedelta(minutes=_ORDERS_OVERDUE_MINUTES)).isoformat()
+    res = (
+        supabase_admin.table("enrollment_orders")
+        .select("id", count="exact")
+        .eq("status", "awaiting_transfer")
+        .lt("pay_by", overdue_cutoff)
+        .limit(1)
+        .execute()
+    )
+    return int(res.count or 0)
+
+
+def _today_summary(now: datetime, open_count: int) -> dict:
+    vn_day = now.astimezone(VN_TZ).date()
+    start_utc = _vn_midnight_utc(vn_day).isoformat()
+    end_utc = _vn_midnight_utc(vn_day + timedelta(days=1)).isoformat()
+    rows = _paged_rows(
+        lambda: (
+            supabase_admin.table("enrollment_orders")
+            .select("id, tuition_vnd, received_vnd")
+            .eq("status", "confirmed")
+            .gte("confirmed_at", start_utc)
+            .lt("confirmed_at", end_utc)
+            .order("id")
+        )
+    )
+    tuition_vnd_sum = 0
+    received_vnd_sum = 0
+    received_missing = 0
+    for row in rows:
+        tuition_vnd_sum += int(row.get("tuition_vnd") or 0)
+        received = row.get("received_vnd")
+        if received is None:
+            received_missing += 1
+        else:
+            received_vnd_sum += int(received)
+    return {
+        "confirmed": len(rows),
+        "tuition_vnd_sum": tuition_vnd_sum,
+        "received_vnd_sum": received_vnd_sum,
+        "received_missing": received_missing,
+        "open": open_count,
+    }
+
+
 def order_counts() -> dict:
-    counts = {status: _count(status=status) for status in eo.STATUSES}
+    now = datetime.now(timezone.utc)
+    counts: dict[str, object] = {status: _count(status=status) for status in eo.STATUSES}
     res = (
         supabase_admin.table("enrollment_orders").select("id", count="exact").eq("status", "expired")
         .not_.is_("late_transfer_reported_at", "null").limit(1).execute()
     )
     counts["expired_late_reported"] = int(res.count or 0)
+    try:
+        counts["emails_stuck"] = _count_emails_stuck(now)
+        counts["emails_stuck_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-280)
+        logger.warning("[admin-enroll] emails_stuck count failed: %s", type(exc).__name__)
+        counts["emails_stuck"] = None
+        counts["emails_stuck_lookup_failed"] = True
+    try:
+        counts["orders_overdue"] = _count_orders_overdue(now)
+        counts["orders_overdue_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-280)
+        logger.warning("[admin-enroll] orders_overdue count failed: %s", type(exc).__name__)
+        counts["orders_overdue"] = None
+        counts["orders_overdue_lookup_failed"] = True
+    try:
+        counts["open_alerts_waiting"], counts["open_alerts_unsent_after_open"] = _count_open_alerts()
+        counts["open_alerts_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated count lookup failure (D-332)
+        counts["open_alerts_waiting"] = None
+        counts["open_alerts_unsent_after_open"] = None
+        missing = _is_missing_table(exc)
+        counts["open_alerts_lookup_failed"] = not missing
+        if not missing:
+            logger.warning("[admin-enroll] open alerts count failed: %s", type(exc).__name__)
+    open_count = sum(int(counts[s]) for s in eo.OPEN_STATUSES)
+    try:
+        counts["today"] = _today_summary(now, open_count)
+        counts["today_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — isolated today summary failure (D-281)
+        logger.warning("[admin-enroll] today summary failed: %s", type(exc).__name__)
+        counts["today"] = None
+        counts["today_lookup_failed"] = True
     return counts
 
 
@@ -175,6 +552,30 @@ def _admin_views(orders: list[dict]) -> list[dict]:
     return views
 
 
+def fetch_order_emails(order_id: str) -> list[dict]:
+    prefix = f"order:{_like_literal(str(order_id))}:%"
+    res = (
+        supabase_admin.table("learner_email_outbox")
+        .select("template, status, attempts, last_error_code, created_at, sent_at, next_attempt_at")
+        .like("dedupe_key", prefix)
+        .order("created_at")
+        .order("id")
+        .execute()
+    )
+    return [
+        {
+            "template": str(r.get("template") or ""),
+            "status": str(r.get("status") or ""),
+            "attempts": int(r.get("attempts") or 0),
+            "last_error_code": _sanitize_mail_error_code(r.get("last_error_code")),
+            "created_at": eo.iso(r.get("created_at")),
+            "sent_at": eo.iso(r.get("sent_at")),
+            "next_attempt_at": eo.iso(r.get("next_attempt_at")),
+        }
+        for r in (res.data or [])
+    ]
+
+
 def _detail(order: dict) -> dict:
     view = _admin_views([order])[0]
     view["events"] = [{
@@ -183,7 +584,28 @@ def _detail(order: dict) -> dict:
         "actor_id": str(e["actor_id"]) if e.get("actor_id") else None, "note": e.get("note"),
     } for e in fetch_events(str(order["id"]))]
     view["other_open_order_code"] = fetch_other_open_order(order)
+    try:
+        view["emails"] = fetch_order_emails(str(order["id"]))
+        view["emails_lookup_failed"] = False
+    except Exception as exc:  # noqa: BLE001 — detail stays 200 when outbox read fails (D-280)
+        logger.warning("[admin-enroll] order emails lookup failed: %s", type(exc).__name__)
+        view["emails"] = None
+        view["emails_lookup_failed"] = True
     return view
+
+
+def order_config_status() -> dict:
+    """Names only — never a setting value."""
+    try:
+        enabled: Optional[bool] = eo.orders_enabled()
+    except eo.OrdersUnavailable:
+        enabled = None
+    return {
+        "orders_enabled": enabled,
+        "orders_missing": list(eo.enrollment_config().missing),
+        "email_missing": list(learner_email.transport().missing),
+        "site_url_problem": learner_email.site_url_problem(),
+    }
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
@@ -196,17 +618,38 @@ async def list_orders(
                              "expired", "cancelled"]] = Query(None),
     q: Optional[str] = Query(None, max_length=254),
     late: bool = Query(False),
+    confirmed_from: Optional[date] = Query(None),
+    confirmed_to: Optional[date] = Query(None),
     limit: int = Query(50, ge=1, le=100),
     cursor: Optional[str] = Query(None, max_length=40),
 ):
     await require_admin(authorization)
     if cursor is not None and eo.ent.parse_ts(cursor) is None:
         raise _error(422, "invalid_cursor", "Trang không hợp lệ.")
+    if (confirmed_from is None) != (confirmed_to is None):
+        raise _error(422, "invalid_date_range", "Cần chọn đủ từ ngày và đến ngày xác nhận.")
+    if confirmed_from is not None and confirmed_to is not None:
+        if confirmed_from > confirmed_to:
+            raise _error(422, "invalid_date_range", "Ngày bắt đầu không được sau ngày kết thúc.")
+        if (confirmed_to - confirmed_from).days > _MAX_CONFIRMED_RANGE_DAYS:
+            raise _error(422, "invalid_date_range", "Khoảng ngày đối soát tối đa 92 ngày.")
+        if late or (status is not None and status != "confirmed"):
+            raise _error(422, "conflicting_filters",
+                         "Lọc theo ngày xác nhận chỉ áp dụng cho đơn đã xác nhận.")
 
     def read():
-        rows = search_orders(status, q, late, limit, cursor)
+        rows = search_orders(
+            status,
+            q,
+            late,
+            limit,
+            cursor,
+            confirmed_from=confirmed_from,
+            confirmed_to=confirmed_to,
+        )
         shown, next_cursor = eo.page(rows, limit)
-        return {"items": _admin_views(shown), "next_cursor": next_cursor}
+        return {"items": _admin_views(shown), "next_cursor": next_cursor,
+                "config_status": order_config_status()}
 
     try:
         return await asyncio.to_thread(read)
@@ -215,7 +658,7 @@ async def list_orders(
         raise _unavailable() from None
 
 
-@router.get("/enrollment-orders/counts")
+@router.get("/enrollment-orders/counts", response_model=AdminEnrollmentOrderCountsResponse)
 async def counts(authorization: Optional[str] = Header(None)):
     await require_admin(authorization)
     try:
@@ -225,7 +668,7 @@ async def counts(authorization: Optional[str] = Header(None)):
         raise _unavailable() from None
 
 
-@router.get("/enrollment-orders/{order_id}")
+@router.get("/enrollment-orders/{order_id}", response_model=AdminEnrollmentOrderDetailResponse)
 async def get_order(order_id: str = Path(pattern=_UUID), authorization: Optional[str] = Header(None)):
     await require_admin(authorization)
 
@@ -241,26 +684,6 @@ async def get_order(order_id: str = Path(pattern=_UUID), authorization: Optional
     if detail is None:
         raise _not_found()
     return detail
-
-
-def _expire_entitlements_after_confirm(user_id: str) -> None:
-    """Plan 5.15: close the previous term and carry its credits right after a
-    confirm, when 385's function exists. Missing → skipped (the sweep runs it
-    later); any other failure is logged, the confirm already committed.
-    Every argument is chosen by the server: the order's user and config."""
-    try:
-        eo.rpc("fn_credit_expire_entitlements", {
-            "p_user_id": user_id, "p_limit": 100,
-            "p_carry_percent": settings.CREDIT_CARRY_PERCENT,
-            "p_carry_valid_days": settings.CREDIT_CARRY_VALID_DAYS,
-        })
-    except eo.OrdersUnavailable as exc:
-        if eo.is_missing_function(exc):
-            logger.info("[credits] lifecycle skipped=no_function")
-        else:
-            logger.warning("[credits] lifecycle after confirm failed")
-    except eo.InvalidArgument:
-        logger.warning("[credits] lifecycle after confirm refused its arguments")
 
 
 async def _reload(order_id: str) -> dict:
@@ -281,12 +704,8 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
     admin = await require_admin(authorization)
     note = (body.note or "").strip() or None
     try:
-        result = await eo.arpc("fn_enrollment_order_confirm", {
-            "p_admin_id": str(admin["id"]), "p_order_id": order_id, "p_note": note,
-            "p_allow_expired": body.allow_expired,
-            "p_carry_window_days": eo.enrollment_config().carry_window_days,
-            "p_received_vnd": body.received_vnd,
-        })
+        result = await eo.confirm_order(order_id, admin_id=str(admin["id"]), note=note,
+                                        allow_expired=body.allow_expired, received_vnd=body.received_vnd)
     except eo.InvalidArgument as exc:
         if "overpaid" in exc.message:
             raise _error(422, "note_required", "Số tiền nhận lớn hơn học phí: cần ghi chú cách xử lý phần thừa.") \
@@ -294,21 +713,18 @@ async def confirm(body: ConfirmOrder, order_id: str = Path(pattern=_UUID),
         raise _error(422, "invalid_argument", "Thông tin xác nhận chưa hợp lệ.") from None
     except eo.OrdersUnavailable:
         raise _unavailable() from None
-    status = result.get("status")
-    if status == "not_found":
-        raise _not_found()
-    if status in ("invalid_transition", "has_open_order", "account_suspended"):
+    except eo.ConfirmRefused as exc:
+        if exc.status == "not_found":
+            raise _not_found() from None
         messages = {
             "invalid_transition": "Đơn ở trạng thái này không xác nhận được.",
             "has_open_order": "Học viên đang có một đơn khác còn mở cho khoá này.",
             "account_suspended": "Tài khoản học viên đang tạm khoá.",
         }
-        raise _error(409, status, messages[status])
-    if status not in ("confirmed", "already_confirmed"):
-        raise _unavailable()
+        raise _error(409, exc.status, messages[exc.status]) from None
+    status = result.get("status")
     order = await _reload(order_id)
     if status == "confirmed":
-        await asyncio.to_thread(_expire_entitlements_after_confirm, order["user"]["id"])
         logger.info("[enroll] confirmed credits=%s reopened=%s", result.get("credits_granted"),
                     bool(result.get("reopened")))
     return {
@@ -413,7 +829,6 @@ _ENTITLEMENT_VIEW_COLUMNS = (
     "credits_closed_at, review_mode, granted_by, reason, revoked_at, revoked_by, revoke_reason, created_at"
 )
 _OPEN_ORDER_STATUSES = ("awaiting_transfer", "transfer_reported", "needs_info")
-_PAGE = 1000
 
 # CHECK constraint → message (plan 5.9: Vietnamese, never a column name or SQL).
 _CHECK_MESSAGES = {
@@ -496,17 +911,6 @@ async def _run(fn, *args):
     except Exception as exc:  # noqa: BLE001
         logger.warning("[admin-commerce] %s failed: %s", getattr(fn, "__name__", "call"), type(exc).__name__)
         raise _admin_unavailable() from None
-
-
-def _paged(build) -> list[dict]:
-    out: list[dict] = []
-    start = 0
-    while True:
-        page = build().range(start, start + _PAGE - 1).execute().data or []
-        out.extend(page)
-        if len(page) < _PAGE:
-            return out
-        start += _PAGE
 
 
 # ── Products ────────────────────────────────────────────────────────────────
@@ -671,7 +1075,40 @@ def _product_archived() -> HTTPException:
     return _error(409, "product_archived", "Sản phẩm đã lưu trữ, không sửa được.")
 
 
+def _feature_in_use(learners: int, open_orders: int) -> HTTPException:
+    return _error(409, "feature_in_use",
+                  f"Khoá đang có {learners} học viên và {open_orders} đơn đang mở: chưa bỏ được kỹ năng, "
+                  "vì người đã mua hoặc đã đặt sẽ mất kỹ năng đó. Thêm kỹ năng thì được.")
+
+
+def _guard_feature_removal(product_id: str, row: dict) -> None:
+    """Item 355 (D-375): a learner's access reads ``features`` of the product
+    live (``entitlements.has_feature_entitlement``, the credit RPC's
+    ``v_skill = ANY (p.features)``) and a pending order gets them when it is
+    confirmed, so a skill cannot be taken off while the product has an active
+    learner (started or not) or an open order. Counted by ``_product_counts``,
+    the same rule as the list and the archive. Check-then-write, not atomic:
+    an order created between the count and the update still gets through
+    (admin-only route; a hard guard needs an RPC)."""
+    if "features" not in row:
+        return
+    current = _product_or_404(product_id)
+    if current.get("archived_at"):
+        raise _product_archived()
+    removed = set(current.get("features") or ()) - set(row["features"] or ())
+    if not removed:
+        return
+    # Count by the id the database returned, as the list does
+    # (``_product_views``): the path's id may be spelled differently (case)
+    # from the keys ``_product_counts`` builds from rows, and a missed key
+    # would read as zero and let a sold skill go.
+    view = _product_views([current])[0]
+    if view["open_orders"] or view["active_learners"]:
+        raise _feature_in_use(view["active_learners"], view["open_orders"])
+
+
 def update_product(product_id: str, row: dict) -> dict:
+    _guard_feature_removal(product_id, row)
     if not row:
         if _product_or_404(product_id).get("archived_at"):
             raise _product_archived()

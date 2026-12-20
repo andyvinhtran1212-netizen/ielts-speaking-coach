@@ -16,10 +16,13 @@ import { getBrowserJson } from '@/lib/browser-api';
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
   formatVnd,
+  normalizeOrderCode,
   normalizeOrderPage,
   orderDateText,
   orderNextStep,
   orderStatusLabel,
+  parseMissingOrderSearch,
+  switchAccountLoginHref,
   type OrderRow,
 } from '@/lib/orders-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
@@ -63,27 +66,108 @@ function NextStep({ order }: { order: OrderRow }) {
  * (their requests are aborted too). Same pattern as /account (77940ba2).
  */
 export function OrdersPage() {
-  const { status, user } = useAuth();
+  const { status, user, signOut } = useAuth();
   const accountId = status === 'signed-in' ? user?.id ?? null : null;
+  const email = status === 'signed-in' && typeof user?.email === 'string' && user.email.trim()
+    ? user.email.trim()
+    : null;
+  // Held above OrdersContent (key=accountId unmounts on sign-out) so the
+  // signed-out guard does not navigate to bare /login before signOut finishes.
+  const switchingRef = useRef(false);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState(false);
+  const [switchCode, setSwitchCode] = useState<string | null>(null);
+
   useEffect(() => {
-    if (status === 'signed-out') window.location.replace('/login');
+    if (status === 'signed-out' && !switchingRef.current) {
+      window.location.replace('/login');
+    }
   }, [status]);
+
+  useEffect(() => {
+    if (accountId) {
+      switchingRef.current = false;
+      setSwitching(false);
+      setSwitchError(false);
+    }
+  }, [accountId]);
+
+  const onSwitchAccount = useCallback(async (rawCode: string) => {
+    const code = normalizeOrderCode(rawCode);
+    if (!code || switchingRef.current) return;
+    switchingRef.current = true;
+    setSwitchCode(code);
+    setSwitching(true);
+    setSwitchError(false);
+    try {
+      await signOut();
+      window.location.replace(switchAccountLoginHref(code));
+    } catch {
+      switchingRef.current = false;
+      setSwitching(false);
+      setSwitchError(true);
+    }
+  }, [signOut]);
+
   if (!accountId) {
     return (
       <div className={styles.page}>
-        <PageState kind="loading" title="Đang tải đơn đăng ký…" />
+        {switchError ? (
+          <Notice
+            kind="error"
+            live="alert"
+            className={styles.missing}
+            action={switchCode ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={switching}
+                loadingLabel="Đang đăng xuất…"
+                onClick={() => void onSwitchAccount(switchCode)}
+              >
+                Đăng nhập bằng email khác
+              </Button>
+            ) : undefined}
+          >
+            Chưa đăng xuất được. Thử lại.
+          </Notice>
+        ) : (
+          <PageState kind="loading" title="Đang tải đơn đăng ký…" />
+        )}
       </div>
     );
   }
-  return <OrdersContent key={accountId} />;
+  return (
+    <OrdersContent
+      key={accountId}
+      email={email}
+      switching={switching}
+      switchError={switchError}
+      onSwitchAccount={onSwitchAccount}
+    />
+  );
 }
 
 /** ui-states.md: /enroll/[orderCode] sends an order that is not the viewer's here. */
 function missingOrder() {
-  try { return new URLSearchParams(window.location.search).has('khong-tim-thay'); } catch { return false; }
+  try {
+    return parseMissingOrderSearch(window.location.search);
+  } catch {
+    return { present: false, code: null };
+  }
 }
 
-function OrdersContent() {
+function OrdersContent({
+  email,
+  switching,
+  switchError,
+  onSwitchAccount,
+}: {
+  email: string | null;
+  switching: boolean;
+  switchError: boolean;
+  onSwitchAccount: (code: string) => Promise<void>;
+}) {
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [missing] = useState(missingOrder);
   const [attempt, setAttempt] = useState(0);
@@ -114,13 +198,45 @@ function OrdersContent() {
       : { ...state, more: 'error' });
   }, [state]);
 
+  const missingCode = missing.present ? missing.code : null;
+
   return (
     <div className={styles.page}>
       <header className={styles.header}>
         <p className={styles.eyebrow}>Tài khoản</p>
         <h1 className={styles.title}>Đơn đăng ký của tôi</h1>
       </header>
-      {missing ? <Notice kind="warning" live="status" className={styles.missing}>Không tìm thấy đơn đăng ký này.</Notice> : null}
+      {missing.present ? (
+        missingCode && email ? (
+          <Notice
+            kind="warning"
+            live="status"
+            className={styles.missing}
+            action={(
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={switching}
+                loadingLabel="Đang đăng xuất…"
+                onClick={() => void onSwitchAccount(missingCode)}
+              >
+                Đăng nhập bằng email khác
+              </Button>
+            )}
+          >
+            {`Không tìm thấy đơn ${missingCode} trong tài khoản ${email}. Nếu bạn đặt đơn bằng email khác, hãy đăng xuất rồi đăng nhập bằng email đó.`}
+          </Notice>
+        ) : (
+          <Notice kind="warning" live="status" className={styles.missing}>
+            Không tìm thấy đơn đăng ký này.
+          </Notice>
+        )
+      ) : null}
+      {switchError ? (
+        <Notice kind="error" live="alert" className={styles.missing}>
+          Chưa đăng xuất được. Thử lại.
+        </Notice>
+      ) : null}
 
       {state.kind === 'loading' ? <PageState kind="loading" title="Đang tải đơn đăng ký…" /> : null}
       {state.kind === 'error' ? (
@@ -136,6 +252,7 @@ function OrdersContent() {
         <section className={styles.empty} aria-labelledby="orders-empty-title">
           <h2 id="orders-empty-title" className={styles.emptyTitle}>Chưa có đơn đăng ký nào.</h2>
           <p>Khoá mở bằng mã kích hoạt, qua lớp hoặc do trung tâm cấp không tạo đơn, nên không hiện ở trang này.</p>
+          {email ? <p>{`Bạn đang đăng nhập bằng ${email}.`}</p> : null}
           {ACCOUNT || COURSES || ACTIVATE || LIBRARY || HELP ? (
             <div className={styles.emptyActions}>
               {ACCOUNT ? <Button variant="primary" href={ACCOUNT}>Xem khoá của tôi</Button> : null}

@@ -46,6 +46,29 @@ export function loginDestination(profile, next = null) {
   return sanitizeLearnerNext(next) || '/home';
 }
 
+// LOGIN-NEXT-INACTIVE-BUYER-1 (D-317): purchase-path pages an account that is
+// not activated yet may open straight from /login. Matched by pathname SEGMENT:
+// `/coursesX`, `/account/orders-x`, bare `/enroll` and `/account` never match.
+const INACTIVE_BUYER_PATH = /^\/(?:courses(?:\/.*)?|enroll\/[^/]+|account\/orders(?:\/.*)?)$/;
+const BUYER_NEXT_PROBE_ORIGIN = 'https://learner-next.invalid';
+
+/**
+ * Where an account that is NOT activated may go instead of the activation
+ * dialog: the remembered `next`, when it is a purchase-path page. Pure and
+ * separate from `loginDestination` (its 'activate' result is the failure
+ * signal of the activation dialog).
+ * @param {{ isActive?: boolean } | null | undefined} profile
+ * @param {string | null} [next]
+ * @returns {string | null} `pathname + search + hash` of `next`, or null.
+ */
+export function inactiveBuyerDestination(profile, next = null) {
+  if (profile?.isActive !== false) return null;
+  const safe = sanitizeLearnerNext(next);
+  if (!safe) return null;
+  const path = new URL(safe, BUYER_NEXT_PROBE_ORIGIN).pathname.replace(/\/+$/, '');
+  return INACTIVE_BUYER_PATH.test(path) ? safe : null;
+}
+
 export function normalizeAccessCode(value) {
   return typeof value === 'string' ? value.trim().toUpperCase() : '';
 }

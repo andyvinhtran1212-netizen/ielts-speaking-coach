@@ -32,11 +32,16 @@ import { PageState } from '@/components/ui/page-state';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { openClassAssignment } from '@/lib/class-assignment-open';
+import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { assignmentAction, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 import {
+  accessBannerView,
   assignedRows,
   creditRows,
+  creditsUpcomingCopy,
   emptyDay,
+  emptyDayOnlineOnly,
   goalCopy,
   hasAssignedWork,
   hasClassCredits,
@@ -68,6 +73,7 @@ const COURSES = liveHref({ href: '/courses', today: null });
 const COURSE = liveHref({ href: '/course', today: null });
 const TESTS = liveHref({ href: '/tests', today: null });
 const ACTIVATE = liveHref({ href: '/activate', today: null });
+const ACCOUNT = liveHref({ href: '/account', today: null });
 const PRACTICE = liveHref({ href: '/practice', today: '/speaking' });
 const PROGRESS = liveHref({ href: '/progress', today: null });
 const GRAMMAR = liveHref({ href: '/grammar', today: null });
@@ -276,43 +282,66 @@ function RepeatError({ today }: { today: Today }) {
 }
 
 function Banner({ today }: { today: Today }) {
-  if (today.banner === 'out_of_credits') {
-    // G07-T27's CreditsEmptyNotice is not on staging yet: the G03 Notice with its words.
+  if (today.degraded.has('access')) return null;
+  if (today.banner === 'credits_upcoming') {
     return (
-      <Notice kind="warning" title="Bạn đã dùng hết lượt chấm AI." live="none">
-        Bài Writing và Speaking mới chưa được chấm cho tới khi có thêm lượt.
+      <Notice
+        kind="warning"
+        title={creditsUpcomingCopy(today.credits)}
+        live="none"
+        action={ACCOUNT ? (
+          <Button href={ACCOUNT} variant="secondary" size="sm">
+            Xem tài khoản
+          </Button>
+        ) : undefined}
+      >
+        Bài Writing và Speaking mới sẽ chấm được từ ngày bắt đầu kỳ mới.
         Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
       </Notice>
     );
   }
-  if (today.banner === 'expiring') {
+  if (today.banner === 'out_of_credits') {
     return (
-      <Notice kind="warning" title="Khoá học của bạn sắp hết hạn." live="none">
-        Đăng ký lại trước ngày hết hạn để giữ tiến độ và lượt chấm.
+      <Notice kind="warning" title="Bạn đã dùng hết lượt chấm AI." live="none">
+        Bài Writing và Speaking mới chưa được chấm cho tới khi có thêm lượt.
+        Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
+        {ACCOUNT ? <> <a className={styles.link} href={ACCOUNT}>Xem khoá học và lượt AI</a>.</> : null}
       </Notice>
     );
   }
-  if (today.banner === 'expired') {
-    return (
-      <Notice kind="warning" title="Khoá học của bạn đã hết hạn." live="none">
-        Đăng ký lại để học tiếp bài trong lộ trình.
-      </Notice>
-    );
-  }
-  return null;
+  const view = accessBannerView(today);
+  if (!view) return null;
+  return (
+    <Notice
+      kind="warning"
+      title={view.headline}
+      live="none"
+      action={view.renewHref ? (
+        <Button href={view.renewHref} variant="secondary" size="sm">
+          {COURSE_ACCESS_ACTIONS.renew}
+        </Button>
+      ) : undefined}
+    >
+      {view.body}
+    </Notice>
+  );
 }
 
 function EmptyDay({ today }: { today: Today }) {
   if (!emptyDay(today)) return null;
-  if (!PRACTICE && !ASSIGNED && !LIBRARY) return null;
+  // D-337: a buyer with only an online course sees course copy and no
+  // "Bài được giao" button; class learners keep the class copy.
+  const onlineOnly = emptyDayOnlineOnly(today);
+  const assignedHref = onlineOnly ? null : ASSIGNED;
+  if (!PRACTICE && !assignedHref && !LIBRARY) return null;
   return (
-    <Section title="Chưa có bài nào được giao">
+    <Section title={onlineOnly ? 'Khoá của bạn chưa có bài mới' : 'Chưa có bài nào được giao'}>
       <p className={styles.meta}>Trong lúc chờ, bạn vẫn luyện tập được.</p>
       <div className={styles.actions}>
         {PRACTICE ? (
           <Button href={PRACTICE} variant={today.resume.length ? 'secondary' : 'primary'}>Luyện tập</Button>
         ) : null}
-        {ASSIGNED ? <Button href={ASSIGNED} variant="secondary">Bài được giao</Button> : null}
+        {assignedHref ? <Button href={assignedHref} variant="secondary">Bài được giao</Button> : null}
         {LIBRARY ? <a className={styles.link} href={LIBRARY}>Đọc thư viện miễn phí</a> : null}
       </div>
     </Section>
@@ -466,8 +495,8 @@ export function TodayV2({ accountId }: { accountId: string }) {
       await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner });
     } catch (caught) {
       if (accountRef.current !== owner) return;
-      const message = caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+      const message = learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       openingRef.current = null;
       setOpening(null);
     }
@@ -505,6 +534,9 @@ export function TodayV2({ accountId }: { accountId: string }) {
           <>
             <Banner today={t} />
             {t.nextLesson ? <NextLesson lesson={t.nextLesson} /> : null}
+            {!t.nextLesson && t.degraded.has('course_state') ? (
+              <Section title="Bài tiếp theo trong lộ trình"><BlockError title="Bài tiếp theo" /></Section>
+            ) : null}
             {!t.nextLesson && t.completedCourse ? <CompletedCourse course={t.completedCourse} /> : null}
             <Assigned today={t} opening={opening} onOpen={(row) => void open(row)} />
             <EmptyDay today={t} />
@@ -515,6 +547,7 @@ export function TodayV2({ accountId }: { accountId: string }) {
           </>
         ) : (
           <>
+            <Banner today={t} />
             {/* A failed class read falls back to an empty class on the server, so
                 the state can read no_course for a class learner: the block's own
                 warning shows first, never a bare "no course" (FR-026). */}

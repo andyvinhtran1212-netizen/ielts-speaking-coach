@@ -3,12 +3,16 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+  extendErrorText,
+  extendResultText,
+  formatDateVi,
   grantBody,
   grantDraft,
   heldFromAccess,
   needsCourseCodes,
   practiceProducts,
   runSummary,
+  validateExtend,
   validateGrant,
   validateRevoke,
 } from '../lib/admin-practice-grant-model.mjs';
@@ -108,6 +112,38 @@ test('revoke needs the exact full name (spacing and Unicode form aside) and a re
   assert.equal(validateRevoke({ typedName: '  Lan   Nguyễn ', reason }, 'Lan Nguyễn').ok, true);
   assert.equal(validateRevoke({ typedName: 'Lan Nguyễn', reason: 'ngắn' }, 'Lan Nguyễn').ok, false);
   assert.equal(validateRevoke({ typedName: '', reason }, '').ok, false, 'no name to match → no revoke here');
+});
+
+test('extend validation, VN date formatting, past credits warning and server error extraction (D-278)', () => {
+  for (const days of ['', '0', '-5', '1.5', 'abc', '3651']) {
+    assert.equal(validateExtend({ days, reason: 'Gia hạn học phí' }).ok, false, days);
+  }
+  assert.equal(validateExtend({ days: '30', reason: 'ab' }).ok, false);
+  const okMin = validateExtend({ days: '1', reason: '  Bù.  ' });
+  assert.deepEqual(okMin, { ok: true, body: { days: 1, reason: 'Bù.' } });
+  const okMax = validateExtend({ days: 3650, reason: 'Gia hạn dài hạn' });
+  assert.deepEqual(okMax, { ok: true, body: { days: 3650, reason: 'Gia hạn dài hạn' } });
+
+  // 18:30Z -> next day 01:30 in Asia/Ho_Chi_Minh (+07:00)
+  assert.equal(formatDateVi('2027-01-17T18:30:00Z'), '18/01/2027');
+  const now = new Date('2026-12-18T04:00:00Z');
+  const futureMsg = extendResultText('Course 1', 30, {
+    expires_at: '2027-01-17T18:30:00Z',
+    credits_expire_at: '2027-01-09T20:00:00Z',
+  }, now);
+  assert.match(futureMsg, /hết hạn 18\/01\/2027 \(giờ VN\)/);
+  assert.match(futureMsg, /Hạn dùng lượt tới 10\/01\/2027 \(giờ VN\); lượt bảo lưu giữ hạn cũ\./);
+
+  const pastMsg = extendResultText('Course 1', 14, {
+    expires_at: '2027-01-01T00:00:00Z',
+    credits_expire_at: '2026-12-10T18:00:00Z', // 11/12/2026 01:00 VN < now
+  }, now);
+  assert.match(pastMsg, /Lượt của quyền này vẫn hết hạn ngày 11\/12\/2026; gia hạn thêm hoặc cấp lượt mới/);
+
+  assert.equal(
+    extendErrorText({ status: 422, detail: { error_code: 'note_contains_contact', message: 'Lý do không được chứa email hay số điện thoại. Chỉ ghi lý do nghiệp vụ.' } }),
+    'Lý do không được chứa email hay số điện thoại. Chỉ ghi lý do nghiệp vụ.',
+  );
 });
 
 test('no activation code is created to grant access', () => {

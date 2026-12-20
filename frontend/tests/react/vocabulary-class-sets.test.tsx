@@ -225,7 +225,7 @@ it.each([
   { first: 'Bắt đầu luyện nhớ', next: 'Bắt đầu kiểm tra', mode: 'test', review: false },
   { first: 'Bắt đầu thẻ ghi nhớ', next: 'Ôn 1 từ đến hạn', mode: 'flashcards', review: true },
 ])('a failed start does not replace the next selected action: $next', async ({ first, next, mode, review }) => {
-  const transport = api(async () => ({ ...set, progress: [{ card_id: card.id, familiar: false, recall_attempts: 0, recall_correct: 0, next_review_at: '2020-01-01T00:00:00Z', review_count: 1 }] }),
+  const transport = api(async () => ({ ...set, due_count: 1, progress: [{ card_id: card.id, familiar: false, recall_attempts: 0, recall_correct: 0, next_review_at: '2020-01-01T00:00:00Z', review_count: 1, is_due: true }] }),
     async (_, body) => { if (transport.post.mock.calls.length === 1) throw new Error('Start response lost'); return { ...session(body.mode), id: 'next-session' }; });
   const view = render(<VocabularySetDetail setId="set-1" />);
   fireEvent.click(await screen.findByRole('button', { name: first }));
@@ -552,4 +552,48 @@ it('links "Ôn từ đã lưu" to auto:due with due count when N > 0, and keeps 
   const errLink = await screen.findByRole('link', { name: 'Ôn từ đã lưu' });
   expect(errLink.getAttribute('href')).toBe('/vocabulary/flashcards');
   expect(screen.queryByText(/thẻ đến hạn/)).toBeNull();
+});
+
+it('uses backend due_count instead of Date.now() in hub review view and set detail (FLASHCARD-DUE-VN-DAY-1)', async () => {
+  const farFuture = '2099-01-01T00:00:00Z';
+  const farPast = '2020-01-01T00:00:00Z';
+  const dueByBackend = {
+    ...set,
+    id: 'set-due',
+    title: 'Backend says due',
+    due_count: 2,
+    progress: [
+      { card_id: card.id, familiar: true, recall_attempts: 1, recall_correct: 1, next_review_at: farFuture, review_count: 1, is_due: true },
+    ],
+  };
+  const notDueByBackend = {
+    ...set,
+    id: 'set-not-due',
+    title: 'Backend says not due',
+    due_count: 0,
+    progress: [
+      { card_id: card.id, familiar: true, recall_attempts: 1, recall_correct: 1, next_review_at: farPast, review_count: 1, is_due: false },
+    ],
+  };
+
+  mocks.view = 'review';
+  api(async url => {
+    if (url.includes('/api/flashcards/due/count')) return { count: 0 };
+    if (url.includes('home-summary')) return {};
+    return { ...catalog, sets: [dueByBackend, notDueByBackend] };
+  });
+  const hubView = render(<VocabularyHubBehavior />);
+  expect(await screen.findByRole('link', { name: 'Backend says due' })).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Backend says not due' })).toBeNull();
+  hubView.unmount();
+
+  api(async () => dueByBackend);
+  const detailDueView = render(<VocabularySetDetail setId="set-due" />);
+  expect(await screen.findByRole('button', { name: 'Ôn 2 từ đến hạn' })).toBeTruthy();
+  detailDueView.unmount();
+
+  api(async () => notDueByBackend);
+  render(<VocabularySetDetail setId="set-not-due" />);
+  await screen.findByRole('heading', { name: 'Backend says not due' });
+  expect(screen.queryByRole('button', { name: /từ đến hạn/ })).toBeNull();
 });

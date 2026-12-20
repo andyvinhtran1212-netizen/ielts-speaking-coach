@@ -283,7 +283,7 @@ function ResultContent({ view, requestKey }: { view: any; requestKey: string }) 
       ) : null}
 
       <section className="card ftr-hero p-8 text-center fade-up fade-up-1">
-        <p className="eyebrow mb-3">Overall Band Score</p>
+        <p className="eyebrow mb-3">Band tổng quan</p>
         <div className="band-hero mb-2">{formatBand(view.overallBand)}</div>
         <p className="ftr-hero-sub text-sm">Điểm canonical tổng hợp từ ba Part đã hoàn thành</p>
         <div className="mt-8 space-y-4 text-left max-w-md mx-auto">

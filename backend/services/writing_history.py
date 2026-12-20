@@ -164,6 +164,22 @@ def count_recurring(rows: list[dict]) -> list[dict]:
     return recurring
 
 
+def _graded_history_essays(query, student_id: str):
+    """The one rule for every history query fed to the grader (WR-HISTORY-
+    SITTING-FILTER-1, D-380): the student's own delivered self-practice
+    essays. A mock-exam essay (sitting_id set) may still be sealed, and an
+    essay not yet delivered (graded/reviewed, incl. after an accepted regrade
+    request) has feedback the student has not seen; neither may reach the
+    next grading prompt or the feedback it produces."""
+    return (
+        query
+        .eq("writing_essays.student_id", student_id)
+        .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted
+        .is_("writing_essays.sitting_id", "null")
+        .eq("writing_essays.status", "delivered")
+    )
+
+
 def get_recurring_patterns(student_id: str) -> dict | None:
     """Aggregate recurring grammar/lexical errors from a student's last
     `HISTORY_WINDOW` graded essays.
@@ -192,13 +208,14 @@ def get_recurring_patterns(student_id: str) -> dict | None:
     """
     try:
         result = (
-            supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
-            .select(
-                "feedback_json, essay_id, "
-                "writing_essays!inner(student_id)"
+            _graded_history_essays(
+                supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
+                .select(
+                    "feedback_json, essay_id, "
+                    "writing_essays!inner(student_id, sitting_id, status)"
+                ),
+                student_id,
             )
-            .eq("writing_essays.student_id", student_id)
-            .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from grader context
             .order("created_at", desc=True)
             .limit(HISTORY_WINDOW)
             .execute()
@@ -262,7 +279,7 @@ def get_band_trajectory(
     without retouching prompts and re-prompt without retouching SQL.
     """
     try:
-        query = (
+        query = _graded_history_essays(
             supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
             .select(
                 "overall_band_score, "
@@ -270,11 +287,8 @@ def get_band_trajectory(
                 "band_lexical_resource, band_grammatical_range, "
                 "created_at, "
                 "writing_essays!inner(student_id, task_type, sitting_id, status)"
-            )
-            .eq("writing_essays.student_id", student_id)
-            .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from band trajectory
-            .is_("writing_essays.sitting_id", "null")
-            .eq("writing_essays.status", "delivered")
+            ),
+            student_id,
         )
         family = _task_family_types(task_type)
         if family is not None:
@@ -496,13 +510,14 @@ def get_sentence_structure_history(student_id: str) -> dict | None:
     """
     try:
         result = (
-            supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
-            .select(
-                "feedback_json, "
-                "writing_essays!inner(student_id, essay_text)"
+            _graded_history_essays(
+                supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
+                .select(
+                    "feedback_json, "
+                    "writing_essays!inner(student_id, essay_text, sitting_id, status)"
+                ),
+                student_id,
             )
-            .eq("writing_essays.student_id", student_id)
-            .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from sentence-structure history
             .order("created_at", desc=True)
             .limit(HISTORY_WINDOW)
             .execute()

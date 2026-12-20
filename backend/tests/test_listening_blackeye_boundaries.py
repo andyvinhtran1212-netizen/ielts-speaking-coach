@@ -332,6 +332,7 @@ POST /admin/listening/tests/{test_id}/audit/run
 POST /api/listening/tests/attempts/{attempt_id}/abandon
 POST /api/listening/tests/attempts/{attempt_id}/check
 POST /api/listening/tests/attempts/{attempt_id}/playback-started
+POST /api/listening/tests/attempts/{attempt_id}/questions/{q_num}/recheck
 POST /api/listening/tests/attempts/{attempt_id}/questions/{q_num}/reveal
 POST /api/listening/tests/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/attempts/{attempt_id}/submit

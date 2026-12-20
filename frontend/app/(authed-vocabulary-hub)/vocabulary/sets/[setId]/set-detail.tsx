@@ -42,7 +42,7 @@ function Detail({ setId, account }: { setId: string; account: string }) {
   const set = resource.data;
   const cards = set?.cards ?? [];
   const vocabBank = useReviewVocabBank(cards.length > 0, account);
-  const due = set?.progress?.filter(p => p.next_review_at && new Date(p.next_review_at).getTime() <= Date.now()).length || 0;
+  const due = set?.due_count ?? 0;
   return <main className="vs-workspace"><VocabularyNav active="sets" /><Link href="/vocabulary/hub?view=sets">← Bộ từ của bạn</Link>
     {resource.error ? <VocabError message={resource.error} retry={resource.retry} /> : !set ? <p role="status">Đang tải bộ từ…</p> : <>
       <header className="vs-section"><p className="vs-eyebrow">{set.library ? 'Thư viện chung' : 'Bộ từ được phân cho lớp'}</p><h1>{set.title}</h1><p>{set.description}</p><p className="vs-meta">{set.card_ids.length} từ · bản xuất bản {set.published_revision}</p></header>
