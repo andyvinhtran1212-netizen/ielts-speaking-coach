@@ -214,6 +214,11 @@ it('out of credits (màn 5): only metered + 0 shows CreditsEmptyNotice', async (
   const view = mount('speaking', payload('speaking', { ...FULL, credits: { total: 0, metering: 'metered' } }));
   expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
   expect(screen.queryByText('Lượt chấm AI còn lại:')).toBeNull();
+  // Item 361: the shared block. The hub's credits carry no source, so no
+  // guess (no teacher / renew line): the draft note and the account link.
+  expect(screen.getByText(/được lưu nháp và không trừ lượt/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(screen.queryByText(/Liên hệ giáo viên|Liên hệ Aver|Đăng ký lại khoá/)).toBeNull();
   // the other blocks stay
   expect(screen.getByRole('region', { name: 'Kho bài luyện' })).toBeTruthy();
   view.unmount();
