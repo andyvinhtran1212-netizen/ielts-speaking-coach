@@ -165,13 +165,28 @@ def test_assemble_today_keeps_the_page_when_the_card_source_fails():
 
 
 def test_the_home_page_is_unchanged_until_lessons_exist(monkeypatch):
-    """With no published lesson the adapter yields None, so `next_lesson` stays null exactly as
-    before this change, and first_day/learning derivation is untouched."""
+    """TODAY-FIRST-DAY-1 (D-274): `course_lessons` and `course_lesson_progress` now exist,
+    so `derive_state` returns `first_day` when an active online course has no lesson progress,
+    while `assemble_today` downgrades `first_day` to `learning` whenever `next_lesson` is null."""
     monkeypatch.setattr(outline, "next_lesson", lambda uid: None)
-    out = st.assemble_today({"next_lesson": st._next_lesson_for(USER["id"])}, user_id=USER["id"], name="A", now=NOW)
+    out = st.assemble_today(
+        {
+            "access": ([{"kind": "online", "state": "active"}], None, [], False),
+            "next_lesson": st._next_lesson_for(USER["id"]),
+        },
+        user_id=USER["id"],
+        name="A",
+        now=NOW,
+    )
     assert out["next_lesson"] is None
-    assert st._next_lesson_tables_exist() is False
-    assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}], orders_open=[]) == "learning"
+    assert out["state"] == "learning"
+    assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}], orders_open=[]) == "first_day"
+    assert st.derive_state(
+        has_class=False,
+        access=[{"kind": "online", "state": "active"}],
+        orders_open=[],
+        has_lesson_progress=True,
+    ) == "learning"
 
 
 def test_completed_course_surfaces_when_all_published_lessons_are_done(two_courses):

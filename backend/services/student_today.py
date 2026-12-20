@@ -516,10 +516,66 @@ def _orders_open_for(user_id: str) -> List[Dict[str, Any]]:  # G04 enrollment or
     return ent.fetch_open_order_rows(user_id)
 
 
+def _has_online_lesson_progress(sb: Any, user_id: str, course_ids: List[str]) -> bool:
+    """True when ``user_id`` has at least one ``course_lesson_progress`` row with
+    ``opened_at`` or ``completed_at`` non-null on a lesson belonging to an active
+    online course in ``course_ids``. On read failure, logs a warning and returns
+    ``True`` so Today falls back to ``learning`` instead of 500 or false ``first_day``.
+    """
+    if not course_ids:
+        return False
+    try:
+        client = sb
+        if client is None:
+            from database import supabase_admin as client
+        progress_rows: List[Dict[str, Any]] = []
+        page = 1000
+        start = 0
+        while True:
+            q = (
+                client.table("course_lesson_progress")
+                .select("lesson_id, opened_at, completed_at")
+                .eq("user_id", user_id)
+                .or_("opened_at.not.is.null,completed_at.not.is.null")
+            )
+            if hasattr(q, "range"):
+                batch = list(q.range(start, start + page - 1).execute().data or [])
+                progress_rows.extend(batch)
+                if len(batch) < page:
+                    break
+                start += page
+            else:
+                progress_rows = list(q.execute().data or [])
+                break
+        lesson_ids = sorted({
+            str(r["lesson_id"])
+            for r in progress_rows
+            if r.get("lesson_id") and (r.get("opened_at") is not None or r.get("completed_at") is not None)
+        })
+        if not lesson_ids:
+            return False
+        for i in range(0, len(lesson_ids), 200):
+            matched = (
+                client.table("course_lessons")
+                .select("id")
+                .in_("id", lesson_ids[i : i + 200])
+                .in_("course_id", course_ids)
+                .limit(1)
+                .execute()
+            ).data or []
+            if matched:
+                return True
+        return False
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] lesson progress check failed: %s", exc.__class__.__name__)
+        return True
+
+
 def _g04_for(
-    user_id: str, now: datetime, *, active: bool = True,
-) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Read G04 access, credit balance and open orders once off the event loop.
+    user_id: str, now: datetime, *, active: bool = True, sb: Any = None,
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]], bool]:
+    """Read G04 access, credit balance, open orders and first-day progress once
+    off the event loop.
 
     For ``active=False`` (FR-094 inactive learner_v2 account), avoid querying
     class tables (`students`, `student_cohort_memberships`) while keeping online
@@ -560,7 +616,16 @@ def _g04_for(
         if resolved_features is not None
         else None
     )
-    return built["items"], credits_out, orders_open
+    active_online_course_ids = sorted({
+        str(item.course_id)
+        for item in items
+        if item.kind == "online"
+        and item.status == "active"
+        and item.course_id
+        and (item.starts_at is None or item.starts_at <= now)
+    }) if active else []
+    has_progress = _has_online_lesson_progress(sb, user_id, active_online_course_ids) if active else False
+    return built["items"], credits_out, orders_open, has_progress
 
 
 def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080
@@ -718,17 +783,13 @@ def derive_state(*, has_class: bool, access: List[Dict[str, Any]],
     online_live = [a for a in access
                    if a.get("kind") == "online" and a.get("state") in ("active", "expiring")]
     if online_live and not has_lesson_progress:
-        return "first_day" if _next_lesson_tables_exist() else "learning"
+        return "first_day"
     if online_live or has_class or any(a.get("state") in ("active", "expiring") for a in access):
         return "learning"
     if any(o.get("status") in ("awaiting_transfer", "transfer_reported", "needs_info")
            for o in orders_open):
         return "order_pending"
     return "no_course"
-
-
-def _next_lesson_tables_exist() -> bool:
-    return False  # before COURSELESSON-0064 there is never a first_day
 
 
 def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Dict[str, Any]],
@@ -792,7 +853,7 @@ async def get_today_concurrent(
     now = now or datetime.now(timezone.utc)
     parts: Dict[str, Callable[[], Any]] = {
         "goal": lambda: build_goal(make_sb(), user_id, now),
-        "access": lambda: _g04_for(user_id, now, active=active),
+        "access": lambda: _g04_for(user_id, now, active=active, sb=make_sb() if active else None),
     }
     if active:
         parts.update({
@@ -833,10 +894,22 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         # degraded state instead of passing them off as current (FR-026).
         degraded.append("assigned")
     assigned = build_assigned(rows, now)
-    access, credits, orders_open = take("access", ([], None, []))
-    state = derive_state(has_class=has_class, access=access, orders_open=orders_open)
+    raw_access = take("access", ([], None, [], False))
+    if len(raw_access) == 3:
+        access, credits, orders_open = raw_access
+        has_lesson_progress = False
+    else:
+        access, credits, orders_open, has_lesson_progress = raw_access
+    state = derive_state(
+        has_class=has_class,
+        access=access,
+        orders_open=orders_open,
+        has_lesson_progress=has_lesson_progress,
+    )
     new = take("new_results", {"new_results": [], "new_results_cursor": None})
     if not active:
+        if state == "first_day":
+            state = "learning"
         # FR-094: no lesson, error book, survey or mock-exam source is read for
         # an inactive account; those blocks are work, not account state.
         return {
@@ -867,6 +940,8 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         completed_course_val = take("completed_course", None) if next_lesson_val is None else None
         if "next_lesson" in degraded or "completed_course" in degraded:
             degraded.append("course_state")
+    if state == "first_day" and next_lesson_val is None:
+        state = "learning"
     if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
         state = "learning"
     return {
