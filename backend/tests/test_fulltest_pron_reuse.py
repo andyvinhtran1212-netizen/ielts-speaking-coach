@@ -153,23 +153,15 @@ def test_kill_switch_still_serves_fully_graded_test(monkeypatch):
     assert out["samples_assessed"] == 2
 
 
-@pytest.mark.parametrize("selected_id, expected", [
-    ("s", "s"),        # selected answer graded -> prefer it
-    ("u", "long"),     # selected ungraded -> longest graded answer in the Part
-    (None, "long"),    # no selection -> longest graded answer
-])
-def test_find_cached_part_row_preference(selected_id, expected):
+def test_find_cached_part_row_longest_graded_then_id():
     rows = [
         _answer("u", "q1", 40.0),
         _answer("short", "q1", 5.0, 60.0),
-        _answer("s", "q1", 12.0, 65.0),
-        _answer("long", "q1", 25.0, 70.0),
+        _answer("b", "q1", 25.0, 65.0),
+        _answer("a", "q1", 25.0, 70.0),
     ]
-    selected = None if selected_id is None else SelectedSample(
-        response_id=selected_id, part=1, duration_seconds=0.0, selection_reason="x",
-        audio_start_s=None, audio_end_s=None,
-    )
-    assert pron_router._find_cached_part_row(rows, selected)["id"] == expected
+    assert pron_router._find_cached_part_row(rows)["id"] == "a"
+    assert pron_router._find_cached_part_row(list(reversed(rows)))["id"] == "a"
 
 
 def test_find_cached_part_row_prefers_stored_full_test_sample():
@@ -177,12 +169,40 @@ def test_find_cached_part_row_prefers_stored_full_test_sample():
     payload = json.loads(rows[1]["pronunciation_payload"])
     payload["sample_meta"] = {"full_test_sample": True, "assessed_scope": "full"}
     rows[1]["pronunciation_payload"] = json.dumps(payload)
-    selected = SelectedSample(response_id="s", part=1, duration_seconds=30.0, selection_reason="x",
-                              audio_start_s=None, audio_end_s=None)
-    assert pron_router._find_cached_part_row(rows, selected)["id"] == "ft"
+    assert pron_router._find_cached_part_row(rows)["id"] == "ft"
 
 
 def test_find_cached_part_row_none_when_no_answer_graded():
     rows = [_answer("u1", "q1", 20.0), {**_answer("u2", "q1", 30.0), "pronunciation_status": "failed",
                                         "pronunciation_score": None}]
-    assert pron_router._find_cached_part_row(rows, None) is None
+    assert pron_router._find_cached_part_row(rows) is None
+
+
+def test_repeat_calls_on_graded_test_return_same_sample_and_aggregate(monkeypatch):
+    """Andy's HOLD on #3453: Part 1/3 selectors are random; reuse must not follow them."""
+    monkeypatch.delenv("AI_KILL_SWITCH", raising=False)
+    state = _state([
+        _answer("p1a", "q1", 20.0, 60.0),
+        _answer("p1b", "q1", 20.0, 90.0),
+        _answer("p3a", "q3", 25.0, 50.0),
+        _answer("p3b", "q3", 25.0, 85.0),
+    ])
+    azure_calls = _wire(monkeypatch, state)
+    picks = iter(["p1a", "p1b", "p1b", "p1a"])
+    picks3 = iter(["p3b", "p3a", "p3a", "p3b"])
+    monkeypatch.setattr(pron_router, "select_part1_sample", lambda rows: SelectedSample(
+        response_id=next(picks), part=1, duration_seconds=20.0, selection_reason="random",
+        audio_start_s=None, audio_end_s=None))
+    monkeypatch.setattr(pron_router, "select_part3_sample", lambda rows: SelectedSample(
+        response_id=next(picks3), part=3, duration_seconds=25.0, selection_reason="random",
+        audio_start_s=None, audio_end_s=None))
+
+    outs = [_run(pron_router.assess_full_test_pronunciation(SESSION_ID, authorization="Bearer t"))
+            for _ in range(4)]
+
+    assert azure_calls == []
+    for out in outs:
+        assert out["samples"]["part1"]["response_id"] == "p1a"
+        assert out["samples"]["part3"]["response_id"] == "p3a"
+        assert out["overall_pron_score"] == outs[0]["overall_pron_score"] == 55.0
+        assert out["final_band_p"] == outs[0]["final_band_p"]

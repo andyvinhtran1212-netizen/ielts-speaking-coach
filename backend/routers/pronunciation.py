@@ -282,37 +282,34 @@ def _cached_sample_result(row: dict) -> dict:
     }
 
 
-def _find_cached_part_row(part_rows: list[dict], selected: Optional[SelectedSample]) -> Optional[dict]:
+def _find_cached_part_row(part_rows: list[dict]) -> Optional[dict]:
     """Return an already-completed pronunciation row to reuse for this Part.
 
-    Order (SPK-FULLTEST-PRON-REUSE-1): a stored Full Test sample, then the selected
-    answer's own graded score (window bounds reported only when a matching segment
-    was recorded), then any other graded answer in the Part (longest first). Azure is called
-    only for a Part with no graded answer at all.
+    SPK-FULLTEST-PRON-REUSE-1: a stored Full Test sample wins, otherwise the longest
+    graded answer in the Part (ties by response id). It never depends on the Part 1/3
+    selectors, which pick at random, so repeat calls on the same graded test return the same
+    sample and aggregate. Azure is called only for a Part with no graded answer.
     """
-    for row in part_rows:
-        if not _is_completed_pron_row(row):
-            continue
-        payload = _parse_pron_payload(row.get("pronunciation_payload"))
-        meta = payload.get("sample_meta")
-        if isinstance(meta, dict) and meta.get("full_test_sample") is True:
-            return row
-    if selected is not None:
-        match = next((r for r in part_rows if r.get("id") == selected.response_id), None)
-        if match is not None and _is_completed_pron_row(match):
-            return match
     completed = [r for r in part_rows if _is_completed_pron_row(r)]
     if not completed:
         return None
-    return max(completed, key=_reuse_duration_key)
+    marked = []
+    for row in completed:
+        payload = _parse_pron_payload(row.get("pronunciation_payload"))
+        meta = payload.get("sample_meta")
+        if isinstance(meta, dict) and meta.get("full_test_sample") is True:
+            marked.append(row)
+    return min(marked or completed, key=_reuse_order_key)
 
 
-def _reuse_duration_key(row: dict) -> float:
-    """Longest answer first; unusable durations rank last (max() keeps the first tie)."""
+def _reuse_order_key(row: dict) -> tuple[float, str]:
+    """Longest answer first, then response id: a total, call-independent order."""
     value = row.get("duration_seconds")
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        return -1.0
-    return float(value)
+        duration = -1.0
+    else:
+        duration = float(value)
+    return (-duration, str(row.get("id") or ""))
 
 
 _FULL_PRON_BASE_SELECT = (
@@ -528,7 +525,7 @@ async def assess_full_test_pronunciation(
     for part_num in (1, 2, 3):
         part_key = f"part{part_num}"
         selected = selectors[part_num](by_part[part_num])
-        cached = _find_cached_part_row(by_part[part_num], selected)
+        cached = _find_cached_part_row(by_part[part_num])
         cached_rows[part_key] = (selected, cached)
         samples[part_key] = selected
 
