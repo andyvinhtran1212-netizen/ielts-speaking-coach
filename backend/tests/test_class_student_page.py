@@ -52,7 +52,7 @@ def test_progress_counts_match_the_rendered_list():
         _assignment(),                       # chưa tới hạn
         _assignment(missing=True),           # quá hạn, chưa nộp
     ]
-    p = mod._progress_summary(rows)
+    p = mod._progress_summary(rows, NOW)
     assert p["total"] == 4
     assert p["submitted"] == 2
     assert p["late"] == 1
@@ -64,10 +64,49 @@ def test_progress_counts_reopened_course_hand_ins_as_work_to_do():
     row = _assignment(submitted=True)
     row["assignment"]["skill"] = "course"
     row["course_action"] = "retake"
-    assert mod._progress_summary([row]) == {
+    # D-307 (HOME-STRIP-OVERDUE-SPLIT-1): the summary deliberately gained
+    # `overdue_open` / `overdue_past`; a row that is not missing adds to neither.
+    assert mod._progress_summary([row], NOW) == {
         "total": 1, "submitted": 0, "todo": 1, "missing": 0,
+        "overdue_open": 0, "overdue_past": 0,
         "late": 0, "on_time_pct": None,
     }
+
+
+# ── D-307: quá hạn tách thành "vẫn nộp được" và "bài cũ" ───────────────
+
+
+def _missing(skill, *, days_ago, state="assigned", **extra):
+    row = _assignment(missing=True, due_offset_h=-24 * days_ago)
+    row["assignment"]["skill"] = skill
+    row["state"] = state
+    row.update(extra)
+    return row
+
+
+def test_progress_splits_missing_into_open_and_past():
+    rows = [
+        _assignment(),                                          # chưa tới hạn
+        _missing("writing", days_ago=3, state="pending"),      # còn nhận, gần → open
+        _missing("writing", days_ago=20, state="in_progress"), # còn nhận, >14 ngày → old
+        _missing("writing", days_ago=3, state="graded"),       # đã chấm → closed
+        _missing("reading", days_ago=2),                       # qua hạn tuyệt đối → closed
+        _missing("course", days_ago=2, course_action="expired_pending"),  # closed
+    ]
+    p = mod._progress_summary(rows, NOW)
+    assert p["missing"] == 5
+    assert p["overdue_open"] == 1
+    assert p["overdue_past"] == 4
+    assert p["overdue_open"] + p["overdue_past"] == p["missing"]
+    assert p["todo"] == 1, "todo keeps its meaning: not submitted, not missing"
+
+
+def test_progress_real_case_four_closed_exercises_are_all_past():
+    """Ca thật lớp MON-THURS 17/12: bốn bài khoá cũ đã đóng, không còn bài nào
+    nộp được — không bài nào được tính là quá hạn còn mở."""
+    rows = [_missing("reading", days_ago=d) for d in (5, 9, 12, 30)]
+    p = mod._progress_summary(rows, NOW)
+    assert (p["todo"], p["missing"], p["overdue_open"], p["overdue_past"]) == (0, 4, 0, 4)
 
 
 def test_on_time_percentage_is_over_hand_ins_not_over_everything():
@@ -76,23 +115,23 @@ def test_on_time_percentage_is_over_hand_ins_not_over_everything():
     less than 100% simply for having homework left."""
     rows = [_assignment(submitted=True), _assignment(submitted=True),
             _assignment(), _assignment(), _assignment()]
-    assert mod._progress_summary(rows)["on_time_pct"] == 100
+    assert mod._progress_summary(rows, NOW)["on_time_pct"] == 100
 
 
 def test_one_late_hand_in_out_of_four():
     rows = [_assignment(submitted=True) for _ in range(3)]
     rows.append(_assignment(submitted=True, late=True))
-    assert mod._progress_summary(rows)["on_time_pct"] == 75
+    assert mod._progress_summary(rows, NOW)["on_time_pct"] == 75
 
 
 def test_no_hand_ins_yet_reports_unknown_not_zero():
     """0% would read as "always late"; the student simply has not submitted
     anything yet."""
-    assert mod._progress_summary([_assignment()])["on_time_pct"] is None
+    assert mod._progress_summary([_assignment()], NOW)["on_time_pct"] is None
 
 
 def test_empty_list_is_all_zeros_and_no_percentage():
-    p = mod._progress_summary([])
+    p = mod._progress_summary([], NOW)
     assert (p["total"], p["submitted"], p["missing"], p["todo"]) == (0, 0, 0, 0)
     assert p["on_time_pct"] is None
 
@@ -146,8 +185,11 @@ def test_my_class_counts_an_expired_unrecorded_retake_as_pending_not_completed()
         row = mod._decorate(item, assignment, NOW)
 
     assert row["course_action"] == "expired_pending"
-    assert mod._progress_summary([row]) == {
+    # D-307 (HOME-STRIP-OVERDUE-SPLIT-1): the summary deliberately gained
+    # `overdue_open` / `overdue_past`; a row that is not missing adds to neither.
+    assert mod._progress_summary([row], NOW) == {
         "total": 1, "submitted": 0, "todo": 1, "missing": 0,
+        "overdue_open": 0, "overdue_past": 0,
         "late": 0, "on_time_pct": None,
     }
 
@@ -1008,7 +1050,7 @@ def test_my_class_surfaces_a_cohort_writing_give():
     assert row["assignment"]["title"] == "QA TEST Task 2"
     assert row["submitted_at"] is None and row["is_missing"] is False
     assert row["writing_expected"] is False
-    assert mod._progress_summary(out)["todo"] == 1, "an open give is work the student owes"
+    assert mod._progress_summary(out, NOW)["todo"] == 1, "an open give is work the student owes"
 
 
 def test_writing_gives_are_scoped_to_the_student_and_their_active_cohorts():
@@ -1056,7 +1098,7 @@ def test_writing_give_states_bucket_like_ledger_work():
     assert by_id["done"]["submitted_at"] is not None
     assert by_id["done"]["is_missing"] is False
     assert by_id["late"]["is_missing"] is True
-    p = mod._progress_summary(out)
+    p = mod._progress_summary(out, NOW)
     assert p["submitted"] == 1 and p["missing"] == 1
 
 
