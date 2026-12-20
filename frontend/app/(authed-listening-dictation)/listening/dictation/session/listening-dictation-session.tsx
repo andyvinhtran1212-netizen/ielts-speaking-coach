@@ -19,6 +19,9 @@ import {
   LEGACY_DICTATION_POLICY,
   LEXICAL_DICTATION_POLICY,
   formatDictationTime,
+  dictationCompletionSentences,
+  dictationSentenceSeconds,
+  dictationTotalSeconds,
   isDictationCanonicalMismatch,
   isMissingReceipt,
   normalizeDictationBundle,
@@ -738,9 +741,9 @@ export function ListeningDictationSession() {
     setGrading(true); setInlineError('');
     try {
       const listenCount = listenCountRef.current;
-      const timeSeconds = Math.max(0, Math.round(
-        (Date.now() - (sentenceStartedAtRef.current || Date.now())) / 1000,
-      ));
+      // D-344: capped at the source (600 s), so the saved grade and the
+      // completion payload carry the same value.
+      const timeSeconds = dictationSentenceSeconds(sentenceStartedAtRef.current, Date.now());
       const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(attempt.attempt_id)}/sentences/${sentenceIndex}`;
       const policy = dictationPolicyAcknowledgement(attempt);
       const body = { user_transcript: answer, listen_count: listenCount, time_seconds: timeSeconds, ...policy };
@@ -774,7 +777,7 @@ export function ListeningDictationSession() {
       audioRef.current?.pause?.();
       await drillPlayback.current().catch(() => {});
     }
-    const totalTime = startedAtRef.current ? Math.max(0, Math.round((Date.now() - startedAtRef.current) / 1000)) : null;
+    const totalTime = dictationTotalSeconds(results);
     const requestId = dictationRequestId();
     const submission = {
       client_request_id: requestId, attempt_id: attempt.attempt_id,
@@ -782,10 +785,7 @@ export function ListeningDictationSession() {
       started_at: startedAtRef.current ? new Date(startedAtRef.current).toISOString() : null,
       total_time_seconds: totalTime,
       ...dictationPolicyAcknowledgement(attempt),
-      sentences: results.map((result, index) => ({
-        sentence_idx: index, user_transcript: result?.user_text || '',
-        listen_count: result?.listen_count || 0, time_seconds: result?.time_seconds || 0,
-      })),
+      sentences: dictationCompletionSentences(results),
     };
     const local = { ...clientReport(results, totalTime), ...dictationPolicyAcknowledgement(attempt) };
     const compactResults = results.map((result) => result ? {
@@ -896,7 +896,7 @@ export function ListeningDictationSession() {
     return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setCambridgeBlocked(false); setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { if (isCambridgeCohortDeniedError(caught)) { setCambridgeBlocked(true); setPhase('error'); } else { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } } }); } }}>Thử lại</button></section></main>;
   }
 
-  const visibleReport = report || clientReport(results, startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : null);
+  const visibleReport = report || clientReport(results, dictationTotalSeconds(results));
   const opCounts = visibleReport.error_trends?.op_counts || {};
   const canRestartSection = saveState === 'saved';
   const canRetryWrong = Boolean(

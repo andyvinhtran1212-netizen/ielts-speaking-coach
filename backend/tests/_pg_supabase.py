@@ -61,6 +61,7 @@ class _Query:
     def __init__(self, client, table):
         self._c, self._table = client, _ident(table)
         self._cols, self._where, self._order, self._limit = "*", [], [], None
+        self._offset = 0
         self._update, self._count = None, None
 
     def select(self, columns, count=None):
@@ -85,6 +86,9 @@ class _Query:
 
     def lt(self, c, v):
         return self._op(c, "<", v)
+
+    def gt(self, c, v):
+        return self._op(c, ">", v)
 
     def lte(self, c, v):
         return self._op(c, "<=", v)
@@ -111,6 +115,10 @@ class _Query:
 
     def limit(self, n):
         self._limit = int(n)
+        return self
+
+    def range(self, start, end):
+        self._offset, self._limit = int(start), int(end) - int(start) + 1
         return self
 
     def _sql_where(self, args):
@@ -144,6 +152,8 @@ class _Query:
             if self._count:
                 count = await con.fetchval(f"SELECT count(*) FROM {self._table}{where}", *args)
             limit = f" LIMIT {self._limit}" if self._limit is not None else ""
+            if self._offset:
+                limit += f" OFFSET {self._offset}"
             rows = await con.fetch(f"SELECT to_jsonb(s)::text AS j FROM (SELECT {self._cols} FROM {self._table}"
                                    f"{where}{order}{limit}) s", *args)
             return _Result([json.loads(r["j"]) for r in rows], count)

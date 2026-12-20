@@ -431,11 +431,12 @@ async def list_essay_versions(request: Request, essay_id: UUID, authorization: s
 class ComposeBody(BaseModel):
     """F2 per-criterion mix picks — each criterion + the base version to take all
     non-criteria content from."""
-    base_version:      int
-    mainCriterion:     int
-    coherenceCohesion: int
-    lexicalResource:   int
-    grammaticalRange:  int
+    base_version:             int
+    mainCriterion:            int
+    coherenceCohesion:        int
+    lexicalResource:          int
+    grammaticalRange:         int
+    expected_current_version: Optional[int] = Field(default=None, ge=1)
 
 
 @router.post("/essays/{essay_id}/compose", status_code=status.HTTP_201_CREATED)
@@ -453,8 +454,14 @@ async def compose_essay_version(request: Request, essay_id: UUID, body: ComposeB
         "lexicalResource":   body.lexicalResource,
         "grammaticalRange":  body.grammaticalRange,
     }
-    version = essay_service.compose_version(
-        str(essay_id), base_version=body.base_version, picks=picks, mixed_by=str(me))
+    compose_kwargs: dict = {
+        "base_version": body.base_version,
+        "picks": picks,
+        "mixed_by": str(me),
+    }
+    if body.expected_current_version is not None:
+        compose_kwargs["expected_current_version"] = body.expected_current_version
+    version = essay_service.compose_version(str(essay_id), **compose_kwargs)
     await observe_writing_batch([str(essay_id)])
     return {"essay_id": str(essay_id), "version": version, "source": "composed"}
 

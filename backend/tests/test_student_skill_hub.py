@@ -138,8 +138,29 @@ def wire(monkeypatch):
             raise state["assigned"]
         return state["assigned"]
 
+    def fetch_features(product_ids):
+        if isinstance(state.get("features"), Exception):
+            raise state["features"]
+        return state.get("features", {})
+
+    def skill_bal(items, features_by_product, skill, now):
+        from services.entitlements import parse_ts
+        total = 0
+        for item in items or ():
+            if not isinstance(item, dict):
+                continue
+            usable_from = parse_ts(item.get("usable_from"))
+            if usable_from is not None and usable_from > now:
+                continue
+            pid = str(item.get("product_id") or "")
+            if skill in (features_by_product.get(pid) or ()):
+                total += int(item.get("balance") or 0)
+        return total
+
     credits = types.ModuleType("services.credits")
     credits.charge_plan, credits.CreditUnavailable = plan, _CreditUnavailable
+    credits.fetch_product_features = fetch_features
+    credits.skill_balance = skill_bal
     me = types.ModuleType("routers.me_access")
     me.fetch_credit_balance = balance
     monkeypatch.setitem(sys.modules, "services.credits", credits)
@@ -194,15 +215,15 @@ def test_metering_metered_not_metered_unknown_with_zero_balance(wire, skill):
     db = _DB(_base_tables())
     wire["total"] = 0
     out = _run(db, skill)
-    assert out["credits"] == {"total": 0, "metering": "metered"}
+    assert out["credits"] == {"total": 0, "skill_total": 0, "metering": "metered"}
     assert "credits" not in out["degraded"]
 
     wire["plan"] = _ChargePlan(False, "legacy_class")
-    assert _run(db, skill)["credits"] == {"total": 0, "metering": "not_metered"}
+    assert _run(db, skill)["credits"] == {"total": 0, "skill_total": 0, "metering": "not_metered"}
 
     wire["plan"] = _CreditUnavailable("charge_plan_read")
     out = _run(db, skill)
-    assert out["credits"] == {"total": 0, "metering": "unknown"}
+    assert out["credits"] == {"total": 0, "skill_total": 0, "metering": "unknown"}
     assert "credits" in out["degraded"]
 
 
@@ -546,6 +567,22 @@ def test_speaking_full_test_with_a_part_still_grading_is_pending(wire):
     history = _run(_DB(t), "speaking")["history"]
     assert len(history) == 1 and history[0]["result"]["pending"] is True
     assert history[0]["result"]["band"] is None
+
+
+def test_speaking_history_shows_vietnamese_label_for_custom_topic(wire):
+    """D-340 (item 317): /speaking history reads the learner label, the stored topic is untouched."""
+    t = _base_tables()
+    t["sessions"] = [
+        {"id": "c1", "user_id": UID, "status": "completed", "part": 1, "mode": "practice",
+         "topic": "Custom questions", "overall_band": 6.0, "completed_at": _ts()},
+        {"id": "c2", "user_id": UID, "status": "completed", "part": 2, "mode": "practice",
+         "topic": "Hometown", "overall_band": 6.5, "completed_at": _ts(days=1)},
+        {"id": "c3", "user_id": UID, "status": "completed", "part": 3, "mode": "practice",
+         "topic": None, "overall_band": 7.0, "completed_at": _ts(days=2)},
+    ]
+    history = _run(_DB(t), "speaking")["history"]
+    assert [h["title"] for h in history] == ["Câu hỏi tự soạn", "Hometown", "Speaking Part 3"]
+    assert t["sessions"][0]["topic"] == "Custom questions"
 
 
 def test_writing_history_reads_without_review_mode_column(wire):

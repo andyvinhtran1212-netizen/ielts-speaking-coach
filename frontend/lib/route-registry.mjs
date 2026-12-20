@@ -24,6 +24,9 @@
 //              parent; 'focus' = runs in the focus bar (player, exam room);
 //              'deep-link-only' = opened only from a link, no menu path.
 //   note       why an entry looks unusual (orphans, prefix clashes).
+//   frameV2    true: the page belongs to the new admin frame and answers 404
+//              while ADMIN_FRAME_V2 is off (D-310), so a link to it is shown
+//              only when the flag is on (see `liveHref` in admin-todo-model).
 
 /** @typedef {{
  *  route: string,
@@ -36,6 +39,7 @@
  *  requires: string[],
  *  parentOnMissing: string | null,
  *  ui: 'v1' | 'v2',
+ *  frameV2?: true,
  *  note?: string,
  * }} RouteEntry */
 
@@ -167,7 +171,11 @@ export const ROUTES = Object.freeze([
   { route: '/recorder-spike', owner: 'app/(spike)/recorder-spike/page.tsx', status: 'live', audience: 'diagnostic', kind: 'diagnostic', section: null, parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/profile/v2-pilot', owner: 'app/(authed-v2-pilot)/profile/v2-pilot/page.tsx', status: 'live', audience: 'diagnostic', kind: 'diagnostic', section: null, parent: null, requires: [], parentOnMissing: null, ui: 'v2', note: 'G03-T12 trang thử ranh giới v1/v2; cùng cổng với /ui-library; gỡ ở G03-T14' },
   { route: '/ui-library', owner: 'app/(ui-library)/ui-library/page.tsx', status: 'live', audience: 'diagnostic', kind: 'diagnostic', section: null, parent: null, requires: [], parentOnMissing: null, ui: 'v2', note: 'G03 thư viện giao diện; 404 trừ khi bật AVER_ENABLE_UI_LIBRARY hoặc cờ diagnostic' },
-  { route: '/admin/credits', owner: 'app/(authed-admin)/(credits)/admin/credits/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
+  { route: '/admin/credits', owner: 'app/(authed-admin)/(credits)/admin/credits/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
+  { route: '/admin/courses', owner: 'app/(authed-admin)/(courses)/admin/courses/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
+  { route: '/admin/courses/[id]', owner: 'app/(authed-admin)/(courses)/admin/courses/[id]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/courses', requires: [], parentOnMissing: null, ui: 'v1' },
+  { route: '/admin/enrollments', owner: 'app/(authed-admin)/(enrollments)/admin/enrollments/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
+  { route: '/admin/enrollments/[orderCode]', owner: 'app/(authed-admin)/(enrollments)/admin/enrollments/[orderCode]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/enrollments', requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin', owner: 'app/(authed-admin)/(overview)/admin/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:overview', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/classes', owner: 'app/(authed-admin)/(classes)/admin/classes/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/classes/[cohortId]', owner: 'app/(authed-admin)/(classes)/admin/classes/[cohortId]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/classes', requires: [], parentOnMissing: null, ui: 'v1' },
@@ -177,13 +185,13 @@ export const ROUTES = Object.freeze([
   { route: '/admin/ai-models', owner: 'app/(authed-admin)/(ai-models)/admin/ai-models/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/error-logs', owner: 'app/(authed-admin)/(error-logs)/admin/error-logs/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/feedback', owner: 'app/(authed-admin)/(feedback)/admin/feedback/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/reports', owner: 'app/(authed-admin)/(reports)/admin/reports/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:overview', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/incidents', owner: 'app/(authed-admin)/(incidents)/admin/incidents/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/incidents/[source]/[fingerprint]', owner: 'app/(authed-admin)/(incidents)/admin/incidents/[source]/[fingerprint]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:system', parent: '/admin/incidents', requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/settings', owner: 'app/(authed-admin)/(settings)/admin/settings/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
+  { route: '/admin/reports', owner: 'app/(authed-admin)/(reports)/admin/reports/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:overview', parent: null, requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
+  { route: '/admin/incidents', owner: 'app/(authed-admin)/(incidents)/admin/incidents/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
+  { route: '/admin/incidents/[source]/[fingerprint]', owner: 'app/(authed-admin)/(incidents)/admin/incidents/[source]/[fingerprint]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:system', parent: '/admin/incidents', requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
+  { route: '/admin/settings', owner: 'app/(authed-admin)/(settings)/admin/settings/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
   { route: '/admin/foot-traffic', owner: 'app/(authed-admin)/(foot-traffic)/admin/foot-traffic/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:overview', parent: '/admin', requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/learners', owner: 'app/(authed-admin)/(learners)/admin/learners/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/learners/[ref]', owner: 'app/(authed-admin)/(learners)/admin/learners/[ref]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/learners', requires: [], parentOnMissing: null, ui: 'v1' },
+  { route: '/admin/learners', owner: 'app/(authed-admin)/(learners)/admin/learners/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:people', parent: null, requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
+  { route: '/admin/learners/[ref]', owner: 'app/(authed-admin)/(learners)/admin/learners/[ref]/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/learners', requires: [], parentOnMissing: null, ui: 'v1', frameV2: true },
   { route: '/admin/grammar', owner: 'app/(authed-admin)/(grammar)/admin/grammar/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:content', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/grammar-diagnostic', owner: 'app/(authed-admin)/(grammar)/admin/grammar-diagnostic/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/classes', requires: ['session'], parentOnMissing: '/admin/classes', ui: 'v1' },
   { route: '/admin/grammar-lessons', owner: 'app/(authed-admin)/(grammar)/admin/grammar-lessons/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:people', parent: '/admin/classes', requires: ['attempt'], parentOnMissing: '/admin/classes', ui: 'v1' },
@@ -215,8 +223,8 @@ export const ROUTES = Object.freeze([
   { route: '/admin/mock-reviews', owner: 'app/(authed-admin)/(mock-reviews)/admin/mock-reviews/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:content', parent: '/admin/mock-tests', requires: ['mock_exam_id'], parentOnMissing: '/admin/mock-tests', ui: 'v1', note: 'G02-T10: thiếu kỳ thi → /admin/mock-tests?tab=review; khung nhúng embed=1 không chuyển trang' },
   { route: '/admin/mock-reviews/report', owner: 'app/(authed-admin)/(mock-reviews)/admin/mock-reviews/report/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:content', parent: '/admin/mock-reviews', requires: ['review_id'], parentOnMissing: '/admin/mock-tests', ui: 'v1', note: 'G02-T12: → /admin/mock-tests?tab=review (giữ exam_id khi có mock_exam_id)' },
   { route: '/admin/mock-tests', owner: 'app/(authed-admin)/(mock-tests)/admin/mock-tests/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:content', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
-  { route: '/admin/mock-tests/new', owner: 'app/(authed-admin)/(mock-tests)/admin/mock-tests/new/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:content', parent: '/admin/mock-tests', requires: [], parentOnMissing: null, ui: 'v1', note: 'G09-T32: tạo kỳ thi; 404 khi ADMIN_FRAME_V2 tắt' },
-  { route: '/admin/mock-tests/[examId]/setup', owner: 'app/(authed-admin)/(mock-tests)/admin/mock-tests/[examId]/setup/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:content', parent: '/admin/mock-tests', requires: [], parentOnMissing: null, ui: 'v1', note: 'G09-T32: các bước Đề/Người thi/Cách thi/Xem lại; 404 khi ADMIN_FRAME_V2 tắt' },
+  { route: '/admin/mock-tests/new', owner: 'app/(authed-admin)/(mock-tests)/admin/mock-tests/new/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:content', parent: '/admin/mock-tests', requires: [], parentOnMissing: null, ui: 'v1', note: 'G09-T32: tạo kỳ thi; 404 khi ADMIN_FRAME_V2 tắt', frameV2: true },
+  { route: '/admin/mock-tests/[examId]/setup', owner: 'app/(authed-admin)/(mock-tests)/admin/mock-tests/[examId]/setup/page.tsx', status: 'live', audience: 'admin', kind: 'child', section: 'admin:content', parent: '/admin/mock-tests', requires: [], parentOnMissing: null, ui: 'v1', note: 'G09-T32: các bước Đề/Người thi/Cách thi/Xem lại; 404 khi ADMIN_FRAME_V2 tắt', frameV2: true },
   { route: '/admin/qa-tools', owner: 'app/(authed-admin)/(qa-tools)/admin/qa-tools/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:system', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/reading', owner: 'app/(authed-admin)/(reading)/admin/reading/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:content', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },
   { route: '/admin/reading/content', owner: 'app/(authed-admin-reading-content)/admin/reading/content/page.tsx', status: 'live', audience: 'admin', kind: 'nav', section: 'admin:content', parent: null, requires: [], parentOnMissing: null, ui: 'v1' },

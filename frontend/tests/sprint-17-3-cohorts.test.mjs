@@ -31,7 +31,7 @@ const HTML = front('pages', 'admin', 'classes', 'index.html');
 
 describe('Sprint 17.3 — class wiring (Next directory + detail route)', () => {
   test('member roster is its own route keyed by cohortId', () => {
-    assert.match(DETAIL_PAGE, /<AdminClassDetail cohortId=\{cohortId\} \/>/);
+    assert.match(DETAIL_PAGE, /<AdminClassDetail cohortId=\{cohortId\}[^>]*\/>/);
     assert.match(DETAIL, /window\.api\.get<unknown>\(`\/admin\/cohorts\/\$\{encodeURIComponent\(cohortId\)\}\/members`\)/);
     assert.match(DIR, /getAdminCohorts\(\{ withRollup: true \}\)/);
   });

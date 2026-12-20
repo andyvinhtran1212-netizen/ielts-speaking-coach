@@ -1,0 +1,22 @@
+/* Khoá học /admin/courses và /admin/courses/[id] (mục 347, D-367).
+   The page shell and table come from admin-credits-next.css (cr-*); this
+   sheet adds the pinned first column and the edit form layout. */
+.ck-filter { display: inline-flex; gap: var(--av-space-2); align-items: center; font-size: var(--av-fs-sm); }
+.ck-table th:first-child,
+.ck-table td:first-child { position: sticky; left: 0; z-index: 1; min-width: 12rem; background: var(--av-surface-card); }
+.ck-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ck-form { display: flex; flex-direction: column; gap: var(--av-space-6); max-width: 48rem; }
+.ck-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--av-space-3) var(--av-space-4); margin: 0; padding: var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); }
+.ck-card legend { padding: 0 var(--av-space-1); font-weight: var(--av-fw-semibold); }
+.ck-card .ck-wide { grid-column: 1 / -1; }
+.ck-card .acd-field { min-width: 0; }
+.ck-card .acd-field input, .ck-card .acd-field select, .ck-card .acd-field textarea { width: 100%; box-sizing: border-box; }
+.ck-check { display: inline-flex; gap: var(--av-space-2); align-items: center; font-size: var(--av-fs-sm); }
+.ck-features { display: flex; flex-wrap: wrap; gap: var(--av-space-2) var(--av-space-4); }
+.ck-note { margin: 0; color: var(--av-text-muted); font-size: var(--av-fs-sm); }
+.ck-actions { display: flex; gap: var(--av-space-3); align-items: center; }
+.ck-changes { margin: 0 0 var(--av-space-3); padding-left: var(--av-space-6); }
+@media (max-width: 720px) {
+  .ck-card { grid-template-columns: minmax(0, 1fr); }
+}
+.ck-card .acd-field:has(textarea), .ck-card .acd-inline-error { grid-column: 1 / -1; }
