@@ -7,7 +7,7 @@ Subject: {course_label_cap} {time_left} nữa là hết hạn học
 Học được tới: {expires_at}
 {credits_expiry_line}
 Sau thời điểm này khoá đóng trên tài khoản của bạn.
-{renew_line}{reply_line}
+{extension_line}{renew_line}{reply_line}
 Aver Learning
 
 Bạn nhận thư này vì tài khoản của bạn đang học {course_label}.
