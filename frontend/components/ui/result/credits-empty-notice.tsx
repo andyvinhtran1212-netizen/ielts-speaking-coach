@@ -17,10 +17,28 @@ export type CreditsEmptyNoticeProps = {
   renewCredits?: number | null;
   /** `contact` of GET /api/public/site-info, for the "contact Aver" block. */
   contact?: ContactChannelsProps['contact'];
+  /**
+   * Where "Xem khoá học và lượt AI" goes (the skill hub passes the live
+   * `/account` link). Shown on the generic and online lines only; a class
+   * learner asks the teacher instead. Missing → no link.
+   */
+  accountHref?: string | null;
+  /** Passed to `Notice`; the hub keeps its polite `status` (shown on load, not after an action). */
+  live?: 'status' | 'alert' | 'none';
+  /**
+   * Replaces the default draft line when the caller knows what is really kept
+   * (the Speaking hub: a take is not kept after leaving the player). Missing →
+   * the default line, as on the Writing result.
+   */
+  draftNote?: string;
   className?: string;
 };
 
 const DRAFT_NOTE = 'Bài đang viết hoặc ghi âm được lưu nháp và không trừ lượt.';
+
+function AccountLink({ href }: { href?: string | null }) {
+  return href ? <> <a href={href}>Xem khoá học và lượt AI</a>.</> : null;
+}
 
 /**
  * Shared "Hết lượt chấm" block (RESULTSHEET-0065 FR-055). One block wherever a
@@ -28,14 +46,14 @@ const DRAFT_NOTE = 'Bài đang viết hoặc ghi âm được lưu nháp và kh�
  * to sell or quotes a price.
  */
 export function CreditsEmptyNotice({
-  source, canRenew, renewHref, renewCredits, contact, className,
+  source, canRenew, renewHref, renewCredits, contact, accountHref, live, draftNote = DRAFT_NOTE, className,
 }: CreditsEmptyNoticeProps) {
   const title = 'Bạn đã hết lượt chấm AI.';
 
   if (source === 'class') {
     return (
-      <Notice kind="warning" title={title} className={className}>
-        Liên hệ giáo viên để được cấp thêm. {DRAFT_NOTE}
+      <Notice kind="warning" title={title} live={live} className={className}>
+        Liên hệ giáo viên để được cấp thêm. {draftNote}
       </Notice>
     );
   }
@@ -47,10 +65,11 @@ export function CreditsEmptyNotice({
       <Notice
         kind="warning"
         title={title}
+        live={live}
         className={className}
         action={renewHref ? <Button href={renewHref} variant="primary" size="md">{`Đăng ký lại khoá${credits}`}</Button> : undefined}
       >
-        {DRAFT_NOTE}
+        {draftNote}<AccountLink href={accountHref} />
       </Notice>
     );
   }
@@ -58,8 +77,8 @@ export function CreditsEmptyNotice({
   if (source === 'online' && canRenew === false) {
     return (
       <div className={className}>
-        <Notice kind="warning" title={title}>
-          Liên hệ Aver để được cấp thêm lượt. {DRAFT_NOTE}
+        <Notice kind="warning" title={title} live={live}>
+          Liên hệ Aver để được cấp thêm lượt. {draftNote}<AccountLink href={accountHref} />
         </Notice>
         <ContactChannels contact={contact} />
       </div>
@@ -67,8 +86,8 @@ export function CreditsEmptyNotice({
   }
 
   return (
-    <Notice kind="warning" title={title} className={className}>
-      {DRAFT_NOTE}
+    <Notice kind="warning" title={title} live={live} className={className}>
+      {draftNote}<AccountLink href={accountHref} />
     </Notice>
   );
 }

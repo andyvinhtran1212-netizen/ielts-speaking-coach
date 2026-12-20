@@ -6,10 +6,11 @@
 // `GET /api/student/today` returns and only turns it into copy.
 
 import { enrollHref } from './commerce-model.mjs';
+import { courseLabel } from './course-label.mjs';
 import { normalizeClassAssignment } from './my-class-model.mjs';
 
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
-const BANNERS = new Set(['expiring', 'expired', 'out_of_credits']);
+const BANNERS = new Set(['expiring', 'expired', 'out_of_credits', 'credits_upcoming']);
 const ORDER_STATUSES = new Set(['awaiting_transfer', 'transfer_reported', 'needs_info']);
 const RESUME_KINDS = new Set(['speaking', 'reading', 'listening', 'dictation']);
 const RESULT_KINDS = new Set(['writing', 'speaking']);
@@ -82,7 +83,14 @@ function normalizeCredits(value) {
   const klass = countOf(byKind.class);
   if (online !== null) rows.push({ kind: 'online', remaining: online });
   if (klass !== null) rows.push({ kind: 'class', remaining: klass });
-  return { total, rows };
+  const upcomingBalance = countOf(row.upcoming_balance) ?? 0;
+  const upcomingFrom = upcomingBalance > 0 ? textOf(row.upcoming_from) || null : null;
+  const rawBySkill = objectOf(row.by_skill);
+  const bySkill = rawBySkill && countOf(rawBySkill.writing) !== null && countOf(rawBySkill.speaking) !== null
+    ? { writing: countOf(rawBySkill.writing), speaking: countOf(rawBySkill.speaking) }
+    : null;
+  const skillTotal = countOf(row.skill_total);
+  return { total, rows, bySkill, skillTotal, upcomingBalance, upcomingFrom };
 }
 
 function normalizeOrder(value) {
@@ -174,6 +182,8 @@ export function normalizeToday(value) {
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
+    // null when an older backend does not send it: keep the class copy.
+    hasClass: typeof row.has_class === 'boolean' ? row.has_class : null,
     banner: row.banner ?? null,
     nextLesson,
     completedCourse: nextLesson ? null : normalizeCompletedCourse(row.completed_course),
@@ -240,6 +250,20 @@ export function creditRows(credits) {
   return [{ kind: 'total', remaining: credits.total, label: 'Lượt chấm AI còn' }];
 }
 
+/**
+ * D-311 / CREDIT-BALANCE-BY-SKILL-1: scope line for Today's shared credit card.
+ * Single skill → "N lượt Writing" / "N lượt Speaking"; multiple → "N lượt (tổng)".
+ */
+export function creditTotalLabel(credits) {
+  if (!credits || !Number.isInteger(credits.total) || credits.total <= 0) return null;
+  const bySkill = credits.bySkill;
+  if (!bySkill || !Number.isInteger(bySkill.writing) || !Number.isInteger(bySkill.speaking)) return null;
+  if (bySkill.writing === credits.total && bySkill.speaking === 0) return `${credits.total} lượt Writing`;
+  if (bySkill.speaking === credits.total && bySkill.writing === 0) return `${credits.total} lượt Speaking`;
+  if (bySkill.writing > 0 && bySkill.speaking > 0) return `${credits.total} lượt (tổng)`;
+  return null;
+}
+
 /** True when the class source is present (class wording under the number). */
 export function hasClassCredits(credits) {
   return Boolean(credits?.rows.some((row) => row.kind === 'class'));
@@ -289,6 +313,16 @@ function parseExpiryMs(value) {
   return Number.isFinite(time) ? time : Number.POSITIVE_INFINITY;
 }
 
+/** Headline copy for `credits_upcoming` banner (RENEW-CREDITS-USABLE-FROM-1 / D-285). */
+export function creditsUpcomingCopy(credits) {
+  const count = countOf(credits?.upcomingBalance) ?? 0;
+  const from = vnDayMonthCopy(credits?.upcomingFrom);
+  if (count > 0 && from) return `Lượt của kỳ mới (${count}) dùng được từ ${from}.`;
+  if (count > 0) return `Lượt của kỳ mới (${count}) chưa tới ngày bắt đầu.`;
+  if (from) return `Lượt của kỳ mới dùng được từ ${from}.`;
+  return 'Lượt của kỳ mới chưa tới ngày bắt đầu.';
+}
+
 /**
  * Derive headline, body copy, and optional renewal href for `expiring` / `expired`
  * banners (TODAY-ACCESS-RENEW-1 / D-273). Returns `null` when `'access'` is in
@@ -326,22 +360,29 @@ export function accessBannerView(today) {
     };
   }
 
-  const sorted = [...candidates].sort((a, b) => parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt));
+  const hasRenewAction = (item) => Boolean(item.canRenew && item.state !== 'revoked' && item.productSlug);
+  const sorted = [...candidates].sort((a, b) => {
+    const aCan = hasRenewAction(a) ? 0 : 1;
+    const bCan = hasRenewAction(b) ? 0 : 1;
+    if (aCan !== bCan) return aCan - bCan;
+    return parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt);
+  });
   const primary = sorted[0];
   const extraCount = sorted.length - 1;
   const more = extraCount > 0 ? ` và ${extraCount} khoá khác` : '';
   const date = vnDayMonthCopy(primary.expiresAt);
+  const label = courseLabel(primary.title, { capital: true });
 
   let headline;
   if (today.banner === 'expiring') {
     const days = primary.daysLeft !== null ? ` (còn ${primary.daysLeft} ngày)` : '';
     headline = date
-      ? `Khoá ${primary.title} hết hạn ngày ${date}${days}${more}.`
-      : `Khoá ${primary.title} sắp hết hạn${days}${more}.`;
+      ? `${label} hết hạn ngày ${date}${days}${more}.`
+      : `${label} sắp hết hạn${days}${more}.`;
   } else {
     headline = date
-      ? `Khoá ${primary.title} đã hết hạn ngày ${date}${more}.`
-      : `Khoá ${primary.title} đã hết hạn${more}.`;
+      ? `${label} đã hết hạn ngày ${date}${more}.`
+      : `${label} đã hết hạn${more}.`;
   }
 
   const renewHref = primary.canRenew && primary.state !== 'revoked' && primary.productSlug
@@ -416,7 +457,7 @@ export function hasAssignedWork(today) {
 
 /**
  * True when a learning/first_day screen has no course lesson, completed
- * course, or assigned work (and assigned data itself is not degraded), so the
+ * course, or assigned work (and neither assigned nor course data is degraded), so the
  * empty-day navigation fallback should appear.
  */
 export function emptyDay(today) {
@@ -427,5 +468,18 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
+    && !today.degraded?.has('course_state')
   );
+}
+
+/**
+ * TODAY-ONLINE-NO-LESSONS-1 (D-337): an empty day for a learner with no class
+ * and a live online course (active or expiring) reads as "the course has no
+ * new lesson yet", not as missing class homework.
+ */
+export function emptyDayOnlineOnly(today) {
+  return emptyDay(today)
+    && today.hasClass === false
+    && listOf(today.access).some((item) => item?.kind === 'online' && (item.state === 'active' || item.state === 'expiring'));
 }

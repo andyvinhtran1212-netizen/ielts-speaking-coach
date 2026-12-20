@@ -60,9 +60,30 @@ class _FakeQuery:
         self._order_by: list[tuple[str, bool]] = []
         self._range: tuple[int, int] | None = None
         self._limit: int | None = None
+        self.columns: str | None = None
 
-    def select(self, *_args, **_kwargs):
+    def select(self, *args, **_kwargs):
+        self.columns = args[0] if args else None
         return self
+
+    def _project(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """PostgREST JSON-path columns (``alias:col->key``) return only that
+        key, so a query that narrows a JSON column sees just what it asked for.
+        Plain column lists keep the whole canned row, as before."""
+        if not self.columns or "->" not in self.columns:
+            return rows
+        out = []
+        for row in rows:
+            projected: dict[str, Any] = {}
+            for spec in (part.strip() for part in self.columns.split(",")):
+                alias, _, path = spec.rpartition(":") if ":" in spec else ("", "", spec)
+                column, *keys = path.split("->")
+                value: Any = row.get(column)
+                for key in keys:
+                    value = value.get(key) if isinstance(value, dict) else None
+                projected[alias or (keys[-1] if keys else column)] = value
+            out.append(projected)
+        return out
 
     def eq(self, col: str, val: Any):
         self._filters.append(("eq", col, val))
@@ -70,6 +91,10 @@ class _FakeQuery:
 
     def gte(self, col: str, val: Any):
         self._filters.append(("gte", col, val))
+        return self
+
+    def is_(self, col: str, val: Any):
+        self._filters.append(("is", col, val))
         return self
 
     def in_(self, col: str, vals: Any):
@@ -95,6 +120,9 @@ class _FakeQuery:
                 rows = [r for r in rows if r.get(col) == val]
             elif op == "in":
                 rows = [r for r in rows if r.get(col) in val]
+            elif op == "is":
+                assert val == "null", val
+                rows = [r for r in rows if r.get(col) is None]
             elif op == "gte":
                 cutoff_dt = _safe_parse_utc(val)
                 filtered: list[dict[str, Any]] = []
@@ -122,7 +150,7 @@ class _FakeQuery:
             rows = rows[lo : hi + 1]
         if self._limit is not None:
             rows = rows[: self._limit]
-        return _FakeRes(rows, count=total)
+        return _FakeRes(self._project(rows), count=total)
 
 
 class _FakeSupabaseAdmin:
@@ -326,6 +354,7 @@ def test_http_route_preserves_cutoff_and_response_shape(monkeypatch):
         "by_day",
         "recent_attempts",
         "weakest_mode",
+        "by_question_type",
         "report_only",
     }
     assert body["range"] == "7d"

@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  accessBannerView, assignedRows, creditRows, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
+  accessBannerView, assignedRows, creditRows, creditTotalLabel, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
 
-test('only the four server states and three banners pass the boundary (FR-019)', () => {
+test('only the four server states and four banners pass the boundary (FR-019)', () => {
   assert.equal(normalizeToday({ ...base, state: 'guessing' }), null);
   assert.equal(normalizeToday({ ...base, banner: 'soon' }), null);
   assert.equal(normalizeToday({ ...base, banner: 'expired' }).banner, 'expired');
+  assert.equal(normalizeToday({ ...base, banner: 'credits_upcoming' }).banner, 'credits_upcoming');
   assert.equal(normalizeToday(null), null);
 });
 
@@ -212,4 +213,77 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
     ],
   });
   assert.equal(accessBannerView(degradedAccess), null);
+
+  const upcoming = normalizeToday({
+    ...base,
+    banner: 'credits_upcoming',
+    credits: {
+      total: 0,
+      by_kind: { online: 0 },
+      upcoming_balance: 10,
+      upcoming_from: '2026-11-28T17:30:00Z',
+    },
+  });
+  assert.equal(upcoming.credits.upcomingBalance, 10);
+  assert.equal(upcoming.credits.upcomingFrom, '2026-11-28T17:30:00Z');
+  assert.equal(creditsUpcomingCopy(upcoming.credits), 'Lượt của kỳ mới (10) dùng được từ 29/11.');
+
+  const expiredWithArchivedOlder = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'Khoá cũ đã đóng', product_slug: 'archived-old', expires_at: '2026-10-01T10:00:00Z', days_left: 0, can_renew: false },
+      { kind: 'online', state: 'expired', title: 'Reading 7.0', product_slug: 'reading-70', expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiredWithArchivedOlder), {
+    headline: 'Khoá Reading 7.0 đã hết hạn ngày 21/11 và 1 khoá khác.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: '/courses/reading-70/enroll',
+  });
+});
+
+test('emptyDayOnlineOnly needs has_class false and a live online course (TODAY-ONLINE-NO-LESSONS-1)', () => {
+  const online = { kind: 'online', state: 'active', title: 'IELTS 6.5' };
+  assert.equal(normalizeToday({ ...base, has_class: false }).hasClass, false);
+  assert.equal(normalizeToday({ ...base, has_class: true }).hasClass, true);
+  assert.equal(normalizeToday({ ...base }).hasClass, null);
+  assert.equal(normalizeToday({ ...base, has_class: 'yes' }).hasClass, null);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expiring' }] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expired' }] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: true, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, kind: 'class' }] })), false);
+  // D-337 HOLD: a failed lesson read is not "no lesson" — no empty day at all.
+  assert.equal(emptyDay(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  // Not an empty day (a lesson is waiting): no online-empty copy either.
+  assert.equal(emptyDayOnlineOnly(normalizeToday({
+    ...base, has_class: false, access: [online], next_lesson: { title: 'B1', href: '/course/1' },
+  })), false);
+});
+
+test('creditTotalLabel distinguishes single skill vs multi-skill balances (D-311)', () => {
+  const spkOnly = normalizeToday({
+    ...base,
+    credits: { total: 120, by_kind: { online: 120 }, by_skill: { writing: 0, speaking: 120 }, skill_total: 120 },
+  });
+  assert.equal(creditTotalLabel(spkOnly.credits), '120 lượt Speaking');
+
+  const wrOnly = normalizeToday({
+    ...base,
+    credits: { total: 45, by_kind: { online: 45 }, by_skill: { writing: 45, speaking: 0 }, skill_total: 45 },
+  });
+  assert.equal(creditTotalLabel(wrOnly.credits), '45 lượt Writing');
+
+  const multi = normalizeToday({
+    ...base,
+    credits: { total: 120, by_kind: { online: 120 }, by_skill: { writing: 50, speaking: 70 }, skill_total: null },
+  });
+  assert.equal(creditTotalLabel(multi.credits), '120 lượt (tổng)');
+
+  assert.equal(creditTotalLabel(normalizeToday({ ...base, credits: { total: 0, by_kind: { online: 0 }, by_skill: { writing: 0, speaking: 0 } } }).credits), null);
+  assert.equal(creditTotalLabel(normalizeToday({ ...base, credits: { total: 10, by_kind: { online: 10 } } }).credits), null);
 });

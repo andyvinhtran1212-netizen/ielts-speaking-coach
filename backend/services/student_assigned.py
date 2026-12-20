@@ -26,7 +26,7 @@ for the caller's own items (FR-103 exception, HOLD patch approved 23/11).
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from services.class_assignment_service import is_accepting_submissions
@@ -69,6 +69,34 @@ def accepting_for(row: Dict[str, Any], now: datetime) -> bool:
         {"id": assignment.get("id"), "status": "published", "due_at": assignment.get("due_at")},
         now=now,
     )
+
+
+# An overdue task the server still accepts stops being "act on it now" after
+# this many days; Today folds it into its "older overdue" count (item 191).
+OVERDUE_OLD_DAYS = 14
+
+
+def classify_overdue(row: Dict[str, Any], now: datetime) -> Optional[str]:
+    """Where an overdue row stands: ``open`` | ``old`` | ``closed``; None when
+    the row is not overdue at all.
+
+    - ``closed``: overdue and the server no longer takes a hand-in.
+    - ``old``: overdue, still accepted, due more than OVERDUE_OLD_DAYS ago.
+    - ``open``: overdue, still accepted, recent enough to act on.
+
+    Pure, and the one rule Today (``student_today.build_assigned``) and the
+    /home class strip (``/api/class/me`` progress) both read, so the two pages
+    cannot drift on what "overdue but still submittable" means. The caller
+    decides whether a row with a hand-in on record counts as work at all.
+    """
+    due = student_today._parse_ts((row.get("assignment") or {}).get("due_at"))
+    if not (bool(row.get("is_missing")) or (due is not None and due < now)):
+        return None
+    if not accepting_for(row, now):
+        return "closed"
+    if due is not None and due < now - timedelta(days=OVERDUE_OLD_DAYS):
+        return "old"
+    return "open"
 
 
 def group_for(row: Dict[str, Any], accepting: bool) -> str:

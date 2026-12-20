@@ -157,9 +157,11 @@ def test_the_adapter_returns_none_without_a_card(two_courses):
 
 
 def test_assemble_today_keeps_the_page_when_the_card_source_fails():
-    """A failing next_lesson hides the card; the rest of the page renders (take())."""
+    """A failing next_lesson hides the card; the rest of the page renders (take()).
+    Since the D-337 HOLD the failure is reported as ``course_state`` so the UI
+    shows a retry state instead of claiming the course has no lesson."""
     out = st.assemble_today({"next_lesson": RuntimeError("db down")}, user_id=USER["id"], name="A", now=NOW)
-    assert out["next_lesson"] is None and out["degraded"] == []
+    assert out["next_lesson"] is None and out["degraded"] == ["course_state"]
 
 
 def test_the_home_page_is_unchanged_until_lessons_exist(monkeypatch):

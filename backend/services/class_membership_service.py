@@ -6,6 +6,7 @@ is retained only as a legacy primary-class pointer during the additive rollout.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List
 
 _PAGE = 1000
@@ -170,3 +171,62 @@ def remove_student(db, *, student_id: str, cohort_id: str) -> bool:
         row = value[0]
         return bool(next(iter(row.values()))) if isinstance(row, dict) else bool(row)
     return False
+
+
+def left_memberships_for_cohort(
+    db, cohort_id: str, student_ids: Iterable[str]
+) -> Dict[str, str]:
+    """Map ``student_id -> left_at`` for learners who left ``cohort_id``.
+
+    Reads ``student_cohort_memberships`` rows with ``is_active = false`` and a
+    non-null ``left_at`` (chunked by ``_ID_CHUNK``). Because
+    ``(student_id, cohort_id)`` is unique (mig 227), a learner who rejoined has
+    ``is_active = true`` and ``left_at IS NULL`` and never appears here. A
+    learner with no membership row is omitted (legacy pointer: treated as still
+    in the class). Read errors propagate so callers mark degraded.
+    """
+    ids = list(dict.fromkeys(str(value) for value in student_ids if value))
+    if not ids or not cohort_id:
+        return {}
+    out: Dict[str, str] = {}
+    for offset in range(0, len(ids), _ID_CHUNK):
+        chunk = ids[offset:offset + _ID_CHUNK]
+        rows = _paged(lambda c=chunk: db.table("student_cohort_memberships")
+                      .select("id, student_id, left_at")
+                      .eq("cohort_id", cohort_id)
+                      .eq("is_active", False)
+                      .not_.is_("left_at", "null")
+                      .in_("student_id", c))
+        for row in rows:
+            sid = row.get("student_id")
+            left_at = row.get("left_at")
+            if sid and left_at:
+                out[str(sid)] = str(left_at)
+    return out
+
+
+def parse_left_at(raw: Any) -> datetime | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if isinstance(raw, datetime):
+        dt = raw
+    else:
+        text = str(raw).strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def left_before_due(left_at_raw: Any, due: datetime | None) -> bool:
+    """True when the learner left before (or at) ``due``, or when there is no due date."""
+    left_dt = parse_left_at(left_at_raw)
+    if left_dt is None:
+        return False
+    if due is None:
+        return True
+    due_utc = due if due.tzinfo is not None else due.replace(tzinfo=timezone.utc)
+    return left_dt <= due_utc

@@ -229,6 +229,7 @@ describe('staging-first production release contract', () => {
       'api.d.ts ↔ OpenAPI drift',
       'Spec and PR metadata',
       'Build + verify routes-manifest ownership',
+      'Production-mode build',
       'Public không chứa HTML legacy',
       'Staging release smoke',
     ]) {

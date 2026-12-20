@@ -70,7 +70,11 @@ beforeEach(() => {
       get: runtime.get,
       getWith: runtime.getWith,
       post: runtime.post,
-      postWith: runtime.post,
+      // D-358: result-page analytics also go through postWith; keep them off
+      // runtime.post so its queued responses stay with the product calls.
+      postWith: (path: string, ...rest: unknown[]) => (
+        path === '/api/analytics/events' ? Promise.resolve({}) : runtime.post(path, ...rest)
+      ),
     },
   });
   Object.defineProperty(window, 'getSupabase', {

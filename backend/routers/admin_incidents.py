@@ -85,6 +85,8 @@ def _matches(status: str, wanted: str) -> bool:
 async def list_groups(
     authorization: Optional[str] = Header(default=None),
     source: Optional[Literal["errors", "grading", "feedback"]] = None,
+    origin: Optional[Literal["backend", "frontend"]] = None,
+    level: Optional[Literal["error", "warning", "info"]] = None,
     status: Literal["open", "new", "in_review", "resolved", "ignored", "all"] = "open",
     sort: Literal["learners", "last", "count"] = "learners",
     page: int = Query(default=1, ge=1, le=10_000),
@@ -106,8 +108,13 @@ async def list_groups(
         state, _ = inbox.effective_status(group, stored.get(key))
         if state in inbox.OPEN_STATUSES:
             counts[group.source] += 1
-        if (source is None or group.source == source) and _matches(state, status):
-            chosen.append(group)
+        if (source is not None and group.source != source) or not _matches(state, status):
+            continue
+        if origin is not None and (group.source != "errors" or group.technical.get("origin") != origin):
+            continue
+        if level is not None and group.level != level:
+            continue
+        chosen.append(group)
     chosen.sort(key=_SORTS[sort], reverse=True)
     start = (page - 1) * inbox.PAGE_SIZE
     page_groups = chosen[start:start + inbox.PAGE_SIZE]

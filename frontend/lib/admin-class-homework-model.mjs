@@ -55,12 +55,14 @@ export function normalizeAssignmentsPayload(value) {
         late: count(rawProgress.late),
         missing: count(rawProgress.missing),
         no_account: count(rawProgress.no_account),
+        left: count(rawProgress.left),
       },
     };
   }).filter(Boolean);
   return {
     assignments,
     reconcile_failed: payload.reconcile_failed === true,
+    degraded: Array.isArray(payload.degraded) ? payload.degraded.map(text).filter(Boolean) : [],
   };
 }
 

@@ -42,10 +42,17 @@ class _Query:
         self._update = None
         self._insert = None
         self._count = None
+        self._json_paths = []
 
     # ── builder ──
-    def select(self, _columns, count=None):
+    def select(self, columns, count=None):
         self._count = count
+        # PostgREST JSON text paths ``alias:column->>key`` are added to each row
+        # under ``alias``; other columns are not projected (rows stay whole).
+        self._json_paths = [
+            (m.group(1), m.group(2), m.group(3))
+            for m in re.finditer(r"(\w+):(\w+)->>(\w+)", columns or "")
+        ]
         return self
 
     def update(self, values):
@@ -77,9 +84,33 @@ class _Query:
         self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) <= _cmp_value(value))
         return self
 
+    def gt(self, column, value):
+        self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) > _cmp_value(value))
+        return self
+
+    def gte(self, column, value):
+        self._filters.append(lambda r: r.get(column) is not None and _cmp_value(r[column]) >= _cmp_value(value))
+        return self
+
     def is_(self, column, value):
         assert value == "null"
         self._filters.append(lambda r: r.get(column) is None)
+        return self
+
+    def like(self, column, value):
+        # PostgreSQL LIKE (case-sensitive): % and _ are wildcards, backslash escapes next char.
+        out, chars = [], iter(str(value))
+        for ch in chars:
+            if ch == "\\":
+                out.append(re.escape(next(chars, "")))
+            elif ch == "%":
+                out.append(".*")
+            elif ch == "_":
+                out.append(".")
+            else:
+                out.append(re.escape(ch))
+        pattern = re.compile("".join(out), re.DOTALL)
+        self._filters.append(lambda r: pattern.fullmatch(str(r.get(column) or "")) is not None)
         return self
 
     def ilike(self, column, value):
@@ -138,7 +169,12 @@ class _Query:
         count = len(rows) if self._count else None
         if self._limit is not None:
             rows = rows[self._offset: self._offset + self._limit]
-        return _Result(copy.deepcopy(rows), count)
+        rows = copy.deepcopy(rows)
+        for row in rows:
+            for alias, column, key in self._json_paths:
+                value = row.get(column).get(key) if isinstance(row.get(column), dict) else None
+                row[alias] = None if value is None else str(value)
+        return _Result(rows, count)
 
 
 class _Rpc:

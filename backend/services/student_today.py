@@ -127,10 +127,9 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
     # extended after a failed or incomplete hand-in) keeps its receipt but
     # comes back with a work action; it is still open, as /api/class/me counts it.
     from routers.class_student import _COURSE_WORK_ACTIONS
-    from services.student_assigned import accepting_for
+    from services.student_assigned import classify_overdue
 
     horizon = _end_of_tomorrow_vn(now)
-    overdue_old_cutoff = now - timedelta(days=14)
     soon: List[Tuple[Tuple, Dict[str, Any]]] = []
     later = 0
     overdue_old = 0
@@ -138,13 +137,13 @@ def build_assigned(rows: List[Dict[str, Any]], now: datetime) -> Dict[str, Any]:
         if row.get("submitted_at") and row.get("course_action") not in _COURSE_WORK_ACTIONS:
             continue
         due = _parse_ts((row.get("assignment") or {}).get("due_at"))
-        overdue = bool(row.get("is_missing")) or (due is not None and due < now)
-        if overdue:
+        overdue = classify_overdue(row, now)
+        if overdue is not None:
             # Closed overdue tasks still appear under "Quá hạn" on /course/assigned
             # (FR-096), never in Today's actionable N/list or due-later count.
-            if not accepting_for(row, now):
+            if overdue == "closed":
                 continue
-            if due is not None and due < overdue_old_cutoff:
+            if overdue == "old":
                 overdue_old += 1
                 continue
             key = (0, due or horizon, str(row.get("item_id") or ""))
@@ -426,25 +425,72 @@ def _credit_metering_on() -> bool:
         return False
 
 
-def _build_credits(balance: Any, now: datetime) -> Optional[Dict[str, Any]]:
+def _build_credits(
+    balance: Any,
+    now: datetime,
+    features_by_product: Optional[Dict[str, List[str]]] = None,
+) -> Optional[Dict[str, Any]]:
+    from services import credits as credits_svc
     from services import entitlements as ent
 
     items = balance.get("items") if isinstance(balance, dict) else None
     if not isinstance(items, list) or not items:
         return None
+    if features_by_product is None:
+        product_ids = [
+            b.get("product_id")
+            for b in items
+            if isinstance(b, dict) and b.get("product_id")
+        ]
+        if product_ids:
+            try:
+                features_by_product = credits_svc.fetch_product_features(product_ids)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[today] course_products features read failed: %s", exc)
+                # D-311: hide credits (None) rather than showing unfiltered total.
+                return None
+        else:
+            features_by_product = {}
     by_kind: Dict[str, int] = {}
+    upcoming_balance = 0
+    upcoming_from_dt: Optional[datetime] = None
     for b in items:
         if not isinstance(b, dict):
             continue
         key = "online" if b.get("product_kind") == "online" else "class"
         by_kind.setdefault(key, 0)
+        item_balance = int(b.get("balance") or 0)
         usable_from = ent.parse_ts(b.get("usable_from"))
         if usable_from is not None and usable_from > now:
+            if item_balance > 0:
+                # Only count grants available at the earliest usable_from timestamp
+                # so the banner never overpromises later-starting grants.
+                if upcoming_from_dt is None or usable_from < upcoming_from_dt:
+                    upcoming_from_dt = usable_from
+                    upcoming_balance = item_balance
+                elif usable_from == upcoming_from_dt:
+                    upcoming_balance += item_balance
             continue
-        by_kind[key] += int(b.get("balance") or 0)
+        by_kind[key] += item_balance
+    total = int(balance.get("total") or 0)
+    by_skill = credits_svc.skill_balances(items, features_by_product, now)
+    positive_skills = [k for k, v in by_skill.items() if v > 0]
+    skill_total = (
+        by_skill[positive_skills[0]]
+        if len(positive_skills) == 1 and by_skill[positive_skills[0]] == total
+        else None
+    )
     return {
-        "total": int(balance.get("total") or 0),
+        "total": total,
         "by_kind": by_kind,
+        "by_skill": by_skill,
+        "skill_total": skill_total,
+        "upcoming_balance": upcoming_balance,
+        "upcoming_from": (
+            upcoming_from_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            if upcoming_from_dt is not None
+            else None
+        ),
         "has_source": True,
         "metered": _credit_metering_on(),
     }
@@ -556,7 +602,20 @@ def _g04_for(
             for r in orders_open
             if r.get("product_id") and r.get("order_code")
         }
-    built = me_access.build_my_courses(items, balance, courses, orders_map, now, window)
+    resolved_features: Optional[Dict[str, List[str]]] = None
+    try:
+        resolved_features = me_access.resolve_product_features(balance, items)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] course_products features read failed: %s", exc)
+    built = me_access.build_my_courses(
+        items, balance, courses, orders_map, now, window,
+        features_by_product=resolved_features,
+    )
+    credits_out = (
+        _build_credits(balance, now, features_by_product=resolved_features)
+        if resolved_features is not None
+        else None
+    )
     active_online_course_ids = sorted({
         str(item.course_id)
         for item in items
@@ -566,7 +625,7 @@ def _g04_for(
         and (item.starts_at is None or item.starts_at <= now)
     }) if active else []
     has_progress = _has_online_lesson_progress(sb, user_id, active_online_course_ids) if active else False
-    return built["items"], _build_credits(balance, now), orders_open, has_progress
+    return built["items"], credits_out, orders_open, has_progress
 
 
 def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080
@@ -741,7 +800,17 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
             return "expired"
     if state not in ("learning", "first_day"):
         return None
-    if any(a.get("can_renew") and a.get("state") != "expired" for a in online):
+    covered = {
+        a.get("product_slug") or a.get("course_code")
+        for a in online
+        if a.get("state") != "expired" and not a.get("can_renew")
+    } - {None, ""}
+    if any(
+        a.get("can_renew")
+        and a.get("state") != "expired"
+        and (a.get("product_slug") or a.get("course_code")) not in covered
+        for a in online
+    ):
         return "expiring"
     if (
         credits is not None
@@ -749,13 +818,17 @@ def derive_banner(state: str, access: List[Dict[str, Any]], credits: Optional[Di
         and bool(credits.get("has_source"))
         and bool(credits.get("metered"))
     ):
+        if int(credits.get("upcoming_balance") or 0) > 0:
+            return "credits_upcoming"
         return "out_of_credits"
     return None
 
 
 # ── assembly ──────────────────────────────────────────────────────────────────
 
-_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access")
+# "course_state" (D-337 HOLD): a failed lesson/progress read must reach the UI,
+# so an empty day is never claimed while the course outline is unknown.
+_DEGRADABLE = ("assigned", "resume", "goal", "new_results", "access", "course_state")
 
 
 async def get_resume_view(make_sb: Callable[[], Any], user_id: str, *, active: bool) -> Dict[str, Any]:
@@ -846,6 +919,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
             **assigned,
             "resume": [],
             "state": state,
+            "has_class": has_class,
             "banner": derive_banner(state, access, credits, orders_open),
             "access": access,
             "credits": credits,
@@ -864,6 +938,8 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
     else:
         next_lesson_val = take("next_lesson", None)
         completed_course_val = take("completed_course", None) if next_lesson_val is None else None
+        if "next_lesson" in degraded or "completed_course" in degraded:
+            degraded.append("course_state")
     if state == "first_day" and next_lesson_val is None:
         state = "learning"
     if state in ("no_course", "order_pending") and (next_lesson_val is not None or completed_course_val is not None):
@@ -875,6 +951,7 @@ def assemble_today(results: Dict[str, Any], *, user_id: str, name: str,
         **assigned,
         "resume": take("resume", []),
         "state": state,
+        "has_class": has_class,
         "banner": derive_banner(state, access, credits, orders_open),
         "access": access,
         "credits": credits,

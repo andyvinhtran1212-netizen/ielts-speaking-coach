@@ -394,6 +394,92 @@ def compute_transcript_anchors(
     return anchors
 
 
+def _extract_option_letters(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    letters: list[str] = []
+    for item in raw:
+        if isinstance(item, dict):
+            # Fulltest import writes `letter`; the Cambridge canonical importer writes `label`.
+            letter = ""
+            for key in ("letter", "label"):
+                value = item.get(key)
+                if isinstance(value, str) and value.strip():
+                    letter = value.strip().upper()
+                    break
+        elif isinstance(item, str):
+            letter = item.strip().upper()
+        else:
+            letter = ""
+        if letter and letter not in letters:
+            letters.append(letter)
+    return letters
+
+
+def option_letters_for_question(*, options: Any = None, metadata: dict | None = None) -> list[str]:
+    """Return the first populated option-letter set in priority order:
+    metadata.match_options -> metadata.letter_options -> question.options."""
+    meta = metadata if isinstance(metadata, dict) else {}
+    for source in (meta.get("match_options"), meta.get("letter_options"), options):
+        letters = _extract_option_letters(source)
+        if letters:
+            return letters
+    return []
+
+
+def answer_outside_options(
+    answer: Any = None,
+    alternatives: Any = None,
+    *,
+    options: Any = None,
+    metadata: dict | None = None,
+    reject_blank_answer: bool = False,
+) -> list[str]:
+    """Return answer/alternative forms whose tokens fall outside the question's valid option letters.
+
+    One surrounding parenthesis pair is stripped (``(B, E)`` -> ``B, E``, as the grader does), then
+    each candidate form is split on ``[,;/\\s]+``; every token must be a single character in the
+    first populated option-letter set (`match_options` -> `letter_options` -> `options`).
+    Questions without any option-letter set (gap-fill, het-block short-answer, keep_change) return ``[]``.
+    """
+    valid_letters = option_letters_for_question(options=options, metadata=metadata)
+    if not valid_letters:
+        return []
+    valid_set = set(valid_letters)
+
+    forms: list[Any] = []
+    if isinstance(answer, list):
+        if answer:
+            forms.extend(answer)
+        elif reject_blank_answer:
+            forms.append("")
+    elif answer is not None:
+        if isinstance(answer, str):
+            if answer.strip() or reject_blank_answer:
+                forms.append(answer)
+        else:
+            forms.append(answer)
+    elif reject_blank_answer:
+        forms.append("")
+
+    if isinstance(alternatives, list):
+        forms.extend(alternatives)
+
+    invalid: list[str] = []
+    for raw_form in forms:
+        text = raw_form.strip() if isinstance(raw_form, str) else str(raw_form).strip()
+        # Persisted multi-select sets may be parenthesized ("(B, E)"); the grader's
+        # `_letter_set` strips exactly one surrounding pair, so validation must too.
+        if text.startswith("(") and text.endswith(")") and text.count("(") == text.count(")") == 1:
+            text = text[1:-1].strip()
+        parts = [p for p in re.split(r"[,;/\s]+", text) if p]
+        if not parts or any(len(p) != 1 or p.upper() not in valid_set for p in parts):
+            label = raw_form if isinstance(raw_form, str) else str(raw_form)
+            if label not in invalid:
+                invalid.append(label)
+    return invalid
+
+
 # ── Public entry point ─────────────────────────────────────────────────────
 
 def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestParseResult:
@@ -495,6 +581,30 @@ def parse_fulltest(qp_text: str, solution_text: str, timings: dict) -> FullTestP
                     **({"scoring": "self_check"}
                        if (block.get("metadata") or {}).get("scoring") == "self_check" else {}),
                 }
+                block_meta = block.get("metadata") or {}
+                valid_letters = option_letters_for_question(options=q.get("options"), metadata=block_meta)
+                if valid_letters:
+                    outside = answer_outside_options(
+                        merged["answer"],
+                        merged["alternatives"],
+                        options=q.get("options"),
+                        metadata=block_meta,
+                    )
+                    choices_str = "/".join(valid_letters)
+                    for bad in outside:
+                        res.errors.append(
+                            f'Q{q_num}: đáp án "{bad}" không có trong lựa chọn {choices_str}.'
+                        )
+                    qak_raw = (qak.get(q_num) or "").strip()
+                    sol_raw = str((sol_blocks.get(q_num) or {}).get("answer") or "").strip()
+                    if qak_raw and sol_raw:
+                        qak_tokens = {p.upper() for p in re.split(r"[,;/\s]+", qak_raw) if p}
+                        sol_tokens = {p.upper() for p in re.split(r"[,;/\s]+", sol_raw) if p}
+                        if qak_tokens != sol_tokens:
+                            res.warnings.append(
+                                f'Q{q_num}: đáp án trong Quick Answer Key ("{qak_raw}") '
+                                f'khác Solution ("{sol_raw}").'
+                            )
                 # Replay window: audio:// is authoritative; validate vs timings.
                 sol = sol_blocks.get(q_num) or {}
                 win = sol.get("audio_window")
