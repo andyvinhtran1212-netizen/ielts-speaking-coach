@@ -572,20 +572,10 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     assert.match(component, /Aver<span class="dot">\.<\/span>Learning/);
   });
 
-  test('shadow tree contains zero locked spans (Reading promoted to active in Sprint 20.2)', () => {
-    const matches = component.match(/<span class="locked"/g) || [];
-    assert.equal(matches.length, 0, 'expected 0 locked tabs; Reading promoted to active in Sprint 20.2');
-    // Reading is now an active nav link, not a locked span.
-    assert.match(
-      component,
-      /href="\/reading\/vocab"\s+data-tab="reading">Reading<\/a>/,
-      'Reading must be an active nav link (Sprint 20.2 unlock).',
-    );
-    assert.ok(
-      !/<span class="locked" aria-disabled="true">Reading<\/span>/.test(component),
-      'Reading must NOT carry the locked class anymore (Sprint 20.2).',
-    );
-  });
+  // TESTPOLICY-0057 / READING-ENTRY-TEST-1 (D-221): retired the `aver-chrome.js`
+  // source-reading regex for `href="/reading/..." data-tab="reading">Reading</a>` and
+  // `<span class="locked">`; replaced by executable `<aver-chrome>` Shadow DOM
+  // assertions in `frontend/tests/react/chrome-active-tab.test.tsx`.
 
   test('shadow tree contains theme toggle button with both SVG icons', () => {
     assert.match(component, /<button class="av-theme-toggle" id="theme-toggle"/);
@@ -660,7 +650,8 @@ describe('Sprint 7.11 — <aver-chrome> Web Component contract', () => {
     assert.match(component, /href="\/vocabulary"\s+data-tab="vocabulary"/);
     assert.match(component, /loggedIn\s*\?\s*['"]\/vocabulary\/hub['"]\s*:\s*['"]\/vocabulary['"]/);
     assert.match(component, /meta\[name="aver-auth-gated"\]\[content="1"\]/);
-    assert.match(component, /href="\/reading\/vocab"\s+data-tab="reading"/);
+    // Reading nav href (`/reading/test`) is verified behaviorally in
+    // `frontend/tests/react/chrome-active-tab.test.tsx` (TESTPOLICY-0057 / D-221).
   });
 });
 

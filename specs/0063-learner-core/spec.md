@@ -217,7 +217,7 @@ Trang chủ học viên hiện là bảng điểm (`GET /api/student/home-summar
 
 ### Bản sửa đổi 5 — Bốn hub kỹ năng một mẫu (G07-T25)
 
-- **FR-111:** `/speaking`, `/writing/dashboard`, `/listening`, `/reading` vẽ cây hub mới khi `learnerV2Enabled(me)`, cùng một component `SkillHub` nhận `skill`; cờ tắt thì trang hiện có y nguyên (với `/reading`: vẫn chuyển sang `/reading/vocab`, nay chuyển ở phía client sau khi đọc cờ). Đầu trang: breadcrumb "Luyện tập › <kỹ năng>" (điện thoại "‹ Luyện tập"), hàng thẻ bốn kỹ năng qua `liveHref`, và ở Writing, Speaking dòng "Lượt chấm AI còn lại: N" (một kho chung, FR-024; thiếu số thì không có dòng).
+- **FR-111:** `/speaking`, `/writing/dashboard`, `/listening`, `/reading` vẽ cây hub mới khi `learnerV2Enabled(me)`, cùng một component `SkillHub` nhận `skill`; cờ tắt thì trang hiện có y nguyên (với `/reading`: chuyển sang `/reading/test`, nay chuyển ở phía client sau khi đọc cờ). Đầu trang: breadcrumb "Luyện tập › <kỹ năng>" (điện thoại "‹ Luyện tập"), hàng thẻ bốn kỹ năng qua `liveHref`, và ở Writing, Speaking dòng "Lượt chấm AI còn lại: N" (một kho chung, FR-024; thiếu số thì không có dòng).
 - **FR-112:** Khối 1 "Làm tiếp": bài dở của chính kỹ năng đó (cùng quy tắc FR-023, cộng bản nháp Writing chưa nộp mới nhất), tối đa 3, mới nhất trước, mỗi dòng một nút mở đúng bài. Không có bài dở mà chưa có lượt nào ở kỹ năng đó → "Bắt đầu với một bài": một đề khởi đầu cố định theo kỹ năng (cấu hình máy chủ, không chọn ngẫu nhiên), có câu tốn lượt khi kỹ năng dùng lượt. Không có bài dở nhưng đã có lượt → khối ẩn.
 - **FR-113:** Khối 2 "Gợi ý cho bạn": tối đa 3 mục, mỗi mục có lý do bằng chữ, lấy từ các nguồn có thật theo thứ tự: bài tiếp theo trong lộ trình thuộc kỹ năng đó (COURSELESSON-0064), bài được giao chưa nộp của kỹ năng đó (từ T13), mục ôn của Sổ lỗi cá nhân cho kỹ năng đó (GOI-12, `None` khi chưa có), dạng đề kỹ năng đó người học làm ít nhất trong 30 ngày (đếm từ lượt đã nộp, chỉ khi có ≥ 3 lượt). Không nguồn nào có dữ liệu → khối ẩn. Không gợi ý do AI sinh.
 - **FR-114:** Khối 3 "Kho bài luyện": các nhóm đề của kỹ năng (Speaking: Part 1/2/3, full test; Writing: Task 1/Task 2; Listening, Reading: theo nhóm đang có ở trang danh sách đề), mỗi nhóm ghi số đề và "đã làm a" khi người đó có lượt (lần đầu không ghi số đã làm), liên kết "Tất cả đề <kỹ năng> ›" tới trang danh sách đề hiện có qua `liveHref`. Đọc từ API danh mục đề đang có của từng kỹ năng, không thêm bảng.
@@ -359,11 +359,11 @@ Trang chủ học viên hiện là bảng điểm (`GET /api/student/home-summar
 - **When** mở `/writing/dashboard`
 - **Then** thấy bốn khối đúng thứ tự; khối 1 là "Bắt đầu với một bài"; khối 4 chỉ là câu "Bạn chưa nộp bài Writing nào…"; không có band; sau khi nộp một bài và tải lại, khối 4 có một dòng với cách chấm đúng nguồn, khối 1 ẩn nếu không còn bản nháp
 
-### Scenario 21 — `/reading` thành hub
+### Scenario 21 — `/reading` thành hub khi có `?hub=1`
 
 - **Given** cờ bật cho QA
-- **When** mở `/reading`
-- **Then** thấy hub Reading bốn khối, không bị chuyển sang `/reading/vocab`; tắt cờ thì mở `/reading` vẫn chuyển sang `/reading/vocab`
+- **When** mở `/reading` (mặc định) và `/reading?hub=1`
+- **Then** mở `/reading` chuyển sang `/reading/test` (và khi không có bài thi nào ở `/reading/test`, hiện trạng thái rỗng kèm gợi ý "Đọc theo từ vựng" dẫn tới `/reading/vocab`, không tự chuyển trang); mở `/reading?hub=1` thấy hub Reading bốn khối khi cờ bật, tắt cờ thì `/reading?hub=1` cũng chuyển sang `/reading/test`
 
 ### Scenario 22 — Buổi học của lớp
 

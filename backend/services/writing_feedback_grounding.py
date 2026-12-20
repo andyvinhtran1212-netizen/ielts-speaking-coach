@@ -435,11 +435,65 @@ _DROPPABLE = re.compile(
 )
 
 
+def _word_overlap_grade(excerpt: str, essay: str) -> int:
+    """Share of quoted words present in the essay: 0=0%, 1=1-49%, 2=50-99%, 3=100%."""
+    quoted = _tokens(_normalize(excerpt))
+    if not quoted:
+        return 0
+    essay_words = set(_tokens(essay))
+    matched = sum(
+        1 for q in quoted
+        if q in essay_words or any(_same_word(w, q) for w in essay_words)
+    )
+    if matched == 0:
+        return 0
+    if matched == len(quoted):
+        return 3
+    return 1 if 2 * matched < len(quoted) else 2
+
+
+def _issue_reason(
+    excerpt: str,
+    *,
+    source_only: bool = False,
+    proposal_before_attribution: bool = False,
+    claims_or_credits_usage: bool = False,
+    proposal_after_quote: bool = False,
+) -> str:
+    """Reason category in priority order: SRC > PRB > ATT > PRA > VIQ > OTH."""
+    if source_only:
+        return "SRC"
+    if proposal_before_attribution:
+        return "PRB"
+    if claims_or_credits_usage:
+        return "ATT"
+    if proposal_after_quote:
+        return "PRA"
+    if _vietnamese(excerpt):
+        return "VIQ"
+    return "OTH"
+
+
+def _issue_code(excerpt: str, essay: str, **reason_flags: bool) -> str:
+    return f"{_issue_reason(excerpt, **reason_flags)}{_word_overlap_grade(excerpt, essay)}"
+
+
+MAX_LOGGED_ISSUES = 7
+
+
 class UngroundedWritingFeedbackError(ValueError):
-    def __init__(self, issues: list[tuple[str, str]]):
+    def __init__(self, issues: list[tuple[str, str]], codes: list[str] | None = None):
         self.issues = issues
+        self.codes = list(codes) if codes is not None else []
         # Exception text reaches operational logs. Keep learner/model prose out.
-        super().__init__("Unsupported essay citations at " + ", ".join(p for p, _ in issues[:8]))
+        if codes is None:
+            labels = [p for p, _ in issues[:MAX_LOGGED_ISSUES]]
+        else:
+            labels = [
+                f"{p}:{self.codes[i]}" if i < len(self.codes) and self.codes[i] else p
+                for i, (p, _) in enumerate(issues[:MAX_LOGGED_ISSUES])
+            ]
+        super().__init__("Unsupported essay citations at " + ", ".join(labels))
 
     def repair_instruction(self) -> str:
         lines = "\n".join(
@@ -613,13 +667,15 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
     essay = _normalize(essay_text)
     prompt = _normalize(prompt_text or "")
     issues: list[tuple[str, str]] = []
+    issue_codes: list[str] = []
     report = GroundingReport()
 
     def original(path: str, text: str):
         if not _in_essay(text, essay):
             issues.append((path, text[:240]))
+            issue_codes.append(_issue_code(text, essay, source_only=True))
 
-    def unsupported(path: str, excerpt: str):
+    def unsupported(path: str, excerpt: str, code: str):
         # A prose misquote of real essay language ("reduces inequality" for
         # "reduce inequality") is a warning, not invented evidence.
         # Fabricated words never qualify.
@@ -627,6 +683,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             report.warnings.append(path)
         else:
             issues.append((path, excerpt[:240]))
+            issue_codes.append(code)
 
     def credits_wording(prefix: str, scope: tuple[str, str]) -> bool:
         # Any learner-wording or vocabulary credit on EITHER side of the quote
@@ -673,7 +730,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             # Source-only fields cannot turn invented evidence into a proposal.
             if not allow_proposals:
                 if not (allow_task_question and task_question(excerpt, prefix, scope)):
-                    unsupported(path, excerpt)
+                    unsupported(path, excerpt, _issue_code(excerpt, essay, source_only=True))
                 continue
             # A clearly proposed/absent expression is not a claim of usage.
             # A later explicit attribution resets that distinction, including
@@ -729,7 +786,14 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
             if (_EXAMPLE_LABEL.fullmatch(masked_prefix)
                     or _SUGGESTION_LABEL.fullmatch(prefix)):
                 continue
-            unsupported(path, excerpt)
+            code = _issue_code(
+                excerpt,
+                essay,
+                proposal_before_attribution=bool(proposals and proposals[-1].start() <= last_attribution),
+                claims_or_credits_usage=bool(claims_usage or credits_wording(prefix, scope)),
+                proposal_after_quote=_PROPOSAL.search(scope[1]) is not None,
+            )
+            unsupported(path, excerpt, code)
 
     def mistakes(items, prefix):
         for i, item in enumerate(items):
@@ -780,7 +844,7 @@ def validate_writing_grounding(feedback, essay_text: str, *, task_type: str | No
         return report
     plan = _drop_plan(feedback, issues)
     if plan is None:
-        raise UngroundedWritingFeedbackError(issues)
+        raise UngroundedWritingFeedbackError(issues, issue_codes)
     slots = _list_slots(feedback)
     for name, indexes in sorted(plan.items()):
         items, setter = slots[name]

@@ -119,10 +119,10 @@ it('flag on, delivered: source line, learn link on a mapped fix only, next steps
   expect(within(next).queryByRole('link', { name: /Làm lại|Viết lại bài này/ })).toBeNull();
   expect(screen.queryByText(/lượt chấm AI/)).toBeNull();
   // Fallback exit: the Writing hub.
-  expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(next).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
 });
 
-it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls back cleanly on error or null', async () => {
+it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls back to "Luyện tiếp" cleanly on error or null', async () => {
   learnerV2.state = 'on';
   const view = mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />, undefined, {
     state: 'learning',
@@ -137,7 +137,7 @@ it('flag on: "Bài tiếp" uses next_lesson from /api/student/today and falls ba
 
   mount(delivered({ review_mode: 'ai_instant' }), <WritingResultBehavior />, undefined, new Error('today failed'));
   const fallback = await screen.findByRole('region', { name: 'Làm gì tiếp' });
-  expect(within(fallback).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(fallback).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
 });
 
 it('flag on: a missing review_mode claims no return path; the legacy band and tabs stay', async () => {
@@ -178,7 +178,7 @@ it('flag on: an unknown band source shows no source line', async () => {
   expect(screen.queryByText('Nguồn chấm')).toBeNull();
 });
 
-it('flag on: "Bài tiếp" is the Writing hub; an open assignment is not advertised without a destination that opens it', async () => {
+it('flag on: "Luyện tiếp" is the Writing hub; an open assignment is not advertised without a destination that opens it', async () => {
   learnerV2.state = 'on';
   mount(delivered(), <WritingResultBehavior />, {
     has_class: true,
@@ -189,7 +189,7 @@ it('flag on: "Bài tiếp" is the Writing hub; an open assignment is not adverti
     }],
   });
   const next = await screen.findByRole('region', { name: 'Làm gì tiếp' });
-  expect(within(next).getByRole('link', { name: 'Bài tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
+  expect(within(next).getByRole('link', { name: 'Luyện tiếp' }).getAttribute('href')).toBe('/writing/dashboard');
   expect(within(next).getByText('Trang kỹ năng')).toBeTruthy();
   expect(screen.queryByText('Essay tuần 3')).toBeNull();
   expect(calls.some((path) => path.includes('/api/class/my-assignments'))).toBe(false);

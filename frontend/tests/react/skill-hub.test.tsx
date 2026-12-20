@@ -361,7 +361,7 @@ it('a Writing ?tab=essays&filter=pending deep link keeps the classic dashboard w
   expect(screen.queryByText(/^hub /)).toBeNull();
 });
 
-it('/reading?hub=1 flag off: keeps aver-chrome during fallback and replaces to /reading/vocab keeping the query, without hub', async () => {
+it('/reading?hub=1 flag off: keeps aver-chrome during fallback and replaces to /reading/test keeping the query, without hub', async () => {
   const { ReadingHubEntry } = await import('@/components/learner/skill-hub/reading-hub-entry');
   profile.current = { id: 'learner-1', learner_v2_enabled: false };
   window.history.replaceState(null, '', '/reading?hub=1&ref=nav&x=1');
@@ -372,7 +372,7 @@ it('/reading?hub=1 flag off: keeps aver-chrome during fallback and replaces to /
     </ReadingHubEntry>,
   );
   expect(view.container.querySelector('aver-chrome[active="reading"]')).toBeTruthy();
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/reading/vocab?ref=nav&x=1'));
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/reading/test?ref=nav&x=1'));
 });
 
 it('/reading flag on: the Reading hub without aver-chrome, no redirect', async () => {
@@ -402,7 +402,7 @@ it('/reading with no profile renders aver-chrome while pending and falls back to
     expect(view.container.querySelector('aver-chrome[active="reading"]')).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(READING_FLAG_WAIT_MS + 10); });
-    expect(replace).toHaveBeenCalledWith('/reading/vocab');
+    expect(replace).toHaveBeenCalledWith('/reading/test');
   } finally {
     vi.useRealTimers();
   }
