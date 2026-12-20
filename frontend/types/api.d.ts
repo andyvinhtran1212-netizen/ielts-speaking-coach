@@ -27087,6 +27087,8 @@ export interface components {
         SkillHubCredits: {
             /** Total */
             total: number;
+            /** Skill Total */
+            skill_total?: number | null;
             /**
              * Metering
              * @enum {string}
@@ -28256,10 +28258,7 @@ export interface components {
             access?: {
                 [key: string]: unknown;
             }[];
-            /** Credits */
-            credits?: {
-                [key: string]: unknown;
-            } | null;
+            credits?: components["schemas"]["TodayCredits"] | null;
             /** Orders Open */
             orders_open?: {
                 [key: string]: unknown;
@@ -28541,6 +28540,38 @@ export interface components {
             lesson_count: number;
             /** Href */
             href: string;
+        };
+        /** TodayCredits */
+        TodayCredits: {
+            /** Total */
+            total: number;
+            /** By Kind */
+            by_kind?: {
+                [key: string]: number;
+            };
+            /** By Skill */
+            by_skill?: {
+                [key: string]: number;
+            };
+            /** Skill Total */
+            skill_total?: number | null;
+            /**
+             * Upcoming Balance
+             * @default 0
+             */
+            upcoming_balance: number;
+            /** Upcoming From */
+            upcoming_from?: string | null;
+            /**
+             * Has Source
+             * @default true
+             */
+            has_source: boolean;
+            /**
+             * Metered
+             * @default false
+             */
+            metered: boolean;
         };
         /** TodayGoal */
         TodayGoal: {

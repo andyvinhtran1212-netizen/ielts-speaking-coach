@@ -425,12 +425,32 @@ def _credit_metering_on() -> bool:
         return False
 
 
-def _build_credits(balance: Any, now: datetime) -> Optional[Dict[str, Any]]:
+def _build_credits(
+    balance: Any,
+    now: datetime,
+    features_by_product: Optional[Dict[str, List[str]]] = None,
+) -> Optional[Dict[str, Any]]:
+    from services import credits as credits_svc
     from services import entitlements as ent
 
     items = balance.get("items") if isinstance(balance, dict) else None
     if not isinstance(items, list) or not items:
         return None
+    if features_by_product is None:
+        product_ids = [
+            b.get("product_id")
+            for b in items
+            if isinstance(b, dict) and b.get("product_id")
+        ]
+        if product_ids:
+            try:
+                features_by_product = credits_svc.fetch_product_features(product_ids)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[today] course_products features read failed: %s", exc)
+                # D-311: hide credits (None) rather than showing unfiltered total.
+                return None
+        else:
+            features_by_product = {}
     by_kind: Dict[str, int] = {}
     upcoming_balance = 0
     upcoming_from_dt: Optional[datetime] = None
@@ -452,9 +472,19 @@ def _build_credits(balance: Any, now: datetime) -> Optional[Dict[str, Any]]:
                     upcoming_balance += item_balance
             continue
         by_kind[key] += item_balance
+    total = int(balance.get("total") or 0)
+    by_skill = credits_svc.skill_balances(items, features_by_product, now)
+    positive_skills = [k for k, v in by_skill.items() if v > 0]
+    skill_total = (
+        by_skill[positive_skills[0]]
+        if len(positive_skills) == 1 and by_skill[positive_skills[0]] == total
+        else None
+    )
     return {
-        "total": int(balance.get("total") or 0),
+        "total": total,
         "by_kind": by_kind,
+        "by_skill": by_skill,
+        "skill_total": skill_total,
         "upcoming_balance": upcoming_balance,
         "upcoming_from": (
             upcoming_from_dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -516,8 +546,21 @@ def _g04_for(
             for r in orders_open
             if r.get("product_id") and r.get("order_code")
         }
-    built = me_access.build_my_courses(items, balance, courses, orders_map, now, window)
-    return built["items"], _build_credits(balance, now), orders_open
+    resolved_features: Optional[Dict[str, List[str]]] = None
+    try:
+        resolved_features = me_access.resolve_product_features(balance, items)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[today] course_products features read failed: %s", exc)
+    built = me_access.build_my_courses(
+        items, balance, courses, orders_map, now, window,
+        features_by_product=resolved_features,
+    )
+    credits_out = (
+        _build_credits(balance, now, features_by_product=resolved_features)
+        if resolved_features is not None
+        else None
+    )
+    return built["items"], credits_out, orders_open
 
 
 def _trial_today_left_for(user_id: str) -> Optional[int]:   # TRIALCAP-0080

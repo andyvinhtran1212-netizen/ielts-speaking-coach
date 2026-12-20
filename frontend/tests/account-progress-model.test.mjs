@@ -8,6 +8,7 @@ import {
   contentVisibleLine,
   courseCreditsLine,
   courseTimeLine,
+  creditSkillLine,
   formatDelta,
   formatVnDayMonth,
   normalizeCreditPage,
@@ -128,6 +129,26 @@ describe('account model', () => {
     assert.equal(courseCreditsLine(activeCourse, nowMs), '4 lượt chấm AI');
     assert.equal(courseCreditsLine(zeroFuture, nowMs), '0 lượt chấm AI');
     assert.equal(courseCreditsLine(noCredits, nowMs), null);
+  });
+
+  test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {
+    const split = normalizeMyCourses({
+      items: [],
+      credits: { total: 120, by_kind: { online: 120, class: 0 }, by_skill: { writing: 30, speaking: 90 } },
+    });
+    assert.equal(creditSkillLine(split), 'Writing: 30 · Speaking: 90');
+
+    const shared = normalizeMyCourses({
+      items: [],
+      credits: { total: 80, by_kind: { online: 80, class: 0 }, by_skill: { writing: 80, speaking: 80 } },
+    });
+    assert.equal(creditSkillLine(shared), null);
+
+    const legacy = normalizeMyCourses({
+      items: [],
+      credits: { total: 80, by_kind: { online: 80, class: 0 } },
+    });
+    assert.equal(creditSkillLine(legacy), null);
   });
 
   test('credit page keeps label_vi and balance_after verbatim; rows without a label are dropped', () => {
