@@ -368,6 +368,34 @@ def score_fields(score: int | None, per_question: list[dict[str, Any]]) -> dict[
     }
 
 
+def check_answer(ak: dict[str, Any], user_answer: Any) -> tuple[bool, list[Any]]:
+    """Mark one ungrouped answer-key row; ``grade_attempt``'s single-question path.
+
+    Returns ``(is_correct, alternatives)``. Covers ``response_policy``
+    alternatives and the proofread KEEP/CHANGE branch, so callers never need a
+    second matcher. Grouped (``mcq_multi``) and self-check rows are not handled
+    here: ``grade_attempt`` routes them before this point.
+    """
+    expected = ak.get("answer") or ""
+    alternatives = ak.get("alternatives") or []
+    if ak.get("response_policy") is not None:
+        alternatives = policy_alternatives(ak["response_policy"], expected)
+    if ak.get("template_kind") == "keep_change":
+        raw = str(user_answer or "").strip()
+        action = ak.get("keep_change_action")
+        if action == "KEEP":
+            return raw.upper() == "KEEP", alternatives
+        correction = re.fullmatch(r"CHANGE:\s*(\S[\s\S]*)", raw, re.IGNORECASE)
+        typed = correction.group(1).strip() if correction else ""
+        is_correct = (action == "CHANGE" and bool(typed)
+                      and normalize_answer(typed) != normalize_answer(ak.get("printed_value"))
+                      and answer_matches(typed, expected, alternatives,
+                                         response_policy=ak.get("response_policy")))
+        return is_correct, alternatives
+    return answer_matches(user_answer, expected, alternatives,
+                          response_policy=ak.get("response_policy")), alternatives
+
+
 def grade_attempt(
     user_answers:    list[dict[str, Any]],
     answer_key:      list[dict[str, Any]],
@@ -477,28 +505,11 @@ def grade_attempt(
             continue
 
         expected = ak.get("answer") or ""
-        alternatives = ak.get("alternatives") or []
-        if ak.get("response_policy") is not None:
-            alternatives = policy_alternatives(ak["response_policy"], expected)
         trap_mechanisms = ak.get("trap_mechanisms") or []
 
         ua_row = user_by_q.get(q_num) or {}
         user_answer = ua_row.get("user_answer")
-        if ak.get("template_kind") == "keep_change":
-            raw = str(user_answer or "").strip()
-            action = ak.get("keep_change_action")
-            if action == "KEEP":
-                is_correct = raw.upper() == "KEEP"
-            else:
-                correction = re.fullmatch(r"CHANGE:\s*(\S[\s\S]*)", raw, re.IGNORECASE)
-                typed = correction.group(1).strip() if correction else ""
-                is_correct = (action == "CHANGE" and bool(typed)
-                              and normalize_answer(typed) != normalize_answer(ak.get("printed_value"))
-                              and answer_matches(typed, expected, alternatives,
-                                                 response_policy=ak.get("response_policy")))
-        else:
-            is_correct = answer_matches(user_answer, expected, alternatives,
-                                        response_policy=ak.get("response_policy"))
+        is_correct, alternatives = check_answer(ak, user_answer)
 
         per_question.append({
             "q_num":            q_num,

@@ -33,6 +33,7 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { assignmentAction, normalizeClassAssignment } from '@/lib/my-class-model.mjs';
 import {
   accessBannerView,
@@ -475,8 +476,8 @@ export function TodayV2({ accountId }: { accountId: string }) {
       await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner });
     } catch (caught) {
       if (accountRef.current !== owner) return;
-      const message = caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+      const message = learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       openingRef.current = null;
       setOpening(null);
     }

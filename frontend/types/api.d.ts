@@ -10069,6 +10069,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/attempts/{attempt_id}/questions/{q_num}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recheck Listening Review Answer
+         * @description LIS-REVIEW-RETRY-FIRST-1: re-mark one typed answer on the review page.
+         *
+         *     Read-only — the attempt, its score and grading_details never change. Same
+         *     gate as the review minus the admin bypass (owner-only; 409 not submitted;
+         *     403 sealed mock; 409 confidence pending); Black Eye, report-only and any
+         *     non-typed question are 422. Marks against the key the submit graded with
+         *     (frozen snapshot, else current rows + overrides), so an answer edited after
+         *     submit is re-marked on the new key. Returns only ``{q_num, correct}``.
+         */
+        post: operations["recheck_listening_review_answer_api_listening_tests_attempts__attempt_id__questions__q_num__recheck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/source-collections/blackeye-v5-upper/units/U1": {
         parameters: {
             query?: never;
@@ -22886,6 +22913,11 @@ export interface components {
             /** My Flagged Q Nums */
             my_flagged_q_nums?: number[];
             /**
+             * Retry Allowed
+             * @default false
+             */
+            retry_allowed: boolean;
+            /**
              * Programme Id
              * @default ielts
              */
@@ -23486,6 +23518,18 @@ export interface components {
             assisted: boolean;
             /** Href */
             href: string;
+        };
+        /** ListeningRecheckRequest */
+        ListeningRecheckRequest: {
+            /** User Answer */
+            user_answer: string;
+        };
+        /** ListeningRecheckResponse */
+        ListeningRecheckResponse: {
+            /** Q Num */
+            q_num: number;
+            /** Correct */
+            correct: boolean;
         };
         /** ListeningResumeCard */
         ListeningResumeCard: {
@@ -47485,6 +47529,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BlackEyeActivityReview"] | components["schemas"]["ListeningAttemptReviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recheck_listening_review_answer_api_listening_tests_attempts__attempt_id__questions__q_num__recheck_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+                q_num: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListeningRecheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningRecheckResponse"];
                 };
             };
             /** @description Validation Error */

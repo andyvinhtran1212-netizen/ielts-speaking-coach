@@ -674,14 +674,17 @@ def _build_vocabulary(sb, user_id: str) -> Dict[str, Any]:
 
 
 def _banded_tests_count(sb, table: str, user_id: str) -> int:
-    """Submitted tests that carry a band_estimate. Only full 40-question tests
-    get one (`band_for` in reading/listening_test_grader), so this is the
-    number of tests the Home card's band can honestly be based on."""
+    """Submitted self-practice tests (no mock sitting) that carry a
+    band_estimate. Only full 40-question tests get one (`band_for` in
+    reading/listening_test_grader), so this is the number of tests the Home
+    card's band can honestly be based on."""
     res = (
         sb.table(table)
         .select("id", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        # Mock-exam sittings share these tables; their bands stay off Home.
+        .is_("sitting_id", "null")
         .not_.is_("band_estimate", "null")
         .limit(1)
         .execute()
@@ -703,6 +706,7 @@ def _build_reading(sb, user_id: str) -> Dict[str, Any]:
         .select("submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
         .order("submitted_at", desc=True)
         .limit(1)
         .execute()
@@ -731,6 +735,7 @@ def _build_listening(sb, user_id: str) -> Dict[str, Any]:
         .select("submitted_at, band_estimate", count="exact")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        .is_("sitting_id", "null")   # never a (possibly sealed) mock sitting
         .order("submitted_at", desc=True)
         .limit(1)
         .execute()

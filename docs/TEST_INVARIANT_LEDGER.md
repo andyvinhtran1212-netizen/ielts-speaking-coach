@@ -1308,3 +1308,11 @@ Under `LISTENING-LIST-RETRY-1` (`D-331`), `frontend/app/(authed-listening)/liste
 | `frontend/tests/listening-tests-next-behavior.test.mjs:61`: `assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./)` | `frontend/tests/react/listening-list-retry.test.tsx` asserts the rendered alert text "Không tải được danh sách Full test. Vui lòng thử lại." without technical detail, and the loading `role="status"` text "Đang tải danh sách Full test…"; `frontend/tests/react/listening-w5b-behavior.test.tsx` asserts the same alert for the page-guard overflow case. |
 | `frontend/tests/listening-mini-test-next-behavior.test.mjs:33`: `assert.match(BEHAVIOR, /\[accountKey\]/)` | Same retry test, Mini test case. |
 | `frontend/tests/listening-mini-test-next-behavior.test.mjs:59`: `assert.match(BEHAVIOR, /Không tải được danh sách mini tests\. Vui lòng thử lại\./)` | Same retry test, Mini test case: alert "Không tải được danh sách Mini test. Vui lòng thử lại." and status "Đang tải danh sách Mini test…". |
+
+## Listening review gate moved into a shared helper — 2026-12-20 (LIS-REVIEW-RETRY-FIRST-1 / D-178 / backlog 140)
+
+`get_listening_test_attempt_review` now runs its owner/Black Eye/submitted/sealed/confidence gate through `_listening_review_gate` (via `run_in_threadpool`), which the new read-only recheck route reuses with `allow_admin=False`. The route source no longer names `_fetch_attempt_or_404` or `_mock_sealed`.
+
+| Retired source assertion | Replacement (behaviour) |
+|---|---|
+| `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_or_404" in lis and "_mock_sealed" in lis` for `get_listening_test_attempt_review` (the Reading half stays) | `backend/tests/test_listening_review_endpoint.py::test_map_signing_runs_only_after_existing_review_guards` (unchanged) calls the review route and asserts 401/404/409/403/409 for auth, owner, status, sealed and confidence; `backend/tests/test_listening_review_recheck.py` asserts the same gate on the recheck route (404 other user, no admin bypass, 409 not submitted, 403 sealed, 409 confidence, Black Eye 422/404). |
