@@ -453,6 +453,13 @@ def _is_valid_reading_option_list(opts: Any) -> bool:
     )
 
 
+def _reading_option_signature(opts: list[dict]) -> list[tuple[str, str]]:
+    return [
+        (normalize_answer(_as_str(opt.get("label")) or ""), _as_str(opt.get("text")) or "")
+        for opt in opts
+    ]
+
+
 def validate_reading_questions(questions: Any) -> list[dict]:
     """Validate the `questions` block (L1 comprehension Qs, L2 exercises, L3
     per-passage Qs all share this validator). Each item must follow the FLAT
@@ -589,7 +596,33 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                 if not bad_opt:
                     has_valid_options = True
         elif qtype not in _READING_CANONICAL_BINARY_ANSWERS:
-            if _is_valid_reading_option_list(opts):
+            in_active_summary = (
+                not has_summary_text
+                and active_summary is not None
+                and qtype == active_summary[0]
+                and isinstance(qn, int)
+                and not isinstance(qn, bool)
+                and qn in active_summary[2]
+                and (not q_instr or q_instr == active_summary[3])
+                and (not q_limit or q_limit == active_summary[4])
+            )
+            if in_active_summary:
+                # Flowing word-bank summaries render the lead question's bank
+                # for every `{{q_num}}` in the run (`FlowingCompletionRun`).
+                # Reject conflicting per-gap `options` and validate answers
+                # against the shared lead bank without clearing `active_summary`.
+                assert active_summary is not None
+                effective_opts = active_summary[1]
+                has_valid_options = True
+                if opts is not None and opts != [] and (
+                    not _is_valid_reading_option_list(opts)
+                    or _reading_option_signature(opts) != _reading_option_signature(effective_opts)
+                ):
+                    err(
+                        f"{label}: ô trống trong nhóm tóm tắt dùng chung kho từ "
+                        "của câu đầu; không khai 'options:' riêng khác với kho từ chung."
+                    )
+            elif _is_valid_reading_option_list(opts):
                 has_valid_options = True
                 if has_summary_text:
                     gap_qnums = {int(m.group(1)) for m in _SUMMARY_GAP_RE.finditer(summary_text)}
@@ -600,22 +633,6 @@ def validate_reading_questions(questions: Any) -> list[dict]:
                     )
                 else:
                     active_summary = None
-            elif (
-                (opts is None or opts == [])
-                and not has_summary_text
-                and active_summary is not None
-                and qtype == active_summary[0]
-                and isinstance(qn, int)
-                and not isinstance(qn, bool)
-                and qn in active_summary[2]
-                and (not q_instr or q_instr == active_summary[3])
-                and (not q_limit or q_limit == active_summary[4])
-            ):
-                # Flowing word-bank summaries store `options` only on the first
-                # question of the run (alongside `template.summary_text` with
-                # `{{N}}` markers); inherit that shared bank for subsequent gaps.
-                effective_opts = active_summary[1]
-                has_valid_options = True
             else:
                 active_summary = None
         else:

@@ -244,6 +244,53 @@ def test_flowing_summary_word_bank_validates_non_first_gap_answers_and_alternati
     assert validate_reading_questions([lead, gap_ok_1, gap_ok_2, trailing_free]) == []
 
 
+def test_flowing_summary_rejects_conflicting_per_gap_options_and_keeps_shared_bank():
+    lead = {
+        **_question("summary_completion", "C", options=_opts("A", "B", "C", "D"), q_num=27),
+        "prompt": "(see summary above)",
+        "template": {
+            "summary_text": "First {{27}} then {{28}} and {{29}}.",
+        },
+    }
+    gap_own_bank = {
+        **_question("summary_completion", "X", options=_opts("X", "Y"), q_num=28),
+        "prompt": "(see summary above)",
+    }
+    gap_after = {
+        **_question("summary_completion", "Z", q_num=29),
+        "prompt": "(see summary above)",
+    }
+
+    errors = validate_reading_questions([lead, gap_own_bank, gap_after])
+    assert len(errors) == 3
+    msgs = [e["message"] for e in errors]
+    assert "Câu hỏi #2" in msgs[0] and "kho từ chung" in msgs[0]
+    assert "Câu hỏi #2" in msgs[1] and "'X'" in msgs[1]
+    # active_summary must remain intact for Q29 after Q28's conflicting options.
+    assert "Câu hỏi #3" in msgs[2] and "'Z'" in msgs[2]
+
+    # Answer matching shared bank still fails when per-gap options conflict.
+    gap_conflict_only = {
+        **_question("summary_completion", "A", options=_opts("X", "Y"), q_num=28),
+        "prompt": "(see summary above)",
+    }
+    gap_ok_after = {
+        **_question("summary_completion", "D", q_num=29),
+        "prompt": "(see summary above)",
+    }
+    conflict_errors = validate_reading_questions([lead, gap_conflict_only, gap_ok_after])
+    assert len(conflict_errors) == 1
+    assert "Câu hỏi #2" in conflict_errors[0]["message"]
+    assert "kho từ chung" in conflict_errors[0]["message"]
+
+    # Repeating the exact same shared bank on a non-first gap is accepted cleanly.
+    gap_same_bank = {
+        **_question("summary_completion", "B", options=_opts("A", "B", "C", "D"), q_num=28),
+        "prompt": "(see summary above)",
+    }
+    assert validate_reading_questions([lead, gap_same_bank, gap_ok_after]) == []
+
+
 # ── Dry-run every Reading file across all 4 repo directories ───────────
 
 
