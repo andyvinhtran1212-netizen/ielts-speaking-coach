@@ -242,7 +242,10 @@ export function normalizeListeningReview(payload) {
   const selfCheckOnly = payload.score_mode === 'self_check_only' || (review.length > 0 && review.every((item) => item.self_check));
   // Report-only practice and historical attempts can retain per-question
   // grades without an aggregate score. Only an explicit null is scoreless.
-  if (!preview && ((!selfCheckOnly && payload.score !== null && score === null) || maxScore === null || maxScore < 0
+  // LIS-REVIEW-EMPTY-NOT-ERROR-1: a review with no question has nothing to
+  // check the score against; the workspace shows its empty state instead of
+  // failing on a stale aggregate (e.g. a seeded 8/0 sample attempt).
+  if (!preview && review.length > 0 && ((!selfCheckOnly && payload.score !== null && score === null) || maxScore === null || maxScore < 0
       || score < 0 || score > maxScore)) {
     throw new Error('invalid-listening-review-score');
   }
@@ -276,6 +279,26 @@ export function normalizeListeningReview(payload) {
     // LEARNERCORE-0063 FR-109: questions this caller already flagged (missing → none).
     myFlaggedQNums: flaggedQNums(payload),
   });
+}
+
+const DATA_MISMATCH_ERRORS = new Set([
+  'invalid-listening-review-score',
+  'invalid-listening-review-item',
+  'invalid-listening-review-section',
+]);
+
+/**
+ * LIS-REVIEW-EMPTY-NOT-ERROR-1: the message for a review whose stored grading
+ * data does not hold together, or null for every other failure (network,
+ * HTTP status, a missing payload, an unsubmitted attempt), which keeps its
+ * existing message. A learner is told to tell the teacher; staff get the
+ * neutral sentence.
+ */
+export function listeningReviewDataMismatchMessage(error, { staff = false } = {}) {
+  const code = error instanceof Error ? error.message : '';
+  if (!DATA_MISMATCH_ERRORS.has(code)) return null;
+  const base = 'Bài làm này có dữ liệu chấm chưa khớp nên chưa hiện được chữa bài.';
+  return staff ? base : `${base} Bạn báo giáo viên nhé.`;
 }
 
 export function listeningBandLabel(review) {
