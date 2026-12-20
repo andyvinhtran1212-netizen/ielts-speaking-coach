@@ -555,3 +555,82 @@ it('H108 (Repo Guard round 2): a lease request that SUCCEEDS after the room clos
   expect(api.patchWith).not.toHaveBeenCalled();
   expect(leaseCalls()).toBe(1);
 });
+
+it('Codex #4956155505: a 409 answer_conflict with stored_value "" retries once with base_value "" instead of looping', async () => {
+  const input = await openRoom();
+  // Simulate server holding a cleared answer `{ q_num: 1, user_answer: "" }` (`v_stored = ""` in mig 512)
+  // while the client initially believed question 1 was untouched (`base_value: null`).
+  api.patchWith.mockImplementation(async (_path: string, body: any) => {
+    if (body.base_value !== '') {
+      throw Object.assign(new Error('conflict'), {
+        status: 409,
+        detail: { reason: 'answer_conflict', stored_value: '' },
+      });
+    }
+    return { attempt_id: 'attempt-a' };
+  });
+
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ q_num: 1, user_answer: 'cat', base_value: null, lease_token: 'tok-1' });
+  expect(api.patchWith.mock.calls[1][1]).toMatchObject({ q_num: 1, user_answer: 'cat', base_value: '', lease_token: 'tok-1' });
+  expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
+});
+
+it('Codex #4956155505: saving, clearing to "", and typing again sends base_value "" and handles stored_value null conflict cleanly', async () => {
+  const input = await openRoom();
+  // 1. Save "dog" -> base_value: null
+  fireEvent.change(input, { target: { value: 'dog' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ user_answer: 'dog', base_value: null });
+
+  // 2. Clear to "" -> base_value: "dog"
+  fireEvent.change(input, { target: { value: '' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(2));
+  expect(api.patchWith.mock.calls[1][1]).toMatchObject({ user_answer: '', base_value: 'dog' });
+
+  // 3. Type "cat" -> ackedRef preserved "", so first PATCH immediately sends base_value: ""!
+  //    Also verify that if an endpoint ever reports stored_value: null, it retries once with base_value: null.
+  api.patchWith.mockImplementationOnce(async (_path: string, body: any) => {
+    expect(body.base_value).toBe('');
+    throw Object.assign(new Error('conflict'), {
+      status: 409,
+      detail: { reason: 'answer_conflict', stored_value: null },
+    });
+  });
+  fireEvent.change(input, { target: { value: 'cat' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(4));
+  expect(api.patchWith.mock.calls[2][1]).toMatchObject({ user_answer: 'cat', base_value: '' });
+  expect(api.patchWith.mock.calls[3][1]).toMatchObject({ user_answer: 'cat', base_value: null });
+  expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
+});
+
+it('Codex #4956155505: resuming an attempt whose server answers include a cleared "" row keeps UI blank and sends base_value ""', async () => {
+  const attemptWithClearedRow = () => ({
+    attempt_id: 'attempt-a',
+    started_at: new Date().toISOString(),
+    answers: [{ q_num: 1, user_answer: '' }],
+    renderer_affinity: 'next',
+    attempt_purpose: 'practice',
+    write_guarded: true,
+  });
+  api.getWith.mockImplementation(async (path: string) => (
+    path.includes('/in-progress') ? { attempt: attemptWithClearedRow() }
+      : path.endsWith('/review-flags') ? { attempt_id: 'attempt-a', protocol: 'question-cas-v1', review_flags: [] }
+        : { attempt_id: 'attempt-a', status: 'in_progress' }
+  ));
+  api.get.mockImplementation(async (path: string) => (
+    path.includes('/in-progress') ? { attempt: attemptWithClearedRow() } : listening
+  ));
+
+  const input = await openRoom() as HTMLInputElement;
+  expect(input.value).toBe('');
+  fireEvent.change(input, { target: { value: 'fresh' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+  await waitFor(() => expect(api.patchWith).toHaveBeenCalledTimes(1));
+  expect(api.patchWith.mock.calls[0][1]).toMatchObject({ q_num: 1, user_answer: 'fresh', base_value: '', lease_token: 'tok-1' });
+});

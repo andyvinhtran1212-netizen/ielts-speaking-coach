@@ -681,7 +681,8 @@ export function QuizPlayer() {
   const visibleReviews = wrongOnly ? reviewRows.filter((row) => row.wrongCount > 0) : reviewRows;
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
   const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
-  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, scopeRef.current?.accountId || user?.id || '');
+  const liveVocabOwnerKey = status === 'signed-in' && user?.id ? user.id : null;
+  const legacyVocabBank = useReviewVocabBank(drill === false && hasWordCards, liveVocabOwnerKey);
   const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
 
   if (!requestKey || !fresh || status === 'initial-loading' || drill === null) return <QuizPlayerLoading />;
@@ -698,6 +699,7 @@ export function QuizPlayer() {
       <QuizRoom
         phase={phase}
         ownerKey={scopeRef.current?.accountId || user?.id || ''}
+        vocabOwnerKey={liveVocabOwnerKey}
         sessionKey={sessionIdRef.current || `quiz:${querySource}`}
         message={message}
         retryable={retryable}

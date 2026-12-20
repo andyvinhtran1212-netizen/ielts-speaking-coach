@@ -21,6 +21,7 @@ import {
   LISTENING_ABANDONED_MESSAGE,
   LISTENING_NOTHING_SAVED_CHECK_MS,
   listeningAnswersFromRows,
+  listeningStoredValuesFromRows,
   listeningDictationHref,
   listeningInlineTokens,
   listeningInstructionParts,
@@ -684,7 +685,7 @@ export function ListeningTestSession() {
   const examRoomRef = useRef(examRoom);
   examRoomRef.current = examRoom;
   const ackedRef = useRef<Map<number, string>>(new Map());
-  const replayRef = useRef<Array<{ q: string; value: string; server: string }>>([]);
+  const replayRef = useRef<Array<{ q: string; value: string; server: string | null }>>([]);
   const ackedForRef = useRef<string | null>(null);
   const canWriteRef = useRef(true);
   const nonRoomCanEditRef = useRef(true);
@@ -940,6 +941,7 @@ export function ListeningTestSession() {
     // 404 is "legacy" only for an attempt the server never marked guarded.
     if ((notFound || !token) && (target.write_guarded || canonical.write_guarded)) throw new Error('lease-unavailable-for-guarded-attempt');
     const stored = listeningAnswersFromRows(canonical.answers);
+    const canonicalStored = listeningStoredValuesFromRows(canonical.answers);
     if (stored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
     const copy: any = readLocalCopy(storage, scope);
     if (!token) {
@@ -953,7 +955,7 @@ export function ListeningTestSession() {
       });
       if (plan.drop.length) removeAckedFromCopy(storage, { ...scope, entries: plan.drop });
       const resend = plan.resend.filter((entry) => typeof entry.value === 'string') as Array<{ q: string; value: string }>;
-      replayRef.current = resend.map(({ q, value }) => ({ q, value, server: restored.get(Number(q)) || '' }));
+      replayRef.current = resend.map(({ q, value }) => ({ q, value, server: restored.get(Number(q)) ?? null }));
       for (const { q, value } of resend) { if (value) restored.set(Number(q), value); else restored.delete(Number(q)); }
       return;
     }
@@ -972,7 +974,7 @@ export function ListeningTestSession() {
         if (value !== (base ?? '')) pending[String(q)] = { value, baseValue: base };
       }
     }
-    const plan = planLeaseReplay(pending, stored);
+    const plan = planLeaseReplay(pending, canonicalStored);
     if (plan.drop.length) removeAckedFromCopy(storage, { ...scope, entries: plan.drop });
     const shown = new Map(stored);
     for (const item of plan.send) { if (item.value) shown.set(item.q, item.value); else shown.delete(item.q); }
@@ -984,8 +986,8 @@ export function ListeningTestSession() {
       list = addDivergence(list, item);
     }
     setDivergenceList(list);
-    replayRef.current = plan.send.map(({ q, value, base }) => ({ q: String(q), value, server: base ?? '' }));
-    ackedSeedRef.current = new Map(stored);
+    replayRef.current = plan.send.map(({ q, value, base }) => ({ q: String(q), value, server: base ?? null }));
+    ackedSeedRef.current = new Map(canonicalStored);
     restored.clear(); for (const [q, value] of shown) restored.set(q, value);
   }, [leaseRequest, params, resumePath, setDivergenceList, user?.id]);
 
@@ -1043,8 +1045,13 @@ export function ListeningTestSession() {
         const verdict = classifyLeaseError(caught);
         if (verdict.kind === 'expired') { await renewLease(); continue; }
         if (verdict.kind === 'conflict') {
-          // Only a blank stored value may be overwritten without asking.
-          if (conflictIsHarmless(verdict.stored)) { ackedRef.current.delete(qNum); continue; }
+          // Only a blank stored value (null or "") may be overwritten without asking;
+          // record the exact blank form the server reported so the retry's base_value matches.
+          if (conflictIsHarmless(verdict.stored) && verdict.stored !== body.base_value) {
+            if (typeof verdict.stored === 'string') ackedRef.current.set(qNum, verdict.stored);
+            else ackedRef.current.delete(qNum);
+            continue;
+          }
           if (!divergenceBaseRef.current.has(qNum)) divergenceBaseRef.current.set(qNum, body.base_value ?? null);
           // The learner may have typed on while this request was in flight: the choice
           // carries the text the input shows now (a cleared input stays blank), not the request's.
@@ -1069,7 +1076,7 @@ export function ListeningTestSession() {
     })();
     if (!request || !attempt) return request;
     return request.then((reply: any) => {
-      if (value) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum);
+      if (value || leaseRef.current.guarded) ackedRef.current.set(qNum, value); else ackedRef.current.delete(qNum);
       setLastSavedAt(new Date());
       if (user?.id) removeAckedFromCopy(roomStorage(), { surface: 'listening', ownerKey: user.id, attemptKey: attempt.attempt_id, entries: [{ q: qNum, value }] });
       return reply;
@@ -1201,7 +1208,12 @@ export function ListeningTestSession() {
       // FR-014 `baseValue`: what the server holds for this attempt right now.
       ackedForRef.current = attempt.attempt_id;
       const acked = ackedSeedRef.current ? new Map(ackedSeedRef.current) : new Map(answersRef.current);
-      if (!ackedSeedRef.current) for (const { q, server } of replayRef.current) { if (server) acked.set(Number(q), server); else acked.delete(Number(q)); }
+      if (!ackedSeedRef.current) {
+        for (const { q, server } of replayRef.current) {
+          if (typeof server === 'string') acked.set(Number(q), server);
+          else acked.delete(Number(q));
+        }
+      }
       ackedRef.current = acked;
       for (const { q, value } of replayRef.current) coordinator.update(Number(q), value);
       replayRef.current = [];
@@ -2013,7 +2025,7 @@ export function ListeningTestSession() {
     const action = resolveDivergence({ ...open, pending: mine }, choice);
     setDivergenceList(removeDivergence(divergencesRef.current, q));
     divergenceBaseRef.current.delete(q);
-    if (open.stored) ackedRef.current.set(q, open.stored); else ackedRef.current.delete(q);
+    if (typeof open.stored === 'string') ackedRef.current.set(q, open.stored); else ackedRef.current.delete(q);
     if (action.action === 'discard') {
       const next = new Map(answersRef.current);
       if (action.value) next.set(q, action.value); else next.delete(q);
@@ -2033,8 +2045,9 @@ export function ListeningTestSession() {
     if (!canonical || canonical.attempt_id !== attempt.attempt_id) return;
     clockOffsetMsRef.current = clockOffsetMs(canonical.server_now, sentAt, receivedAt, clockOffsetMsRef.current);
     const restored = listeningAnswersFromRows(canonical.answers);
+    const canonicalStored = listeningStoredValuesFromRows(canonical.answers);
     if (restored.size > 0) { serverHasOneRef.current = true; setNothingSavedVisible(false); }
-    ackedRef.current = new Map(restored);
+    ackedRef.current = leaseRef.current.guarded ? new Map(canonicalStored) : new Map(restored);
     answersRef.current = restored;
     setAnswers(new Map(restored));
     coordinatorRef.current?.seed?.(restored);

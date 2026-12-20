@@ -230,6 +230,20 @@
     return pending;
   }
 
+  function _sessionOwnerFromResult(currentResult) {
+    var currentSession = currentResult && currentResult.data && currentResult.data.session;
+    return currentSession && currentSession.access_token && currentSession.user ? currentSession.user.id : null;
+  }
+
+  function _throwIfAborted(signal) {
+    if (signal && signal.aborted) {
+      if (signal.reason !== undefined) throw signal.reason;
+      var abortErr = new Error('Aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+  }
+
   async function _apiRequest(method, path, body, isFormData, extraHeaders, opts) {
     // Đường `keepalive` KHÔNG ĐƯỢC `await` trước khi gọi `fetch`.
     //
@@ -261,7 +275,7 @@
     if (opts && opts.assertSessionOwner) {
       // Bind owner and credential to one snapshot, immediately before dispatch.
       var sessionResult = _sb ? await _sb.auth.getSession() : null;
-      var session = sessionResult && sessionResult.data.session;
+      var session = sessionResult && sessionResult.data && sessionResult.data.session;
       opts.assertSessionOwner(session && session.access_token && session.user ? session.user.id : null);
       token = session.access_token;
     } else {
@@ -335,27 +349,34 @@
       var displaced = await _displacedDetail(response);
       // Re-check after awaiting the 401 body so a cancellation fired while
       // parsing cannot announce session_displaced or redirect.
-      if (signal && signal.aborted) {
-        if (signal.reason !== undefined) throw signal.reason;
-        var abortErr = new Error('Aborted');
-        abortErr.name = 'AbortError';
-        throw abortErr;
+      _throwIfAborted(signal);
+      if (opts && opts.assertSessionOwner) {
+        // Re-verify session ownership and abort state synchronously in the same
+        // continuation right before emitting 401 side effects so a stale
+        // response from an earlier account cannot displace/redirect the active one.
+        var currentResult401 = (_sb && _sb.auth && typeof _sb.auth.getSession === 'function')
+          ? await _sb.auth.getSession()
+          : null;
+        _throwIfAborted(signal);
+        if (typeof opts.assertSessionOwner === 'function') {
+          opts.assertSessionOwner(_sessionOwnerFromResult(currentResult401));
+        }
       }
       if (displaced) {
         _announceDisplaced(displaced);
-        return null;
+      } else {
+        // The canonical login entry lives at the site root (/login). The
+        // previous _appRoot+'login.html' build
+        // resolved correctly for /pages/X.html but broke for any deeper
+        // path (e.g. /pages/admin/listening/X.html → 404). Use an
+        // absolute path so redirect works from any depth.
+        // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
+        // claims the announcement (saves the draft, opens the dialog that returns
+        // here after sign-in); an unclaimed one keeps the old redirect.
+        if (!_announceExpired()) window.location.href = '/login';
       }
-      // The canonical login entry lives at the site root (/login). The
-      // previous _appRoot+'login.html' build
-      // resolved correctly for /pages/X.html but broke for any deeper
-      // path (e.g. /pages/admin/listening/X.html → 404). Use an
-      // absolute path so redirect works from any depth.
-      // PUBLICSITE-0059 FR-018: the token ran out. A page with the learner shell
-      // claims the announcement (saves the draft, opens the dialog that returns
-      // here after sign-in); an unclaimed one keeps the old redirect.
-      if (!_announceExpired()) window.location.href = '/login';
-      // Callers awaiting a bodyless write can distinguish the redirect from
-      // its successful 204. Preserve the legacy return for other callers.
+      // Callers awaiting a bodyless write can distinguish the redirect/notice
+      // from its successful 204. Preserve the legacy return for other callers.
       if (!(opts && opts.rejectUnauthorized)) return null;
     }
 
@@ -400,18 +421,26 @@
         try { window.dispatchEvent(new CustomEvent('aver:maintenance')); } catch (_) {}
       }
       if (response.status === 403 && !(opts && opts.noRedirect) && !(signal && signal.aborted)) {
-        if (code === 'mfa_required') _toAdminMfa();
-        else if (detail === 'Tài khoản chưa được kích hoạt') _announceInactive();
-        else if (isObj && detail.error_code === 'account_deletion_pending') _toDeletionPending();
-        else if (code === 'step_up_required' && fields.reason !== 'new_factor_cooloff'
-                 && !(opts && (opts.keepalive || opts._stepUpResent))) {
-          // FR-020: the server refused before any change, so after a fresh
-          // TOTP the SAME request is sent once more with the new token — and
-          // never a second time: a repeated refusal is thrown to the caller.
-          // Amendment 2 (FR-020a): a cool-off refusal (a factor added or
-          // changed under 24 h ago) is not cured by a fresh code, so it gets
-          // no prompt and no resend; the caller shows detail.message (the wait).
-          if (await _requestStepUp(fields)) {
+        var isMfa = code === 'mfa_required';
+        var isInactive = detail === 'Tài khoản chưa được kích hoạt';
+        var isDeletionPending = !!(isObj && detail.error_code === 'account_deletion_pending');
+        var isStepUp = code === 'step_up_required' && fields.reason !== 'new_factor_cooloff'
+          && !(opts && (opts.keepalive || opts._stepUpResent));
+        if (isMfa || isInactive || isDeletionPending || isStepUp) {
+          if (opts && opts.assertSessionOwner) {
+            var currentResult403 = (_sb && _sb.auth && typeof _sb.auth.getSession === 'function')
+              ? await _sb.auth.getSession()
+              : null;
+            _throwIfAborted(signal);
+            if (typeof opts.assertSessionOwner === 'function') {
+              opts.assertSessionOwner(_sessionOwnerFromResult(currentResult403));
+            }
+          }
+          if (isMfa) _toAdminMfa();
+          else if (isInactive) _announceInactive();
+          else if (isDeletionPending) _toDeletionPending();
+          else if (await _requestStepUp(fields)) {
+            _throwIfAborted(signal);
             var resendOpts = {};
             if (opts) { for (var optKey in opts) resendOpts[optKey] = opts[optKey]; }
             resendOpts._stepUpResent = true;
