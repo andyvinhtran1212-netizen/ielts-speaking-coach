@@ -18,6 +18,7 @@ import {
   listeningReviewAnswerState,
   listeningReviewBackTarget,
   listeningReviewClipClock,
+  listeningReviewDataMismatchMessage,
   listeningReviewMatchesFilter,
   listeningReviewNearMiss,
   listeningReviewParams,
@@ -551,7 +552,9 @@ export function ListeningReviewWorkspace() {
         if (code === 404) { setPhase('empty'); return; }
         if (code === 409) setError('Bài làm này chưa nộp — chưa có chữa bài. Hãy hoàn thành và nộp bài trước.');
         else if (code === 403) setError('Bài làm này không thuộc tài khoản của bạn hoặc kết quả vẫn đang chờ duyệt.');
-        else setError('Không tải được chữa bài. Vui lòng thử lại.');
+        else setError(listeningReviewDataMismatchMessage(caught, {
+          staff: Boolean(params.adminTestId) || params.from === 'admin',
+        }) || 'Không tải được chữa bài. Vui lòng thử lại.');
         setPhase('error');
       }
     })();
