@@ -23,6 +23,7 @@ from services.length_warning import LENGTH_SOFT_WARNING_THRESHOLDS_SECONDS
 from services.phoneme_ref import PHONEME_REF
 from services.question_visibility import redact_questions, should_reveal
 from services.retention import DEFAULT_WINDOW, ContentWindow, content_purge_cutoff
+from services.transcript_reliability import MAX_PLAUSIBLE_WPS
 
 WINDOW_DAYS = 30
 PACE_LOOKBACK_DAYS = 60
@@ -316,6 +317,10 @@ def _valid_wpm(raw_wpm: Any) -> float | None:
         return None
     value = float(raw_wpm)
     if not math.isfinite(value) or value < 0:
+        return None
+    # Mark cũ có thể mang số vô lý (thời lượng hỏng) từ trước khi
+    # words_per_minute có trần: loại khỏi thống kê nhịp nói.
+    if value > MAX_PLAUSIBLE_WPS * 60:
         return None
     return value
 
