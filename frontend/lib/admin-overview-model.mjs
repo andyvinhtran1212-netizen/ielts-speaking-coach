@@ -224,3 +224,91 @@ export function normalizeTrendsPayload(value) {
     tokens: normalizeSeries(series.tokens),
   };
 }
+
+export function normalizeBackend5xx24h(statsPayload) {
+  const raw = statsPayload && typeof statsPayload === 'object' ? statsPayload : null;
+  const block = raw && raw.backend_5xx_24h && typeof raw.backend_5xx_24h === 'object'
+    ? raw.backend_5xx_24h
+    : null;
+  if (!block || block.lookup_failed === true) {
+    return {
+      routesAffected: null,
+      severity: 'none',
+      topRoutes: [],
+      truncated: false,
+      lookupFailed: true,
+    };
+  }
+  const severity = block.severity === 'danger'
+    ? 'danger'
+    : block.severity === 'warning'
+      ? 'warning'
+      : 'none';
+  const topRoutes = Array.isArray(block.top_routes)
+    ? block.top_routes
+        .filter((item) => item && typeof item === 'object' && typeof item.url === 'string' && item.url.trim())
+        .map((item) => ({
+          url: item.url.trim(),
+          errorCode: typeof item.error_code === 'string' && item.error_code.trim()
+            ? item.error_code.trim()
+            : 'unhandled',
+          statusCode: finiteNumber(item.status_code),
+          isLearner: item.is_learner !== false,
+          rows: finiteNumber(item.rows) ?? 0,
+          minutes: finiteNumber(item.minutes) ?? 0,
+          firstAt: typeof item.first_at === 'string' ? item.first_at : null,
+          lastAt: typeof item.last_at === 'string' ? item.last_at : null,
+        }))
+    : [];
+  return {
+    routesAffected: finiteNumber(block.routes_affected) ?? 0,
+    severity,
+    topRoutes,
+    truncated: block.truncated === true,
+    lookupFailed: false,
+  };
+}
+
+function truncateErrorCode(code, maxLength = 24) {
+  const text = typeof code === 'string' && code.trim() ? code.trim() : 'unhandled';
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+export function formatBackend5xxCard(backend5xx, locale = 'vi-VN') {
+  if (!backend5xx) {
+    return {
+      countText: '—',
+      subText: 'Đang kiểm tra route máy chủ…',
+      tone: 'none',
+      lookupFailed: false,
+    };
+  }
+  if (backend5xx.lookupFailed) {
+    return {
+      countText: 'Không đọc được',
+      subText: 'Chưa kiểm tra được error_logs',
+      tone: 'warning',
+      lookupFailed: true,
+    };
+  }
+  const count = finiteNumber(backend5xx.routesAffected) ?? 0;
+  if (count === 0 || !Array.isArray(backend5xx.topRoutes) || backend5xx.topRoutes.length === 0) {
+    return {
+      countText: formatInteger(count, locale),
+      subText: 'Không có route lỗi 5xx',
+      tone: backend5xx.severity || 'none',
+      lookupFailed: false,
+    };
+  }
+  const top = backend5xx.topRoutes[0];
+  const codePart = top.statusCode != null
+    ? `${top.statusCode} ${truncateErrorCode(top.errorCode)}`
+    : truncateErrorCode(top.errorCode);
+  const truncSuffix = backend5xx.truncated ? ' · ≥5.000 lần' : '';
+  return {
+    countText: formatInteger(count, locale),
+    subText: `${top.url} · ${formatInteger(top.minutes, locale)} phút · ${codePart}${truncSuffix}`,
+    tone: backend5xx.severity || 'none',
+    lookupFailed: false,
+  };
+}

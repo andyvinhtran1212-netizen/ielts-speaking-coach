@@ -37120,6 +37120,8 @@ export interface operations {
         parameters: {
             query?: {
                 source?: ("errors" | "grading" | "feedback") | null;
+                origin?: ("backend" | "frontend") | null;
+                level?: ("error" | "warning" | "info") | null;
                 status?: "open" | "new" | "in_review" | "resolved" | "ignored" | "all";
                 sort?: "learners" | "last" | "count";
                 page?: number;
