@@ -30,6 +30,7 @@ import {
 } from '@/lib/account-data-model.mjs';
 import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
 import { orderHref } from '@/lib/commerce-model.mjs';
+import { courseLabel } from '@/lib/course-label.mjs';
 
 import styles from './account-data.module.css';
 
@@ -314,7 +315,7 @@ export function DeleteAccountZone({ email, role }: { email: string | null; role:
           </Notice>
           {purchases.courses.map((c) => (
             <Notice key={`course-${c.title}-${c.until}`} kind="warning" live="none">
-              Bạn đang có khoá {c.title} còn hạn tới {c.until}. Xoá tài khoản thì mất quyền học khoá này.
+              Bạn đang có {courseLabel(c.title)} còn hạn tới {c.until}. Xoá tài khoản thì mất quyền học khoá này.
             </Notice>
           ))}
           {purchases.orders.map((o) => (
