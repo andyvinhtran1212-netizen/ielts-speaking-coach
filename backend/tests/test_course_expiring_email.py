@@ -280,11 +280,11 @@ def _payload(mark="7d", credits_expire_at=None):
 
 def test_7d_letter_names_the_end_time_and_the_re_enrol_link(site):
     email = le.render("course_expiring", _payload(), USER)
-    assert email.subject == "Writing online còn dưới 7 ngày nữa là hết hạn học"
+    assert email.subject == "Khoá Writing online còn dưới 7 ngày nữa là hết hạn học"
     assert "Học được tới: 21:00, 24/12/2026" in email.text
-    assert "Writing online trên tài khoản của bạn còn dưới 7 ngày nữa là hết hạn." in email.text
+    assert "Khoá Writing online trên tài khoản của bạn còn dưới 7 ngày nữa là hết hạn." in email.text
     assert "Muốn học tiếp sau thời điểm này: đăng ký lại tại https://www.averlearning.com/courses/writing-online" in email.text
-    assert "Bạn nhận thư này vì tài khoản của bạn đang học Writing online." in email.text
+    assert "Bạn nhận thư này vì tài khoản của bạn đang học khoá Writing online." in email.text
     assert "Lượt chấm AI" not in email.text
     assert "minhanh@example.com" not in email.text and "@" not in email.text
     assert not FORBIDDEN.search(email.subject + "\n" + email.text)
@@ -437,3 +437,13 @@ def test_no_credits_line_once_the_credits_end_has_passed(site):
     email = le.render("course_expiring", _payload(credits_expire_at=past), USER)
     assert "Lượt chấm AI" not in email.text
     assert "Học được tới: 21:00, 24/12/2026" in email.text
+
+
+def test_a_title_that_already_says_khoa_is_not_doubled(site):
+    # COURSE-LABEL-NO-DOUBLE-1 (D-362): the title already starts with "Khoá".
+    payload = {**_payload(), "product_title": "Khoá Writing online"}
+    email = le.render("course_expiring", payload, USER)
+    assert email.subject == "Khoá Writing online còn dưới 7 ngày nữa là hết hạn học"
+    assert "Khoá Writing online trên tài khoản của bạn" in email.text
+    assert "đang học Khoá Writing online." in email.text
+    assert "khoá khoá" not in (email.subject + email.text).lower()

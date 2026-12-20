@@ -15,6 +15,7 @@ import { fetchPreviewLearnerHref } from '@/lib/commerce-client';
 import { courseRowLabel, enrollHref, formatVnd } from '@/lib/commerce-model.mjs';
 import type { CourseDetail, PreviewLesson } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
+import { stageHeading } from '@/lib/course-label.mjs';
 import { renderLessonBody } from '@/lib/lesson-body';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 
@@ -50,9 +51,8 @@ export function PreviewPage({
   }, [accountId, slug, lessonCode]);
 
   const { video } = lesson;
-  const stage = lesson.stage.title
-    ? `${lesson.stage.stage_no ? `Chặng ${lesson.stage.stage_no} · ` : ''}${lesson.stage.title}`
-    : null;
+  // A stage without a title shows no stage line (unchanged).
+  const stage = lesson.stage.title?.trim() ? stageHeading(lesson.stage.stage_no, lesson.stage.title) : null;
   const courseCrumbLabel = course?.title?.trim() ? course.title.trim() : 'Khoá học này';
   const isGuest = status === 'signed-out';
   const courseOpen = course?.status === 'open';

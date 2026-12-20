@@ -18,6 +18,7 @@ import {
   type RevocableEntitlement,
 } from '@/lib/admin-learner-entitlements';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
+import { courseLabel } from '@/lib/course-label.mjs';
 import {
   ROLE_OPTIONS,
   TAB_PENDING,
@@ -260,7 +261,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           onRevoked={async () => {
             if (userRef.current !== revoking.userId) return;
             setAccessTick((n) => n + 1);
-            await onChanged({ kind: 'success', text: `Đã thu hồi quyền khoá ${revoking.title} của ${name}.` });
+            await onChanged({ kind: 'success', text: `Đã thu hồi quyền ${courseLabel(revoking.title)} của ${name}.` });
           }}
         />
       ) : null}

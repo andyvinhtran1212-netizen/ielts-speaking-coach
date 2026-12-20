@@ -1,8 +1,8 @@
-Subject: {product_title} {time_left} nữa là hết hạn học
+Subject: {course_label_cap} {time_left} nữa là hết hạn học
 
 {greeting}
 
-{product_title} trên tài khoản của bạn {time_left} nữa là hết hạn.
+{course_label_cap} trên tài khoản của bạn {time_left} nữa là hết hạn.
 
 Học được tới: {expires_at}
 {credits_expiry_line}
@@ -10,4 +10,4 @@ Sau thời điểm này khoá đóng trên tài khoản của bạn.
 {renew_line}{reply_line}
 Aver Learning
 
-Bạn nhận thư này vì tài khoản của bạn đang học {product_title}.
+Bạn nhận thư này vì tài khoản của bạn đang học {course_label}.
