@@ -1,0 +1,4 @@
+{
+  "_comment": "COURSE-EXPIRING-RENEW-LINE-1 (D-378): Andy's approved extension rule (D-367 line 1, 20/12). One wording for the /help answer gia-han-co-ly-do (frontend/lib/help-faq.mjs) and the course_expiring letter (backend/services/learner_email.py EXTENSION_POLICY). Checked by frontend/tests/extension-policy-parity.test.mjs and backend/tests/test_course_expiring_email.py.",
+  "text": "Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày."
+}

@@ -96,7 +96,7 @@ export type StudentOption = {
   cohort_lookup_failed: boolean;
 };
 
-export type Banner = null | { kind: 'success' | 'error'; text: string };
+export type Banner = null | { kind: 'success' | 'warning' | 'error'; text: string };
 export type DetailTab = 'roster' | 'progress' | 'lessons' | 'homework';
 
 export type RepeatErrorStudent = {

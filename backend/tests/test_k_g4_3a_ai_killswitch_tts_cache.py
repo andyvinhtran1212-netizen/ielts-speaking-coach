@@ -676,12 +676,12 @@ def test_full_pronunciation_repeat_returns_cached_result_without_calling_azure(m
     assert second["samples"]["part1"]["words"][0]["word"] == "hello"
 
 
-def test_full_pronunciation_cache_excludes_mismatched_inline_rows_and_recovers_session_bands(monkeypatch):
+def test_full_pronunciation_reuses_graded_answers_and_recovers_session_bands(monkeypatch):
     monkeypatch.delenv("AI_KILL_SWITCH", raising=False)
     fb = json.dumps({"band_fc": 6.0, "band_lr": 6.0, "band_gra": 6.0, "band_p": 6.0})
     state = {
         "writes": [],
-        "sessions": [{"id": SESSION_ID, "user_id": USER_ID, "mode": "test_full", "status": "completed", "class_assignment_item_id": None, "overall_band": 6.0, "band_p": 6.0}],
+        "sessions": [{"id": SESSION_ID, "user_id": USER_ID, "mode": "test_full", "status": "completed", "class_assignment_item_id": None, "overall_band": 6.0, "band_p": 8.0}],
         "questions": [{"id": "q1", "part": 1}, {"id": "q2", "part": 2}, {"id": "q3", "part": 3}],
         "responses": [
             # Part 1: inline completed on full recording matches Full Test Part 1 (no segment cut).
@@ -694,7 +694,8 @@ def test_full_pronunciation_cache_excludes_mismatched_inline_rows_and_recovers_s
                 "pronunciation_sample_scope": "full", "pronunciation_sample_start_s": None, "pronunciation_sample_end_s": None,
                 "pronunciation_payload": json.dumps({"NBest": [{"PronScore": 78.0, "FluencyScore": 78.0, "AccuracyScore": 78.0, "CompletenessScore": 78.0, "Words": []}]}),
             },
-            # Part 2: inline completed on 41–71s (NOT Full Test 10–45s!) -> MUST NOT reuse or mislabel as 10–45s.
+            # Part 2: graded on 41–71s (not the Full Test 10–45s window) -> reused (SPK-FULLTEST-PRON-REUSE-1),
+            # reporting the 41–71s window it was really assessed on, never 10–45s.
             {
                 "id": "r2", "session_id": SESSION_ID, "question_id": "q2",
                 "audio_storage_path": "p/2.webm", "audio_url": None, "duration_seconds": 90.0,
@@ -704,7 +705,7 @@ def test_full_pronunciation_cache_excludes_mismatched_inline_rows_and_recovers_s
                 "pronunciation_sample_scope": "segment", "pronunciation_sample_start_s": 41.0, "pronunciation_sample_end_s": 71.0,
                 "pronunciation_payload": json.dumps({"NBest": [{"PronScore": 55.0, "FluencyScore": 55.0, "AccuracyScore": 55.0, "CompletenessScore": 55.0, "Words": []}]}),
             },
-            # Part 3: inline completed without scope / sample_meta -> MUST NOT reuse with guessed boundaries.
+            # Part 3: graded without a recorded scope -> reused with no guessed boundaries.
             {
                 "id": "r3", "session_id": SESSION_ID, "question_id": "q3",
                 "audio_storage_path": "p/3.webm", "audio_url": None, "duration_seconds": 22.0,
@@ -721,11 +722,7 @@ def test_full_pronunciation_cache_excludes_mismatched_inline_rows_and_recovers_s
 
     async def _assess(**kwargs):
         azure_calls.append(kwargs["usage_resource_id"])
-        return {
-            "pronunciation_score": 86.0, "fluency_score": 85.0, "accuracy_score": 87.0,
-            "completeness_score": 86.0, "prosody_score": 84.0, "short_summary": [], "words": [],
-            "raw_payload": {"NBest": [{"PronScore": 86.0, "FluencyScore": 85.0, "AccuracyScore": 87.0, "CompletenessScore": 86.0, "Words": []}]},
-        }
+        raise AssertionError("every Part already has a graded answer: 0 Azure calls expected")
 
     band_attempts = {"count": 0}
 
@@ -743,48 +740,43 @@ def test_full_pronunciation_cache_excludes_mismatched_inline_rows_and_recovers_s
     monkeypatch.setattr(pron_router, "supabase_admin", _MemPronDB(state))
     monkeypatch.setattr(pron_router, "get_supabase_user", AsyncMock(return_value={"id": USER_ID}))
     monkeypatch.setattr(pron_router, "require_speaking_entitlement", lambda *_a: None)
-    monkeypatch.setattr(pron_router, "_download_audio_bytes", AsyncMock(return_value=(b"audio", "audio/webm")))
+    monkeypatch.setattr(pron_router, "_download_audio_bytes", AsyncMock(side_effect=AssertionError("must not download")))
     monkeypatch.setattr(pron_router, "extract_audio_segment", lambda *_a: b"trimmed-wav")
     monkeypatch.setattr(pron_router.azure_pronunciation, "assess_pronunciation", _assess)
     monkeypatch.setattr(pron_router, "update_session_bands", _flaky_update_bands)
 
-    # Under AI_KILL_SWITCH=on, incompatible inline r2 (41-71s) and unverified r3 must NOT masquerade as Full Test caches -> 503.
+    # Contract change (SPK-FULLTEST-PRON-REUSE-1, D-391): whole-test P now comes from the
+    # answers' own graded pronunciation, so even AI_KILL_SWITCH=on serves it (no 503, 0 Azure).
+    # update_session_bands fails non-fatally on attempt 1, leaving sessions.band_p stale.
     monkeypatch.setenv("AI_KILL_SWITCH", "on")
-    with pytest.raises(HTTPException) as ei:
-        _run(pron_router.assess_full_test_pronunciation(SESSION_ID, authorization="Bearer t"))
-    _assert_paused_503(ei.value, expect_work_saved=False)
-    assert azure_calls == []
-    monkeypatch.delenv("AI_KILL_SWITCH", raising=False)
-
-    # First call: r1 matches inline 'full' (cached with real None start/end); r2 (41-71s != 10-45s) & r3 (unknown) run Azure.
-    # update_session_bands fails non-fatally on attempt 1, leaving sessions.band_p=6.0 stale.
     first = _run(pron_router.assess_full_test_pronunciation(SESSION_ID, authorization="Bearer t"))
-    assert azure_calls == ["r2", "r3"]
+    assert azure_calls == []
+    assert {k: v["response_id"] for k, v in first["samples"].items()} == {"part1": "r1", "part2": "r2", "part3": "r3"}
     assert first["samples"]["part1"]["audio_start_s"] is None
     assert first["samples"]["part1"]["audio_end_s"] is None
-    assert first["samples"]["part2"]["audio_start_s"] == 10.0
-    assert first["samples"]["part2"]["audio_end_s"] == 45.0
-    r2_meta = json.loads(state["responses"][1]["pronunciation_payload"])["sample_meta"]
-    assert r2_meta["assessed_scope"] == "segment"
-    assert state["sessions"][0]["band_p"] == 6.0  # still stale after transient failure
+    assert first["samples"]["part2"]["audio_start_s"] == 41.0
+    assert first["samples"]["part2"]["audio_end_s"] == 71.0
+    assert first["samples"]["part3"]["audio_start_s"] is None
+    assert first["samples"]["part3"]["audio_end_s"] is None
+    for part in ("part1", "part2", "part3"):
+        assert first["samples"][part]["selection_reason"] == "Reused from this answer's graded pronunciation"
+    assert first["overall_pron_score"] == round((78.0 + 55.0 + 70.0) / 3, 1)
+    assert state["sessions"][0]["band_p"] == 8.0  # still stale after transient failure
+    assert band_attempts["count"] == 1
 
-    # Second call (now all 3 parts cached, even under AI_KILL_SWITCH=on):
-    # detects stale session aggregate & retries update_session_bands -> self-heals!
-    monkeypatch.setenv("AI_KILL_SWITCH", "on")
+    # Second call: detects the stale session aggregate and retries update_session_bands -> self-heals.
     second = _run(pron_router.assess_full_test_pronunciation(SESSION_ID, authorization="Bearer t"))
-    assert azure_calls == ["r2", "r3"]
+    assert azure_calls == []
     assert band_attempts["count"] == 2
-    assert state["sessions"][0]["band_p"] == 6.5
-    assert state["sessions"][0]["band_p"] == first["final_band_p"]
-    assert second["samples"]["part2"]["audio_start_s"] == 10.0
-    assert second["samples"]["part2"]["audio_end_s"] == 45.0
+    assert state["sessions"][0]["band_p"] == second["final_band_p"]
+    assert state["sessions"][0]["band_p"] != 8.0
     assert second["overall_band"] == state["sessions"][0]["overall_band"]
 
-    # Third call: now fully synced -> 0 Azure calls & 0 update_session_bands calls!
+    # Third call: fully synced -> 0 Azure calls & no further update_session_bands.
     third = _run(pron_router.assess_full_test_pronunciation(SESSION_ID, authorization="Bearer t"))
     assert band_attempts["count"] == 2
-    assert third["samples"]["part2"]["audio_start_s"] == 10.0
-    assert third["samples"]["part2"]["audio_end_s"] == 45.0
+    assert third["samples"]["part2"]["audio_start_s"] == 41.0
+    assert azure_calls == []
 
 
 def test_full_pronunciation_fallback_full_audio_never_reports_slice_bounds(monkeypatch):

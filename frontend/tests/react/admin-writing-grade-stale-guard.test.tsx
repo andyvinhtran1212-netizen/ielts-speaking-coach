@@ -480,4 +480,83 @@ describe('WRITING-SAVE-STALE-GUARD-1 (D-241)', () => {
     expect((document.getElementById('gr-note') as HTMLTextAreaElement).value).toBe('Canonical v3 note');
     expect(document.getElementById('gr-status')?.textContent).toMatch(/^Đã đánh giá /);
   });
+
+  it('sends base_revision on composed versions, updates base_revision across consecutive saves, and preserves dirty edits on 409 stale_version (D-266 / #242)', async () => {
+    const rev0 = '2026-12-18T03:10:15.123456+00:00';
+    const rev1 = '2026-12-18T03:12:30.654321+00:00';
+    const rev2 = '2026-12-18T03:14:45.999999+00:00';
+
+    const initialComposed = {
+      ...sampleDetail(2, 'Composed rev0', 'reviewed'),
+      current_revision: rev0,
+    };
+    const afterSave1CanonicalNoTopRev = sampleDetail(2, 'Composed rev1', 'reviewed');
+    const afterSave2Canonical = {
+      ...sampleDetail(2, 'Composed rev2', 'reviewed'),
+      current_revision: rev2,
+    };
+
+    get = vi.fn()
+      .mockResolvedValueOnce(initialComposed)
+      .mockResolvedValueOnce(afterSave1CanonicalNoTopRev)
+      .mockResolvedValueOnce(afterSave2Canonical);
+    patch = vi.fn()
+      .mockResolvedValueOnce({
+        essay_id: 'essay-stale-1',
+        status: 'reviewed',
+        is_manually_edited: true,
+        current_version: 2,
+        current_revision: rev1,
+      })
+      .mockResolvedValueOnce({
+        essay_id: 'essay-stale-1',
+        status: 'reviewed',
+        is_manually_edited: true,
+        current_version: 2,
+        current_revision: rev2,
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Stale composed revision'), {
+          status: 409,
+          detail: {
+            error_code: 'stale_version',
+            message: 'Bài viết đã có bản nhận xét mới hơn ở tab hoặc phiên khác. Vui lòng tải lại bài trước khi lưu.',
+            current_version: 2,
+          },
+        }),
+      );
+    post = vi.fn();
+    Object.defineProperty(window, 'api', { configurable: true, value: { get, patch, post } });
+
+    render(<AdminWritingGradeBehavior />);
+    await screen.findByText('Composed rev0');
+
+    // Save 1: sends base_version=2 & base_revision=rev0
+    makeEdit('Edited from rev0');
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0][0]).toBe(
+      `/admin/writing/essays/essay-stale-1/feedback?base_version=2&base_revision=${encodeURIComponent(rev0)}`,
+    );
+
+    // Save 2 (same tab consecutive save): uses updated rev1 (via PATCH current_revision fallback)
+    await screen.findByText('Composed rev1');
+    makeEdit('Edited from rev1');
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch.mock.calls[1][0]).toBe(
+      `/admin/writing/essays/essay-stale-1/feedback?base_version=2&base_revision=${encodeURIComponent(rev1)}`,
+    );
+
+    // Save 3: sends canonical rev2; when another tab won the race (409 stale_version), keeps dirty draft & shows Tải lại bài
+    await screen.findByText('Composed rev2');
+    makeEdit('Unsaved edit on rev2');
+    fireEvent.click(screen.getByRole('button', { name: /Lưu & duyệt/ }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
+    expect(patch.mock.calls[2][0]).toBe(
+      `/admin/writing/essays/essay-stale-1/feedback?base_version=2&base_revision=${encodeURIComponent(rev2)}`,
+    );
+    expect(await screen.findByRole('button', { name: 'Tải lại bài' })).toBeTruthy();
+    expect(screen.getByText('Unsaved edit on rev2')).toBeTruthy();
+  });
 });

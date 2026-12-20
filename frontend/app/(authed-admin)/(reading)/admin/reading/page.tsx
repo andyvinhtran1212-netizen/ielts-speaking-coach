@@ -1,3 +1,4 @@
+import { isAdminFrameV2 } from '@/lib/admin-frame-redirect';
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 
@@ -47,7 +48,7 @@ const workspaces = [
 ] as const;
 
 export default function AdminReadingPage() {
-  if (process.env.ADMIN_FRAME_V2 === '1') {
+  if (isAdminFrameV2()) {
     return (
       <aver-admin-chrome active="reading">
         <AdminAccessGate>

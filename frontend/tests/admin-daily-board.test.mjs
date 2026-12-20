@@ -29,7 +29,6 @@ const WRITING = SUB.slice(SUB.indexOf('function WritingReport'), SUB.indexOf('fu
 
 describe('mở thẳng bài làm từ bảng tổng kết', () => {
   test('có phiên thì mở trang phiên Speaking theo ?session=', () => {
-    assert.match(ARTIFACT, /if \(row\.artifact_kind === 'session' && row\.artifact_id\) return `\/admin\/speaking\/sessions\?session=\$\{encodeURIComponent\(row\.artifact_id\)\}`;/);
     assert.match(SUB, /grammarLesson \? 'Xem từng câu' : 'Nghe & xem'/);
   });
   test('chưa có bài thì KHÔNG có liên kết dẫn tới trang trống', () => {

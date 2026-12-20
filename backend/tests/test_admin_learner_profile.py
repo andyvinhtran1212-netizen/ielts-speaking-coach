@@ -58,7 +58,7 @@ def test_the_overview_has_every_block_and_nothing_failed(db):
     # Alerts: the one attention function's reason, with its action; inactive and band_drop were checked and off.
     assert out["alerts"] == {"open": [{"code": "late_streak", "text": "trễ 2 bài liên tiếp",
                                        "action": "Xem bài được giao"}],
-                             "checked_off": ["inactive", "band_drop"], "undecided": []}
+                             "checked_off": ["inactive", "bought_not_started", "band_drop"], "undecided": []}
     # No booked care work: []. No source yet (G04): null, never 0.
     assert out["side"] == {"due_notes": [], "courses": None, "credits_left": None, "credits_carried": None}
 

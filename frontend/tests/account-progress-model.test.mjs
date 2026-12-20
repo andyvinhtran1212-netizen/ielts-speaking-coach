@@ -6,8 +6,11 @@ import {
   carryLine,
   classesFromClassMe,
   contentVisibleLine,
+  courseCreditsLine,
   courseTimeLine,
+  creditSkillLine,
   formatDelta,
+  formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
 } from '../lib/account-model.mjs';
@@ -57,9 +60,41 @@ describe('account model', () => {
         item({ course_code: 'I1', title: '  IELTS Foundation  ', kind: 'online' }),
       ],
     });
-    assert.equal(c.classes[0].title, 'Mã kích hoạt cũ');
+    assert.equal(c.classes[0].title, 'Mã kích hoạt');   // ACCOUNT-LEGACY-CODE-LABEL-1: no features → no "cũ" (contract changed on purpose)
     assert.equal(c.online[0].title, 'Khoá học');
     assert.equal(c.online[1].title, 'IELTS Foundation');
+  });
+
+  test('a legacy activation code names the skills it opens, in a fixed order (ACCOUNT-LEGACY-CODE-LABEL-1)', () => {
+    const legacy = (features) => normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: null, source: 'legacy_access_code', ...(features === undefined ? {} : { features }) }),
+    ] }).classes[0].title;
+    assert.equal(legacy(['speaking']), 'Mã kích hoạt · Speaking');
+    assert.equal(legacy(['writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing');
+    assert.equal(legacy(['listening', 'reading', 'writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing + Reading + Listening');
+    assert.equal(legacy(undefined), 'Mã kích hoạt');
+    assert.equal(legacy([]), 'Mã kích hoạt');
+    assert.equal(legacy(['mock']), 'Mã kích hoạt');
+    assert.equal(legacy(['mock', 'flashcard', 'writing']), 'Mã kích hoạt · Writing');
+    assert.equal(legacy('writing'), 'Mã kích hoạt');
+    assert.equal(legacy([null, 7, 'speaking']), 'Mã kích hoạt · Speaking');
+    for (const features of [undefined, [], ['mock'], ['speaking', 'writing']]) assert.doesNotMatch(legacy(features), /cũ/);
+  });
+
+  test('rows that already have a title keep it, features or not', () => {
+    const [product] = normalizeMyCourses({ items: [
+      item({ course_code: 'I1', title: 'IELTS Foundation', kind: 'online', features: ['speaking', 'writing'] }),
+    ] }).online;
+    assert.equal(product.title, 'IELTS Foundation');
+    const [legacyTitled] = normalizeMyCourses({ items: [
+      item({ title: 'Lớp cô Lan', kind: null, source: 'legacy_access_code', features: ['speaking'] }),
+    ] }).classes;
+    assert.equal(legacyTitled.title, 'Lớp cô Lan');
+    // A product row with no title keeps "Khoá học", even with features.
+    const [untitled] = normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order', features: ['speaking'] }),
+    ] }).online;
+    assert.equal(untitled.title, 'Khoá học');
   });
 
   test('time line, carry line and cut-off line print only what G04 sent', () => {
@@ -72,6 +107,48 @@ describe('account model', () => {
     assert.equal(carryLine({ ...a, carryBalance: 3, carryExpiresAt: '2027-01-30T16:59:59Z' }), 'Trong đó 3 lượt chuyển từ kỳ trước, dùng đến hết 30/01/2027.');
     assert.equal(contentVisibleLine({ contentVisibleUntil: null }), null);
     assert.equal(contentVisibleLine(null), null);
+  });
+
+  test('courseCreditsLine formats future usable_from in Vietnam DD/MM and keeps plain count otherwise (RENEW-CREDITS-USABLE-FROM-1)', () => {
+    const nowMs = Date.parse('2026-11-23T10:00:00Z');
+    // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
+    assert.equal(formatVnDayMonth('2026-11-28T17:30:00Z'), '29/11');
+    assert.equal(formatVnDayMonth('2026-11-28'), '28/11');
+    assert.equal(formatVnDayMonth(null), null);
+
+    const [futureCourse, activeCourse, zeroFuture, noCredits] = normalizeMyCourses({
+      items: [
+        item({ course_code: 'FUT', days_left: 95, credits: { balance: 10, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NOW', days_left: 5, credits: { balance: 4, usable_from: '2026-11-01T00:00:00Z' } }),
+        item({ course_code: 'Z0', days_left: 90, credits: { balance: 0, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NONE', days_left: 10, credits: null }),
+      ],
+    }).online.sort((a, b) => ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(a.code) - ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(b.code));
+
+    assert.equal(courseCreditsLine(futureCourse, nowMs), '10 lượt chấm AI · dùng được từ 29/11');
+    assert.equal(courseCreditsLine(activeCourse, nowMs), '4 lượt chấm AI');
+    assert.equal(courseCreditsLine(zeroFuture, nowMs), '0 lượt chấm AI');
+    assert.equal(courseCreditsLine(noCredits, nowMs), null);
+  });
+
+  test('creditSkillLine shows Writing/Speaking breakdown only when they differ (D-311)', () => {
+    const split = normalizeMyCourses({
+      items: [],
+      credits: { total: 120, by_kind: { online: 120, class: 0 }, by_skill: { writing: 30, speaking: 90 } },
+    });
+    assert.equal(creditSkillLine(split), 'Writing: 30 · Speaking: 90');
+
+    const shared = normalizeMyCourses({
+      items: [],
+      credits: { total: 80, by_kind: { online: 80, class: 0 }, by_skill: { writing: 80, speaking: 80 } },
+    });
+    assert.equal(creditSkillLine(shared), null);
+
+    const legacy = normalizeMyCourses({
+      items: [],
+      credits: { total: 80, by_kind: { online: 80, class: 0 } },
+    });
+    assert.equal(creditSkillLine(legacy), null);
   });
 
   test('credit page keeps label_vi and balance_after verbatim; rows without a label are dropped', () => {

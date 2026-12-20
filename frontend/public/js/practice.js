@@ -423,18 +423,24 @@
   // sent; say "Mất kết nối micro", and the next take starts at "Không tìm thấy
   // micro". The 200 ms level tick notices it, so it needs no extra listener.
   function _roomStreamTrack() {
-    var native = _getNativeRecorder();
-    var stream = native ? native.stream : _stream;
     try {
+      var native = _getNativeRecorder();
+      var stream = native ? native.stream : _stream;
       return stream && typeof stream.getAudioTracks === 'function' ? stream.getAudioTracks()[0] || null : null;
     } catch (_) {
       return null;
     }
   }
 
-  function _roomTrackEnded() {
+  // Shared by the exam room (R139) and the class answer sheet outside it
+  // (SPEAKING-SHEET-MIC-LOST-1): the audio track of the take has ended.
+  function _streamTrackEnded() {
     var track = _roomStreamTrack();
     return !!(track && track.readyState === 'ended');
+  }
+
+  function _roomTrackEnded() {
+    return _streamTrackEnded();
   }
 
   function _roomRecorderActive() {
@@ -1251,6 +1257,7 @@
       _sheetOnRecorded(_recordedBlob);
       return;
     }
+    _recMicLostAt = _micLostTake();
     _recordingDirty = true;
     _renderRecordedPlayback();
     _renderRecordedLengthHint();
@@ -1557,11 +1564,53 @@
     audioEl.style.display = '';
   }
 
+  // Seconds at which the mic was lost for the take on the "recorded" screen
+  // (practice outside the answer sheet), or null.
+  var _recMicLostAt = null;
+
+  function _micLostPracticeNote(seconds) {
+    return 'Mất kết nối micro ở giây ' + Math.floor(seconds) + '. Nghe lại trước khi nộp.';
+  }
+
+  // Seconds at which the mic was lost for the take just recorded outside the
+  // answer sheet and the exam room (R139 has its own path), or null; reports it.
+  function _micLostTake() {
+    if (_examRoomMode || !_streamTrackEnded()) return null;
+    _reportMicLost(false, _elapsedSecs);
+    return _elapsedSecs;
+  }
+
+  // One "speaking_mic_lost" report per cut take (no learner data, no PII).
+  function _reportMicLost(sheet, elapsed) {
+    try {
+      var aver = window.aver;
+      if (!aver || typeof aver.reportError !== 'function') return;
+      aver.reportError('speaking_mic_lost', {
+        type: 'speaking_mic_lost',
+        part: _sessionData ? _sessionData.part : null,
+        sheet: !!sheet,
+        elapsed: Math.floor(typeof elapsed === 'number' ? elapsed : 0),
+      });
+    } catch (_) { /* reporting must never break the take */ }
+  }
+
   function _renderRecordedLengthHint() {
     var part   = _sessionData ? _sessionData.part : null;
     var minSec = part ? (MIN_RECORD_SEC[part] || 0) : 0;
     if (!minSec || _elapsedSecs >= minSec) {
       _roomView('recording', { tooShort: null });
+      // Reminder only: submit stays enabled, the learner decides after listening.
+      if (_recMicLostAt !== null) {
+        var lostText = _micLostPracticeNote(_recMicLostAt);
+        if (_updateNativeView('recording', { lengthHint: lostText, lengthHintVisible: true, submitDisabled: false })) return;
+        var lostEl = $('rec-length-hint');
+        var lostSubmit = $('rec-submit-btn');
+        if (!lostEl) return;
+        lostEl.textContent = lostText;
+        lostEl.style.display = '';
+        if (lostSubmit) { lostSubmit.disabled = false; lostSubmit.removeAttribute('aria-disabled'); }
+        return;
+      }
       if (_updateNativeView('recording', {
         lengthHint: '',
         lengthHintVisible: false,
@@ -1583,6 +1632,7 @@
       return;
     }
     var hintText =
+      (_recMicLostAt !== null ? 'Mất kết nối micro ở giây ' + Math.floor(_recMicLostAt) + '. ' : '') +
       'Quá ngắn cho Part ' + part + ' — cần ít nhất ' + minSec +
       ' giây (còn thiếu ~' + needMore + 's). Hãy ghi lại trước khi nộp.';
     if (_updateNativeView('recording', {
@@ -1599,6 +1649,7 @@
   }
 
   function _teardownRecordedPlayback() {
+    _recMicLostAt = null;
     var audioEl = $('rec-playback');
     if (audioEl) {
       try { audioEl.pause(); } catch (_) {}
@@ -1909,14 +1960,17 @@
     return isFinite(number) ? number : null;
   }
 
-  function _nativeBandView(label, value) {
+  // missingTitle: tooltip for a missing band. A `not_sampled` answer (cờ
+  // pron_sample_window) was deliberately not sent to Azure, so its P is not
+  // "chưa đánh giá" (pending) — the caller passes the honest reason instead.
+  function _nativeBandView(label, value, missingTitle) {
     var number = _nativeFiniteNumber(value);
     return {
       label: label,
       tone: _pillColorMap[label] || 'fc',
       value: number == null ? null : Math.round(number * 2) / 2,
       display: number == null ? '—' : (Math.round(number * 2) / 2).toFixed(1),
-      title: number == null ? 'Chưa đánh giá phát âm' : '',
+      title: number == null ? (missingTitle || 'Chưa đánh giá phát âm') : '',
     };
   }
 
@@ -2064,6 +2118,16 @@
   }
 
   function _nativePronunciationView(pronunciation, responseId) {
+    if (pronunciation && pronunciation.status === 'not_sampled') {
+      // By design, not a failure: one answer per session carries the Azure
+      // sample. Never blame a technical fault or ask for a re-record here.
+      return responseId ? {
+        visible: true,
+        status: 'not_sampled',
+        message: 'Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm '
+          + 'trên một câu trả lời đủ dài, nên câu này không có điểm phát âm riêng.',
+      } : { visible: false, status: 'hidden' };
+    }
     if (!pronunciation || pronunciation.status !== 'completed'
         || _nativeFiniteNumber(pronunciation.pronunciation_score) == null) {
       return responseId ? {
@@ -2263,7 +2327,9 @@
         _nativeBandView('FC', payload.band_fc),
         _nativeBandView('LR', payload.band_lr),
         _nativeBandView('GRA', payload.band_gra),
-        _nativeBandView('P', payload.band_p),
+        _nativeBandView('P', payload.band_p,
+          payload.pronunciation && payload.pronunciation.status === 'not_sampled'
+            ? 'Câu này không được chọn để chấm phát âm' : ''),
       ] : [],
       transcriptVisible: !!payload.transcript,
       transcriptSegments: _nativeTranscriptSegments(payload.transcript, payload.grammar_check),
@@ -2324,7 +2390,7 @@
           _bandPill('FC',  data.band_fc)  +
           _bandPill('LR',  data.band_lr)  +
           _bandPill('GRA', data.band_gra) +
-          _bandPill('P',   data.band_p);
+          _bandPill('P',   data.band_p, _pronMissingTitle(data));
         bandsRow.style.display = 'flex';
       } else {
         bandsRow.style.display = 'none';
@@ -2478,6 +2544,14 @@
       if (pron && pron.status === 'completed' && pron.pronunciation_score != null) {
         _renderPronBlock(pronResult, pron);
         if (pronResult) { pronResult.style.display = ''; }
+        pronSection.style.display = '';
+      } else if (_currentResponseId && pron && pron.status === 'not_sampled') {
+        if (pronResult) {
+          pronResult.innerHTML =
+            '<p style="font-size:12px;color:rgba(255,255,255,0.28);line-height:1.6;font-style:italic;">'
+            + _esc(_nativePronunciationView(pron, _currentResponseId).message) + '</p>';
+          pronResult.style.display = '';
+        }
         pronSection.style.display = '';
       } else if (_currentResponseId) {
         if (pronResult) {
@@ -2833,7 +2907,12 @@
   // ── Feedback render helpers ───────────────────────────────────────────────────
 
   var _pillColorMap = { FC: 'fc', LR: 'lr', GRA: 'gra', P: 'p' };
-  function _bandPill(label, value) {
+  function _pronMissingTitle(data) {
+    return data && data.pronunciation && data.pronunciation.status === 'not_sampled'
+      ? 'Câu này không được chọn để chấm phát âm' : '';
+  }
+
+  function _bandPill(label, value, missingTitle) {
     var cls = _pillColorMap[label] || 'fc';
     // Audit 2026-07-02 — a null/NaN band (e.g. P when Azure pronunciation
     // hasn't been assessed) must render an HONEST placeholder ("—", tooltip
@@ -2842,7 +2921,7 @@
     var display = isFinite(num)
       ? (Math.round(num * 2) / 2).toFixed(1)
       : '—';
-    var titleAttr = isFinite(num) ? '' : ' title="Chưa đánh giá phát âm"';
+    var titleAttr = isFinite(num) ? '' : ' title="' + _esc(missingTitle || 'Chưa đánh giá phát âm') + '"';
     return '<div data-criterion="' + label + '"' + titleAttr + ' style="display:inline-flex;flex-direction:column;align-items:center;'
       + 'border-radius:10px;padding:6px 14px;margin:0 3px;" class="ds-band-pill ds-band-pill-' + cls + '">'
       + '<span style="font-size:10px;text-transform:uppercase;letter-spacing:.06em;'
@@ -4963,7 +5042,9 @@
           _nativeBandView('FC', payload.band_fc),
           _nativeBandView('LR', payload.band_lr),
           _nativeBandView('GRA', payload.band_gra),
-          _nativeBandView('P', payload.band_p),
+          _nativeBandView('P', payload.band_p,
+            payload.pronunciation && payload.pronunciation.status === 'not_sampled'
+              ? 'Câu này không được chọn để chấm phát âm' : ''),
         ] : [],
         transcriptVisible: !!payload.transcript,
         transcriptSegments: transcriptSegments,
@@ -5020,7 +5101,7 @@
         _bandPill('FC',  data.band_fc)  +
         _bandPill('LR',  data.band_lr)  +
         _bandPill('GRA', data.band_gra) +
-        _bandPill('P',   data.band_p)   +
+        _bandPill('P',   data.band_p, _pronMissingTitle(data))   +
         '</div>';
     }
 
@@ -5630,6 +5711,7 @@
         busy: busy,
         recordLabel: recordLabel,
         canRetry: !nativeLocked && !!s.retryBlob,
+        retryLabel: s.retryReason === 'mic_lost' ? 'Gửi bản này' : 'Gửi lại bản ghi',
         canReview: s.state === 'saved' && !!s.resp,
         band: (s.band === null || s.band === undefined) ? null : Number(s.band),
         note: s.error || (s.state === 'grading'
@@ -5685,7 +5767,7 @@
         : '';
       var retry = (!locked && s.retryBlob)
         ? '<button type="button" class="btn btn-primary" data-retry="' + i + '"'
-          + (busy ? ' disabled' : '') + '>Gửi lại bản ghi</button>'
+          + (busy ? ' disabled' : '') + '>' + (s.retryReason === 'mic_lost' ? 'Gửi bản này' : 'Gửi lại bản ghi') + '</button>'
         : '';
 
       var cue = s.q && s.q.question_type === 'cuecard'
@@ -5878,6 +5960,7 @@
       s.retryBlob = null;
       s.retryDuration = null;
       s.retryHadWork = null;
+      s.retryReason = null;
     }
   }
 
@@ -5893,7 +5976,7 @@
     if (!s) return;
     s.prevState = null;
     _sheet.recIdx = -1;
-    _sheetSubmitBlob(s, blob, hadWork, typeof _elapsedSecs === 'number' ? _elapsedSecs : undefined);
+    _sheetSubmitOrHold(s, blob, hadWork);
   }
 
   function _sheetRetrySubmission(i) {
@@ -5909,6 +5992,7 @@
     s.retryBlob = null;
     s.retryDuration = null;
     s.retryHadWork = null;
+    s.retryReason = null;
     s.state = 'grading';
     s.error = null;
     _renderSheet();
@@ -5949,6 +6033,7 @@
         s.retryBlob = null;
         s.retryDuration = null;
         s.retryHadWork = null;
+        s.retryReason = null;
       })
       .catch(function (err) {
         if (!_playerActive || generation !== _playerGeneration) return;
@@ -5967,6 +6052,7 @@
         s.retryBlob = blob;
         s.retryDuration = duration;
         s.retryHadWork = hadWork;
+        s.retryReason = null;   // a network failure replaces the mic-lost wording
         s.error = hadWork
           ? 'Lần ghi âm lại này chưa gửi được — bản ghi trước vẫn còn. Bạn có thể gửi lại bản mới.'
           : 'Chưa gửi được câu này. Bản ghi vẫn còn trên thiết bị — hãy gửi lại.';
@@ -5983,6 +6069,7 @@
     s.retryBlob = null;
     s.retryDuration = null;
     s.retryHadWork = null;
+    s.retryReason = null;
     s.error = 'Bản ghi quá ngắn cho Part ' + part + ' (' +
       Number(detail.duration_seconds).toFixed(1) + 's < ' +
       (detail.min_seconds || MIN_RECORD_SEC[part]) + 's tối thiểu). Hãy ghi âm lại';
@@ -5999,6 +6086,30 @@
     });
     _renderSheet();
     return true;
+  }
+
+  // Answer sheet, outside the exam room: the mic track ended mid-take, so the
+  // take is cut. Do NOT submit it (it could replace an answer already saved);
+  // hold it on the device like a failed send. "Gửi bản này" goes through
+  // _sheetRetrySubmission → _sheetSubmitBlob, so the length gate still applies.
+  function _sheetSubmitOrHold(s, blob, hadWork) {
+    var elapsed = typeof _elapsedSecs === 'number' ? _elapsedSecs : undefined;
+    if (!_examRoomMode && _streamTrackEnded()) _sheetHoldMicLost(s, blob, hadWork, elapsed);
+    else _sheetSubmitBlob(s, blob, hadWork, elapsed);
+  }
+
+  function _sheetHoldMicLost(s, blob, hadWork, elapsed) {
+    s.state = hadWork || 'retry';
+    s.retryBlob = blob;
+    s.retryDuration = elapsed;
+    s.retryHadWork = hadWork;
+    s.retryReason = 'mic_lost';
+    s.error = 'Mất kết nối micro ở giây ' + Math.floor(typeof elapsed === 'number' ? elapsed : 0)
+      + '. Bản ghi chưa gửi'
+      + (hadWork ? ', bài trước vẫn giữ nguyên' : '')
+      + '. Bấm Gửi bản này, hoặc Ghi lại.';
+    _reportMicLost(true, elapsed);
+    _renderSheet();
   }
 
   /**
