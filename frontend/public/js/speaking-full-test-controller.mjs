@@ -78,7 +78,7 @@ function isAudioTooShortError(error) {
  * @param {{
  *   surface?: string,
  *   mode?: string | null,
- *   getReporter?: (() => ((message: string, extra: Record<string, unknown>) => void) | null | undefined) | null,
+ *   getReporter?: (() => ((message: string, extra: Record<string, unknown>, options?: { dedupeKey?: string }) => void) | null | undefined) | null,
  *   reportedKeys?: Set<string> | null,
  * }} [options]
  */
@@ -117,7 +117,7 @@ export function createSpeakingRetryKeptReporter({
         mode: mode ?? null,
         status,
         code,
-      });
+      }, { dedupeKey: `speaking_upload_retry_kept:${surface}:${key}` });
     } catch {
       // Telemetry must never break the retry flow.
     }

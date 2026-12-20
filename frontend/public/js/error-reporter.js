@@ -5,7 +5,7 @@
  *
  *   1. `window.error`               — synchronous uncaught throws.
  *   2. `window.unhandledrejection`  — async Promise rejections.
- *   3. `window.aver.reportError(msg, extra)` — manual reporting from
+ *   3. `window.aver.reportError(msg, extra, options)` — manual reporting from
  *      page code (e.g. when a network response is bad but the code
  *      handled it gracefully — still want to know it happened).
  *
@@ -142,9 +142,11 @@
   }
 
   // ── Pure helper, exported for tests ────────────────────────────────
-  function buildDedupKey(message, stack) {
+  function buildDedupKey(message, stack, dedupeKey) {
     var m = String(message || '');
     var s = String(stack || '');
+    var d = dedupeKey == null ? '' : String(dedupeKey).trim();
+    if (d) return (d + '::' + m + '::' + s).slice(0, 500);
     return (m + '::' + s).slice(0, 500);
   }
 
@@ -190,7 +192,7 @@
     if (msg == null || String(msg).trim() === '') msg = 'Unknown error';
     payload.message = String(msg);
 
-    var key = buildDedupKey(payload.message, payload.stack);
+    var key = buildDedupKey(payload.message, payload.stack, payload.dedupeKey);
     if (DEDUP.has(key)) return;
     if (DEDUP.size >= MAX_DEDUP_ENTRIES) {
       // Reset: a long-running page might genuinely see >100 distinct
@@ -381,8 +383,9 @@
   window.aver = window.aver || {};
   window.aver._errorReporterLoaded = true;
   window.aver.requestId = REQUEST_ID;
-  window.aver.reportError = function (message, extra) {
-    reportError({ level: 'warning', message: message, extra: extra });
+  window.aver.reportError = function (message, extra, options) {
+    var dedupeKey = options && typeof options === 'object' ? options.dedupeKey : undefined;
+    reportError({ level: 'warning', message: message, extra: extra, dedupeKey: dedupeKey });
   };
   // Exported for tests — keep the dedup-key helper testable in isolation.
   window.aver._buildDedupKey = buildDedupKey;

@@ -6098,7 +6098,7 @@
         mode: mode != null ? mode : null,
         status: status,
         code: code,
-      });
+      }, { dedupeKey: 'speaking_upload_retry_kept:' + surface + ':' + key });
     } catch (_e) {}
   }
 

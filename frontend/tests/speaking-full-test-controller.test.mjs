@@ -681,7 +681,7 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
     const reportRetryKept = createSpeakingRetryKeptReporter({
       surface: 'full_test',
       mode: 'test_full',
-      getReporter: () => (msg, extra) => calls.push({ msg, extra }),
+      getReporter: () => (msg, extra, options) => calls.push({ msg, extra, options }),
     });
 
     reportRetryKept({
@@ -698,6 +698,7 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
     });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].msg, 'speaking upload kept for retry');
+    assert.deepEqual(calls[0].options, { dedupeKey: 'speaking_upload_retry_kept:full_test:ft-1:q-1' });
     assert.deepEqual(Object.keys(calls[0].extra).sort(), [
       'code', 'mode', 'part', 'status', 'surface', 'type',
     ]);
@@ -709,6 +710,15 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — Full Test onRetryKept & deduplicating re
       status: 410,
       code: 'session_expired',
     });
+
+    reportRetryKept({
+      sessionId: 'ft-1',
+      questionId: 'q-2',
+      part: 2,
+      error: new Error('second question failed'),
+    });
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].options, { dedupeKey: 'speaking_upload_retry_kept:full_test:ft-1:q-2' });
 
     const throwingReporter = createSpeakingRetryKeptReporter({
       getReporter: () => () => { throw new Error('telemetry broke'); },

@@ -1133,7 +1133,7 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — đếm bản ghi Speaking giữ lại đ
       part: 1,
       mode: 'test_part',
       error: new Error('network down'),
-      aver: { reportError: (message, extra) => reports.push({ message, extra }) },
+      aver: { reportError: (message, extra, options) => reports.push({ message, extra, options }) },
     });
     assert.equal(slot.state, 'retry');
     assert.equal(reports.length, 1);
@@ -1149,6 +1149,7 @@ describe('SPK-UPLOAD-RETRY-METRIC-1 — đếm bản ghi Speaking giữ lại đ
       status: null,
       code: null,
     });
+    assert.match(reports[0].options?.dedupeKey || '', /^speaking_upload_retry_kept:sheet:/);
   });
 
   test('(b) cùng câu lỗi 2 lần trong một lần tải trang chỉ gọi reportError 1 lần', async () => {
