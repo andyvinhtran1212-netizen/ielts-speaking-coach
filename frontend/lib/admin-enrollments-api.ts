@@ -15,6 +15,7 @@ type CancelBody = paths['/admin/enrollment-orders/{order_id}/cancel']['post']['r
 export type AdminOrdersListResponse = {
   items: AdminOrderView[];
   next_cursor: string | null;
+  config_status?: unknown;
 };
 
 function requireObjectPayload<T>(payload: unknown, what: string): T {
