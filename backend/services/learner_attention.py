@@ -12,6 +12,11 @@ Reasons, heaviest first (a status line shows at most two):
 * ``inactive`` — no activity for ``inactive_days``. Activity is the account's
   ``users.last_seen_at`` (falling back to when the account was created); a
   profile with no account has no activity signal and never gets this reason.
+* ``bought_not_started`` (admin only, ``include_commerce``) — an online course
+  the learner has held for at least ``not_started_days`` (from the earliest
+  ``starts_at`` of an active, unexpired entitlement for that course) with no
+  ``course_lesson_progress`` row on any of its lessons. A course with no
+  published lesson is skipped (nothing to start). Teachers never see it.
 * ``course_expiring`` / ``low_credits`` — need the G04 entitlement and credit
   reads, which do not exist yet, so they are never raised (not guessed).
 
@@ -24,16 +29,25 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
 from database import supabase_admin
+from services import test_data_visibility
+from services.writing_self_practice import (
+    apply_committed_essay_filter,
+    filter_committed_essays,
+    run_committed_essay_filtered,
+)
 
 logger = logging.getLogger(__name__)
 
-ORDER = ("late_streak", "inactive", "course_expiring", "low_credits")
+ORDER = ("late_streak", "inactive", "bought_not_started", "band_drop", "course_expiring", "low_credits")
 _ID_CHUNK = 200
 _PAGE = 1000
+_BAND_WINDOW_DAYS = 90
+_BAND_WINDOW_COUNT = 6
+_BAND_GROUP_COUNT = 3
 
 
 @dataclass
@@ -59,6 +73,8 @@ class AttentionResult:
     # Learners whose late streak a read cannot decide (a lesson item, see
     # AssignmentHistory.unconfirmed). Their other reasons are still decided.
     undecided: set[str] = field(default_factory=set)
+    # Learners whose band_drop could not be decided (Speaking/Writing read failed).
+    band_drop_undecided: set[str] = field(default_factory=set)
     # Sources that could not be read at all: nothing they feed is decided.
     unread: list[str] = field(default_factory=list)
 
@@ -320,18 +336,313 @@ def _late_streak(history: AssignmentHistory) -> int:
     return streak
 
 
+def _float_band(value: Any) -> Optional[float]:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt_band(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
+def _read_speaking_scores(
+    user_ids: list[str],
+    cutoff_iso: str,
+    *,
+    hide_test: bool = False,
+) -> dict[str, list[float]]:
+    grouped: dict[str, list[tuple[datetime, str, float]]] = {}
+    unique_ids = list(dict.fromkeys(str(uid) for uid in user_ids if uid))
+    for offset in range(0, len(unique_ids), _ID_CHUNK):
+        chunk = unique_ids[offset:offset + _ID_CHUNK]
+        rows = _paged(lambda c=chunk: (
+            supabase_admin.table("sessions")
+            .select("id, user_id, overall_band, started_at, topic")
+            .in_("user_id", c)
+            .eq("status", "completed")
+            .not_.is_("overall_band", "null")
+            .is_("sitting_id", "null")
+            .is_("full_test_attempt_id", "null")
+            .gte("started_at", cutoff_iso)
+            .order("started_at", desc=True)
+            .order("id", desc=True)
+        ))
+        for row in rows:
+            if hide_test and test_data_visibility.is_test_label(row.get("topic")):
+                continue
+            uid = str(row.get("user_id") or "")
+            band = _float_band(row.get("overall_band"))
+            started = _parse(row.get("started_at"))
+            if uid and band is not None and started is not None:
+                grouped.setdefault(uid, []).append((started, str(row.get("id") or ""), band))
+    out: dict[str, list[float]] = {}
+    for uid, items in grouped.items():
+        items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        out[uid] = [band for _, _, band in items[:_BAND_WINDOW_COUNT]]
+    return out
+
+
+def _hidden_writing_essay_ids(rows: list[dict]) -> set[str]:
+    """Essay ids whose prompt text, prompt title, or assignment name is QA/test data."""
+    hidden: set[str] = set()
+    remaining_ids: list[str] = []
+    self_prompt_by_essay: dict[str, str] = {}
+    for row in rows:
+        eid = str(row.get("id") or "")
+        if not eid:
+            continue
+        embedded_prompt = row.get("writing_prompts")
+        embedded_title = embedded_prompt.get("title") if isinstance(embedded_prompt, dict) else None
+        if test_data_visibility.is_test_label(
+            row.get("prompt_text"), row.get("prompt_title"), embedded_title,
+        ):
+            hidden.add(eid)
+            continue
+        remaining_ids.append(eid)
+        if row.get("self_practice_prompt_id"):
+            self_prompt_by_essay[eid] = str(row["self_practice_prompt_id"])
+
+    assignment_by_essay: dict[str, dict[str, str]] = {}
+    for offset in range(0, len(remaining_ids), _ID_CHUNK):
+        chunk = remaining_ids[offset:offset + _ID_CHUNK]
+        for wa in _paged(lambda c=chunk: (
+            supabase_admin.table("writing_assignments")
+            .select("id, essay_id, name, prompt_id")
+            .in_("essay_id", c)
+            .order("id")
+        )):
+            eid = str(wa.get("essay_id") or "")
+            if not eid:
+                continue
+            assignment_by_essay[eid] = {
+                "name": str(wa.get("name") or ""),
+                "prompt_id": str(wa.get("prompt_id") or ""),
+            }
+
+    prompt_ids = [
+        pid for pid in (
+            list(self_prompt_by_essay.values())
+            + [info["prompt_id"] for info in assignment_by_essay.values() if info["prompt_id"]]
+        )
+        if pid
+    ]
+    prompt_titles = _writing_prompt_titles(prompt_ids) if prompt_ids else {}
+
+    for eid in remaining_ids:
+        wa_info = assignment_by_essay.get(eid) or {}
+        prompt_id = self_prompt_by_essay.get(eid) or wa_info.get("prompt_id") or ""
+        if test_data_visibility.is_test_label(
+            wa_info.get("name"),
+            prompt_titles.get(prompt_id) if prompt_id else None,
+        ):
+            hidden.add(eid)
+    return hidden
+
+
+def _read_writing_scores(
+    student_ids: list[str],
+    cutoff_iso: str,
+    *,
+    hide_test: bool = False,
+) -> dict[str, list[float]]:
+    grouped: dict[str, list[tuple[datetime, str, float]]] = {}
+    unique_ids = list(dict.fromkeys(str(sid) for sid in student_ids if sid))
+    candidate_rows: list[dict] = []
+    for offset in range(0, len(unique_ids), _ID_CHUNK):
+        chunk = unique_ids[offset:offset + _ID_CHUNK]
+        rows = run_committed_essay_filtered(
+            lambda extra, flt, c=chunk: _paged(
+                lambda c=c, extra=extra, flt=flt: apply_committed_essay_filter(
+                    supabase_admin.table("writing_essays")
+                    .select(
+                        "id, student_id, status, is_flagged, delivered_at"
+                        + (", prompt_text" if hide_test else "")
+                        + (f"{extra}, self_practice_prompt_id" if (hide_test and extra) else extra)
+                        + ", writing_feedback:writing_feedback_current(overall_band_score)"
+                    )
+                    .in_("student_id", c)
+                    .eq("status", "delivered")
+                    .is_("deleted_at", "null")
+                    .is_("sitting_id", "null")
+                    .gte("delivered_at", cutoff_iso),
+                    flt,
+                )
+                .order("delivered_at", desc=True)
+                .order("id", desc=True)
+            )
+        )
+        for row in filter_committed_essays(rows):
+            if row.get("is_flagged"):
+                continue
+            candidate_rows.append(row)
+
+    hidden_ids = _hidden_writing_essay_ids(candidate_rows) if (hide_test and candidate_rows) else set()
+    for row in candidate_rows:
+        if str(row.get("id") or "") in hidden_ids:
+            continue
+        sid = str(row.get("student_id") or "")
+        delivered = _parse(row.get("delivered_at"))
+        fb = row.get("writing_feedback")
+        fb = fb[0] if isinstance(fb, list) and fb else fb
+        band = _float_band(fb.get("overall_band_score")) if isinstance(fb, dict) else None
+        if sid and band is not None and delivered is not None:
+            grouped.setdefault(sid, []).append((delivered, str(row.get("id") or ""), band))
+    out: dict[str, list[float]] = {}
+    for sid, items in grouped.items():
+        items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        out[sid] = [band for _, _, band in items[:_BAND_WINDOW_COUNT]]
+    return out
+
+
+def _band_drop_pair(scores: list[float], drop_tenths: int) -> Optional[tuple[float, float]]:
+    if len(scores) < _BAND_WINDOW_COUNT:
+        return None
+    recent_avg = sum(scores[:_BAND_GROUP_COUNT]) / _BAND_GROUP_COUNT
+    prev_avg = sum(scores[_BAND_GROUP_COUNT:_BAND_WINDOW_COUNT]) / _BAND_GROUP_COUNT
+    if (prev_avg - recent_avg) * 10 + 1e-9 >= drop_tenths:
+        return (prev_avg, recent_avg)
+    return None
+
+
+# ── Bought, not started (LEARNER-BOUGHT-NOT-STARTED-1, D-333) ──────────────
+
+_MISSING_TABLE_CODES = frozenset({"42P01", "PGRST205"})
+
+
+def _missing_table(exc: BaseException) -> bool:
+    return str(getattr(exc, "code", "") or "").upper() in _MISSING_TABLE_CODES
+
+
+def _rows_by_ids(table: str, columns: str, column: str, ids: Iterable[str], extra=None) -> list[dict]:
+    """Rows of ``table`` whose ``column`` is in ``ids``, read in chunks. A table
+    that does not exist yet (migration not applied) reads as empty."""
+    unique = sorted({str(i) for i in ids if i})
+    rows: list[dict] = []
+    try:
+        for offset in range(0, len(unique), _ID_CHUNK):
+            chunk = unique[offset:offset + _ID_CHUNK]
+
+            def build(c=chunk):
+                q = supabase_admin.table(table).select(columns).in_(column, c)
+                if extra is not None:
+                    q = extra(q)
+                return q.order(column)
+
+            rows.extend(_paged(build))
+    except Exception as exc:
+        if _missing_table(exc):
+            return []
+        raise
+    return rows
+
+
+def _received_zero(value: Any) -> bool:
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return int(value) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _bought_not_started(user_ids: list[str], now: datetime, days: int,
+                        *, hide_test: bool = False) -> dict[str, list[tuple[str, int]]]:
+    """user id -> [(course title, days held)] for online courses BOUGHT at least
+    ``days`` days ago and never started. Raises when a read fails.
+
+    * Bought: only entitlements with ``source='enrollment_order'`` whose order
+      (``source_ref``) is confirmed and not recorded as received 0 đ
+      (``received_vnd`` NULL = amount not written down, still a purchase). Renewals confirmed from an order carry the
+      same source, so they count; admin grants, access codes and class
+      conversions never do, and an older grant never moves the start of a new
+      purchase (the start is taken after this filter).
+    * Started: a progress row with ``opened_at`` or ``completed_at`` on ANY
+      lesson of the course, published or not (an admin may unpublish a lesson
+      the learner already opened). A progress row with both empty is not a
+      start. Publication only decides whether the course has anything to open.
+    """
+    ents = _rows_by_ids(
+        "entitlements", "id, user_id, product_id, course_id, source, source_ref, status, starts_at, expires_at",
+        "user_id", user_ids,
+        extra=lambda q: q.eq("status", "active").eq("source", "enrollment_order"))
+    live = []
+    for row in ents:
+        if row.get("source") != "enrollment_order" or not row.get("source_ref"):
+            continue
+        expires = _parse(row.get("expires_at"))
+        starts = _parse(row.get("starts_at"))
+        if starts is None or starts > now or (row.get("expires_at") and (expires is None or expires <= now)):
+            continue
+        live.append((row, starts))
+    if not live:
+        return {}
+    # A confirmed order recorded as received 0 đ was not paid: excluded.
+    # received_vnd NULL means "amount not written down" (the admin screen has
+    # no field yet), not 0: the confirm still means a transfer was checked, so
+    # it counts as bought.
+    confirmed = {str(o["id"]) for o in _rows_by_ids(
+        "enrollment_orders", "id, status, received_vnd", "id", [r.get("source_ref") for r, _ in live],
+        extra=lambda q: q.eq("status", "confirmed"))
+        if o.get("id") and o.get("status") == "confirmed" and not _received_zero(o.get("received_vnd"))}
+    live = [(r, s) for r, s in live if str(r.get("source_ref")) in confirmed]
+    if not live:
+        return {}
+    products = {str(p["id"]): p for p in _rows_by_ids(
+        "course_products", "id, kind, title", "id", [r.get("product_id") for r, _ in live])}
+    held: dict[tuple[str, str], tuple[datetime, str]] = {}
+    for row, starts in live:
+        product = products.get(str(row.get("product_id") or ""))
+        if not product or product.get("kind") != "online":
+            continue
+        title = str(product.get("title") or "")
+        if hide_test and test_data_visibility.is_test_label(title):
+            continue
+        key = (str(row.get("user_id") or ""), str(row.get("course_id") or ""))
+        if not all(key):
+            continue
+        if key not in held or starts < held[key][0]:
+            held[key] = (starts, title)
+    cutoff = now - timedelta(days=days)
+    due = {key: value for key, value in held.items() if value[0] <= cutoff}
+    if not due:
+        return {}
+    lessons = _rows_by_ids("course_lessons", "id, course_id, is_published", "course_id", [c for _, c in due])
+    course_of = {str(l["id"]): str(l.get("course_id") or "") for l in lessons if l.get("id")}
+    with_lessons = {str(l.get("course_id") or "") for l in lessons if l.get("is_published") is True}
+    due = {key: value for key, value in due.items() if key[1] in with_lessons}
+    if not due:
+        return {}
+    progress = _rows_by_ids("course_lesson_progress", "user_id, lesson_id, opened_at, completed_at",
+                            "user_id", [u for u, _ in due])
+    started = {(str(r.get("user_id") or ""), course_of.get(str(r.get("lesson_id") or ""), ""))
+               for r in progress if r.get("opened_at") or r.get("completed_at")}
+    out: dict[str, list[tuple[str, int]]] = {}
+    for (uid, course_id), (starts, title) in sorted(due.items(), key=lambda kv: kv[1][0]):
+        if (uid, course_id) not in started:
+            out.setdefault(uid, []).append((title, (now - starts).days))
+    return out
+
+
 _UNREAD = object()
 
 
 def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, Optional[int]]],
-            *, now: Optional[datetime] = None, history: Any = _UNREAD) -> AttentionResult:
+            *, now: Optional[datetime] = None, history: Any = _UNREAD,
+            hide_test: bool = False, include_band_drop: bool = True,
+            include_commerce: bool = False) -> AttentionResult:
     """Reasons for each learner.
 
-    ``learners``: ``{key, student_id?, last_active_at?, account_created_at?,
-    has_account}``. ``thresholds``: the T22 values, or ``None`` when they could
-    not be read (then nothing is decided and ``thresholds`` is reported failed).
-    ``history``: an :func:`assignment_history` result the caller already read,
-    or ``None`` when that read failed; by default it is read here.
+    ``learners``: ``{key, student_id?, user_id?, last_active_at?,
+    account_created_at?, has_account}``. ``thresholds``: the T22 values, or
+    ``None`` when they could not be read (then nothing is decided and
+    ``thresholds`` is reported failed). ``history``: an :func:`assignment_history`
+    result the caller already read, or ``None`` when that read failed; by
+    default it is read here. ``include_band_drop``: ``False`` for teacher-scoped
+    reads (FR-102) so unscoped practice bands are never disclosed.
+    ``include_commerce``: ``True`` only on admin routes; purchase-based reasons
+    (``bought_not_started``) are never computed for teachers or class summaries.
     """
     now = now or datetime.now(timezone.utc)
     people = list(learners)
@@ -354,11 +665,48 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
 
     unread = list(failed)
     undecided: set[str] = set()
+    band_drop_undecided: set[str] = set()
     late_n = thresholds.get("late_streak_count")
     idle_days = thresholds.get("inactive_days")
+    drop_tenths = thresholds.get("band_drop_tenths") if include_band_drop else None
+
+    speaking_scores: dict[str, list[float]] = {}
+    writing_scores: dict[str, list[float]] = {}
+    scores_failed: set[str] = set()
+    if drop_tenths is not None:
+        cutoff_iso = (now - timedelta(days=_BAND_WINDOW_DAYS)).isoformat()
+        user_ids = [str(p["user_id"]) for p in people if p.get("user_id")]
+        student_ids = [str(p["student_id"]) for p in people if p.get("student_id")]
+        if user_ids:
+            try:
+                speaking_scores = _read_speaking_scores(user_ids, cutoff_iso, hide_test=hide_test)
+            except Exception as exc:
+                logger.warning("learner_attention: speaking scores unavailable (%s)", type(exc).__name__)
+                scores_failed.add("speaking")
+                failed.append("speaking")
+        if student_ids:
+            try:
+                writing_scores = _read_writing_scores(student_ids, cutoff_iso, hide_test=hide_test)
+            except Exception as exc:
+                logger.warning("learner_attention: writing scores unavailable (%s)", type(exc).__name__)
+                scores_failed.add("writing")
+                failed.append("writing")
+
+    not_started_days = thresholds.get("not_started_days") if include_commerce else None
+    not_started: dict[str, list[tuple[str, int]]] = {}
+    if not_started_days is not None:
+        user_ids = [str(p["user_id"]) for p in people if p.get("user_id")]
+        if user_ids:
+            try:
+                not_started = _bought_not_started(user_ids, now, not_started_days, hide_test=hide_test)
+            except Exception as exc:
+                logger.warning("learner_attention: course access unavailable (%s)", type(exc).__name__)
+                failed.append("course_access")
+
     for p in people:
         found: dict[str, str] = {}
         sid = p.get("student_id")
+        uid = p.get("user_id")
         mine = history.get(str(sid), AssignmentHistory()) if sid else AssignmentHistory()
         if mine.unconfirmed:
             undecided.add(p["key"])
@@ -375,8 +723,25 @@ def compute(learners: Iterable[dict[str, Any]], thresholds: Optional[dict[str, O
                 days = (now - seen).days
                 if days >= idle_days:
                     found["inactive"] = f"không hoạt động {days} ngày"
+        if uid and not_started.get(str(uid)):
+            found["bought_not_started"] = "Mua khoá, chưa học: " + "; ".join(
+                f"{title} · {held} ngày" for title, held in not_started[str(uid)])
+        if drop_tenths is not None:
+            drop_parts: list[str] = []
+            if uid and "speaking" not in scores_failed:
+                spk = _band_drop_pair(speaking_scores.get(str(uid), []), drop_tenths)
+                if spk is not None:
+                    drop_parts.append(f"Speaking {_fmt_band(spk[0])} → {_fmt_band(spk[1])}")
+            if sid and "writing" not in scores_failed:
+                wrt = _band_drop_pair(writing_scores.get(str(sid), []), drop_tenths)
+                if wrt is not None:
+                    drop_parts.append(f"Writing {_fmt_band(wrt[0])} → {_fmt_band(wrt[1])}")
+            if drop_parts:
+                found["band_drop"] = " · ".join(drop_parts)
+            elif (uid and "speaking" in scores_failed) or (sid and "writing" in scores_failed):
+                band_drop_undecided.add(p["key"])
         reasons[p["key"]] = [{"code": code, "text": found[code]} for code in ORDER if code in found]
-    return AttentionResult(reasons, failed, history, undecided, unread)
+    return AttentionResult(reasons, failed, history, undecided, band_drop_undecided, unread)
 
 
 def status_line(reasons: list[dict[str, str]], failed: list[str]) -> dict[str, Any]:

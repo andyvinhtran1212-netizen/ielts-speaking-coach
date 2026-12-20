@@ -104,10 +104,12 @@ def _essay(**kw):
     return base
 
 
-def _fb(version, *, parent=None, band=6.0, job="j", essay_id=EID):
-    return {"essay_id": essay_id, "version": version, "parent_version": parent,
+def _fb(version, *, parent=None, band=6.0, job="j", essay_id=EID,
+        created_at="2020-01-01T00:00:00+00:00"):
+    return {"id": f"fb-{essay_id}-{version}-{job}", "essay_id": essay_id,
+            "version": version, "parent_version": parent,
             "overall_band_score": band, "provenance": {"job_id": job}, "source": "ai_pro",
-            "feedback_json": {"v": version}}
+            "feedback_json": {"v": version}, "created_at": created_at}
 
 
 # ── helpers: ancestor / budget / orphan-GC ────────────────────────────

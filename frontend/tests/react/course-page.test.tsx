@@ -11,10 +11,18 @@ import openCourse from '../fixtures/commerce/course-detail-open.json';
 import bareCourse from '../fixtures/commerce/course-detail-bare.json';
 
 const auth = vi.hoisted(() => ({ status: 'signed-out' as 'signed-in' | 'signed-out' | 'initial-loading', id: 'learner-a' }));
+const siteInfoMock = vi.hoisted(() => ({ fn: vi.fn() }));
+const getCourseMock = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({
   useAuth: () => ({ status: auth.status, user: auth.status === 'signed-in' ? { id: auth.id } : null }),
 }));
 vi.mock('@/lib/when-global-ready.mjs', () => ({ whenGlobalReady: async () => true }));
+vi.mock('@/lib/site-info', () => ({ getSiteInfo: siteInfoMock.fn }));
+vi.mock('@/lib/commerce-api', () => ({ getCourse: getCourseMock.fn }));
+
+import CourseSlugPage from '@/app/(public-commerce)/courses/[slug]/page';
+import { emptySiteInfo } from '@/lib/site-info-model.mjs';
 
 const OPEN = openCourse as unknown as CourseDetail;
 const BARE = bareCourse as unknown as CourseDetail;
@@ -26,6 +34,9 @@ function viewer(course: CourseDetail, patch: Partial<CourseDetail['viewer']>, ex
 let calls: string[];
 let detail: Record<string, unknown>;
 let mine: Record<string, unknown>;
+let openAlertsAnswer: unknown;
+let openAlertsHold: Promise<void> | null;
+let openAlertsGetCount: number;
 let detailHolds: Record<string, Promise<void>>;
 let detailRequests: [string, unknown][];
 
@@ -34,6 +45,9 @@ beforeEach(() => {
   calls = [];
   detail = {};
   mine = {};
+  openAlertsAnswer = { slugs: [] };
+  openAlertsHold = null;
+  openAlertsGetCount = 0;
   detailHolds = {};
   detailRequests = [];
   auth.status = 'signed-out';
@@ -42,7 +56,12 @@ beforeEach(() => {
     getWith: async (path: string, _headers: unknown, options: unknown) => {
       const who = auth.id;
       calls.push(`GET ${path}`);
-      if (path === '/api/me/open-alerts') return { slugs: [] };
+      if (path === '/api/me/open-alerts') {
+        openAlertsGetCount += 1;
+        if (openAlertsHold) await openAlertsHold;
+        if (openAlertsAnswer instanceof Error) throw openAlertsAnswer;
+        return openAlertsAnswer;
+      }
       if (path === '/api/me/courses') return mine[who] ?? { items: [], content_visible_until: null };
       detailRequests.push([who, options]);
       if (detailHolds[who]) await detailHolds[who];
@@ -299,4 +318,109 @@ it('the mail unsubscribe strip is mounted on the course page', async () => {
   render(<CoursePage course={OPEN} />);
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(window.location.hash).toBe('');
+});
+
+it('D-173 upcoming course + 503 open_alerts_unavailable: omits BottomBar CTA link across fresh-initial rerender and pending retry until recovery', async () => {
+  auth.status = 'signed-in';
+  const upcoming: CourseDetail = { ...OPEN, status: 'upcoming', expected_open_on: '2027-01-15' };
+  detail['learner-a'] = upcoming;
+  openAlertsAnswer = Object.assign(new Error('503'), {
+    status: 503,
+    detail: { error_code: 'open_alerts_unavailable', message: 'table missing' },
+  });
+
+  const view = render(<CoursePage course={upcoming} />);
+  await screen.findByText('Tính năng nhận báo khi mở chưa dùng được lúc này.');
+
+  const bar = view.container.querySelector('[data-course-bar]') as HTMLElement;
+  expect(bar).toBeTruthy();
+  await waitFor(() => expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull());
+
+  // Re-rendering with a fresh `initial` object for the same slug must keep `alertUnavailable` true.
+  view.rerender(<CoursePage course={{ ...upcoming }} />);
+  expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull();
+  expect(screen.getByText('Tính năng nhận báo khi mở chưa dùng được lúc này.')).toBeTruthy();
+
+  let releaseRetry!: () => void;
+  openAlertsHold = new Promise<void>((resolve) => { releaseRetry = resolve; });
+  openAlertsAnswer = { slugs: [] };
+  fireEvent.click(panel().getByRole('button', { name: 'Thử lại' }));
+  await waitFor(() => expect(openAlertsGetCount).toBe(2));
+  expect(within(bar).queryByRole('link', { name: 'Báo cho tôi khi mở' })).toBeNull();
+
+  openAlertsHold = null;
+  await act(async () => { releaseRetry(); });
+  expect((await within(bar).findByRole('link', { name: 'Báo cho tôi khi mở' })).getAttribute('href')).toBe('#dang-ky');
+});
+
+it('D-286: CoursePage shows "Có câu hỏi trước khi đăng ký?" with first channel (email -> phone -> zalo), ignores reply_hours, hides when empty, and never prints order code', async () => {
+  // 1) All three set -> picks email
+  const view = render(
+    <CoursePage
+      course={OPEN}
+      contact={{
+        email: 'hi@averlearning.com',
+        phone: '0901 234 567',
+        zalo: 'https://zalo.me/aver',
+        reply_hours: '8:00–22:00',
+      }}
+    />,
+  );
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Email:/)).toBeTruthy();
+  expect(panel().getByRole('link', { name: 'hi@averlearning.com' }).getAttribute('href')).toBe('mailto:hi@averlearning.com');
+  expect(panel().queryByText('0901 234 567')).toBeNull();
+  expect(panel().queryByText('https://zalo.me/aver')).toBeNull();
+
+  // 2) Email empty -> picks phone
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: '', phone: '0901 234 567', zalo: 'https://zalo.me/aver', reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Điện thoại:/)).toBeTruthy();
+  expect(panel().getByRole('link', { name: '0901 234 567' }).getAttribute('href')).toBe('tel:0901234567');
+  expect(panel().queryByText('https://zalo.me/aver')).toBeNull();
+
+  // 3) Email + phone empty/placeholder -> picks zalo, and even with open_order never prints order code
+  auth.status = 'signed-in';
+  detail['learner-a'] = viewer(OPEN, { state: 'open_order', open_order_code: 'AVER-7K2QXM' });
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: null, phone: '0900 XXX XXX', zalo: 'https://zalo.me/aver', reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(await panel().findByRole('link', { name: 'Tiếp tục thanh toán' })).toBeTruthy();
+  const questionLine = panel().getByText(/Có câu hỏi trước khi đăng ký\? Zalo:/);
+  expect(questionLine.textContent).not.toContain('AVER-7K2QXM');
+  expect(document.body.textContent).not.toContain('AVER-7K2QXM');
+  expect(panel().getByRole('link', { name: 'https://zalo.me/aver' }).getAttribute('href')).toBe('https://zalo.me/aver');
+
+  // 4) Only reply_hours (no channel) -> hidden
+  view.rerender(
+    <CoursePage
+      course={OPEN}
+      contact={{ email: null, phone: null, zalo: null, reply_hours: '8:00–22:00' }}
+    />,
+  );
+  expect(panel().queryByText(/Có câu hỏi trước khi đăng ký\?/)).toBeNull();
+});
+
+it('D-286: CourseSlugPage degrades cleanly to hidden contact line when getSiteInfo fails', async () => {
+  getCourseMock.fn.mockResolvedValue(OPEN);
+  siteInfoMock.fn.mockRejectedValueOnce(new Error('site-info unavailable'));
+
+  const failElement = await CourseSlugPage({ params: Promise.resolve({ slug: 'khoa-a' }) });
+  render(failElement);
+  expect(panel().queryByText(/Có câu hỏi trước khi đăng ký\?/)).toBeNull();
+  cleanup();
+
+  siteInfoMock.fn.mockResolvedValueOnce({
+    ...emptySiteInfo(),
+    contact: { email: null, phone: '0987 654 321', zalo: 'https://zalo.me/aver', reply_hours: null },
+  });
+  const okElement = await CourseSlugPage({ params: Promise.resolve({ slug: 'khoa-a' }) });
+  render(okElement);
+  expect(panel().getByText(/Có câu hỏi trước khi đăng ký\? Điện thoại:/)).toBeTruthy();
 });

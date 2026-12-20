@@ -43,6 +43,7 @@ from config import settings
 from database import supabase_admin
 from services import mock_exam_modes
 from services.errors import clip_user_value
+from services.writing_word_count import writing_word_count
 from services.listening_test_grader import scored_question_count, score_mode, self_check_count
 
 logger = logging.getLogger(__name__)
@@ -421,14 +422,57 @@ def sealed_sitting_ids(sitting_ids, *, db=None) -> set[str]:
             .execute()
         )
         rows = resp.data or []
+        unsealed = {
+            str(row["id"])
+            for row in rows
+            if isinstance(row, dict) and row.get("id") is not None and row.get("sealed") is False
+        }
     except Exception:
         return set(ids)
-    unsealed = {
-        str(row["id"])
-        for row in rows
-        if row.get("id") is not None and row.get("sealed") is False
-    }
     return {sid for sid in ids if sid not in unsealed}
+
+
+_DEFAULT_IS_SEALED = is_sealed
+_DEFAULT_SEALED_SITTING_IDS = sealed_sitting_ids
+
+
+def resolve_sealed_sitting_ids_fail_closed(sitting_ids, *, db=None) -> set[str]:
+    """Batch fail-closed seal check honoring caller ``db`` overrides and test stubs."""
+    import inspect
+
+    ids = sorted({str(s).strip() for s in (sitting_ids or []) if s is not None and str(s).strip()})
+    if not ids:
+        return set()
+    try:
+        fn = sealed_sitting_ids
+        if fn is _DEFAULT_SEALED_SITTING_IDS:
+            return fn(ids, db=db)
+        try:
+            sig = inspect.signature(fn)
+            accepts_db = "db" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts_db = False
+        raw = fn(ids, db=db) if (db is not None and accepts_db) else fn(ids)
+        return {str(s) for s in (raw or set())}
+    except Exception:  # noqa: BLE001
+        return set(ids)
+
+
+def is_sitting_sealed_fail_closed(sitting_id, *, db=None) -> bool:
+    """Single-sitting fail-closed seal check honoring caller ``db`` overrides and test stubs."""
+    if sitting_id is None or not str(sitting_id).strip():
+        return False
+    sid = str(sitting_id).strip()
+    try:
+        if sealed_sitting_ids is not _DEFAULT_SEALED_SITTING_IDS:
+            return sid in resolve_sealed_sitting_ids_fail_closed([sid], db=db)
+        if is_sealed is not _DEFAULT_IS_SEALED:
+            return bool(is_sealed(sid))
+        return sid in sealed_sitting_ids([sid], db=db)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 _SEALED_SESSION_BAND_COLS = ("overall_band", "band_fc", "band_lr", "band_gra", "band_p")
@@ -1423,7 +1467,7 @@ def _attempt_has_answers(domain_table: str, attempt_id) -> bool:
 
 
 def _word_count(text: str) -> int:
-    return len((text or "").split())
+    return writing_word_count(text)
 
 
 def submit_writing(
@@ -1884,17 +1928,24 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
     out = []
     for task in ("task1", "task2"):
         eid = ids[task]
+        is_delivered = bool(eid and str(eid) in delivered)
         blob = ws.get(task) or {}
-        wc = blob.get("word_count")
+        raw_text = blob.get("text")
+        has_text = isinstance(raw_text, str) and bool(raw_text.strip())
+        wc = (
+            _word_count(raw_text)
+            if (not is_delivered and has_text)
+            else blob.get("word_count")
+        )
         minimum = _WRITING_MIN_WORDS[task]
         # Did the student actually write anything? The essay id is NOT the test:
         # _promote_writing_essays is best-effort and returns without stamping one
         # (e.g. no students row), so text can sit on the sitting with no essay.
         # Calling that "missing" would tell the student they never submitted work
         # the row itself has captured (Codex review, PR #777).
-        wrote = bool(str(blob.get("text") or "").strip()) or bool(wc)
+        wrote = has_text or bool(wc)
 
-        if eid and str(eid) in delivered:
+        if is_delivered:
             state = "delivered"
         elif not wrote:
             state = "missing"
@@ -1910,17 +1961,21 @@ def writing_task_states(sitting: dict, delivered: set) -> list:
             "min_words":  minimum,
             # only a readable essay gets an id — an unreadable one would be a
             # dead-end link (writing-result.html gates on 'delivered').
-            "essay_id":   str(eid) if (eid and str(eid) in delivered) else None,
+            "essay_id":   str(eid) if is_delivered else None,
         })
     return out
 
 
 def writing_meets_min_words(essay: dict) -> bool:
     """True if the essay is long enough to auto-grade (Task 1 ≥150, Task 2 ≥250
-    words). A missing/zero word_count fails the gate (held for admin decision)."""
+    words). Recounts essay_text under the canonical IELTS rule when present so
+    pre-existing pending rows cannot qualify via a stale punctuation-inflated
+    word_count; falls back to word_count when essay_text is absent."""
     tt = str(essay.get("task_type") or "")
     key = "task1" if tt.startswith("task1") else "task2"
-    return int(essay.get("word_count") or 0) >= _WRITING_MIN_WORDS[key]
+    essay_text = essay.get("essay_text")
+    wc = _word_count(essay_text) if isinstance(essay_text, str) else int(essay.get("word_count") or 0)
+    return wc >= _WRITING_MIN_WORDS[key]
 
 
 def claim_mock_writing_grading(
@@ -1952,7 +2007,7 @@ def claim_mock_writing_grading(
         return result
     try:
         rows = supabase_admin.table("writing_essays").select(
-            "id, task_type, word_count, status",
+            "id, task_type, essay_text, word_count, status",
         ).in_("id", ids).execute().data or []
     except Exception:  # noqa: BLE001
         logger.exception("[mock-exam] auto-grade: essay lookup failed ids=%s", ids)
@@ -1996,7 +2051,7 @@ def skip_mock_writing_grading(essay_id: str, *, admin_id: str) -> dict:
     call from publishing a gradeable or in-flight Writing task with no feedback."""
     try:
         rows = (supabase_admin.table("writing_essays")
-                .select("id, sitting_id, status, task_type, word_count")
+                .select("id, sitting_id, status, task_type, essay_text, word_count")
                 .eq("id", str(essay_id)).limit(1).execute()).data
     except Exception as exc:  # noqa: BLE001
         raise MockExamError(f"Lỗi truy vấn bài viết: {exc}")
@@ -3334,7 +3389,11 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
             answer_key = mock_correction_service.apply_scoring_overrides(
                 "listening", test_id, answer_key
             )
-        result = grader.grade_attempt(attempt.get("answers") or [], answer_key)
+        new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
+        result = grader.grade_attempt(
+            attempt.get("answers") or [], answer_key,
+            number_forms=new_forms,
+            answer_forms=new_forms and grader.answer_forms_allowed(attempt))
         update.update({
             "score":           result["score"],
             "grading_details": result["per_question"],

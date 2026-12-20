@@ -4,6 +4,8 @@
 
 export const SOURCES = Object.freeze(['errors', 'grading', 'feedback']);
 export const SOURCE_LABEL = Object.freeze({ errors: 'Lỗi hệ thống', grading: 'Sự cố chấm bài', feedback: 'Phản hồi học viên' });
+export const ORIGINS = Object.freeze(['backend', 'frontend']);
+export const LEVELS = Object.freeze(['error', 'warning', 'info']);
 export const STATUSES = Object.freeze(['open', 'new', 'in_review', 'resolved', 'ignored', 'all']);
 export const STATUS_FILTER_LABEL = Object.freeze({
   open: 'Chưa xử lý', new: 'Mới', in_review: 'Đang xem', resolved: 'Đã xử lý', ignored: 'Bỏ qua', all: 'Tất cả',
@@ -24,14 +26,16 @@ export const REVIEW_QUEUE_HREF = '/admin/feedback';
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
 
 /**
- * `{ source, status, sort, page }` from the query string; unknown values fall back.
- * @returns {{ source: string | null, status: string, sort: string, page: number }}
+ * `{ source, origin, level, status, sort, page }` from the query string; unknown values fall back.
+ * @returns {{ source: string | null, origin: string | null, level: string | null, status: string, sort: string, page: number }}
  */
 export function parseInboxQuery(search = '') {
   const q = new URLSearchParams(String(search || '').replace(/^\?/, ''));
   const page = Number.parseInt(q.get('page') || '1', 10);
   return {
     source: pick(q.get('source'), SOURCES, null),
+    origin: pick(q.get('origin'), ORIGINS, null),
+    level: pick(q.get('level'), LEVELS, null),
     status: pick(q.get('status'), STATUSES, 'open'),
     sort: pick(q.get('sort'), SORTS, 'learners'),
     page: Number.isFinite(page) && page >= 1 ? page : 1,
@@ -40,11 +44,13 @@ export function parseInboxQuery(search = '') {
 
 /**
  * The query string for a state; defaults are left out so the plain URL stays plain.
- * @param {{ source?: string | null, status?: string, sort?: string, page?: number }} [state]
+ * @param {{ source?: string | null, origin?: string | null, level?: string | null, status?: string, sort?: string, page?: number }} [state]
  */
-export function inboxQueryString({ source = null, status = 'open', sort = 'learners', page = 1 } = {}) {
+export function inboxQueryString({ source = null, origin = null, level = null, status = 'open', sort = 'learners', page = 1 } = {}) {
   const q = new URLSearchParams();
   if (source) q.set('source', source);
+  if (origin) q.set('origin', origin);
+  if (level) q.set('level', level);
   if (status !== 'open') q.set('status', status);
   if (sort !== 'learners') q.set('sort', sort);
   if (page > 1) q.set('page', String(page));
@@ -56,6 +62,8 @@ export function inboxQueryString({ source = null, status = 'open', sort = 'learn
 export function groupsApiQuery(state) {
   const q = new URLSearchParams({ status: state.status, sort: state.sort, page: String(state.page) });
   if (state.source) q.set('source', state.source);
+  if (state.origin) q.set('origin', state.origin);
+  if (state.level) q.set('level', state.level);
   return q;
 }
 

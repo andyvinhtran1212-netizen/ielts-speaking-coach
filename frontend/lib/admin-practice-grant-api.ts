@@ -4,6 +4,9 @@
 // model, so they go through window.api with the shapes routers/admin_commerce.py
 // returns (list_products, user_access, grant_entitlement, revoke_entitlement).
 import type { CourseProductWire } from '@/lib/admin-practice-grant-model.mjs';
+import type { components } from '@/types/api';
+
+export type ExtendEntitlementBody = components['schemas']['ExtendEntitlement'];
 
 export type EntitlementWire = {
   id: string;
@@ -12,9 +15,17 @@ export type EntitlementWire = {
   course_id: string | null;
   source: string;
   status: string;
+  starts_at?: string | null;
   expires_at: string | null;
+  credits_expire_at?: string | null;
+  credits_closed_at?: string | null;
   review_mode: string | null;
   revoked_at: string | null;
+};
+
+export type ExtendEntitlementReply = {
+  status: 'extended';
+  entitlement: EntitlementWire;
 };
 
 export function getCourseProducts() {
@@ -39,6 +50,11 @@ export function postGrant(body: Record<string, unknown>) {
 export function postRevoke(entitlementId: string, reason: string) {
   return window.api.post<{ status: 'revoked' | 'already_revoked'; entitlement: EntitlementWire }>(
     `/admin/entitlements/${encodeURIComponent(entitlementId)}/revoke`, { reason });
+}
+
+export function postEntitlementExtend(entitlementId: string, body: ExtendEntitlementBody) {
+  return window.api.post<ExtendEntitlementReply>(
+    `/admin/entitlements/${encodeURIComponent(entitlementId)}/extend`, body);
 }
 
 export function newRequestKey() {

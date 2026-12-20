@@ -28,6 +28,9 @@ describe('directory URL state (FR-021)', () => {
     assert.deepEqual(s, { q: 'lan', cohort: C, status: 'archived', attention: 'late_streak', role: 'instructor', page: 2 });
     assert.equal(directoryApiQuery(s).toString(),
       `role=instructor&page=2&q=lan&cohort_id=${C}&status=archived&attention=late_streak`);
+    const bandDrop = parseDirectoryQuery('?attention=band_drop');
+    assert.equal(bandDrop.attention, 'band_drop');
+    assert.equal(directoryApiQuery(bandDrop).get('attention'), 'band_drop');
     const g04 = parseDirectoryQuery('?status=expiring&attention=low_credits&cohort=nope&page=0');
     assert.equal(g04.status, ''); assert.equal(g04.attention, ''); assert.equal(g04.cohort, ''); assert.equal(g04.page, 1);
   });
@@ -111,7 +114,7 @@ describe('routes', () => {
     assert.equal(adminRouteFor('/admin/students').redirectTo, '/admin/learners');
     const page = read('app/(authed-admin)/(students)/admin/students/page.tsx');
     assert.match(page, /redirectUnderAdminFrameV2\('\/admin\/students', \{ q:/);
-    assert.match(read('lib/admin-frame-redirect.ts'), /process\.env\.ADMIN_FRAME_V2 !== '1'/);
+    assert.match(read('lib/admin-frame-redirect.ts'), /if \(!isAdminFrameV2\(\)\) return;/);
     assert.match(read('app/(authed-admin)/(learners)/admin/learners/page.tsx'), /requireAdminFrameV2\(\);/);
     // /admin/users keeps role changes, account lock and codes until T11b and T12.
     assert.doesNotMatch(read('app/(authed-admin)/(users)/admin/users/page.tsx'), /redirectUnderAdminFrameV2/);

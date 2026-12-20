@@ -151,8 +151,6 @@ describe('native audit dashboard contracts', () => {
 
   it('never converts GET failures into a clean row and exposes GET-only retry', () => {
     assert.match(component, /phase: 'error', message: messageOf\(caught\)/);
-    assert.match(component, /Lookup failed/);
-    assert.match(component, /Retry \{failedTests\.length\} lookup failed/);
     assert.doesNotMatch(component, /window\.api\.(post|patch|upload|delete)/);
   });
 

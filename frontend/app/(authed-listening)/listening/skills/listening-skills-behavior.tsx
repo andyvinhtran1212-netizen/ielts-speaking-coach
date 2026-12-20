@@ -196,6 +196,9 @@ export function ListeningSkillsBehavior({ embedded = false }: { embedded?: boole
 
 function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string | null; embedded: boolean }) {
   const [activeSkill, setActiveSkill] = useState('');
+  // LIS-QTYPE-WEAK-1: a `?skill=` with no drill group is said out loud, never a
+  // silent jump; the notice names the group opened instead while it stays open.
+  const [unmatchedOpenedSkill, setUnmatchedOpenedSkill] = useState('');
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
 
@@ -209,6 +212,7 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
     let disposed = false;
     setState({ status: 'loading' });
     setActiveSkill('');
+    setUnmatchedOpenedSkill('');
     setFilter('all');
 
     (async () => {
@@ -237,7 +241,9 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
         const firstAvailable = SKILLS.find((skill) => drills.some(
           (drill) => drill.drillType === skill.key,
         ));
-        setActiveSkill((matchedRequested || firstIncomplete || firstAvailable || SKILLS[0]).key);
+        const opened = (matchedRequested || firstIncomplete || firstAvailable || SKILLS[0]).key;
+        setActiveSkill(opened);
+        setUnmatchedOpenedSkill(requestedSkill && !matchedRequested ? opened : '');
         setState({ status: 'ready', drills });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
@@ -323,6 +329,11 @@ function ListeningSkillsLibrary({ accountKey, embedded }: { accountKey: string |
               );
             })}
           </nav>
+          {unmatchedOpenedSkill && unmatchedOpenedSkill === selectedSkill.key ? (
+            <p className="ls-skill-notice" id="ls-skill-notice" role="status">
+              Chưa có bài luyện dạng này. Đang mở: {selectedSkill.label}.
+            </p>
+          ) : null}
           <div className="ls-library-head">
             <p className="ls-visible-count" id="ls-visible-count" aria-live="polite">
               {selectedDrills.length}/{selectedTotal} bài · {selectedSkill.label}

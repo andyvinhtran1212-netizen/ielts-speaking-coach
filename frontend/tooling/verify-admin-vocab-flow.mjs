@@ -497,11 +497,11 @@ check('hub ưu tiên bộ từ theo lớp và giữ đủ workspace hiện có',
   && await page.getByRole('link', { name: /D1 Curation/ }).getAttribute('href') === '/admin/vocab/d1-curation'
   && await page.getByRole('link', { name: /Lemma Overrides/ }).getAttribute('href') === '/admin/vocab/lemmas'
   && await page.getByRole('link', { name: /Nội dung từ vựng/ }).getAttribute('href') === '/admin/vocab/content'
-  && await page.getByRole('link', { name: /Exercises pool/ }).getAttribute('href') === '/admin/vocab/exercises');
+  && await page.getByRole('link', { name: /Kho bài tập Từ vựng/ }).getAttribute('href') === '/admin/vocab/exercises');
 check('mobile hub một cột, không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.avv-grid')).gridTemplateColumns.split(' ').length === 1 && document.documentElement.scrollWidth <= window.innerWidth));
 
 await page.goto(`${BASE}/admin/vocab/stats?days=7`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Vocab + Flashcards Stats', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Thống kê Từ vựng & Flashcards', exact: true }).waitFor();
 await page.getByText('42', { exact: true }).first().waitFor();
 check('đọc hai canonical aggregate contract', requests.some((item) => item.path === '/admin/vocab/stats') && requests.some((item) => item.path === '/admin/flashcards/stats' && item.search === '?days=7'));
 check('render key backend thật, không dùng field legacy stale', await page.getByText('Manual stacks', { exact: true }).count() === 1 && await page.getByText('Lifetime reviews', { exact: true }).count() === 1 && await page.getByText('20', { exact: true }).count() >= 1);
@@ -814,7 +814,7 @@ const exerciseQueuesRead = (items) => ['draft', 'published', 'rejected'].every((
   item.method === 'GET' && item.path === '/admin/exercises' && item.search === `?status=${status}&exercise_type=D1&limit=200`));
 const exerciseRequestStart = requests.length;
 await page.goto(`${BASE}/admin/vocab/exercises?status=unknown`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Vocab Exercises', exact: true }).waitFor();
+await page.getByRole('heading', { name: 'Kho bài tập Từ vựng', exact: true }).waitFor();
 await page.getByText('We should <img onerror=alert(1)> this risk.', { exact: true }).waitFor();
 const exerciseRequests = requests.slice(exerciseRequestStart);
 check('Exercises canonicalize status sai và đọc đủ ba queue', new URL(page.url()).searchParams.get('status') === 'draft' && exerciseQueuesRead(exerciseRequests));

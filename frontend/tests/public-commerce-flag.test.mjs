@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { coursesHref, publicCommerceEnabled } from '../lib/public-commerce.mjs';
+import { courseEnrollHref, courseHubHref, coursesHref, publicCommerceEnabled } from '../lib/public-commerce.mjs';
 
 test('FR-029: coursesHref follows the build flag, one reader', () => {
   assert.equal(publicCommerceEnabled('1'), true);
@@ -28,4 +28,15 @@ test('the default reads the process flag (what Next inlines at build)', () => {
   } finally {
     if (saved === undefined) delete process.env.AVER_PUBLIC_COMMERCE; else process.env.AVER_PUBLIC_COMMERCE = saved;
   }
+});
+
+test('D-150: courseEnrollHref and courseHubHref respect commerce flag and encode slugs', () => {
+  assert.equal(courseEnrollHref('writing-6', { flag: '1' }), '/courses/writing-6/enroll');
+  assert.equal(courseEnrollHref('khoa a/1', { flag: '1' }), '/courses/khoa%20a%2F1/enroll');
+  assert.equal(courseEnrollHref('writing-6', { flag: '0' }), null);
+  for (const empty of ['', '   ', null, undefined]) {
+    assert.equal(courseEnrollHref(empty, { flag: '1' }), null);
+  }
+  assert.equal(courseHubHref('writing-6'), '/course?product=writing-6');
+  assert.equal(courseHubHref('khoa a/1'), '/course?product=khoa%20a%2F1');
 });

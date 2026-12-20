@@ -1,5 +1,6 @@
 import { admitCorePlayer } from './core-player-affinity.mjs';
 import { planLocalCopyReplay } from './exam-room/local-copy.mjs';
+import { countWords } from './writing-word-count.mjs';
 
 export const MOCK_SECTION_ORDER = Object.freeze(['listening', 'reading', 'writing']);
 export const MOCK_LIVE_STATUSES = Object.freeze(['registered', 'lrw_in_progress']);
@@ -353,8 +354,7 @@ export function mockWritingTimeAllocation(durationSeconds, fallbackMinutes = 60)
 }
 
 export function mockWordCount(value) {
-  const trimmed = String(value || '').trim();
-  return trimmed ? trimmed.split(/\s+/u).length : 0;
+  return countWords(typeof value === 'string' ? value : value == null ? '' : String(value));
 }
 
 export function parseLocalWritingDraft(raw) {

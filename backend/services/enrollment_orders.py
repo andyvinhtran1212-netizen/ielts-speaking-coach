@@ -16,7 +16,8 @@ import asyncio
 import logging
 import secrets
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
+import re
 from typing import Any, Iterable, Optional
 from urllib.parse import quote
 
@@ -27,6 +28,7 @@ from database import supabase_admin
 from services import entitlements as ent
 from services import runtime_flags
 from services.access_code_gen import ALPHABET
+from services.study_day import VN_TZ
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +142,26 @@ def normalize_order_code(raw: Optional[str]) -> Optional[str]:
     return text
 
 
+# One order code inside a bank memo (SEPAY-STEP0-CONFIRM-EXTRACT-1, D-342).
+# Built from ALPHABET/ORDER_CODE_LEN so it never drifts from the generator.
+# Searched on the upper-cased memo; each hit is normalized afterwards, never
+# the whole memo (normalize drops every space and would glue words together).
+_MEMO_CODE_RE = re.compile(
+    r"(?<![A-Z0-9])" + re.escape(ORDER_CODE_PREFIX.rstrip("-")) + r"-?([" + re.escape(ALPHABET) + r"]{"
+    + str(ORDER_CODE_LEN) + r"})(?![A-Z0-9])"
+)
+
+
+def extract_order_code(content: Optional[str]) -> Optional[str]:
+    """``AVER-7K2QXM`` when the memo holds exactly one distinct order code,
+    else None (no code, or two different codes: never guess)."""
+    if not content or not isinstance(content, str):
+        return None
+    found = {normalize_order_code(ORDER_CODE_PREFIX + m.group(1)) for m in _MEMO_CODE_RE.finditer(content.upper())}
+    found.discard(None)
+    return found.pop() if len(found) == 1 else None
+
+
 # ── RPC ──────────────────────────────────────────────────────────────────────
 
 
@@ -200,6 +222,79 @@ def is_missing_function(exc: BaseException) -> bool:
     return code in {"PGRST202", "42883"}
 
 
+# ── Confirm (shared by the admin button and, later, the bank webhook) ────────
+
+
+class ConfirmRefused(Exception):
+    """``fn_enrollment_order_confirm`` refused: ``status`` is one of
+    ``not_found``, ``invalid_transition``, ``has_open_order``,
+    ``account_suspended``. The caller maps it to its own answer."""
+
+    def __init__(self, status: str):
+        super().__init__(status)
+        self.status = status
+
+
+CONFIRM_REFUSALS = ("not_found", "invalid_transition", "has_open_order", "account_suspended")
+
+
+def expire_entitlements_after_confirm(user_id: str) -> None:
+    """Plan 5.15: close the previous term and carry its credits right after a
+    confirm, when 385's function exists. Missing → skipped (the sweep runs it
+    later); any other failure is logged, the confirm already committed.
+    Every argument is chosen by the server: the order's user and config."""
+    try:
+        rpc("fn_credit_expire_entitlements", {
+            "p_user_id": user_id, "p_limit": 100,
+            "p_carry_percent": settings.CREDIT_CARRY_PERCENT,
+            "p_carry_valid_days": settings.CREDIT_CARRY_VALID_DAYS,
+        })
+    except OrdersUnavailable as exc:
+        if is_missing_function(exc):
+            logger.info("[credits] lifecycle skipped=no_function")
+        else:
+            logger.warning("[credits] lifecycle after confirm failed")
+    except InvalidArgument:
+        logger.warning("[credits] lifecycle after confirm refused its arguments")
+
+
+def _order_user_id(order_id: str) -> Optional[str]:
+    try:
+        res = supabase_admin.table("enrollment_orders").select("id, user_id").eq("id", order_id).limit(1).execute()
+    except Exception as exc:
+        logger.warning("[enroll] confirm order read failed: %s", type(exc).__name__)
+        raise OrdersUnavailable("confirm_order_read") from exc
+    rows = list(res.data or [])
+    return str(rows[0]["user_id"]) if rows and rows[0].get("user_id") else None
+
+
+async def confirm_order(order_id: str, *, admin_id: str, note: Optional[str], allow_expired: bool,
+                        received_vnd: Optional[int]) -> dict:
+    """Confirm one order: RPC → read the order's user → close the previous
+    term. Returns the raw RPC result (status ``confirmed`` or
+    ``already_confirmed``). Raises ``InvalidArgument`` (22023, e.g. overpaid
+    without a note), ``OrdersUnavailable`` (RPC/read failure or an unknown
+    answer) or ``ConfirmRefused``. The lifecycle runs only on ``confirmed``,
+    for the user read back from the database, never from the caller."""
+    result = await arpc("fn_enrollment_order_confirm", {
+        "p_admin_id": admin_id, "p_order_id": order_id, "p_note": note,
+        "p_allow_expired": allow_expired,
+        "p_carry_window_days": enrollment_config().carry_window_days,
+        "p_received_vnd": received_vnd,
+    })
+    status = result.get("status")
+    if status in CONFIRM_REFUSALS:
+        raise ConfirmRefused(status)
+    if status not in ("confirmed", "already_confirmed"):
+        raise OrdersUnavailable("unexpected_confirm_status")
+    if status == "confirmed":
+        user_id = await asyncio.to_thread(_order_user_id, order_id)
+        if user_id is None:
+            raise ConfirmRefused("not_found")
+        await asyncio.to_thread(expire_entitlements_after_confirm, user_id)
+    return result
+
+
 def create_order(user_id: str, product_id: str, request_key: str, pay_hours: int) -> dict:
     """fn_enrollment_order_create with a fresh code; a global code collision
     retries with another code (the RPC holds the user's lock, so only the
@@ -215,6 +310,20 @@ def create_order(user_id: str, product_id: str, request_key: str, pay_hours: int
 
 
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
+
+
+def product_listed(product: Optional[dict]) -> bool:
+    """An online course that learners may see: public and not archived.
+    Anything else reads as "not found" to a buyer."""
+    return bool(product) and product.get("kind") == "online" and bool(product.get("is_public")) \
+        and not product.get("archived_at")
+
+
+def product_buyable(product: Optional[dict]) -> bool:
+    """A listed course that takes new orders now (status ``open``). The
+    enrol route checks the two halves apart (404, then replay, then 409);
+    letters that invite a purchase need both."""
+    return product_listed(product) and product.get("status") == "open"
 
 
 def fetch_product_by_slug(slug: str) -> Optional[dict]:
@@ -417,3 +526,69 @@ def page(rows: list[dict], limit: int) -> tuple[list[dict], Optional[str]]:
 def apply_cursor(query: Any, cursor: Optional[str]) -> Any:
     ts = _cursor_ts(cursor)
     return query.lt("created_at", ts) if ts else query
+
+
+def like_literal(text: str) -> str:
+    """``ilike`` with no wildcards: ``\\``, ``%`` and ``_`` are escaped."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def user_ids_by_email(q: str, *, db=None) -> list[str]:
+    """Match ``users.email`` case-insensitively and exactly (PostgREST treats ``*``
+    as a wildcard in ``ilike``, so reject ``*`` and re-check equality on returned rows)."""
+    target = (q or "").strip().lower()
+    if not target or "*" in target:
+        return []
+    client = supabase_admin if db is None else db
+    res = client.table("users").select("id, email").ilike("email", like_literal(target)).limit(20).execute()
+    return [
+        str(r["id"])
+        for r in (res.data or [])
+        if str(r.get("email") or "").strip().lower() == target
+    ]
+
+
+def _vn_midnight_utc(day: date) -> datetime:
+    return datetime.combine(day, time.min, VN_TZ).astimezone(timezone.utc)
+
+
+def search_orders(
+    status: Optional[str],
+    q: Optional[str],
+    late: bool,
+    limit: int,
+    cursor: Optional[str],
+    confirmed_from: Optional[date] = None,
+    confirmed_to: Optional[date] = None,
+    *,
+    db=None,
+) -> list[dict]:
+    client = supabase_admin if db is None else db
+    query = client.table("enrollment_orders").select(ORDER_COLUMNS)
+    if confirmed_from is not None and confirmed_to is not None:
+        start_utc = _vn_midnight_utc(confirmed_from).isoformat()
+        end_utc = _vn_midnight_utc(confirmed_to + timedelta(days=1)).isoformat()
+        query = (
+            query.eq("status", "confirmed")
+            .gte("confirmed_at", start_utc)
+            .lt("confirmed_at", end_utc)
+        )
+    elif late:
+        query = query.eq("status", "expired").not_.is_("late_transfer_reported_at", "null")
+    elif status:
+        query = query.eq("status", status)
+    text = (q or "").strip()
+    if text:
+        if "@" in text:
+            ids = user_ids_by_email(text, db=client)
+            if not ids:
+                return []
+            query = query.in_("user_id", ids)
+        else:
+            # Banks often drop the dash: AVER7K2QXM matches AVER-7K2QXM.
+            code = normalize_order_code(text)
+            if code is None:
+                return []
+            query = query.eq("order_code", code)
+    query = apply_cursor(query, cursor)
+    return list(query.order("created_at", desc=True).limit(limit + 1).execute().data or [])

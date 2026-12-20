@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  formatLateJoinerAssignBanner,
   latestSkillActivity,
   lessonDraft,
   normalizeLessonsPayload,
@@ -94,8 +95,8 @@ describe('admin class detail model — canonical truth', () => {
   const payload = normalizeRosterPayload({
     cohort: { id: 'c1', name: '<img>', course_id: 'course-1', is_active: true },
     members: [
-      { student_id: 's1', student_code: 'A1', name: 'Andy', user_id: 'u1', sessions: '3', ai_cost_usd: '1.25' },
-      { student_id: 's2', student_code: 'B2', name: 'Bình', user_id: null, sessions: null, ai_cost_usd: null },
+      { student_id: 's1', student_code: 'A1', name: 'Andy', user_id: 'u1', sessions: '3', sessions_completed: '2', ai_cost_usd: '1.25' },
+      { student_id: 's2', student_code: 'B2', name: 'Bình', user_id: null, sessions: null, sessions_completed: null, ai_cost_usd: null },
       { name: 'missing id' },
     ],
   }, 'c1');
@@ -104,7 +105,9 @@ describe('admin class detail model — canonical truth', () => {
     assert.equal(payload.cohort.name, '<img>');
     assert.equal(payload.members.length, 2);
     assert.equal(payload.members[0].sessions, 3);
+    assert.equal(payload.members[0].sessions_completed, 2);
     assert.equal(payload.members[1].sessions, null);
+    assert.equal(payload.members[1].sessions_completed, null);
     assert.equal(payload.discarded_member_count, 1);
     assert.deepEqual(rosterSummary(payload.members), { total: 2, activated: 1, unactivated: 1 });
     assert.equal(selectRoster(payload.members, { search: 'b2', account: 'unactivated' }).length, 1);
@@ -252,5 +255,25 @@ describe('admin class detail model — canonical truth', () => {
     }, 'c1');
     assert.equal(normalized.items.length, 3);
     assert.equal(normalized.items[1].grammar_href, null);
+  });
+
+  test('formatLateJoinerAssignBanner surfaces backfilled count and yellow warnings for failed or partial backfill (D-294)', () => {
+    const base = 'Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.';
+    assert.deepEqual(formatLateJoinerAssignBanner(base, { ok: true, backfilled: 0 }), {
+      kind: 'success',
+      text: base,
+    });
+    assert.deepEqual(formatLateJoinerAssignBanner(base, { ok: true, backfilled: 4, backfill_failed: false, backfill_partial: false }), {
+      kind: 'success',
+      text: `${base} Đã thêm 4 bài đang mở cho học viên.`,
+    });
+    assert.deepEqual(formatLateJoinerAssignBanner(base, { ok: true, backfilled: 1, backfill_failed: true }), {
+      kind: 'warning',
+      text: `${base} Chưa thêm được bài đang mở. Dùng nút Bù ở từng bài.`,
+    });
+    assert.deepEqual(formatLateJoinerAssignBanner('Đã thêm 51 học viên vào lớp.', { ok: true, backfilled: 102, backfill_partial: true }), {
+      kind: 'warning',
+      text: 'Đã thêm 51 học viên vào lớp. Đã thêm bài sổ lớp; bài Writing đang mở hãy bù ở màn Writing.',
+    });
   });
 });

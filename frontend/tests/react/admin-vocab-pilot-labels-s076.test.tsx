@@ -81,6 +81,8 @@ describe('K-D52-S076 AdminVocabPilotMetrics Vietnamese labels', () => {
 
     expect(await screen.findByRole('heading', { name: 'Kiểm tra lại khoảng ngày 7' })).toBeTruthy();
     expect(pilotMetadata.title).toBe('Đo lường thí điểm Từ vựng · Quản trị');
+    expect(screen.getByText('Từ vựng tinh chọn · Thí điểm')).toBeTruthy();
+    expect(screen.queryByText('Curated Vocab · Pilot')).toBeNull();
     expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
     expect(screen.getByText(/Ghi lượt làm/)).toBeTruthy();
     expect(screen.getByText(/Đề xuất học/)).toBeTruthy();

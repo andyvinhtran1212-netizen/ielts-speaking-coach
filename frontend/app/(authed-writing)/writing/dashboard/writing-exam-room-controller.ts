@@ -15,6 +15,9 @@ import {
   clockLabel, createSaveQueue, errorStatus, isExpiredError, readWritingCopy, removeWritingCopy,
   submitOutcomeAfter, wordTargetFor, writeWritingCopy, wordsBucket,
 } from '@/lib/writing-exam-room-model.mjs';
+import { writingStructureHints } from '@/lib/writing-structure-hints.mjs';
+
+import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
 
 type Any = Record<string, any>;
 const NO_REDIRECT = { noRedirect: true };
@@ -27,7 +30,7 @@ const SUBMIT_RETRY_MS = 5000;
 
 export type RoomSubmitOutcome = 'idle' | 'submitting' | 'confirmed' | 'unconfirmed' | 'unconfirmed_manual';
 export type RoomSaveView = 'idle' | 'saving' | 'saved' | 'retrying' | 'failed';
-export type RoomNotice = { kind: 'warning' | 'error' | 'success'; text: string } | null;
+export type RoomNotice = { kind: 'warning' | 'error' | 'success'; text: string; links?: NoticeLink[] } | null;
 export type CloseResult =
   | { kind: 'closed' }
   | { kind: 'unsaved'; copyKept: boolean; lastSavedLabel: string | null };
@@ -353,10 +356,14 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         scheduleSubmitRetry(auto, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
       } else if (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429) {
         helper().remove(host.accountId, assignmentId);
+        // D-324: credits and entitlement are told apart by error_code, not by the bare status.
+        const credit = submitCreditNotice(err, status);
         const text402 = status === 402 ? 'Bạn đã hết lượt chấm. Bài và bản nháp của bạn vẫn được giữ.' : null;
         publish({
           outcome: auto ? 'unconfirmed_manual' : 'idle', locked: auto,
-          notice: { kind: 'error', text: text402 ?? 'Chưa nộp được bài. Bài và bản nháp của bạn vẫn được giữ; hãy thử lại sau ít phút.' },
+          notice: credit
+            ? { kind: 'error', ...credit }
+            : { kind: 'error', text: text402 ?? 'Chưa nộp được bài. Bài và bản nháp của bạn vẫn được giữ; hãy thử lại sau ít phút.' },
         });
       } else if (auto) {
         scheduleSubmitRetry(true, submitOutcomeAfter({ acknowledged: false, retries: submitRetries }));
@@ -517,8 +524,16 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
       }
       return blocked ? 'blocked' : 'allowed';
     },
-    /** FR-005 step 1 and 2: which box comes next. */
-    async beforeSubmit(skipSpell = false): Promise<{ next: 'spell'; issues: Any[] } | { next: 'short'; words: number } | { next: 'confirm' }> {
+    /** FR-005 step 1, 2 (short or structure), and 3: which box comes next. */
+    async beforeSubmit(
+      skipSpell = false,
+      skipStructure = false,
+    ): Promise<
+      | { next: 'spell'; issues: Any[] }
+      | { next: 'short'; words: number }
+      | { next: 'structure'; hints: string[] }
+      | { next: 'confirm' }
+    > {
       const words = countWords(text);
       if (!skipSpell && snap.allowSoftCheck) {
         let issues: Any[] = [];
@@ -526,6 +541,10 @@ export function createWritingRoomController(host: RoomHost, assignmentId: string
         if (issues.length) return { next: 'spell', issues };
       }
       if (words < snap.target) return { next: 'short', words };
+      if (!skipStructure && snap.allowSoftCheck) {
+        const hints = writingStructureHints({ text, taskType: snap.taskType });
+        if (hints.length) return { next: 'structure', hints };
+      }
       return { next: 'confirm' };
     },
     shortEssayBucket: () => wordsBucket(countWords(text)),
