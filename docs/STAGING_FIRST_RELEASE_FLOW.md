@@ -91,7 +91,8 @@ recommended answer.
 **Always required**
 
 1. A pinned cut `release/<S>` and a green **Staging promotion gate** (exact-SHA
-   integrated checks and a live staging smoke that really ran).
+   integrated checks — including `Production-mode build` green on the exact cut
+   SHA — and a live staging smoke that really ran).
 2. Staging log read for `S`: every HTTP 5xx and every traceback on Railway
    staging since the previous production cut is explained or fixed. The read
    covers the time the delta has actually been on staging; there is no fixed

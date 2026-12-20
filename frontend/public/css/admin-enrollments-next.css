@@ -239,6 +239,7 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
   color: var(--av-text-primary);
   overflow-wrap: anywhere;
 }
+.eo-facts dd.eo-learner-note { white-space: pre-wrap; }
 
 .eo-actions {
   display: flex;
@@ -281,5 +282,34 @@ aver-admin-chrome[data-collapsed="1"] > .eo-shell { width: min(1280px, calc(100v
 .eo-muted {
   color: var(--av-text-muted);
   font-size: var(--av-fs-sm);
+  margin: 0;
+}
+
+/* ADMIN-ORDERS-BUTTON-CLASS-1 (D-319): compact row/detail buttons. Two-class
+   selectors out-rank the single-class .adm-btn-* rules in admin-components.css. */
+.eo-compact-action.adm-btn-primary,
+.eo-compact-action.adm-btn-secondary,
+.eo-compact-action.adm-btn-danger {
+  min-height: 36px;
+  padding: var(--av-space-1) var(--av-space-3);
+  font-size: var(--av-fs-sm);
+}
+
+@media (max-width: 640px) {
+  .eo-compact-action.adm-btn-primary,
+  .eo-compact-action.adm-btn-secondary,
+  .eo-compact-action.adm-btn-danger {
+    min-height: 44px;
+  }
+}
+
+/* OPEN-ALERT-WAITING-COUNT-1 (D-332): "Đang chờ mở" status line */
+.eo-open-alerts {
+  display: grid;
+  gap: var(--av-space-2);
+  margin: 0 0 var(--av-space-3);
+}
+
+.eo-open-alerts p {
   margin: 0;
 }

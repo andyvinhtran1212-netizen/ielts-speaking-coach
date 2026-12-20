@@ -57,12 +57,14 @@ def test_the_previews_call_that_same_builder():
 def test_the_builders_authorise_nothing_themselves():
     """The split moved the ownership/seal gates OUT of the shared code, so the
     student endpoint must still hold them — otherwise extracting the body would
-    have quietly opened a sealed mock paper to its owner mid-exam."""
-    import routers.listening as L
+    have quietly opened a sealed mock paper to its owner mid-exam.
+
+    Listening's gates now live in ``_listening_review_gate`` and are checked by
+    behaviour (``test_listening_review_endpoint.py::
+    test_map_signing_runs_only_after_existing_review_guards`` and
+    ``test_listening_review_recheck.py``); see docs/TEST_INVARIANT_LEDGER.md."""
     import routers.reading_student as R
 
-    lis = inspect.getsource(L.get_listening_test_attempt_review)
-    assert "_fetch_attempt_or_404" in lis and "_mock_sealed" in lis
     rd = inspect.getsource(R.review_reading_test_attempt)
     assert "_fetch_attempt_owned" in rd and "is_sealed" in rd
 

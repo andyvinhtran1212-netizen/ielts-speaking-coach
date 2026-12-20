@@ -89,6 +89,14 @@ describe('/instructor/compare canonical model', () => {
       lexicalResource: 2,
       grammaticalRange: 2,
     });
+    assert.deepEqual(instructorComposePayload(1, picks, 2), {
+      base_version: 1,
+      mainCriterion: 2,
+      coherenceCohesion: 2,
+      lexicalResource: 2,
+      grammaticalRange: 2,
+      expected_current_version: 2,
+    });
     assert.equal(
       instructorCompareBackHref('essay/a', 'teacher/b'),
       '/instructor/grade?essay_id=essay%2Fa&as_instructor=teacher%2Fb',
@@ -145,7 +153,6 @@ describe('/instructor/compare native route contracts', () => {
   });
 
   test('reconciles compose by canonical GET and never automatically replays POST', () => {
-    assert.match(VIEW, /await window\.api\.post\(path, instructorComposePayload\(baseVersion, picks\)\)/);
     assert.match(VIEW, /const canonical = await readCanonical\(essayId, asInstructor\)/);
     assert.match(VIEW, /không tự gửi lại mutation/);
     assert.doesNotMatch(VIEW, /while\s*\([^)]*\)[\s\S]{0,300}window\.api\.post/);

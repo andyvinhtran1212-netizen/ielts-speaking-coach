@@ -3,9 +3,12 @@ import test from 'node:test';
 
 import {
   ORDER_FILTER_TABS,
+  RECEIVED_TOTAL_HINT,
+  RECEIVED_TOTAL_LABEL,
   adminOrderErrorText,
   adminOrderSweepAlerts,
   adminOrdersQuery,
+  belowTuitionWarning,
   buildConfirmedOrdersCsv,
   canCancelOrder,
   canConfirmOrder,
@@ -17,12 +20,14 @@ import {
   isAmbiguousOrderError,
   isOrderActionConfirmed,
   isValidIsoDate,
+  openAlertLines,
   orderEmailErrorReasonLabel,
   orderEmailStatusView,
   orderEmailTemplateLabel,
   orderEventLabel,
   orderStatusLabel,
   parseOptionalVnd,
+  receivedAgainstTuition,
   sanitizeCsvTextCell,
   searchExceedsMaxCodePoints,
   trimOrderSearch,
@@ -51,8 +56,8 @@ test('adminOrdersQuery builds status, late, q, cursor, and limit cleanly', () =>
   assert.equal(all.get('late'), null);
   assert.equal(all.get('q'), 'AVER-AB12CD');
 
-  assert.equal(trimOrderSearch('\u001C\u001F\u0085 hv@example.com \u0085\u001D'), 'hv@example.com');
-  assert.equal(trimOrderSearch('\uFEFFhv@example.com'), '\uFEFFhv@example.com');
+  assert.equal(trimOrderSearch(' hv@example.com '), 'hv@example.com');
+  assert.equal(trimOrderSearch('﻿hv@example.com'), '﻿hv@example.com');
   assert.equal(searchExceedsMaxCodePoints('😀'.repeat(254), 254), false);
   assert.equal(searchExceedsMaxCodePoints('😀'.repeat(255), 254), true);
 
@@ -98,6 +103,7 @@ test('parseOptionalVnd rejects malformed separators and accepts valid integer/th
     { allowExpired: false, note: '', receivedVndRaw: '' },
   );
   assert.equal(expiredConfirmBlocked.ok, false);
+  assert.match(expiredConfirmBlocked.error, /Đơn đã hết hạn/);
 
   const expiredConfirmAllowed = validateConfirmDraft(
     { status: 'expired', tuition_vnd: 2000000 },
@@ -458,4 +464,78 @@ test('ORDER-DAILY-RECONCILE-1: VN day helpers, date-range query, today summary, 
   // Sorted ascending by confirmed_at (02:30Z -> 09:30 VN first, then 09:00Z -> 16:00 VN):
   assert.equal(lines[1], "'=AVER-EARLY1,'@Writing 6.5,2500000,2500000,18/12/2026 09:30:00,Đã xác nhận");
   assert.equal(lines[2], 'AVER-LATE22,"\'+Khoá nâng cao, B2",3200000,,18/12/2026 16:00:00,Đã xác nhận');
+});
+
+// ORDER-RECEIVED-TOTAL-LABEL-1 (D-296)
+test('the confirm box requires the total received; below or above the tuition also needs a note', () => {
+  const order = { status: 'transfer_reported', tuition_vnd: 2500000 };
+  const draft = (receivedVndRaw, note = '') => ({ receivedVndRaw, note, allowExpired: false });
+
+  for (const empty of ['', '   ', undefined]) {
+    const result = validateConfirmDraft(order, draft(empty));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /tổng số tiền đã nhận cho đơn này/);
+  }
+  assert.equal(validateConfirmDraft(order, draft('abc')).ok, false);
+
+  const below = validateConfirmDraft(order, draft('2.000.000'));
+  assert.equal(below.ok, false);
+  assert.match(below.error, /Thấp hơn học phí 2\.500\.000 đ/);
+  assert.equal(validateConfirmDraft(order, draft('2.000.000', '   ')).ok, false);
+  assert.deepEqual(validateConfirmDraft(order, draft('2.000.000', 'Giảm giá 20%')), {
+    ok: true, body: { note: 'Giảm giá 20%', allow_expired: false, received_vnd: 2000000 },
+  });
+
+  const above = validateConfirmDraft(order, draft('2600000'));
+  assert.equal(above.ok, false);
+  assert.match(above.error, /lớn hơn học phí/);
+  assert.equal(validateConfirmDraft(order, draft('2600000', 'Chuyển dư 100k')).ok, true);
+
+  // The total is never guessed: an exact match needs no note, and 0 is a typed number, not "empty".
+  assert.deepEqual(validateConfirmDraft(order, draft('2500000')), {
+    ok: true, body: { note: null, allow_expired: false, received_vnd: 2500000 },
+  });
+  assert.equal(validateConfirmDraft(order, draft('0')).ok, false);
+  assert.equal(validateConfirmDraft(order, draft('0', 'Miễn phí theo thỏa thuận')).body.received_vnd, 0);
+});
+
+test('receivedAgainstTuition classifies the typed total; the label and hint are shared', () => {
+  const order = { tuition_vnd: 2500000 };
+  assert.deepEqual(receivedAgainstTuition(order, ''), { state: 'empty', value: null });
+  assert.deepEqual(receivedAgainstTuition(order, 'x'), { state: 'invalid', value: null });
+  assert.deepEqual(receivedAgainstTuition(order, '2.499.999'), { state: 'below', value: 2499999 });
+  assert.deepEqual(receivedAgainstTuition(order, '2500000'), { state: 'equal', value: 2500000 });
+  assert.deepEqual(receivedAgainstTuition(order, '2500001'), { state: 'above', value: 2500001 });
+  assert.equal(RECEIVED_TOTAL_LABEL, 'Tổng số tiền đã nhận cho đơn này');
+  assert.equal(RECEIVED_TOTAL_HINT, 'Cộng cả các lần chuyển bù.');
+  assert.equal(belowTuitionWarning(order),
+    `Thấp hơn học phí 2.500.000 đ: dùng 'Yêu cầu bổ sung' nếu chưa đủ, hoặc ghi chú lý do (giảm giá/miễn).`);
+});
+
+test('openAlertLines: waiting, unsent, failure and hidden cases (OPEN-ALERT-WAITING-COUNT-1)', () => {
+  assert.deepEqual(openAlertLines({
+    open_alerts_waiting: [{ product_title: 'A', waiting: 2 }, { product_title: 'B', waiting: 1 }],
+    open_alerts_unsent_after_open: [{ product_title: 'C', unsent: 4, not_queued: 1, pending: 2, failed: 1 }],
+    open_alerts_lookup_failed: false,
+  }), {
+    waiting: 'Đang chờ mở: A · 2 người · B · 1 người',
+    unsent: '⚠ C đã mở, chưa gửi thư: 4 (1 chưa xếp hàng, 2 chờ gửi, 1 lỗi)',
+    failed: false,
+  });
+  // Queued-but-pending mail still shows (HOLD f9a55d2): queued is not sent.
+  assert.equal(openAlertLines({
+    open_alerts_unsent_after_open: [{ product_title: 'C', unsent: 2, not_queued: 0, pending: 2, failed: 0 }],
+  }).unsent, '⚠ C đã mở, chưa gửi thư: 2 (2 chờ gửi)');
+  assert.equal(openAlertLines({
+    open_alerts_unsent_after_open: [{ product_title: 'C', unsent: 0, not_queued: 0, pending: 0, failed: 0 }],
+  }).unsent, null);
+  assert.deepEqual(openAlertLines({ open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: true }),
+    { waiting: null, unsent: null, failed: true });
+  assert.deepEqual(openAlertLines({ open_alerts_waiting: null, open_alerts_unsent_after_open: null, open_alerts_lookup_failed: false }),
+    { waiting: null, unsent: null, failed: false });
+  assert.deepEqual(openAlertLines({}), { waiting: null, unsent: null, failed: false });
+  assert.deepEqual(openAlertLines(null), { waiting: null, unsent: null, failed: false });
+  // Malformed or zero groups are dropped, never shown as "0 người".
+  assert.deepEqual(openAlertLines({ open_alerts_waiting: [{ product_title: 'A', waiting: 0 }, { waiting: 3 }, null] }),
+    { waiting: null, unsent: null, failed: false });
 });

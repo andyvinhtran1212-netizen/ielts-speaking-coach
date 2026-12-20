@@ -78,6 +78,8 @@ describe('admin navigation registry', () => {
       ['/admin/activation-codes/code-1', '', ['learners', 'activation-codes']],
       ['/admin/classes/abc/exercise-book/grants', '', ['learners', 'classes']],
       ['/admin/enrollments', '', ['courses', 'enrollments']],
+      ['/admin/courses', '', ['courses', 'courses']],
+      ['/admin/courses/p1', '', ['courses', 'courses']],
       ['/admin/writing/grade', '?id=1', ['grading', 'writing-queue']],
       ['/admin/writing/instructor-queue', '', ['grading', 'writing-queue']],
       ['/admin/listening/content/c1/edit', '', ['content', 'listening']],

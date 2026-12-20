@@ -7,6 +7,7 @@ import { ExerciseBookLearnerEntry } from '@/components/exercise-book/exercise-bo
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { openClassAssignment, opensWithoutRequest } from '@/lib/class-assignment-open';
+import { DEFAULT_ERROR_COPY, learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   assignmentAction,
   assignmentSubtitle,
@@ -498,7 +499,7 @@ export function MyClassWorkspace() {
     } catch (caught) {
       if (controller.signal.aborted || accountRef.current !== owner
           || request !== requestRef.current) return false;
-      const message = caught instanceof Error ? caught.message : String(caught);
+      const message = learnerErrorMessage(caught) ?? DEFAULT_ERROR_COPY;
       if (initial) { setPhase('error'); setError(message); }
       else setRefreshError(`Không đồng bộ được trạng thái mới: ${message}`);
       return false;
@@ -566,8 +567,8 @@ export function MyClassWorkspace() {
       await openClassAssignment(row, { router, isCurrent: () => accountRef.current === owner, from: 'my-class' });
     } catch (caught) {
       if (accountRef.current !== owner) return;
-      const message = caught instanceof Error ? caught.message : String(caught);
-      window.showToast(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+      const message = learnerErrorMessage(caught);
+      if (message) window.showToast(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       startingItemRef.current = null;
       setStartingItem(null);
     }

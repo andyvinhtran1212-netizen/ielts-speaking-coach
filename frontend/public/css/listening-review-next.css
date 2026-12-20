@@ -241,3 +241,20 @@
   .lr-card,
   .lr-src-hl { scroll-behavior: auto; transition-duration: .01ms; animation-duration: .01ms; }
 }
+
+/* LIS-REVIEW-RETRY-FIRST-1: "Thử lại câu sai trước". */
+.lr-retry-toggle { flex: none; padding: 0 var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); font-weight: var(--av-fw-semibold); cursor: pointer; }
+.lr-retry-toggle.is-active { border-color: var(--av-primary); background: var(--av-surface-sunken); color: var(--av-primary); }
+.lr-retry-progress { margin: 0; padding: var(--av-space-2) var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); color: var(--av-text-primary); font-size: var(--av-fs-sm); line-height: var(--av-lh-normal); }
+.lr-retry { display: flex; flex-wrap: wrap; align-items: center; gap: var(--av-space-2); margin: var(--av-space-2) 0 0; }
+.lr-retry label { flex-basis: 100%; color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
+.lr-retry input { flex: 1 1 12rem; min-width: 0; min-height: 44px; padding: 0 var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; }
+.lr-retry input:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 2px; }
+.lr-retry .lr-card__ts { min-height: 44px; }
+.lr-retry__error { flex-basis: 100%; margin: 0; color: var(--av-error); font-size: var(--av-fs-xs); }
+.lr-retry__result { margin: var(--av-space-2) 0 0; font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); }
+.lr-retry__result.is-correct { color: var(--av-success); }
+.lr-retry__result.is-incorrect { color: var(--av-error); }
+.lr-retry__result.is-unavailable { color: var(--av-text-secondary); }
+.lr-nav-q.is-retry-pending { border-bottom-color: var(--av-border-default); color: var(--av-text-secondary); }
+.lr-transcript__fold { margin: 0 0 var(--av-space-3); color: var(--av-text-secondary); font-size: var(--av-fs-sm); }

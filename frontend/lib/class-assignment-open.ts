@@ -90,7 +90,7 @@ export async function openClassAssignment(row: OpenableAssignment, { router, isC
     return;
   }
   if (target.kind === 'player') {
-    if (!isKnownPlayerSurface(target.surface)) throw new Error('Player không được hỗ trợ.');
+    if (!isKnownPlayerSurface(target.surface)) throw new Error('Dạng bài này chưa có trên web. Bạn báo giáo viên nhé.');
     if (target.surface === 'speaking') {
       const destination = await resolveCorePlayerAdmissionForNavigation(
         target.surface,

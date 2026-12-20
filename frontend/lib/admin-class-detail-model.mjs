@@ -427,3 +427,39 @@ export function normalizeScopedRepeatErrorsPayload(value) {
     return { ...normalized, cohort_name: cohortName };
   }).filter(Boolean);
 }
+
+/**
+ * Build the post-assign status/warning banner from `POST /admin/cohorts/{id}/students`
+ * or `POST /admin/cohorts/{id}/students/bulk` (CLASS-LATE-JOINER-BACKFILL-1 / D-294).
+ *
+ * @param {string} baseText
+ * @param {unknown} response
+ * @returns {{ kind: 'success' | 'warning'; text: string }}
+ */
+export function formatLateJoinerAssignBanner(baseText, response) {
+  const row = object(response);
+  const failed = row.backfill_failed === true;
+  const partial = row.backfill_partial === true;
+  const rawCount = nullableNumber(row.backfilled);
+  const backfilled = rawCount != null && Number.isInteger(rawCount) && rawCount > 0 ? rawCount : 0;
+
+  if (failed) {
+    return {
+      kind: 'warning',
+      text: `${baseText} Chưa thêm được bài đang mở. Dùng nút Bù ở từng bài.`,
+    };
+  }
+  if (partial) {
+    return {
+      kind: 'warning',
+      text: `${baseText} Đã thêm bài sổ lớp; bài Writing đang mở hãy bù ở màn Writing.`,
+    };
+  }
+  if (backfilled > 0) {
+    return {
+      kind: 'success',
+      text: `${baseText} Đã thêm ${backfilled} bài đang mở cho học viên.`,
+    };
+  }
+  return { kind: 'success', text: baseText };
+}

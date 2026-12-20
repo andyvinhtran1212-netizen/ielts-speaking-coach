@@ -10069,6 +10069,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/listening/tests/attempts/{attempt_id}/questions/{q_num}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recheck Listening Review Answer
+         * @description LIS-REVIEW-RETRY-FIRST-1: re-mark one typed answer on the review page.
+         *
+         *     Read-only — the attempt, its score and grading_details never change. Same
+         *     gate as the review minus the admin bypass (owner-only; 409 not submitted;
+         *     403 sealed mock; 409 confidence pending); Black Eye, report-only and any
+         *     non-typed question are 422. Marks against the key the submit graded with
+         *     (frozen snapshot, else current rows + overrides), so an answer edited after
+         *     submit is re-marked on the new key. Returns only ``{q_num, correct}``.
+         */
+        post: operations["recheck_listening_review_answer_api_listening_tests_attempts__attempt_id__questions__q_num__recheck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/listening/source-collections/blackeye-v5-upper/units/U1": {
         parameters: {
             query?: never;
@@ -15404,6 +15431,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speaking/progress-4w": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Progress 4W */
+        get: operations["get_progress_4w_api_speaking_progress_4w_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/public-stats": {
         parameters: {
             query?: never;
@@ -15948,6 +15992,15 @@ export interface components {
              * @default false
              */
             today_lookup_failed: boolean;
+            /** Open Alerts Waiting */
+            open_alerts_waiting?: components["schemas"]["AdminOpenAlertWaiting"][] | null;
+            /** Open Alerts Unsent After Open */
+            open_alerts_unsent_after_open?: components["schemas"]["AdminOpenAlertUnsent"][] | null;
+            /**
+             * Open Alerts Lookup Failed
+             * @default false
+             */
+            open_alerts_lookup_failed: boolean;
         };
         /** AdminEnrollmentOrderDetailResponse */
         AdminEnrollmentOrderDetailResponse: {
@@ -16407,6 +16460,31 @@ export interface components {
             listening_seconds?: number | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * AdminOpenAlertUnsent
+         * @description An open course whose alert mail has not been handed to the mail
+         *     provider, split by where it stands: not queued by the sweep, queued in the
+         *     outbox and still pending, or ended failed/skipped. ``unsent`` is their sum.
+         */
+        AdminOpenAlertUnsent: {
+            /** Product Title */
+            product_title: string;
+            /** Unsent */
+            unsent: number;
+            /** Not Queued */
+            not_queued: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+        };
+        /** AdminOpenAlertWaiting */
+        AdminOpenAlertWaiting: {
+            /** Product Title */
+            product_title: string;
+            /** Waiting */
+            waiting: number;
         };
         /** AdminOrderEmail */
         AdminOrderEmail: {
@@ -17627,7 +17705,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
         };
@@ -18805,6 +18883,8 @@ export interface components {
             lexicalResource: number;
             /** Grammaticalrange */
             grammaticalRange: number;
+            /** Expected Current Version */
+            expected_current_version?: number | null;
         };
         /** ConfirmOrder */
         ConfirmOrder: {
@@ -22850,6 +22930,11 @@ export interface components {
             /** My Flagged Q Nums */
             my_flagged_q_nums?: number[];
             /**
+             * Retry Allowed
+             * @default false
+             */
+            retry_allowed: boolean;
+            /**
              * Programme Id
              * @default ielts
              */
@@ -23450,6 +23535,18 @@ export interface components {
             assisted: boolean;
             /** Href */
             href: string;
+        };
+        /** ListeningRecheckRequest */
+        ListeningRecheckRequest: {
+            /** User Answer */
+            user_answer: string;
+        };
+        /** ListeningRecheckResponse */
+        ListeningRecheckResponse: {
+            /** Q Num */
+            q_num: number;
+            /** Correct */
+            correct: boolean;
         };
         /** ListeningResumeCard */
         ListeningResumeCard: {
@@ -24255,7 +24352,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits";
+            code: "late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits";
             /** Text */
             text: string;
             /** Action */
@@ -24266,9 +24363,9 @@ export interface components {
             /** Open */
             open: components["schemas"]["OverviewAlert"][];
             /** Checked Off */
-            checked_off: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
+            checked_off: ("late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits")[];
             /** Undecided */
-            undecided: ("late_streak" | "inactive" | "band_drop" | "course_expiring" | "low_credits")[];
+            undecided: ("late_streak" | "inactive" | "bought_not_started" | "band_drop" | "course_expiring" | "low_credits")[];
         };
         /** OverviewAssigned */
         OverviewAssigned: {
@@ -24822,6 +24919,22 @@ export interface components {
             /** Notification Email */
             notification_email?: boolean | null;
         };
+        /** Progress4wResponse */
+        Progress4wResponse: {
+            /** Weeks */
+            weeks?: components["schemas"]["ProgressWeek"][];
+            /**
+             * Min Sessions
+             * @default 2
+             */
+            min_sessions: number;
+            /**
+             * Min Answers
+             * @default 5
+             */
+            min_answers: number;
+            summary?: components["schemas"]["ProgressSummary"];
+        };
         /** ProgressBody */
         ProgressBody: {
             /**
@@ -24838,6 +24951,19 @@ export interface components {
             word_stats: {
                 [key: string]: unknown;
             }[];
+        };
+        /** ProgressMetricSummary */
+        ProgressMetricSummary: {
+            /** First Week */
+            first_week: number;
+            /** Last Week */
+            last_week: number;
+            /** First */
+            first: number;
+            /** Last */
+            last: number;
+            /** Delta */
+            delta: number;
         };
         /** ProgressOut */
         ProgressOut: {
@@ -24878,6 +25004,37 @@ export interface components {
             completed?: boolean | null;
             /** Opened */
             opened?: boolean | null;
+        };
+        /** ProgressSummary */
+        ProgressSummary: {
+            band_p?: components["schemas"]["ProgressMetricSummary"] | null;
+            band_fc?: components["schemas"]["ProgressMetricSummary"] | null;
+            wpm?: components["schemas"]["ProgressMetricSummary"] | null;
+        };
+        /** ProgressWeek */
+        ProgressWeek: {
+            /** Label */
+            label: string;
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /** Band P */
+            band_p?: number | null;
+            /** Band Fc */
+            band_fc?: number | null;
+            /** Wpm */
+            wpm?: number | null;
+            /**
+             * N Sessions
+             * @default 0
+             */
+            n_sessions: number;
+            /**
+             * N Answers
+             * @default 0
+             */
+            n_answers: number;
         };
         /**
          * PromptAnalysisReview
@@ -28078,6 +28235,11 @@ export interface components {
              * @enum {string}
              */
             state: "learning" | "first_day" | "order_pending" | "no_course";
+            /**
+             * Has Class
+             * @default false
+             */
+            has_class: boolean;
             /** Banner */
             banner?: ("expiring" | "expired" | "out_of_credits") | null;
             /** Access */
@@ -28108,7 +28270,7 @@ export interface components {
                 [key: string]: unknown;
             }[];
             /** Degraded */
-            degraded?: string[];
+            degraded?: ("assigned" | "resume" | "goal" | "new_results" | "access" | "course_state")[];
         };
         /** StudentTodayResumeResponse */
         StudentTodayResumeResponse: {
@@ -37884,6 +38046,7 @@ export interface operations {
             query?: {
                 review_active_seconds?: number | null;
                 base_version?: number | null;
+                base_revision?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -47456,6 +47619,44 @@ export interface operations {
             };
         };
     };
+    recheck_listening_review_answer_api_listening_tests_attempts__attempt_id__questions__q_num__recheck_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attempt_id: string;
+                q_num: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListeningRecheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListeningRecheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_blackeye_unit_api_listening_source_collections_blackeye_v5_upper_units_U1_get: {
         parameters: {
             query?: never;
@@ -56801,6 +57002,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShortAnswersResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_progress_4w_api_speaking_progress_4w_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Progress4wResponse"];
                 };
             };
             /** @description Validation Error */
