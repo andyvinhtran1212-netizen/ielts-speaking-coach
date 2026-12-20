@@ -30,6 +30,7 @@ _SCHEMA = {
         "title", "instructions", "due_at", "publish_at", "status", "assigned_by",
         "created_at", "updated_at",
         "kind",                       # mig 183
+        "recipient_scope",            # mig 193
     },
     "speaking_lesson_sets": {         # mig 183
         "id", "course_id", "lesson_no", "part", "title", "description",

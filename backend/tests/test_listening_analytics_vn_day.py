@@ -72,6 +72,10 @@ class _FakeQuery:
         self._filters.append(("gte", col, val))
         return self
 
+    def is_(self, col: str, val: Any):
+        self._filters.append(("is", col, val))
+        return self
+
     def in_(self, col: str, vals: Any):
         self._filters.append(("in", col, set(vals)))
         return self
@@ -95,6 +99,9 @@ class _FakeQuery:
                 rows = [r for r in rows if r.get(col) == val]
             elif op == "in":
                 rows = [r for r in rows if r.get(col) in val]
+            elif op == "is":
+                assert val == "null", val
+                rows = [r for r in rows if r.get(col) is None]
             elif op == "gte":
                 cutoff_dt = _safe_parse_utc(val)
                 filtered: list[dict[str, Any]] = []
@@ -326,6 +333,7 @@ def test_http_route_preserves_cutoff_and_response_shape(monkeypatch):
         "by_day",
         "recent_attempts",
         "weakest_mode",
+        "by_question_type",
         "report_only",
     }
     assert body["range"] == "7d"

@@ -72,6 +72,7 @@ export type ListeningTestRoomProps = {
   backHref: string;
   resultsHref?: string | null;
   closedElsewhere?: { message: string; resultsHref: string | null } | null;
+  tabGuardEnabled?: boolean;
   sectionNums: number[];
   activeSection: number;
   questionsBySection: Map<number, number[]>;
@@ -155,7 +156,7 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     reviewQuestions, flagsReady, resumeAvailable, admissionRequired, allowNewAttempt = true, savedAnswerCount, submitBlocked,
     session, audio, submit, renderSection, onStartFresh, onResume, onReload, onJump, onToggleFlag,
     onRetrySaves, flush, abandon, saveLocalCopy, reloadFromServer, onWriteRightChange, lease,
-    nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null,
+    nothingSavedAlarm, soundCheck, textSize = 'medium', onTextSize, closedElsewhere = null, tabGuardEnabled = true,
   } = props;
   const [confirmNewOpen, setConfirmNewOpen] = useState(false);
 
@@ -332,6 +333,6 @@ export function ListeningTestRoom(props: ListeningTestRoomProps) {
     ownerKey={ownerKey}
     session={session}
     onSessionExpired={adminPreview ? undefined : { saveLocalCopy, returnUrl: typeof window === 'undefined' ? '' : window.location.pathname + window.location.search }}
-    tabGuard={adminPreview || !attemptId ? undefined : { reloadFromServer, onWriteRightChange }}
+    tabGuard={adminPreview || !attemptId || !tabGuardEnabled ? undefined : { reloadFromServer, onWriteRightChange }}
   />;
 }

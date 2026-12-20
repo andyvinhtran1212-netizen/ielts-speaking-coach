@@ -300,3 +300,103 @@ it('renders 4 criterion band pickers on regular essays above Sửa JSON, keeps p
     expect(document.querySelector('#band-score')?.textContent).toBe('Band 7');
   });
 });
+
+function makeRegularEssay(over: Record<string, unknown> = {}, criteria?: Record<string, unknown>) {
+  return {
+    id: 'essay-blind-1',
+    sitting_id: null,
+    status: 'graded',
+    task_type: 'task2',
+    grading_tier: 'standard',
+    analysis_level: 3,
+    blind_grading_active: false,
+    track_review_timing: false,
+    essay_text: 'Regular essay for criterion text test.',
+    prompt_text: 'Prompt text.',
+    student: { full_name: 'Text Student' },
+    feedback: {
+      overall_band_score: 6.5,
+      feedback_json: {
+        overallBandScore: 6.5,
+        overallBandScoreSummary: 'Bài viết đạt band 6.5. Cần thêm ví dụ.',
+        bandTrajectoryAnalysis: null,
+        criteriaFeedback: criteria ?? {
+          mainCriterion: { title: 'Task Response', explanation: 'Giải thích TR', feedback: 'Focus', bandScore: 6 },
+          coherenceCohesion: { title: 'Coherence & Cohesion', explanation: 'Ok', feedback: 'Clear', bandScore: 6 },
+          lexicalResource: { title: 'Lexical Resource', explanation: 'Ok', feedback: 'Good', bandScore: 7 },
+          grammaticalRange: { title: 'Grammatical Range', explanation: 'Ok', feedback: 'Solid', bandScore: 7 },
+        },
+      },
+    },
+    ...over,
+  };
+}
+
+it('WR-GRADE-CRITERION-FEEDBACK-1: 4 comment boxes, typing marks dirty and Lưu sends the new text without touching band or overall; empty box warns; JSON edit locks them', async () => {
+  const get = vi.fn().mockResolvedValue(makeRegularEssay());
+  const patch = vi.fn().mockResolvedValue({ essay_id: 'essay-blind-1', status: 'reviewed', is_manually_edited: true });
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(), patch } });
+
+  render(<AdminWritingGradeBehavior />);
+  await screen.findByText('🎯 4 tiêu chí IELTS');
+  const sectionEl = document.querySelector('#section-criteria') as HTMLElement;
+
+  const labels = ['Task Response / Achievement', 'Coherence & Cohesion', 'Lexical Resource', 'Grammatical Range'];
+  const boxes = labels.map((label) => screen.getByLabelText(`Nhận xét ${label}`) as HTMLTextAreaElement);
+  expect(boxes).toHaveLength(4);
+  expect(boxes[0].value).toBe('Focus');
+  expect(boxes[2].value).toBe('Good');
+  const bandPicker = sectionEl.querySelector('select[aria-label="Band Task Response / Achievement"]') as HTMLSelectElement;
+  expect(bandPicker.compareDocumentPosition(boxes[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText(/Nhận xét đang trống/)).toBeNull();
+  expect((document.querySelector('#btn-save') as HTMLButtonElement).textContent).not.toContain('*');
+
+  fireEvent.change(boxes[2], { target: { value: 'Wide vocabulary but repetitive.' } });
+  expect((document.querySelector('#btn-save') as HTMLButtonElement).textContent).toContain('*');
+  expect((screen.getByLabelText('Nhận xét Lexical Resource') as HTMLTextAreaElement).value).toBe('Wide vocabulary but repetitive.');
+  expect(document.querySelector('#band-score')?.textContent).toBe('Band 6.5');
+
+  fireEvent.click(document.querySelector('#btn-save') as HTMLButtonElement);
+  await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+  const [, body] = patch.mock.calls[0];
+  expect(body.criteriaFeedback.lexicalResource.feedback).toBe('Wide vocabulary but repetitive.');
+  expect(body.criteriaFeedback.lexicalResource.bandScore).toBe(7);
+  expect(body.criteriaFeedback.lexicalResource.explanation).toBe('Ok');
+  expect(body.criteriaFeedback.mainCriterion.feedback).toBe('Focus');
+  expect(body.overallBandScore).toBe(6.5);
+
+  // An emptied box warns (and stays saveable, like JSON editing).
+  fireEvent.change(screen.getByLabelText('Nhận xét Coherence & Cohesion'), { target: { value: '   ' } });
+  expect(screen.getByText('Nhận xét đang trống: học viên sẽ thấy ô trống ở tiêu chí này.')).toBeTruthy();
+
+  // Typing in the criteria JSON locks the boxes and keeps the shared reminder.
+  const editJsonBtn = Array.from(sectionEl.querySelectorAll('button')).find((b) => b.textContent?.includes('Sửa JSON')) as HTMLButtonElement;
+  fireEvent.click(editJsonBtn);
+  const jsonArea = sectionEl.querySelector('textarea[aria-label="Sửa JSON: 4 tiêu chí IELTS"]') as HTMLTextAreaElement;
+  fireEvent.change(jsonArea, { target: { value: `${jsonArea.value} ` } });
+  expect((screen.getByLabelText('Nhận xét Lexical Resource') as HTMLTextAreaElement).disabled).toBe(true);
+  expect(screen.getByText('Lưu hoặc huỷ phần JSON đang sửa trước')).toBeTruthy();
+});
+
+it('WR-GRADE-CRITERION-FEEDBACK-1: no comment boxes in blind grading, and a slot whose feedback is not a string stays JSON-only', async () => {
+  const getBlind = vi.fn().mockResolvedValue(makeBlindEssay());
+  Object.defineProperty(window, 'api', { configurable: true, value: { get: getBlind, post: vi.fn().mockResolvedValue({}), patch: vi.fn() } });
+  const blindView = render(<AdminWritingGradeBehavior />);
+  await screen.findByLabelText('Chế độ chấm mù bài thi thử');
+  expect(screen.getByLabelText('Band Task Response / Achievement')).toBeTruthy();
+  expect(screen.queryByLabelText(/^Nhận xét /)).toBeNull();
+  blindView.unmount();
+
+  const get = vi.fn().mockResolvedValue(makeRegularEssay({}, {
+    mainCriterion: { title: 'Task Response', explanation: 'Ok', feedback: ['legacy', 'array'], bandScore: 6 },
+    coherenceCohesion: { title: 'Coherence & Cohesion', explanation: 'Ok', feedback: 'Clear', bandScore: 6 },
+    lexicalResource: { title: 'Lexical Resource', explanation: 'Ok', feedback: 'Good', bandScore: 7 },
+  }));
+  Object.defineProperty(window, 'api', { configurable: true, value: { get, post: vi.fn(), patch: vi.fn() } });
+  render(<AdminWritingGradeBehavior />);
+  await screen.findByText('🎯 4 tiêu chí IELTS');
+  expect(screen.queryByLabelText('Nhận xét Task Response / Achievement')).toBeNull();
+  expect(screen.queryByLabelText('Nhận xét Grammatical Range')).toBeNull();
+  expect(screen.getByLabelText('Nhận xét Coherence & Cohesion')).toBeTruthy();
+  expect(screen.getByLabelText('Nhận xét Lexical Resource')).toBeTruthy();
+});

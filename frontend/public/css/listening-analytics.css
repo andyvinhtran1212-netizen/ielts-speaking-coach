@@ -95,3 +95,10 @@
 @media (max-width: 720px) {
   .report-only-grid { grid-template-columns: 1fr; }
 }
+/* LIS-QTYPE-WEAK-1: "Theo dạng câu" */
+.question-type-panel .mode-table { margin-top: var(--av-space-3); }
+.question-type-flag { display: inline-block; margin-right: var(--av-space-2); padding: 2px var(--av-space-2); border-radius: var(--av-radius-sm); background: var(--av-warning-soft); color: var(--av-warning); font-size: var(--av-fs-xs); font-weight: var(--av-fw-bold); }
+.question-type-note { color: var(--av-text-muted); font-size: var(--av-fs-xs); }
+.question-type-practice { display: inline-flex; min-height: 44px; align-items: center; gap: var(--av-space-1); color: var(--av-primary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); text-decoration: none; }
+.question-type-practice:hover { text-decoration: underline; }
+.question-type-caption { margin-top: var(--av-space-3); color: var(--av-text-muted); font-size: var(--av-fs-xs); }

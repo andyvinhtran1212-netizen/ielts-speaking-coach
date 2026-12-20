@@ -174,3 +174,12 @@ it('D-287: server PreviewLessonPage catches getCourse 5xx/null (stays 200 with l
   expect(within(screen.getByRole('navigation', { name: 'Vị trí trang' })).getByRole('link', { name: OPEN_COURSE.title })).toBeTruthy();
   expect(screen.getByRole('link', { name: 'Đăng ký khoá này · 1.200.000 đ' }).getAttribute('href')).toBe('/login?next=%2Fcourses%2Fkhoa-a%2Fenroll');
 });
+
+it('STAGE-HEADING-DEDUP-1: a stage title that already names the stage is not doubled; no title, no stage line', () => {
+  const view = mount({ ...LESSON, stage: { stage_no: 1, title: 'Chặng 1 · Nền tảng' } });
+  expect(screen.getByText('Chặng 1 · Nền tảng')).toBeTruthy();
+  expect(document.body.textContent).not.toContain('Chặng 1 · Chặng 1');
+  view.unmount();
+  mount({ ...LESSON, stage: { stage_no: 1, title: null } });
+  expect(screen.queryByText(/Chặng 1/)).toBeNull();
+});

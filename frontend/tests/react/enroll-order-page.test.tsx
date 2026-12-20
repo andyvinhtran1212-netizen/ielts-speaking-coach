@@ -99,7 +99,8 @@ describe('/enroll/[orderCode] screen 2 (awaiting_transfer)', () => {
   it('shows the hold time from pay_by, the email line, the manual block and no QR image', async () => {
     await mount();
     expect(screen.getByRole('heading', { level: 1, name: `Chuyển khoản cho đơn ${CODE}` })).toBeTruthy();
-    expect(screen.getByText(/Thông tin chuyển khoản này cũng đã gửi tới minhanh@x\.test ngay khi tạo đơn/)).toBeTruthy();
+    // Intentional copy change (item 341 ORDER-CONFIRMED-START-LINK-1): no claim the letter has already gone out.
+    expect(screen.getByText('Thông tin chuyển khoản này cũng được gửi tới minhanh@x.test, kèm đường dẫn quay lại trang này.')).toBeTruthy();
     expect(screen.getByText(/Đơn đang được giữ tới 12:00, ngày 25\/11\/2026/)).toBeTruthy();
     expect(screen.getByText(/48 giờ kể từ lúc tạo/)).toBeTruthy();
     expect(screen.getByText(`Ghi đúng nội dung chuyển khoản: ${CODE}`)).toBeTruthy();
@@ -364,6 +365,8 @@ describe('/enroll/[orderCode] screen 4 (confirmed)', () => {
     // Intentional D-150 contract update: "Bắt đầu học" now includes `?product=<slug>`.
     expect(screen.getByRole('link', { name: 'Bắt đầu học' }).getAttribute('href')).toBe('/course?product=writing-6');
     expect(screen.getByRole('link', { name: 'Xem đơn đăng ký của tôi' }).getAttribute('href')).toBe('/account/orders');
+    // Item 341: the confirmation line says where the letter goes, not that it has gone.
+    expect(screen.getByText('Email xác nhận').nextElementSibling?.textContent).toBe('gửi tới minhanh@x.test');
   });
 
   it('D-150: encodes product slug in "Bắt đầu học" href and falls back to /course when slug is missing', async () => {
@@ -513,6 +516,77 @@ describe('/enroll/[orderCode] errors and accounts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     await settle();
     expect(screen.getByRole('heading', { level: 1, name: `Chuyển khoản cho đơn ${CODE}` })).toBeTruthy();
+  });
+
+  describe('ENROLL-ORDER-ERROR-REASSURE-1 (D-320): load-error screen', () => {
+    const REASSURE = /Trang chỉ chưa tải được, đơn của bạn không bị ảnh hưởng\. Nếu bạn đã chuyển khoản, đừng chuyển lại: chúng tôi đối chiếu khoản chuyển theo mã đơn\./;
+
+    async function mountWithCode(rawCode: string) {
+      getWith.mockImplementationOnce(async (path: string) => {
+        reads.push(path);
+        throw apiError(503, { error_code: 'orders_unavailable' });
+      });
+      const view = render(<EnrollOrderPage code={rawCode} />);
+      await settle();
+      return view;
+    }
+
+    it('503 on a lowercase URL code: shows the normalized code, the reassurance, a contact button and a retry that reads again', async () => {
+      await mountWithCode('aver7k2qxm');
+      expect(screen.getByText('Chưa tải được đơn đăng ký')).toBeTruthy();
+      expect(screen.getByText('Mã đơn: AVER-7K2QXM')).toBeTruthy();
+      expect(screen.getByText(/Kết nối có thể đang chập chờn\./)).toBeTruthy();
+      expect(screen.getByText(REASSURE, { exact: false })).toBeTruthy();
+      expect(screen.getByText('Cần trao đổi về đơn AVER-7K2QXM? Ghi kèm mã đơn khi gửi câu hỏi.')).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/contact');
+      expect(screen.getByRole('link', { name: '‹ Đơn đăng ký của tôi' }).getAttribute('href')).toBe('/account/orders');
+      expect(reads).toEqual(['/api/enrollment-orders/aver7k2qxm']);
+
+      const readsBefore = reads.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+      await settle();
+      expect(reads.length).toBe(readsBefore + 1);
+    });
+
+    it('503 on a garbage URL code: no "Mã đơn" line, still the reassurance and the contact button with the generic sentence', async () => {
+      await mountWithCode('GOI 0912345678');
+      expect(screen.queryByText(/Mã đơn:/)).toBeNull();
+      expect(screen.getByText(REASSURE, { exact: false })).toBeTruthy();
+      expect(screen.getByText('Ghi kèm mã đơn khi gửi câu hỏi.')).toBeTruthy();
+      expect(screen.queryByText(/Cần trao đổi về đơn/)).toBeNull();
+      expect(screen.getByRole('link', { name: 'Hỏi về đơn này' }).getAttribute('href')).toBe('/contact');
+    });
+
+    it('503 with letters the code never uses (0/O/1/I/L) shows no "Mã đơn" line', async () => {
+      for (const badCode of ['AVER-0O1ILL', 'AVER-7K2QX', 'AVER-7K2QXM9']) {
+        cleanup();
+        await mountWithCode(badCode);
+        expect(screen.queryByText(/Mã đơn:/)).toBeNull();
+      }
+    });
+
+    it('no contact button or sentence when liveHref("/contact") returns null; the reassurance and retry stay', async () => {
+      const originalLiveHref = learnerSections.liveHref;
+      const spy = vi.spyOn(learnerSections, 'liveHref').mockImplementation((link) => (
+        link.href === '/contact' ? null : originalLiveHref(link)
+      ));
+      try {
+        await mountWithCode('aver7k2qxm');
+        expect(screen.queryByRole('link', { name: 'Hỏi về đơn này' })).toBeNull();
+        expect(screen.queryByText(/Ghi kèm mã đơn khi gửi câu hỏi/)).toBeNull();
+        expect(screen.getByText(REASSURE, { exact: false })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Thử lại' })).toBeTruthy();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('404 still goes to the not-found page and does not show the error screen', async () => {
+      readError = apiError(404, { error_code: 'order_not_found' });
+      await mount();
+      expect(replace).toHaveBeenCalledWith(`/account/orders?khong-tim-thay=${CODE}`);
+      expect(screen.queryByText(REASSURE, { exact: false })).toBeNull();
+    });
   });
 
   it('aborts a pending transfer report when another account takes over', async () => {
