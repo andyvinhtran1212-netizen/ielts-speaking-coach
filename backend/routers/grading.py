@@ -261,8 +261,12 @@ _PRON_UNAVAILABLE_FEEDBACK = (
 )
 # COURSEACCESS-0055 FR-036 (G04-T13): an answer the session did not send to
 # Azure is not "unavailable" — its session's P band comes from another answer.
+# Same idea as the practice screen's not_sampled note (#3456) and true even when
+# no answer of the session is long enough to be sampled (then "một câu trả lời
+# khác" would be false). Stored feedback of earlier answers keeps its old text.
 _PRON_NOT_SAMPLED_FEEDBACK = (
-    "Phát âm của phần này được chấm trên một câu trả lời khác trong cùng phiên."
+    "Câu này không được chọn để chấm phát âm: mỗi phiên chỉ chấm phát âm "
+    "trên một câu trả lời đủ dài."
 )
 _PRON_SAMPLE_FLAG = "pron_sample_window"
 

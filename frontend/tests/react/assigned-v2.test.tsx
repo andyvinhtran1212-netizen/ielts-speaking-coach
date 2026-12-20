@@ -406,6 +406,16 @@ it('a load is dropped when the account changes or the page unmounts', async () =
   release(payload([item('x', 'todo', 'start')]));
 });
 
+it('explains where Writing/Speaking and auto-graded results appear without promising notifications (D-167)', async () => {
+  mount(payload([item('x', 'todo', 'start')]));
+  const gradingSection = await screen.findByRole('region', { name: 'Bài của lớp được chấm thế nào' });
+  const steps = within(gradingSection).getAllByRole('listitem').map((el) => el.textContent);
+  expect(steps).toHaveLength(4);
+  expect(steps[0]).toBe('Bạn nộp bài trước hạn.');
+  expect(steps[3]).toBe('Kết quả Writing và Speaking hiện ở mục "Vừa có kết quả" trên trang Hôm nay; phần chấm tự động có điểm ngay khi bạn nộp.');
+  expect(gradingSection.textContent).not.toMatch(/bạn nhận thông báo/i);
+});
+
 // ── /course/assigned switch (FR-095) ──────────────────────────────────────────
 
 const auth = vi.hoisted(() => ({ status: 'signed-in', user: { id: 'learner-1', email: null } }));
@@ -443,4 +453,45 @@ it('flag on for this account only: the new tree', async () => {
   render(<AssignedTreeSwitch><p>legacy my class</p></AssignedTreeSwitch>);
   expect(screen.getByText('new tree for learner-1')).toBeTruthy();
   expect(screen.queryByText('legacy my class')).toBeNull();
+});
+
+it('ASSIGNED-OVERDUE-NOTE-1 (D-339): the overdue note says only Writing is still accepted, rows agree', async () => {
+  mount(payload([
+    item('essay', 'overdue', 'start', { skill: 'writing', due: PAST, accepting: true }),
+    item('audio', 'overdue', 'self_practice', { skill: 'listening', due: PAST, accepting: false }),
+  ]));
+  const overdue = await screen.findByRole('region', { name: 'Quá hạn' });
+  expect(overdue.textContent).toContain(
+    'Bài Writing vẫn nộp được sau hạn và được ghi "Nộp trễ" kèm số ngày. Các bài khác đóng đúng giờ hạn nộp và hiện "Không còn nhận bài".',
+  );
+  expect(overdue.textContent).not.toContain('Giáo viên vẫn nhận bài nộp trễ');
+  const rows = within(overdue).getAllByRole('listitem');
+  const byTitle = (id: string) => rows.find((li) => li.textContent?.includes(`Bài ${id}`))!;
+  expect(within(byTitle('essay')).getByText('Quá hạn')).toBeTruthy();
+  expect(within(byTitle('essay')).queryByText('Không còn nhận bài')).toBeNull();
+  expect(within(byTitle('audio')).getByText('Không còn nhận bài')).toBeTruthy();
+});
+
+// CLASS-OPEN-ERROR-COPY-1 (D-365): a failed open shows learner copy, never the
+// raw error; an aborted open shows nothing and the button works again.
+const OPEN_FAILURES: Array<[string, () => unknown, string | null]> = [
+  ['network', () => new TypeError('Failed to fetch'),
+    'Không mở được bài: Không kết nối được máy chủ. Bạn kiểm tra mạng rồi thử lại nhé.'],
+  ['502', () => Object.assign(new Error('HTTP 502'), { status: 502 }),
+    'Không mở được bài: Máy chủ đang gặp sự cố, bạn thử lại sau ít phút.'],
+  ['abort', () => new DOMException('The operation was aborted.', 'AbortError'), null],
+];
+
+it.each(OPEN_FAILURES)('a %s failure on open gives learner copy and frees the button', async (_name, error, toast) => {
+  mount(payload([item('soon', 'todo', 'start')]));
+  const todo = await screen.findByRole('region', { name: 'Cần làm' });
+  post.mockImplementation(async () => { throw error(); });
+  fireEvent.click(within(todo).getByRole('button', { name: 'Làm bài' }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const button = await within(todo).findByRole('button', { name: 'Làm bài' });
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).not.toBe('true'));
+  if (toast) expect(window.showToast).toHaveBeenCalledWith(toast, 'error', { timeout: 6000 });
+  else expect(window.showToast).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });

@@ -21,6 +21,7 @@ import {
   buildFullTestP1Map, escHtml, fmtRelTime,
   historyHasActiveFilters, modeBadgeForSession, resolveSpeakingHistoryAction, roundHalf,
 } from '@/lib/speaking-stats.mjs';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -55,7 +56,7 @@ function renderStats(summary: any) {
   if (summary?.last_session_at) {
     const d = new Date(summary.last_session_at);
     set('stat-last-date', d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' }));
-    set('stat-last-topic', summary.last_topic || '—');
+    set('stat-last-topic', topicLabel(summary.last_topic) || '—');
   } else {
     set('stat-last-date', '—');
   }
@@ -65,6 +66,34 @@ function renderStats(summary: any) {
   const none = (summary?.total_sessions ?? 0) === 0;
   $('dashboard-empty')?.classList.toggle('hidden', !none);
   $('charts-section')?.classList.toggle('hidden', none);
+}
+
+function showStatsError(hasCache: boolean) {
+  const errEl = $('stats-error');
+  if (hasCache) {
+    if (errEl) {
+      errEl.setAttribute('role', 'status');
+      errEl.classList.remove('hidden');
+      errEl.textContent = 'Chưa cập nhật được số liệu mới. Đang hiện số liệu lần trước, tải lại trang để thử lại.';
+    }
+    return;
+  }
+
+  for (const id of ['stat-band', 'stat-total', 'stat-last-date', 'stat-streak']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  for (const id of ['stat-band-sub', 'stat-last-topic']) {
+    const el = $(id);
+    if (el) el.textContent = '—';
+  }
+  $('dashboard-empty')?.classList.add('hidden');
+  $('charts-section')?.classList.add('hidden');
+  if (errEl) {
+    errEl.setAttribute('role', 'alert');
+    errEl.classList.remove('hidden');
+    errEl.textContent = 'Không tải được số liệu. Kiểm tra kết nối rồi tải lại trang.';
+  }
 }
 
 // ── Lịch sử ─────────────────────────────────────────────────────────────────
@@ -142,7 +171,7 @@ function renderHistory(sessions: any[], total: number | undefined, st: HistorySt
               <td class="px-5 py-3.5 text-xs" style="color:var(--av-text-secondary);">${date}${retentionChip ? '<br>' + retentionChip : ''}</td>
               <td class="px-5 py-3.5 text-xs font-semibold" style="color:var(--av-primary);">Part ${s.part || '?'}</td>
               <td class="px-5 py-3.5 text-xs">${modeBadge}</td>
-              <td class="px-5 py-3.5 text-xs max-w-[200px] truncate" style="color:var(--av-text-secondary);">${escHtml(s.topic || '—')}</td>
+              <td class="px-5 py-3.5 text-xs max-w-[200px] truncate" style="color:var(--av-text-secondary);">${escHtml(topicLabel(s.topic) || '—')}</td>
               <td class="px-5 py-3.5 text-center">${band}</td>
               <td class="px-5 py-3.5 text-center">${viewBtn}</td>
             </tr>`;
@@ -426,18 +455,26 @@ export function SpeakingStats() {
       // Khu ngữ pháp fetch riêng — hỏng nó không được kéo sập số liệu.
       loadGrammarDashboard(api, isDead);
 
+      const hasCache = Boolean(cached?.summary);
       try {
         const agg = await api.get('/api/dashboard/init');
         if (dead) return;
         if (agg?.summary) {
+          const errEl = $('stats-error');
+          if (errEl) {
+            errEl.classList.add('hidden');
+            errEl.textContent = '';
+          }
           renderStats(agg.summary);
           renderCharts(agg.sessions || []);
           writeDashCache(uid, agg);
+        } else if (agg !== null) {
+          showStatsError(hasCache);
         }
+        // agg === null (401): api.js đã mở hộp phiên hết hạn tại chỗ hoặc chuyển trang.
       } catch {
-        // Không có số liệu ⇒ vẫn phải giải quyết khung xương, nếu không nó
-        // nhấp nháy mãi. `{}` cho mọi ô về '—'/0 và mở khối "chưa có gì".
-        if (!dead) renderStats({});
+        // Không gọi renderStats({}) — giữ cache nếu có hoặc hiện trạng thái lỗi thay vì giả người mới.
+        if (!dead) showStatsError(hasCache);
       }
 
       await loadHistory(st, isDead);

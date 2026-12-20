@@ -17,7 +17,8 @@ import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { COURSE_ACCESS_ACTIONS } from '@/lib/course-access-labels.mjs';
-import { coursesHref } from '@/lib/public-commerce.mjs';
+import { stageHeading } from '@/lib/course-label.mjs';
+import { courseEnrollHref, coursesHref } from '@/lib/public-commerce.mjs';
 import { replaceAcrossTrees } from '@/lib/tree-replace';
 import {
   assignedCardLabel,
@@ -149,9 +150,15 @@ function OnlineGroup({ course, current, collapsed, onToggle, onSelect }: {
               <span className={styles.meta}>{onlineMeta(row)}</span>
               {row.expired ? <span className={styles.meta}>Đăng ký lại để học tiếp từ bài đang dở.</span> : null}
             </div>
-            {row.expired && row.canRenew && catalog ? (
-              <Button href={catalog} variant="secondary" size="sm">{COURSE_ACCESS_ACTIONS.renew}</Button>
-            ) : null}
+            {row.expired && row.canRenew && catalog ? (() => {
+              const enrollTarget = row.slug ? courseEnrollHref(row.slug) : null;
+              const renewHref = (enrollTarget ? liveHref({ href: enrollTarget, today: null }) : null) ?? catalog;
+              return (
+                <Button href={renewHref} variant="secondary" size="sm">
+                  {COURSE_ACCESS_ACTIONS.renew}
+                </Button>
+              );
+            })() : null}
             {!row.expired && (row.code === current ? (
               <span className={styles.meta}>Đang xem</span>
             ) : (
@@ -268,7 +275,7 @@ function Lessons({ phase, title, onRetry }: { phase: LessonsPhase; title: string
         {phase.lessons.stages.map((stage, index) => (
           <div key={stage.no ?? index} className={styles.stage}>
             <h3 className={styles.subTitle}>
-              {[stage.no ? `Chặng ${stage.no}` : null, stage.title].filter(Boolean).join(' · ') || 'Bài học'}
+              {stageHeading(stage.no, stage.title) || 'Bài học'}
             </h3>
             <ul className={styles.list}>
               {stage.lessons.map((lesson) => {
@@ -306,6 +313,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   const router = useRouter();
   const params = useSearchParams();
   const requested = params?.get('course') ?? null;
+  const requestedProduct = params?.get('product') ?? null;
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [lessons, setLessons] = useState<LessonsPhase>({ kind: 'idle' });
   const [openOnline, setOpenOnline] = useState(false);
@@ -347,7 +355,7 @@ export function CourseHubPage({ accountId }: { accountId: string }) {
   useEffect(() => { void load(); }, [load]);
 
   const owned = phase.kind === 'ready' && phase.owner === accountId ? phase.course : null;
-  const current = owned ? selectedCourse(owned, requested) : null;
+  const current = owned ? selectedCourse(owned, requested, requestedProduct) : null;
 
   const loadLessons = useCallback(async (code: string) => {
     lessonsRef.current?.abort();

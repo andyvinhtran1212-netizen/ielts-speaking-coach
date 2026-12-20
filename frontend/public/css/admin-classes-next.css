@@ -120,7 +120,7 @@ aver-admin-chrome[data-collapsed="1"] > .acd-shell {
   background: var(--av-error-soft);
   border: 1px solid color-mix(in srgb, var(--av-error) 32%, transparent);
 }
-.acd-warning {
+.acd-banner.is-warning, .acd-warning {
   color: var(--av-warning);
   background: color-mix(in srgb, var(--av-warning) 10%, var(--av-surface-card));
   border: 1px solid color-mix(in srgb, var(--av-warning) 35%, transparent);

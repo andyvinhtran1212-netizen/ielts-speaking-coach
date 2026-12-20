@@ -189,6 +189,7 @@ export function normalizeListeningResume(payload) {
     renderer_affinity: rendererAffinity,
     // LISTENLEASE-0105 FR-009: a guarded attempt must always open in the guard-aware room.
     write_guarded: attempt.write_guarded === true,
+    ...('server_now' in attempt ? { server_now: attempt.server_now } : {}),
     ...('attempt_purpose' in attempt ? { attempt_purpose: attempt.attempt_purpose } : {}),
     ...('mock_sitting_id' in attempt ? { mock_sitting_id: attempt.mock_sitting_id } : {}),
     ...('paper_revision' in attempt ? { paper_revision: attempt.paper_revision } : {}),
@@ -240,10 +241,11 @@ export function isPracticeListeningTest(test) {
   return ['mini', 'drill', 'practice'].includes(String(test?.test_type || 'full'));
 }
 
-export function listeningResumeOffsetSeconds(startedAt, now = Date.now()) {
+export function listeningResumeOffsetSeconds(startedAt, now = Date.now(), offsetMs = 0) {
   const started = Date.parse(String(startedAt || ''));
   if (!Number.isFinite(started)) throw new Error('invalid-listening-start-time');
-  return Math.max(0, Math.floor((now - started) / 1000));
+  const serverNow = now + (Number.isFinite(offsetMs) ? offsetMs : 0);
+  return Math.max(0, Math.floor((serverNow - started) / 1000));
 }
 
 /** @param {string | null | undefined} from @param {string | null | undefined} [sittingId] */

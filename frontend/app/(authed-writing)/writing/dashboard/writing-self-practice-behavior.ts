@@ -7,6 +7,8 @@ import {
   selfPracticeQuotaBannerText,
 } from '@/lib/writing-self-practice-model.mjs';
 
+import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
+
 export type SelfPracticeEligibility = NonNullable<ReturnType<typeof normalizeSelfPracticeEligibility>>;
 
 export type SelfPracticePasteEvent = {
@@ -56,7 +58,7 @@ export type SelfPracticeUiHooks = {
   countWords: (text: string) => number;
   statusCode: (err: any) => number | null | undefined;
   showSubmissionNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
-  showModalNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
+  showModalNotice: (kind: 'success' | 'warning' | 'error', text: string, links?: NoticeLink[]) => void;
   hideModalNotice: () => void;
   hideDraftSaveError: () => void;
   showDraftSaveError: (msg: string) => void;
@@ -570,6 +572,15 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       }
       keepSubmitDisabled = !refreshed || refreshed.remaining <= 0;
       showModalNotice('warning', message);
+      return;
+    }
+    // D-324: out of credits / no entitlement are told apart by error_code, with a way forward.
+    // 409 stays with the reconcile branch below.
+    const credit = code === 409 ? null : submitCreditNotice(err, code);
+    if (credit) {
+      await saveSelfPracticeDraft(ms, hooks);
+      if (!isCurrent()) return;
+      showModalNotice('error', credit.text, credit.links);
       return;
     }
     if (code === 402 || code === 403 || code === 409) {

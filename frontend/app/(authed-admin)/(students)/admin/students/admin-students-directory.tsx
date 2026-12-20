@@ -7,6 +7,7 @@ import { useAdminProfile } from '@/components/admin-access-gate';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import { getAdminStudents } from '@/lib/admin-students-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
+import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 import {
   archiveStudentPath,
@@ -115,8 +116,10 @@ function ProfileDialog({ profile, onClose }: { profile: ProfileState | null; onC
   );
 }
 
-export function AdminStudentsDirectory() {
+export function AdminStudentsDirectory({ initialQuery }: { initialQuery?: string } = {}) {
   const admin = useAdminProfile();
+  // D-310: links from other admin screens arrive as /admin/students?q=<code or name>.
+  const initialSearch = (initialQuery ?? '').trim();
   const [students, setStudents] = useState<Student[]>([]);
   const [cohorts, setCohorts] = useState<CohortOption[]>([]);
   const [hasSnapshot, setHasSnapshot] = useState(false);
@@ -124,8 +127,8 @@ export function AdminStudentsDirectory() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cohortError, setCohortError] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [query, setQuery] = useState(initialSearch);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialSearch);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCohort, setBulkCohort] = useState('');
   const [draft, setDraft] = useState<StudentDraft | null>(null);
@@ -181,13 +184,13 @@ export function AdminStudentsDirectory() {
   }, []);
 
   useEffect(() => {
-    setStudents([]); setCohorts([]); setHasSnapshot(false); setBanner(null); setQuery(''); setDebouncedQuery(''); setSelected(new Set());
-    void Promise.all([loadStudents('', false), loadCohorts()]);
+    setStudents([]); setCohorts([]); setHasSnapshot(false); setBanner(null); setQuery(initialSearch); setDebouncedQuery(initialSearch); setSelected(new Set());
+    void Promise.all([loadStudents(initialSearch, false), loadCohorts()]);
     return () => { requestSequence.current += 1; };
-  }, [admin.id, loadStudents, loadCohorts]);
+  }, [admin.id, initialSearch, loadStudents, loadCohorts]);
 
   useEffect(() => {
-    if (!hasSnapshot && debouncedQuery === '') return;
+    if (!hasSnapshot && debouncedQuery === initialSearch) return;
     void loadStudents(debouncedQuery);
   }, [debouncedQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -203,9 +206,10 @@ export function AdminStudentsDirectory() {
   const lookupFailed = students.some((student) => student.cohort_lookup_failed);
   const allSelected = students.length > 0 && students.every((student) => selected.has(student.id));
 
-  const canonicalReload = async (success: string) => {
+  const canonicalReload = async (outcome: string | { kind: 'success' | 'warning'; text: string }) => {
+    const bannerOutcome = typeof outcome === 'string' ? { kind: 'success' as const, text: outcome } : outcome;
     const fresh = await loadStudents(debouncedQuery, true);
-    setBanner(fresh ? { kind: 'success', text: success } : { kind: 'error', text: `${success} Tuy nhiên chưa tải lại được dữ liệu chuẩn; hãy bấm Tải lại.` });
+    setBanner(fresh ? bannerOutcome : { kind: 'error', text: `${bannerOutcome.text} Tuy nhiên chưa tải lại được dữ liệu chuẩn; hãy bấm Tải lại.` });
   };
 
   const submitDraft = async (event: FormEvent) => {
@@ -234,7 +238,12 @@ export function AdminStudentsDirectory() {
       // Clear the action inputs now so a stale retry cannot submit it twice.
       setSelected(new Set());
       setBulkCohort('');
-      await canonicalReload(`Đã thêm ${result.assigned ?? selected.size} học viên vào lớp; các lớp khác được giữ nguyên.`);
+      await canonicalReload(
+        formatLateJoinerAssignBanner(
+          `Đã thêm ${result.assigned ?? selected.size} học viên vào lớp; các lớp khác được giữ nguyên.`,
+          result,
+        ) as { kind: 'success' | 'warning'; text: string },
+      );
     } catch (caught) { setBanner({ kind: 'error', text: messageOf(caught) }); }
     finally { setBusy(false); }
   };

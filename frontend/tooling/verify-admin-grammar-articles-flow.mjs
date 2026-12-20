@@ -53,7 +53,7 @@ await page.route('**/*', async (route) => {
 await stubAdminMfaStatus(page);
 
 await page.goto(`${BASE}/admin/grammar/articles`, { waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Articles browser', exact: true }).waitFor({ state: 'visible' });
+await page.getByRole('heading', { name: 'Trình duyệt bài viết', exact: true }).waitFor({ state: 'visible' });
 await page.getByText('Past <script>alert(1)</script> Perfect', { exact: true }).waitFor({ state: 'visible' });
 check('backend-owned admin gate chạy trước surface', requests.some((item) => item.path === '/auth/me'));
 check('nội dung độc hại được React escape', await page.locator('.gaa-shell script').count() === 0);
@@ -82,7 +82,7 @@ check('metric lỗi hiển thị unknown, không phải zero', await page.locato
 
 await page.setViewportSize({ width: 1440, height: 900 });
 await page.reload({ waitUntil: 'domcontentloaded' });
-await page.getByRole('heading', { name: 'Articles browser', exact: true }).waitFor({ state: 'visible' });
+await page.getByRole('heading', { name: 'Trình duyệt bài viết', exact: true }).waitFor({ state: 'visible' });
 await page.locator('.gaa-table').first().waitFor({ state: 'visible' });
 check('desktop dùng bảng và không tràn ngang', await page.evaluate(() => getComputedStyle(document.querySelector('.gaa-table')).display === 'table' && document.documentElement.scrollWidth <= window.innerWidth));
 check('không có write ngoài contract', unexpectedWrites.length === 0, unexpectedWrites.join(', '));
