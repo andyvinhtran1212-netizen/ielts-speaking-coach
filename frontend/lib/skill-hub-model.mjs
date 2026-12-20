@@ -11,7 +11,7 @@ export const SKILL_LABELS = Object.freeze({
 // The four hubs, Speaking · Writing · Listening · Reading (FR-079 order).
 export const SKILL_HUB_HREFS = Object.freeze({
   speaking: '/speaking', writing: '/writing/dashboard', listening: '/listening',
-  // `/reading` alone stays a server redirect to /reading/vocab (flag off = today).
+  // `/reading` alone stays a server redirect to /reading/test (flag off = today).
   reading: '/reading?hub=1',
 });
 
@@ -205,7 +205,7 @@ export function wantsClassicView(search) {
 }
 
 /**
- * `/reading` with the flag off: the old redirect target, query kept. `hub=1`
+ * `/reading` with the flag off: the Reading test library target, query kept. `hub=1`
  * only chose the hub and is not passed on.
  */
 export function readingFallbackHref(search) {
@@ -217,7 +217,7 @@ export function readingFallbackHref(search) {
   } catch {
     query = '';
   }
-  return query ? `/reading/vocab?${query}` : '/reading/vocab';
+  return query ? `/reading/test?${query}` : '/reading/test';
 }
 
 /** The path part of an href, for the live-route registry (no query). */
