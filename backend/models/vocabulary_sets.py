@@ -66,6 +66,7 @@ class ProgressOut(StrictModel):
     recall_correct: int = 0
     next_review_at: str | None = None
     review_count: int = 0
+    is_due: bool = False
 
 
 class PublishedSetInfo(StrictModel):
@@ -88,6 +89,7 @@ class SetOut(StrictModel):
     card_ids: list[str]
     cards: list[SharedCard] = Field(default_factory=list)
     progress: list[ProgressOut] = Field(default_factory=list)
+    due_count: int = 0
     mode_counts: dict[Mode, int] = Field(default_factory=dict)
     published: PublishedSetInfo | None = None
 

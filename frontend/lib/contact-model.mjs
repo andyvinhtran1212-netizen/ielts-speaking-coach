@@ -89,3 +89,96 @@ export function contactErrorMessage(error) {
   if (status >= 500 || !serverText) return { message: CONTACT_COPY.unavailable, field: null };
   return { message: serverText, field: null };
 }
+
+/**
+ * True when POST /api/contact failed with HTTP 503 (service/table unavailable),
+ * which enables the direct fallback email + copy actions in ContactForm.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+export function isContactServiceUnavailable(error) {
+  const e = /** @type {{ status?: unknown } | null} */ (error && typeof error === 'object' ? error : null);
+  return e?.status === 503;
+}
+
+// ERROR-REPORT-REF-PREFILL-1: match backend X-Request-ID ([A-Za-z0-9._:-]{1,128})
+// and keep `from` strictly a single-origin safe pathname (no query/hash tokens).
+const ERROR_REF_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const ERROR_FROM_RE = /^\/[A-Za-z0-9/_.-]{0,199}$/;
+
+/** @param {unknown} value */
+export function sanitizeErrorRef(value) {
+  const ref = text(value);
+  return ERROR_REF_RE.test(ref) ? ref : null;
+}
+
+/** @param {unknown} value */
+export function sanitizeErrorFrom(value) {
+  if (typeof value !== 'string') return null;
+  const pathname = value.split(/[?#]/, 1)[0].trim();
+  return !pathname.includes('//') && ERROR_FROM_RE.test(pathname) ? pathname : null;
+}
+
+/**
+ * @param {string} basePath
+ * @param {unknown} code
+ * @param {unknown} pathname
+ */
+export function buildErrorReportHref(basePath, code, pathname) {
+  const ref = sanitizeErrorRef(code);
+  if (!ref) return basePath;
+  const query = new URLSearchParams({ ref });
+  const from = sanitizeErrorFrom(pathname);
+  if (from) query.set('from', from);
+  return `${basePath}?${query.toString()}`;
+}
+
+/**
+ * Parse `?ref=...&from=...` for error-report prefill into ContactForm.
+ * @param {unknown} search
+ * @returns {{ body: string, topic: 'other' } | null}
+ */
+export function errorReportPrefill(search) {
+  const query = new URLSearchParams(typeof search === 'string' ? search : '');
+  const ref = sanitizeErrorRef(query.get('ref'));
+  if (!ref) return null;
+  const from = sanitizeErrorFrom(query.get('from'));
+  const lines = [`Mã tham chiếu: ${ref}`];
+  if (from) lines.push(`Trang: ${from}`);
+  return {
+    body: `${lines.join('\n')}\nMô tả lỗi: `,
+    topic: 'other',
+  };
+}
+
+/**
+ * Apply error-report URL prefill to ContactForm state without clobbering drafts.
+ * @template {{ body: string, topic: string }} T
+ * @param {T} currentValues
+ * @param {{ body?: unknown, topic?: unknown } | null | undefined} prefill
+ * @returns {T}
+ */
+export function applyErrorReportPrefill(currentValues, prefill) {
+  const prefillBody = typeof prefill?.body === 'string' ? prefill.body : '';
+  if (!prefillBody) return currentValues;
+  const body = typeof currentValues?.body === 'string' ? currentValues.body : '';
+  const currentTopic = typeof currentValues?.topic === 'string' ? currentValues.topic : '';
+  const validTopic = CONTACT_TOPICS.some((t) => t.value === prefill?.topic) ? String(prefill?.topic) : '';
+  const refLine = prefillBody.split('\n')[0];
+  if (!body.trim()) {
+    return {
+      ...currentValues,
+      body: prefillBody,
+      topic: currentTopic || validTopic,
+    };
+  }
+  if (refLine && body.includes(refLine)) {
+    return currentValues;
+  }
+  const header = prefillBody.replace(/\nMô tả lỗi:\s*$/, '');
+  return {
+    ...currentValues,
+    body: `${header}\n${body}`,
+    topic: currentTopic,
+  };
+}

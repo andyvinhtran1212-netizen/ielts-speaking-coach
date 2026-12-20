@@ -14,7 +14,7 @@ export const LISTENING_AUDIT_TYPE_LABEL = Object.freeze({
   all: 'Mọi loại', full: 'Full test', mini: 'Lesson / Mini', drill: 'Skill drill', practice: 'Luyện nhanh',
 });
 export const LISTENING_AUDIT_HEALTH_LABEL = Object.freeze({
-  all: 'Mọi live health', error: 'Có lỗi', warning: 'Có cảnh báo', clean: 'Sạch', lookup: 'Lookup failed', unverified: 'Chưa xác minh',
+  all: 'Mọi trạng thái trực tiếp', error: 'Có lỗi', warning: 'Có cảnh báo', clean: 'Sạch', lookup: 'Không tra được', unverified: 'Chưa xác minh',
 });
 export const LISTENING_AUDIT_SAVED_LABEL = Object.freeze({
   all: 'Mọi full-audit', pending: 'Chưa chạy full audit', passed: 'Đã đạt', has_issues: 'Có lỗi đã lưu', fixed: 'Đã đánh dấu sửa',

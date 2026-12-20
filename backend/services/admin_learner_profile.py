@@ -46,6 +46,8 @@ _FINISHED = (None, "completed", "time_cap")   # quiz_sessions.ended_by of a fini
 _ACTIONS = {
     "late_streak": "Xem bài được giao",
     "inactive": "Gửi nhắc",
+    "bought_not_started": "Xem khoá và quyền",
+    "band_drop": "Xem bài làm",
     "course_expiring": "Xem khoá và quyền",
     "low_credits": "Xem lượt chấm",
 }
@@ -86,14 +88,19 @@ def _iso(value: Any) -> Optional[str]:
 
 # ── 1 · Alerts ─────────────────────────────────────────────────────────────
 
-def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict[str, Any]:
+def alerts(person: Person, thresholds: Optional[dict], *, now: datetime,
+           failed_sources: Optional[list[str]] = None,
+           hide_test: bool = False) -> dict[str, Any]:
     """Raises when the thresholds or the class work cannot be read: an
     unchecked learner is never shown as "Không có cảnh báo"."""
     if thresholds is None:
         raise RuntimeError("thresholds unavailable")
-    result = learner_attention.compute([person.attention_input()], thresholds, now=now)
+    result = learner_attention.compute([person.attention_input()], thresholds, now=now, hide_test=hide_test,
+                                       include_commerce=True)
     if result.unread:
         raise RuntimeError("attention sources unread: " + ",".join(result.unread))
+    if failed_sources is not None:
+        failed_sources.extend(result.sources_failed)
     reasons = result.reasons.get(person.ref, [])
     fired = {r["code"] for r in reasons}
     checked: list[str] = []
@@ -101,10 +108,22 @@ def alerts(person: Person, thresholds: Optional[dict], *, now: datetime) -> dict
     # undecided: it is neither open nor checked off, and the other reasons
     # still show.
     undecided = ["late_streak"] if person.ref in result.undecided else []
-    if thresholds.get("late_streak_count") is not None and person.student_id and not undecided:
+    if person.ref in result.band_drop_undecided:
+        undecided.append("band_drop")
+    if thresholds.get("late_streak_count") is not None and person.student_id and "late_streak" not in undecided:
         checked.append("late_streak")
     if thresholds.get("inactive_days") is not None and person.user is not None:
         checked.append("inactive")
+    if thresholds.get("not_started_days") is not None and person.user is not None:
+        # D-333: a failed course-access read is "chưa xác định", never "Không bật".
+        if "course_access" in result.sources_failed:
+            undecided.append("bought_not_started")
+        else:
+            checked.append("bought_not_started")
+    if (thresholds.get("band_drop_tenths") is not None
+            and (person.user is not None or person.student_id is not None)
+            and "band_drop" not in undecided):
+        checked.append("band_drop")
     return {
         "open": [{"code": r["code"], "text": r["text"], "action": _ACTIONS[r["code"]]} for r in reasons],
         "checked_off": [code for code in checked if code not in fired],
@@ -233,6 +252,25 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
             seconds = 0.0
         out.append((when, seconds))
 
+    def add_study_sources(
+        sources: tuple[tuple[str, str], ...],
+        owner_col: str,
+        owner_id: str,
+    ) -> None:
+        for table, col in sources:
+            key_col = study_day.table_key_column(table)
+            try:
+                for row in _paged(
+                    lambda t=table, c=col, k=key_col: window(
+                        supabase_admin.table(t).select(f"{k}, {c}").eq(owner_col, owner_id),
+                        c,
+                    ).order(k)
+                ):
+                    add(row.get(col))
+            except Exception as exc:
+                if not study_day.is_missing_relation_error(exc):
+                    raise
+
     if person.user:
         uid = str(person.user["id"])
         for table, owner, col, secs_col in _ACTIVITY:
@@ -240,15 +278,7 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
             for row in _paged(lambda t=table, o=owner, c=col, s=cols:
                               window(supabase_admin.table(t).select(s).eq(o, uid), c).order("id")):
                 add(row.get(col), row.get(secs_col) if secs_col else None)
-        for table, col in study_day.OPTIONAL_STUDY_USER_SOURCES:
-            key_col = study_day.table_key_column(table)
-            try:
-                for row in _paged(lambda t=table, c=col, k=key_col:
-                                  window(supabase_admin.table(t).select(f"{k}, {c}").eq("user_id", uid), c).order(k)):
-                    add(row.get(col))
-            except Exception as exc:
-                if not study_day.is_missing_relation_error(exc):
-                    raise
+        add_study_sources(study_day.OPTIONAL_STUDY_USER_SOURCES, "user_id", uid)
         # Speaking sessions mark their day; their time is the length of the
         # recorded answers. One read serves both.
         sessions = _paged(lambda: window(supabase_admin.table("sessions").select("id, started_at")
@@ -263,10 +293,7 @@ def _activity(person: Person, since: datetime, until: Optional[datetime]) -> lis
                 if row.get("duration_seconds"):
                     add(row.get("recorded_at"), row["duration_seconds"])
     if person.student_id:
-        for row in _paged(lambda: window(supabase_admin.table("class_assignment_items")
-                                         .select("id, submitted_at").eq("student_id", person.student_id),
-                                         "submitted_at").order("id")):
-            add(row.get("submitted_at"))
+        add_study_sources(study_day.STUDENT_STUDY_SOURCES, "student_id", person.student_id)
     return out
 
 

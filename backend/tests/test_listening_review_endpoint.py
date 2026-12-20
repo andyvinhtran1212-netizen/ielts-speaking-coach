@@ -99,6 +99,8 @@ def test_review_joins_window_and_solution_per_question(monkeypatch):
     _patch(monkeypatch, _ATTEMPT_SUBMITTED)
     out = _run(L.get_listening_test_attempt_review("att-1", authorization="x"))
     assert out["test_id"] == "ILR-LIS-001" and out["status"] == "submitted"
+    assert out["form_id"] == "t-uuid" and out["form_id"] != out["attempt_id"]
+    assert ListeningAttemptReviewResponse.model_validate(out).form_id == "t-uuid"
     assert out["max_score"] == 2 and out["score"] == 32 and out["band_estimate"] == 7.0
     assert out["audio_url"].startswith("https://signed/tests/t-uuid/full.mp3")
     assert out["section_offsets"] == {"S1": 31.22}
@@ -507,3 +509,57 @@ def test_review_self_check_display_fields_do_not_regrade_history(monkeypatch, mi
     assert out["self_check_count"] == (1 if mixed else 2)
     # H1 retains stored historical fields/proofs, only the display mode is derived.
     assert attempt == before
+
+
+def test_admin_preview_sets_form_id_and_validates_review_contract(monkeypatch):
+    async def _admin_ok(_a):
+        return {"id": "admin-1", "email": "admin@x"}
+
+    monkeypatch.setattr(L, "require_admin", _admin_ok)
+    monkeypatch.setattr(L, "supabase_admin", _DB(_ATTEMPT_SUBMITTED))
+    out = _run(L.admin_preview_listening_test("t-uuid", authorization="x"))
+    assert out["preview"] is True
+    assert out["attempt_id"] is None
+    assert out["test_id"] == "ILR-LIS-001"
+    assert out["form_id"] == "t-uuid"
+    assert ListeningAttemptReviewResponse.model_validate(out).form_id == "t-uuid"
+
+
+def test_graded_review_includes_accepted_alternatives_for_near_miss(monkeypatch):
+    attempt = deepcopy(_ATTEMPT_SUBMITTED)
+    attempt["id"] = "11111111-1111-1111-1111-111111111111"
+    attempt["score"] = 0
+    attempt["grading_details"] = [
+        {
+            "q_num": 1,
+            "correct": False,
+            "user_answer": "ocurred",
+            "expected": "happened",
+            "alternatives": ["occurred"],
+        },
+        {
+            "q_num": 2,
+            "correct": False,
+            "user_answer": "x",
+            "expected": "BN1 6QR",
+        },
+    ]
+    _patch(monkeypatch, attempt)
+    app = FastAPI()
+    app.include_router(L.user_router)
+
+    with TestClient(app) as client:
+        response = client.get(
+            f"/api/listening/tests/attempts/{attempt['id']}/review",
+            headers={"Authorization": "Bearer fixture"},
+        )
+    assert response.status_code == 200
+    out = response.json()
+    ListeningAttemptReviewResponse.model_validate(out)
+    by_q = {item["q_num"]: item for item in out["review"]}
+    assert by_q[1]["self_check"] is False
+    assert by_q[1]["correct"] is False
+    assert by_q[1]["expected"] == "happened"
+    assert by_q[1]["alternatives"] == ["occurred"]
+    assert by_q[1]["user_answer"] == "ocurred"
+    assert by_q[2]["alternatives"] == []

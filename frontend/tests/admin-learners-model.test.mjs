@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
-  assignableIds, cohortsText, creditsText, directoryApiQuery, directoryCsv, directoryQueryString,
-  kindText, lastActiveText, notifyHref, parseDirectoryQuery, summaryLines,
+  BULK_ACTION_MAX, assignableIds, cohortsText, creditsText, directoryApiQuery, directoryCsv, directoryQueryString,
+  kindText, lastActiveCsv, lastActiveText, notifyHref, parseDirectoryQuery, summaryLines,
 } from '../lib/admin-learners-model.mjs';
 import { ADMIN_NAV_GROUPS, adminRouteFor } from '../lib/admin-nav-registry.mjs';
 
@@ -28,6 +28,9 @@ describe('directory URL state (FR-021)', () => {
     assert.deepEqual(s, { q: 'lan', cohort: C, status: 'archived', attention: 'late_streak', role: 'instructor', page: 2 });
     assert.equal(directoryApiQuery(s).toString(),
       `role=instructor&page=2&q=lan&cohort_id=${C}&status=archived&attention=late_streak`);
+    const bandDrop = parseDirectoryQuery('?attention=band_drop');
+    assert.equal(bandDrop.attention, 'band_drop');
+    assert.equal(directoryApiQuery(bandDrop).get('attention'), 'band_drop');
     const g04 = parseDirectoryQuery('?status=expiring&attention=low_credits&cohort=nope&page=0');
     assert.equal(g04.status, ''); assert.equal(g04.attention, ''); assert.equal(g04.cohort, ''); assert.equal(g04.page, 1);
   });
@@ -51,14 +54,25 @@ describe('columns (FR-020)', () => {
     assert.equal(lastActiveText('2026-11-22T10:00:00Z', now), 'Hôm qua');
     assert.equal(lastActiveText('2026-11-16T10:00:00Z', now), '7 ngày trước');
   });
+
+  it('lastActiveCsv formats dd/mm/yyyy in Vietnam time and returns "Chưa hoạt động" for null/invalid', () => {
+    assert.equal(lastActiveCsv(null), 'Chưa hoạt động');
+    assert.equal(lastActiveCsv('not-a-date'), 'Chưa hoạt động');
+    // 23:30 UTC on 2026-11-23 is 06:30 on 2026-11-24 in Asia/Ho_Chi_Minh (UTC+7).
+    assert.equal(lastActiveCsv('2026-11-23T23:30:00Z'), '24/11/2026');
+    assert.equal(lastActiveCsv('2026-11-23T10:00:00Z'), '23/11/2026');
+    assert.equal(BULK_ACTION_MAX, 500);
+  });
 });
 
 describe('bulk actions (FR-035)', () => {
-  it('CSV has only the visible columns and defuses spreadsheet formulas', () => {
-    const csv = directoryCsv([row({ name: '=HYPERLINK("x")' })]);
+  it('CSV has only the visible columns, formats VN date in Hoạt động gần nhất, and defuses spreadsheet formulas', () => {
+    const csv = directoryCsv([row({ name: '=HYPERLINK("x")', last_active_at: '2026-11-23T23:30:00Z' })]);
+    assert.ok(csv.startsWith('\uFEFF'));
     const [head, line] = csv.replace(/^\uFEFF/, '').split('\r\n');
     assert.equal(head, 'Học viên,Email,Mã học viên,Dạng,Khoá và hạn,Lớp,Lượt chấm còn,Hoạt động gần nhất,Cần chú ý');
     assert.ok(line.startsWith(`"'=HYPERLINK(""x"")"`), line);
+    assert.ok(line.includes(',24/11/2026,'), line);
     assert.doesNotMatch(csv, /s1|u-1/);
   });
 
@@ -100,7 +114,7 @@ describe('routes', () => {
     assert.equal(adminRouteFor('/admin/students').redirectTo, '/admin/learners');
     const page = read('app/(authed-admin)/(students)/admin/students/page.tsx');
     assert.match(page, /redirectUnderAdminFrameV2\('\/admin\/students', \{ q:/);
-    assert.match(read('lib/admin-frame-redirect.ts'), /process\.env\.ADMIN_FRAME_V2 !== '1'/);
+    assert.match(read('lib/admin-frame-redirect.ts'), /if \(!isAdminFrameV2\(\)\) return;/);
     assert.match(read('app/(authed-admin)/(learners)/admin/learners/page.tsx'), /requireAdminFrameV2\(\);/);
     // /admin/users keeps role changes, account lock and codes until T11b and T12.
     assert.doesNotMatch(read('app/(authed-admin)/(users)/admin/users/page.tsx'), /redirectUnderAdminFrameV2/);

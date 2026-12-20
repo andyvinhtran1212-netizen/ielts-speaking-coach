@@ -12,6 +12,7 @@ import {
   listeningReviewParams,
   listeningReviewSection,
   listeningReviewTotals,
+  listeningReviewWrongScopeCopy,
   listeningSkillsToPractise,
   listeningTranscriptParagraphs,
   normalizeListeningReview,
@@ -180,7 +181,10 @@ describe('Listening review native model', () => {
   });
   test('parses only allowlisted origins and requires a sitting to return to mock', () => {
     assert.deepEqual(listeningReviewParams('?attempt_id=a&from=practice'), {
-      attemptId: 'a', adminTestId: null, from: 'practice', sittingId: null,
+      attemptId: 'a', adminTestId: null, from: 'practice', sittingId: null, classItem: null,
+    });
+    assert.deepEqual(listeningReviewParams('?attempt_id=a&from=my-class&class_item=ci-1'), {
+      attemptId: 'a', adminTestId: null, from: 'my-class', sittingId: null, classItem: 'ci-1',
     });
     const hostile = listeningReviewParams('?attempt_id=a&from=https://evil.test&sitting=x');
     assert.equal(hostile.from, 'full');
@@ -357,4 +361,31 @@ test('mobile review keeps both summary labels visible in a wrapping second row',
   assert.match(mobile, /\.lr-topbar__right\s*\{[^}]*width:\s*100%/);
   assert.match(mobile, /\.lr-summary\s*\{[^}]*white-space:\s*normal/);
   assert.match(mobile, /\.lr-summary span\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
+});
+
+describe('D-133 — listeningReviewWrongScopeCopy', () => {
+  test('only incorrect returns incorrect summary and skills eyebrow', () => {
+    assert.deepEqual(listeningReviewWrongScopeCopy({ incorrect: 2, unanswered: 0 }), {
+      summary: 'Bắt đầu từ các câu sai, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI',
+    });
+  });
+
+  test('only unanswered returns unanswered summary and skills eyebrow', () => {
+    assert.deepEqual(listeningReviewWrongScopeCopy({ incorrect: 0, unanswered: 1 }), {
+      summary: 'Bắt đầu từ các câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU BỎ TRỐNG',
+    });
+  });
+
+  test('both incorrect and unanswered returns combined summary and skills eyebrow', () => {
+    assert.deepEqual(listeningReviewWrongScopeCopy({ incorrect: 1, unanswered: 2 }), {
+      summary: 'Bắt đầu từ các câu sai và câu bỏ trống, nghe lại rồi mở lời giải.',
+      skillsEyebrow: 'TỪ CÁC CÂU SAI VÀ BỎ TRỐNG',
+    });
+  });
+
+  test('zero missed returns null', () => {
+    assert.equal(listeningReviewWrongScopeCopy({ incorrect: 0, unanswered: 0 }), null);
+  });
 });

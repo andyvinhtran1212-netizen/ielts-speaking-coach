@@ -6,7 +6,7 @@ vi.mock('client-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => state.auth }));
 
 const state = vi.hoisted(() => ({
-  auth: { status: 'signed-in', user: { id: 'A', email: 'a@x.test' } } as { status: string; user: { id: string; email: string } | null },
+  auth: { status: 'signed-in', user: { id: 'A', email: 'a@x.test' } } as { status: string; user: { id: string; email: string | null } | null },
   clsFails: false,
   courses: null as unknown,
   coursesStatus: 404,
@@ -119,7 +119,10 @@ describe('/account', () => {
     await mount();
     const block = screen.getByRole('region', { name: 'Lượt chấm AI còn lại' });
     expect(block.textContent).toContain('17 lượt');
-    expect(block.textContent).toContain('Dùng chung cho Writing và Speaking.');
+    expect(block.textContent).toContain(
+      'Lượt đến từ từng khoá học, và mỗi khoá có thể chỉ dùng cho một số kỹ năng. Xem chi tiết ở trang của từng khoá.',
+    );
+    expect(block.textContent).not.toContain('Dùng chung cho Writing và Speaking.');
     expect(block.textContent).toContain('Từ khoá online11 lượt');
     expect(block.textContent).toContain('Từ khoá của lớp6 lượt');
     expect(screen.getByText('Chưa có lượt nào được cộng hay dùng.')).toBeTruthy();
@@ -134,8 +137,17 @@ describe('/account', () => {
     expect(screen.queryByText('Đăng ký lại')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
     const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('Bạn đang đăng nhập bằng a@x.test.')).toBeTruthy();
+    expect(within(online).queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
     expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    cleanup();
+    state.auth = { status: 'signed-in', user: { id: 'A', email: null } };
+    await mount();
+    const onlineNoEmail = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(onlineNoEmail).getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    expect(within(onlineNoEmail).queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
   });
 
   it('kind=null rows (class membership, legacy class code) land in "Khoá của lớp", not dropped', async () => {
@@ -151,8 +163,17 @@ describe('/account', () => {
     expect(within(classes).queryByText('Bạn chưa ở lớp nào.')).toBeNull();
     expect(screen.getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
     const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('Bạn đang đăng nhập bằng a@x.test.')).toBeTruthy();
+    expect(within(online).queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(within(online).getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
     expect(within(online).getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+
+    cleanup();
+    state.auth = { status: 'signed-in', user: { id: 'A', email: null } };
+    await mount();
+    const onlineNoEmail = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(onlineNoEmail).getByText('Bạn chưa có khoá online nào.')).toBeTruthy();
+    expect(within(onlineNoEmail).queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
   });
 
   it('carry_balance 7 prints the carried line, 0 prints nothing', async () => {
@@ -166,6 +187,32 @@ describe('/account', () => {
     state.courses = coursesPayload();
     await mount();
     expect(screen.queryByText(/lượt chuyển từ kỳ trước/)).toBeNull();
+  });
+
+  it('future credits.usable_from prints "{n} lượt chấm AI · dùng được từ DD/MM" in Vietnam time; current/null prints plain count (RENEW-CREDITS-USABLE-FROM-1)', async () => {
+    state.courses = coursesPayload({
+      items: [
+        course({
+          course_code: 'W6-OLD',
+          title: 'Writing 6.5 kỳ hiện tại',
+          days_left: 5,
+          credits: { balance: 0, usable_from: '2026-11-01T00:00:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+        }),
+        course({
+          course_code: 'W6-NEW',
+          title: 'Writing 6.5 kỳ mới',
+          days_left: 95,
+          // 2099-01-01T17:30:00Z is 2099-01-02 00:30 in Asia/Ho_Chi_Minh -> 02/01.
+          credits: { balance: 10, usable_from: '2099-01-01T17:30:00Z', usable_until: null, carry_balance: 0, carry_expires_at: null },
+        }),
+      ],
+      credits: { total: 0, by_kind: { online: 0, class: 0 } },
+    });
+    state.credits = [{ balance: 0, items: [], next_cursor: null }];
+    await mount();
+    const online = screen.getByRole('region', { name: 'Khoá online' });
+    expect(within(online).getByText('0 lượt chấm AI')).toBeTruthy();
+    expect(within(online).getByText('10 lượt chấm AI · dùng được từ 02/01')).toBeTruthy();
   });
 
   it('content_visible_until set → the cut-off line; null → no line', async () => {

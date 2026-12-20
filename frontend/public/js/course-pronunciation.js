@@ -1,4 +1,5 @@
 import { createActiveTimer } from './course-active-timer.js';
+import { pickRecorderMime } from './recorder-mime.js';
 
 /** Course pronunciation + shadowing: one sentence at a time, one final submit. */
 
@@ -81,10 +82,7 @@ function scoreTier(value) {
 }
 
 function recorderOptions() {
-  const candidates = [
-    'audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm',
-  ];
-  const mimeType = candidates.find((type) => MediaRecorder.isTypeSupported?.(type));
+  const mimeType = pickRecorderMime(window?.MediaRecorder, navigator?.userAgent);
   return mimeType ? { mimeType } : undefined;
 }
 

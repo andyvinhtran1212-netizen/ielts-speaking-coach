@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Header, Query
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
 
 from models.session_contracts import (
     SessionAudioUrl,
@@ -25,6 +26,7 @@ from services.core_attempt_observation import (
 )
 from services.core_attempt_outcomes import observe_speaking_background
 from services import activation_gate
+from services import speaking_progress
 from services import staff_guard
 from services.recording_audio import attach_playback_urls, PLAYBACK_TTL
 from services.errors import clip_user_values
@@ -53,7 +55,7 @@ from services.access_code_permissions import (
     get_user_session_quota,
     has_permission,
 )
-from services.retention import RetentionPolicy, compute_expiry, content_purge_cutoff, should_touch
+from services.retention import DEFAULT_WINDOW, RetentionPolicy, compute_expiry, content_purge_cutoff, should_touch
 from services import retention_policy
 from services.active_player_lifecycle import (
     is_active_player_expired_error,
@@ -891,8 +893,8 @@ async def list_sessions(
     # endpoint stays backwards-compatible when the caller passes none of them.
     search: Optional[str] = Query(default=None, max_length=200, description="Substring match on sessions.topic (ILIKE)."),
     sort: str = Query(default="newest", pattern="^(newest|oldest|score_desc|score_asc)$"),
-    date_from: Optional[str] = Query(default=None, description="ISO date/datetime; sessions.started_at >= date_from"),
-    date_to: Optional[str] = Query(default=None,   description="ISO date/datetime; sessions.started_at <= date_to"),
+    date_from: Optional[str] = Query(default=None, description="ISO date (YYYY-MM-DD, Vietnam 00:00:00+07:00) or ISO-8601 datetime; sessions.started_at >= bound"),
+    date_to: Optional[str] = Query(default=None,   description="ISO date (YYYY-MM-DD, exclusive < next Vietnam midnight) or ISO-8601 datetime (inclusive <=)"),
     page: Optional[int] = Query(default=None, ge=1, description="1-based page index (omit to disable pagination)"),
     page_size: int = Query(default=20, ge=5, le=100),
     include_hidden: bool = Query(default=False, description="Sprint 16.2.1 — include content-purged (>60d inactive) sessions. Default false hides them from the history list; true powers a future 'Show hidden' view."),
@@ -908,13 +910,14 @@ async def list_sessions(
     """
     auth_user = await get_supabase_user(authorization)
     user_id = auth_user["id"]
+    from services.study_day import vn_day_bounds
+
+    gte_at, lt_at, lte_at = vn_day_bounds(date_from, date_to)
     # COURSEACCESS-0055 plan 5.14: the caller's content window (one lookup per
     # request; flag off or lookup error → today's 60-day rule).
     window = await asyncio.to_thread(retention_policy.content_window, user_id)
     policy = RetentionPolicy(window=window)
     now = datetime.now(timezone.utc)
-    window_closed = window.mode == "until" and window.visible_until is not None \
-        and now >= window.visible_until
 
     paginated = (
         page is not None
@@ -948,26 +951,15 @@ async def list_sessions(
             q = q.eq("part", part)
         if search and search.strip():
             q = q.ilike("topic", f"%{search.strip()}%")
-        if date_from:
-            q = q.gte("started_at", date_from)
-        if date_to:
-            q = q.lte("started_at", date_to)
+        if gte_at:
+            q = q.gte("started_at", gte_at)
+        if lt_at:
+            q = q.lt("started_at", lt_at)
+        if lte_at:
+            q = q.lte("started_at", lte_at)
 
-        # Sprint 16.2.1 (model v2) — exclude content-purged sessions (inactive
-        # >60d by the more recent of started_at / last_accessed_at) from the
-        # history list. Audio purge (15d) does NOT hide a session. No row is
-        # deleted; ?include_hidden=true returns everything. content_purged_at IS
-        # NULL until the Sprint 16.4 sweep starts writing it.
         if not include_hidden:
-            q = q.is_("content_purged_at", "null")
-            if window.mode == "default":
-                cutoff = content_purge_cutoff()
-                q = q.or_(f"started_at.gte.{cutoff},last_accessed_at.gte.{cutoff}")
-            elif window_closed:
-                # Past the window after the last course: nothing is listed
-                # (FR-048). Ruled out in the query so `total` agrees.
-                q = q.is_("id", "null")
-            # open, or until and still inside the window: no age cut-off.
+            q = _apply_history_visibility_filter(q, window, now=now)
 
         sort_col, sort_desc = _SORT_FIELD[sort]
         # nullsfirst=False keeps NULL bands (in-progress sessions) at the
@@ -1284,6 +1276,10 @@ async def get_session(
     for row in responses:
         row["submission_id"] = submission_id(row)
         row["submission_revision"] = submission_revision(row)
+        row["words_per_minute"] = speaking_progress.words_per_minute(
+            row.get("transcript"),
+            row.get("duration_seconds"),
+        )
 
     # Sealed 4-skill mock: withhold the graded responses (bands + feedback) until
     # the sitting is released. Questions still return so recording works. Return
@@ -1296,15 +1292,19 @@ async def get_session(
         results_sealed = mock_exam_service.is_sealed(session["sitting_id"])
         if results_sealed:
             responses = []
+            mock_exam_service.redact_sealed_session_rows(
+                [session], {str(session["sitting_id"])}
+            )
 
     await attach_playback_urls(supabase_admin, responses)
+
+    owner_id = session.get("user_id") or user_id
+    window = await asyncio.to_thread(retention_policy.content_window, owner_id)
 
     out = {
         **session,
         "session_id": session["id"],   # alias so frontend can use either field
-        "retention":  compute_expiry(
-            session, policy=RetentionPolicy(window=await asyncio.to_thread(
-                retention_policy.content_window, session.get("user_id") or user_id))),
+        "retention":  compute_expiry(session, policy=RetentionPolicy(window=window)),
         "questions":  questions,
         "responses":  responses,
         "response_receipts": response_receipts,
@@ -1312,11 +1312,91 @@ async def get_session(
         "question_lookup_failed": question_lookup_failed,
         "response_lookup_failed": response_lookup_failed,
         "results_sealed": results_sealed,
+        "previous_same_topic": (
+            await run_in_threadpool(_previous_same_topic, session, owner_id, window)
+            if _eligible_for_previous_same_topic(session)
+            else None
+        ),
     }
     task = _class_task_state(session)
     if task:
         out["class_task"] = task
     return out
+
+
+def _eligible_for_previous_same_topic(session: dict) -> bool:
+    """Only self-practice / non-full-test completed sessions compare against history."""
+    return bool(
+        session.get("status") == "completed"
+        and session.get("sitting_id") is None
+        and session.get("full_test_attempt_id") is None
+        and session.get("mode") != "test_full"
+        and session.get("part") is not None
+        and session.get("mode")
+        and session.get("topic")
+        and session.get("started_at")
+    )
+
+
+def _apply_history_visibility_filter(q, window, now: Optional[datetime] = None):
+    """Apply the Speaking history visibility predicate (content_purged_at,
+    default-window age cut-off, and closed-entitlement guard) before sort/limit.
+
+    Audio purge (15d) does NOT hide a session; only content visibility governs
+    eligibility. Used identically by `list_sessions` and `_previous_same_topic`.
+    """
+    effective_window = window or DEFAULT_WINDOW
+    now = now or datetime.now(timezone.utc)
+    q = q.is_("content_purged_at", "null")
+    if effective_window.mode == "default":
+        cutoff = content_purge_cutoff(now=now)
+        q = q.or_(f"started_at.gte.{cutoff},last_accessed_at.gte.{cutoff}")
+    elif retention_policy.window_closed(effective_window, now=now):
+        # Past the window after the last course: nothing is listed (FR-048).
+        q = q.is_("id", "null")
+    # open, or until and still inside the window: no age cut-off.
+    return q
+
+
+def _previous_same_topic(session: dict, user_id: str, window=None) -> dict | None:
+    """Fetch the most recent earlier completed non-mock/non-full-test visible
+    session on the exact topic, applying the history visibility predicate before order/limit."""
+    effective_window = window if window is not None else retention_policy.content_window(user_id)
+    try:
+        q = (
+            supabase_admin.table("sessions")
+            .select("id, started_at, completed_at, overall_band, band_fc, band_lr, band_gra, band_p")
+            .eq("user_id", user_id)
+            .eq("status", "completed")
+            .not_.is_("overall_band", "null")
+            .eq("part", session["part"])
+            .eq("mode", session["mode"])
+            .eq("topic", session["topic"])
+            .is_("sitting_id", "null")
+            .is_("full_test_attempt_id", "null")
+            .neq("mode", "test_full")
+            .lt("started_at", session["started_at"])
+            .neq("id", session["id"])
+        )
+        q = _apply_history_visibility_filter(q, effective_window)
+        res = q.order("started_at", desc=True).limit(1).execute()
+    except Exception as exc:
+        logger.warning("[get_session] previous_same_topic lookup failed for session=%s: %s", session.get("id"), exc)
+        return None
+    rows = res.data or []
+    if not rows or not rows[0].get("id"):
+        return None
+    prev = rows[0]
+    return {
+        "session_id": prev["id"],
+        "completed_at": prev.get("completed_at"),
+        "started_at": prev.get("started_at"),
+        "overall_band": prev.get("overall_band"),
+        "band_fc": prev.get("band_fc"),
+        "band_lr": prev.get("band_lr"),
+        "band_gra": prev.get("band_gra"),
+        "band_p": prev.get("band_p"),
+    }
 
 
 def _class_task_state(session: dict) -> dict | None:
@@ -2180,6 +2260,31 @@ def _record_class_submission(session: dict, *, archive_gated: bool = False) -> b
         return False
 
 
+async def _finalize_complete_session_response(row: dict) -> dict:
+    """Build complete_session payload while fail-closed redacting sealed mock sittings."""
+    out = {**row, "session_id": row["id"]}
+    sitting_id = out.get("sitting_id")
+    if sitting_id:
+        from services import mock_exam_service
+
+        sid = str(sitting_id)
+        try:
+            sealed = sid in await asyncio.to_thread(
+                mock_exam_service.sealed_sitting_ids, {sid}
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "[complete_session] seal lookup failed; failing closed session=%s sitting=%s: %s",
+                out.get("id"), sitting_id, exc,
+            )
+            sealed = True
+        if sealed:
+            mock_exam_service.redact_sealed_session_rows([out], {sid})
+            for diag_key in ("error_message", "error_code", "failed_step"):
+                out.pop(diag_key, None)
+    return out
+
+
 @router.patch("/{session_id}/complete")
 @observe_operation("speaking", "finalize", correlate_by=("session_id",))
 async def complete_session(
@@ -2229,7 +2334,7 @@ async def complete_session(
         # never handed in, permanently. _record_class_submission is a no-op once
         # the item already carries a submitted_at.
         _record_class_submission(session)
-        return {**session, "session_id": session["id"]}
+        return await _finalize_complete_session_response(session)
     if session["status"] == "completed":
         # Already completed but band is null (e.g. prior DB save failure) — fall through to recompute.
         logger.info("[complete_session] re-computing band for already-completed session=%s (overall_band was null)", session_id)
@@ -2336,11 +2441,11 @@ async def complete_session(
         fresh = fresh_result.data[0]
         if fresh.get("status") == "completed":
             _record_class_submission(fresh)
-            return {**fresh, "session_id": fresh["id"]}
+            return await _finalize_complete_session_response(fresh)
         if fresh.get("status") == "in_progress":
             require_resume_active(fresh)
         raise HTTPException(409, "Session đã thay đổi; hãy tải lại trạng thái.")
 
     completed = result.data[0]
     _record_class_submission(completed)
-    return {**completed, "session_id": completed["id"]}
+    return await _finalize_complete_session_response(completed)

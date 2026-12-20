@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { HelpPage } from '@/app/(authed-v2-help)/help/help-page';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 describe('/help', () => {
   it('six group headings, every question a closed toggle', () => {
@@ -39,7 +42,7 @@ describe('/help', () => {
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'email' } });
     const profile = screen.getByRole('link', { name: 'Mở Hồ sơ' });
     expect(profile.getAttribute('href')).toBe('/profile');
-    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'vietqr' } });
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'sao chép' } });
     const item = screen.getByRole('button', { name: /Đăng ký khoá online thế nào\?/ }).closest('li')!;
     expect(within(item).queryByRole('link')).toBeNull();
   });
@@ -51,5 +54,35 @@ describe('/help', () => {
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'mất bài nói' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi này' }));
     expect((screen.getByLabelText('Nội dung') as HTMLTextAreaElement).value).toBe('mất bài nói');
+  });
+
+  it('prefills ContactForm from ?ref=...&from=... on mount without breaking "Gửi câu hỏi này"', () => {
+    window.history.replaceState(null, '', '/help?ref=err-99&from=/reading');
+    render(<HelpPage />);
+    const body = screen.getByLabelText('Nội dung') as HTMLTextAreaElement;
+    const topic = screen.getByLabelText('Chủ đề') as HTMLSelectElement;
+    expect(body.value).toBe('Mã tham chiếu: err-99\nTrang: /reading\nMô tả lỗi: ');
+    expect(topic.value).toBe('other');
+    expect(document.activeElement).toBe(body);
+
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'câu hỏi khác' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi này' }));
+    expect(body.value).toBe('câu hỏi khác');
+  });
+
+  it('shows the three buyer rules; extension links to /contact, course change to the Terms refund article (HELP-BUYER-RULES-COPY-1)', () => {
+    render(<HelpPage />);
+    const pause = screen.getByRole('button', { name: /Bận việc, có tạm dừng khoá được không\?/ });
+    expect(screen.getByRole('button', { name: /Muốn đổi sang khoá khác thì làm thế nào\?/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Cho người khác dùng khoá của tôi được không\?/ })).toBeTruthy();
+    fireEvent.click(pause);
+    expect(pause.getAttribute('aria-expanded')).toBe('true');
+    const item = pause.closest('li')!;
+    expect(within(item).getByText(/mỗi khoá được gia hạn một lần, tối đa 14 ngày\./)).toBeTruthy();
+    expect(within(item).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    const change = screen.getByRole('button', { name: /Muốn đổi sang khoá khác thì làm thế nào\?/ });
+    fireEvent.click(change);
+    expect(within(change.closest('li')!).getByRole('link', { name: 'Điều khoản hoàn tiền' }).getAttribute('href'))
+      .toBe('/terms#hoan-tien');
   });
 });

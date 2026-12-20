@@ -73,8 +73,10 @@ const patch = vi.fn(async (path: string, body: unknown) => {
   urls.push(path);
   patches.push(body);
   if (state.patchError) throw state.patchError;
-  // Like update_profile(): null fields are ignored.
-  for (const [k, v] of Object.entries(body as Record<string, unknown>)) if (v !== null) state.profile[k] = v;
+  // Like update_profile(): exam_date: null clears it; other null fields are ignored.
+  for (const [k, v] of Object.entries(body as Record<string, unknown>)) {
+    if (k === 'exam_date' || v !== null) state.profile[k] = v;
+  }
   return {};
 });
 
@@ -132,6 +134,10 @@ describe('/progress', () => {
     expect(document.getElementById(hintId!)?.textContent).toBe(
       'Band mục tiêu giúp cá nhân hoá nhận xét bài Speaking và gợi ý luyện tập hằng ngày; thang chấm điểm IELTS không thay đổi theo mục này.',
     );
+    // D-110 (PROG-SKILL-ROW-COPY-1): note aligns Listening + Reading full-test band vs mini-test/vocab/grammar correct count.
+    expect(screen.getByText(
+      'Band chỉ hiện khi có bài Speaking, Writing, hoặc đề Listening/Reading đầy đủ đã chấm có band. Đề rút gọn, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.',
+    )).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/0\/0|—/);
   });
 
@@ -230,15 +236,49 @@ describe('/progress', () => {
     expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
   });
 
-  it('emptying a saved date sends no null, shows the date the server kept, and says so', async () => {
+  it('emptying a saved date sends exam_date: null, clears it after reload, and shows saved', async () => {
     await mount();
     fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
     await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
-    expect(patches).toEqual([{ target_band: 6.5 }]);
-    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('2027-03-20');
-    expect(screen.getByText('Mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band hoặc ngày khác.')).toBeTruthy();
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/không bỏ trống được/)).toBeNull();
+  });
+
+  it('emptying target_band still keeps band with kept notice while clearing exam_date succeeds', async () => {
+    await mount();
+    fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Ngày thi dự kiến'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ exam_date: null }]);
+    expect((screen.getByLabelText('Band muốn đạt') as HTMLSelectElement).value).toBe('6.5');
+    expect((screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('Band mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band khác.')).toBeTruthy();
     expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+  });
+
+  it('partial/invalid date (validity.badInput) does not send exam_date: null, and clearing badInput recovers without value change', async () => {
+    await mount();
+    const input = screen.getByLabelText('Ngày thi dự kiến') as HTMLInputElement;
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([]);
+    expect(state.profile.exam_date).toBe('2027-03-20');
+    expect(screen.getByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeTruthy();
+    expect(screen.queryByText('Đã lưu mục tiêu.')).toBeNull();
+
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: false } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+    await act(async () => { for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+    expect(patches).toEqual([{ target_band: 6.5, exam_date: null }]);
+    expect(state.profile.exam_date).toBeNull();
+    expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+    expect(screen.queryByText(/Ngày thi dự kiến chưa hợp lệ/)).toBeNull();
   });
 
   it('saved but the reload failed: says it saved, never "Chưa lưu được"', async () => {
@@ -305,5 +345,78 @@ describe('/progress', () => {
     state.courses = null;
     await mount();
     expect(screen.queryByText(/xem được đến hết/)).toBeNull();
+  });
+
+  it('shows latest released mock overall by released_at with target comparison, and hides when incomplete or absent', async () => {
+    const saved = DATA['/api/mock-exams/my-sittings'];
+    try {
+      // 1. Released earlier-created sitting has later released_at -> selected; compares with target_band 7.5.
+      state.me = { status: 'ready', me: { id: 'A', target_band: 7.5, exam_date: '2027-03-20' } };
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-old-rel', title: 'Thi thử 11', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-01T03:00:00Z' },
+          { sitting_id: 's-new-rel', title: 'Thi thử 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.getByText('Band tổng gần nhất (thi thử)')).toBeTruthy();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.getByText('còn thiếu 1.0 band so với mục tiêu 7.5')).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Xem kết quả' }).getAttribute('href')).toBe('/tests/mock/result?sitting=s-new-rel');
+
+      // 2. Target met -> "đã đạt mục tiêu".
+      cleanup();
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: null } };
+      await mount();
+      expect(screen.getByText('đã đạt mục tiêu')).toBeTruthy();
+
+      // 3. No target_band -> omits goal phrase.
+      cleanup();
+      state.me = { status: 'ready', me: { id: 'A', target_band: null, exam_date: null } };
+      await mount();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.queryByText(/so với mục tiêu|đã đạt mục tiêu/)).toBeNull();
+
+      // 4. Not enough banded skills -> hides mock overall line completely.
+      cleanup();
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-partial', title: 'Thi thử thiếu', released: true, overall: 7.0, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.queryByText('Band tổng gần nhất (thi thử)')).toBeNull();
+    } finally {
+      if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
+      else DATA['/api/mock-exams/my-sittings'] = saved;
+    }
+  });
+
+  it('updates mock overall goal comparison immediately when saving a new target band without reloading', async () => {
+    const saved = DATA['/api/mock-exams/my-sittings'];
+    try {
+      state.me = { status: 'ready', me: { id: 'A', target_band: 6.5, exam_date: '2027-03-20' } };
+      state.profile = PROFILE({ target_band: 6.5 });
+      DATA['/api/mock-exams/my-sittings'] = {
+        sittings: [
+          { sitting_id: 's-new-rel', title: 'Thi thử 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+        ],
+      };
+      await mount();
+      expect(screen.getByText('Band 6.5 · thi thử Thi thử 12, 10/12/2026')).toBeTruthy();
+      expect(screen.getByText('đã đạt mục tiêu')).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText('Band muốn đạt'), { target: { value: '7.5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu mục tiêu' }));
+      await act(async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0)); });
+
+      expect(patches).toEqual([{ target_band: 7.5, exam_date: '2027-03-20' }]);
+      expect(screen.getByText('Đã lưu mục tiêu.')).toBeTruthy();
+      expect(screen.getByText('còn thiếu 1.0 band so với mục tiêu 7.5')).toBeTruthy();
+      expect(screen.queryByText('đã đạt mục tiêu')).toBeNull();
+    } finally {
+      if (saved === undefined) delete DATA['/api/mock-exams/my-sittings'];
+      else DATA['/api/mock-exams/my-sittings'] = saved;
+    }
   });
 });

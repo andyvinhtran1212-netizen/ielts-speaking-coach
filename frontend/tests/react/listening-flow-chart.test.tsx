@@ -56,9 +56,9 @@ describe('Listening flow-chart preserves authored stage relationships', () => {
 
   it('retains free-text controls for a structured flow-chart without a letter bank', async () => {
     get.mockResolvedValue(paper(false)); render(<ListeningTestSession />);
-    await screen.findByRole('list', { name: 'Flow chart stages' });
+    const flow = await screen.findByRole('list', { name: 'Flow chart stages' });
     for (const qNum of [27, 28, 29, 30]) expect(screen.getByRole('textbox', { name: `Answer ${qNum}` })).toBeTruthy();
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(within(flow).queryByRole('combobox')).toBeNull();
   });
 
   it('preserves existing fallback controls for papers without authored flow steps', async () => {

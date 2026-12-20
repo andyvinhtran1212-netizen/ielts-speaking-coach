@@ -96,6 +96,16 @@ _SKILL_TAG_VALUES = {
     "vocabulary_in_context", "reference_cohesion", "writer_view_TFNG",
 }
 _EXCERPT_CHARS = 180
+_EXCERPT_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
+_EXCERPT_STANDALONE_LABEL_RE = re.compile(
+    r"^\s*(?:\*\*|__)?[A-Z][.:)]?(?:\*\*|__)?[.:)]?\s*$"
+)
+_EXCERPT_INLINE_BOLD_LABEL_RE = re.compile(
+    r"^\s*(?:\*\*|__)[A-Z][.:)]?(?:\*\*|__)[.:)]?\s+"
+)
+_EXCERPT_RULE_RE = re.compile(r"^\s*(?:-{3,}|\*{3,})\s*$")
+_EXCERPT_MD_MARKERS_RE = re.compile(r"[#>*_`~\[\]()]")
+_EXCERPT_WHITESPACE_RE = re.compile(r"\s+")
 
 
 async def _require_auth(authorization: str | None) -> dict:
@@ -336,13 +346,35 @@ def _resolve_share(test_id_or_token: str, *, by_token: bool) -> dict:
     return test
 
 
+def _plain_excerpt_text(text: str) -> str:
+    """Strip inline markdown punctuation and collapse whitespace."""
+    s = _EXCERPT_MD_MARKERS_RE.sub("", text)
+    return _EXCERPT_WHITESPACE_RE.sub(" ", s).strip()
+
+
 def _excerpt(body_markdown: str | None) -> str:
     """First ~180 chars of the passage body as a plain-text card preview.
-    Strips heading/emphasis markers so the card reads cleanly."""
-    import re
-    s = (body_markdown or "").strip()
-    s = re.sub(r"[#>*_`~\[\]()]", "", s)          # drop common markdown markers
-    s = re.sub(r"\s+", " ", s).strip()
+    Strips heading, divider, and paragraph-label lines before flattening so
+    reading cards begin with the passage prose."""
+    raw = (body_markdown or "").strip()
+    if not raw:
+        return ""
+
+    kept: list[str] = []
+    for line in raw.splitlines():
+        if (
+            _EXCERPT_HEADING_RE.match(line)
+            or _EXCERPT_RULE_RE.match(line)
+            or _EXCERPT_STANDALONE_LABEL_RE.match(line)
+        ):
+            continue
+        cleaned_line = _EXCERPT_INLINE_BOLD_LABEL_RE.sub("", line, count=1)
+        if cleaned_line.strip():
+            kept.append(cleaned_line)
+
+    s = _plain_excerpt_text("\n".join(kept)) if kept else ""
+    if not s:
+        s = _plain_excerpt_text(raw)
     return s[:_EXCERPT_CHARS] + ("…" if len(s) > _EXCERPT_CHARS else "")
 
 
@@ -1040,6 +1072,7 @@ def _fetch_in_progress_payload(
         # EXAMREAD-0067 FR-005: the server decides, with the exact comparison
         # `submit` applies, whether this attempt can still be handed in.
         "submit_deadline_passed": _submit_deadline_passed(row, test),
+        "server_now":         datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -1315,6 +1348,7 @@ async def start_shared_reading_test_attempt(
         "time_limit_minutes": test.get("time_limit_minutes") or 60,
         "resume_expires_at":  expires_at,
         "renderer_affinity":   None if affinity_aware else "legacy",
+        "server_now":         datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -1485,6 +1519,7 @@ def _start_reading_test_attempt_sync(test_id: str, body: _ReadingAttemptStartReq
             "time_limit_minutes": test["time_limit_minutes"],
             "resume_expires_at":  expires_at,
             "renderer_affinity":   None if affinity_aware else "legacy",
+            "server_now":         datetime.now(timezone.utc).isoformat(),
         }
 
     logger.error(
@@ -2333,11 +2368,82 @@ def _fetch_submitted_attempts_for_user(user_id: str, limit: int = _DIAGNOSTIC_AT
         .select("id,status,submitted_at,score,band_estimate,skill_breakdown")
         .eq("user_id", user_id)
         .eq("status", "submitted")
+        # READING-DIAGNOSTIC-SEALED-MOCK-1: self-practice only. A 4-skill
+        # mock's Reading attempt (sitting_id set) is read on the mock result
+        # page, which withholds it while the sitting is sealed.
+        .is_("sitting_id", "null")
         .order("submitted_at", desc=True)
         .limit(limit)
         .execute()
     )
     return res.data or []
+
+
+_SEALED_REVIEW_DETAIL = "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài."
+
+
+def _fetch_diagnostic_attempt(attempt_id: str, user_id: str, *, is_admin: bool) -> dict:
+    """An explicitly requested attempt: owner-only, submitted, and never a
+    mock attempt whose sitting is still sealed (same 403 as the review)."""
+    selected = _fetch_attempt_or_404(attempt_id, user_id)
+    if selected.get("status") != "submitted":
+        raise HTTPException(422, "Diagnostic chỉ hỗ trợ submitted attempts.")
+    sitting_id = selected.get("sitting_id")
+    if sitting_id and not is_admin:
+        from services import mock_exam_service
+        if mock_exam_service.is_sealed(sitting_id):
+            raise HTTPException(403, _SEALED_REVIEW_DETAIL)
+    return selected
+
+
+def _reading_diagnostic_payload(user_id: str, attempt_id: str | None, *, is_admin: bool) -> dict:
+    """Sync body of ``GET /diagnostic``: call through ``asyncio.to_thread``."""
+    attempts = _fetch_submitted_attempts_for_user(user_id)
+    # A mock attempt opened explicitly (released, or the admin's own) is shown
+    # as the current view only; it never joins the self-practice history that
+    # feeds aggregate accuracy and trend.
+    outside: dict | None = None
+    if not attempts and attempt_id:
+        selected = _fetch_diagnostic_attempt(attempt_id, user_id, is_admin=is_admin)
+        if selected.get("sitting_id"):
+            outside = selected
+        else:
+            attempts = [selected]
+    elif not attempts:
+        return build_reading_diagnostic([], [], selected_attempt_id=attempt_id)
+
+    selected_attempt_id = attempt_id
+    if selected_attempt_id and outside is None:
+        if not any(a.get("id") == selected_attempt_id for a in attempts):
+            selected = _fetch_diagnostic_attempt(selected_attempt_id, user_id, is_admin=is_admin)
+            if selected.get("sitting_id"):
+                outside = selected
+            else:
+                attempts = [selected] + [a for a in attempts if a.get("id") != selected_attempt_id]
+
+    if outside is not None:
+        current_skills = list((outside.get("skill_breakdown") or {}).keys())
+        return build_reading_diagnostic(
+            attempts,
+            _fetch_l2_skill_exercises(current_skills),
+            selected_attempt_id=selected_attempt_id,
+            selected_attempt=outside,
+        )
+
+    current_attempt = attempts[0]
+    if selected_attempt_id:
+        for attempt in attempts:
+            if attempt.get("id") == selected_attempt_id:
+                current_attempt = attempt
+                break
+
+    current_skills = list((current_attempt.get("skill_breakdown") or {}).keys())
+    exercises = _fetch_l2_skill_exercises(current_skills)
+    return build_reading_diagnostic(
+        attempts,
+        exercises,
+        selected_attempt_id=selected_attempt_id or current_attempt.get("id"),
+    )
 
 
 def _fetch_l2_skill_exercises(skill_tags: list[str]) -> list[dict]:
@@ -2368,34 +2474,6 @@ async def get_reading_diagnostic(
     trend signal. L2 recommendations are exact skill_tag → skill_focus matches.
     """
     user = await _require_auth(authorization)
-    attempts = _fetch_submitted_attempts_for_user(user["id"])
-    if not attempts and attempt_id:
-        selected = _fetch_attempt_or_404(attempt_id, user["id"])
-        if selected.get("status") != "submitted":
-            raise HTTPException(422, "Diagnostic chỉ hỗ trợ submitted attempts.")
-        attempts = [selected]
-    elif not attempts:
-        return build_reading_diagnostic([], [], selected_attempt_id=attempt_id)
-
-    selected_attempt_id = attempt_id
-    if selected_attempt_id:
-        if not any(a.get("id") == selected_attempt_id for a in attempts):
-            selected = _fetch_attempt_or_404(selected_attempt_id, user["id"])
-            if selected.get("status") != "submitted":
-                raise HTTPException(422, "Diagnostic chỉ hỗ trợ submitted attempts.")
-            attempts = [selected] + [a for a in attempts if a.get("id") != selected_attempt_id]
-
-    current_attempt = attempts[0]
-    if selected_attempt_id:
-        for attempt in attempts:
-            if attempt.get("id") == selected_attempt_id:
-                current_attempt = attempt
-                break
-
-    current_skills = list((current_attempt.get("skill_breakdown") or {}).keys())
-    exercises = _fetch_l2_skill_exercises(current_skills)
-    return build_reading_diagnostic(
-        attempts,
-        exercises,
-        selected_attempt_id=selected_attempt_id or current_attempt.get("id"),
-    )
+    is_admin = await _is_admin(authorization) if attempt_id else False
+    return await asyncio.to_thread(
+        _reading_diagnostic_payload, user["id"], attempt_id, is_admin=is_admin)

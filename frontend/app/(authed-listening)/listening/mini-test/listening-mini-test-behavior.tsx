@@ -4,7 +4,13 @@ import { useEffect, useState } from 'react';
 
 import { useAuth } from '@/lib/auth/auth-provider';
 import { admitCorePlayer } from '@/lib/core-player-affinity.mjs';
+import {
+  listeningCardItemText,
+  listeningCardScoreText,
+  splitListeningCardScore,
+} from '@/lib/listening-card-facts.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { miniLessonTitle } from '@/lib/next-library-item.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningMiniTestShell } from './page-shell';
@@ -18,7 +24,11 @@ interface RawListeningTest {
   title?: unknown;
   band_target?: unknown;
   themes?: unknown;
+  source_item_count?: unknown;
   user_best_score?: unknown;
+  max_score?: unknown;
+  score_mode?: unknown;
+  self_check_count?: unknown;
   user_attempt_count?: unknown;
   user_submitted_attempt_count?: unknown;
   user_has_resumable_attempt?: unknown;
@@ -30,7 +40,11 @@ interface ListeningMiniTest {
   catalogId: string;
   title: string;
   meta: string | null;
+  sourceItemCount: number | null;
   bestScore: string | null;
+  maxScore: string | null;
+  scoreMode: string;
+  selfCheckCount: number;
   attemptCount: number;
   submittedAttemptCount: number;
   hasResumableAttempt: boolean;
@@ -83,18 +97,16 @@ function normalizeTests(items: unknown[]): ListeningMiniTest[] {
       catalogId,
       title,
       meta: [band ? `Band ${band}` : '', themes].filter(Boolean).join(' · ') || null,
-      bestScore: displayValue(raw.user_best_score),
+      sourceItemCount: nonNegativeInteger(raw.source_item_count) || null,
+      bestScore: raw.user_best_score == null ? null : displayValue(raw.user_best_score),
+      maxScore: displayValue(raw.max_score),
+      scoreMode: textValue(raw.score_mode),
+      selfCheckCount: nonNegativeInteger(raw.self_check_count),
       attemptCount: nonNegativeInteger(raw.user_attempt_count),
       submittedAttemptCount: nonNegativeInteger(raw.user_submitted_attempt_count),
       hasResumableAttempt: raw.user_has_resumable_attempt === true,
     }];
   }).sort((a, b) => a.catalogId.localeCompare(b.catalogId, 'en', { numeric: true, sensitivity: 'base' }) || a.id.localeCompare(b.id));
-}
-
-function miniLessonTitle(catalogId: string): string {
-  const lesson = /(?:LESSON-|LSN-)L0*(\d+)$/i.exec(catalogId);
-  if (!lesson) return catalogId ? `Mini test · ${catalogId}` : 'Mini Listening Test';
-  return `${catalogId.includes('-FND-') ? 'Nền tảng · ' : ''}Mini test · Bài ${Number(lesson[1])}`;
 }
 
 async function fetchAllMiniTests(signal: AbortSignal): Promise<unknown[]> {
@@ -134,6 +146,7 @@ export function ListeningMiniTestBehavior() {
 function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!accountKey) {
@@ -169,7 +182,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
   const doneCount = tests.filter((test) => test.submittedAttemptCount > 0).length;
@@ -188,11 +201,12 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
       totalCount={ready ? tests.length : null}
     >
       {state.status === 'loading' ? (
-        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách mini tests…</div>
+        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách Mini test…</div>
       ) : null}
       {state.status === 'error' ? (
         <div className="error-banner" id="state-error" role="alert">
-          Không tải được danh sách mini tests. Vui lòng thử lại.
+          Không tải được danh sách Mini test. Vui lòng thử lại.{' '}
+          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
         </div>
       ) : null}
       {ready && !tests.length ? (
@@ -242,6 +256,8 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                 attempted,
                 doneStatus: 'Đã luyện',
               });
+              const itemFact = listeningCardItemText(test);
+              const scoreSegments = splitListeningCardScore(listeningCardScoreText(test));
               return (
                 <article
                   className="lt-card"
@@ -250,16 +266,25 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
                   key={test.key}
                 >
                   <div className="lt-card__head">
-                    <div className="lt-card-code">{test.catalogId || 'MINI TEST'}</div>
+                    <div className="lt-card-code">MINI TEST</div>
                     <span className={`lt-card-status${!resumable && attempted ? ' is-done' : ''}`}>
                       {cardCopy.statusLabel}
                     </span>
                   </div>
                   <div className="lt-card-title">{test.title}</div>
+                  {itemFact ? (
+                    <div className="lt-card-facts" aria-label="Cấu trúc đề thi">
+                      <span>{itemFact}</span>
+                    </div>
+                  ) : null}
                   {test.meta ? <div className="lt-card-meta">{test.meta}</div> : null}
                   <div className="lt-card-stats">
-                    {test.bestScore != null ? (
-                      <span>Điểm tốt nhất: <strong>{test.bestScore} điểm</strong></span>
+                    {scoreSegments ? (
+                      <span>
+                        {scoreSegments.prefix}
+                        {scoreSegments.highlight ? <strong>{scoreSegments.highlight}</strong> : null}
+                        {scoreSegments.suffix}
+                      </span>
                     ) : null}
                     {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
                     {test.submittedAttemptCount > 0 ? (

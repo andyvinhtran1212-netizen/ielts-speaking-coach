@@ -129,6 +129,8 @@ describe('AdminReports', () => {
     await settle();
     const note = screen.getByRole('note');
     expect(note.textContent).toContain('Không đọc được log Writing lịch sử');
+    expect(note.textContent).toContain('trước khi sổ ghi mới được bật.');
+    expect(note.textContent).not.toContain('ledger');
     expect(note.textContent).not.toContain('chạm giới hạn đọc');
   });
 

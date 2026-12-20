@@ -6,8 +6,10 @@ import {
   carryLine,
   classesFromClassMe,
   contentVisibleLine,
+  courseCreditsLine,
   courseTimeLine,
   formatDelta,
+  formatVnDayMonth,
   normalizeCreditPage,
   normalizeMyCourses,
 } from '../lib/account-model.mjs';
@@ -17,6 +19,7 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  mockOverallLine,
   readingRow,
   speakingRow,
   vocabRow,
@@ -48,6 +51,51 @@ describe('account model', () => {
     assert.equal(c.total, 3);
   });
 
+  test('normalizeCourse trims titles and falls back cleanly for blank legacy_access_code and generic courses', () => {
+    const c = normalizeMyCourses({
+      items: [
+        item({ course_code: null, short_title: null, title: '  ', kind: null, source: 'legacy_access_code' }),
+        item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order' }),
+        item({ course_code: 'I1', title: '  IELTS Foundation  ', kind: 'online' }),
+      ],
+    });
+    assert.equal(c.classes[0].title, 'Mã kích hoạt');   // ACCOUNT-LEGACY-CODE-LABEL-1: no features → no "cũ" (contract changed on purpose)
+    assert.equal(c.online[0].title, 'Khoá học');
+    assert.equal(c.online[1].title, 'IELTS Foundation');
+  });
+
+  test('a legacy activation code names the skills it opens, in a fixed order (ACCOUNT-LEGACY-CODE-LABEL-1)', () => {
+    const legacy = (features) => normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: null, source: 'legacy_access_code', ...(features === undefined ? {} : { features }) }),
+    ] }).classes[0].title;
+    assert.equal(legacy(['speaking']), 'Mã kích hoạt · Speaking');
+    assert.equal(legacy(['writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing');
+    assert.equal(legacy(['listening', 'reading', 'writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing + Reading + Listening');
+    assert.equal(legacy(undefined), 'Mã kích hoạt');
+    assert.equal(legacy([]), 'Mã kích hoạt');
+    assert.equal(legacy(['mock']), 'Mã kích hoạt');
+    assert.equal(legacy(['mock', 'flashcard', 'writing']), 'Mã kích hoạt · Writing');
+    assert.equal(legacy('writing'), 'Mã kích hoạt');
+    assert.equal(legacy([null, 7, 'speaking']), 'Mã kích hoạt · Speaking');
+    for (const features of [undefined, [], ['mock'], ['speaking', 'writing']]) assert.doesNotMatch(legacy(features), /cũ/);
+  });
+
+  test('rows that already have a title keep it, features or not', () => {
+    const [product] = normalizeMyCourses({ items: [
+      item({ course_code: 'I1', title: 'IELTS Foundation', kind: 'online', features: ['speaking', 'writing'] }),
+    ] }).online;
+    assert.equal(product.title, 'IELTS Foundation');
+    const [legacyTitled] = normalizeMyCourses({ items: [
+      item({ title: 'Lớp cô Lan', kind: null, source: 'legacy_access_code', features: ['speaking'] }),
+    ] }).classes;
+    assert.equal(legacyTitled.title, 'Lớp cô Lan');
+    // A product row with no title keeps "Khoá học", even with features.
+    const [untitled] = normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order', features: ['speaking'] }),
+    ] }).online;
+    assert.equal(untitled.title, 'Khoá học');
+  });
+
   test('time line, carry line and cut-off line print only what G04 sent', () => {
     const [a] = normalizeMyCourses({ items: [item({ days_left: 12 })] }).online;
     assert.equal(courseTimeLine(a), 'Còn 12 ngày');
@@ -58,6 +106,28 @@ describe('account model', () => {
     assert.equal(carryLine({ ...a, carryBalance: 3, carryExpiresAt: '2027-01-30T16:59:59Z' }), 'Trong đó 3 lượt chuyển từ kỳ trước, dùng đến hết 30/01/2027.');
     assert.equal(contentVisibleLine({ contentVisibleUntil: null }), null);
     assert.equal(contentVisibleLine(null), null);
+  });
+
+  test('courseCreditsLine formats future usable_from in Vietnam DD/MM and keeps plain count otherwise (RENEW-CREDITS-USABLE-FROM-1)', () => {
+    const nowMs = Date.parse('2026-11-23T10:00:00Z');
+    // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
+    assert.equal(formatVnDayMonth('2026-11-28T17:30:00Z'), '29/11');
+    assert.equal(formatVnDayMonth('2026-11-28'), '28/11');
+    assert.equal(formatVnDayMonth(null), null);
+
+    const [futureCourse, activeCourse, zeroFuture, noCredits] = normalizeMyCourses({
+      items: [
+        item({ course_code: 'FUT', days_left: 95, credits: { balance: 10, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NOW', days_left: 5, credits: { balance: 4, usable_from: '2026-11-01T00:00:00Z' } }),
+        item({ course_code: 'Z0', days_left: 90, credits: { balance: 0, usable_from: '2026-11-28T17:30:00Z' } }),
+        item({ course_code: 'NONE', days_left: 10, credits: null }),
+      ],
+    }).online.sort((a, b) => ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(a.code) - ['FUT', 'NOW', 'Z0', 'NONE'].indexOf(b.code));
+
+    assert.equal(courseCreditsLine(futureCourse, nowMs), '10 lượt chấm AI · dùng được từ 29/11');
+    assert.equal(courseCreditsLine(activeCourse, nowMs), '4 lượt chấm AI');
+    assert.equal(courseCreditsLine(zeroFuture, nowMs), '0 lượt chấm AI');
+    assert.equal(courseCreditsLine(noCredits, nowMs), null);
   });
 
   test('credit page keeps label_vi and balance_after verbatim; rows without a label are dropped', () => {
@@ -121,6 +191,16 @@ describe('progress model (FR-077)', () => {
       history: [],
       degraded: [],
     }), { done: 'Chưa làm bài nào', result: null });
+    // D-110 (PROG-SKILL-ROW-COPY-1): done=0 with non-catalog history (e.g. class/private attempts without scores) must explain library-vs-other without counting history.length.
+    assert.deepEqual(listeningRow({
+      skill: 'listening',
+      catalog: [{ group: 'full', label: 'Đề đầy đủ', count: 10, done: 0, href: '/listening' }],
+      history: [
+        { title: 'Class L1', result: { band: null, correct: null, total: null, pending: false }, href: '/listening/review?attempt_id=lp1' },
+        { title: 'Class L2', result: { band: null, correct: null, total: null, pending: false }, href: '/listening/review?attempt_id=lp2' },
+      ],
+      degraded: [],
+    }), { done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác', result: null });
     assert.equal(listeningRow(null), null);
     assert.deepEqual(vocabRow({ totals: { sessions: 0 }, recent_sessions: [] }), { done: 'Chưa luyện lượt nào', result: null });
     assert.equal(vocabRow({}), null);
@@ -152,13 +232,14 @@ describe('progress model (FR-077)', () => {
       result: 'Band 7.0',
       warning: 'Một phần số liệu Reading chưa tải được, số trên có thể thiếu.',
     });
+    // D-110 (PROG-SKILL-ROW-COPY-1): replaced "Chưa làm bài công khai nào" with clearer copy distinguishing Kho bài luyện from other attempts.
     assert.deepEqual(readingRow({
       skill: 'reading',
       catalog: [{ group: 'test', label: 'Đề đầy đủ', count: 10, done: 0, href: '/reading/test' }],
       history: [{ title: 'Private class paper', result: { band: 7.0, correct: 31, total: 40, pending: false }, href: '/reading/review?attempt_id=1' }],
       degraded: [],
     }), {
-      done: 'Chưa làm bài công khai nào',
+      done: 'Chưa làm đề nào trong Kho bài luyện · đã có lượt làm bài khác',
       result: 'Band 7.0',
     });
     assert.deepEqual(readingRow({
@@ -193,4 +274,27 @@ test('classMeIncomplete: degraded, unnamed rows or no list are a warning; a real
   assert.equal(classMeIncomplete({ has_class: true, classes: [{ id: 'k', name: 'Lớp tối' }] }), false);
   assert.equal(classMeIncomplete({ has_class: false }), false);
   assert.equal(classMeIncomplete(null), false);
+});
+
+test('mockOverallLine: selects by released_at, hides incomplete/missing, and compares target_band only when both exist', () => {
+  assert.equal(mockOverallLine(null, { target_band: 7.0 }), null);
+  assert.equal(mockOverallLine({ sittings: [] }, { target_band: 7.0 }), null);
+  assert.equal(mockOverallLine({
+    sittings: [{ sitting_id: 's1', title: 'Thi thử 1', released: true, overall: 6.5, banded_skill_count: 3, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' }],
+  }, { target_band: 7.0 }), null);
+
+  const sittings = {
+    sittings: [
+      { sitting_id: 'older-release', title: 'Thi thử tháng 11', released: true, overall: 6.0, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-01T03:00:00Z' },
+      { sitting_id: 'newer-release', title: 'Thi thử tháng 12', released: true, overall: 6.5, banded_skill_count: 4, overall_min_skills: 4, released_at: '2026-12-10T03:00:00Z' },
+    ],
+  };
+  assert.deepEqual(mockOverallLine(sittings, { target_band: 7.5 }), {
+    sittingId: 'newer-release',
+    overall: 6.5,
+    summary: 'Band 6.5 · thi thử Thi thử tháng 12, 10/12/2026',
+    goalNote: 'còn thiếu 1.0 band so với mục tiêu 7.5',
+  });
+  assert.equal(mockOverallLine(sittings, { target_band: 6.5 })?.goalNote, 'đã đạt mục tiêu');
+  assert.equal(mockOverallLine(sittings, null)?.goalNote, null);
 });

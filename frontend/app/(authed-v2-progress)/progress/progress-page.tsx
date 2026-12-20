@@ -13,7 +13,7 @@
 // - FR-087: when G04's `GET /api/me/courses` sends `content_visible_until`,
 //   the cut-off line is shown; a 410 `content_expired` on a row says "Bài này
 //   đã hết thời hạn xem." without an error code.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -30,6 +30,7 @@ import {
   isContentExpired,
   isFeatureDisabled,
   listeningRow,
+  mockOverallLine,
   readingRow,
   speakingRow,
   vocabRow,
@@ -99,26 +100,32 @@ function SkillRow({ skill, state }: { skill: Skill; state: RowState }) {
 
 type GoalMode = 'edit' | 'locked';
 
-function GoalBlock({ me }: { me: unknown }) {
+function GoalBlock({ me, onGoalSaved }: { me: unknown; onGoalSaved?: (profile: unknown) => void }) {
   const dateId = useId();
   const lockedHintId = useId();
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
   const [saved, setSaved] = useState(() => goalFromMe(me));
   const [band, setBand] = useState(saved.band);
   const [examDate, setExamDate] = useState(saved.examDate);
   const [mode, setMode] = useState<GoalMode>('edit');
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<'saved' | 'kept' | 'reload' | 'error' | null>(null);
+  const [note, setNote] = useState<'saved' | 'kept' | 'invalid_date' | 'reload' | 'error' | null>(null);
 
-  // PATCH /auth/profile ignores null fields, so an emptied band or date cannot
-  // be cleared there: send only real values, then show what the server holds
-  // (canonical reconcile), and say so when an emptied field was kept.
+  // PATCH /auth/profile clears exam_date when given null while ignoring null
+  // target_band, so send exam_date: null only when intentionally emptied (never
+  // when the browser reports validity.badInput for a partial/invalid date).
   const save = useCallback(async () => {
     if (busy) return;
+    if (dateInputRef.current?.validity?.badInput) {
+      setNote('invalid_date');
+      return;
+    }
     setBusy(true);
     setNote(null);
-    const body: { target_band?: number; exam_date?: string } = {};
+    const body: { target_band?: number; exam_date?: string | null } = {};
     if (START_BANDS.includes(band)) body.target_band = Number(band);
     if (/^\d{4}-\d{2}-\d{2}$/.test(examDate)) body.exam_date = examDate;
+    else if (!examDate && saved.examDate) body.exam_date = null;
     try {
       if (Object.keys(body).length) await patchBrowserJsonAt('/auth/profile', '/auth/profile', body);
     } catch (error) {
@@ -128,18 +135,20 @@ function GoalBlock({ me }: { me: unknown }) {
       return;
     }
     try {
-      const canonical = goalFromMe(await getCurrentProfile());
-      const kept = (!band && !!canonical.band) || (!examDate && !!canonical.examDate);
+      const canonicalProfile = await getCurrentProfile();
+      const canonical = goalFromMe(canonicalProfile);
+      const kept = !band && !!canonical.band;
       setSaved(canonical);
       setBand(canonical.band);
       setExamDate(canonical.examDate);
       setNote(kept ? 'kept' : 'saved');
+      onGoalSaved?.(canonicalProfile);
     } catch {
       setNote('reload');
     } finally {
       setBusy(false);
     }
-  }, [band, busy, examDate]);
+  }, [band, busy, examDate, onGoalSaved, saved.examDate]);
 
   if (mode === 'locked') {
     return (
@@ -163,20 +172,29 @@ function GoalBlock({ me }: { me: unknown }) {
         <div className={styles.dateField}>
           <label htmlFor={dateId} className={styles.label}>Ngày thi dự kiến</label>
           <input
+            ref={dateInputRef}
             id={dateId}
             type="date"
             className={styles.dateInput}
             value={examDate}
-            onChange={(event) => { setExamDate(event.target.value); setNote(null); }}
+            onChange={(event) => {
+              setExamDate(event.target.value);
+              setNote(null);
+            }}
             aria-describedby={`${dateId}-hint`}
           />
           <p id={`${dateId}-hint`} className={styles.hint}>Để trống nếu chưa có ngày thi.</p>
         </div>
       </div>
+      {note === 'invalid_date' ? (
+        <Notice kind="error" live="alert" className={styles.notice}>
+          Ngày thi dự kiến chưa hợp lệ. Hãy nhập đủ ngày hoặc xoá hẳn rồi lưu lại.
+        </Notice>
+      ) : null}
       {note === 'error' ? <Notice kind="error" live="alert" className={styles.notice}>Chưa lưu được mục tiêu. Thử lại.</Notice> : null}
       {note === 'kept' ? (
         <Notice kind="warning" live="alert" className={styles.notice}>
-          Mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band hoặc ngày khác.
+          Band mục tiêu đã lưu không bỏ trống được. Bạn có thể đổi sang band khác.
         </Notice>
       ) : null}
       {note === 'reload' ? (
@@ -216,11 +234,15 @@ export function ProgressPage() {
 function ProgressContent({ accountId }: { accountId: string }) {
   const learner = useLearnerMe();
   const [rows, setRows] = useState<Record<SkillId, RowState>>(INITIAL_ROWS);
+  const [mockSittings, setMockSittings] = useState<unknown>(null);
+  const [canonicalMe, setCanonicalMe] = useState<unknown>(null);
   const [visibleLine, setVisibleLine] = useState<string | null>(null);
 
   useEffect(() => {
     const abort = new AbortController();
     setRows(INITIAL_ROWS);
+    setMockSittings(null);
+    setCanonicalMe(null);
     setVisibleLine(null);
     (async () => {
       const ok = await whenGlobalReady(() => typeof window.api?.getWith === 'function', 'window.api (progress)');
@@ -243,6 +265,14 @@ function ProgressContent({ accountId }: { accountId: string }) {
         }),
         (async () => {
           try {
+            const payload = await getBrowserJson('/api/mock-exams/my-sittings', undefined, abort.signal);
+            if (!abort.signal.aborted) setMockSittings(payload);
+          } catch {
+            // Optional mock overall line: stay hidden if unavailable.
+          }
+        })(),
+        (async () => {
+          try {
             const courses = normalizeMyCourses(await getBrowserJson('/api/me/courses', undefined, abort.signal));
             if (!abort.signal.aborted) setVisibleLine(contentVisibleLine(courses));
           } catch {
@@ -253,6 +283,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
     })();
     return () => abort.abort();
   }, [accountId]);
+
+  const activeMe = learner.status === 'ready' && learner.me.id === accountId ? learner.me : null;
+  const mockOverall = mockOverallLine(mockSittings, activeMe ? (canonicalMe ?? activeMe) : null);
 
   return (
     <div className={styles.page}>
@@ -268,8 +301,24 @@ function ProgressContent({ accountId }: { accountId: string }) {
         <ul className={styles.rows}>
           {SKILLS.map((skill) => <SkillRow key={skill.id} skill={skill} state={rows[skill.id]} />)}
         </ul>
+        {mockOverall ? (
+          <div className={styles.mockOverall}>
+            <div className={styles.rowMain}>
+              <h3 className={styles.skill}>Band tổng gần nhất (thi thử)</h3>
+              <p className={styles.facts}>
+                <span className={styles.result}>{mockOverall.summary}</span>
+                {mockOverall.goalNote ? <span>{mockOverall.goalNote}</span> : null}
+              </p>
+            </div>
+            {mockOverall.sittingId ? (
+              <a href={`/tests/mock/result?sitting=${encodeURIComponent(mockOverall.sittingId)}`} className={styles.link}>
+                Xem kết quả
+              </a>
+            ) : null}
+          </div>
+        ) : null}
         <p className={styles.hint}>
-          Band chỉ hiện khi có bài Speaking, Writing hoặc đề Reading đầy đủ đã chấm có band. Các bài luyện Nghe, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
+          Band chỉ hiện khi có bài Speaking, Writing, hoặc đề Listening/Reading đầy đủ đã chấm có band. Đề rút gọn, Từ vựng và Grammar hiện số câu đúng của lần gần nhất.
         </p>
       </section>
 
@@ -279,7 +328,9 @@ function ProgressContent({ accountId }: { accountId: string }) {
         {learner.status === 'error' ? (
           <Notice kind="error" live="alert">Chưa tải được mục tiêu đã lưu. Tải lại trang để thử lại.</Notice>
         ) : null}
-        {learner.status === 'ready' && learner.me.id === accountId ? <GoalBlock key={learner.me.id} me={learner.me} /> : null}
+        {learner.status === 'ready' && learner.me.id === accountId ? (
+          <GoalBlock key={learner.me.id} me={learner.me} onGoalSaved={setCanonicalMe} />
+        ) : null}
       </section>
     </div>
   );

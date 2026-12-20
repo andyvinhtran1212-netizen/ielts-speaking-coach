@@ -61,6 +61,7 @@ class _Builder:
         # Each filter: ("eq" | "neq" | "lt" | "in", col, val).
         self._filters: list[tuple[str, str, object]] = []
         self._select_cols: str = "*"
+        self._range: tuple[int, int] | None = None
 
     def select(self, cols="*", *_a, **_k):
         self._select_cols = cols
@@ -68,6 +69,10 @@ class _Builder:
 
     def order(self, *_a, **_k): return self
     def limit(self, *_a, **_k): return self
+
+    def range(self, start: int, end: int):
+        self._range = (start, end)
+        return self
 
     def eq(self, col, val):
         self._filters.append(("eq", col, val))
@@ -146,6 +151,9 @@ class _Builder:
 
     def execute(self):
         rows = self._apply_filters(self._parent.canned.get(self._table, []))
+        if self._range is not None:
+            start, end = self._range
+            rows = rows[start:end + 1]
 
         class _R:
             pass

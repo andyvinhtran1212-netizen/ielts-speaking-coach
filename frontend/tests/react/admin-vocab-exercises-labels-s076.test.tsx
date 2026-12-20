@@ -16,6 +16,7 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 
 import { AdminVocabExercises } from '@/app/(authed-admin)/(vocab)/admin/vocab/exercises/admin-vocab-exercises';
+import { metadata as exercisesMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/exercises/page';
 
 beforeEach(() => {
   nav.search = 'status=draft';
@@ -65,6 +66,8 @@ it('localizes pool eyebrow, missing-payload fallbacks, and distractors label whi
   expect(await screen.findByText('We must ___ emissions.')).toBeTruthy();
 
   // Localized labels
+  expect(exercisesMetadata.title).toBe('Kho bài tập Từ vựng · Quản trị');
+  expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
   expect(screen.getByText('Kho bài tập chung · D1')).toBeTruthy();
   expect(screen.getByText('Phương án nhiễu: ignore, delay')).toBeTruthy();
   expect(screen.getByText('(thiếu câu hỏi)')).toBeTruthy();
@@ -73,7 +76,7 @@ it('localizes pool eyebrow, missing-payload fallbacks, and distractors label whi
   expect(screen.getByText('Thiếu phương án nhiễu')).toBeTruthy();
 
   // Pinned controls for verify-admin-vocab-flow.mjs
-  expect(screen.getByRole('heading', { level: 1, name: 'Vocab Exercises' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: 'Kho bài tập Từ vựng' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '↻ Làm mới' })).toBeTruthy();
   const generateBtn = screen.getByRole('button', { name: '+ Generate batch' });
   expect(generateBtn).toBeTruthy();
@@ -87,6 +90,7 @@ it('localizes pool eyebrow, missing-payload fallbacks, and distractors label whi
   const text = container.textContent || '';
   for (const forbidden of [
     'Admin pool · D1',
+    'Vocab Exercises',
     'Distractors:',
     'Thiếu distractors',
     '(thiếu sentence)',

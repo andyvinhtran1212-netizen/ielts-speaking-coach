@@ -6,9 +6,10 @@ export function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'lỗi không xác định');
 }
 
-export function StatusBanner({ banner }: { banner: { kind: 'success' | 'error'; text: string } | null }) {
+export function StatusBanner({ banner, action }: { banner: { kind: 'success' | 'warning' | 'error'; text: string } | null; action?: ReactNode }) {
   if (!banner) return null;
-  return <div className={`acd-banner is-${banner.kind}`} role={banner.kind === 'error' ? 'alert' : 'status'}>{banner.text}</div>;
+  const role = banner.kind === 'error' || banner.kind === 'warning' ? 'alert' : 'status';
+  return <div className={`acd-banner is-${banner.kind}`} role={role}><span>{banner.text}</span>{action}</div>;
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {

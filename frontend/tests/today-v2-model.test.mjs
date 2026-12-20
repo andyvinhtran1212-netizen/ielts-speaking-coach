@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  assignedRows, creditRows, goalCopy, headingCopy, lessonActionCopy, normalizeToday, safePath, todayCount,
+  accessBannerView, assignedRows, creditRows, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
 
-test('only the four server states and three banners pass the boundary (FR-019)', () => {
+test('only the four server states and four banners pass the boundary (FR-019)', () => {
   assert.equal(normalizeToday({ ...base, state: 'guessing' }), null);
   assert.equal(normalizeToday({ ...base, banner: 'soon' }), null);
   assert.equal(normalizeToday({ ...base, banner: 'expired' }).banner, 'expired');
+  assert.equal(normalizeToday({ ...base, banner: 'credits_upcoming' }).banner, 'credits_upcoming');
   assert.equal(normalizeToday(null), null);
 });
 
@@ -77,4 +78,189 @@ test('completed_course normalizes safely and hides when next_lesson is present',
     completed_course: { course_code: 'W1', course_name: 'Khoá Writing nền tảng', lesson_count: 12, href: '/course?course=W1' },
   });
   assert.equal(active.completedCourse, null);
+});
+
+test('noCourseLead selects copy matching only live routes (TODAY-NOCOURSE-COPY-1)', () => {
+  assert.equal(
+    noCourseLead({ courses: true, activate: true, practice: true, library: true }),
+    'Bắt đầu một khoá để có lộ trình và lượt chấm AI, hoặc nhập mã kích hoạt nếu giáo viên đã gửi cho bạn.',
+  );
+  assert.equal(
+    noCourseLead({ courses: true, activate: false, practice: true, library: true }),
+    'Bắt đầu một khoá để có lộ trình và lượt chấm AI.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: true, practice: true, library: true }),
+    'Nếu giáo viên đã gửi mã kích hoạt, nhập mã để mở khoá học của lớp.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: true, library: true }),
+    'Trong lúc này, bạn vẫn luyện tập được và đọc thư viện miễn phí.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: true, library: false }),
+    'Trong lúc này, bạn vẫn luyện tập được.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: false, library: true }),
+    'Trong lúc này, bạn vẫn đọc thư viện miễn phí được.',
+  );
+  assert.equal(
+    noCourseLead({ courses: false, activate: false, practice: false, library: false }),
+    null,
+  );
+});
+
+test('assigned_overdue_old defaults to 0 and rejects negative integers (TODAY-OVERDUE-OLD-1)', () => {
+  assert.equal(normalizeToday({ ...base }).overdueOld, 0);
+  assert.equal(normalizeToday({ ...base, assigned_overdue_old: -2 }).overdueOld, 0);
+  assert.equal(normalizeToday({ ...base, assigned_overdue_old: 4 }).overdueOld, 4);
+});
+
+test('hasAssignedWork and emptyDay cover empty class vs real/degraded/non-learning states (TODAY-EMPTY-DAY-ACTIONS-1)', () => {
+  const emptyLearning = normalizeToday({
+    ...base,
+    assigned: [{ bad: 'row-without-id-or-skill' }],
+  });
+  assert.equal(hasAssignedWork(emptyLearning), false);
+  assert.equal(emptyDay(emptyLearning), true);
+  assert.equal(emptyDay(normalizeToday({ ...base, state: 'first_day' })), true);
+
+  assert.equal(emptyDay(normalizeToday({ ...base, next_lesson: { title: 'B1', href: '/course/1' } })), false);
+  assert.equal(emptyDay(normalizeToday({
+    ...base,
+    completed_course: { course_code: 'W1', course_name: 'Writing', lesson_count: 8, href: '/course' },
+  })), false);
+
+  const withValidAssigned = normalizeToday({
+    ...base,
+    assigned: [{
+      item_id: 'item-1',
+      state: 'assigned',
+      submitted_at: null,
+      score: null,
+      passed_at: null,
+      is_late: false,
+      is_missing: false,
+      writing_expected: null,
+      assignment: {
+        id: 'a-1',
+        cohort_id: 'c-1',
+        title: 'Speaking Part 1',
+        skill: 'speaking',
+        due_at: null,
+        content_config: {},
+      },
+    }],
+  });
+  assert.equal(hasAssignedWork(withValidAssigned), true);
+  assert.equal(emptyDay(withValidAssigned), false);
+
+  assert.equal(hasAssignedWork(normalizeToday({ ...base, assigned_due_later: 2 })), true);
+  assert.equal(emptyDay(normalizeToday({ ...base, assigned_due_later: 2 })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, assigned_overdue_old: 1 })), false);
+  assert.equal(emptyDay(normalizeToday({
+    ...base,
+    mock_exams: [{ title: 'Thi thử 1', href: '/mock/1', state: 'open' }],
+  })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, degraded: ['assigned'] })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, state: 'no_course' })), false);
+  assert.equal(emptyDay(normalizeToday({ ...base, state: 'order_pending' })), false);
+});
+
+test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, exclude revoked, and guard renewHref (TODAY-ACCESS-RENEW-1)', () => {
+  // 17:30Z = 00:30+07 next day in Vietnam -> 29/11, never 28/11 UTC.
+  assert.equal(vnDayMonthCopy('2026-11-28T17:30:00Z'), '29/11');
+  assert.equal(vnDayMonthCopy('2026-11-28'), '28/11');
+  assert.equal(vnDayMonthCopy('not-a-date'), null);
+
+  const expiringMulti = normalizeToday({
+    ...base,
+    banner: 'expiring',
+    access: [
+      { kind: 'online', state: 'active', title: 'Khoá muộn hơn', product_slug: 'later', expires_at: '2026-12-05T10:00:00Z', days_left: 13, can_renew: true },
+      { kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65', expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true },
+      { kind: 'online', state: 'active', title: 'Khoá còn xa', product_slug: 'far', expires_at: '2027-02-01T10:00:00Z', days_left: 70, can_renew: false },
+      { kind: 'online', state: 'revoked', title: 'Khoá hoàn tiền', product_slug: 'refunded', expires_at: '2026-11-24T10:00:00Z', days_left: 2, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiringMulti), {
+    headline: 'Khoá Writing 6.5 hết hạn ngày 29/11 (còn 6 ngày) và 1 khoá khác.',
+    body: 'Đăng ký lại trước ngày hết hạn để giữ tiến độ và lượt chấm.',
+    renewHref: '/courses/writing-65/enroll',
+  });
+
+  const missingSlug = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'IELTS 6.0', product_slug: null, expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(missingSlug), {
+    headline: 'Khoá IELTS 6.0 đã hết hạn ngày 21/11.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: null,
+  });
+
+  const degradedAccess = normalizeToday({
+    ...base,
+    banner: 'expiring',
+    degraded: ['access'],
+    access: [
+      { kind: 'online', state: 'active', title: 'Writing 6.5', product_slug: 'writing-65', expires_at: '2026-11-28T17:30:00Z', days_left: 6, can_renew: true },
+    ],
+  });
+  assert.equal(accessBannerView(degradedAccess), null);
+
+  const upcoming = normalizeToday({
+    ...base,
+    banner: 'credits_upcoming',
+    credits: {
+      total: 0,
+      by_kind: { online: 0 },
+      upcoming_balance: 10,
+      upcoming_from: '2026-11-28T17:30:00Z',
+    },
+  });
+  assert.equal(upcoming.credits.upcomingBalance, 10);
+  assert.equal(upcoming.credits.upcomingFrom, '2026-11-28T17:30:00Z');
+  assert.equal(creditsUpcomingCopy(upcoming.credits), 'Lượt của kỳ mới (10) dùng được từ 29/11.');
+
+  const expiredWithArchivedOlder = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'Khoá cũ đã đóng', product_slug: 'archived-old', expires_at: '2026-10-01T10:00:00Z', days_left: 0, can_renew: false },
+      { kind: 'online', state: 'expired', title: 'Reading 7.0', product_slug: 'reading-70', expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiredWithArchivedOlder), {
+    headline: 'Khoá Reading 7.0 đã hết hạn ngày 21/11 và 1 khoá khác.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: '/courses/reading-70/enroll',
+  });
+});
+
+test('emptyDayOnlineOnly needs has_class false and a live online course (TODAY-ONLINE-NO-LESSONS-1)', () => {
+  const online = { kind: 'online', state: 'active', title: 'IELTS 6.5' };
+  assert.equal(normalizeToday({ ...base, has_class: false }).hasClass, false);
+  assert.equal(normalizeToday({ ...base, has_class: true }).hasClass, true);
+  assert.equal(normalizeToday({ ...base }).hasClass, null);
+  assert.equal(normalizeToday({ ...base, has_class: 'yes' }).hasClass, null);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expiring' }] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expired' }] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: true, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, kind: 'class' }] })), false);
+  // D-337 HOLD: a failed lesson read is not "no lesson" — no empty day at all.
+  assert.equal(emptyDay(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  // Not an empty day (a lesson is waiting): no online-empty copy either.
+  assert.equal(emptyDayOnlineOnly(normalizeToday({
+    ...base, has_class: false, access: [online], next_lesson: { title: 'B1', href: '/course/1' },
+  })), false);
 });

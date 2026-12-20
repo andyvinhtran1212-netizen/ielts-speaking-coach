@@ -10,7 +10,7 @@ import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-direc
 import { LearnerSummary } from '@/components/admin/learner-summary';
 import { getAdminCohorts } from '@/lib/admin-cohorts-api';
 import {
-  assignLearnersToCohort,
+  assignLearnersToCohortOutcome,
   createDirectoryLearner,
   getLearnerDirectory,
   getLearnerSummary,
@@ -21,6 +21,7 @@ import {
 } from '@/lib/admin-learners-api';
 import {
   ATTENTION_OPTIONS,
+  BULK_ACTION_MAX,
   COURSES_PENDING_TEXT,
   CREDITS_OPTIONS,
   KIND_OPTIONS,
@@ -44,10 +45,11 @@ import {
   profileHref,
 } from '@/lib/admin-learners-model.mjs';
 import { normalizeCohortPicker, studentDraft, validateStudentDraft } from '@/lib/admin-students-model.mjs';
+import { formatLateJoinerAssignBanner } from '@/lib/admin-class-detail-model.mjs';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 
 type State = ReturnType<typeof parseDirectoryQuery>;
-type Banner = { kind: 'success' | 'error'; text: string } | null;
+type Banner = { kind: 'success' | 'warning' | 'error'; text: string } | null;
 type Cohort = { id: string; name: string };
 type Draft = ReturnType<typeof studentDraft> & { error?: string };
 type Quick = { row: LearnerRowWire; summary: LearnerSummaryWire | null; failed: string[]; error: string | null };
@@ -94,6 +96,20 @@ export function AdminLearners() {
       const out = await getLearnerDirectory(directoryApiQuery(s));
       if (id !== sequence.current) return false;
       setData(out);
+      if (out?.items?.length) {
+        setSelected((prev) => {
+          if (!prev.size) return prev;
+          let changed = false;
+          const next = new Map(prev);
+          for (const row of out.items) {
+            if (next.has(row.ref)) {
+              next.set(row.ref, row);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
       return true;
     } catch (caught) {
       if (id !== sequence.current) return false;
@@ -108,7 +124,13 @@ export function AdminLearners() {
   // Only the newest request fills the table (sequence guard in load); rows of
   // the previous query are cleared so they cannot be selected meanwhile.
   useEffect(() => { setDraftQ(state.q); setData(null); void load(state); }, [load, state]);
-  useEffect(() => { setSelected(new Map()); }, [state, admin.id]);
+  // Preserve multi-page selection across page turns and reloads; reset only
+  // when active filters or signed-in admin change.
+  const filterKey = useMemo(
+    () => `${directoryQueryString({ ...state, page: 1 })}|${admin.id ?? ''}`,
+    [state, admin.id],
+  );
+  useEffect(() => { setSelected(new Map()); }, [filterKey]);
   useEffect(() => {
     getAdminCohorts({ isActive: true })
       .then((out) => setCohorts(normalizeCohortPicker(out) as Cohort[]))
@@ -127,15 +149,19 @@ export function AdminLearners() {
     router.push(`${pathname}${directoryQueryString({ ...state, page: 1, ...next })}`);
   }
 
-  const reload = async (success: string) => {
+  const reload = async (outcome: string | { kind: 'success' | 'warning'; text: string }) => {
+    const bannerOutcome = typeof outcome === 'string' ? { kind: 'success' as const, text: outcome } : outcome;
     const fresh = await load(current.current);
-    setBanner(fresh ? { kind: 'success', text: success }
-      : { kind: 'error', text: `${success} Chưa tải lại được danh bạ; bấm Tải lại.` });
+    setBanner(fresh ? bannerOutcome
+      : { kind: 'error', text: `${bannerOutcome.text} Chưa tải lại được danh bạ; bấm Tải lại.` });
   };
 
   const items = data?.items ?? [];
   const pages = data ? Math.max(1, Math.ceil(data.total / (data.page_size || PAGE_SIZE))) : 1;
   const chosen = [...selected.values()];
+  const onPageSelectedCount = items.reduce((count, r) => count + (selected.has(r.ref) ? 1 : 0), 0);
+  const offPageCount = chosen.length - onPageSelectedCount;
+  const overBulkCap = chosen.length > BULK_ACTION_MAX;
   const allChecked = items.length > 0 && items.every((r) => selected.has(r.ref));
   const filtered = Boolean(state.q || state.cohort || state.status || state.attention || state.role !== 'user,student');
 
@@ -151,15 +177,19 @@ export function AdminLearners() {
   });
 
   const assign = async () => {
-    if (!bulkCohort || busy) return;
+    if (!bulkCohort || busy || overBulkCap) return;
     const { ids, skipped } = assignableIds(chosen);
     if (!ids.length) { setBanner({ kind: 'error', text: 'Không ai trong số đã chọn có hồ sơ học viên để thêm vào lớp.' }); return; }
     setBusy(true); setBanner(null);
     try {
-      const assigned = await assignLearnersToCohort(bulkCohort, ids);
+      const out = await assignLearnersToCohortOutcome(bulkCohort, ids);
       setSelected(new Map()); setBulkCohort('');
       const skippedText = skipped.length ? ` Bỏ qua ${skipped.length} người chưa có hồ sơ học viên: ${skipped.join(', ')}.` : '';
-      await reload(`Đã thêm ${assigned} học viên vào lớp; các lớp khác giữ nguyên.${skippedText}`);
+      const bannerOutcome = formatLateJoinerAssignBanner(
+        `Đã thêm ${out.assigned} học viên vào lớp; các lớp khác giữ nguyên.${skippedText}`,
+        out,
+      ) as { kind: 'success' | 'warning'; text: string };
+      await reload(bannerOutcome);
     } catch (caught) {
       setBanner({ kind: 'error', text: messageOf(caught) });
     } finally { setBusy(false); }
@@ -168,7 +198,7 @@ export function AdminLearners() {
   const notifyBulkHref = notifyHref(chosen);
   const quickNotifyHref = quick ? notifyHref([quick.row]) : null;
   const remind = () => {
-    if (!notifyBulkHref) return;
+    if (!notifyBulkHref || overBulkCap) return;
     try { window.sessionStorage.setItem(NOTIFY_HANDOFF_KEY, notifyHandoff(chosen)); } catch { /* names are a convenience */ }
     router.push(notifyBulkHref);
   };
@@ -279,19 +309,25 @@ export function AdminLearners() {
 
       {chosen.length ? (
         <div className="la-bulk" role="toolbar" aria-label="Thao tác với người đã chọn">
-          <strong>Đã chọn {chosen.length} người</strong>
+          <strong>
+            Đã chọn {chosen.length} người
+            {offPageCount > 0 ? ` (${offPageCount} người ở trang khác)` : ''}
+          </strong>
           <select aria-label="Lớp cần gán" value={bulkCohort} disabled={!cohorts || busy} onChange={(e) => setBulkCohort(e.target.value)}>
             <option value="">Gán vào lớp…</option>
             {(cohorts ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-          <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy} onClick={() => void assign()}>Gán</button>
+          <button className="adm-btn-primary adm-btn-sm" type="button" disabled={!bulkCohort || busy || overBulkCap} onClick={() => void assign()}>Gán</button>
           {/* Hidden until /admin/notifications is live (GOI-11), so it never routes to a 404. */}
           {notifyBulkHref ? (
-            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={remind}>Gửi nhắc đăng ký lại…</button>
+            <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy || overBulkCap} onClick={remind}>Gửi nhắc đăng ký lại…</button>
           ) : null}
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled title={COURSES_PENDING_TEXT}>Gia hạn quyền luyện lại…</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => saveCsv(directoryCsv(chosen))}>Xuất danh sách (CSV)</button>
           <button className="adm-btn-secondary adm-btn-sm" type="button" disabled={busy} onClick={() => setSelected(new Map())}>Bỏ chọn</button>
+          {overBulkCap ? (
+            <small role="status">Tối đa {BULK_ACTION_MAX} người mỗi lần</small>
+          ) : null}
           <small>Thu hồi quyền, gỡ khỏi lớp, khoá tài khoản: làm trong Vùng nguy hiểm của từng hồ sơ.</small>
         </div>
       ) : null}

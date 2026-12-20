@@ -51,6 +51,25 @@ const CONTRACT = {
 } as const;
 const STATUS_LABEL: Record<string, string> = { all: 'Tất cả', published: 'Đã đăng', draft: 'Bản nháp' };
 const TASK_LABEL: Record<string, string> = { task2: 'Task 2', task1_academic: 'Task 1' };
+const SUBTYPE_LABEL: Record<string, string> = {
+  opinion: 'Nêu quan điểm',
+  discussion: 'Bàn hai quan điểm',
+  problem_solution: 'Nguyên nhân, giải pháp',
+  'problem-solution': 'Nguyên nhân, giải pháp',
+  advantages_disadvantages: 'Lợi và hại',
+  'advantages-disadvantages': 'Lợi và hại',
+  two_part: 'Hai câu hỏi',
+  'two-part': 'Hai câu hỏi',
+  positive_negative: 'Tích cực hay tiêu cực',
+  'positive-negative': 'Tích cực hay tiêu cực',
+  bar: 'Biểu đồ cột',
+  line: 'Biểu đồ đường',
+  pie: 'Biểu đồ tròn',
+  table: 'Bảng số liệu',
+  process: 'Quy trình',
+  map: 'Bản đồ',
+  mixed: 'Biểu đồ kết hợp',
+};
 
 function messageOf(caught: unknown) {
   return caught instanceof Error ? caught.message : String(caught || 'lỗi không xác định');
@@ -64,7 +83,13 @@ function formatDate(value: string | null) {
 
 function kindLabel(shelf: Shelf, row: Row) {
   if (shelf === 'speaking') return `Part ${row.part}`;
-  return `${TASK_LABEL[row.taskType || ''] || row.taskType}${row.questionType ? ` · ${row.questionType}` : row.task1Subtype ? ` · ${row.task1Subtype}` : ''}`;
+  const task = TASK_LABEL[row.taskType || ''] || row.taskType || '';
+  const detail = row.questionType
+    ? (SUBTYPE_LABEL[row.questionType] || row.questionType)
+    : row.task1Subtype
+      ? (SUBTYPE_LABEL[row.task1Subtype] || row.task1Subtype)
+      : '';
+  return detail ? `${task} · ${detail}` : task;
 }
 
 function EditRow({ shelf, row, topics, onCancel, onSaved }: {

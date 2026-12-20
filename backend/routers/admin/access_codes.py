@@ -6,6 +6,7 @@ package re-exports every name; tests patch ``routers.admin``, never this module
 """
 
 import asyncio
+import re
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
@@ -20,6 +21,7 @@ from services.access_code_gen import (
 from services import staff_guard, staff_security
 from services import admin_reading_dashboard
 from services.access_code_permissions import (
+    SESSION_USED_STATUS,
     get_completed_session_counts,
     get_users_code_summary,
     validate_permissions_or_raise,
@@ -197,11 +199,33 @@ class AccessCodeOut(BaseModel):
 # `in.(...)` filter near 5.6 KB. Same reason as _ID_CHUNK in
 # services/class_assignment_service.py.
 _ACCESS_CODE_ID_CHUNK = 150
+_EPOCH_MIN_UTC = datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _access_code_id_chunks(ids: list[str]) -> list[list[str]]:
     return [ids[i : i + _ACCESS_CODE_ID_CHUNK]
             for i in range(0, len(ids), _ACCESS_CODE_ID_CHUNK)]
+
+
+def _access_code_sort_key(row: dict) -> tuple[bool, datetime, str]:
+    """Order ``list_access_codes`` by ``(created_at desc, id desc)``, nulls last.
+
+    Parsed timestamps stay out of ``row`` so ``AccessCodeOut`` and JSON retain
+    the stored ``created_at`` string unchanged.
+    """
+    raw = row.get("created_at")
+    if isinstance(raw, datetime):
+        dt = raw if raw.tzinfo is not None else raw.replace(tzinfo=timezone.utc)
+        return (True, dt, str(row.get("id") or ""))
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return (True, dt, str(row.get("id") or ""))
+        except (TypeError, ValueError):
+            pass
+    return (False, _EPOCH_MIN_UTC, "")
 
 
 @router.get("/access-codes", response_model=list[AccessCodeOut])
@@ -210,21 +234,18 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
     await require_admin(authorization)
 
     try:
-        codes_res = (
-            supabase_admin.table("access_codes")
-            .select(
+        codes = _usage_paged(
+            lambda: supabase_admin.table("access_codes").select(
                 "id, code, is_used, is_revoked, is_active, used_by, used_at, "
                 "created_at, permissions, session_limit, expires_at, "
                 "code_type, cohort_id, notes, product_id, grant_days, grant_credits"
             )
-            .order("created_at", desc=True)
-            .execute()
         )
     except Exception as exc:
         logger.error("[admin] list access codes failed: %s", exc, exc_info=True)
         raise HTTPException(500, "Lỗi khi tải access codes. Vui lòng thử lại.") from None
 
-    codes = codes_res.data or []
+    codes.sort(key=_access_code_sort_key, reverse=True)
 
     if not codes:
         return codes
@@ -313,11 +334,12 @@ async def list_access_codes(authorization: str | None = Header(default=None)):
 
     # Per-user quota "used" — the CANONICAL count: COMPLETED sessions only (an
     # abandoned in_progress does not consume a lượt) via the
-    # fn_completed_session_counts GROUP BY RPC (one query, no N+1, no 1000-row
-    # cap). This is the SAME semantic create_session enforces (get_user_session_
-    # quota), so the admin display can no longer disagree with enforcement — the
-    # old batched `.in_()` count was truncated at db-max-rows (1000) and counted
-    # all statuses, showing inflated "remaining" while students were blocked.
+    # fn_completed_session_counts GROUP BY RPC, chunked in batches of 500 UIDs
+    # to stay below PostgREST's ~1000-row response cap without N+1. This is the
+    # SAME semantic create_session enforces (get_user_session_quota), so the
+    # admin display can no longer disagree with enforcement — the old batched
+    # `.in_()` count was truncated at db-max-rows (1000) and counted all
+    # statuses, showing inflated "remaining" while students were blocked.
     # Graceful: a failed count omits quota rather than failing the whole list.
     session_counts: dict[str, int] = {}
     if all_uids:
@@ -537,17 +559,58 @@ def _writing_feedback_supplemental_cost(
         return 0.0
     return feedback_cost
 
+_USAGE_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$", re.ASCII)
+
+
+def _normalize_usage_date_bounds(
+    date_from: str | None, date_to: str | None
+) -> tuple[str | None, str | None, bool]:
+    """Normalize optional `date_from` / `date_to` bounds for `_aggregate_usage_for_users`.
+
+    - Date-only `YYYY-MM-DD` `date_to` -> exclusive next-day ISO date (`< next_day`),
+      matching `admin/sessions.py` so activity after 00:00 on the final day is included.
+    - Full timestamp `date_to` -> preserved as inclusive `.lte(..., date_to)`.
+    """
+    norm_from = date_from.strip() if isinstance(date_from, str) else ""
+    if norm_from and _USAGE_DATE_ONLY_RE.match(norm_from):
+        try:
+            datetime.strptime(norm_from, "%Y-%m-%d")
+        except ValueError as exc:
+            raise HTTPException(400, "date_from phải theo định dạng YYYY-MM-DD") from exc
+
+    norm_to = date_to.strip() if isinstance(date_to, str) else ""
+    if not norm_to:
+        return (norm_from or None), None, False
+    if _USAGE_DATE_ONLY_RE.match(norm_to):
+        try:
+            next_day = (datetime.strptime(norm_to, "%Y-%m-%d").date() + timedelta(days=1)).isoformat()
+        except (ValueError, OverflowError) as exc:
+            raise HTTPException(400, "date_to phải theo định dạng YYYY-MM-DD") from exc
+        return (norm_from or None), next_day, True
+    return (norm_from or None), norm_to, False
+
+
+def _apply_usage_upper_bound(query: Any, column: str, bound: str | None, *, exclusive: bool) -> Any:
+    if not bound:
+        return query
+    return query.lt(column, bound) if exclusive else query.lte(column, bound)
+
+
 def _aggregate_usage_for_users(
     user_ids: list[str], date_from: str | None = None, date_to: str | None = None
 ) -> dict[str, dict]:
-    """Per-user {sessions, last_active, ai_cost_usd} for the given users.
+    """Per-user {sessions, sessions_completed, last_active, ai_cost_usd} for the given users.
 
     Batched in bounded user-id chunks (no per-user N+1), and every source page is
     read past PostgREST's response cap. Pattern #29: a failed sub-query degrades
     THAT metric to None rather than failing the whole rollup. ISO-UTC timestamps
     compare lexicographically.
     """
-    out = {uid: {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0} for uid in user_ids}
+    norm_from, bound_to, bound_to_exclusive = _normalize_usage_date_bounds(date_from, date_to)
+    out = {
+        uid: {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0}
+        for uid in user_ids
+    }
     if not user_ids:
         return out
 
@@ -563,27 +626,30 @@ def _aggregate_usage_for_users(
             def sessions_query():
                 query = (
                     supabase_admin.table("sessions")
-                    .select("id, user_id, started_at")
+                    .select("id, user_id, started_at, status")
                     .in_("user_id", id_chunk)
                     .lte("started_at", snapshot_to)
                 )
-                if date_from:
-                    query = query.gte("started_at", date_from)
-                if date_to:
-                    query = query.lte("started_at", date_to)
-                return query
+                if norm_from:
+                    query = query.gte("started_at", norm_from)
+                return _apply_usage_upper_bound(
+                    query, "started_at", bound_to, exclusive=bound_to_exclusive
+                )
 
             for row in _usage_paged(sessions_query):
                 uid, ts = row.get("user_id"), row.get("started_at")
                 if uid not in out:
                     continue
                 out[uid]["sessions"] += 1
+                if row.get("status") == SESSION_USED_STATUS:
+                    out[uid]["sessions_completed"] += 1
                 if ts and (out[uid]["last_active"] is None or ts > out[uid]["last_active"]):
                     out[uid]["last_active"] = ts
     except Exception as exc:
         logger.warning("usage: sessions aggregate failed: %s", exc)
         for uid in out:
             out[uid]["sessions"] = None
+            out[uid]["sessions_completed"] = None
             out[uid]["last_active"] = None
 
     try:
@@ -601,11 +667,11 @@ def _aggregate_usage_for_users(
                     .in_("user_id", id_chunk)
                     .lte("created_at", snapshot_to)
                 )
-                if date_from:
-                    query = query.gte("created_at", date_from)
-                if date_to:
-                    query = query.lte("created_at", date_to)
-                return query
+                if norm_from:
+                    query = query.gte("created_at", norm_from)
+                return _apply_usage_upper_bound(
+                    query, "created_at", bound_to, exclusive=bound_to_exclusive
+                )
 
             def costs_query_legacy():
                 query = (
@@ -616,11 +682,11 @@ def _aggregate_usage_for_users(
                     .in_("user_id", id_chunk)
                     .lte("created_at", snapshot_to)
                 )
-                if date_from:
-                    query = query.gte("created_at", date_from)
-                if date_to:
-                    query = query.lte("created_at", date_to)
-                return query
+                if norm_from:
+                    query = query.gte("created_at", norm_from)
+                return _apply_usage_upper_bound(
+                    query, "created_at", bound_to, exclusive=bound_to_exclusive
+                )
 
             try:
                 cost_rows = _usage_paged(costs_query_detailed)
@@ -719,11 +785,11 @@ def _aggregate_usage_for_users(
                     .in_("essay_id", essay_chunk)
                     .lte("created_at", snapshot_to)
                 )
-                if date_from:
-                    query = query.gte("created_at", date_from)
-                if date_to:
-                    query = query.lte("created_at", date_to)
-                return query
+                if norm_from:
+                    query = query.gte("created_at", norm_from)
+                return _apply_usage_upper_bound(
+                    query, "created_at", bound_to, exclusive=bound_to_exclusive
+                )
 
             for row in _usage_paged(feedback_query):
                 essay_id = str(row.get("essay_id") or "")
@@ -775,7 +841,10 @@ async def usage_by_user(
             "email": u.get("email") or "",
             "name": u.get("display_name") or "",
             "role": u.get("role"),
-            **agg.get(u["id"], {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0}),
+            **agg.get(
+                u["id"],
+                {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0},
+            ),
         }
         for u in users
     ]
@@ -823,7 +892,10 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
             "email": (users.get(uid) or {}).get("email") or "",
             "name": (users.get(uid) or {}).get("display_name") or "",
             "role": (users.get(uid) or {}).get("role"),
-            **agg.get(uid, {"sessions": 0, "last_active": None, "ai_cost_usd": 0.0}),
+            **agg.get(
+                uid,
+                {"sessions": 0, "sessions_completed": 0, "last_active": None, "ai_cost_usd": 0.0},
+            ),
         }
         for uid in uids
     ]
@@ -834,6 +906,11 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
         None
         if any(p["sessions"] is None for p in per_user)
         else sum(p["sessions"] for p in per_user)
+    )
+    total_sessions_completed = (
+        None
+        if any(p["sessions_completed"] is None for p in per_user)
+        else sum(p["sessions_completed"] for p in per_user)
     )
     total_cost = (
         None
@@ -846,6 +923,7 @@ async def code_usage(code_id: str, authorization: str | None = Header(default=No
         "aggregate": {
             "assigned_user_count": len(uids),
             "total_sessions": total_sessions,
+            "total_sessions_completed": total_sessions_completed,
             "total_ai_cost_usd": total_cost,
         },
     }

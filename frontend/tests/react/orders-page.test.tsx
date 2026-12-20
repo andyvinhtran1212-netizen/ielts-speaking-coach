@@ -2,7 +2,18 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const auth = vi.hoisted(() => ({ value: { status: 'signed-in', user: { id: 'A' } } as { status: string; user: { id: string } | null } }));
+const signOutMock = vi.hoisted(() => vi.fn(async () => {}));
+const auth = vi.hoisted(() => ({
+  value: {
+    status: 'signed-in',
+    user: { id: 'A', email: 'minhanh@x.test' },
+    signOut: signOutMock,
+  } as {
+    status: string;
+    user: { id: string; email?: string | null } | null;
+    signOut: () => Promise<void>;
+  },
+}));
 vi.mock('client-only', () => ({}));
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => auth.value }));
 
@@ -33,7 +44,9 @@ async function mount() {
 }
 
 beforeEach(() => {
-  auth.value = { status: 'signed-in', user: { id: 'A' } };
+  signOutMock.mockReset();
+  signOutMock.mockImplementation(async () => {});
+  auth.value = { status: 'signed-in', user: { id: 'A', email: 'minhanh@x.test' }, signOut: signOutMock };
   getWith.mockImplementation(readFixture);
   urls.length = 0;
   pages = {};
@@ -82,27 +95,190 @@ describe('/account/orders', () => {
     expect(links[3][0].getAttribute('href')).toBe('/course');
   });
 
-  it('?khong-tim-thay (from /enroll) shows "Không tìm thấy đơn đăng ký này."', async () => {
+  it('?khong-tim-thay=<valid code> with email shows wrong-account hint + switch button; empty/invalid/missing email falls back to generic notice', async () => {
     const original = window.location;
-    Object.defineProperty(window, 'location', { configurable: true, value: { ...original, search: '?khong-tim-thay' } });
     try {
+      // Valid code (normalized from lowercase without dash) + signed-in email:
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...original, search: '?khong-tim-thay=aver7k2qxm' } });
       pages.first = { items: [], next_cursor: null };
       await mount();
+      expect(
+        screen.getByText(
+          'Không tìm thấy đơn AVER-7K2QXM trong tài khoản minhanh@x.test. Nếu bạn đặt đơn bằng email khác, hãy đăng xuất rồi đăng nhập bằng email đó.',
+        ),
+      ).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeTruthy();
+      expect(window.location.search).not.toContain('minhanh@x.test');
+
+      // Empty param, malformed code, Vietnamese characters, phone number, ambiguous alphabet:
+      for (const search of [
+        '?khong-tim-thay',
+        '?khong-tim-thay=',
+        '?khong-tim-thay=GOI%200912345678',
+        '?khong-tim-thay=0912345678',
+        '?khong-tim-thay=AVER-TI%E1%BA%BENGV',
+        '?khong-tim-thay=AVER-000001',
+      ]) {
+        cleanup();
+        Object.defineProperty(window, 'location', { configurable: true, value: { ...original, search } });
+        await mount();
+        expect(screen.getByText('Không tìm thấy đơn đăng ký này.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
+      }
+
+      // Valid code but email is null → fallback copy, no switch button:
+      cleanup();
+      auth.value = { status: 'signed-in', user: { id: 'A', email: null }, signOut: signOutMock };
+      Object.defineProperty(window, 'location', { configurable: true, value: { ...original, search: '?khong-tim-thay=AVER-7K2QXM' } });
+      await mount();
       expect(screen.getByText('Không tìm thấy đơn đăng ký này.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     } finally {
       Object.defineProperty(window, 'location', { configurable: true, value: original });
     }
   });
 
-  it('empty: the message, no table, no link to a page that is not live, and live Library/Help next steps', async () => {
+  it('switch-account button holds off /login guard when signOut emits signed-out before resolving, then lands on /login?next=%2Fenroll%2FAVER-7K2QXM', async () => {
+    const original = window.location;
+    const replace = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...original, search: '?khong-tim-thay=AVER-7K2QXM', replace },
+    });
+    try {
+      pages.first = { items: [], next_cursor: null };
+      const view = render(<OrdersPage />);
+      await settle();
+
+      let finishSignOut: () => void = () => {};
+      signOutMock.mockImplementationOnce(() => {
+        // Mirrors AuthProvider.signOut: applySession(null) flips status to signed-out
+        // synchronously BEFORE the async revoke & storage cleanup resolve.
+        auth.value = { status: 'signed-out', user: null, signOut: signOutMock };
+        view.rerender(<OrdersPage />);
+        return new Promise<void>((resolve) => { finishSignOut = resolve; });
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập bằng email khác' }));
+      await settle();
+      expect(signOutMock).toHaveBeenCalledTimes(1);
+      // Guard must NOT have navigated early to bare /login while signOut is still pending.
+      expect(replace).not.toHaveBeenCalled();
+
+      await act(async () => { finishSignOut(); });
+      await settle();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith('/login?next=%2Fenroll%2FAVER-7K2QXM');
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
+  });
+
+  it('signOut failure clears the switching flag, shows "Chưa đăng xuất được. Thử lại.", and does not navigate', async () => {
+    const original = window.location;
+    const replace = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...original, search: '?khong-tim-thay=AVER-7K2QXM', replace },
+    });
+    try {
+      pages.first = { items: [], next_cursor: null };
+      const view = render(<OrdersPage />);
+      await settle();
+
+      // Case 1: signOut rejects while session stays signed-in -> error notice shown, flag cleared.
+      signOutMock.mockRejectedValueOnce(new Error('network down'));
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập bằng email khác' }));
+      await settle();
+      expect(screen.getByRole('alert').textContent).toContain('Chưa đăng xuất được. Thử lại.');
+      expect(replace).not.toHaveBeenCalled();
+
+      // Because switching flag was cleared, a later normal signed-out transition still redirects to /login:
+      auth.value = { status: 'signed-out', user: null, signOut: signOutMock };
+      view.rerender(<OrdersPage />);
+      await settle();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith('/login');
+
+      // Case 2: signOut flips signed-out first and then rejects -> error shown without navigating, retry succeeds.
+      cleanup();
+      replace.mockClear();
+      auth.value = { status: 'signed-in', user: { id: 'A', email: 'minhanh@x.test' }, signOut: signOutMock };
+      const view2 = render(<OrdersPage />);
+      await settle();
+      signOutMock.mockImplementationOnce(async () => {
+        auth.value = { status: 'signed-out', user: null, signOut: signOutMock };
+        view2.rerender(<OrdersPage />);
+        throw new Error('revoke failed');
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập bằng email khác' }));
+      await settle();
+      expect(screen.getByRole('alert').textContent).toContain('Chưa đăng xuất được. Thử lại.');
+      expect(replace).not.toHaveBeenCalled();
+
+      signOutMock.mockResolvedValueOnce(undefined);
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập bằng email khác' }));
+      await settle();
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith('/login?next=%2Fenroll%2FAVER-7K2QXM');
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
+  });
+
+  it('empty: the message, signed-in email hint (omitted when email is null), no table, no link to a page that is not live, and /account primary CTA with secondary Library/Help', async () => {
     pages.first = { items: [], next_cursor: null };
     await mount();
-    expect(screen.getByRole('heading', { name: 'Bạn chưa đăng ký khoá nào.' })).toBeTruthy();
+    const heading = screen.getByRole('heading', { name: 'Chưa có đơn đăng ký nào.' });
+    expect(heading).toBeTruthy();
+    expect(screen.getByText('Khoá mở bằng mã kích hoạt, qua lớp hoặc do trung tâm cấp không tạo đơn, nên không hiện ở trang này.')).toBeTruthy();
+    expect(screen.getByText('Bạn đang đăng nhập bằng minhanh@x.test.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Đăng nhập bằng email khác' })).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Xem các khoá online' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Nhập mã kích hoạt của lớp' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Đọc Thư viện' }).getAttribute('href')).toBe('/library');
+    const accountLink = screen.getByRole('link', { name: 'Xem khoá của tôi' });
+    const libraryLink = screen.getByRole('link', { name: 'Đọc Thư viện' });
+    expect(accountLink.getAttribute('href')).toBe('/account');
+    expect(accountLink.className).toMatch(/primary/);
+    expect(libraryLink.getAttribute('href')).toBe('/library');
+    expect(libraryLink.className).not.toMatch(/primary/);
     expect(screen.getByRole('link', { name: 'Trợ giúp' }).getAttribute('href')).toBe('/help');
+    const emptySection = heading.closest('section')!;
+    const primaryLinks = within(emptySection).getAllByRole('link').filter((link) => /primary/.test(link.className));
+    expect(primaryLinks).toHaveLength(1);
+    expect(primaryLinks[0]).toBe(accountLink);
+
+    cleanup();
+    auth.value = { status: 'signed-in', user: { id: 'A', email: null }, signOut: signOutMock };
+    await mount();
+    expect(screen.getByRole('heading', { name: 'Chưa có đơn đăng ký nào.' })).toBeTruthy();
+    expect(screen.queryByText(/Bạn đang đăng nhập bằng/)).toBeNull();
+  });
+
+  it('empty with AVER_PUBLIC_COMMERCE=1: "Xem các khoá online" is secondary and "Xem khoá của tôi" stays the sole primary link', async () => {
+    vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+    vi.resetModules();
+    try {
+      const { OrdersPage: CommerceOrdersPage } = await import('@/app/(authed-v2-orders)/account/orders/orders-page');
+      pages.first = { items: [], next_cursor: null };
+      render(<CommerceOrdersPage />);
+      await settle();
+      const heading = screen.getByRole('heading', { name: 'Chưa có đơn đăng ký nào.' });
+      const accountLink = screen.getByRole('link', { name: 'Xem khoá của tôi' });
+      const coursesLink = screen.getByRole('link', { name: 'Xem các khoá online' });
+      const libraryLink = screen.getByRole('link', { name: 'Đọc Thư viện' });
+      expect(accountLink.className).toMatch(/primary/);
+      expect(coursesLink.getAttribute('href')).toBe('/courses');
+      expect(coursesLink.className).toMatch(/secondary/);
+      expect(libraryLink.className).toMatch(/secondary/);
+      const emptySection = heading.closest('section')!;
+      const primaryLinks = within(emptySection).getAllByRole('link').filter((link) => /primary/.test(link.className));
+      expect(primaryLinks).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it('"Xem thêm" reads the next page with the cursor and appends; a failed page says so and keeps the rows', async () => {
@@ -127,7 +303,7 @@ describe('/account/orders', () => {
     pages.first = { items: [order()], next_cursor: null };
     await mount();
     expect(screen.getByText('Chưa tải được đơn đăng ký')).toBeTruthy();
-    expect(screen.queryByText('Bạn chưa đăng ký khoá nào.')).toBeNull();
+    expect(screen.queryByText('Chưa có đơn đăng ký nào.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     await settle();
     expect(screen.getByRole('table')).toBeTruthy();
@@ -147,7 +323,7 @@ describe('/account/orders', () => {
     // B's read is held, so nothing of A may show while it is pending.
     let releaseB: (value: unknown) => void = () => {};
     getWith.mockImplementation(async (path: string) => { urls.push(path); return new Promise((r) => { releaseB = r; }); });
-    auth.value = { status: 'signed-in', user: { id: 'B' } };
+    auth.value = { status: 'signed-in', user: { id: 'B', email: 'b@x.test' }, signOut: signOutMock };
     view.rerender(<OrdersPage />);
     expect(screen.queryByText('A-ORDER')).toBeNull();
     expect(screen.queryByRole('table')).toBeNull();
@@ -161,7 +337,7 @@ describe('/account/orders', () => {
     const replace = vi.fn();
     Object.defineProperty(window, 'location', { configurable: true, value: { ...original, replace } });
     try {
-      auth.value = { status: 'signed-out', user: null };
+      auth.value = { status: 'signed-out', user: null, signOut: signOutMock };
       view.rerender(<OrdersPage />);
       await settle();
       expect(replace).toHaveBeenCalledWith('/login');
@@ -183,7 +359,7 @@ describe('/account/orders', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Xem thêm' }));
     await settle();
-    auth.value = { status: 'signed-in', user: { id: 'B' } };
+    auth.value = { status: 'signed-in', user: { id: 'B', email: 'b@x.test' }, signOut: signOutMock };
     view.rerender(<OrdersPage />);
     expect(screen.queryByText('A-ORDER')).toBeNull();
     await settle();

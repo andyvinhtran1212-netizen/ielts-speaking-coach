@@ -31,6 +31,7 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import {
@@ -65,14 +66,16 @@ const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const PRACTICE_HREF = liveHref({ href: '/practice', today: '/speaking' }) ?? '/speaking';
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 
-const OVERDUE_NOTE = 'Giáo viên vẫn nhận bài nộp trễ đến ngày ghi ở từng bài. Bài nộp sau hạn được ghi "Nộp trễ" kèm số ngày.';
+// D-339: only Writing is still accepted after the due time (student_assigned.py);
+// every other skill closes at the due time and its row says "Không còn nhận bài".
+const OVERDUE_NOTE = 'Bài Writing vẫn nộp được sau hạn và được ghi "Nộp trễ" kèm số ngày. Các bài khác đóng đúng giờ hạn nộp và hiện "Không còn nhận bài".';
 const REPRACTICE_NOTE = 'Bài trong khoá luyện lại không phải bài được giao: không có hạn nộp, không vào danh sách bài được giao. '
   + 'Bài Writing vẫn được AI chấm, giáo viên duyệt rồi trả; Speaking AI chấm, trả ngay. Cả hai dùng lượt lớp cấp cho bạn kèm mã.';
 const GRADING_STEPS = [
   'Bạn nộp bài trước hạn.',
   'AI chấm Writing, Speaking; Listening, Reading, từ vựng và ngữ pháp chấm tự động.',
   'Giáo viên xem lại điểm và nhận xét. Bài Writing: giáo viên duyệt rồi mới trả; Speaking: AI chấm, trả ngay.',
-  'Kết quả trả về, bạn nhận thông báo.',
+  'Kết quả Writing và Speaking hiện ở mục "Vừa có kết quả" trên trang Hôm nay; phần chấm tự động có điểm ngay khi bạn nộp.',
 ];
 
 type Phase =
@@ -277,12 +280,12 @@ export function AssignedV2({ accountId }: { accountId: string }) {
     setOpening(entry.row.itemId);
     try {
       if (entry.action === 'self_practice') await openSelfPractice(entry.row.itemId, { router, isCurrent });
-      else await openClassAssignment(entry.row, { router, isCurrent });
+      else await openClassAssignment(entry.row, { router, isCurrent, from: 'my-class' });
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)
-        : caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+        : learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       clearOpening();
     }
   }, [accountId, clearOpening, router]);
@@ -334,8 +337,7 @@ export function AssignedV2({ accountId }: { accountId: string }) {
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
           <p className={styles.lead}>
-            Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên
-            giao cho lớp nằm ở thẻ bên cạnh.
+            Bài giáo viên giao cho lớp của bạn. Khoá và bài học nằm ở thẻ “Các khoá và bài học”.
           </p>
         </header>
         <nav className={styles.cards} aria-label="Lộ trình">

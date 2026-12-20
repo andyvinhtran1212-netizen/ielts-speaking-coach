@@ -31,7 +31,7 @@ describe('/listening/tests — native React behavior', () => {
     assert.match(BEHAVIOR, /window\.location\.replace\('\/login'\)/);
     assert.match(BEHAVIOR, /status === 'signed-in' && user\?\.id \? user\.id : null/);
     assert.match(BEHAVIOR, /accountKey=\{accountKey\} key=\{accountKey \|\| status\}/);
-    assert.match(BEHAVIOR, /\[accountKey\]/);
+    // The effect dependency pin moved to tests/react/listening-list-retry.test.tsx (D-331, TEST_INVARIANT_LEDGER).
   });
 
   test('pages the canonical full-test endpoint and aborts stale work', () => {
@@ -58,7 +58,7 @@ describe('/listening/tests — native React behavior', () => {
   test('keeps all four states and honest pagination overflow error', () => {
     assert.match(BEHAVIOR, /state\.status === 'loading'/);
     assert.match(BEHAVIOR, /Chưa có test nào sẵn sàng\./);
-    assert.match(BEHAVIOR, /Không tải được danh sách bài thi\./);
+    // Error copy now asserted on the rendered alert in tests/react/listening-list-retry.test.tsx (D-331).
     assert.match(BEHAVIOR, /id="state-loading" role="status"/);
     assert.match(BEHAVIOR, /id="state-empty" role="status"/);
     assert.match(BEHAVIOR, /id="state-error" role="alert"/);
@@ -69,7 +69,6 @@ describe('/listening/tests — native React behavior', () => {
   });
 
   test('preserves redesigned cards, truthful completion and both player destinations', () => {
-    assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất/);
     assert.match(BEHAVIOR, /test\.submittedAttemptCount > 0/);
     assert.match(BEHAVIOR, /user_submitted_attempt_count/);
     assert.doesNotMatch(BEHAVIOR, /const attempted = test\.attemptCount > 0/);

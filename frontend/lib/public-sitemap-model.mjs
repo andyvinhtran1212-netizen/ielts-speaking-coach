@@ -1,4 +1,6 @@
 import { routeFor } from './route-registry.mjs';
+import { normalizeVocabularyCategories } from './vocabulary-model.mjs';
+import { entryHref } from './vocabulary-suggest.mjs';
 
 const SITE_ORIGIN = 'https://www.averlearning.com';
 
@@ -60,6 +62,46 @@ function cleanSegment(value) {
   return segment && !segment.includes('/') ? segment : '';
 }
 
+/**
+ * Next 16.4.6 emits `<loc>${item.url}</loc>` without XML escaping in
+ * `next/dist/build/webpack/loaders/metadata/resolve-route-data.js`, so query
+ * strings containing `&` (`/vocabulary?cat=...&slug=...`) produce invalid XML
+ * unless escaped here. Remove once Next escapes `<loc>` natively.
+ * @param {string} url
+ */
+export function xmlEscapeUrl(url) {
+  return String(url).replace(/[&<>"']/g, (ch) => (
+    ch === '&' ? '&amp;'
+      : ch === '<' ? '&lt;'
+        : ch === '>' ? '&gt;'
+          : ch === '"' ? '&quot;'
+            : '&apos;'
+  ));
+}
+
+function vocabularyCategoryList(vocabulary) {
+  if (!Array.isArray(vocabulary)) return [];
+  try {
+    return normalizeVocabularyCategories(vocabulary);
+  } catch {
+    // Skip malformed/duplicate entries so one bad record does not drop all vocabulary URLs.
+    return vocabulary.flatMap((rawCategory) => {
+      if (!rawCategory || typeof rawCategory !== 'object') return [];
+      const categorySlug = cleanSegment(rawCategory.slug);
+      if (!categorySlug || !Array.isArray(rawCategory.articles)) return [];
+      const articles = [];
+      for (const rawArticle of rawCategory.articles) {
+        if (!rawArticle || typeof rawArticle !== 'object') continue;
+        const slug = cleanSegment(rawArticle.slug);
+        const category = cleanSegment(rawArticle.category ?? categorySlug);
+        if (!slug || !category) continue;
+        articles.push({ category, slug });
+      }
+      return articles.length ? [{ slug: categorySlug, articles }] : [];
+    });
+  }
+}
+
 function lastModified(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -84,11 +126,11 @@ function timestamp(value) {
  * (`GET /api/courses` items; null/unreadable → none); `legalIndexable`
  * (default off) adds the four legal pages.
  *
- * @param {{ writingSamples?: unknown, isLive?: (path: string) => boolean, commerce?: boolean, courses?: unknown, legalIndexable?: boolean }} [library]
+ * @param {{ writingSamples?: unknown, isLive?: (path: string) => boolean, commerce?: boolean, courses?: unknown, vocabulary?: unknown, legalIndexable?: boolean }} [library]
  */
 export function buildPublicSitemap(
   home,
-  { writingSamples = null, isLive = isLiveRoute, commerce = false, courses = null, legalIndexable = false } = {},
+  { writingSamples = null, isLive = isLiveRoute, commerce = false, courses = null, vocabulary = null, legalIndexable = false } = {},
 ) {
   const statics = [
     ...STATIC_PUBLIC_PATHS,
@@ -153,5 +195,20 @@ export function buildPublicSitemap(
     entries.push({ url, changeFrequency: 'weekly', priority: 0.8 });
   }
 
-  return entries;
+  // Vocabulary entries (SEO-VOCAB-SITEMAP-1): `/vocabulary?cat=<cat>&slug=<slug>`.
+  for (const category of vocabularyCategoryList(vocabulary)) {
+    const categorySlug = cleanSegment(category?.slug);
+    if (!categorySlug || !Array.isArray(category?.articles)) continue;
+    for (const word of category.articles) {
+      const categoryName = cleanSegment(word?.category);
+      const slug = cleanSegment(word?.slug);
+      if (!categoryName || !slug) continue;
+      const url = new URL(entryHref({ category: categoryName, slug }), SITE_ORIGIN).toString();
+      if (seen.has(url)) continue;
+      seen.add(url);
+      entries.push({ url, changeFrequency: 'monthly', priority: 0.5 });
+    }
+  }
+
+  return entries.map((entry) => ({ ...entry, url: xmlEscapeUrl(entry.url) }));
 }

@@ -127,6 +127,9 @@ def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[s
             "expires_at": _iso(item.expires_at),
             "days_left": ent.days_left(item.expires_at, now),
             "review_mode": item.review_mode,
+            # ACCOUNT-LEGACY-CODE-LABEL-1: the skills the row opens, so /account can
+            # name them on a legacy activation code. A new key only: the others stay.
+            "features": list(item.features),
             "can_renew": ent.can_renew(product=product, state=item.status, expires_at=item.expires_at,
                                        has_open_order=bool(order_code),
                                        window_days=settings.ENROLL_RENEW_WINDOW_DAYS, now=now)
@@ -181,9 +184,21 @@ _LABELS = {
     "carry_over": "Chuyển lượt chưa dùng từ kỳ trước khi đăng ký lại",
     "carry_expire": "Lượt chuyển hết hạn bảo lưu",
     "reserve": "Chấm bài",
-    "release": "Hoàn lượt khi chấm lỗi",
+    "release": "Hoàn lượt",
     "admin_adjust": "Điều chỉnh bởi admin",
     "expire": "Hết hạn cùng khoá",
+}
+_FEATURE_LABELS = {
+    "reserve": {
+        "speaking_grading": "Chấm bài Speaking",
+        "writing_grading": "Chấm bài Writing",
+        "short_writing_feedback": "Nhận xét đoạn viết",
+    },
+    "release": {
+        "speaking_grading": "Hoàn lượt chấm bài Speaking",
+        "writing_grading": "Hoàn lượt chấm bài Writing",
+        "short_writing_feedback": "Hoàn lượt nhận xét đoạn viết",
+    },
 }
 _PERCENT_RE = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 # Notes an admin wrote for the learner; other rows' notes are internal.
@@ -194,8 +209,10 @@ def label_vi(row: dict, source: Optional[str]) -> str:
     reason = row.get("reason")
     if reason == "grant":
         return _GRANT_LABELS.get(source or "", "Cộng khi mở khoá")
-    if reason == "reserve" and row.get("feature") == "short_writing_feedback":
-        return "Nhận xét đoạn viết"
+    if reason in _FEATURE_LABELS:
+        feature_label = _FEATURE_LABELS[reason].get(row.get("feature") or "")
+        if feature_label:
+            return feature_label
     label = _LABELS.get(reason, reason or "")
     if reason == "carry_over":
         match = _PERCENT_RE.search(row.get("note") or "")

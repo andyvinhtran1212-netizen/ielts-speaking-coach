@@ -23,9 +23,21 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'dang-ky-khoa-online',
         q: 'Đăng ký khoá online thế nào?',
-        a: 'Chọn khoá, tạo đơn đăng ký, chuyển khoản học phí bằng VietQR với nội dung là mã đơn. Admin đối chiếu rồi mở khoá cho bạn; bạn nhận email khi khoá mở.',
+        a: 'Chọn khoá, tạo đơn đăng ký, rồi chuyển khoản theo số tài khoản, số tiền và mã đơn hiện trên trang đơn (mỗi dòng có nút Sao chép). Admin đối chiếu rồi mở khoá cho bạn; trang đơn hiện khoá đã mở khi admin xác nhận xong.',
         link: 'Xem các khoá',
         href: '/courses',
+      },
+      {
+        id: 'chon-khoa-theo-trinh-do',
+        q: 'Khoá nào hợp với trình độ của tôi?',
+        a: 'Xem bảng ở trang Các khoá: mỗi khoá ghi trình độ đầu vào và mục tiêu, nếu khoá có ghi. Chọn khoá có trình độ đầu vào gần với trình độ hiện tại của bạn.',
+        link: 'Xem các khoá',
+        href: '/courses',
+      },
+      {
+        id: 'hoc-vien-lop-co-can-mua',
+        q: 'Tôi học lớp của Aver, có cần mua khoá online không?',
+        a: 'Học viên lớp học bằng mã lớp, không cần đăng ký khoá online; muốn học thêm khoá online thì đăng ký như mọi người.',
       },
       {
         id: 'da-chuyen-khoan-chua-mo',
@@ -33,6 +45,37 @@ export const HELP_GROUPS = Object.freeze([
         a: 'Mở “Đơn đăng ký của tôi” để xem đơn đang ở bước nào. Chuyển sai số tiền hoặc sai nội dung thì đơn chuyển sang “Cần bổ sung” kèm hướng dẫn.',
         link: 'Đơn đăng ký của tôi',
         href: '/account/orders',
+      },
+      {
+        id: 'het-han-gia-han',
+        q: 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?',
+        a: 'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình; tiến độ của bạn được giữ. Vào trang của khoá: nếu có nút "Đăng ký lại", bấm và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
+      },
+      {
+        id: 'gia-han-co-ly-do',
+        q: 'Bận việc, có tạm dừng khoá được không?',
+        a: 'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
+        link: 'Liên hệ',
+        href: '/contact',
+      },
+      {
+        id: 'doi-khoa',
+        q: 'Muốn đổi sang khoá khác thì làm thế nào?',
+        a: 'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+        link: 'Điều khoản hoàn tiền',
+        href: '/terms#hoan-tien',
+      },
+      {
+        id: 'chuyen-nhuong',
+        q: 'Cho người khác dùng khoá của tôi được không?',
+        a: 'Khoá và tài khoản dành cho một người, không chuyển nhượng cho người khác.',
+      },
+      {
+        id: 'mua-cho-nguoi-khac',
+        q: 'Đăng ký khoá cho người khác được không, ví dụ mua cho con hay mua hộ bạn?',
+        a: 'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn.',
+        link: 'Xem các khoá',
+        href: '/courses',
       },
     ],
   },
@@ -43,7 +86,12 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'mot-luot-la-gi',
         q: 'Một lượt chấm AI là gì?',
-        a: '1 lượt = 1 bài Writing, hoặc 1 bài Speaking Part 2, hoặc 1 cụm Part 1 gồm 2–3 câu (Part 3 tính như Part 1); Writing và Speaking dùng chung một kho lượt. Bài của lớp dùng lượt lớp cấp cho bạn kèm mã. Luyện Listening, Reading, từ vựng, ngữ pháp không tính lượt.',
+        a: '1 lượt = 1 bài Writing, hoặc 1 bài Speaking Part 2, hoặc 1 cụm Part 1 gồm 2–3 câu (Part 3 tính như Part 1). Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung. Bài của lớp dùng lượt lớp cấp cho bạn kèm mã. Luyện Listening, Reading, từ vựng, ngữ pháp không tính lượt.',
+      },
+      {
+        id: 'cham-cau-khoa-viet-cau',
+        q: 'Chấm câu trong khoá luyện viết câu có trừ lượt không?',
+        a: 'Chấm câu trong khoá luyện viết câu không trừ lượt chấm AI; mỗi người có giới hạn số lần chấm mỗi ngày.',
       },
       {
         id: 'cham-loi-mat-luot',
@@ -55,7 +103,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'het-luot',
         q: 'Hết lượt thì sao?',
-        a: 'Bạn vẫn học bài giảng và luyện các phần không tính lượt. Lượt của khoá online đi kèm khoá và có hạn dùng; không đăng ký lại thì số lượt còn lại hết hiệu lực khi khoá hết hạn. Học viên lớp offline: liên hệ giáo viên để được cấp thêm.',
+        a: 'Bạn vẫn học bài giảng và luyện các phần không tính lượt. Lượt của khoá online đi kèm khoá và có hạn dùng; không đăng ký lại thì số lượt còn lại hết hiệu lực theo hạn dùng lượt ghi ở trang khoá (không muộn hơn ngày khoá hết hạn). Học viên lớp offline: liên hệ giáo viên để được cấp thêm.',
       },
     ],
   },
@@ -115,9 +163,7 @@ export const HELP_GROUPS = Object.freeze([
       {
         id: 'nhap-ma-kich-hoat',
         q: 'Nhập mã kích hoạt của lớp ở đâu?',
-        a: 'Menu tài khoản → Khoá học và lượt AI → “Nhập mã kích hoạt của lớp”. Mã do admin cấp, chỉ mở khoá của lớp, không mở khoá online.',
-        link: 'Khoá học và lượt AI',
-        href: '/account',
+        a: 'Mã của lớp được nhập ở lần đăng nhập đầu tiên, khi tài khoản chưa kích hoạt. Nếu tài khoản đã kích hoạt mà bạn cần thêm khoá của lớp, hãy nhắn giáo viên.',
       },
       {
         id: 'doi-email',

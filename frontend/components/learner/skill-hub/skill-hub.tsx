@@ -19,11 +19,17 @@ import '@/styles/av2/base.css';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { LearnerFrame } from '@/components/learner/learner-frame';
+import { SpeakingProgress4wCard } from '@/components/learner/speaking-progress-4w-card';
+import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
+import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
 import { Breadcrumb } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
+import { av2FontClass } from '@/styles/av2/fonts';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { resolveCorePlayerAdmissionForNavigation } from '@/lib/core-player-affinity.mjs';
 import {
@@ -44,12 +50,19 @@ import {
 } from '@/lib/skill-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-import { CreditsEmptyNotice } from './credits-empty-notice';
 import styles from './skill-hub.module.css';
 
 type Phase = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; hub: Hub };
 
 const PRACTICE = liveHref({ href: '/practice', today: null });
+const ACCOUNT = liveHref({ href: '/account', today: null });
+// What the hub can truthfully say is kept (item 361 HOLD): Writing keeps a
+// local draft; a Speaking take lives only in the open player and is cleared
+// when the learner leaves it.
+const CREDITS_EMPTY_NOTE: Partial<Record<Skill, string>> = {
+  writing: 'Bài Writing đang viết được lưu nháp trên máy này và không trừ lượt.',
+  speaking: 'Bạn vẫn xem kho bài và kết quả cũ. Bản ghi âm chưa chấm không được giữ khi rời trang luyện nói.',
+};
 
 function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
@@ -180,11 +193,24 @@ function Suggestions({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   );
 }
 
+function SpeakingTracking() {
+  return (
+    <section className={`${styles.block} ${styles.speakingTracking}`} aria-label="Theo dõi bài nói">
+      <h2 className={styles.blockTitle}>Theo dõi bài nói</h2>
+      <div className={styles.speakingCards}>
+        <SpeakingWeakPhonemesCard />
+        <SpeakingProgress4wCard />
+        <SpeakingShortAnswersCard />
+      </div>
+    </section>
+  );
+}
+
 function Catalog({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
   const label = SKILL_LABELS[hub.skill];
-  if (hub.degraded.has('catalog')) return <Section title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
+  if (hub.degraded.has('catalog')) return <Section id="catalog" title="Kho bài luyện"><BlockError onRetry={onRetry} /></Section>;
   return (
-    <Section title="Kho bài luyện">
+    <Section id="catalog" title="Kho bài luyện">
       {hub.catalog.length ? (
         <ul className={styles.grid}>
           {hub.catalog.map((g) => (
@@ -241,7 +267,11 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
 function CreditsLine({ hub }: { hub: Hub }) {
   const line = creditsLine(hub.credits, hub.skill);
   if (!line) return null;
-  if (line.kind === 'empty') return <CreditsEmptyNotice />;
+  // The hub's credits carry no `credit_source`, so the source is not guessed:
+  // the generic line with the account link (item 361, D-381).
+  if (line.kind === 'empty') return (
+    <CreditsEmptyNotice accountHref={ACCOUNT} live="status" draftNote={CREDITS_EMPTY_NOTE[hub.skill]} />
+  );
   if (line.kind === 'not_metered') {
     return <p className={styles.meta}>Bài luyện {SKILL_LABELS[hub.skill]} tự chọn hiện không trừ lượt chấm AI.</p>;
   }
@@ -306,6 +336,7 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
       <>
         <Resume hub={hub} onRetry={retry} />
         <Suggestions hub={hub} onRetry={retry} />
+        {skill === 'speaking' ? <SpeakingTracking /> : null}
         <Catalog hub={hub} onRetry={retry} />
         <History hub={hub} onRetry={retry} />
       </>
@@ -316,16 +347,20 @@ export function SkillHub({ skill, accountId }: { skill: Skill; accountId: string
     ? [{ label: 'Luyện tập', href: PRACTICE }, { label }]
     : [];
   return (
-    <div className={styles.page} data-skill-hub={skill}>
-      <main className={styles.main}>
-        <header className={styles.header}>
-          {crumbs.length ? <Breadcrumb items={crumbs} /> : null}
-          <h1 className={styles.heading}>{label}</h1>
-          <SkillTabs skill={skill} />
-          {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
-        </header>
-        {body}
-      </main>
+    <div className={`av2-root ${av2FontClass}`}>
+      <LearnerFrame>
+        <div className={styles.page} data-skill-hub={skill}>
+          <div className={styles.main}>
+            <header className={styles.header}>
+              {crumbs.length ? <Breadcrumb items={crumbs} /> : null}
+              <h1 className={styles.heading}>{label}</h1>
+              <SkillTabs skill={skill} />
+              {phase.kind === 'ready' ? <CreditsLine hub={phase.hub} /> : null}
+            </header>
+            {body}
+          </div>
+        </div>
+      </LearnerFrame>
     </div>
   );
 }

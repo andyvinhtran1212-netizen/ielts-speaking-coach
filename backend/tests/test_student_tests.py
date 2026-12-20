@@ -156,9 +156,10 @@ def test_listening_full_band_only_with_40_scored_and_mini_counts():
     rows = _results(db)["results"]
     assert [(r["id"], r["kind"]) for r in rows] == [
         ("a1", "listening_full"), ("a2", "listening_full"), ("a3", "listening_mini")]
-    assert rows[0]["band"] == 8.0 and rows[0]["href"] == "/listening/review?attempt_id=a1"
+    assert rows[0]["band"] == 8.0 and rows[0]["href"] == "/listening/review?attempt_id=a1&from=full"
     assert rows[1]["band"] is None  # 39 scored questions: not a 40-question band
     assert (rows[2]["correct"], rows[2]["total"], rows[2]["band"]) == (7, 10, None)
+    assert rows[2]["href"] == "/listening/review?attempt_id=a3&from=mini"
     assert all(r["overall"] is None and r["state"] is None for r in rows)
 
 
@@ -169,18 +170,22 @@ def test_reading_full_band_needs_a_40_question_paper_and_mini_needs_a_total():
             {"id": "rt-short", "title": "Reading Short", "test_type": "full", "total_questions": 26},
             {"id": "rt-mini", "title": "Reading Mini", "test_type": "mini", "total_questions": 13},
             {"id": "rt-empty", "title": "Reading Mini 0", "test_type": "mini", "total_questions": 0},
+            {"id": "rt-null", "title": "Reading Pre-158", "test_type": None, "total_questions": 40},
         ],
         "reading_test_attempts": [
             _attempt("r1", "rt-full", 1, score=33, band=7.5),
             _attempt("r2", "rt-short", 2, score=20, band=7.0),
             _attempt("r3", "rt-mini", 3, score=9),
             _attempt("r4", "rt-empty", 4, score=0),
+            _attempt("r5", "rt-null", 5, score=31, band=7.0),
         ],
     })
     rows = {r["id"]: r for r in _results(db)["results"]}
-    assert rows["r1"]["band"] == 7.5 and rows["r1"]["href"] == "/reading/review?attempt_id=r1"
+    assert rows["r1"]["band"] == 7.5 and rows["r1"]["href"] == "/reading/review?attempt_id=r1&from=full"
     assert rows["r2"]["band"] is None
     assert (rows["r3"]["kind"], rows["r3"]["correct"], rows["r3"]["total"]) == ("reading_mini", 9, 13)
+    assert rows["r3"]["href"] == "/reading/review?attempt_id=r3&from=mini"
+    assert rows["r5"]["href"] == "/reading/review?attempt_id=r5&from=full"
     assert (rows["r4"]["correct"], rows["r4"]["total"]) == (None, None)  # never "0 trên 0"
 
 
@@ -518,3 +523,74 @@ def test_route_matches_response_model_and_rejects_a_bad_cursor(monkeypatch, mock
     assert res.headers["cache-control"] == "private, no-store"
     bad = client.get("/api/student/tests?cursor=zzz", headers={"Authorization": "Bearer x"})
     assert bad.status_code == 400
+
+
+def test_tests_route_wires_real_g04_credits_with_credit_metering_rule(monkeypatch, mock_skills):
+    from fastapi.testclient import TestClient
+    import main
+    from routers import me_access, student_home
+    from services import activation_gate, runtime_flags
+
+    async def _user(_authorization):
+        return {"id": ME, "email": "a@x.test", "user_metadata": {}}
+
+    async def _true(*_a, **_k):
+        return True
+
+    state = {
+        "balance": {"total": 7, "items": [{"entitlement_id": "e1", "product_kind": "online", "balance": 7}]},
+        "metering": False,
+        "flag_error": False,
+        "db_error": False,
+    }
+
+    def _fetch_balance(uid):
+        assert uid == ME
+        if state["db_error"]:
+            raise RuntimeError("fn_credit_balance down")
+        return state["balance"]
+
+    def _strict_flag(key, default=False):
+        assert key == "credit_metering"
+        if state["flag_error"]:
+            raise runtime_flags.FlagLookupError("flags down")
+        return state["metering"]
+
+    db = _DB()
+    monkeypatch.setattr(student_home, "get_supabase_user", _user)
+    monkeypatch.setattr(activation_gate, "aaccount_is_active", _true)
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(stt, "build_assigned_exams", lambda sb, u: [])
+    monkeypatch.setattr(me_access, "fetch_credit_balance", _fetch_balance)
+    monkeypatch.setattr(runtime_flags, "is_enabled_strict", _strict_flag)
+
+    client = TestClient(main.app, raise_server_exceptions=False)
+
+    # 1) credit_metering OFF -> credits hidden (None), not degraded.
+    res_off = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_off.status_code == 200 and res_off.json()["credits"] is None
+    assert res_off.json()["degraded"] == []
+
+    # 2) FlagLookupError -> treated as OFF (credits None), not degraded.
+    state["flag_error"] = True
+    res_flag_err = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_flag_err.status_code == 200 and res_flag_err.json()["credits"] is None
+    assert res_flag_err.json()["degraded"] == []
+    state["flag_error"] = False
+
+    # 3) credit_metering ON + source -> real total returned.
+    state["metering"] = True
+    res_on = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_on.status_code == 200 and res_on.json()["credits"] == {"total": 7}
+    assert res_on.json()["degraded"] == []
+
+    # 4) credit_metering ON + no source (legacy class learner) -> credits None.
+    state["balance"] = {"total": 0, "items": []}
+    res_legacy = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_legacy.status_code == 200 and res_legacy.json()["credits"] is None
+
+    # 5) G04 balance read failure -> credits None + "credits" in degraded, HTTP 200.
+    state["db_error"] = True
+    res_err = client.get("/api/student/tests", headers={"Authorization": "Bearer x"})
+    assert res_err.status_code == 200 and res_err.json()["credits"] is None
+    assert res_err.json()["degraded"] == ["credits"]
