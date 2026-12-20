@@ -474,6 +474,14 @@ class Settings(BaseSettings):
     # applied on the environment. LEASE_SECONDS is the idle lifetime (Q2: 60).
     LISTENING_WRITE_GUARD_ENABLED: bool = False
     LISTENING_WRITE_LEASE_SECONDS: int = 60
+    # LIS-ANSWER-NUMBER-FORMS-1 (D-368) — Listening typed answers also match
+    # across number words and digits ("fifteen" = "15"); LIS-ANSWER-FORMS-RULES-1
+    # (D-376) rides the same flag (times, am/pm, titles, months, dates, money,
+    # units, hyphens; marked "answer_forms"). Applies to attempts
+    # checked or submitted while on; each graded row then records
+    # "rules": ["number_forms"]. Old attempts are never re-marked. Default off;
+    # turning it on per environment needs Andy's own approval line.
+    LISTENING_ANSWER_NUMBER_FORMS_ENABLED: bool = False
 
     # AIBUDGET-0033 FR-003 — monthly USD base caps per budget scope. Kept as raw
     # strings: services/ai_budget_config.py applies the spec defaults (total

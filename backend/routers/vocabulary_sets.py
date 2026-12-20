@@ -12,6 +12,7 @@ from routers.admin_vocab import _reload_and_invalidate
 from services.content_import_service import slugify
 from services.topic_service import resolve_topic_id_for_category
 from services import vocabulary_sets as svc
+from services.srs import due_cutoff
 from services.maintenance_guard import MAINTENANCE_RESPONSES, block_new_work
 
 def private_response(response: Response):
@@ -134,12 +135,13 @@ async def catalog(authorization: str | None = Header(None)):
         rows = svc.paged(db, "vocabulary_sets", status="published")
         revisions = svc.published_rows(db, rows)
         all_progress = svc.paged(db, "vocabulary_shared_progress", order_by="card_id", user_id=user["id"])
+        cutoff = due_cutoff()
         for row in rows:
             published = revisions.get(row["id"])
             if published is None:
                 raise HTTPException(503, "Chưa tải đủ bản xuất bản. Vui lòng thử lại.")
             if svc.visible(published, courses, cohorts):
-                sets.append(svc.set_out(db, row, user["id"], detail=False, published=published, all_progress=all_progress))
+                sets.append(svc.set_out(db, row, user["id"], detail=False, published=published, all_progress=all_progress, cutoff=cutoff))
         sessions = db.table("vocabulary_set_sessions").select("*").eq("user_id", user["id"]).order("created_at", desc=True).limit(50).execute().data or []
         return CatalogOut(sets=sets, courses=courses, cohorts=[{"id": c["id"], "name": c["name"], "course_id": c.get("course_id")} for c in cohorts], sessions=[svc.brief(r) for r in sessions])
 
@@ -178,9 +180,9 @@ async def start(set_id: UUID, body: SessionStart, authorization: str | None = He
             if not cards:
                 raise HTTPException(422, "Các từ đã chọn không còn trong bản xuất bản hiện tại của bộ từ.")
         if body.review_only:
-            now = datetime.now(timezone.utc)
+            cutoff = due_cutoff()
             due = {p["card_id"] for p in svc.progress_rows(db, user["id"], [c["id"] for c in cards])
-                   if p.get("next_review_at") and datetime.fromisoformat(p["next_review_at"].replace("Z", "+00:00")) <= now}
+                   if svc.is_review_due(p.get("next_review_at"), cutoff)}
             cards = [c for c in cards if c["id"] in due]
         items = svc.study_items(cards, body.mode)
         if not items:

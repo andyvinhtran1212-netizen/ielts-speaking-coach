@@ -21,6 +21,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fetchNextListeningTest, type NextListeningTestLink } from '@/lib/next-library-item.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
+import { EXAM_TEXT_INPUT_PROPS, hasVietnameseLetters, TELEX_WARNING_TEXT } from '@/lib/exam-text-input';
 
 type Phase = 'loading' | 'ready' | 'summary' | 'error' | 'start-uncertain' | 'submit-retry' | 'submit-uncertain';
 type AudioPlayerElement = HTMLElement & {
@@ -478,12 +479,17 @@ function PracticeWorkspace({ accountId, testId }: { accountId: string; testId: s
       {isChoicePracticeQuestion(activeQuestion) ? <div className="lpr-next-options">{activeQuestion.options.map((option: any) => <label className={answer === option.letter ? 'is-selected' : ''} key={option.letter}>
         <input type="radio" name={`practice-q-${activeQuestion.qNum}`} value={option.letter} checked={answer === option.letter} disabled={busy || settled || Boolean(pendingCheck)} onChange={() => setAnswer(option.letter)} />
         <strong>{option.letter}</strong><span>{option.text}</span>
-      </label>)}</div> : <input
-        className="lpr-next-input" aria-label={`Câu trả lời câu ${activeQuestion.qNum}`}
-        autoComplete="off" autoCapitalize="off" spellCheck={false}
-        value={answer} disabled={busy || settled || Boolean(pendingCheck)}
-        onChange={(event) => setAnswer(event.target.value)} onKeyDown={onAnswerKey}
-      />}
+      </label>)}</div> : <>
+        <input
+          className="lpr-next-input" aria-label={`Câu trả lời câu ${activeQuestion.qNum}`}
+          {...EXAM_TEXT_INPUT_PROPS}
+          value={answer} disabled={busy || settled || Boolean(pendingCheck)}
+          onChange={(event) => setAnswer(event.target.value)} onKeyDown={onAnswerKey}
+        />
+        <p className="lr-telex-hint" role="status">
+          {hasVietnameseLetters(answer) ? TELEX_WARNING_TEXT : ''}
+        </p>
+      </>}
 
       {result ? <div className={`lpr-next-verdict ${result.correct ? 'is-correct' : 'is-wrong'}`} role="status">
         {result.revealed ? <><strong>Đáp án: {result.expected}</strong>{result.alternatives.length ? <span>Cũng chấp nhận: {result.alternatives.join(' / ')}</span> : null}{result.explanation ? <span>{result.explanation}</span> : null}</>

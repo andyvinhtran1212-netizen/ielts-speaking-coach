@@ -34,7 +34,25 @@ from database import supabase_admin            # noqa: E402
 from services import listening_test_grader as grader  # noqa: E402
 from services.mock_review_workflow import _merge_review_ai_draft  # noqa: E402
 
-_ATTEMPT_COLS = "id,user_id,test_id,status,score,band_estimate,answers,sitting_id"
+_ATTEMPT_COLS = ("id,user_id,test_id,status,score,band_estimate,answers,sitting_id,"
+                 "grading_details")
+
+
+def _stored_rule_flags(attempt: dict) -> dict[str, bool] | None:
+    """The rules an attempt was graded with, read from its stored rows
+    (D-368 number forms, D-376 answer forms).
+
+    Every row carries the same marks → those rules (no mark = the old rules).
+    Rows that differ → None: no single attempt-wide regrade can replay them
+    faithfully.
+    """
+    rows = [r for r in (attempt.get("grading_details") or []) if isinstance(r, dict)]
+    flags = {tuple(sorted(grader.row_rule_flags(r).items())) for r in rows}
+    if not flags:
+        return grader.row_rule_flags(None)
+    if len(flags) == 1:
+        return dict(next(iter(flags)))
+    return None
 
 
 def _answer_key(test_id: str) -> list[dict]:
@@ -103,6 +121,12 @@ def main() -> int:
     g.add_argument("--attempt", help="một attempt_id cụ thể")
     ap.add_argument("--commit", action="store_true",
                     help="ghi thật (mặc định chỉ xem thử)")
+    ap.add_argument("--number-forms", action="store_true",
+                    help="D-368 + D-376: chấm MỌI bài bằng luật mới (số bằng chữ "
+                         "và các cách viết khác). Mặc định mỗi bài giữ đúng luật "
+                         "đã chấm nó (dấu \"rules\" trong grading_details; không "
+                         "dấu = luật cũ); bài thi thử (có sitting_id) chỉ nhận luật "
+                         "số; dùng cờ này chỉ khi Andy duyệt riêng")
     args = ap.parse_args()
 
     if args.attempt:
@@ -128,11 +152,20 @@ def main() -> int:
     changed, same, rows = [], 0, []
     drafts = _drafts_by_sitting([a.get("sitting_id") for a in attempts])
 
+    skipped_mixed = []
     for a in attempts:
         tid = a["test_id"]
+        # Default: replay the rule the attempt was graded with, so a routine
+        # key correction never takes back an answer the new rule accepted.
+        rule_flags = ({"number_forms": True,
+                       "answer_forms": grader.answer_forms_allowed(a)} if args.number_forms
+                      else _stored_rule_flags(a))
+        if rule_flags is None:
+            skipped_mixed.append(a["id"])
+            continue
         if tid not in keys:
             keys[tid] = _answer_key(tid)
-        res = grader.grade_attempt(a.get("answers") or [], keys[tid])
+        res = grader.grade_attempt(a.get("answers") or [], keys[tid], **rule_flags)
         old_s, new_s = a.get("score"), res["score"]
         old_b, new_b = a.get("band_estimate"), res["band_estimate"]
         rows.append((a["id"], a["user_id"], old_s, new_s, old_b, new_b))
@@ -157,6 +190,10 @@ def main() -> int:
                        if st and a.get("score") == next(
                            r[3] for r in rows if r[0] == a["id"]))
     print(f"\ncần sửa: {len(changed)} · đã đúng: {same} · tổng: {len(rows)}")
+    if skipped_mixed:
+        print(f"  ⚠ bỏ qua {len(skipped_mixed)} bài có dòng chấm theo hai luật khác nhau "
+              f"(không chấm lại đúng được, không ghi): "
+              f"{', '.join(str(i)[:8] for i in skipped_mixed)}")
     if n_draft_only:
         print(f"  (trong đó {n_draft_only} bài điểm đã đúng nhưng NHÁP DUYỆT BÀI "
               f"còn lệch — lần chạy trước ghi dở)")

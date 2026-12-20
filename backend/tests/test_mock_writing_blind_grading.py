@@ -762,14 +762,16 @@ def test_patch_feedback_records_active_seconds_when_started_at_was_null():
             headers=_ADMIN_AUTH,
         )
     assert r.status_code == 200, r.text
+    prov = mock_upsert.call_args.kwargs["provenance"]
     assert r.json() == {
         "essay_id": _ESSAY_ID,
         "status": "reviewed",
         "is_manually_edited": True,
+        "current_version": 2,
+        "current_revision": prov["edited_at"],
         "review_active_seconds": 420,
         "review_minutes": 7.0,
     }
-    prov = mock_upsert.call_args.kwargs["provenance"]
     assert prov["review_active_seconds"] == 420
     assert prov["review_minutes"] == 7.0
     payload = fake.table.return_value.update.call_args.args[0]

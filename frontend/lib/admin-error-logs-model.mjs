@@ -1,6 +1,25 @@
 const LEVELS = new Set(['error', 'warning', 'info']);
 const SOURCES = new Set(['frontend', 'backend']);
 
+export function initialErrorLogFilters(searchParams) {
+  let rawLevel = '';
+  let rawSource = '';
+  if (searchParams && typeof searchParams.get === 'function') {
+    rawLevel = searchParams.get('level') || '';
+    rawSource = searchParams.get('source') || '';
+  } else if (searchParams && typeof searchParams === 'object') {
+    rawLevel = typeof searchParams.level === 'string' ? searchParams.level : '';
+    rawSource = typeof searchParams.source === 'string' ? searchParams.source : '';
+  }
+  const cleanLevel = String(rawLevel).trim();
+  const cleanSource = String(rawSource).trim();
+  return {
+    dismissed: 'false',
+    level: LEVELS.has(cleanLevel) ? cleanLevel : '',
+    source: SOURCES.has(cleanSource) ? cleanSource : '',
+  };
+}
+
 export function finiteNumber(value) {
   if (value == null || value === '') return null;
   const parsed = Number(value);

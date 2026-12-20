@@ -43,8 +43,8 @@ export const ADMIN_NAV_GROUPS = Object.freeze([
   },
   {
     id: 'courses', label: 'Khoá học và đăng ký', icon: 'credit-card', items: [
-      soon('courses', 'Khoá học', { plannedHref: '/admin/courses' }),
-      soon('enrollments', 'Đơn đăng ký', { plannedHref: '/admin/enrollments', countKey: 'enrollments_reported' }),
+      item('courses', 'Khoá học', '/admin/courses'),
+      item('enrollments', 'Đơn đăng ký', '/admin/enrollments', { countKey: 'enrollments_reported' }),
       item('credits', 'Lượt AI', '/admin/credits'),
     ],
   },

@@ -20,3 +20,5 @@ export declare function sizeText(bytes: number | null): string | null;
 export declare function eraseDateText(iso: string | null): string | null;
 export declare function exportTimeText(iso: string | null): string | null;
 export declare function downloadPath(exportId: string): string;
+export declare function openOrdersFrom(raw: unknown): { code: string; title: string | null }[];
+export declare function onlineCoursesLeft(raw: unknown): { title: string; until: string }[];

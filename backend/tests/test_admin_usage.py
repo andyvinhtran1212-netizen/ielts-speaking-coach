@@ -8,10 +8,24 @@ assignments, 404, and the admin guard.
 """
 
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 
 from routers import admin as admin_module
+
+
+def _cmp_val(val):
+    if not isinstance(val, str):
+        return val
+    try:
+        raw = f"{val}T00:00:00+00:00" if len(val) == 10 else val.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return val
 
 
 def _run(coro):
@@ -34,7 +48,7 @@ class _B:
 
     def __init__(self, name, tables, calls):
         self._name, self._t, self._calls, self._eqs, self._ins = name, tables, calls, [], []
-        self._gtes, self._gts, self._ltes = [], [], []
+        self._gtes, self._gts, self._ltes, self._lts = [], [], [], []
         self._order_col, self._order_desc, self._limit = None, False, None
 
     def select(self, *a, **k): return self
@@ -57,6 +71,9 @@ class _B:
     def lte(self, col, val):
         self._ltes.append((col, val))
         return self
+    def lt(self, col, val):
+        self._lts.append((col, val))
+        return self
 
     def eq(self, col, val):
         self._eqs.append((col, val))
@@ -73,11 +90,17 @@ class _B:
         for col, values in self._ins:
             rows = [r for r in rows if r.get(col) in values]
         for col, val in self._gtes:
-            rows = [r for r in rows if r.get(col) is None or r.get(col) >= val]
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) >= cval]
         for col, val in self._gts:
-            rows = [r for r in rows if r.get(col) is not None and r.get(col) > val]
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is not None and _cmp_val(r.get(col)) > cval]
         for col, val in self._ltes:
-            rows = [r for r in rows if r.get(col) is None or r.get(col) <= val]
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) <= cval]
+        for col, val in self._lts:
+            cval = _cmp_val(val)
+            rows = [r for r in rows if r.get(col) is None or _cmp_val(r.get(col)) < cval]
         if self._order_col:
             rows.sort(
                 key=lambda row: row.get(self._order_col) or "",
@@ -247,9 +270,99 @@ def test_usage_by_user_graceful_on_sessions_failure(monkeypatch):
         "ai_usage_logs": [{"user_id": "u1", "cost_usd_est": 0.03}],
     })
     out = _run(admin_module.usage_by_user(authorization="x"))
-    # sessions degrades to None; cost still computed (Pattern #29).
-    assert out[0]["sessions"] is None and out[0]["last_active"] is None
+    # sessions & sessions_completed both degrade to None; cost still computed (Pattern #29).
+    assert out[0]["sessions"] is None and out[0]["sessions_completed"] is None
+    assert out[0]["last_active"] is None
     assert out[0]["ai_cost_usd"] == 0.03
+
+
+def test_usage_by_user_counts_sessions_completed_against_opened(monkeypatch):
+    _install(monkeypatch, {
+        "users": [{"id": "u1", "email": "a@x", "display_name": "A", "role": "student"}],
+        "sessions": [
+            {"id": "s1", "user_id": "u1", "started_at": "2026-01-02T00:00:00Z", "status": "completed"},
+            {"id": "s2", "user_id": "u1", "started_at": "2026-01-03T00:00:00Z", "status": "completed"},
+            {"id": "s3", "user_id": "u1", "started_at": "2026-01-04T00:00:00Z", "status": "in_progress"},
+        ],
+        "ai_usage_logs": [],
+    })
+    out = _run(admin_module.usage_by_user(authorization="x"))
+    assert out[0]["sessions"] == 3
+    assert out[0]["sessions_completed"] == 2
+
+
+def test_usage_by_user_sessions_completed_respects_date_filter(monkeypatch):
+    _install(monkeypatch, {
+        "users": [{"id": "u1", "email": "a@x", "display_name": "A", "role": "student"}],
+        "sessions": [
+            {"id": "s-old", "user_id": "u1", "started_at": "2026-01-01T00:00:00Z", "status": "completed"},
+            {"id": "s-in-1", "user_id": "u1", "started_at": "2026-02-05T00:00:00Z", "status": "completed"},
+            {"id": "s-in-2", "user_id": "u1", "started_at": "2026-02-06T00:00:00Z", "status": "in_progress"},
+            {"id": "s-new", "user_id": "u1", "started_at": "2026-03-01T00:00:00Z", "status": "completed"},
+        ],
+        "ai_usage_logs": [],
+    })
+    out = _run(admin_module.usage_by_user(
+        authorization="x",
+        date_from="2026-02-01T00:00:00Z",
+        date_to="2026-02-28T23:59:59Z",
+    ))
+    assert out[0]["sessions"] == 2
+    assert out[0]["sessions_completed"] == 1
+
+
+def test_usage_by_user_date_only_date_to_includes_full_end_day_and_excludes_next_day(monkeypatch):
+    from fastapi import HTTPException
+    from routers.admin import access_codes as access_codes_module
+
+    class _FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = cls(2026, 12, 17, 0, 0, 0, tzinfo=timezone.utc)
+            return base.astimezone(tz) if tz is not None else base.replace(tzinfo=None)
+
+    monkeypatch.setattr(access_codes_module, "datetime", _FixedClock)
+
+    _install(monkeypatch, {
+        "users": [{"id": "u1", "email": "a@x", "display_name": "A", "role": "student"}],
+        "sessions": [
+            {"id": "s-before", "user_id": "u1", "started_at": "2026-11-30T23:59:59Z", "status": "completed"},
+            {"id": "s-noon", "user_id": "u1", "started_at": "2026-12-15T12:00:00Z", "status": "completed"},
+            {"id": "s-late", "user_id": "u1", "started_at": "2026-12-15T23:59:59.999999Z", "status": "in_progress"},
+            {"id": "s-next", "user_id": "u1", "started_at": "2026-12-16T00:00:00Z", "status": "completed"},
+        ],
+        "ai_usage_logs": [
+            {"id": "l-noon", "user_id": "u1", "cost_usd_est": 0.02, "created_at": "2026-12-15T12:00:00Z"},
+            {"id": "l-next", "user_id": "u1", "cost_usd_est": 0.50, "created_at": "2026-12-16T00:00:00Z"},
+        ],
+        "students": [{"id": "stu-1", "user_id": "u1"}],
+        "writing_essays": [{"id": "e1", "student_id": "stu-1"}],
+        "writing_feedback": [
+            {
+                "id": "f-noon", "essay_id": "e1", "model_used": "gemini-2.5-pro",
+                "tokens_input": 10, "tokens_output": 10, "cost_usd": 0.03,
+                "created_at": "2026-12-15T12:00:00Z",
+            },
+            {
+                "id": "f-next", "essay_id": "e1", "model_used": "gemini-2.5-pro",
+                "tokens_input": 10, "tokens_output": 10, "cost_usd": 0.40,
+                "created_at": "2026-12-16T00:00:00Z",
+            },
+        ],
+    })
+    out = _run(admin_module.usage_by_user(
+        authorization="x",
+        date_from="2026-12-01",
+        date_to="2026-12-15",
+    ))
+    assert out[0]["sessions"] == 2
+    assert out[0]["sessions_completed"] == 1
+    assert out[0]["last_active"] == "2026-12-15T23:59:59.999999Z"
+    assert out[0]["ai_cost_usd"] == 0.05
+
+    with pytest.raises(HTTPException) as exc_info:
+        _run(admin_module.usage_by_user(authorization="x", date_to="2026-02-30"))
+    assert exc_info.value.status_code == 400
 
 
 def test_usage_by_user_merges_historical_writing_without_double_count(monkeypatch):
@@ -611,7 +724,12 @@ def test_code_usage_rollup_excludes_inactive(monkeypatch):
         "ai_usage_logs": [{"user_id": "u1", "cost_usd_est": 0.04}],
     })
     out = _run(admin_module.code_usage("c1", authorization="x"))
-    assert out["aggregate"] == {"assigned_user_count": 1, "total_sessions": 2, "total_ai_cost_usd": 0.04}
+    assert out["aggregate"] == {
+        "assigned_user_count": 1,
+        "total_sessions": 2,
+        "total_sessions_completed": 0,
+        "total_ai_cost_usd": 0.04,
+    }
     assert [u["user_id"] for u in out["assigned_users"]] == ["u1"]   # inactive u2 excluded
     assert out["assigned_users"][0]["role"] == "student"
 
@@ -628,7 +746,9 @@ def test_code_usage_preserves_degraded_aggregate_as_unknown(monkeypatch):
     })
     out = _run(admin_module.code_usage("c1", authorization="x"))
     assert out["assigned_users"][0]["sessions"] is None
+    assert out["assigned_users"][0]["sessions_completed"] is None
     assert out["aggregate"]["total_sessions"] is None
+    assert out["aggregate"]["total_sessions_completed"] is None
     assert out["aggregate"]["total_ai_cost_usd"] == 0.04
 
 
@@ -657,6 +777,7 @@ def test_code_usage_merges_assignment_and_user_id_chunks(monkeypatch):
     assert out["aggregate"] == {
         "assigned_user_count": 201,
         "total_sessions": 201,
+        "total_sessions_completed": 0,
         "total_ai_cost_usd": 0.201,
     }
     assert len(out["assigned_users"]) == 201
@@ -685,3 +806,50 @@ def test_usage_endpoints_admin_guarded(monkeypatch):
         with pytest.raises(HTTPException) as ei:
             _run(call)
         assert ei.value.status_code == 403
+
+
+def test_cohort_members_includes_sessions_completed_and_zero_for_unactivated(monkeypatch):
+    from routers import cohorts as cohorts_module
+
+    async def _ok(_authz):
+        return {"id": "admin", "role": "admin"}
+
+    tables = {
+        "cohorts": [{"id": "c1", "name": "Lớp A", "instructor_id": None}],
+        "sessions": [
+            {"id": "s1", "user_id": "u1", "started_at": "2026-01-01T00:00:00Z", "status": "completed"},
+            {"id": "s2", "user_id": "u1", "started_at": "2026-01-02T00:00:00Z", "status": "completed"},
+            {"id": "s3", "user_id": "u1", "started_at": "2026-01-03T00:00:00Z", "status": "in_progress"},
+        ],
+        "ai_usage_logs": [],
+        "users": [],
+    }
+    calls = []
+    stub = _Stub(tables, calls)
+    monkeypatch.setattr(cohorts_module, "require_admin", _ok)
+    monkeypatch.setattr(cohorts_module, "supabase_admin", stub)
+    monkeypatch.setattr(admin_module, "supabase_admin", stub)
+    monkeypatch.setattr(
+        cohorts_module,
+        "active_students_for_cohort",
+        lambda _db, _cid, _cols: [
+            {"id": "st1", "student_code": "HV01", "full_name": "An", "user_id": "u1"},
+            {"id": "st2", "student_code": "HV02", "full_name": "Bình", "user_id": None},
+        ],
+    )
+
+    out = _run(cohorts_module.cohort_members("c1", authorization="x"))
+    by_id = {m["student_id"]: m for m in out["members"]}
+    assert by_id["st1"]["sessions"] == 3
+    assert by_id["st1"]["sessions_completed"] == 2
+    assert by_id["st2"]["sessions"] == 0
+    assert by_id["st2"]["sessions_completed"] == 0
+
+    def _boom():
+        raise RuntimeError("sessions down")
+
+    tables["sessions"] = _boom
+    degraded = _run(cohorts_module.cohort_members("c1", authorization="x"))
+    by_id_degraded = {m["student_id"]: m for m in degraded["members"]}
+    assert by_id_degraded["st1"]["sessions"] is None
+    assert by_id_degraded["st1"]["sessions_completed"] is None

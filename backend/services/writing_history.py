@@ -82,6 +82,24 @@ _CRITERION_COLUMNS: list[tuple[str, str]] = [
     ("band_lexical_resource",    "Lexical Resource"),
     ("band_grammatical_range",   "Grammatical Range and Accuracy"),
 ]
+_TASK1_TYPES = ("task1_academic", "task1_general")
+_TASK2_TYPES = ("task2",)
+
+
+def _task_family_types(task_type: str | None) -> list[str] | None:
+    if not task_type:
+        return None
+    if task_type in _TASK1_TYPES:
+        return list(_TASK1_TYPES)
+    if task_type in _TASK2_TYPES:
+        return list(_TASK2_TYPES)
+    return [task_type]
+
+
+def _main_criterion_label(task_type: str | None) -> str:
+    if task_type in _TASK1_TYPES:
+        return "Task Achievement"
+    return "Task Response"
 
 
 def _classify_trend(delta: float) -> str:
@@ -146,6 +164,22 @@ def count_recurring(rows: list[dict]) -> list[dict]:
     return recurring
 
 
+def _graded_history_essays(query, student_id: str):
+    """The one rule for every history query fed to the grader (WR-HISTORY-
+    SITTING-FILTER-1, D-380): the student's own delivered self-practice
+    essays. A mock-exam essay (sitting_id set) may still be sealed, and an
+    essay not yet delivered (graded/reviewed, incl. after an accepted regrade
+    request) has feedback the student has not seen; neither may reach the
+    next grading prompt or the feedback it produces."""
+    return (
+        query
+        .eq("writing_essays.student_id", student_id)
+        .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted
+        .is_("writing_essays.sitting_id", "null")
+        .eq("writing_essays.status", "delivered")
+    )
+
+
 def get_recurring_patterns(student_id: str) -> dict | None:
     """Aggregate recurring grammar/lexical errors from a student's last
     `HISTORY_WINDOW` graded essays.
@@ -174,13 +208,14 @@ def get_recurring_patterns(student_id: str) -> dict | None:
     """
     try:
         result = (
-            supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
-            .select(
-                "feedback_json, essay_id, "
-                "writing_essays!inner(student_id)"
+            _graded_history_essays(
+                supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
+                .select(
+                    "feedback_json, essay_id, "
+                    "writing_essays!inner(student_id, sitting_id, status)"
+                ),
+                student_id,
             )
-            .eq("writing_essays.student_id", student_id)
-            .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from grader context
             .order("created_at", desc=True)
             .limit(HISTORY_WINDOW)
             .execute()
@@ -209,13 +244,18 @@ def get_recurring_patterns(student_id: str) -> dict | None:
     }
 
 
-def get_band_trajectory(student_id: str) -> dict | None:
+def get_band_trajectory(
+    student_id: str,
+    *,
+    task_type: str | None = None,
+    exclude_essay_id: str | None = None,
+) -> dict | None:
     """Aggregate band trends across a student's last `HISTORY_WINDOW`
-    graded essays.
+    graded self-practice essays in the same task family.
 
     Returns:
         None when the student has fewer than `MIN_HISTORY_ESSAYS`
-        graded essays (or any DB error).
+        matching graded essays (or any DB error).
 
         Otherwise a dict::
 
@@ -239,17 +279,24 @@ def get_band_trajectory(student_id: str) -> dict | None:
     without retouching prompts and re-prompt without retouching SQL.
     """
     try:
-        result = (
+        query = _graded_history_essays(
             supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
             .select(
                 "overall_band_score, "
                 "band_main_criterion, band_coherence_cohesion, "
                 "band_lexical_resource, band_grammatical_range, "
                 "created_at, "
-                "writing_essays!inner(student_id)"
-            )
-            .eq("writing_essays.student_id", student_id)
-            .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from band trajectory
+                "writing_essays!inner(student_id, task_type, sitting_id, status)"
+            ),
+            student_id,
+        )
+        family = _task_family_types(task_type)
+        if family is not None:
+            query = query.in_("writing_essays.task_type", family)
+        if exclude_essay_id:
+            query = query.neq("essay_id", exclude_essay_id)
+        result = (
+            query
             .order("created_at", desc=True)
             .limit(HISTORY_WINDOW)
             .execute()
@@ -305,7 +352,9 @@ def get_band_trajectory(student_id: str) -> dict | None:
     # criterion is independent so a student can be improving overall
     # but flat on Lexical, etc. — that's signal, surface it.
     criteria_breakdown: list[dict] = []
-    for col, display_name in _CRITERION_COLUMNS:
+    main_criterion_label = _main_criterion_label(task_type)
+    for col, default_display_name in _CRITERION_COLUMNS:
+        display_name = main_criterion_label if col == "band_main_criterion" else default_display_name
         values: list[float] = []
         for r in rows:
             v = r.get(col)
@@ -461,13 +510,14 @@ def get_sentence_structure_history(student_id: str) -> dict | None:
     """
     try:
         result = (
-            supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
-            .select(
-                "feedback_json, "
-                "writing_essays!inner(student_id, essay_text)"
+            _graded_history_essays(
+                supabase_admin.table("writing_feedback_current")   # GV-1a: current version only
+                .select(
+                    "feedback_json, "
+                    "writing_essays!inner(student_id, essay_text, sitting_id, status)"
+                ),
+                student_id,
             )
-            .eq("writing_essays.student_id", student_id)
-            .is_("writing_essays.deleted_at", "null")   # exclude soft-deleted from sentence-structure history
             .order("created_at", desc=True)
             .limit(HISTORY_WINDOW)
             .execute()
@@ -620,11 +670,7 @@ def format_history_for_prompt(
         if breakdown:
             lines.append("- Chi tiết theo tiêu chí:")
             for c in breakdown:
-                # The aggregate shares band_main_criterion across tasks. Give
-                # the current task its correct label without mutating history.
                 criterion = c["criterion"]
-                if task_type and criterion in {"Task Response", "Task Achievement"}:
-                    criterion = "Task Achievement" if task_type.startswith("task1") else "Task Response"
                 # Sprint 1.5b.1 — use the canonical key name "average" in
                 # the narrative line. Phase 1.5b shipped with "avg" here as
                 # a readability shorthand; Gemini saw the visible label and
