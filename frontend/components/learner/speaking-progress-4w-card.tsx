@@ -207,7 +207,7 @@ export function SpeakingProgress4wCard() {
         </>
       ) : (
         <div className={styles.empty}>
-          <p>Cần ít nhất 2 tuần có bài tự luyện để thấy xu hướng.</p>
+          <p>Cần ít nhất 2 tuần có điểm phát âm, trôi chảy hoặc tốc độ nói để thấy xu hướng.</p>
           <a className={styles.practiceLink} href="#catalog">Luyện Speaking</a>
         </div>
       )}
