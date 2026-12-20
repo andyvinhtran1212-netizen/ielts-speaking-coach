@@ -36,10 +36,11 @@ describe('classifyLeaseError (FR-005)', () => {
 });
 
 describe('guardedSaveBody', () => {
-  test('carries the token and the replaced value; an unanswered question is null', () => {
+  test('carries the token and the exact replaced value; cleared "" stays "", unanswered null/undefined becomes null', () => {
     assert.deepEqual(guardedSaveBody({ qNum: 3, value: 'x', base: 'old', token: 't' }),
       { q_num: 3, user_answer: 'x', base_value: 'old', lease_token: 't' });
-    assert.equal(guardedSaveBody({ qNum: 3, value: 'x', base: '', token: 't' }).base_value, null);
+    assert.equal(guardedSaveBody({ qNum: 3, value: 'x', base: '', token: 't' }).base_value, '');
+    assert.equal(guardedSaveBody({ qNum: 3, value: 'x', base: null, token: 't' }).base_value, null);
     assert.equal(guardedSaveBody({ qNum: 3, value: 'x', base: undefined, token: 't' }).base_value, null);
   });
 });
@@ -66,11 +67,19 @@ describe('planLeaseReplay (FR-004)', () => {
     assert.deepEqual(plan.send, []);
     assert.deepEqual(plan.diverged, [{ q: 4, stored: 'delta', pending: 'mine' }]);
   });
-  test('blank and null are the same unanswered state', () => {
+  test('blank and null are the same unanswered state while preserving canonical "" vs null for CAS base_value', () => {
     assert.ok(blank(null) && blank('') && blank(undefined));
     assert.ok(sameValue(null, '') && sameValue('', undefined) && !sameValue('a', ''));
     const plan = planLeaseReplay({ 9: { value: 'new', baseValue: '' } }, canonical);
     assert.deepEqual(plan.send, [{ q: 9, value: 'new', base: null }]);
+
+    const canonicalWithCleared = new Map([[1, 'alpha'], [5, '']]);
+    const clearedPlan = planLeaseReplay({ 5: { value: 'after-clear', baseValue: null } }, canonicalWithCleared);
+    assert.deepEqual(clearedPlan.send, [{ q: 5, value: 'after-clear', base: '' }]);
+    assert.deepEqual(
+      guardedSaveBody({ qNum: 5, value: 'after-clear', base: clearedPlan.send[0].base, token: 'tok' }),
+      { q_num: 5, user_answer: 'after-clear', base_value: '', lease_token: 'tok' },
+    );
   });
   test('an empty or missing copy plans nothing', () => {
     assert.deepEqual(planLeaseReplay(null, canonical), { send: [], diverged: [], drop: [] });

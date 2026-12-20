@@ -1011,6 +1011,10 @@ def _raise_not_open(attempt_id: str, user_id: str) -> None:
     raise HTTPException(422, "Attempt đã submit hoặc abandoned — không thể edit.")
 
 
+def _is_blank_cas_base(value: Any) -> bool:
+    return value is None or value == ""
+
+
 def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswerPatchRequest) -> dict:
     token = _parse_lease_token(body.lease_token, strict=True)
     if token is not None:
@@ -1018,7 +1022,7 @@ def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswer
             raise HTTPException(422, "base_value là bắt buộc khi lưu có lease_token.")
         if body.base_value is not None and not isinstance(body.base_value, str):
             raise HTTPException(422, "base_value phải là chuỗi hoặc null.")
-    res = supabase_admin.rpc("fn_upsert_listening_answer_cas", {
+    rpc_params = {
         "p_attempt_id":  attempt_id,
         "p_user_id":     str(attempt.get("user_id")),
         "p_q_num":       body.q_num,
@@ -1026,8 +1030,26 @@ def _save_guarded_answer(attempt_id: str, attempt: dict, body: TestAttemptAnswer
         "p_base_value":  body.base_value,
         "p_token":       token,
         "p_ttl_seconds": _lease_ttl_seconds(),
-    }).execute()
+    }
+    res = supabase_admin.rpc("fn_upsert_listening_answer_cas", rpc_params).execute()
     out = res.data or {}
+    # Migration 512 persists cleared answers as "" while untouched questions are
+    # NULL (`"" IS DISTINCT FROM NULL`). Both represent an unanswered state; if
+    # the sole mismatch is None vs "", re-execute the atomic row-locked CAS once
+    # against the exact blank stored representation so no non-blank concurrent
+    # write can ever be overwritten.
+    if (
+        not out.get("ok")
+        and out.get("reason") == "answer_conflict"
+        and _is_blank_cas_base(body.base_value)
+        and _is_blank_cas_base(out.get("stored_value"))
+        and body.base_value != out.get("stored_value")
+    ):
+        res = supabase_admin.rpc(
+            "fn_upsert_listening_answer_cas",
+            {**rpc_params, "p_base_value": out.get("stored_value")},
+        ).execute()
+        out = res.data or {}
     if out.get("ok"):
         _log_lease(attempt_id, body.q_num, "ok")
         return out
