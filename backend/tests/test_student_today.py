@@ -194,6 +194,49 @@ def test_overdue_closed_and_old_over_14d_excluded_from_soon_later_and_total():
     assert out["assigned_total_open"] == 3
 
 
+# ── classify_overdue (D-307): one rule for Today and the /home class strip ───
+
+
+@pytest.mark.parametrize("row,expected", [
+    # not overdue at all
+    (_row("future", due=_iso(NOW + timedelta(days=1))), None),
+    (_row("no-due"), None),
+    # overdue, still accepted, within 14 days (boundary included)
+    (_row("w-3d", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="pending"), "open"),
+    (_row("w-14d", due=_iso(NOW - timedelta(days=14)), missing=True, skill="writing", state="in_progress"), "open"),
+    (_row("w-nodue", missing=True, skill="writing", state="pending"), "open"),
+    # overdue, still accepted, older than 14 days
+    (_row("w-15d", due=_iso(NOW - timedelta(days=15)), missing=True, skill="writing", state="pending"), "old"),
+    # overdue and no longer accepted
+    (_row("r-2d", due=_iso(NOW - timedelta(days=2)), missing=True, skill="reading"), "closed"),
+    (_row("r-30d", due=_iso(NOW - timedelta(days=30)), missing=True, skill="reading"), "closed"),
+    (_row("w-graded", due=_iso(NOW - timedelta(days=2)), missing=True, skill="writing", state="graded"), "closed"),
+    (_row("w-graded-old", due=_iso(NOW - timedelta(days=40)), missing=True, skill="writing", state="graded"), "closed"),
+    ({**_row("c-expired", due=_iso(NOW - timedelta(days=1)), missing=True, skill="course"),
+      "course_action": "expired_pending"}, "closed"),
+])
+def test_classify_overdue(row, expected):
+    from services.student_assigned import classify_overdue
+    assert classify_overdue(row, NOW) == expected
+
+
+def test_closed_overdue_rows_do_not_change_today_overdue_old():
+    base = [
+        _row("writing-old", due=_iso(NOW - timedelta(days=20)), missing=True, skill="writing", state="pending"),
+        _row("writing-3d", due=_iso(NOW - timedelta(days=3)), missing=True, skill="writing", state="pending"),
+    ]
+    closed = [
+        _row("reading-closed-old", due=_iso(NOW - timedelta(days=30)), missing=True, skill="reading"),
+        _row("writing-graded-old", due=_iso(NOW - timedelta(days=30)), missing=True, skill="writing", state="graded"),
+        {**_row("course-expired", due=_iso(NOW - timedelta(days=16)), missing=True, skill="course"),
+         "course_action": "expired_pending"},
+    ]
+    before = st.build_assigned(base, NOW)
+    after = st.build_assigned(base + closed, NOW)
+    assert before["assigned_overdue_old"] == 1
+    assert after == before
+
+
 def test_reopened_course_exercise_stays_open_and_counted():
     # Codex on #2604: a submitted course exercise the teacher reopened comes
     # back with a work action (retake, retry_full…) and is still owed.
