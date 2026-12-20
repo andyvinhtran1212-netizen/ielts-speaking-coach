@@ -38,6 +38,10 @@ import {
   trajectoryTextEdited,
   trajectoryTextLocked,
   canEditMistakeCards,
+  canEditTakeawayLines,
+  applyTakeawayLines,
+  takeawayLinesEmptied,
+  takeawaysToLines,
   classifyInstructorReview,
   collectAnalysisCards,
   computeIeltsOverallFromCriteria,
@@ -621,6 +625,9 @@ function AnalysisFormEditor({
   );
 }
 
+type TakeawayLines = { strengths: string; areas: string };
+const TAKEAWAY_EMPTY_WARNING = 'Học viên sẽ không thấy ý nào ở mục này';
+
 function FeedbackSection({
   section,
   value,
@@ -642,6 +649,11 @@ function FeedbackSection({
   onSave,
   onCancel,
   onSwitchMistakesJson,
+  takeawaysMode,
+  takeawayLines,
+  onChangeTakeawayLines,
+  onSaveTakeawayLines,
+  onSwitchTakeawaysJson,
   onStartMistakeEdit,
   onChangeMistakeEdit,
   onApplyMistakeEdit,
@@ -678,6 +690,11 @@ function FeedbackSection({
   onSave: () => void;
   onCancel: () => void;
   onSwitchMistakesJson: () => void;
+  takeawaysMode: 'lines' | 'json';
+  takeawayLines: TakeawayLines;
+  onChangeTakeawayLines: (patch: Partial<TakeawayLines>) => void;
+  onSaveTakeawayLines: () => void;
+  onSwitchTakeawaysJson: () => void;
   onStartMistakeEdit: (entry: MistakeDraftEntry) => void;
   onChangeMistakeEdit: (patch: Partial<Pick<MistakeCardInlineEdit, 'original' | 'suggestion' | 'explanation'>>) => void;
   onApplyMistakeEdit: () => void;
@@ -699,6 +716,10 @@ function FeedbackSection({
   const isCardAnalysis = analysisKind !== null;
   const showAnalysisCards = editing && isCardAnalysis && analysisMode === 'cards';
   const isCriteriaSection = section.key === 'criteria';
+  const isTakeaways = section.key === 'key-takeaways';
+  const isLineTakeaways = isTakeaways && canEditTakeawayLines(value);
+  const showTakeawayLines = editing && isTakeaways && takeawaysMode === 'lines';
+  const takeawaysEmptied = showTakeawayLines ? takeawayLinesEmptied(value, takeawayLines) : { strengths: false, areas: false };
   const activeMistakeCount = mistakeEntries.filter((entry) => !entry.removed).length;
   return (
     <section id={`section-${section.key}`} className="grade-section" data-section={section.key}>
@@ -707,7 +728,7 @@ function FeedbackSection({
         {isCriteriaSection ? (
           <span className="review-timer-pill">Overall dự kiến: {humanOverall != null ? `Band ${humanOverall}` : 'Chưa đủ 4 tiêu chí'}</span>
         ) : (
-          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes || isCardAnalysis ? 'Sửa' : 'Sửa JSON'}</button>
+          <button className="btn-edit" type="button" onClick={onOpen}>✏ {section.string || isCardMistakes || isCardAnalysis || isLineTakeaways ? 'Sửa' : 'Sửa JSON'}</button>
         )}
       </header>
       {isCriteriaSection ? (
@@ -740,7 +761,7 @@ function FeedbackSection({
       ) : null}
       {!editing ? <RenderedFeedback sectionKey={section.key} value={value} /> : null}
       {editing ? (
-        <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
+        <div className={(section.key === 'mistakes' && mistakesMode === 'cards') || showAnalysisCards || showTakeawayLines ? 'section-edit mistake-cards-editor' : 'section-edit'} id={`edit-${section.key}`}>
           {showAnalysisCards && analysisKind === 'form' ? (
             <AnalysisFormEditor
               sectionKey={section.key}
@@ -838,8 +859,44 @@ function FeedbackSection({
                 <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
               </div>
             </>
+          ) : showTakeawayLines ? (
+            <>
+              <div className="mistake-edit-toolbar">
+                <span className="mistake-edit-count" id="hint-takeaway-lines">Mỗi dòng một ý, không cần gõ gạch đầu dòng</span>
+                <button type="button" className="mistake-json-link" onClick={onSwitchTakeawaysJson}>Sửa JSON</button>
+              </div>
+              <div className="mistake-edit-fields">
+                <label className="mistake-edit-field">
+                  <span>Điểm mạnh (mỗi dòng một ý)</span>
+                  <textarea
+                    autoFocus
+                    rows={5}
+                    aria-describedby="hint-takeaway-lines"
+                    value={takeawayLines.strengths}
+                    onChange={(event) => onChangeTakeawayLines({ strengths: event.target.value })}
+                  />
+                </label>
+                {takeawaysEmptied.strengths ? <p className="aw-subtitle text-xs" role="status">{TAKEAWAY_EMPTY_WARNING}</p> : null}
+                <label className="mistake-edit-field">
+                  <span>Cần cải thiện (mỗi dòng một ý)</span>
+                  <textarea
+                    rows={5}
+                    aria-describedby="hint-takeaway-lines"
+                    value={takeawayLines.areas}
+                    onChange={(event) => onChangeTakeawayLines({ areas: event.target.value })}
+                  />
+                </label>
+                {takeawaysEmptied.areas ? <p className="aw-subtitle text-xs" role="status">{TAKEAWAY_EMPTY_WARNING}</p> : null}
+              </div>
+              <div className="edit-actions">
+                <button className="btn btn-primary" type="button" onClick={onSaveTakeawayLines}>Lưu vào draft</button>
+                <button className="btn" type="button" onClick={onCancel}>Hủy</button>
+                <span className="edit-error" role={editError ? 'alert' : undefined}>{editError}</span>
+              </div>
+            </>
           ) : (
             <>
+              {isTakeaways && !isLineTakeaways ? <p className="aw-subtitle text-xs mb-2">Mục này có dạng dữ liệu khác thường nên chỉ sửa được bằng JSON.</p> : null}
               {section.hint ? <p id={`hint-${section.key}`} className="aw-subtitle text-xs mb-2">{section.hint}</p> : null}
               <textarea
                 autoFocus
@@ -1152,6 +1209,8 @@ export function AdminWritingGradeBehavior({
   const [mistakeEntries, setMistakeEntries] = useState<MistakeDraftEntry[]>([]);
   const [mistakeCardEdit, setMistakeCardEdit] = useState<MistakeCardInlineEdit | null>(null);
   const [analysisMode, setAnalysisMode] = useState<'cards' | 'json'>('cards');
+  const [takeawaysMode, setTakeawaysMode] = useState<'lines' | 'json'>('json');
+  const [takeawayLines, setTakeawayLines] = useState<TakeawayLines>({ strengths: '', areas: '' });
   const [analysisCardsDirty, setAnalysisCardsDirty] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [lastSaved, setLastSaved] = useState('');
@@ -1480,6 +1539,11 @@ export function AdminWritingGradeBehavior({
     const initialRaw = section.string ? String(value ?? '') : value == null ? '' : JSON.stringify(value, null, 2);
     setEditInitialRaw(initialRaw);
     setEditRaw(initialRaw);
+    // Key takeaways: two line boxes when the value survives the round trip,
+    // otherwise the JSON editor above stays as the only way in.
+    const lineTakeaways = section.key === 'key-takeaways' && canEditTakeawayLines(value);
+    setTakeawaysMode(lineTakeaways ? 'lines' : 'json');
+    if (lineTakeaways) setTakeawayLines(takeawaysToLines(value));
   };
   const closeMistakeEditor = () => {
     setEditing(null);
@@ -1577,6 +1641,25 @@ export function AdminWritingGradeBehavior({
     setEditError('');
     setEditInitialRaw(current == null ? '' : JSON.stringify(current, null, 2));
     setEditRaw(JSON.stringify(next, null, 2));
+  };
+  // Boxes left as opened hand back the very same object (null stays null):
+  // blind grading restores the unredacted prose only on an equal value.
+  const saveTakeawayLinesDraft = () => {
+    updateWorkspace((current) => ({
+      ...current,
+      dirty: true,
+      feedback: {
+        ...current.feedback,
+        [sectionKeyMap['key-takeaways']]: applyTakeawayLines(current.feedback[sectionKeyMap['key-takeaways']], takeawayLines),
+      },
+    }));
+    closeMistakeEditor();
+  };
+  const switchTakeawaysToJson = () => {
+    const next = applyTakeawayLines(feedback[sectionKeyMap['key-takeaways']], takeawayLines);
+    setTakeawaysMode('json');
+    setEditError('');
+    setEditRaw(next == null ? '' : JSON.stringify(next, null, 2));
   };
   const saveDraft = (section: any) => {
     const parsed = parseAdminGradeDraft(editRaw, Boolean(section.string));
@@ -1804,12 +1887,16 @@ export function AdminWritingGradeBehavior({
   const trajectoryDraftDiscarded = trajectoryLocked && trajectoryTextEdited(feedback, detail.feedback?.feedback_json);
   const loadedTrajectory = (detail.feedback?.feedback_json as any)?.bandTrajectoryAnalysis;
   analysisGuardRef.current = { editing, dirty: hasOpenAnalysisCardChanges };
+  const takeawayLinesOpen = editing === 'key-takeaways' && takeawaysMode === 'lines';
+  const hasOpenTakeawayLineChanges = takeawayLinesOpen
+    && applyTakeawayLines(feedback[sectionKeyMap['key-takeaways']], takeawayLines) !== feedback[sectionKeyMap['key-takeaways']];
   const hasOpenTextEdit =
     editing !== null
     && !(editing === 'mistakes' && mistakesMode === 'cards')
     && !analysisCardsOpen
+    && !takeawayLinesOpen
     && editRaw !== (editing === 'instructor-note' ? view.workspace.instructorNote : editInitialRaw);
-  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges;
+  const hasUncommittedEdits = dirty || hasOpenTextEdit || hasOpenMistakeCardChanges || hasOpenAnalysisCardChanges || hasOpenTakeawayLineChanges;
   const setCriterionBand = (slot: string, value: string) => {
     if (!blindActive && criteriaJsonDirty) return;
     setEditing((current) => (current === 'criteria' ? null : current));
@@ -1949,6 +2036,11 @@ export function AdminWritingGradeBehavior({
                 onSave={() => saveDraft(section)}
                 onCancel={closeMistakeEditor}
                 onSwitchMistakesJson={switchMistakesToJson}
+                takeawaysMode={takeawaysMode}
+                takeawayLines={takeawayLines}
+                onChangeTakeawayLines={(patch) => setTakeawayLines((current) => ({ ...current, ...patch }))}
+                onSaveTakeawayLines={saveTakeawayLinesDraft}
+                onSwitchTakeawaysJson={switchTakeawaysToJson}
                 onStartMistakeEdit={(entry) => {
                   setEditError('');
                   setMistakeCardEdit({
