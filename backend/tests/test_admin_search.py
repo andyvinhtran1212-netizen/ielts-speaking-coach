@@ -357,9 +357,45 @@ def test_admin_finds_orders_by_exact_email_without_exposing_it(orders_db, q):
         assert U_LAN not in hit["href"]
 
 
-@pytest.mark.parametrize("q", ["%@example.test", "l_n@example.test"])
+@pytest.mark.parametrize("q", ["%@example.test", "l_n@example.test", "*@example.test"])
 def test_email_wildcards_do_not_list_orders(orders_db, q):
     assert _admin(q)["orders"] == []
+
+
+def test_postgrest_star_wildcard_ilike_never_returns_other_buyers_orders(orders_db, monkeypatch):
+    """PRRT_kwDOR6Uds87Gs2yR: simulate PostgREST treating '*' as '%' inside ilike."""
+    from services import enrollment_orders as eo
+
+    class _PostgrestStarDB:
+        def table(self, name):
+            assert name == "users"
+            return self
+
+        def select(self, *_a, **_k):
+            return self
+
+        def ilike(self, _col, pattern):
+            self._pattern = pattern
+            return self
+
+        def limit(self, _n):
+            return self
+
+        def execute(self):
+            from types import SimpleNamespace
+            # Even if PostgREST treats '*' as wildcard and returns every row at example.test:
+            rows = list(orders_db.rows["users"])
+            if "*" in self._pattern:
+                return SimpleNamespace(data=rows)
+            # And even if a proxy/driver returned an extra non-exact row:
+            return SimpleNamespace(data=rows)
+
+    assert eo.user_ids_by_email("*@example.test", db=_PostgrestStarDB()) == []
+    assert eo.user_ids_by_email("lan@example.test", db=_PostgrestStarDB()) == [U_LAN]
+
+    monkeypatch.setattr(eo, "supabase_admin", _PostgrestStarDB())
+    # Real admin search must not return lan's order for '*@example.test'.
+    assert _admin("*@example.test")["orders"] == []
 
 
 @pytest.mark.parametrize("q", ["AVER-7K2QXM", LAN_EMAIL])

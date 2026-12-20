@@ -534,9 +534,18 @@ def like_literal(text: str) -> str:
 
 
 def user_ids_by_email(q: str, *, db=None) -> list[str]:
+    """Match ``users.email`` case-insensitively and exactly (PostgREST treats ``*``
+    as a wildcard in ``ilike``, so reject ``*`` and re-check equality on returned rows)."""
+    target = (q or "").strip().lower()
+    if not target or "*" in target:
+        return []
     client = supabase_admin if db is None else db
-    res = client.table("users").select("id").ilike("email", like_literal(q)).limit(20).execute()
-    return [str(r["id"]) for r in (res.data or [])]
+    res = client.table("users").select("id, email").ilike("email", like_literal(target)).limit(20).execute()
+    return [
+        str(r["id"])
+        for r in (res.data or [])
+        if str(r.get("email") or "").strip().lower() == target
+    ]
 
 
 def _vn_midnight_utc(day: date) -> datetime:
