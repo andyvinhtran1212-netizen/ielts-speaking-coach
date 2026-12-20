@@ -271,16 +271,20 @@ def _extra_forms_match(raw_user: str, candidates: list[Any], *, number_forms: bo
         norm = normalize_answer(raw)
         return canonical_numbers(norm) if numbers else norm
 
-    user = _prep(forms.learner_raw(raw_user) if answer_forms else raw_user)
+    # The 348 comparison always runs first on the learner's own text, so 356
+    # can only add matches: "$15" for a "fifteen" key stays right even though
+    # the money expansion turns it into "15 dollars".
+    plain_user = _prep(raw_user)
+    user = _prep(forms.learner_raw(raw_user)) if answer_forms else plain_user
     for text in texts:
         parts = ([p.strip() for p in re.split(r"\s+/\s+", text) if p.strip()]
                  if re.search(r"\s/\s", text) else [text])
         for part in parts:
             for variant in _optional_paren_variants(part):
                 key = _prep(variant)
+                if key == plain_user:
+                    return True
                 if not answer_forms:
-                    if key == user:
-                        return True
                     continue
                 shape = forms.KeyShape(key, word_limit)
                 if (forms.canonical_forms(key, shape, learner=False)

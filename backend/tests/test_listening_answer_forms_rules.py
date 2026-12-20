@@ -325,3 +325,11 @@ def test_regrade_opt_in_keeps_answer_forms_off_for_mocks(monkeypatch, capsys, si
     script.main()
     assert f"0 → {score}" in capsys.readouterr().out
     assert db.updates == []
+
+
+@pytest.mark.parametrize("user,key", [("$15", "fifteen"), ("£3", "three"), ("€20", "twenty")])
+def test_answer_forms_never_take_back_a_number_forms_match(user, key):
+    """Codex P2 on #3442: with both rules on, the money expansion must not undo
+    what 348 alone accepted."""
+    assert grader.answer_matches(user, key, [], number_forms=True) is True
+    assert _new(user, key) is True
