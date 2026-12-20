@@ -146,6 +146,7 @@ export function ListeningMiniTestBehavior() {
 function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null }) {
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!accountKey) {
@@ -181,7 +182,7 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
   const doneCount = tests.filter((test) => test.submittedAttemptCount > 0).length;
@@ -200,11 +201,12 @@ function ListeningMiniTestLibrary({ accountKey }: { accountKey: string | null })
       totalCount={ready ? tests.length : null}
     >
       {state.status === 'loading' ? (
-        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách mini tests…</div>
+        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách Mini test…</div>
       ) : null}
       {state.status === 'error' ? (
         <div className="error-banner" id="state-error" role="alert">
-          Không tải được danh sách mini tests. Vui lòng thử lại.
+          Không tải được danh sách Mini test. Vui lòng thử lại.{' '}
+          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
         </div>
       ) : null}
       {ready && !tests.length ? (

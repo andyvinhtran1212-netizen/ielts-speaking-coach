@@ -407,3 +407,17 @@ it('D-150: ?product=<slug> opens the bought course over server selected; ?course
   mount(two);
   await waitFor(() => expect(getWith).toHaveBeenCalledWith('/api/course/OLD/lessons', undefined, expect.anything()));
 });
+
+it('STAGE-HEADING-DEDUP-1: a stage title that already names the stage is not doubled', async () => {
+  const lessons = { ...LESSONS, stages: [
+    { ...LESSONS.stages[0], stage_no: 1, title: 'Chặng 1 · Nền tảng' },
+    { stage_no: 2, title: 'Câu ghép', lessons: [
+      { lesson_id: 'l3', lesson_code: 'b3', lesson_no: 3, title: 'Liên từ', kind: 'video', video_seconds: 300, has_practice: false, state: 'locked' },
+    ] },
+  ] };
+  mount(payload({ online: [online('G1')], has_online: true, selected: 'G1' }), () => lessons);
+  const block = await screen.findByRole('region', { name: 'Bài học của khoá' });
+  expect(await within(block).findByRole('heading', { level: 3, name: 'Chặng 1 · Nền tảng' })).toBeTruthy();
+  expect(within(block).getByRole('heading', { level: 3, name: 'Chặng 2 · Câu ghép' })).toBeTruthy();
+  expect(block.textContent).not.toContain('Chặng 1 · Chặng 1');
+});

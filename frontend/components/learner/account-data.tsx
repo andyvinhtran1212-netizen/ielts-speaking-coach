@@ -21,12 +21,16 @@ import {
   isStaffRole,
   normalizeDeletion,
   normalizeExport,
+  onlineCoursesLeft,
+  openOrdersFrom,
   retryAtText,
   sizeText,
   type DeletionView,
   type ExportView,
 } from '@/lib/account-data-model.mjs';
 import { clearPersistedAuthSession } from '@/lib/auth/sign-out-state.mjs';
+import { orderHref } from '@/lib/commerce-model.mjs';
+import { courseLabel } from '@/lib/course-label.mjs';
 
 import styles from './account-data.module.css';
 
@@ -195,6 +199,8 @@ export function DataExportBlock({ onUnavailable }: { onUnavailable?: () => void 
 // ── Vùng nguy hiểm ──────────────────────────────────────────────────────────
 
 type Sent = { eraseAfter: string | null; sessionsRevoked: boolean | null; emailSent: boolean | null };
+type OpenOrder = { code: string; title: string | null };
+type LiveCourse = { title: string; until: string };
 
 export function DeleteAccountZone({ email, role }: { email: string | null; role: string | null }) {
   const inputId = useId();
@@ -204,7 +210,48 @@ export function DeleteAccountZone({ email, role }: { email: string | null; role:
   const [failure, setFailure] = useState<string | null>(null);
   const [staff, setStaff] = useState(isStaffRole(role));
   const [sent, setSent] = useState<Sent | null>(null);
+  const [purchases, setPurchases] = useState<{ orders: OpenOrder[]; courses: LiveCourse[] }>({ orders: [], courses: [] });
   useEffect(() => { if (isStaffRole(role)) setStaff(true); }, [role]);
+
+  // ACCOUNT-DELETE-PURCHASE-WARNING-1: this form only exists while no deletion
+  // request is open (the pending screen is PendingDeletionNotice, where
+  // /api/me/courses is not even allowed). Each read that fails leaves its own
+  // warning out; the send button never waits for them.
+  useEffect(() => {
+    if (staff) return undefined;
+    let alive = true;
+    const read = async (path: string): Promise<unknown> => {
+      try { return await window.api.getWith<unknown>(path); } catch { return null; }
+    };
+    const readAllOrders = async (): Promise<OpenOrder[]> => {
+      const seen = new Set<string>();
+      const collected: OpenOrder[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 20; page += 1) {
+        const path = cursor
+          ? `/api/enrollment-orders/me?limit=50&cursor=${encodeURIComponent(cursor)}`
+          : '/api/enrollment-orders/me?limit=50';
+        const raw = await read(path) as { next_cursor?: unknown } | null;
+        if (!alive || !raw) break;
+        collected.push(...openOrdersFrom(raw));
+        const next = typeof raw.next_cursor === 'string' && raw.next_cursor.trim()
+          ? raw.next_cursor.trim()
+          : null;
+        if (!next || seen.has(next)) break;
+        seen.add(next);
+        cursor = next;
+      }
+      return collected;
+    };
+    void (async () => {
+      const [openOrders, coursesRaw] = await Promise.all([
+        readAllOrders(),
+        read('/api/me/courses'),
+      ]);
+      if (alive) setPurchases({ orders: openOrders, courses: onlineCoursesLeft(coursesRaw) });
+    })();
+    return () => { alive = false; };
+  }, [staff]);
 
   const matches = emailMatches(typed, email);
 
@@ -266,6 +313,21 @@ export function DeleteAccountZone({ email, role }: { email: string | null; role:
           <Notice kind="warning" live="none">
             Sau khi gửi, bạn bị đăng xuất khỏi mọi thiết bị. Hết hạn huỷ, tài khoản và mọi dữ liệu học bị xoá hẳn, không khôi phục được. Trong hạn huỷ, bạn đăng nhập lại để huỷ.
           </Notice>
+          {purchases.courses.map((c) => (
+            <Notice key={`course-${c.title}-${c.until}`} kind="warning" live="none">
+              Bạn đang có {courseLabel(c.title)} còn hạn tới {c.until}. Xoá tài khoản thì mất quyền học khoá này.
+            </Notice>
+          ))}
+          {purchases.orders.map((o) => (
+            <Notice
+              key={`order-${o.code}`}
+              kind="warning"
+              live="none"
+              action={<a href={orderHref(o.code)}>Mở đơn {o.code}</a>}
+            >
+              Đơn {o.code} đang chờ xác nhận. Sau khi gửi yêu cầu xoá, bạn không báo chuyển khoản hay bổ sung cho đơn này được nữa. Cần hỏi, liên hệ trước khi xoá.
+            </Notice>
+          ))}
           <TextField
             id={inputId}
             label={email ? `Gõ email đăng nhập (${email}) để xác nhận` : 'Gõ email đăng nhập để xác nhận'}

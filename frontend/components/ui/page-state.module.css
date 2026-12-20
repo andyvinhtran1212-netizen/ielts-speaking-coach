@@ -21,6 +21,12 @@
   font: var(--av2-fw-strong) var(--av2-fs-20) / var(--av2-lh-tight) var(--av2-font-serif);
 }
 .body { margin: 0 0 var(--av2-space-5); color: var(--av2-muted); }
+/* headingLevel={1}: base.css `.av2-root h1` (0,1,1) would raise it to fs-40;
+   0,2,1 keeps the size and line height the default h2 gets from `.av2-root h2`. */
+.state h1.titlePage {
+  font-size: var(--av2-fs-24);
+  line-height: 1.25;
+}
 .action a { color: var(--av2-link); }
 
 .skeleton { display: flex; flex-direction: column; gap: var(--av2-space-4); margin-top: var(--av2-space-5); }
