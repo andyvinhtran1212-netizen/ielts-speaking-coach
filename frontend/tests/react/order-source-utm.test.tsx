@@ -294,6 +294,38 @@ describe('ORDER-SOURCE-UTM-1 (D-306) — enroll_order_created payload & sender',
     });
   });
 
+  it('api.js invokes opts.onStatus with the HTTP status (201 vs 200) without altering the JSON return value', async () => {
+    const apiSource = readFileSync(resolve(process.cwd(), 'public/js/api.js'), 'utf8');
+    Reflect.deleteProperty(window, 'api');
+    const statuses = [201, 200];
+    const observed: number[] = [];
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      const status = statuses.shift()!;
+      return {
+        ok: true,
+        status,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ order: { order_code: 'AVER-NEW001' } }),
+      };
+    }));
+    try {
+      window.eval(apiSource);
+      const r1 = await window.api.postWith('/api/enrollment-orders', { product_slug: 'khoa-a', request_key: 'k1' }, undefined, {
+        noRedirect: true,
+        onStatus: (s: number) => observed.push(s),
+      });
+      const r2 = await window.api.postWith('/api/enrollment-orders', { product_slug: 'khoa-a', request_key: 'k2' }, undefined, {
+        noRedirect: true,
+        onStatus: (s: number) => observed.push(s),
+      });
+      expect(observed).toEqual([201, 200]);
+      expect(r1).toEqual({ order: { order_code: 'AVER-NEW001' } });
+      expect(r2).toEqual({ order: { order_code: 'AVER-NEW001' } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('rejects polluted non-hostname ref_host values read from localStorage', () => {
     const at = new Date().toISOString();
     localStorage.setItem(FIRST_TOUCH_STORAGE_KEY, JSON.stringify({

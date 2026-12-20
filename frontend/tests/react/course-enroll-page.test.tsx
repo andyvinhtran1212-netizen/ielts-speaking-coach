@@ -115,38 +115,70 @@ it('two quick clicks make one request; the order page opens at /enroll/<order_co
   expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X');
 });
 
-it('ORDER-SOURCE-UTM-1: emits enroll_order_created with only product_slug and first_touch after order creation', async () => {
+it('ORDER-SOURCE-UTM-1: emits enroll_order_created only on HTTP 201 (not 200 replay/existing_open or unknown status)', async () => {
   localStorage.setItem('aver.ft', JSON.stringify({
     utm: { utm_source: 'facebook', utm_campaign: 'launch' },
     ref_host: 'l.facebook.com',
     at: new Date().toISOString(),
   }));
+  let replyStatus: number | null = 201;
   const allPosts: { path: string; body: Record<string, unknown>; opts: unknown }[] = [];
   Object.assign(window, {
     api: {
       base: 'https://api.example',
       getWith: async () => viewerAnswer,
-      postWith: (path: string, body: Record<string, unknown>, _hdrs: unknown, opts: unknown) => {
+      postWith: (
+        path: string,
+        body: Record<string, unknown>,
+        _hdrs: unknown,
+        opts?: { onStatus?: (status: number) => void },
+      ) => {
         allPosts.push({ path, body, opts });
+        if (path === '/api/enrollment-orders' && replyStatus !== null) {
+          opts?.onStatus?.(replyStatus);
+        }
         return postAnswer();
       },
     },
   });
   try {
+    // 201 created -> emits once with exactly 2 keys and zero PII/order_code.
     render(<EnrollPage course={OPEN} />);
     fireEvent.click(await screen.findByRole('checkbox'));
     fireEvent.click(button());
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
-    const telemetry = allPosts.filter((p) => p.path === '/api/analytics/events');
-    expect(telemetry).toHaveLength(1);
-    expect(telemetry[0].opts).toEqual({ noRedirect: true, keepalive: true });
-    expect(telemetry[0].body.event_name).toBe('enroll_order_created');
-    expect('session_id' in telemetry[0].body).toBe(false);
-    const eventData = telemetry[0].body.event_data as Record<string, unknown>;
+    const telemetry201 = allPosts.filter((p) => p.path === '/api/analytics/events');
+    expect(telemetry201).toHaveLength(1);
+    expect(telemetry201[0].opts).toEqual({ noRedirect: true, keepalive: true });
+    expect(telemetry201[0].body.event_name).toBe('enroll_order_created');
+    expect('session_id' in telemetry201[0].body).toBe(false);
+    const eventData = telemetry201[0].body.event_data as Record<string, unknown>;
     expect(Object.keys(eventData).sort()).toEqual(['first_touch', 'product_slug']);
     expect(eventData.product_slug).toBe('khoa-a');
-    expect(JSON.stringify(telemetry[0].body)).not.toContain('AVER-K7QM2X');
-    expect(JSON.stringify(telemetry[0].body)).not.toContain('a@example.test');
+    expect(JSON.stringify(telemetry201[0].body)).not.toContain('AVER-K7QM2X');
+    expect(JSON.stringify(telemetry201[0].body)).not.toContain('a@example.test');
+
+    // 200 existing_open / replay -> emits zero events.
+    cleanup();
+    allPosts.length = 0;
+    replace.mockClear();
+    replyStatus = 200;
+    render(<EnrollPage course={OPEN} />);
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(button());
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
+    expect(allPosts.filter((p) => p.path === '/api/analytics/events')).toHaveLength(0);
+
+    // Missing HTTP status (fail closed) -> emits zero events.
+    cleanup();
+    allPosts.length = 0;
+    replace.mockClear();
+    replyStatus = null;
+    render(<EnrollPage course={OPEN} />);
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(button());
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
+    expect(allPosts.filter((p) => p.path === '/api/analytics/events')).toHaveLength(0);
   } finally {
     localStorage.clear();
   }

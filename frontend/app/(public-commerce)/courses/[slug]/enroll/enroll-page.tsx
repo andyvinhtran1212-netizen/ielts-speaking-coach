@@ -214,7 +214,7 @@ function EnrollmentForm({ initial, accountId, email, onSignInAgain, ordersOpen }
         if (gen !== generation.current) return;
         const code = answer?.order?.order_code;
         if (typeof code === 'string' && code) {
-          sendEnrollOrderCreated(initial.slug);
+          if (answer.created === true) sendEnrollOrderCreated(initial.slug);
           // replace: Back from the order page returns to the course, not to a
           // form whose order already exists.
           window.location.replace(orderHref(code));
