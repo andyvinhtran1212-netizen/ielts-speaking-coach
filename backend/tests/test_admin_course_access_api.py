@@ -505,3 +505,95 @@ def test_user_credits_add_the_entitlement_actor_and_note(client, world):
     page = client.get(f"/admin/users/{UID}/credits", params={"limit": 1, "cursor": "2"}, headers=AUTH).json()
     assert [i["delta"] for i in page["items"]] == [10] and page["items"][0]["entitlement_id"] == EID
     assert client.get(f"/admin/users/{UID}/credits", params={"cursor": "x"}, headers=AUTH).status_code == 422
+
+
+# ── Item 355 (D-375): a sold skill cannot be removed ──────────────────────────
+
+
+def _feature_world(world, *, features=("speaking", "writing"), ents=(), orders=()):
+    db = world["db"]
+    db.tables["course_products"][0]["features"] = list(features)
+    db.tables["entitlements"] = list(ents)
+    db.tables["enrollment_orders"] = list(orders)
+    db.calls.clear()
+    return db
+
+
+def _patch_features(client, features):
+    return client.patch(f"/admin/course-products/{PID}", headers=AUTH, json={"features": features})
+
+
+def _updates(db):
+    return [c for c in db.calls if c == ("course_products", "update")]
+
+
+ORDER = {"id": "o1", "product_id": PID, "status": "awaiting_transfer", "user_id": "u9",
+         "tuition_vnd": 1990000, "product_title": "Ngữ pháp nền tảng"}
+
+
+def test_removing_a_skill_with_an_active_learner_is_409_and_writes_nothing(client, world):
+    db = _feature_world(world, ents=[_ent(), _ent("e2", user="u2")])
+    res = _patch_features(client, ["writing"])
+    assert res.status_code == 409, res.text
+    detail = res.json()["detail"]
+    assert detail["error_code"] == "feature_in_use"
+    assert detail["message"].startswith("Khoá đang có 2 học viên và 0 đơn đang mở: chưa bỏ được kỹ năng")
+    assert _updates(db) == []
+    assert db.tables["course_products"][0]["features"] == ["speaking", "writing"]
+
+
+def test_a_learner_whose_entitlement_has_not_started_also_blocks(client, world):
+    later = {**_ent(), "starts_at": (NOW + timedelta(days=5)).isoformat()}
+    db = _feature_world(world, ents=[later])
+    res = _patch_features(client, ["speaking"])
+    assert res.status_code == 409 and res.json()["detail"]["error_code"] == "feature_in_use"
+    assert _updates(db) == []
+
+
+def test_an_open_order_alone_blocks(client, world):
+    db = _feature_world(world, orders=[ORDER])
+    res = _patch_features(client, ["writing"])
+    assert res.status_code == 409
+    assert "0 học viên và 1 đơn đang mở" in res.json()["detail"]["message"]
+    assert _updates(db) == []
+
+
+def test_expired_or_revoked_entitlements_and_closed_orders_do_not_block(client, world):
+    db = _feature_world(world, ents=[_ent(expires=NOW - timedelta(days=1)), _ent("e3", status="revoked")],
+                        orders=[{**ORDER, "status": "confirmed"}])
+    res = _patch_features(client, ["writing"])
+    assert res.status_code == 200, res.text
+    assert res.json()["product"]["features"] == ["writing"]
+    assert _updates(db) == [("course_products", "update")]
+
+
+def test_removing_with_no_learner_and_no_order_is_allowed(client, world):
+    _feature_world(world)
+    res = _patch_features(client, [])
+    assert res.status_code == 200 and res.json()["product"]["features"] == []
+
+
+def test_adding_a_skill_or_reordering_is_allowed_while_in_use(client, world):
+    _feature_world(world, ents=[_ent()], orders=[ORDER])
+    res = _patch_features(client, ["writing", "speaking", "grammar"])
+    assert res.status_code == 200 and res.json()["product"]["features"] == ["grammar", "speaking", "writing"]
+    res = _patch_features(client, ["writing", "speaking", "speaking", "grammar"])
+    assert res.status_code == 200
+
+
+def test_a_patch_without_features_does_not_count(client, world, monkeypatch):
+    _feature_world(world, ents=[_ent()], orders=[ORDER])
+    counted = []
+    real = admin_commerce._product_counts
+    monkeypatch.setattr(admin_commerce, "_product_counts", lambda ids: counted.append(ids) or real(ids))
+    assert client.patch(f"/admin/course-products/{PID}", headers=AUTH, json={"title": "Mới"}).status_code == 200
+    # Only the reply's counts (``_product_views``) are read, not the guard's.
+    assert counted == [[PID]]
+
+
+def test_an_archived_product_answers_product_archived_before_the_skill_guard(client, world):
+    db = _feature_world(world, ents=[_ent()])
+    db.tables["course_products"][0]["archived_at"] = NOW.isoformat()
+    res = _patch_features(client, ["writing"])
+    assert res.status_code == 409 and res.json()["detail"]["error_code"] == "product_archived"
+    assert _updates(db) == []
