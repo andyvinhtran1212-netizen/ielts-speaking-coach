@@ -459,7 +459,10 @@ export function ListeningReviewWorkspace() {
   const [nextSteps, setNextSteps] = useState<ListeningReviewNextSteps>({ retry: null, next: null, error: false });
   const [nextStepsRetryCount, setNextStepsRetryCount] = useState(0);
   const [retryOn, setRetryOn] = useState(false);
-  const [retryResults, setRetryResults] = useState<Map<number, string>>(() => new Map());
+  // Results belong to one attempt + viewer (ownerKey); a late answer for an
+  // earlier load is dropped, never shown on the next one.
+  const [retryStore, setRetryStore] = useState<{ owner: string | null; results: Map<number, string> }>(
+    () => ({ owner: null, results: new Map() }));
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const surveyRef = useRef<HTMLDivElement | null>(null);
   const requestRef = useRef(0);
@@ -481,6 +484,8 @@ export function ListeningReviewWorkspace() {
     ? `${params.adminTestId || params.attemptId || 'missing'}:user:${user?.id || 'none'}`
     : null;
   const data = snapshot && snapshot.ownerKey === ownerKey ? snapshot.data : null;
+  const ownerKeyRef = useRef(ownerKey);
+  ownerKeyRef.current = ownerKey;
   const back = useMemo(() => listeningReviewBackTarget(params), [params]);
   const reviewDataUrl = listeningReviewDataUrl(params);
 
@@ -503,7 +508,7 @@ export function ListeningReviewWorkspace() {
     setSnapshot(null);
     setExpanded(new Set());
     setRetryOn(false);
-    setRetryResults(new Map());
+    setRetryStore({ owner: null, results: new Map() });
     setActiveAnchor(null);
     setError('');
     setPhase('loading');
@@ -641,10 +646,14 @@ export function ListeningReviewWorkspace() {
   const visibleItems = useMemo(() => (data?.review || []).filter((item: any) => listeningReviewMatchesFilter(item, filter)), [data, filter]);
   const retryOffered = useMemo(() => listeningRetryOffered(data), [data]);
   const retrying = retryOffered && retryOn;
+  const retryResults = useMemo(
+    () => (retryStore.owner !== null && retryStore.owner === ownerKey ? retryStore.results : new Map<number, string>()),
+    [ownerKey, retryStore]);
   const retry = useMemo(() => ({ on: retrying, results: retryResults }), [retrying, retryResults]);
   const retryProgress = useMemo(() => listeningRetryProgress(data?.review, retryResults), [data, retryResults]);
   const recheck = useCallback(async (item: any, answer: string) => {
-    if (!data?.attemptId || typeof window === 'undefined' || typeof window.api?.postWith !== 'function') return false;
+    if (!data?.attemptId || !ownerKey || typeof window === 'undefined' || typeof window.api?.postWith !== 'function') return false;
+    const owner = ownerKey;
     let result: string | null;
     try {
       const response = await window.api.postWith(listeningRecheckPath(data.attemptId, item.q_num),
@@ -653,11 +662,16 @@ export function ListeningReviewWorkspace() {
     } catch (caught) {
       result = listeningRetryResult(null, caught);
     }
+    // The page moved to another attempt or viewer while this was in flight.
+    if (ownerKeyRef.current !== owner) return true;
     if (!result) return false;
     const settled = result;
-    setRetryResults((previous) => new Map(previous).set(item.q_num, settled));
+    setRetryStore((previous) => ({
+      owner,
+      results: new Map(previous.owner === owner ? previous.results : []).set(item.q_num, settled),
+    }));
     return true;
-  }, [data?.attemptId]);
+  }, [data?.attemptId, ownerKey]);
 
   useEffect(() => {
     if (phase !== 'ready' || !showNextActions || !data?.testId || !params || status === 'signed-out') {

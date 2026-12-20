@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const authState = vi.hoisted(() => ({ status: 'signed-in' as const, user: { id: 'review-owner' } }));
+const authState = vi.hoisted(() => ({ status: 'signed-in' as const, user: { id: 'review-owner' } as { id: string } }));
 
 vi.mock('@/lib/auth/auth-provider', () => ({ useAuth: () => authState }));
 vi.mock('@/components/ui/shell/learner-sections', () => ({ liveHref: ({ href }: { href: string }) => href }));
@@ -58,6 +58,7 @@ describe('Listening review "Thử lại câu sai trước"', () => {
   });
 
   afterEach(() => {
+    authState.user = { id: 'review-owner' };
     cleanup();
     vi.restoreAllMocks();
     window.history.replaceState(null, '', '/');
@@ -138,6 +139,34 @@ describe('Listening review "Thử lại câu sai trước"', () => {
     fireEvent.click(within(second).getByRole('button', { name: 'Kiểm tra' }));
     await within(second).findByText('Câu này không thử lại được. Đáp án và lời giải đã mở.');
     expect(within(second).getByText('Đáp án:')).toBeTruthy();
+  });
+
+  it('drops a re-try answer that lands after the page moved to another viewer or attempt', async () => {
+    let resolveA: (value: unknown) => void = () => {};
+    const view = render(<ListeningReviewWorkspace />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Thử lại câu sai trước' }));
+    postWith.mockImplementationOnce(() => new Promise((resolve) => { resolveA = resolve; }));
+    const firstA = card(view.container, 1);
+    fireEvent.change(within(firstA).getByLabelText('Nghe lại rồi gõ đáp án (1 lần)'), { target: { value: 'Brighton' } });
+    fireEvent.click(within(firstA).getByRole('button', { name: 'Kiểm tra' }));
+    expect(postWith).toHaveBeenCalledTimes(1);
+
+    // Same workspace, new owner key: the review reloads for B.
+    authState.user = { id: 'second-viewer' };
+    view.rerender(<ListeningReviewWorkspace />);
+    await waitFor(() => expect(getWith.mock.calls.filter(([path]) => String(path).includes('/review'))).toHaveLength(2));
+    const toggleB = await screen.findByRole('button', { name: 'Thử lại câu sai trước' });
+    expect(toggleB.getAttribute('aria-pressed')).toBe('false');
+
+    resolveA({ q_num: 1, correct: true });
+    await Promise.resolve();
+    fireEvent.click(toggleB);
+    const firstB = card(view.container, 1);
+    await waitFor(() => expect(screen.getByText(/^Nghe lại: 0\/2\./)).toBeTruthy());
+    expect(within(firstB).queryByText('Đáp án:')).toBeNull();
+    expect(within(firstB).getByLabelText('Nghe lại rồi gõ đáp án (1 lần)')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('Nghe lại: ✓ Đúng');
+    expect(paletteButton(1).className).toContain('is-retry-pending');
   });
 
   it('offers no toggle on admin preview or a report-only attempt', async () => {
