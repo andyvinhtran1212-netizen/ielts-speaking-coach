@@ -32,11 +32,17 @@
 .mode-table th { padding: var(--av-space-3) var(--av-space-4); background: var(--av-surface-sunken); color: var(--av-text-muted); font-size: 10px; font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-wide); text-align: left; text-transform: uppercase; }
 .mode-table td { padding: var(--av-space-4); border-top: 1px solid var(--av-border-subtle); color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
 .mode-table .num { font-family: var(--av-font-mono); text-align: right; }
-.day-chart { display: grid; min-height: 128px; grid-template-columns: repeat(14, 1fr); align-items: end; gap: 6px; padding: var(--av-space-4) var(--av-space-2) 0; border-bottom: 1px solid var(--av-border-default); }
+.day-chart { display: grid; min-height: 128px; grid-template-columns: repeat(14, minmax(0, 1fr)); align-items: end; gap: 6px; padding: var(--av-space-4) var(--av-space-2) 0; border-bottom: 1px solid var(--av-border-default); }
 .day-bar { position: relative; min-height: 4px; border: 1px solid var(--av-primary-border); border-radius: 3px 3px 0 0; background: var(--av-primary-soft); }
 .day-bar[data-has-data='1'] { background: var(--av-brand-teal-200); }
 .day-bar[title]:hover { background: var(--av-primary); }
-.day-labels { display: grid; grid-template-columns: repeat(14, 1fr); gap: 6px; padding: var(--av-space-2); color: var(--av-text-muted); font: 10px var(--av-font-mono); text-align: center; }
+.day-labels { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 6px; padding: var(--av-space-2); color: var(--av-text-muted); font: 10px var(--av-font-mono); text-align: center; }
+/* LIS-ANALYTICS-VN-DATE-1: "07/12" has no break point, so a 1fr track would
+   grow to its 30px min-content and push 14 columns past a 390px screen. Tracks
+   may shrink below the label; the label stays on one line and spills into the
+   gap (every other label is hidden at <=520px), clipped to the row. */
+.day-labels { overflow: hidden; }
+.day-labels div { min-width: 0; white-space: nowrap; }
 .recent-list { display: flex; flex-direction: column; gap: var(--av-space-2); margin: 0; padding: 0; list-style: none; }
 .recent-list li { display: grid; min-height: 52px; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--av-space-4); padding: var(--av-space-3) var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); }
 .recent-mode { min-width: 0; overflow: hidden; color: var(--av-text-primary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); text-overflow: ellipsis; white-space: nowrap; }
@@ -73,6 +79,8 @@
   .mode-table td:first-child { border-top: 0; }
   .mode-table td::before { color: var(--av-text-muted); content: attr(data-label); font: var(--av-fw-semibold) 10px var(--av-font-sans); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }
   .day-chart, .day-labels { gap: 3px; }
+  /* dd/mm labels need ~30px: below 760px show every other day. */
+  .day-labels div:nth-child(even) { visibility: hidden; }
   .recent-list li { grid-template-columns: 1fr auto; }
   .recent-date { grid-column: 1; grid-row: 2; }
   .recent-score { grid-column: 2; grid-row: 1 / 3; }
@@ -102,3 +110,6 @@
 .question-type-practice { display: inline-flex; min-height: 44px; align-items: center; gap: var(--av-space-1); color: var(--av-primary); font-size: var(--av-fs-sm); font-weight: var(--av-fw-semibold); text-decoration: none; }
 .question-type-practice:hover { text-decoration: underline; }
 .question-type-caption { margin-top: var(--av-space-3); color: var(--av-text-muted); font-size: var(--av-fs-xs); }
+@media (max-width: 380px) {
+  .day-labels { font-size: 9px; }
+}
