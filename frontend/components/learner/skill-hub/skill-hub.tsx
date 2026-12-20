@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageState } from '@/components/ui/page-state';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { CreditsEmptyNotice } from '@/components/ui/result/credits-empty-notice';
 import { av2FontClass } from '@/styles/av2/fonts';
 import { postBrowserJsonAt } from '@/lib/browser-api';
 import { resolveCorePlayerAdmissionForNavigation } from '@/lib/core-player-affinity.mjs';
@@ -49,12 +50,12 @@ import {
 } from '@/lib/skill-hub-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
-import { CreditsEmptyNotice } from './credits-empty-notice';
 import styles from './skill-hub.module.css';
 
 type Phase = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; hub: Hub };
 
 const PRACTICE = liveHref({ href: '/practice', today: null });
+const ACCOUNT = liveHref({ href: '/account', today: null });
 
 function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
@@ -259,7 +260,9 @@ function History({ hub, onRetry }: { hub: Hub; onRetry: () => void }) {
 function CreditsLine({ hub }: { hub: Hub }) {
   const line = creditsLine(hub.credits, hub.skill);
   if (!line) return null;
-  if (line.kind === 'empty') return <CreditsEmptyNotice />;
+  // The hub's credits carry no `credit_source`, so the source is not guessed:
+  // the generic line with the account link (item 361, D-381).
+  if (line.kind === 'empty') return <CreditsEmptyNotice accountHref={ACCOUNT} live="status" />;
   if (line.kind === 'not_metered') {
     return <p className={styles.meta}>Bài luyện {SKILL_LABELS[hub.skill]} tự chọn hiện không trừ lượt chấm AI.</p>;
   }
