@@ -59,10 +59,14 @@ function fixture(options = {}) {
       return true;
     }
     if (method === 'POST' && url.pathname === SUBMIT) {
-      state.submits.push(request.postDataJSON());
+      const body = request.postDataJSON();
+      state.submits.push(body);
       if (state.submitStatus !== 200) {
         await route.fulfill({ status: state.submitStatus, json: { detail: 'fixture' }, headers: cors });
         return true;
+      }
+      for (const row of body?.answers || []) {
+        if (row.q_num != null) state.answers.set(row.q_num, row.user_answer);
       }
       await route.fulfill({ json: state.submitReply, headers: cors });
       return true;
@@ -73,7 +77,11 @@ function fixture(options = {}) {
 }
 
 async function open(page, options = {}) {
-  const { state, handleApi } = fixture(options.fixture);
+  const seededAnswers = new Map();
+  for (const row of options.inProgress?.answers || []) {
+    if (row.q_num != null) seededAnswers.set(row.q_num, row.user_answer);
+  }
+  const { state, handleApi } = fixture({ answers: seededAnswers, ...options.fixture });
   page.on('dialog', async (dialog) => { state.dialogs.push(dialog.message()); await dialog.dismiss(); });
   const harness = await installReadingHarness(page, { route: ROOM, handleApi, inProgress: options.inProgress ?? null });
   return { ...harness, state };
@@ -231,10 +239,12 @@ test.describe('in the room', () => {
     await page.getByRole('alertdialog', { name: 'Submit test?' }).getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible();
     expect(state.submits).toHaveLength(1);
-    expect(state.submits[0].answers).toEqual([
-      { q_num: 1, user_answer: 'first idea' },
-      { q_num: 2, user_answer: 'TRUE' },
-      { q_num: 3, user_answer: 'A' },
+    // D-208 (#3295): submitRoom sends only un-ACKed or server-diverged deltas via readingSubmitAnswers after flush.
+    expect(state.submits[0].answers).toEqual([]);
+    expect([...state.answers.entries()].sort((a, b) => a[0] - b[0])).toEqual([
+      [1, 'first idea'],
+      [2, 'TRUE'],
+      [3, 'A'],
     ]);
     expect(state.dialogs).toEqual([]);
   });
@@ -293,7 +303,9 @@ test.describe('connection, session, time and sealed', () => {
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(page.locator('[data-exam-room][data-surface="reading"]')).toBeVisible();
     await expect.poll(() => state.submits.length, { timeout: 30_000 }).toBe(1);
-    expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'late' });
+    // D-208 (#3295): Q1 is already persisted in inProgress.answers so submitRoom sends no duplicate delta.
+    expect(state.submits[0].answers).toEqual([]);
+    expect(state.answers.get(1)).toBe('late');
     await expect(page.getByRole('heading', { name: 'Kết quả' })).toBeVisible({ timeout: 15_000 });
   });
 
@@ -320,7 +332,9 @@ test.describe('connection, session, time and sealed', () => {
     await page.getByRole('alertdialog').getByRole('button', { name: 'Submit', exact: true }).click();
     await handBack;
     expect(state.submits).toHaveLength(1);
-    expect(state.submits[0].answers).toContainEqual({ q_num: 1, user_answer: 'first idea' });
+    // D-208 (#3295): Q1 is flushed and ACKed before submit so submitRoom sends no duplicate delta.
+    expect(state.submits[0].answers).toEqual([]);
+    expect(state.answers.get(1)).toBe('first idea');
   });
 });
 

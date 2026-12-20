@@ -887,11 +887,16 @@ export function readingSubmitAnswers({
   return out;
 }
 
+const READING_REIMPORT_IN_PROGRESS_CODE = 'reading_reimport_in_progress';
+const READING_REIMPORT_503_FALLBACK =
+  'Đề đang được cập nhật nên chưa thể chấm bài lúc này. Các đáp án đã đồng bộ trước đó vẫn được giữ nguyên; nếu bạn vừa sửa đáp án chưa kịp lưu, hãy giữ nguyên trang và nộp lại sau ít phút.';
+
 export function ReadingExamSession() {
   const { status, user } = useAuth();
   const [params, setParams] = useState<ReturnType<typeof readingExamParams> | null>(null);
   const [phase, setPhase] = useState<ExamPhase>('loading');
   const [error, setError] = useState('');
+  const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const [test, setTest] = useState<ReadingTest | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [resumeAvailable, setResumeAvailable] = useState(false);
@@ -1180,6 +1185,7 @@ export function ReadingExamSession() {
   const bootWithRecovery = useCallback(async () => {
     if (!params) return null;
     setError('');
+    setSubmitNotice(null);
     setPasswordNeeded(false);
     setCambridgeBlocked(false);
     setPhase('loading');
@@ -1574,8 +1580,10 @@ export function ReadingExamSession() {
   }, [flagApi.toggle, params?.adminPreview, phase]);
 
   const submit = useCallback(async () => {
-    if (!attempt || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
+    if (!attempt || submittingRef.current || phase === 'submitting' || phase === 'results' || phase === 'sealed') return;
+    submittingRef.current = true;
     setSubmitOpen(false);
+    setSubmitNotice(null);
     setPhase('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
@@ -1595,6 +1603,7 @@ export function ReadingExamSession() {
       }, (headers: Record<string, string>) => window.api.postWith(
         path, body, { ...accessHeaders, ...headers }, { noRedirect: !!params?.share },
       ));
+      setSubmitNotice(null);
       const hook = (window as any).MockHook;
       if (hook?.isSealedResponse?.(response)) {
         setPhase('sealed');
@@ -1609,8 +1618,26 @@ export function ReadingExamSession() {
       setResult(response);
       setPhase('results');
     } catch (caught: any) {
+      const isReimport503 =
+        caught?.status === 503
+        || caught?.detail?.error_code === READING_REIMPORT_IN_PROGRESS_CODE;
+      if (isReimport503) {
+        if (readingRemainingSeconds(attempt.started_at, attempt.time_limit_minutes) === 0) {
+          autoSubmittedRef.current = true;
+        }
+        const rawDetailMessage = typeof caught?.detail?.message === 'string' ? caught.detail.message.trim() : '';
+        const rawErrorMessage =
+          typeof caught?.message === 'string' && caught.message.trim() && !/^HTTP\s+503$/i.test(caught.message.trim())
+            ? caught.message.trim()
+            : '';
+        setSubmitNotice(rawDetailMessage || rawErrorMessage || READING_REIMPORT_503_FALLBACK);
+        setPhase('inprogress');
+        return;
+      }
       setError('Không thể nộp bài. Kiểm tra kết nối và thử lại.');
       setPhase('error');
+    } finally {
+      submittingRef.current = false;
     }
   }, [flagApi.flush, anonHeaders, attempt, params?.mockEmbed, params?.share, phase, user?.id]);
 
@@ -1674,7 +1701,13 @@ export function ReadingExamSession() {
     if (auto) setSubmitOutcome('submitting');
     try {
       await Promise.all([coordinatorRef.current?.flush?.(), flagApi.flush()]);
-      const body = { answers: [...answersRef.current].map(([q_num, user_answer]) => ({ q_num, user_answer })) };
+      const body = {
+        answers: readingSubmitAnswers({
+          coordinator: coordinatorRef.current,
+          answers: answersRef.current,
+          serverAnswers: serverAnswersRef.current,
+        }),
+      };
       const path = `/api/reading/test/attempts/${encodeURIComponent(attempt.attempt_id)}/submit`;
       const accessHeaders = params?.share ? anonHeaders() : undefined;
       const response = await coreOperationRequest({
@@ -2738,6 +2771,19 @@ export function ReadingExamSession() {
               </div>;
             })}
           </div>
+          {submitNotice ? (
+            <div className="reading-next-save-banner" role="alert">
+              <span>{submitNotice}</span>
+              <button
+                className="exam-btn exam-btn--primary"
+                type="button"
+                disabled={phase === 'submitting'}
+                onClick={() => void submit()}
+              >
+                Nộp lại
+              </button>
+            </div>
+          ) : null}
           {saveStates.size ? <p className="reading-next-save-banner" role="status">
             {unsavedPending ? `Saving ${unsavedPending} answers. ` : ''}
             {unsavedRetrying ? `Retrying ${unsavedRetrying} answers. ` : ''}
