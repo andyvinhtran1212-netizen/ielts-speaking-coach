@@ -214,6 +214,13 @@ it('out of credits (màn 5): only metered + 0 shows CreditsEmptyNotice', async (
   const view = mount('speaking', payload('speaking', { ...FULL, credits: { total: 0, metering: 'metered' } }));
   expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
   expect(screen.queryByText('Lượt chấm AI còn lại:')).toBeNull();
+  // Item 361: the shared block. The hub's credits carry no source, so no
+  // guess (no teacher / renew line), plus the account link. Speaking does not
+  // promise a saved recording: a take is cleared when the player closes.
+  expect(screen.getByText(/Bản ghi âm chưa chấm không được giữ khi rời trang luyện nói/)).toBeTruthy();
+  expect(screen.queryByText(/lưu nháp/)).toBeNull();
+  expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+  expect(screen.queryByText(/Liên hệ giáo viên|Liên hệ Aver|Đăng ký lại khoá/)).toBeNull();
   // the other blocks stay
   expect(screen.getByRole('region', { name: 'Kho bài luyện' })).toBeTruthy();
   view.unmount();
@@ -224,6 +231,14 @@ it('out of credits (màn 5): only metered + 0 shows CreditsEmptyNotice', async (
     expect(screen.queryByText('Bạn đã hết lượt chấm AI.')).toBeNull();
     again.unmount();
   }
+});
+
+it('out of credits on the Writing hub: the local draft line and the account link', async () => {
+  mount('writing', payload('writing', { ...FULL, credits: { total: 0, metering: 'metered' } }));
+  expect(await screen.findByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
+  expect(screen.getByText(/Bài Writing đang viết được lưu nháp trên máy này và không trừ lượt/)).toBeTruthy();
+  expect(screen.queryByText(/ghi âm/)).toBeNull();
+  expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
 });
 
 it('Listening and Reading never show a credit line', async () => {

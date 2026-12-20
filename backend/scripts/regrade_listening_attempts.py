@@ -38,18 +38,20 @@ _ATTEMPT_COLS = ("id,user_id,test_id,status,score,band_estimate,answers,sitting_
                  "grading_details")
 
 
-def _stored_number_forms(attempt: dict) -> bool | None:
-    """The rule an attempt was graded with, read from its stored rows (D-368).
+def _stored_rule_flags(attempt: dict) -> dict[str, bool] | None:
+    """The rules an attempt was graded with, read from its stored rows
+    (D-368 number forms, D-376 answer forms).
 
-    True: every graded row carries the number_forms mark. False: none does.
-    None: a mix, which no single attempt-wide regrade can replay faithfully.
+    Every row carries the same marks → those rules (no mark = the old rules).
+    Rows that differ → None: no single attempt-wide regrade can replay them
+    faithfully.
     """
     rows = [r for r in (attempt.get("grading_details") or []) if isinstance(r, dict)]
-    marked = [grader.row_uses_number_forms(r) for r in rows]
-    if not marked or not any(marked):
-        return False
-    if all(marked):
-        return True
+    flags = {tuple(sorted(grader.row_rule_flags(r).items())) for r in rows}
+    if not flags:
+        return grader.row_rule_flags(None)
+    if len(flags) == 1:
+        return dict(next(iter(flags)))
     return None
 
 
@@ -120,10 +122,11 @@ def main() -> int:
     ap.add_argument("--commit", action="store_true",
                     help="ghi thật (mặc định chỉ xem thử)")
     ap.add_argument("--number-forms", action="store_true",
-                    help="D-368: chấm MỌI bài bằng luật số mới (\"fifteen\" = \"15\"). "
-                         "Mặc định mỗi bài giữ đúng luật đã chấm nó (dấu rules "
-                         "trên grading_details); áp luật mới cho lượt cũ chỉ khi "
-                         "Andy duyệt riêng")
+                    help="D-368 + D-376: chấm MỌI bài bằng luật mới (số bằng chữ "
+                         "và các cách viết khác). Mặc định mỗi bài giữ đúng luật "
+                         "đã chấm nó (dấu \"rules\" trong grading_details; không "
+                         "dấu = luật cũ); bài thi thử (có sitting_id) chỉ nhận luật "
+                         "số; dùng cờ này chỉ khi Andy duyệt riêng")
     args = ap.parse_args()
 
     if args.attempt:
@@ -154,14 +157,15 @@ def main() -> int:
         tid = a["test_id"]
         # Default: replay the rule the attempt was graded with, so a routine
         # key correction never takes back an answer the new rule accepted.
-        number_forms = True if args.number_forms else _stored_number_forms(a)
-        if number_forms is None:
+        rule_flags = ({"number_forms": True,
+                       "answer_forms": grader.answer_forms_allowed(a)} if args.number_forms
+                      else _stored_rule_flags(a))
+        if rule_flags is None:
             skipped_mixed.append(a["id"])
             continue
         if tid not in keys:
             keys[tid] = _answer_key(tid)
-        res = grader.grade_attempt(a.get("answers") or [], keys[tid],
-                                   number_forms=number_forms)
+        res = grader.grade_attempt(a.get("answers") or [], keys[tid], **rule_flags)
         old_s, new_s = a.get("score"), res["score"]
         old_b, new_b = a.get("band_estimate"), res["band_estimate"]
         rows.append((a["id"], a["user_id"], old_s, new_s, old_b, new_b))
