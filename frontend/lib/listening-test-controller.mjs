@@ -218,6 +218,25 @@ export function listeningAnswersFromRows(rows) {
   return answers;
 }
 
+/**
+ * Exact server-stored `user_answer` per question for CAS `base_value` tracking.
+ * Unlike `listeningAnswersFromRows` (which omits cleared `""` rows so the UI
+ * counts them as unanswered), `fn_upsert_listening_answer_cas` persists cleared
+ * rows with `user_answer: ""` and compares via `IS DISTINCT FROM` (`"" != NULL`).
+ * @param {Array<{ q_num?: unknown, user_answer?: unknown }> | null | undefined} rows
+ * @returns {Map<number, string>}
+ */
+export function listeningStoredValuesFromRows(rows) {
+  const stored = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const qNum = Number(row?.q_num);
+    if (!Number.isInteger(qNum) || qNum < 1 || qNum > 40) continue;
+    if (row?.user_answer === null || row?.user_answer === undefined) continue;
+    stored.set(qNum, String(row.user_answer));
+  }
+  return stored;
+}
+
 export function listeningQuestions(test) {
   const rows = [];
   for (const section of test?.sections || []) {

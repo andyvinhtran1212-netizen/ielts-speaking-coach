@@ -136,7 +136,7 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
             raise assigned_error
         return assigned
 
-    def _g04(_uid, _now, *, active=True):
+    def _g04(_uid, _now, *, active=True, sb=None):
         if g04_error:
             raise g04_error
         return g04
@@ -302,7 +302,10 @@ def test_assigned_failure_is_degraded_only(monkeypatch):
 
 @pytest.mark.parametrize("kwargs,expected", [
     ({"has_class": True, "access": [], "orders_open": []}, "learning"),
-    ({"has_class": False, "access": [{"kind": "online", "state": "active"}], "orders_open": []}, "learning"),
+    ({"has_class": False, "access": [{"kind": "online", "state": "active"}], "orders_open": []}, "first_day"),
+    ({"has_class": True, "access": [{"kind": "online", "state": "active"}], "orders_open": []}, "first_day"),
+    ({"has_class": False, "access": [{"kind": "online", "state": "active"}], "orders_open": [],
+      "has_lesson_progress": True}, "learning"),
     ({"has_class": False, "access": [], "orders_open": [{"status": "needs_info"}]}, "order_pending"),
     ({"has_class": True, "access": [], "orders_open": [{"status": "needs_info"}]}, "learning"),
     ({"has_class": False, "access": [], "orders_open": []}, "no_course"),
@@ -311,9 +314,11 @@ def test_state_order(kwargs, expected):
     assert st.derive_state(**kwargs) == expected
 
 
-def test_never_first_day_before_course_lessons():
+def test_first_day_requires_online_course_without_lesson_progress():
     assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}],
-                           orders_open=[]) == "learning"
+                           orders_open=[], has_lesson_progress=False) == "first_day"
+    assert st.derive_state(has_class=False, access=[{"kind": "online", "state": "active"}],
+                           orders_open=[], has_lesson_progress=True) == "learning"
 
 
 # ── resume (FR-023) ───────────────────────────────────────────────────────────
@@ -691,9 +696,9 @@ _ONLINE_LIVE = {"kind": "online", "state": "active", "title": "IELTS 6.5", "prod
 
 
 @pytest.mark.parametrize("has_class, access, expected_state", [
-    (False, [_ONLINE_LIVE], "first_day"),  # online course only
+    (False, [_ONLINE_LIVE], "learning"),  # online course only, no next_lesson -> learning (TODAY-FIRST-DAY-1)
     (True, [], "learning"),  # class only (legacy class: no access row)
-    (True, [_ONLINE_LIVE], "first_day"),  # both
+    (True, [_ONLINE_LIVE], "learning"),  # both, no next_lesson -> learning (TODAY-FIRST-DAY-1)
 ])
 def test_get_route_reports_has_class(monkeypatch, api, has_class, access, expected_state):
     """TODAY-ONLINE-NO-LESSONS-1 (D-337): Today says whether the caller is in an
@@ -704,7 +709,6 @@ def test_get_route_reports_has_class(monkeypatch, api, has_class, access, expect
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: (access, None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
-    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
@@ -727,13 +731,12 @@ def test_course_state_failure_is_degraded_on_http_route(monkeypatch, api):
         raise RuntimeError("lesson read failed")
 
     monkeypatch.setattr(st, "_course_state_for", _boom)
-    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["degraded"] == ["course_state"]
     assert body["next_lesson"] is None and body["completed_course"] is None
-    assert body["has_class"] is False and body["state"] == "first_day"
+    assert body["has_class"] is False and body["state"] == "learning"
 
 
 @pytest.mark.parametrize("key", ["next_lesson", "completed_course"])
@@ -900,7 +903,6 @@ def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch
     monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [class_row], False))
     monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
     monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
-    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
     try:
         res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     finally:
@@ -1435,3 +1437,108 @@ def test_g04_join_helpers_and_inactive_order_pending_skip_class_tables(monkeypat
         st.get_today_concurrent(lambda: fake_db, "u-1", name="Minh", now=NOW, active=False)
     )
     assert out_expired_inactive["degraded"] == []
+
+
+# ── TODAY-FIRST-DAY-1 (D-274): first_day vs learning progress detection ───────
+
+
+def _first_lesson_card(code="IELTS-6", lesson_code="B01"):
+    return {
+        "course_code": code,
+        "course_name": "IELTS 6.0",
+        "stage_no": 1,
+        "lesson_code": lesson_code,
+        "lesson_no": 1,
+        "lesson_count": 12,
+        "title": "Bốn tiêu chí chấm Writing",
+        "video_seconds": 600,
+        "practice_items": 3,
+        "resume_seconds": 0,
+        "href": f"/course/learn/{code}/{lesson_code}",
+    }
+
+
+def test_first_day_progress_rules_and_fallbacks(monkeypatch, caplog):
+    import logging
+
+    items_new_and_old = [
+        _g04_access_item(expires_days=45, status="active", pid="p-new", cid="c-new", eid="e-new"),
+        _g04_access_item(
+            expires_days=-5, status="expired", pid="p-old", cid="c-old", eid="e-old",
+            product=_g04_product("p-old", "c-old", slug="ielts-old", title="IELTS cũ"),
+        ),
+    ]
+    courses_map = {
+        "c-new": {"id": "c-new", "code": "IELTS-6", "name": "IELTS 6.0"},
+        "c-old": {"id": "c-old", "code": "OLD", "name": "IELTS cũ"},
+    }
+    lessons = [
+        {"id": "l-new-1", "course_id": "c-new"},
+        {"id": "l-old-1", "course_id": "c-old"},
+    ]
+
+    def _run_case(progress_rows, *, fail=(), has_class=False, next_card=_first_lesson_card()):
+        calls = _wire_g04(monkeypatch, items=items_new_and_old, courses=courses_map)
+        monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
+        monkeypatch.setattr(st, "_course_state_for", lambda _uid: (next_card, None))
+        db = _DB(
+            {
+                "users": [{"id": "u-1"}],
+                "course_lessons": lessons,
+                "course_lesson_progress": progress_rows,
+            },
+            fail=fail,
+        )
+        out = asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh", now=NOW))
+        return out, calls
+
+    # 1) 0 progress rows on active online course -> first_day (and _my_courses_reads called once).
+    out_zero, calls = _run_case([])
+    assert out_zero["state"] == "first_day" and calls["reads"] == 1
+    assert out_zero["next_lesson"]["href"] == "/course/learn/IELTS-6/B01"
+
+    # 2) Class learner buying a new online course with 0 progress -> still first_day.
+    out_class_plus_new, _ = _run_case([], has_class=True)
+    assert out_class_plus_new["state"] == "first_day"
+
+    # 3) Row with BOTH opened_at=None and completed_at=None -> still first_day.
+    out_unopened, _ = _run_case([
+        {"user_id": "u-1", "lesson_id": "l-new-1", "opened_at": None, "completed_at": None},
+    ])
+    assert out_unopened["state"] == "first_day"
+
+    # 4) Progress ONLY on another expired course (or another user) -> still first_day for new active course.
+    out_other_course, _ = _run_case([
+        {"user_id": "u-1", "lesson_id": "l-old-1", "opened_at": _iso(NOW - timedelta(days=40)), "completed_at": _iso(NOW - timedelta(days=40))},
+        {"user_id": "u-2", "lesson_id": "l-new-1", "opened_at": _iso(NOW - timedelta(hours=1)), "completed_at": None},
+    ])
+    assert out_other_course["state"] == "first_day"
+
+    # 5) opened_at (or completed_at) present on active online course -> learning.
+    out_opened, _ = _run_case([
+        {"user_id": "u-1", "lesson_id": "l-new-1", "opened_at": _iso(NOW - timedelta(minutes=10)), "completed_at": None},
+    ])
+    assert out_opened["state"] == "learning"
+
+    out_completed, _ = _run_case([
+        {"user_id": "u-1", "lesson_id": "l-new-1", "opened_at": None, "completed_at": _iso(NOW - timedelta(minutes=5))},
+    ])
+    assert out_completed["state"] == "learning"
+
+    # 6) Read error on course_lesson_progress -> logs warning, falls back to learning, no 500 or degraded.
+    caplog.set_level(logging.WARNING, logger=st.__name__)
+    out_err, _ = _run_case([], fail=("course_lesson_progress",))
+    assert out_err["state"] == "learning" and out_err["degraded"] == []
+    assert any("lesson progress check failed" in r.getMessage() for r in caplog.records)
+
+    # 7) next_lesson is None -> downgrades first_day to learning so an empty first-day block never renders.
+    out_no_lesson, _ = _run_case([], next_card=None)
+    assert out_no_lesson["state"] == "learning" and out_no_lesson["next_lesson"] is None
+
+    # 8) Class-only learner (no online course) -> learning without touching course_lesson_progress.
+    _wire_g04(monkeypatch, items=[])
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [], False))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    db_class_only = _DB({"users": [{"id": "u-1"}]}, fail=("course_lesson_progress",))
+    out_class_only = asyncio.run(st.get_today_concurrent(lambda: db_class_only, "u-1", name="Minh", now=NOW))
+    assert out_class_only["state"] == "learning" and out_class_only["degraded"] == []
