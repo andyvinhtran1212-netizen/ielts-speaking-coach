@@ -40,7 +40,7 @@
 /* LIS-ANALYTICS-VN-DATE-1: "07/12" has no break point, so a 1fr track would
    grow to its 30px min-content and push 14 columns past a 390px screen. Tracks
    may shrink below the label; the label stays on one line and spills into the
-   gap (every other label is hidden at <=520px), clipped to the row. */
+   gap (every other label is hidden below 760px), clipped to the row. */
 .day-labels { overflow: hidden; }
 .day-labels div { min-width: 0; white-space: nowrap; }
 .recent-list { display: flex; flex-direction: column; gap: var(--av-space-2); margin: 0; padding: 0; list-style: none; }
