@@ -13,6 +13,9 @@ import {
   onlineGrantOutcome,
   productDefaults,
   validateOnlineGrant,
+  pendingGrant,
+  pendingGrantText,
+  reconcileGrant,
 } from '../lib/admin-online-grant-model.mjs';
 
 const UID = '10000000-0000-4000-8000-000000000001';
@@ -172,5 +175,28 @@ describe('onlineGrantErrorView', () => {
     assert.equal(cool.kind, 'cooloff');
     assert.equal(cool.canRetry, false);
     assert.equal(cool.message, 'Chờ 10 phút sau khi đổi mã.');
+  });
+});
+
+describe('a grant whose outcome is unknown', () => {
+  const ready = validateOnlineGrant(draft(), products, opts());
+  const held = [{ entitlement_id: 'e1', product_slug: 'ielts-65', state: 'active' }];
+
+  test('is held against how many entitlements of that course were active', () => {
+    assert.equal(pendingGrant(ready, []).baseline, 0);
+    assert.equal(pendingGrant(ready, held).baseline, 1);
+    assert.equal(pendingGrant(ready, held).ready.body.request_key, KEY);
+  });
+
+  test('a read with nothing new keeps it; one more active entitlement of that course clears it', () => {
+    const pending = pendingGrant(ready, []);
+    assert.equal(reconcileGrant(pending, []), 'pending');
+    assert.equal(reconcileGrant(pending, [{ entitlement_id: 'e9', product_slug: 'lop-toi', state: 'active' }]), 'pending');
+    assert.equal(reconcileGrant(pending, held), 'landed');
+    assert.equal(reconcileGrant(pendingGrant(ready, held), held), 'pending');
+  });
+
+  test('the tab notice names the course and the no-duplicate resend', () => {
+    assert.match(pendingGrantText(pendingGrant(ready, [])), /^Yêu cầu cấp “IELTS 6\.5” chưa rõ kết quả\. Bấm Cấp khoá online để gửi lại đúng yêu cầu đó \(không cấp trùng\)/);
   });
 });

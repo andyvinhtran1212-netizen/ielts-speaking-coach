@@ -61,3 +61,10 @@ export declare function onlineGrantOutcome(
   learnerName?: string,
 ): OnlineGrantOutcome;
 export declare function onlineGrantErrorView(caught: unknown): OnlineGrantErrorView;
+export type ReadyGrant = Extract<OnlineGrantCheck, { ok: true }>;
+export type PendingGrant = { ready: ReadyGrant; baseline: number };
+export declare const RESUMED_GRANT_COPY: string;
+export declare const DISCARD_GRANT_CONFIRM_LABEL: string;
+export declare function pendingGrant(ready: ReadyGrant, accessItems: AccessHoldingItem[] | null | undefined): PendingGrant;
+export declare function reconcileGrant(pending: PendingGrant | null | undefined, accessItems: AccessHoldingItem[] | null | undefined): 'landed' | 'pending';
+export declare function pendingGrantText(pending: PendingGrant | null | undefined): string;

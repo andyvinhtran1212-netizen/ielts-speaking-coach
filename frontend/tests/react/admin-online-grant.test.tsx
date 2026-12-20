@@ -197,19 +197,68 @@ describe('ADMIN-GRANT-ONLINE-COURSE-1 (D-382)', () => {
     expect(calls[0][1]).toMatchObject({ credits: 60, product_id: P_ONLINE });
     const firstKey = (calls[0][1] as { request_key: string }).request_key;
 
-    // Closing after a send reads access again before the button comes back; the next dialog has its own key.
+    // Closing while the outcome is unknown reads access again. That read still shows nothing new
+    // (the first write may not have committed yet), so the request is held: the button reopens
+    // it locked with the same key and body, never a new key.
+    const footerClose = (dialog: HTMLElement) =>
+      within(dialog).getAllByRole('button', { name: 'Đóng' }).find((b) => b.textContent === 'Đóng')!;
     const readsBefore = accessReads();
-    // The footer button (the dialog's × is also named Đóng).
-    fireEvent.click(within(f.dialog).getAllByRole('button', { name: 'Đóng' }).find((b) => b.textContent === 'Đóng')!);
+    fireEvent.click(footerClose(f.dialog));
     await waitFor(() => expect(accessReads()).toBeGreaterThan(readsBefore));
+    const section = await screen.findByRole('region', { name: 'Cấp khoá' });
+    expect((await within(section).findByText(/Yêu cầu cấp “IELTS 6\.5” chưa rõ kết quả/)).textContent)
+      .toContain('không cấp trùng');
     const g = await openGrant();
-    expect(g.reason.value).toBe('');
-    expect(g.reason.disabled).toBe(false);
-    await fillAndConfirm(g);
-    api.post.mockResolvedValueOnce({ status: 'granted', entitlement: { id: 'e-3' } });
-    fireEvent.click(within(g.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    expect(within(g.dialog).getByRole('alert').textContent)
+      .toBe('Yêu cầu cấp này đã gửi nhưng chưa rõ kết quả. Gửi lại dùng đúng mã yêu cầu cũ nên không cấp trùng.');
+    expect(g.course.value).toBe(P_ONLINE);
+    expect(g.credits.value).toBe('60');
+    expect(g.reason.value).toBe('Cấp bù khoá online');
+    for (const input of [g.course, g.days, g.credits, g.reason]) expect(input.disabled).toBe(true);
+    expect(within(g.dialog).queryByRole('button', { name: 'Tiếp tục' })).toBeNull();
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(within(g.dialog).getByRole('button', { name: 'Gửi lại' }));
     await waitFor(() => expect(grantCalls()).toHaveLength(4));
-    expect((grantCalls()[3][1] as { request_key: string }).request_key).not.toBe(firstKey);
+    expect(grantCalls()[3][1]).toEqual(calls[0][1]);
+
+    // Dropping the held request takes a deliberate tick; only then does a new dialog get a new key.
+    const drop = within(g.dialog).getByRole('button', { name: 'Bỏ yêu cầu này' }) as HTMLButtonElement;
+    expect(drop.disabled).toBe(true);
+    fireEvent.click(within(g.dialog).getByRole('checkbox'));
+    fireEvent.click(drop);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cấp khoá online' })).toBeNull());
+    const h = await openGrant();
+    expect(h.reason.value).toBe('');
+    expect(h.reason.disabled).toBe(false);
+    await fillAndConfirm(h);
+    api.post.mockResolvedValueOnce({ status: 'granted', entitlement: { id: 'e-3' } });
+    fireEvent.click(within(h.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(5));
+    expect((grantCalls()[4][1] as { request_key: string }).request_key).not.toBe(firstKey);
+  });
+
+  it('a held request clears once a read shows the new entitlement; the next dialog is new and warns of a second one', async () => {
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const f = await openGrant();
+    await fillAndConfirm(f);
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.click(within(f.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(within(f.dialog).getByRole('alert').textContent).toContain('Chưa rõ đã cấp hay chưa.'));
+    const firstKey = (grantCalls()[0][1] as { request_key: string }).request_key;
+    // The first write committed: the next read shows the course.
+    accessBody = { items: [heldOnline], events: [] };
+    fireEvent.click(within(f.dialog).getAllByRole('button', { name: 'Đóng' }).find((b) => b.textContent === 'Đóng')!);
+    const section = await screen.findByRole('region', { name: 'Cấp khoá' });
+    await within(section).findByRole('button', { name: 'Cấp khoá online' });
+    expect(within(section).queryByText(/chưa rõ kết quả/)).toBeNull();
+    const g = await openGrant();
+    expect(g.reason.disabled).toBe(false);
+    const confirm = await fillAndConfirm(g);
+    expect(confirm.textContent).toContain('Cấp tiếp thì sẽ có 2 quyền');
+    api.post.mockResolvedValueOnce({ status: 'granted', entitlement: { id: 'e-2' } });
+    fireEvent.click(within(g.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(2));
+    expect((grantCalls()[1][1] as { request_key: string }).request_key).not.toBe(firstKey);
   });
 
   it.each([
@@ -228,5 +277,10 @@ describe('ADMIN-GRANT-ONLINE-COURSE-1 (D-382)', () => {
     expect(f.reason.value).toBe('Chuyển khoản tay đơn AVER-0042');
     expect(within(f.dialog).queryByRole('button', { name: 'Gửi lại' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Cấp khoá online' })).toBeTruthy();
+    // A refusal granted nothing: the next dialog starts empty with its own key.
+    fireEvent.click(within(f.dialog).getAllByRole('button', { name: 'Đóng' }).find((b) => b.textContent === 'Đóng')!);
+    const g = await openGrant();
+    expect(g.reason.value).toBe('');
+    expect(g.reason.disabled).toBe(false);
   });
 });

@@ -10,11 +10,16 @@
 // dialog, let the caller read access again, and open a new one (new key).
 // MFA: window.api.post shows the shared step-up prompt and resends the same
 // body; when the prompt is not taken, the 403 is shown and Gửi lại resends.
+// Closing while the outcome is still unknown hands the request back to the
+// caller, which reopens it (same key, same body, locked) instead of a new key:
+// an access read that shows nothing new may have run before the write committed.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, Field, messageOf } from '@/components/admin-directory-ui';
 import { getCourseProducts, newRequestKey, postGrant } from '@/lib/admin-practice-grant-api';
 import {
   CREDIT_STEP_UP_THRESHOLD,
+  DISCARD_GRANT_CONFIRM_LABEL,
+  RESUMED_GRANT_COPY,
   grantableProducts,
   onlineGrantErrorView,
   onlineGrantOutcome,
@@ -26,31 +31,43 @@ import {
   type OnlineGrantCheck,
   type OnlineGrantDraft,
   type OnlineGrantErrorView,
+  type ReadyGrant,
 } from '@/lib/admin-online-grant-model.mjs';
 
-type Ready = Extract<OnlineGrantCheck, { ok: true }>;
+type Ready = ReadyGrant;
 
 type Props = {
   userId: string;
   learnerName: string;
   /** The learner's G04 access rows, read just before the button was offered. */
   accessItems: AccessHoldingItem[];
-  /** `sent` is true once a request went out: the caller reads access again before reopening. */
-  onClose: (sent: boolean) => void;
+  /** A request sent earlier whose outcome is still unknown: reopened locked, same key and body. */
+  resume?: Ready | null;
+  /**
+   * `sent` is true once a request went out: the caller reads access again
+   * before reopening. `unresolved` is that request while its outcome is unknown.
+   */
+  onClose: (sent: boolean, unresolved: Ready | null) => void;
+  /** The admin checked and drops a resumed request, to open a new one. */
+  onDiscard?: () => void;
   /** Called after the server confirmed the grant (or its replay). */
   onGranted: (text: string) => Promise<void> | void;
 };
 
-export function OnlineGrantForm({ userId, learnerName, accessItems, onClose, onGranted }: Props) {
-  // One key for this dialog, kept across Gửi lại and the MFA step-up.
-  const [requestKey] = useState(() => newRequestKey());
+export function OnlineGrantForm({ userId, learnerName, accessItems, resume = null, onClose, onDiscard, onGranted }: Props) {
+  // One key for this dialog, kept across Gửi lại and the MFA step-up (or the resumed request's key).
+  const [requestKey] = useState(() => resume?.body.request_key ?? newRequestKey());
   const [products, setProducts] = useState<GrantableProduct[] | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [draft, setDraft] = useState<OnlineGrantDraft>({ productId: '', days: '', credits: '', reason: '' });
+  const [draft, setDraft] = useState<OnlineGrantDraft>(() => (resume
+    ? { productId: resume.product.id, days: String(resume.body.days), credits: String(resume.body.credits), reason: resume.body.reason }
+    : { productId: '', days: '', credits: '', reason: '' }));
   const [inputError, setInputError] = useState('');
-  const [ready, setReady] = useState<Ready | null>(null);
-  const [sent, setSent] = useState(false);
-  const [failure, setFailure] = useState<OnlineGrantErrorView | null>(null);
+  const [ready, setReady] = useState<Ready | null>(resume);
+  const [sent, setSent] = useState(Boolean(resume));
+  const [failure, setFailure] = useState<OnlineGrantErrorView | null>(
+    resume ? { kind: 'uncertain', canRetry: true, message: RESUMED_GRANT_COPY } : null);
+  const [discardChecked, setDiscardChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
 
@@ -105,7 +122,7 @@ export function OnlineGrantForm({ userId, learnerName, accessItems, onClose, onG
         return;
       }
       await onGranted(outcome.text);
-      if (mounted.current) onClose(true);
+      if (mounted.current) onClose(true, null);
     } catch (caught) {
       if (mounted.current) setFailure(onlineGrantErrorView(caught));
     } finally {
@@ -113,7 +130,8 @@ export function OnlineGrantForm({ userId, learnerName, accessItems, onClose, onG
     }
   };
 
-  const close = () => { if (!busy) onClose(sent); };
+  // Still unknown (lost answer, 5xx, MFA not done): hand the request back to be resumed.
+  const close = () => { if (!busy) onClose(sent, sent && ready && failure?.canRetry ? ready : null); };
 
   return (
     <Dialog
@@ -169,6 +187,15 @@ export function OnlineGrantForm({ userId, learnerName, accessItems, onClose, onG
         </div>
       ) : null}
       {failure ? <p className="acd-banner is-error" role="alert">{failure.message}</p> : null}
+      {resume && onDiscard && !busy ? (
+        <div className="la-note">
+          <label>
+            <input type="checkbox" checked={discardChecked} onChange={(e) => setDiscardChecked(e.target.checked)} />{' '}
+            {DISCARD_GRANT_CONFIRM_LABEL}
+          </label>{' '}
+          <button className="adm-btn-secondary" type="button" disabled={!discardChecked} onClick={onDiscard}>Bỏ yêu cầu này</button>
+        </div>
+      ) : null}
     </Dialog>
   );
 }

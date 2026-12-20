@@ -28,6 +28,7 @@ import {
   unconfirmedExtendText,
   type UnconfirmedExtend,
 } from '@/lib/admin-extend-rule-model.mjs';
+import { pendingGrant, pendingGrantText, reconcileGrant, type PendingGrant } from '@/lib/admin-online-grant-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -111,6 +112,10 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   // ADMIN-GRANT-ONLINE-COURSE-1 (D-382): the raw rows, to warn before a second grant of the same course.
   const [accessItems, setAccessItems] = useState<AccessItemWire[]>([]);
   const [granting, setGranting] = useState<string | null>(null);
+  // A grant whose outcome is unknown, for this learner: reopened with the same
+  // key until a read shows one more active entitlement of that course.
+  const [grantHeld, setGrantHeld] = useState<{ userId: string; pending: PendingGrant } | null>(null);
+  const heldGrant = grantHeld && grantHeld.userId === userId ? grantHeld.pending : null;
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
   // (CR 7102582818): another learner closes them, and a late answer is ignored.
@@ -137,7 +142,9 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         const nextEvents = Array.isArray(out.events) ? out.events : [];
         const nextEntitlements = actionableEntitlements(out.items);
         setEvents(nextEvents);
-        setAccessItems(Array.isArray(out.items) ? out.items : []);
+        const nextItems = Array.isArray(out.items) ? out.items : [];
+        setAccessItems(nextItems);
+        setGrantHeld((g) => (g && g.userId === userId && reconcileGrant(g.pending, nextItems) === 'pending' ? g : null));
         setEntitlements(nextEntitlements);
         setUnconfirmed((u) => {
           if (!u || u.userId !== userId) return null;
@@ -219,8 +226,15 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
         {!userId ? <p className="la-note">Người này chưa có tài khoản đăng nhập nên chưa cấp khoá được.</p>
           : entitlements === null ? (accessError ? null : <p className="la-note" role="status">Đang đọc quyền học…</p>)
             : (
-              <button type="button" className="adm-btn-secondary" disabled={busy}
-                onClick={() => setGranting(userId)}>Cấp khoá online</button>
+              <>
+                <button type="button" className="adm-btn-secondary" disabled={busy}
+                  onClick={() => setGranting(userId)}>Cấp khoá online</button>
+                {heldGrant ? (
+                  <p className="la-warning" role="status">{pendingGrantText(heldGrant)}{' '}
+                    <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
+                  </p>
+                ) : null}
+              </>
             )}
       </section>
 
@@ -331,8 +345,20 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           userId={granting}
           learnerName={name}
           accessItems={accessItems}
-          onClose={(sent) => {
+          resume={heldGrant?.ready ?? null}
+          onDiscard={() => {
+            setGrantHeld(null);
             setGranting(null);
+            if (mounted.current) setAccessTick((n) => n + 1);
+          }}
+          onClose={(sent, unresolved) => {
+            setGranting(null);
+            if (userRef.current === granting) {
+              setGrantHeld(unresolved
+                ? { userId: granting, pending: heldGrant && heldGrant.ready.body.request_key === unresolved.body.request_key
+                  ? heldGrant : pendingGrant(unresolved, accessItems) }
+                : null);
+            }
             // A request went out (granted, refused or lost): read access again
             // before the button is offered for a new dialog and a new key.
             if (sent && mounted.current && userRef.current === granting) setAccessTick((n) => n + 1);
