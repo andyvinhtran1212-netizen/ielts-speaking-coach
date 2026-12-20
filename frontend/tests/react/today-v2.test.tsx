@@ -265,6 +265,24 @@ it('three banners: out of credits, expiring, expired (FR-029)', async () => {
   }
 });
 
+it('D-325: the out-of-credits banner keeps its words and links to /account', async () => {
+  mount(payload({ banner: 'out_of_credits' }));
+  expect(await screen.findByText('Bạn đã dùng hết lượt chấm AI.')).toBeTruthy();
+  const body = document.body.textContent ?? '';
+  expect(body).toContain('Bài Writing và Speaking mới chưa được chấm cho tới khi có thêm lượt.');
+  expect(body).toContain('Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.');
+  expect(screen.getByRole('link', { name: 'Xem khoá học và lượt AI' }).getAttribute('href')).toBe('/account');
+});
+
+it('D-325: the expiring and expired banners get no /account credits link', async () => {
+  for (const banner of ['expiring', 'expired'] as const) {
+    const view = mount(payload({ banner }));
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: 'Xem khoá học và lượt AI' })).toBeNull();
+    view.unmount();
+  }
+});
+
 it('TODAY-ACCESS-RENEW-1: expiring & expired banners show course title, VN dd/mm date, +N courses, and Đăng ký lại CTA', async () => {
   // 1) Expiring banner with 17:30Z (-> 29/11 VN next day), backend days_left, soonest course + "và 1 khoá khác", and renew link.
   const expiringView = mount(payload({
