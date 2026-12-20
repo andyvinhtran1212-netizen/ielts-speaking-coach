@@ -427,6 +427,7 @@ export function ExamRoomShell(props: ExamRoomShellProps) {
           ? (
             <OutcomePanel
               outcome={outcome}
+              outcomeMessage={submit?.outcomeMessage}
               timeUp={timeUp}
               savedUpTo={submit?.savedUpTo}
               closedAt={submit?.closedAt}

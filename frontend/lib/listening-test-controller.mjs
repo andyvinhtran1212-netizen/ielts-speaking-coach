@@ -511,7 +511,35 @@ export function listeningAudioPolicy(test, context = {}) {
 }
 
 export const LISTENING_SUBMIT_AUTO_RETRIES = 3;
-export const LISTENING_ABANDONED_MESSAGE = 'This attempt was abandoned and was not submitted.';
+export const LISTENING_ABANDONED_MESSAGE =
+  'Lượt làm này đã bị huỷ nên không nộp được. Hãy mở lại bài để làm lượt mới.';
+
+/**
+ * Fixed learner-facing Vietnamese copy for terminal/manual Listening submit
+ * failures so raw backend details (such as English Black Eye errors) are never
+ * shown directly.
+ *
+ * @param {unknown} status
+ * @returns {string}
+ */
+export function listeningSubmitCopy(status) {
+  const code = typeof status === 'number' || (typeof status === 'string' && status.trim() !== '')
+    ? Number(status)
+    : NaN;
+  if (code === 410) {
+    return 'Lượt làm này đã quá 24 giờ nên không nộp được nữa (mã 410). Hãy mở lại bài để làm lượt mới.';
+  }
+  if (code === 404) {
+    return 'Không tìm thấy lượt làm này trên máy chủ (mã 404). Hãy mở lại bài từ danh sách.';
+  }
+  if (code === 403) {
+    return 'Bạn không còn quyền nộp bài này, ví dụ lớp đã lưu trữ (mã 403). Hãy hỏi giáo viên.';
+  }
+  if (Number.isInteger(code) && code >= 400 && code <= 499) {
+    return `Máy chủ chưa nhận bài nộp (mã ${code}). Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.`;
+  }
+  return 'Máy chủ chưa nhận bài nộp. Hãy bấm Thử lại; nếu vẫn lỗi, chụp màn hình gửi giáo viên.';
+}
 
 /**
  * EXAMLISTENT-0070 FR-010: submit state (EXAMROOM-0066 FR-034) derived from
@@ -531,7 +559,7 @@ export const LISTENING_ABANDONED_MESSAGE = 'This attempt was abandoned and was n
  *
  * Listening never closes an attempt on a timer, so 'closed_unconfirmed' and
  * 'expired_unsubmitted' are never returned; a 24 h resume expiry (HTTP 410
- * from `require_resume_active`) is 'expired' with the server message.
+ * from `require_resume_active`) is 'expired' with fixed Vietnamese copy.
  *
  * @param {{
  *   attemptId: string,
@@ -563,10 +591,16 @@ export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, rer
     if (reread.status === 'in_progress') {
       // 409: a save landed after the server read the answers; submit again.
       if (status === 409) return submitState('idle', 'resubmit');
-      if (status === 422) return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
+      if (status === 422) {
+        return submitState('unconfirmed_manual', 'manual', {
+          message: listeningSubmitCopy(hasStatus ? status : undefined),
+        });
+      }
       // A lost or failed submit on an open attempt keeps retrying below.
     } else {
-      return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
+      return submitState('unconfirmed_manual', 'manual', {
+        message: listeningSubmitCopy(hasStatus ? status : undefined),
+      });
     }
   }
 
@@ -586,7 +620,9 @@ export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, rer
 
   // Already submitted (422 replay) or changed under us (409): read the truth.
   if (hasStatus && (status === 409 || status === 422) && !reread) return submitState('unconfirmed', 'reread');
-  if (status === 410) return submitState('expired', 'back', { message: errorMessage(error) });
+  if (status === 410) {
+    return submitState('expired', 'back', { message: listeningSubmitCopy(410) });
+  }
   // Wait for the `online` event only while offline: a POST cut off on a live
   // connection may never see one (CR #2557), so it backs off and re-reads.
   if (!hasStatus || online === false) return transient(autoRetries, online === false ? 'online' : null);
@@ -595,7 +631,9 @@ export function listeningSubmitOutcome({ attemptId, sittingId, reply, error, rer
   if (status === 401) return submitState('unconfirmed_manual', 'manual', { waitFor: 'signin' });
   if ([408, 425, 429].includes(status) || status >= 500) return transient(autoRetries, null);
   // Any other refusal is deterministic: no automatic retry, no full-page error.
-  return submitState('unconfirmed_manual', 'manual', { message: errorMessage(error) });
+  return submitState('unconfirmed_manual', 'manual', {
+    message: listeningSubmitCopy(hasStatus ? status : undefined),
+  });
 }
 
 function transient(autoRetries, waitFor) {
@@ -609,13 +647,6 @@ function submitState(outcome, next, extra = {}) {
   return Object.freeze({
     outcome, next, waitFor: null, message: null, sealed: false, clearLocalCopy: false, ...extra,
   });
-}
-
-function errorMessage(error) {
-  const detail = error?.detail;
-  if (typeof detail === 'string' && detail.trim()) return detail;
-  if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message;
-  return typeof error?.message === 'string' && error.message.trim() ? error.message : null;
 }
 
 export const LISTENING_NOTHING_SAVED_AFTER_MS = 45000;
