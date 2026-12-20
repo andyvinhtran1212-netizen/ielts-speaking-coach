@@ -145,7 +145,7 @@ await page.getByRole('button', { name: 'Tạo bản ghép và đặt hiện hàn
 await page.getByText('Đã tạo bản ghép và xác nhận phiên bản hiện hành từ dữ liệu canonical.', { exact: true }).waitFor({ state: 'visible' });
 const readsAfterCompose = requests.filter((item) => item.method === 'GET' && item.path.endsWith('/versions')).length;
 check('POST body giữ nguyên whole-criterion picks và base', JSON.stringify(composeBodies[0]) === JSON.stringify({
-  base_version: 1, mainCriterion: 2, coherenceCohesion: 2, lexicalResource: 2, grammaticalRange: 1,
+  base_version: 1, mainCriterion: 2, coherenceCohesion: 2, lexicalResource: 2, grammaticalRange: 1, expected_current_version: 2,
 }));
 check('mutation thành công reload canonical đúng một lần', composeBodies.length === 1 && readsAfterCompose === readsBeforeCompose + 1);
 check('readback hiển thị bản ghép hiện hành', await page.getByRole('columnheader', { name: 'v3 · Bản ghép' }).count() === 1);

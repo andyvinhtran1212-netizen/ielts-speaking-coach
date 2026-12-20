@@ -91,7 +91,7 @@ it.each([undefined, false, 'true', 1])('missing/false/nonboolean flag %j sends n
   await startChrome();
   await profile({ id: 'u1', vocab_bank_enabled: flag });
   render(tree());
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   expect(pendingCalls()).toHaveLength(0);
   expect(document.querySelector('[data-pending-panel]')).toBeNull();
   expect(meCalls()).toHaveLength(1);
@@ -101,7 +101,7 @@ it('does not accept an enabled profile belonging to another account', async () =
   await startChrome();
   await profile({ id: 'u2', vocab_bank_enabled: true });
   render(tree());
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   expect(pendingCalls()).toHaveLength(0);
   expect(document.querySelector('[data-pending-panel]')).toBeNull();
 });
@@ -114,7 +114,7 @@ it.each(['chrome-first', 'result-first'])('true shows the panel using one shell 
     view = render(tree());
   } else {
     view = render(tree());
-    await screen.findByText('Overall Band Score');
+    await screen.findByText('Band tổng quan');
     expect(pendingCalls()).toHaveLength(0);
     expect(meCalls()).toHaveLength(0);
     await startChrome();
@@ -141,7 +141,7 @@ it('true plus initial pending 403 hides quietly without toast or application con
   await startChrome();
   await profile({ id: 'u1', vocab_bank_enabled: true });
   render(tree());
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   await vi.waitFor(() => expect(pendingCalls()).toHaveLength(1));
   expect(document.querySelector('[data-pending-panel]')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
@@ -163,7 +163,7 @@ it.each(['switch', 'logout'])('clears the visible panel and retained profile on 
   expect(document.querySelector('[data-pending-panel]')).toBeNull();
   expect(getAuthMeProfile('u1')).toBeNull();
   await act(async () => { account = 'u1'; notifyAuth('SIGNED_IN', authSession()); });
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   expect(pendingCalls()).toHaveLength(1);
   expect(meCalls()).toHaveLength(1);
 });
@@ -172,7 +172,7 @@ it.each(['switch', 'logout'])('ignores an old profile completing after %s', asyn
   const { getAuthMeProfile } = await import('@/lib/auth/auth-me-single-flight.mjs');
   await startChrome();
   render(tree());
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   await act(async () => {
     account = event === 'switch' ? 'u2' : '';
     if (!account) document.dispatchEvent(new CustomEvent('av-chrome-signing-out'));

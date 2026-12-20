@@ -10,6 +10,7 @@ import {
   splitListeningCardScore,
 } from '@/lib/listening-card-facts.mjs';
 import { listeningResumeCardCopy } from '@/lib/listening-resume-card.mjs';
+import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { ListeningTestsShell } from './page-shell';
@@ -55,7 +56,7 @@ interface ListeningTest {
 type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; tests: ListeningTest[] }
-  | { status: 'error'; message: string };
+  | { status: 'error' };
 
 function textValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -143,6 +144,10 @@ export function ListeningTestsBehavior() {
 function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   const [filter, setFilter] = useState<'all' | 'new' | 'done'>('all');
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  // D-328: say on the card, before the click, that a full test needs a wider
+  // screen (PHONEGATE-0081). Measured once for the whole list; no analytics.
+  const needsWiderScreen = useFullTestGate().decision === 'blocked';
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     if (!accountKey) {
@@ -160,7 +165,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
         'window.api (listening full tests)',
       );
       if (!ready || disposed) {
-        if (!disposed) setState({ status: 'error', message: 'Không tải được danh sách bài thi.' });
+        if (!disposed) setState({ status: 'error' });
         return;
       }
 
@@ -170,7 +175,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
         setState({ status: 'ready', tests: normalizeTests(items) });
       } catch (caught: unknown) {
         if (disposed || (caught instanceof DOMException && caught.name === 'AbortError')) return;
-        setState({ status: 'error', message: 'Không tải được danh sách bài thi.' });
+        // The learner sees one fixed sentence; technical detail stays in the console.
+        console.warn('[listening full tests] list load failed', caught);
+        setState({ status: 'error' });
       }
     })();
 
@@ -178,7 +185,7 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
       disposed = true;
       controller.abort();
     };
-  }, [accountKey]);
+  }, [accountKey, retryToken]);
 
   const tests = state.status === 'ready' ? state.tests : [];
   const filteredTests = tests.filter((test) => {
@@ -192,10 +199,13 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
   return (
     <ListeningTestsShell totalCount={totalCount}>
       {state.status === 'loading' ? (
-        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách tests…</div>
+        <div className="empty-state" id="state-loading" role="status">Đang tải danh sách Full test…</div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="error-banner" id="state-error" role="alert">{state.message}</div>
+        <div className="error-banner" id="state-error" role="alert">
+          Không tải được danh sách Full test. Vui lòng thử lại.{' '}
+          <button type="button" onClick={() => setRetryToken((value) => value + 1)}>Thử lại</button>
+        </div>
       ) : null}
       {state.status === 'ready' && !tests.length ? (
         <div className="empty-state" id="state-empty" role="status">
@@ -277,6 +287,9 @@ function ListeningTestsLibrary({ accountKey }: { accountKey: string | null }) {
                       </span>
                     ) : null}
                     {cardCopy.resumeHint ? <span>{cardCopy.resumeHint}</span> : null}
+                    {needsWiderScreen && !resumable ? (
+                      <span className="lt-card-device">Cần máy tính hoặc máy tính bảng xoay ngang</span>
+                    ) : null}
                     {test.submittedAttemptCount > 0 ? (
                       <span><strong>{test.submittedAttemptCount}</strong> lượt làm</span>
                     ) : !cardCopy.resumeHint ? (

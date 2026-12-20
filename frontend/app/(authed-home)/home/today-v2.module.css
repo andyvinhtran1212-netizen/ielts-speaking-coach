@@ -140,4 +140,16 @@
     align-items: flex-start;
     flex-direction: column;
   }
+
+  /* Mục 354 (D-374): on a phone a long title shows two lines then "…"
+     instead of one cut line. ≥768 keeps the one-line rule above. */
+  .itemTitle {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
 }

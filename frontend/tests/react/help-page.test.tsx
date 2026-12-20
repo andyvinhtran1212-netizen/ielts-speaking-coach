@@ -42,7 +42,7 @@ describe('/help', () => {
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'email' } });
     const profile = screen.getByRole('link', { name: 'Mở Hồ sơ' });
     expect(profile.getAttribute('href')).toBe('/profile');
-    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'vietqr' } });
+    fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'sao chép' } });
     const item = screen.getByRole('button', { name: /Đăng ký khoá online thế nào\?/ }).closest('li')!;
     expect(within(item).queryByRole('link')).toBeNull();
   });
@@ -68,5 +68,21 @@ describe('/help', () => {
     fireEvent.change(screen.getByLabelText('Tìm trong Trợ giúp'), { target: { value: 'câu hỏi khác' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi câu hỏi này' }));
     expect(body.value).toBe('câu hỏi khác');
+  });
+
+  it('shows the three buyer rules; extension links to /contact, course change to the Terms refund article (HELP-BUYER-RULES-COPY-1)', () => {
+    render(<HelpPage />);
+    const pause = screen.getByRole('button', { name: /Bận việc, có tạm dừng khoá được không\?/ });
+    expect(screen.getByRole('button', { name: /Muốn đổi sang khoá khác thì làm thế nào\?/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Cho người khác dùng khoá của tôi được không\?/ })).toBeTruthy();
+    fireEvent.click(pause);
+    expect(pause.getAttribute('aria-expanded')).toBe('true');
+    const item = pause.closest('li')!;
+    expect(within(item).getByText(/mỗi khoá được gia hạn một lần, tối đa 14 ngày\./)).toBeTruthy();
+    expect(within(item).getByRole('link', { name: 'Liên hệ' }).getAttribute('href')).toBe('/contact');
+    const change = screen.getByRole('button', { name: /Muốn đổi sang khoá khác thì làm thế nào\?/ });
+    fireEvent.click(change);
+    expect(within(change.closest('li')!).getByRole('link', { name: 'Điều khoản hoàn tiền' }).getAttribute('href'))
+      .toBe('/terms#hoan-tien');
   });
 });

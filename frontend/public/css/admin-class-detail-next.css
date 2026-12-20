@@ -28,6 +28,14 @@
 .acx-meta { margin-top: var(--av-space-3); display: flex; align-items: center; flex-wrap: wrap; gap: var(--av-space-2); }
 .acx-meta code { padding: 3px 7px; border: 1px solid var(--av-border-default); border-radius: var(--av-radius-sm); background: var(--av-surface-sunken); color: var(--av-text-secondary); font-family: var(--av-font-mono); font-size: var(--av-fs-xs); }
 .acx-hero-actions { flex: 0 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--av-space-2); }
+.acx-hero-grant-note { flex-basis: 100%; color: var(--av-text-secondary); font-size: var(--av-fs-xs); text-align: right; }
+.acx-grant-extra-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--av-space-2); }
+.acx-grant-extra-fieldset > legend { margin-bottom: var(--av-space-1); padding: 0; color: var(--av-text-secondary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); letter-spacing: var(--av-tracking-wide); text-transform: uppercase; }
+.acx-grant-extra-radio, .acx-grant-extra-member { display: flex; align-items: center; gap: var(--av-space-2); font-size: var(--av-fs-sm); cursor: pointer; }
+.acd-field .acx-grant-extra-radio input, .acd-field .acx-grant-extra-member input, .acx-grant-extra-radio input, .acx-grant-extra-member input { width: auto; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; flex: 0 0 auto; accent-color: var(--av-primary); }
+.acx-grant-extra-member.is-disabled { color: var(--av-text-secondary); cursor: not-allowed; }
+.acx-grant-extra-members { max-height: 220px; overflow-y: auto; padding: var(--av-space-2) var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); display: flex; flex-direction: column; gap: var(--av-space-2); }
+.acx-grant-extra-confirm { margin: 0; }
 
 .acx-section-nav {
   display: grid;
@@ -102,6 +110,12 @@
 .acx-lesson-summary { padding: var(--av-space-3) var(--av-space-4); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-sunken); display: flex; align-items: center; gap: var(--av-space-4); }
 .acx-lesson-summary strong { color: var(--av-text-primary); }
 .acx-lesson-summary span { padding-left: var(--av-space-4); border-left: 1px solid var(--av-border-default); color: var(--av-text-secondary); font-size: var(--av-fs-sm); }
+.acx-reminder-bar { flex-wrap: wrap; justify-content: space-between; }
+.acx-reminder-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--av-space-3); }
+.acx-reminder-fallback { align-items: stretch; text-align: left; gap: var(--av-space-2); }
+.acx-reminder-textarea { width: 100%; padding: var(--av-space-3); border: 1px solid var(--av-border-default); border-radius: var(--av-radius-md); background: var(--av-surface-card); color: var(--av-text-primary); font: inherit; }
+.acx-reminder-textarea:focus-visible { outline: 2px solid var(--av-primary); outline-offset: 1px; }
+.acx-reminder-fallback-actions { display: flex; justify-content: flex-end; }
 .acx-lessons { min-width: 0; display: flex; flex-direction: column; }
 .acx-lesson { min-width: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--av-space-4); }
 .acx-lesson-marker { position: relative; padding-top: calc(var(--av-space-4) + var(--av-space-1)); color: var(--av-primary); font-size: var(--av-fs-xs); font-weight: var(--av-fw-semibold); text-align: right; }
