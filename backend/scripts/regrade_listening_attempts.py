@@ -103,6 +103,10 @@ def main() -> int:
     g.add_argument("--attempt", help="một attempt_id cụ thể")
     ap.add_argument("--commit", action="store_true",
                     help="ghi thật (mặc định chỉ xem thử)")
+    ap.add_argument("--number-forms", action="store_true",
+                    help="D-368: chấm bằng luật số mới (\"fifteen\" = \"15\"). "
+                         "Mặc định luật cũ; chấm lại lượt cũ bằng luật mới "
+                         "chỉ khi Andy duyệt riêng")
     args = ap.parse_args()
 
     if args.attempt:
@@ -132,7 +136,8 @@ def main() -> int:
         tid = a["test_id"]
         if tid not in keys:
             keys[tid] = _answer_key(tid)
-        res = grader.grade_attempt(a.get("answers") or [], keys[tid])
+        res = grader.grade_attempt(a.get("answers") or [], keys[tid],
+                                   number_forms=args.number_forms)
         old_s, new_s = a.get("score"), res["score"]
         old_b, new_b = a.get("band_estimate"), res["band_estimate"]
         rows.append((a["id"], a["user_id"], old_s, new_s, old_b, new_b))
