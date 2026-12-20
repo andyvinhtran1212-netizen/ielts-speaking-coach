@@ -1082,9 +1082,13 @@ def _guard_feature_removal(product_id: str, row: dict) -> None:
     removed = set(current.get("features") or ()) - set(row["features"] or ())
     if not removed:
         return
-    open_orders, learners = _product_counts([product_id]).get(product_id, (0, 0))
-    if open_orders or learners:
-        raise _feature_in_use(learners, open_orders)
+    # Count by the id the database returned, as the list does
+    # (``_product_views``): the path's id may be spelled differently (case)
+    # from the keys ``_product_counts`` builds from rows, and a missed key
+    # would read as zero and let a sold skill go.
+    view = _product_views([current])[0]
+    if view["open_orders"] or view["active_learners"]:
+        raise _feature_in_use(view["active_learners"], view["open_orders"])
 
 
 def update_product(product_id: str, row: dict) -> dict:

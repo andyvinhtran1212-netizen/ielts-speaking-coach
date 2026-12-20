@@ -15,6 +15,7 @@ import main
 from routers import admin_commerce, me_access
 from services import entitlements as ent
 from services import retention_policy, staff_guard
+from tests import _commerce_fake_db
 from tests._commerce_fake_db import FakeDB
 
 AUTH = {"Authorization": "Bearer admin"}
@@ -597,3 +598,37 @@ def test_an_archived_product_answers_product_archived_before_the_skill_guard(cli
     res = _patch_features(client, ["writing"])
     assert res.status_code == 409 and res.json()["detail"]["error_code"] == "product_archived"
     assert _updates(db) == []
+
+
+def _uuid_like_postgres(monkeypatch):
+    """Postgres compares ``uuid`` by value, so an upper-case id in the path
+    still finds the row and the rows come back lower case. Make the fake do
+    the same for this test."""
+    def norm(v):
+        return v.lower() if isinstance(v, str) else v
+
+    def eq(self, column, value):
+        self._filters.append(lambda r: norm(r.get(column)) == norm(value))
+        return self
+
+    def in_(self, column, values):
+        values = [norm(v) for v in values]
+        self._filters.append(lambda r: norm(r.get(column)) in values)
+        return self
+
+    monkeypatch.setattr(_commerce_fake_db._Query, "eq", eq)
+    monkeypatch.setattr(_commerce_fake_db._Query, "in_", in_)
+
+
+def test_the_guard_counts_by_the_stored_id_not_the_path_spelling(client, world, monkeypatch):
+    _uuid_like_postgres(monkeypatch)
+    db = _feature_world(world, ents=[_ent()], orders=[ORDER])
+    lower = client.get("/admin/course-products", headers=AUTH).json()
+    row = next(p for p in lower["items"] if p["id"] == PID)
+    assert (row["active_learners"], row["open_orders"]) == (1, 1)
+    db.calls.clear()
+    res = client.patch(f"/admin/course-products/{PID.upper()}", headers=AUTH, json={"features": ["writing"]})
+    assert res.status_code == 409, res.text
+    assert res.json()["detail"]["message"].startswith("Khoá đang có 1 học viên và 1 đơn đang mở")
+    assert _updates(db) == []
+    assert db.tables["course_products"][0]["features"] == ["speaking", "writing"]
