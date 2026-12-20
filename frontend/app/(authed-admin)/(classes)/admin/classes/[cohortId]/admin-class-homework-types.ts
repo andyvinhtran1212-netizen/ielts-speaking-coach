@@ -6,6 +6,7 @@ export type AssignmentProgress = {
   late: number;
   missing: number;
   no_account: number;
+  left: number;
 };
 
 export type ClassAssignment = {
@@ -26,6 +27,7 @@ export type ClassAssignment = {
 export type AssignmentPayload = {
   assignments: ClassAssignment[];
   reconcile_failed: boolean;
+  degraded?: string[];
 };
 
 export type CatalogOption = Partial<Pick<components['schemas']['CatalogEntry'],
