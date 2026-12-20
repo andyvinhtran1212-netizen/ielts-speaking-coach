@@ -67,6 +67,7 @@ import {
 import { useReviewVocabBank, type ReviewVocabBankController } from '@/lib/use-review-vocab-bank';
 import { ReviewVocabSaveButton } from '@/components/review-vocab-save';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { postBrowserJsonAtWith } from '@/lib/browser-api';
 
 type Phase = 'loading' | 'ready' | 'empty' | 'error';
 type Filter = 'wrong' | 'blank' | 'all' | 'correct';
@@ -240,6 +241,8 @@ function RetryForm({ qNum, onRecheck }: { qNum: number; onRecheck(answer: string
     {failed ? <p className="lr-retry__error" role="alert">Chưa kiểm tra được. Bấm "Kiểm tra" để gửi lại.</p> : null}
   </form>;
 }
+
+const LISTENING_RECHECK_CONTRACT = '/api/listening/tests/attempts/{attempt_id}/questions/{q_num}/recheck' as const;
 
 const RETRY_RESULT_COPY: Record<string, string> = {
   correct: 'Nghe lại: ✓ Đúng. Điểm bài làm không đổi.',
@@ -644,7 +647,8 @@ export function ListeningReviewWorkspace() {
     ownerKey: ownerKey || '',
   });
   const visibleItems = useMemo(() => (data?.review || []).filter((item: any) => listeningReviewMatchesFilter(item, filter)), [data, filter]);
-  const retryOffered = useMemo(() => listeningRetryOffered(data), [data]);
+  const retryAdminView = Boolean(params && (params.adminTestId || params.from === 'admin'));
+  const retryOffered = useMemo(() => listeningRetryOffered(data, { adminView: retryAdminView }), [data, retryAdminView]);
   const retrying = retryOffered && retryOn;
   const retryResults = useMemo(
     () => (retryStore.owner !== null && retryStore.owner === ownerKey ? retryStore.results : new Map<number, string>()),
@@ -656,8 +660,8 @@ export function ListeningReviewWorkspace() {
     const owner = ownerKey;
     let result: string | null;
     try {
-      const response = await window.api.postWith(listeningRecheckPath(data.attemptId, item.q_num),
-        { user_answer: answer }, undefined, { noRedirect: true });
+      const response = await postBrowserJsonAtWith(LISTENING_RECHECK_CONTRACT,
+        listeningRecheckPath(data.attemptId, item.q_num), { user_answer: answer }, { noRedirect: true });
       result = listeningRetryResult(response, null);
     } catch (caught) {
       result = listeningRetryResult(null, caught);

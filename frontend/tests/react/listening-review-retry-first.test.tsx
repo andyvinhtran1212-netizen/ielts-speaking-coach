@@ -169,6 +169,15 @@ describe('Listening review "Thử lại câu sai trước"', () => {
     expect(paletteButton(1).className).toContain('is-retry-pending');
   });
 
+  it('offers no toggle when an admin opens a learner attempt from the class console', async () => {
+    window.history.replaceState(null, '', '/listening/review?attempt_id=attempt-retry&from=admin');
+    const view = render(<ListeningReviewWorkspace />);
+    await waitFor(() => expect(card(view.container, 1)).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Thử lại câu sai trước' })).toBeNull();
+    expect(within(card(view.container, 1)).getByText('Đáp án:')).toBeTruthy();
+    expect(postWith).not.toHaveBeenCalled();
+  });
+
   it('offers no toggle on admin preview or a report-only attempt', async () => {
     install(buildPayload({ scoring_policy: 'report_only' }));
     const view = render(<ListeningReviewWorkspace />);

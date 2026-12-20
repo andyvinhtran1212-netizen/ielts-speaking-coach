@@ -13,8 +13,15 @@ export function listeningRetryCandidate(item) {
   return !listeningReviewIsChoiceShape(item);
 }
 
-/** The toggle exists only on a learner's own scored review with something to re-try. */
-export function listeningRetryOffered(data) {
+/**
+ * The toggle exists only on a learner's own scored review with something to
+ * re-try. The recheck route is owner-only, so an admin opening a learner's
+ * attempt from the class console (`from=admin`) gets no toggle.
+ * @param {any} data
+ * @param {{ adminView?: boolean }} [view]
+ */
+export function listeningRetryOffered(data, { adminView = false } = {}) {
+  if (adminView) return false;
   if (!data || data.preview || !data.attemptId) return false;
   if (data.scoringPolicy === 'report_only') return false;
   return (data.review || []).some(listeningRetryCandidate);

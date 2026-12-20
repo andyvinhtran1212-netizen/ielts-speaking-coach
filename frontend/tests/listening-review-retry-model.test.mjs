@@ -36,6 +36,8 @@ test('the toggle is hidden on preview, report-only, without an attempt or withou
   assert.equal(listeningRetryOffered({ ...data, attemptId: null }), false);
   assert.equal(listeningRetryOffered({ ...data, review: [right, mcq, selfCheck] }), false);
   assert.equal(listeningRetryOffered(null), false);
+  assert.equal(listeningRetryOffered(data, { adminView: true }), false);
+  assert.equal(listeningRetryOffered(data, { adminView: false }), true);
 });
 
 test('a candidate stays hidden until its one re-try; others never hide; off restores all', () => {
