@@ -12,6 +12,9 @@
 // request key, so when the outcome is unknown (network error, 5xx, no
 // confirmation) the dialog closes and the caller reads access again before the
 // dialog can open again; a 4xx refusal changed nothing and keeps the dialog.
+// That read cannot prove the lost try failed (it may still be committing), so
+// while the caller holds the entitlement as unconfirmed the dialog says so and
+// sends only after the admin ticks that they checked (no plain retry).
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, Field } from '@/components/admin-directory-ui';
 import {
@@ -20,7 +23,15 @@ import {
   validateExtend,
 } from '@/lib/admin-practice-grant-model.mjs';
 import { postEntitlementExtend } from '@/lib/admin-practice-grant-api';
-import { extendCreditNote, extendDefaultDays, extendRuleWarnings, type ExtendHistory } from '@/lib/admin-extend-rule-model.mjs';
+import {
+  UNCONFIRMED_CONFIRM_LABEL,
+  extendCreditNote,
+  extendDefaultDays,
+  extendRuleWarnings,
+  unconfirmedExtendText,
+  type ExtendHistory,
+  type UnconfirmedExtend,
+} from '@/lib/admin-extend-rule-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 
 /** A 4xx answer is a refusal the server made: nothing was extended. */
@@ -40,13 +51,15 @@ type Props = {
   history?: ExtendHistory | null;
   /** Credits carried over from an earlier course on this entitlement (keep their own expiry). */
   carryBalance?: number;
+  /** An earlier try on this entitlement whose outcome is still unknown. */
+  unconfirmed?: UnconfirmedExtend | null;
   onClose: () => void;
   /**
    * Called when the outcome is unknown (network error, 5xx, no confirmation):
    * the dialog closes and the caller reads access again before reopening.
    * Without it the error stays in the dialog as before.
    */
-  onUncertain?: (errorText: string) => Promise<void> | void;
+  onUncertain?: (errorText: string, days: number) => Promise<void> | void;
   /** Called after the server confirmed the extension; the caller refetches. */
   onExtended?: (bannerText: string) => Promise<void> | void;
 };
@@ -59,6 +72,7 @@ export function ExtendAccessForm({
   kind = null,
   history = null,
   carryBalance = 0,
+  unconfirmed = null,
   onClose,
   onUncertain,
   onExtended,
@@ -68,6 +82,8 @@ export function ExtendAccessForm({
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [checkedAgain, setCheckedAgain] = useState(false);
+  const mustConfirm = Boolean(unconfirmed) && !checkedAgain;
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -80,6 +96,7 @@ export function ExtendAccessForm({
   useEffect(() => {
     if (open) {
       setDays(String(defaultDays));
+      setCheckedAgain(false);
       setReason('');
       setError(null);
     }
@@ -89,7 +106,7 @@ export function ExtendAccessForm({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || mustConfirm) return;
     const check = validateExtend({ days, reason });
     if (!check.ok) {
       setError(check.error);
@@ -102,7 +119,7 @@ export function ExtendAccessForm({
       if (!out || out.status !== 'extended' || !out.entitlement) {
         const text = 'Chưa nhận được xác nhận gia hạn từ máy chủ. Tải lại trang để kiểm tra.';
         if (onUncertain) {
-          await onUncertain(text);
+          await onUncertain(text, check.body.days);
           if (mountedRef.current) onClose();
         } else if (mountedRef.current) {
           setError(text);
@@ -116,7 +133,7 @@ export function ExtendAccessForm({
       if (onUncertain && !refusedByServer(caught)) {
         // The request may have committed: read access again before any retry.
         const why = learnerErrorMessage(caught) ?? extendErrorText(caught);
-        await onUncertain(`Chưa rõ đã gia hạn ${courseTitle} hay chưa: ${why} Đã tải lại quyền học; xem số lần gia hạn trước khi thử lại.`);
+        await onUncertain(`Chưa rõ đã gia hạn ${courseTitle} hay chưa: ${why} Đã tải lại quyền học; xem số lần gia hạn trước khi thử lại.`, check.body.days);
         if (mountedRef.current) onClose();
       } else if (mountedRef.current) {
         setError(extendErrorText(caught));
@@ -136,13 +153,22 @@ export function ExtendAccessForm({
       actions={(
         <>
           <button className="adm-btn-secondary" type="button" disabled={busy} onClick={onClose}>Huỷ</button>
-          <button className="adm-btn-primary" type="submit" form="extend-access-form" disabled={busy}>
+          <button className="adm-btn-primary" type="submit" form="extend-access-form" disabled={busy || mustConfirm}>
             {busy ? 'Đang gia hạn…' : 'Gia hạn quyền'}
           </button>
         </>
       )}
     >
       <form id="extend-access-form" noValidate onSubmit={submit}>
+        {unconfirmed ? (
+          <div className="acd-banner is-warning" role="alert" aria-label="Lần gia hạn trước chưa rõ kết quả">
+            <p>{unconfirmedExtendText(unconfirmed)}</p>
+            <label>
+              <input type="checkbox" checked={checkedAgain} onChange={(e) => setCheckedAgain(e.target.checked)} />{' '}
+              {UNCONFIRMED_CONFIRM_LABEL}
+            </label>
+          </div>
+        ) : null}
         <Field label="Số ngày gia hạn" hint="Từ 1 đến 3.650 ngày.">
           <input
             inputMode="numeric"

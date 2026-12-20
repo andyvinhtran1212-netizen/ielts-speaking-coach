@@ -73,3 +73,37 @@ export function extendCreditNote(days, carryBalance) {
     : 'Lượt của khoá này được cộng thêm số ngày gia hạn';
   return Number(carryBalance) > 0 ? `${head}; lượt bảo lưu từ khoá trước giữ hạn cũ.` : `${head}.`;
 }
+
+/**
+ * An extension whose answer was lost (network error, 5xx, no confirmation).
+ * The extend route has no request key and a client timeout does not stop the
+ * write on the server, so a later access read that still shows the old state
+ * does not prove the first try failed. The entitlement stays "unconfirmed"
+ * until a read shows the write landed (one more extend event, or a new expiry).
+ */
+export function unconfirmedExtend({ entitlementId, days, history, expiresAt }) {
+  return {
+    entitlementId: String(entitlementId),
+    days: Number(days) || null,
+    count: Number(history?.count) || 0,
+    expiresAt: typeof expiresAt === 'string' ? expiresAt : null,
+  };
+}
+
+/** 'landed' once the access read shows the write; otherwise still 'unconfirmed'. */
+export function reconcileExtend(pending, { history, expiresAt }) {
+  if (!pending) return 'landed';
+  if ((Number(history?.count) || 0) > pending.count) return 'landed';
+  const now = typeof expiresAt === 'string' ? expiresAt : null;
+  if (now !== null && pending.expiresAt !== null && Date.parse(now) !== Date.parse(pending.expiresAt)) return 'landed';
+  return 'unconfirmed';
+}
+
+export const UNCONFIRMED_CONFIRM_LABEL = 'Tôi đã kiểm tra lại: lần trước chưa được ghi, vẫn gia hạn tiếp.';
+
+/** What the tab and the dialog say while an extension is unconfirmed. */
+export function unconfirmedExtendText(pending) {
+  const d = Number(pending?.days);
+  const what = Number.isFinite(d) && d >= 1 ? `Lần gia hạn ${d.toLocaleString('vi-VN')} ngày vừa gửi` : 'Lần gia hạn vừa gửi';
+  return `${what} chưa rõ kết quả: máy chủ có thể vẫn đang ghi, nên quyền học đọc lại chưa đổi không có nghĩa là chưa gia hạn. Bấm Kiểm tra lại sau ít phút; chỉ gia hạn lại khi chắc lần trước không được ghi.`;
+}

@@ -12,3 +12,13 @@ export declare function extendHistory(events: readonly ExtendEventWire[] | null 
 export declare function extendCountText(history: ExtendHistory | null | undefined): string | null;
 export declare function extendRuleWarnings(input: { kind: string | null | undefined; days: string | number; history: ExtendHistory | null | undefined }): string[];
 export declare function extendCreditNote(days: string | number, carryBalance: number | null | undefined): string;
+export type UnconfirmedExtend = { entitlementId: string; days: number | null; count: number; expiresAt: string | null };
+export declare const UNCONFIRMED_CONFIRM_LABEL: string;
+export declare function unconfirmedExtend(input: {
+  entitlementId: string; days: number | string | null; history: ExtendHistory | null | undefined; expiresAt: string | null | undefined;
+}): UnconfirmedExtend;
+export declare function reconcileExtend(
+  pending: UnconfirmedExtend | null | undefined,
+  now: { history: ExtendHistory | null | undefined; expiresAt: string | null | undefined },
+): 'landed' | 'unconfirmed';
+export declare function unconfirmedExtendText(pending: UnconfirmedExtend | null | undefined): string;
