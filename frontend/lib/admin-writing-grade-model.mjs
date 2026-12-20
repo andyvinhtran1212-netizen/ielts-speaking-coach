@@ -869,3 +869,87 @@ export function analysisEditorKind(sectionKey, value) {
   if (canEditAnalysisForm(sectionKey, value)) return 'form';
   return null;
 }
+
+// WR-GRADE-TAKEAWAYS-LINES-1 (item 287): Key takeaways as two plain text
+// boxes, one idea per line, instead of the raw JSON editor.
+const TAKEAWAY_LIST_KEYS = ['strengths', 'areasForImprovement'];
+
+function takeawayListEditable(list) {
+  if (list === undefined) return true;
+  return Array.isArray(list)
+    && list.every((item) => typeof item === 'string' && !/[\r\n]/.test(item));
+}
+
+/**
+ * True when the value can be shown as two line boxes and written back without
+ * loss. Anything else (a list that is not an array, a non-string item, the
+ * legacy `areas_for_improvement` key, an item holding a line break) opens the
+ * JSON editor directly. `null` shows two empty boxes.
+ */
+export function canEditTakeawayLines(value) {
+  if (value == null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.hasOwn(value, 'areas_for_improvement')) return false;
+  return TAKEAWAY_LIST_KEYS.every((key) => takeawayListEditable(value[key]));
+}
+
+function takeawayListText(list) {
+  return Array.isArray(list) ? list.map((item) => String(item)).join('\n') : '';
+}
+
+/** Box text for both lists: one item per line. */
+export function takeawaysToLines(value) {
+  const record = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return {
+    strengths: takeawayListText(record.strengths),
+    areas: takeawayListText(record.areasForImprovement),
+  };
+}
+
+function takeawayLinesToList(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Build the keyTakeaways object from the two boxes: split by line, trim, drop
+ * blank lines. Every other key in `original` is kept. A leading "- " or "• "
+ * is left as typed.
+ */
+export function linesToTakeaways(strengths, areas, original) {
+  const base = original && typeof original === 'object' && !Array.isArray(original) ? original : {};
+  return {
+    ...base,
+    strengths: takeawayLinesToList(strengths),
+    areasForImprovement: takeawayLinesToList(areas),
+  };
+}
+
+/**
+ * What to store when the boxes are saved. Text identical to what the boxes
+ * showed on open returns `original` itself (same reference, `null` stays
+ * `null`): blind grading restores the unredacted prose only when the saved
+ * object equals the redacted one, so an unedited save must not normalise it.
+ * When only one box changed, the other list is carried over untouched.
+ */
+export function applyTakeawayLines(original, lines) {
+  const initial = takeawaysToLines(original);
+  const strengthsEdited = lines.strengths !== initial.strengths;
+  const areasEdited = lines.areas !== initial.areas;
+  if (!strengthsEdited && !areasEdited) return original;
+  const next = linesToTakeaways(lines.strengths, lines.areas, original);
+  if (!strengthsEdited && Array.isArray(original?.strengths)) next.strengths = original.strengths;
+  if (!areasEdited && Array.isArray(original?.areasForImprovement)) next.areasForImprovement = original.areasForImprovement;
+  return next;
+}
+
+/** Which boxes were edited down to nothing (the learner will see no item). */
+export function takeawayLinesEmptied(original, lines) {
+  const initial = takeawaysToLines(original);
+  return {
+    strengths: lines.strengths !== initial.strengths && takeawayLinesToList(lines.strengths).length === 0,
+    areas: lines.areas !== initial.areas && takeawayLinesToList(lines.areas).length === 0,
+  };
+}
