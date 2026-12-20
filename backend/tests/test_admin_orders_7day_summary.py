@@ -295,9 +295,9 @@ def test_window_summary_vn_bounds_funnel_wait_learning_and_hide_test():
     # Block 1: by_course excludes o-before (23:30 VN Dec 14) and o-test.
     assert summary["by_course_error"] is False
     assert summary["by_course"] == [
-        {"product_title": "Course A", "count": 2},
-        {"product_title": "Course B", "count": 2},
-        {"product_title": "Course C", "count": 1},
+        {"product_id": None, "product_title": "Course A", "count": 2},
+        {"product_id": None, "product_title": "Course B", "count": 2},
+        {"product_id": None, "product_title": "Course C", "count": 1},
     ]
 
     # Block 2: cohort funnel never exceeds 100%; prior confirms counted separately.
@@ -433,3 +433,23 @@ def test_window_wait_time_includes_open_late_reported_expired_order():
         "max_hours": 36.0,
         "over_12h": 3,
     }
+
+
+def test_window_by_course_groups_by_product_id_across_renames_and_duplicate_titles():
+    cohort = [
+        # (a) Same product_id created before and after a product title rename -> merged into 1 row, latest title.
+        {"id": "o-ren-1", "product_id": "prod-renamed", "product_title": "Old Name", "created_at": "2026-12-16T01:00:00+00:00"},
+        {"id": "o-ren-2", "product_id": "prod-renamed", "product_title": "New Name", "created_at": "2026-12-18T01:00:00+00:00"},
+        # (b) Two distinct product_ids sharing identical product_title -> kept as 2 separate rows.
+        {"id": "o-dup-1", "product_id": "prod-dup-1", "product_title": "Same Title", "created_at": "2026-12-17T01:00:00+00:00"},
+        {"id": "o-dup-2", "product_id": "prod-dup-2", "product_title": "Same Title", "created_at": "2026-12-17T02:00:00+00:00"},
+        # (c) Missing product_id falls back to product_title.
+        {"id": "o-null-1", "product_id": None, "product_title": "Fallback Title", "created_at": "2026-12-17T03:00:00+00:00"},
+    ]
+    rows = admin_commerce._window_by_course(cohort)
+    assert rows == [
+        {"product_id": "prod-renamed", "product_title": "New Name", "count": 2},
+        {"product_id": None, "product_title": "Fallback Title", "count": 1},
+        {"product_id": "prod-dup-1", "product_title": "Same Title", "count": 1},
+        {"product_id": "prod-dup-2", "product_title": "Same Title", "count": 1},
+    ]

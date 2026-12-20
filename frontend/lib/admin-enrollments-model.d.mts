@@ -122,6 +122,7 @@ export type AdminOpenAlertUnsent = {
 };
 
 export type AdminWindowCourseCount = {
+  product_id?: string | null;
   product_title: string;
   count: number;
 };

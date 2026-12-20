@@ -170,6 +170,7 @@ class AdminEnrollmentOrdersTodaySummary(BaseModel):
 
 
 class AdminWindowCourseCount(BaseModel):
+    product_id: Optional[str] = None
     product_title: str
     count: int
 
@@ -536,13 +537,45 @@ def _filter_test_orders(rows: list[dict], *, hide_test: bool) -> list[dict]:
 
 
 def _window_by_course(cohort: list[dict]) -> list[dict]:
-    counts: dict[str, int] = {}
+    groups: dict[tuple[str, str], dict] = {}
     for row in cohort:
-        title = str(row.get("product_title") or "—")
-        counts[title] = counts.get(title, 0) + 1
+        raw_pid = row.get("product_id")
+        pid = str(raw_pid).strip() if raw_pid else ""
+        raw_cid = row.get("course_id")
+        cid = str(raw_cid).strip() if raw_cid else ""
+        raw_title = row.get("product_title")
+        title = str(raw_title).strip() if raw_title and str(raw_title).strip() else ""
+        if pid:
+            key = ("product", pid)
+        elif cid:
+            key = ("course", cid)
+        else:
+            key = ("title", title or "—")
+        ts = eo.ent.parse_ts(row.get("created_at"))
+        sort_ts = (ts.timestamp() if ts is not None else float("-inf"), str(row.get("id") or ""))
+        entry = groups.get(key)
+        if entry is None:
+            groups[key] = {
+                "product_id": pid or None,
+                "product_title": title or "—",
+                "count": 1,
+                "_title_ts": sort_ts if title else (float("-inf"), ""),
+            }
+        else:
+            entry["count"] += 1
+            if title and sort_ts >= entry["_title_ts"]:
+                entry["product_title"] = title
+                entry["_title_ts"] = sort_ts
     return [
-        {"product_title": title, "count": count}
-        for title, count in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        {
+            "product_id": g["product_id"],
+            "product_title": g["product_title"],
+            "count": g["count"],
+        }
+        for g in sorted(
+            groups.values(),
+            key=lambda g: (-g["count"], g["product_title"], g["product_id"] or ""),
+        )
     ]
 
 
@@ -784,7 +817,7 @@ def _window_summary(now: datetime, *, days: int = 7, hide_test: bool = False) ->
             lambda: (
                 supabase_admin.table("enrollment_orders")
                 .select(
-                    "id, user_id, product_title, status, tuition_vnd, received_vnd, "
+                    "id, user_id, product_id, product_title, status, tuition_vnd, received_vnd, "
                     "created_at, transfer_reported_at, late_transfer_reported_at, "
                     "confirmed_at, reopened_at, expired_at, cancelled_at"
                 )

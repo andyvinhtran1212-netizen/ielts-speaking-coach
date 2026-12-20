@@ -1329,7 +1329,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               ) : (
                 <ul className="eo-seven-day__list">
                   {sevenDayCard.byCourse.rows.map((row) => (
-                    <li key={row.product_title}>
+                    <li key={row.product_id || row.product_title}>
                       <span>{row.product_title}</span>
                       <strong>{row.count}</strong>
                     </li>
