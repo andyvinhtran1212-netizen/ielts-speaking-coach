@@ -1288,8 +1288,8 @@ def test_g04_renew_credits_usable_from_cases_and_response_model(monkeypatch, api
         "metered": True,
     }
 
-    # Multiple future grants sum upcoming_balance and pick the earliest usable_from;
-    # a 0-balance future grant does not prevent out_of_credits when total=0 & upcoming=0.
+    # Multiple future grants on different dates count only grants starting at the
+    # earliest usable_from; grants tied on the earliest timestamp sum together.
     second_prod = _g04_product("p-2", "c-2", slug="speaking-7", title="Speaking 7.0")
     built_multi = st._build_credits({
         "total": 0,
@@ -1298,9 +1298,11 @@ def test_g04_renew_credits_usable_from_cases_and_response_model(monkeypatch, api
              "usable_from": _iso(later_starts)},
             {"entitlement_id": "e-1", "product_kind": "online", "balance": 10,
              "usable_from": _iso(renewal_starts)},
+            {"entitlement_id": "e-3", "product_kind": "online", "balance": 5,
+             "usable_from": _iso(renewal_starts)},
         ],
     }, real_now)
-    assert built_multi["upcoming_balance"] == 18
+    assert built_multi["upcoming_balance"] == 15
     assert built_multi["upcoming_from"] == renewal_starts_iso
 
     _wire_g04(

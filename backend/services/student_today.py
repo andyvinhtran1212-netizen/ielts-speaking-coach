@@ -443,9 +443,13 @@ def _build_credits(balance: Any, now: datetime) -> Optional[Dict[str, Any]]:
         usable_from = ent.parse_ts(b.get("usable_from"))
         if usable_from is not None and usable_from > now:
             if item_balance > 0:
-                upcoming_balance += item_balance
+                # Only count grants available at the earliest usable_from timestamp
+                # so the banner never overpromises later-starting grants.
                 if upcoming_from_dt is None or usable_from < upcoming_from_dt:
                     upcoming_from_dt = usable_from
+                    upcoming_balance = item_balance
+                elif usable_from == upcoming_from_dt:
+                    upcoming_balance += item_balance
             continue
         by_kind[key] += item_balance
     return {
