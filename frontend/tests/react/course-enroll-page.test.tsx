@@ -115,6 +115,43 @@ it('two quick clicks make one request; the order page opens at /enroll/<order_co
   expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X');
 });
 
+it('ORDER-SOURCE-UTM-1: emits enroll_order_created with only product_slug and first_touch after order creation', async () => {
+  localStorage.setItem('aver.ft', JSON.stringify({
+    utm: { utm_source: 'facebook', utm_campaign: 'launch' },
+    ref_host: 'l.facebook.com',
+    at: new Date().toISOString(),
+  }));
+  const allPosts: { path: string; body: Record<string, unknown>; opts: unknown }[] = [];
+  Object.assign(window, {
+    api: {
+      base: 'https://api.example',
+      getWith: async () => viewerAnswer,
+      postWith: (path: string, body: Record<string, unknown>, _hdrs: unknown, opts: unknown) => {
+        allPosts.push({ path, body, opts });
+        return postAnswer();
+      },
+    },
+  });
+  try {
+    render(<EnrollPage course={OPEN} />);
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(button());
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/enroll/AVER-K7QM2X'));
+    const telemetry = allPosts.filter((p) => p.path === '/api/analytics/events');
+    expect(telemetry).toHaveLength(1);
+    expect(telemetry[0].opts).toEqual({ noRedirect: true, keepalive: true });
+    expect(telemetry[0].body.event_name).toBe('enroll_order_created');
+    expect('session_id' in telemetry[0].body).toBe(false);
+    const eventData = telemetry[0].body.event_data as Record<string, unknown>;
+    expect(Object.keys(eventData).sort()).toEqual(['first_touch', 'product_slug']);
+    expect(eventData.product_slug).toBe('khoa-a');
+    expect(JSON.stringify(telemetry[0].body)).not.toContain('AVER-K7QM2X');
+    expect(JSON.stringify(telemetry[0].body)).not.toContain('a@example.test');
+  } finally {
+    localStorage.clear();
+  }
+});
+
 it('a failed create keeps the ticked box; the retry sends the same request_key', async () => {
   postAnswer = async () => { throw apiError(503, 'orders_unavailable'); };
   render(<EnrollPage course={OPEN} />);
