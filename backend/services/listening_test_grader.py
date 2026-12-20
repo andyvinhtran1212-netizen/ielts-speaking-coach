@@ -193,7 +193,8 @@ def _optional_paren_variants(part: str) -> list[str]:
 
 
 def answer_matches(user: str | None, expected: str, alternatives: list[str],
-                   *, response_policy: dict | None = None) -> bool:
+                   *, response_policy: dict | None = None,
+                   number_forms: bool = False) -> bool:
     """Compare a user answer against the canonical answer + its
     alternatives. Cambridge answer keys sometimes retain their printed
     shorthand in persisted rows: "(food) consumption" means both
@@ -236,6 +237,29 @@ def answer_matches(user: str | None, expected: str, alternatives: list[str],
             variants = _optional_paren_variants(part)
             if any(normalize_answer(variant) == norm_user for variant in variants):
                 return True
+    if number_forms:
+        return _number_forms_match(norm_user, candidates)
+    return False
+
+
+def _number_forms_match(norm_user: str, candidates: list[Any]) -> bool:
+    """LIS-ANSWER-NUMBER-FORMS-1 (D-368): the extra Listening-only branch,
+    tried after every old rule failed, so it can only add matches. A key with
+    a capitalised number word anywhere ("Seven Oaks") is a proper name: the
+    whole question keeps the old rules."""
+    from services.listening_number_forms import canonical_numbers, has_capitalised_number_word
+
+    texts = [str(c).strip() for c in candidates if c]
+    if not texts or any(has_capitalised_number_word(t) for t in texts):
+        return False
+    user_digits = canonical_numbers(norm_user)
+    for text in texts:
+        parts = ([p.strip() for p in re.split(r"\s+/\s+", text) if p.strip()]
+                 if re.search(r"\s/\s", text) else [text])
+        for part in parts:
+            for variant in _optional_paren_variants(part):
+                if canonical_numbers(normalize_answer(variant)) == user_digits:
+                    return True
     return False
 
 
@@ -368,8 +392,20 @@ def score_fields(score: int | None, per_question: list[dict[str, Any]]) -> dict[
     }
 
 
-def check_answer(ak: dict[str, Any], user_answer: Any) -> tuple[bool, list[Any]]:
+NUMBER_FORMS_RULE = "number_forms"
+
+
+def row_uses_number_forms(row: dict[str, Any] | None) -> bool:
+    """True when a stored ``grading_details`` row was marked with D-368's rules."""
+    return NUMBER_FORMS_RULE in ((row or {}).get("rules") or [])
+
+
+def check_answer(ak: dict[str, Any], user_answer: Any, *,
+                 number_forms: bool = False) -> tuple[bool, list[Any]]:
     """Mark one ungrouped answer-key row; ``grade_attempt``'s single-question path.
+
+    ``number_forms`` (Listening only, D-368) adds the "fifteen" = "15" branch;
+    a pinned ``response_policy`` row ignores it and keeps its own matcher.
 
     Returns ``(is_correct, alternatives)``. Covers ``response_policy``
     alternatives and the proofread KEEP/CHANGE branch, so callers never need a
@@ -390,15 +426,19 @@ def check_answer(ak: dict[str, Any], user_answer: Any) -> tuple[bool, list[Any]]
         is_correct = (action == "CHANGE" and bool(typed)
                       and normalize_answer(typed) != normalize_answer(ak.get("printed_value"))
                       and answer_matches(typed, expected, alternatives,
-                                         response_policy=ak.get("response_policy")))
+                                         response_policy=ak.get("response_policy"),
+                                         number_forms=number_forms))
         return is_correct, alternatives
     return answer_matches(user_answer, expected, alternatives,
-                          response_policy=ak.get("response_policy")), alternatives
+                          response_policy=ak.get("response_policy"),
+                          number_forms=number_forms), alternatives
 
 
 def grade_attempt(
     user_answers:    list[dict[str, Any]],
     answer_key:      list[dict[str, Any]],
+    *,
+    number_forms:    bool = False,
 ) -> dict[str, Any]:
     """Grade a complete attempt.
 
@@ -414,6 +454,11 @@ def grade_attempt(
 
     ``per_question`` is sorted by ``q_num`` ascending, one row per
     answer-key entry. Missing user answers count as incorrect.
+
+    ``number_forms`` (D-368): typed answers also match across number words and
+    digits, and EVERY ``per_question`` row carries ``"rules": ["number_forms"]``
+    so a later re-check knows which rules marked the attempt. ``False`` leaves
+    the output byte-for-byte as before.
     """
     user_by_q = {ua.get("q_num"): ua for ua in user_answers if ua.get("q_num")}
     per_question: list[dict[str, Any]] = []
@@ -509,7 +554,7 @@ def grade_attempt(
 
         ua_row = user_by_q.get(q_num) or {}
         user_answer = ua_row.get("user_answer")
-        is_correct, alternatives = check_answer(ak, user_answer)
+        is_correct, alternatives = check_answer(ak, user_answer, number_forms=number_forms)
 
         per_question.append({
             "q_num":            q_num,
@@ -523,6 +568,9 @@ def grade_attempt(
         })
 
     per_question.sort(key=lambda r: r.get("q_num") or 0)
+    if number_forms:
+        for row in per_question:
+            row["rules"] = [NUMBER_FORMS_RULE]
     score = sum(1 for r in per_question if r["correct"])
     max_score = scored_question_count(per_question)
     return {
