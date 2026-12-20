@@ -86,7 +86,7 @@ describe('admin class homework model — canonical truth', () => {
     assert.equal(payload.reconcile_failed, true);
     assert.equal(payload.assignments.length, 3);
     assert.equal(payload.assignments[0].progress, null);
-    assert.deepEqual(payload.assignments[1].progress, { assigned: 3, submitted: 1, late: 0, missing: 0, no_account: 0 });
+    assert.deepEqual(payload.assignments[1].progress, { assigned: 3, submitted: 1, late: 0, missing: 0, no_account: 0, left: 0 });
     assert.equal(payload.assignments[1].timed_started_at, '2026-09-15T01:00:00Z');
     assert.equal(payload.assignments[2].progress, null);
     assert.equal(normalizeAssignmentsPayload({ assignments: null }), null);

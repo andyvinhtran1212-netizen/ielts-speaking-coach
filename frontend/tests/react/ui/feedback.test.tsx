@@ -56,6 +56,17 @@ describe('PageState', () => {
     expect(screen.getByText('Cần khoá học')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Tải lại' })).toBeTruthy();
   });
+
+  // ENROLL-PAGE-H1-1: the default stays h2 for every existing caller.
+  it('the title is an h2 unless headingLevel={1} is passed', () => {
+    const view = render(<PageState kind="empty" title="Chưa có bài nào được giao" />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Chưa có bài nào được giao' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    view.unmount();
+    render(<PageState kind="error" headingLevel={1} title="Chưa tải được danh sách đề" />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Chưa tải được danh sách đề' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+  });
 });
 
 describe('MediaPlaceholder and PendingValue', () => {

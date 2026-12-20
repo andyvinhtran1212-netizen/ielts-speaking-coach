@@ -48,14 +48,21 @@ def test_due_returns_only_due_cards():
     if not hasattr(fc, "_filter_due_rows"):
         pytest.skip("_filter_due_rows helper not exported yet")
 
+    # D-312 / FLASHCARD-DUE-VN-DAY-1 intentional contract change:
+    # NOW is 2026-04-27T12:00:00Z (19:00 VN), so the active VN study day runs
+    # through 2026-04-28T03:59:59.999999+07:00 (2026-04-27T20:59:59.999999Z).
+    # Cards scheduled later in the same study day ("d") are due now; cards at
+    # exact next 04:00 VN rollover ("e") or the next day ("c") are not due.
+    next_rollover_utc = datetime(2026, 4, 27, 21, 0, 0, tzinfo=timezone.utc)
     rows = [
-        _row("a", NOW - timedelta(days=2)),  # due
-        _row("b", NOW - timedelta(hours=1)), # due
-        _row("c", NOW + timedelta(days=1)),  # NOT due
-        _row("d", NOW + timedelta(minutes=5)),  # NOT due
+        _row("a", NOW - timedelta(days=2)),   # due (overdue)
+        _row("b", NOW - timedelta(hours=1)),  # due (earlier today)
+        _row("c", NOW + timedelta(days=1)),   # NOT due (next study day)
+        _row("d", NOW + timedelta(minutes=5)),  # due (same VN study day)
+        _row("e", next_rollover_utc),         # NOT due (exact 04:00 VN rollover)
     ]
     out = fc._filter_due_rows(rows, now=NOW)
-    assert {r["vocabulary_id"] for r in out} == {"a", "b"}
+    assert {r["vocabulary_id"] for r in out} == {"a", "b", "d"}
 
 
 # ── Ordering: earliest-due first ─────────────────────────────────────────────

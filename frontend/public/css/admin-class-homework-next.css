@@ -22,6 +22,7 @@
 .ach-progress strong { color: var(--av-text-primary); font-size: var(--av-fs-sm); }
 .ach-progress span { color: var(--av-text-secondary); font-size: var(--av-fs-xs); }
 .ach-progress span.is-warning { color: var(--av-warning); font-weight: var(--av-fw-semibold); }
+.ach-progress span.is-left { color: var(--av-text-muted); }
 .ach-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--av-space-2); }
 
 .ach-log { border: 1px solid var(--av-border-default); border-radius: var(--av-radius-lg); background: var(--av-surface-card); overflow: hidden; }
