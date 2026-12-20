@@ -125,7 +125,8 @@ def main() -> int:
                     help="D-368 + D-376: chấm MỌI bài bằng luật mới (số bằng chữ "
                          "và các cách viết khác). Mặc định mỗi bài giữ đúng luật "
                          "đã chấm nó (dấu \"rules\" trong grading_details; không "
-                         "dấu = luật cũ); dùng cờ này chỉ khi Andy duyệt riêng")
+                         "dấu = luật cũ); bài thi thử (có sitting_id) chỉ nhận luật "
+                         "số; dùng cờ này chỉ khi Andy duyệt riêng")
     args = ap.parse_args()
 
     if args.attempt:
@@ -156,7 +157,8 @@ def main() -> int:
         tid = a["test_id"]
         # Default: replay the rule the attempt was graded with, so a routine
         # key correction never takes back an answer the new rule accepted.
-        rule_flags = ({"number_forms": True, "answer_forms": True} if args.number_forms
+        rule_flags = ({"number_forms": True,
+                       "answer_forms": grader.answer_forms_allowed(a)} if args.number_forms
                       else _stored_rule_flags(a))
         if rule_flags is None:
             skipped_mixed.append(a["id"])

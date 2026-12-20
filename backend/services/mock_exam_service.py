@@ -3392,7 +3392,8 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
         new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
         result = grader.grade_attempt(
             attempt.get("answers") or [], answer_key,
-            number_forms=new_forms, answer_forms=new_forms)
+            number_forms=new_forms,
+            answer_forms=new_forms and grader.answer_forms_allowed(attempt))
         update.update({
             "score":           result["score"],
             "grading_details": result["per_question"],

@@ -422,6 +422,14 @@ NUMBER_FORMS_RULE = "number_forms"
 ANSWER_FORMS_RULE = "answer_forms"
 
 
+def answer_forms_allowed(attempt: dict[str, Any] | None) -> bool:
+    """D-376 is practice-only: an attempt that belongs to a mock sitting never
+    gets the extra written forms, whether or not its paper was pinned (a legacy
+    mock with no paper revision falls back to the live key rows, which carry no
+    response policy). D-368 number forms keep their own, unchanged scope."""
+    return not (attempt or {}).get("sitting_id")
+
+
 def row_uses_number_forms(row: dict[str, Any] | None) -> bool:
     """True when a stored ``grading_details`` row was marked with D-368's rules."""
     return NUMBER_FORMS_RULE in ((row or {}).get("rules") or [])

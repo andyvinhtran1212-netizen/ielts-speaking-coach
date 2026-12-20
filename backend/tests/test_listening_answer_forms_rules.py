@@ -212,3 +212,116 @@ def test_regrade_replays_the_attempts_rules(monkeypatch, capsys, rules, argv, sc
     script.main()
     assert f"0 → {score}" in capsys.readouterr().out
     assert db.updates == []
+
+
+# ── HOLD on #3442: mock attempts never get answer_forms ─────────────────────
+# A legacy mock attempt (no paper_revision) has no frozen snapshot, so its key
+# comes from the live exercise rows with no pinned response policy. Identity is
+# the attempt's mock sitting, not the presence of a policy.
+
+def _submit_with_key_7_30(monkeypatch, sitting_id):
+    from services import mock_exam_service, mock_paper_policy
+    from test_student_listening_full_test import _patch, _run, _seed_sections_with_exercises, _seed_test
+    fake, authz = _patch(monkeypatch)
+    test = _seed_test(fake)
+    _seed_sections_with_exercises(fake, test["id"])
+    for answer in fake.tables["listening_exercises"][0]["payload"]["answers"]:
+        if answer["q_num"] == 1:
+            answer["answer"] = "7:30"
+    fake.tables["listening_test_attempts"].append({
+        "id": "att", "test_id": test["id"], "user_id": "user-1", "status": "in_progress",
+        "sitting_id": sitting_id, "paper_revision": None,
+        "answers": [{"q_num": 1, "user_answer": "7.30"},
+                    *({"q_num": i, "user_answer": f"answer-{i}"} for i in range(2, 41))],
+    })
+    monkeypatch.setattr(L.settings, "LISTENING_ANSWER_NUMBER_FORMS_ENABLED", True)
+    monkeypatch.setattr(mock_exam_service, "is_sealed", lambda _sid: False)
+    # The sitting access guard is an RPC; this test is about scoring only.
+    monkeypatch.setattr(mock_paper_policy, "guard_owned_attempt", lambda *_a, **_k: None)
+    _run(L.submit_listening_test_attempt(attempt_id="att", authorization=authz))
+    return fake.tables["listening_test_attempts"][0]["grading_details"]
+
+
+def test_submit_practice_attempt_gets_answer_forms(monkeypatch):
+    stored = _submit_with_key_7_30(monkeypatch, None)
+    assert stored[0]["correct"] is True
+    assert all(row["rules"] == ["number_forms", "answer_forms"] for row in stored)
+
+
+def test_submit_unpinned_mock_attempt_keeps_number_forms_only(monkeypatch):
+    stored = _submit_with_key_7_30(monkeypatch, "sit-1")
+    assert stored[0]["correct"] is False
+    assert all(row["rules"] == ["number_forms"] for row in stored)
+
+
+class _CollectQ:
+    def __init__(self, db, name):
+        self.db, self.name, self.payload = db, name, None
+
+    def select(self, *a, **k): return self
+    def eq(self, *a, **k): return self
+    def in_(self, *a, **k): return self
+    def limit(self, *a, **k): return self
+
+    def update(self, payload):
+        self.payload = payload
+        return self
+
+    def execute(self):
+        if self.payload is not None:
+            self.db.updates.append((self.name, self.payload))
+            return type("R", (), {"data": [self.payload]})()
+        return type("R", (), {"data": deepcopy(self.db.rows.get(self.name, []))})()
+
+
+class _CollectDB:
+    def __init__(self, sitting_id):
+        self.updates = []
+        self.rows = {
+            "listening_test_attempts": [{
+                "id": "att", "test_id": "t-uuid", "status": "in_progress",
+                "sitting_id": sitting_id, "paper_revision": None,
+                "answers": [{"q_num": 1, "user_answer": "7.30"}]}],
+            "listening_content": [{"id": "c1"}],
+            "listening_exercises": [{"payload": {"answers": [
+                {"q_num": 1, "answer": "7:30", "alternatives": []}]}}],
+        }
+
+    def table(self, name):
+        return _CollectQ(self, name)
+
+
+@pytest.mark.parametrize("sitting_id,correct,rules", [
+    ("sit-1", False, ["number_forms"]),
+    (None, True, ["number_forms", "answer_forms"]),
+])
+def test_force_collect_keeps_answer_forms_off_for_mocks(monkeypatch, sitting_id, correct, rules):
+    from services import mock_correction_service, mock_exam_service
+    db = _CollectDB(sitting_id)
+    monkeypatch.setattr(mock_exam_service, "supabase_admin", db)
+    monkeypatch.setattr(mock_exam_service.settings, "LISTENING_ANSWER_NUMBER_FORMS_ENABLED", True)
+    monkeypatch.setattr(mock_correction_service, "apply_scoring_overrides",
+                        lambda _skill, _tid, key: key)
+    mock_exam_service._grade_and_finalize_listening("att")
+    (name, payload), = db.updates
+    assert name == "listening_test_attempts"
+    row = next(r for r in payload["grading_details"] if r["q_num"] == 1)
+    assert row["correct"] is correct and row["rules"] == rules
+
+
+@pytest.mark.parametrize("sitting_id,score", [("sit-1", 0), (None, 1)])
+def test_regrade_opt_in_keeps_answer_forms_off_for_mocks(monkeypatch, capsys, sitting_id, score):
+    from scripts import regrade_listening_attempts as script
+    db = _RegradeDB()
+    row = db.rows["listening_test_attempts"][0]
+    row["sitting_id"] = sitting_id
+    row["answers"] = [{"q_num": 1, "user_answer": "7.30"}]
+    row["grading_details"] = [{"q_num": 1, "correct": False}]
+    monkeypatch.setattr(script, "supabase_admin", db)
+    monkeypatch.setattr(script, "_drafts_by_sitting", lambda _ids: {})
+    monkeypatch.setattr(script, "_answer_key", lambda _tid: [
+        {"q_num": 1, "answer": "7:30", "alternatives": [], "template_kind": "form_completion"}])
+    monkeypatch.setattr("sys.argv", ["regrade", "--attempt", ATTEMPT_ID, "--number-forms"])
+    script.main()
+    assert f"0 → {score}" in capsys.readouterr().out
+    assert db.updates == []

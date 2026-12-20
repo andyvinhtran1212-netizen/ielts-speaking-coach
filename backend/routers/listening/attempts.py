@@ -1626,7 +1626,7 @@ async def check_listening_practice_answer(
         merged = [a for a in stored if a.get("q_num") != body.q_num]
         merged.append({"q_num": body.q_num, "user_answer": ans_text})
         res = grader.grade_attempt(merged, answer_key, number_forms=number_forms,
-                                   answer_forms=number_forms)
+                                   answer_forms=number_forms and grader.answer_forms_allowed(attempt))
         row = next((r for r in res["per_question"] if r.get("q_num") == body.q_num), None)
         return bool(row and row.get("correct"))
 
@@ -1841,7 +1841,8 @@ async def submit_listening_test_attempt(
 
     new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
     result = grader.grade_attempt(
-        graded_answers, answer_key, number_forms=new_forms, answer_forms=new_forms)
+        graded_answers, answer_key, number_forms=new_forms,
+        answer_forms=new_forms and grader.answer_forms_allowed(attempt))
     now_iso = datetime.now(timezone.utc).isoformat()
 
     finalized = (
