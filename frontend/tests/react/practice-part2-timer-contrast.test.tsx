@@ -75,12 +75,12 @@ describe('SPK-P2-TIMER-CONTRAST-1 / D-232 — Part 2 timer data-urgent & prep ar
   it('announces entry, 30s, 10s, resets on notesRevision, clears synchronously before early start, and stays silent in p2c', async () => {
     let textInsideCallback: string | null = null;
     const startP2SpeakingEarly = vi.fn(() => {
-      textInsideCallback = document.querySelector('#p2b-live')?.textContent ?? null;
+      textInsideCallback = document.querySelector('[data-p2b-live]')?.textContent ?? null;
     });
     (window as any).PracticeApp = { startP2SpeakingEarly };
 
     const { controller, container } = renderShell('p2a');
-    const liveRegion = container.querySelector('#p2b-live') as HTMLElement;
+    const liveRegion = container.querySelector('[data-p2b-live]') as HTMLElement;
     expect(liveRegion).not.toBeNull();
     expect(liveRegion.className).toContain('sr-only');
     expect(liveRegion.getAttribute('aria-live')).toBe('polite');
@@ -132,7 +132,7 @@ describe('SPK-P2-TIMER-CONTRAST-1 / D-232 — Part 2 timer data-urgent & prep ar
     });
     expect(liveRegion.textContent).toBe('Còn 10 giây. Sau đó máy tự bắt đầu ghi âm.');
 
-    // Early start flushes #p2b-live empty synchronously before PracticeApp.startP2SpeakingEarly fires.
+    // Early start flushes [data-p2b-live] empty synchronously before PracticeApp.startP2SpeakingEarly fires.
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ qua → Bắt đầu nói ngay' }));
     expect(startP2SpeakingEarly).toHaveBeenCalledTimes(1);
     expect(textInsideCallback).toBe('');

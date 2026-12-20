@@ -1231,7 +1231,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           }}
         >
           <p className="practice-prep-eyebrow text-xs font-bold uppercase tracking-wider text-center mb-3">Thời gian chuẩn bị</p><p id="p2b-timer" role={activeState === 'p2b' ? 'timer' : undefined} className="practice-prep-timer text-6xl font-extrabold tabular-nums text-center mb-6" data-urgent={String(Boolean(view.part2.prepUrgent))}>{view.part2.prepTimer}</p>
-          <p id="p2b-live" className="sr-only" aria-live="polite" aria-atomic="true">{activeState === 'p2b' ? p2PrepAnnouncement : ''}</p>
+          <p data-p2b-live="" className="sr-only" aria-live="polite" aria-atomic="true">{activeState === 'p2b' ? p2PrepAnnouncement : ''}</p>
           <div className="card p-4 mb-4">
             <p className="practice-card-eyebrow text-xs font-bold uppercase tracking-wider mb-2">Thẻ đề</p>
             <Part2CueCard
