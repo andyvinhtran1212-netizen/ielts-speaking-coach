@@ -15,6 +15,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
 
 import { AdminLearnerProfile } from '@/app/(authed-admin)/(learners)/admin/learners/[ref]/admin-learner-profile';
+import { resetLiveHeldGrants } from '@/lib/admin-online-grant-model.mjs';
 
 const UID = '10000000-0000-0000-0000-000000000001';
 const SID = '20000000-0000-0000-0000-000000000002';
@@ -72,6 +73,7 @@ beforeEach(() => {
   api.post.mockReset();
   Object.assign(window, { api });
   window.sessionStorage.clear();
+  resetLiveHeldGrants(); // a fresh page per test
 });
 
 afterEach(() => {
@@ -300,6 +302,37 @@ describe('ADMIN-GRANT-ONLINE-COURSE-1 (D-382)', () => {
     // The first, late answer arrives after the hold was already released: nothing comes back.
     answer({ status: 'granted', entitlement: { id: 'e-a' } });
     await waitFor(() => expect(within(section).queryByText(/chưa rõ kết quả/)).toBeNull());
+  });
+
+  it('storage refuses the write: leaving the tab while the answer is pending keeps the same key, says a reload would lose it, and the answer still releases it', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+    const first = render(<AdminLearnerProfile learnerRef={U} />);
+    const f = await openGrant();
+    await fillAndConfirm(f);
+    let answer!: (value: unknown) => void;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(within(f.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(1));
+    const sentBody = grantCalls()[0][1];
+    expect(window.sessionStorage.length).toBe(0);
+    first.unmount();
+    render(<AdminLearnerProfile learnerRef={U} />);
+    const section = await screen.findByRole('region', { name: 'Cấp khoá' });
+    const notice = await within(section).findByText(/Yêu cầu cấp “IELTS 6\.5” chưa rõ kết quả/);
+    expect(notice.textContent).toContain('tải lại trang sẽ mất mã yêu cầu');
+    const g = await openGrant();
+    for (const input of [g.course, g.days, g.credits, g.reason]) expect(input.disabled).toBe(true);
+    fireEvent.click(within(g.dialog).getAllByRole('button', { name: 'Đóng' }).find((b) => b.textContent === 'Đóng')!);
+    // The pending answer arrives: the hold is released even though storage never had it.
+    answer({ status: 'granted', entitlement: { id: 'e-a' } });
+    await waitFor(() => expect(within(section).queryByText(/chưa rõ kết quả/)).toBeNull());
+    const h = await openGrant();
+    expect(h.reason.disabled).toBe(false);
+    await fillAndConfirm(h);
+    api.post.mockResolvedValueOnce({ status: 'granted', entitlement: { id: 'e-b' } });
+    fireEvent.click(within(h.dialog).getByRole('button', { name: 'Cấp khoá' }));
+    await waitFor(() => expect(grantCalls()).toHaveLength(2));
+    expect((grantCalls()[1][1] as { request_key: string }).request_key).not.toBe((sentBody as { request_key: string }).request_key);
   });
 
   it('a late answer to a discarded request does not clear the request held since: B keeps its locked body and key', async () => {
