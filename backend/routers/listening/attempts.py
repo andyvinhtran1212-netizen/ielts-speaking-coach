@@ -22,7 +22,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from fastapi import (
-    APIRouter, File, Header, HTTPException, Query,
+    APIRouter, File, Header, HTTPException, Path, Query, Response,
     UploadFile,
 )
 from postgrest.exceptions import APIError
@@ -1831,14 +1831,7 @@ async def submit_listening_test_attempt(
             **report,
         }
     from services import mock_correction_service
-    from services.mock_paper_policy import frozen_answer_key
-    answer_key = frozen_answer_key(supabase_admin, "listening", attempt)
-    if answer_key is None:
-        answer_key = grader.collect_answer_key(ex_res.data or [])
-        from services import mock_correction_service
-        answer_key = mock_correction_service.apply_scoring_overrides(
-            "listening", test_id, answer_key
-        )
+    answer_key = await run_in_threadpool(_listening_answer_key_for_attempt, attempt, ex_res.data or [])
 
     result = grader.grade_attempt(graded_answers, answer_key)
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -2069,6 +2062,76 @@ async def get_listening_test_attempt(
     }), headers={"Cache-Control": "private, no-store"})
 
 
+def _listening_answer_key_for_attempt(attempt: dict, exercise_rows: list[dict] | None = None) -> list[dict]:
+    """The answer key the final submit grades with (and recheck reuses).
+
+    A frozen mock snapshot wins; otherwise the test's current exercise rows
+    with scoring overrides applied — the path that produced
+    ``grading_details``. ``exercise_rows`` lets submit pass the rows it already
+    read; recheck reads them here. The practice-feedback path does not use this.
+    """
+    from services import listening_test_grader as grader
+    from services import mock_correction_service
+    from services.mock_paper_policy import frozen_answer_key
+    answer_key = frozen_answer_key(supabase_admin, "listening", attempt)
+    if answer_key is not None:
+        return answer_key
+    test_id = attempt["test_id"]
+    if exercise_rows is None:
+        sec_res = (supabase_admin.table("listening_content").select("id")
+                   .eq("test_id", test_id).execute())
+        section_ids = [r["id"] for r in (sec_res.data or [])]
+        if not section_ids:
+            raise HTTPException(500, "Test bundle thiếu section rows.")
+        ex_res = (supabase_admin.table("listening_exercises").select("payload")
+                  .in_("content_id", section_ids).execute())
+        exercise_rows = ex_res.data or []
+    answer_key = grader.collect_answer_key(exercise_rows)
+    return mock_correction_service.apply_scoring_overrides("listening", test_id, answer_key)
+
+
+def _listening_review_gate(attempt_id: str, user_id: str, *, allow_admin: bool) -> tuple[dict, bool]:
+    """Who may see a submitted attempt's answers. Sync: call via run_in_threadpool.
+
+    Order is the review contract: fetch (admin: any attempt; else owner-only
+    404) → Black Eye (non-owner 404; owner gets ``(attempt, True)``) → 409 not
+    submitted → 403 sealed mock (admin exempt) → 409 confidence capture
+    pending (admin exempt). Returns ``(attempt, is_blackeye)``.
+    """
+    no_store = {"Cache-Control": "private, no-store"}
+    if allow_admin:
+        res = supabase_admin.table("listening_test_attempts").select("*").eq(
+            "id", attempt_id,
+        ).limit(1).execute()
+        if not res.data:
+            raise HTTPException(404, "Attempt not found", headers=no_store)
+        attempt = res.data[0]
+    else:
+        attempt = _fetch_attempt_or_404(attempt_id, user_id)
+    if attempt.get("user_id") != user_id:
+        target = blackeye.test_identity(supabase_admin, attempt["test_id"], missing_status=None)
+        if blackeye.is_blackeye(target):
+            raise HTTPException(404, "Attempt not found", headers=no_store)
+    if blackeye.attempt_is_blackeye(supabase_admin, attempt):
+        if attempt.get("user_id") != user_id:
+            raise HTTPException(404, "Attempt not found", headers=no_store)
+        return attempt, True
+    if attempt.get("status") != "submitted":
+        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
+    if not allow_admin and _mock_sealed(attempt):
+        raise HTTPException(
+            403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
+    if not allow_admin:
+        from services import mock_correction_service
+        if mock_correction_service.capture_required_envelope(
+            "listening", attempt, attempt.get("grading_details") or []
+        ):
+            raise HTTPException(
+                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
+            )
+    return attempt, False
+
+
 @user_router.get(
     "/tests/attempts/{attempt_id}/review",
     response_model=BlackEyeActivityReview | ListeningAttemptReviewResponse,
@@ -2094,41 +2157,14 @@ async def get_listening_test_attempt_review(
     user = await _require_auth(authorization)
     attempt_id = str(attempt_id)
     is_admin = await _is_admin(authorization)
-    if is_admin:
-        res = supabase_admin.table("listening_test_attempts").select("*").eq(
-            "id", attempt_id,
-        ).limit(1).execute()
-        if not res.data:
-            raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
-        attempt = res.data[0]
-    else:
-        attempt = _fetch_attempt_or_404(attempt_id, user["id"])
-    if attempt.get("user_id") != user["id"]:
-        target = await run_in_threadpool(blackeye.test_identity, supabase_admin, attempt["test_id"], missing_status=None)
-        if blackeye.is_blackeye(target):
-            raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
-    if await run_in_threadpool(blackeye.attempt_is_blackeye, supabase_admin, attempt):
+    attempt, is_blackeye = await run_in_threadpool(
+        _listening_review_gate, attempt_id, user["id"], allow_admin=is_admin)
+    if is_blackeye:
         from fastapi.encoders import jsonable_encoder
         from starlette.responses import JSONResponse
-        if attempt.get("user_id") != user["id"]:
-            raise HTTPException(404, "Attempt not found", headers={"Cache-Control": "private, no-store"})
         result = await run_in_threadpool(blackeye.review, supabase_admin, attempt)
         return JSONResponse(jsonable_encoder(result),
                             headers={"Cache-Control": "private, no-store"})
-    if attempt.get("status") != "submitted":
-        raise HTTPException(409, "Chưa có chữa bài — attempt chưa submit.")
-    if not is_admin and _mock_sealed(attempt):
-        raise HTTPException(
-            403, "Kết quả đang chờ giám khảo duyệt — chưa thể xem chữa bài.")
-
-    if not is_admin:
-        from services import mock_correction_service
-        if mock_correction_service.capture_required_envelope(
-            "listening", attempt, attempt.get("grading_details") or []
-        ):
-            raise HTTPException(
-                409, "Hãy hoàn tất confidence trước khi xem đáp án và chữa bài."
-            )
 
     review = _assemble_listening_review(
         attempt,
@@ -2140,7 +2176,91 @@ async def get_listening_test_attempt_review(
     from services.review_notes import my_flagged_q_nums
     review["my_flagged_q_nums"] = await asyncio.to_thread(
         my_flagged_q_nums, supabase_admin, attempt_id=attempt_id, user_id=user["id"])
+    # LIS-REVIEW-RETRY-FIRST-1 (D-178): the recheck route is owner-only with no
+    # admin bypass, so "Thử lại câu sai trước" is offered only when the caller
+    # owns the attempt. An admin reading a learner's review gets False whatever
+    # URL they came from; an admin's own still-sealed mock gets False too.
+    retry_allowed = (
+        attempt.get("user_id") == user["id"]
+        and (review.get("scoring_policy") or attempt.get("scoring_policy") or "diagnostic") != "report_only")
+    if retry_allowed and is_admin:
+        retry_allowed = not await run_in_threadpool(_mock_sealed, attempt)
+    review["retry_allowed"] = bool(retry_allowed)
     return review
+
+
+# LIS-REVIEW-RETRY-FIRST-1 (D-178): typed-answer kinds a learner may re-try on
+# the review page. Allow-list, not deny-list: the gap-fill / short-answer
+# template kinds the importers emit (listening_convert._MARKER_TO_TYPE, shared
+# by the drill importer). Anything else — mcq_3option, mcq_letter_label
+# (plan_label), matching, mcq_multi, keep_change, "unknown", None — is 422.
+_RECHECK_TYPED_KINDS = frozenset({
+    "form_completion", "table_completion", "notes_completion",
+    "sentence_completion", "summary_completion", "flow_chart_completion",
+    "short_answer",
+})
+
+
+class ListeningRecheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_answer: str = Field(max_length=200)
+
+
+class ListeningRecheckResponse(BaseModel):
+    q_num: int
+    correct: bool
+
+
+def _recheck_listening_answer(attempt: dict, q_num: int, user_answer: str) -> dict:
+    """Sync: mark one re-typed answer against the submit-path key. Writes nothing."""
+    if (attempt.get("scoring_policy") or "diagnostic") == "report_only":
+        raise HTTPException(422, "Bài này không chấm từng câu.")
+    answer_key = _listening_answer_key_for_attempt(attempt)
+    row = next((ak for ak in answer_key if ak.get("q_num") == q_num), None)
+    if row is None:
+        raise HTTPException(404, "Question not found")
+    self_check = {ak.get("q_num") for ak in answer_key if ak.get("scoring") == "self_check"}
+    group_key = row.get("group_key")
+    if group_key and any(ak.get("q_num") in self_check for ak in answer_key
+                         if ak.get("group_key") == group_key):
+        self_check.add(q_num)
+    policy = row.get("response_policy")
+    if (q_num in self_check or group_key
+            or row.get("template_kind") not in _RECHECK_TYPED_KINDS
+            or (policy is not None and policy.get("kind") == "option_id")):
+        raise HTTPException(422, "Chỉ thử lại được câu gõ chữ.")
+    from services import listening_test_grader as grader
+    correct, _alternatives = grader.check_answer(row, user_answer)
+    return {"q_num": q_num, "correct": bool(correct)}
+
+
+@user_router.post(
+    "/tests/attempts/{attempt_id}/questions/{q_num}/recheck",
+    response_model=ListeningRecheckResponse,
+)
+async def recheck_listening_review_answer(
+    attempt_id: uuid.UUID,
+    body: ListeningRecheckRequest,
+    response: Response,
+    q_num: int = Path(ge=1, le=200),
+    authorization: str | None = Header(default=None),
+):
+    """LIS-REVIEW-RETRY-FIRST-1: re-mark one typed answer on the review page.
+
+    Read-only — the attempt, its score and grading_details never change. Same
+    gate as the review minus the admin bypass (owner-only; 409 not submitted;
+    403 sealed mock; 409 confidence pending); Black Eye, report-only and any
+    non-typed question are 422. Marks against the key the submit graded with
+    (frozen snapshot, else current rows + overrides), so an answer edited after
+    submit is re-marked on the new key. Returns only ``{q_num, correct}``.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    user = await _require_auth(authorization)
+    attempt, is_blackeye = await run_in_threadpool(
+        _listening_review_gate, str(attempt_id), user["id"], allow_admin=False)
+    if is_blackeye:
+        raise HTTPException(422, "Chỉ thử lại được câu gõ chữ.")
+    return await run_in_threadpool(_recheck_listening_answer, attempt, q_num, body.user_answer)
 
 
 @user_router.get("/source-collections/blackeye-v5-upper/units/U1", response_model=BlackEyeUnitPublic)

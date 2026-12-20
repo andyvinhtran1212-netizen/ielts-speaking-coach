@@ -141,9 +141,11 @@ describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit
 describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
-  test('"het-han-gia-han" is in the course group with the approved wording', () => {
+  test('"het-han-gia-han" keeps the approved wording', () => {
+    // HELP-BUYER-RULES-COPY-1 (D-367) puts three buyer rules after it, so it is
+    // found by id rather than as the last item of the group.
     const item = group.items.find((it) => it.id === 'het-han-gia-han');
-    assert.equal(item.id, 'het-han-gia-han');
+    assert.ok(item);
     assert.equal(item.q, 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?');
     assert.equal(
       item.a,
@@ -170,12 +172,60 @@ describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer',
   });
 });
 
+describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rules', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+  const ids = group.items.map((it) => it.id);
+  const byId = (id) => group.items.find((it) => it.id === id);
+
+  test('the three items follow "het-han-gia-han" in order', () => {
+    const at = ids.indexOf('het-han-gia-han');
+    assert.ok(at >= 0);
+    assert.deepEqual(ids.slice(at + 1, at + 4), ['gia-han-co-ly-do', 'doi-khoa', 'chuyen-nhuong']);
+  });
+
+  test('answers are Andy\'s wording, letter for letter', () => {
+    assert.equal(
+      byId('gia-han-co-ly-do').a,
+      'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
+    );
+    assert.equal(
+      byId('doi-khoa').a,
+      'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+    );
+    assert.equal(
+      byId('chuyen-nhuong').a,
+      'Khoá và tài khoản dành cho một người, không chuyển nhượng cho người khác.',
+    );
+  });
+
+  test('extension links to /contact; course change to the refund article of the Terms', () => {
+    assert.equal(byId('gia-han-co-ly-do').href, '/contact');
+    assert.equal(byId('gia-han-co-ly-do').link, 'Liên hệ');
+    // "Điều 4.1" alone is ambiguous (Privacy also has a 4.1): the link names it.
+    assert.equal(byId('doi-khoa').href, '/terms#hoan-tien');
+    assert.equal(byId('doi-khoa').link, 'Điều khoản hoàn tiền');
+    assert.equal(byId('chuyen-nhuong').href, undefined);
+  });
+
+  test('ids stay unique across the whole FAQ', () => {
+    const all = HELP_GROUPS.flatMap((g) => g.items.map((it) => it.id));
+    assert.equal(new Set(all).size, all.length);
+  });
+
+  for (const [query, id] of [['tạm dừng', 'gia-han-co-ly-do'], ['đổi khoá', 'doi-khoa'], ['chuyển nhượng', 'chuyen-nhuong']]) {
+    test(`searching "${query}" finds ${id}`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === id)));
+    });
+  }
+});
+
 describe('HELP-FAQ-REFUND-RENEW-1 answer (1) (D-316, after item 279): refund', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
-  test('"hoan-tien" closes the course group, right after "het-han-gia-han", with the approved wording', () => {
+  test('"hoan-tien" closes the course group, after the three buyer rules (D-367), with the approved wording', () => {
     const ids = group.items.map((it) => it.id);
-    assert.deepEqual(ids.slice(-2), ['het-han-gia-han', 'hoan-tien']);
+    assert.deepEqual(ids.slice(-2), ['chuyen-nhuong', 'hoan-tien']);
     const item = group.items.at(-1);
     assert.equal(item.q, 'Hoàn tiền thế nào?');
     assert.equal(

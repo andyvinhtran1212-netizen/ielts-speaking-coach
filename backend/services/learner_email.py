@@ -46,6 +46,7 @@ from urllib.parse import quote
 
 from config import settings
 from database import supabase_admin
+from services import course_expiry_mail
 from services import enrollment_orders as orders
 from services import entitlements as ent
 from services.owner_alerts import (
@@ -133,6 +134,15 @@ def _order_link(order_code: Optional[str]) -> str:
     if not base or not order_code:
         return ""
     return f"\nMở trang đơn đăng ký: {base}/enroll/{order_code}\n"
+
+
+def _start_line(product_slug: Optional[str]) -> str:
+    """ORDER-CONFIRMED-START-LINK-1: straight into the course just bought.
+    No base URL or no slug → no line; the letter still goes out."""
+    base, slug = _site_base(), str(product_slug or "").strip()
+    if not base or not slug:
+        return ""
+    return f"Bắt đầu học: {base}/course?product={quote(slug, safe='')}"
 
 
 def _confirm_sla_line() -> str:
@@ -237,6 +247,29 @@ def _open_alert_fields(payload: dict) -> dict:
     return {"course_link_line": f"\nTrang khoá: {page}\n", "unsubscribe_line": unsubscribe}
 
 
+def _course_expiring_fields(payload: dict) -> dict:
+    """COURSE-EXPIRING-EMAIL-1: the exact end time, a credits line only when
+    the credits end on another day, and the course page to enrol again. No
+    promise of an extension or refund."""
+    expires_at = vn_time(payload.get("expires_at")) or ""
+    expires_on = vn_date(payload.get("expires_at")) or ""
+    credits_on = vn_date(payload.get("credits_expire_at")) or ""
+    credits_at = vn_time(payload.get("credits_expire_at")) or ""
+    credits_line = ""
+    credits_end = ent.parse_ts(payload.get("credits_expire_at"))
+    # A credits end already past when the letter is built would read as
+    # "usable until <a time that has gone>": leave the line out then.
+    if credits_on and credits_at and credits_on != expires_on and credits_end is not None and credits_end > _now():
+        credits_line = f"\nLượt chấm AI của khoá dùng được tới {credits_at}.\n"
+    base, slug = _site_base(), str(payload.get("product_slug") or "")
+    renew_line = ""
+    if base and slug:
+        renew_line = f"\nMuốn học tiếp sau thời điểm này: đăng ký lại tại {base}/courses/{quote(slug, safe='')}\n"
+    lead = "còn dưới 1 ngày" if payload.get("mark") == "1d" else "còn dưới 7 ngày"
+    return {"expires_at": expires_at, "time_left": lead,
+            "credits_expiry_line": credits_line, "renew_line": renew_line}
+
+
 def template_fields(template: str, payload: dict, user: dict) -> dict:
     name = (user.get("display_name") or "").strip()
     fields = {
@@ -266,6 +299,7 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
         credits_expires_on = vn_date(payload.get("credits_expire_at")) or ""
         credits_expires_at = vn_time(payload.get("credits_expire_at")) or ""
         fields["expires_on"] = expires_on
+        fields["start_line"] = _start_line(payload.get("product_slug"))
         if not credits:
             fields["credits_line"] = "khoá này không kèm lượt chấm AI"
         elif credits_expires_on and credits_expires_at and expires_on and credits_expires_on != expires_on:
@@ -274,6 +308,8 @@ def template_fields(template: str, payload: dict, user: dict) -> dict:
             fields["credits_line"] = f"đã cộng {credits} lượt"
     elif template == "course_open_alert":
         fields.update(_open_alert_fields(payload))
+    elif template == "course_expiring":
+        fields.update(_course_expiring_fields(payload))
     return fields
 
 
@@ -426,6 +462,28 @@ def fetch_credit_expiry(order_id: str) -> Optional[str]:
     return str(raw) if raw else None
 
 
+def fetch_order_product_slug(order_id: str) -> Optional[str]:
+    """order_id → product_id → slug, for the "Bắt đầu học" link of
+    ``order_confirmed`` (ORDER-CONFIRMED-START-LINK-1)."""
+    if not order_id:
+        return None
+    order_res = (
+        supabase_admin.table("enrollment_orders").select("product_id")
+        .eq("id", order_id).limit(1).execute()
+    )
+    order_rows = list(order_res.data or [])
+    product_id = (order_rows[0] if order_rows else {}).get("product_id")
+    if not product_id:
+        return None
+    product_res = (
+        supabase_admin.table("course_products").select("slug")
+        .eq("id", str(product_id)).limit(1).execute()
+    )
+    product_rows = list(product_res.data or [])
+    slug = (product_rows[0] if product_rows else {}).get("slug")
+    return str(slug) if slug else None
+
+
 OPEN_ALERT_SKIPS = frozenset({"skipped_unsubscribed", "skipped_email_changed", "skipped_has_course",
                               "skipped_closed", "skipped_missing"})
 
@@ -467,6 +525,8 @@ def still_wanted(row: dict, now: datetime) -> bool:
         state = fetch_order_state(str(payload.get("order_id") or ""))
         pay_by = ent.parse_ts((state or {}).get("pay_by"))
         return bool(state) and state.get("status") == "awaiting_transfer" and pay_by is not None and pay_by > now
+    if row.get("template") == "course_expiring":
+        return course_expiry_mail.still_wanted(payload, now)
     return True
 
 
@@ -530,6 +590,15 @@ async def _send_row(row: dict, config: TransportConfig, now: datetime, client: A
                     credits_expire_at = None
                 if credits_expire_at:
                     payload["credits_expire_at"] = credits_expire_at
+            if order_id:
+                try:
+                    product_slug = await run(fetch_order_product_slug, order_id)
+                except Exception as exc:
+                    logger.warning("[mail] row=%s product slug read failed: %s",
+                                   row.get("id"), type(exc).__name__)
+                    product_slug = None
+                if product_slug:
+                    payload["product_slug"] = product_slug
         try:
             email = render(row["template"], payload, user or {})
         except TemplateMissing:

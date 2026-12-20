@@ -5,17 +5,31 @@
 // CSS, same requests. Flag on (`learnerV2Enabled(me)`, FR-073) swaps in the new
 // Today page, loaded lazily so its CSS and its request never reach the old tree.
 //
-// The flag comes from the shared `/auth/me` profile that `aver-chrome` loads on
-// this page; until it arrives the legacy tree shows, so a missing or slow
-// profile never blanks the page.
+// The flag comes from the shared `/auth/me` profile. With no remembered hint
+// (or a remembered 'off') the legacy tree shows until it arrives, so a missing
+// or slow profile never blanks the page. HOME-V2-NO-FLASH-1: when this browser
+// remembers 'on' for the account, the v2 "Đang mở Hôm nay" frame shows instead
+// while `useLearnerV2HintWait` reads `/auth/me` itself (`<aver-chrome>`, which
+// would read it, lives in the legacy tree); after 4 s without a profile the
+// legacy tree shows as before. `useLearnerV2` writes the hint from /home too.
+// `?classic` skips the wait.
 import dynamic from 'next/dynamic';
-import { Fragment, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 
+import { useLearnerV2HintWait, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
-import { getAuthMeProfile, subscribeAuthMeProfile } from '@/lib/auth/auth-me-single-flight.mjs';
-import { learnerV2Enabled } from '@/lib/auth-wire-model.mjs';
 
-const TodayV2 = dynamic(() => import('./today-v2'), { ssr: false });
+const loadToday = () => import('./today-v2');
+const TodayV2 = dynamic(loadToday, { ssr: false });
+const WaitingFrame = dynamic(() => import('@/components/learner/learner-v2-waiting-frame'), { ssr: false });
+
+function wantsClassicHome(search: string): boolean {
+  try {
+    return new URLSearchParams(search).has('classic');
+  } catch {
+    return false;
+  }
+}
 
 export function HomeTreeSwitch({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
@@ -36,13 +50,17 @@ export function HomeTreeSwitch({ children }: { children: ReactNode }) {
     });
   }
 
-  const enabled = useSyncExternalStore(
-    subscribeAuthMeProfile,
-    () => Boolean(accountId) && learnerV2Enabled(getAuthMeProfile(accountId)),
-    () => false,
-  );
+  const forceClassic = wantsClassicHome(useLocationSearch());
+  const { state, waiting } = useLearnerV2HintWait(forceClassic);
+
+  // Preload Today's chunk as soon as the wait starts, not after /auth/me.
+  useEffect(() => {
+    if (waiting) void loadToday();
+  }, [waiting]);
+
   // Keyed by account for v2 and by transition epoch for v1: leaving an active
   // account remounts synchronously so nothing from the prior session survives.
-  if (enabled && accountId) return <TodayV2 key={accountId} accountId={accountId} />;
+  if (state === 'on' && accountId) return <TodayV2 key={accountId} accountId={accountId} />;
+  if (waiting) return <WaitingFrame key={`wait:${slot.epoch}`} title="Đang mở Hôm nay" />;
   return <Fragment key={`v1:${slot.epoch}`}>{children}</Fragment>;
 }

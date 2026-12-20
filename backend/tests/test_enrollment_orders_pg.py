@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 import main
 from routers import admin_commerce, enrollment, me_access
+from services import course_expiry_mail
 from services import enrollment_orders as eo
 from services import entitlements as ent
 from services import learner_email as le
@@ -35,7 +36,7 @@ ADMIN_AUTH = {"Authorization": "Bearer admin"}
 def wire(monkeypatch):
     def setup(harness, user_id):
         db = PgSupabase(harness.con, asyncio.get_running_loop())
-        for module in (eo, enrollment, admin_commerce, le, ent, me_access):
+        for module in (eo, enrollment, admin_commerce, le, ent, me_access, course_expiry_mail):
             monkeypatch.setattr(module, "supabase_admin", db)
         monkeypatch.setattr(eo.runtime_flags, "is_enabled_strict", lambda key, default=False: True)
 

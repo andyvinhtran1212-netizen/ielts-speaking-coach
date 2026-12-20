@@ -450,7 +450,7 @@ function TransferScreen({ order, email, busy, onReport, onCancel }: {
   return (
     <>
       <Header eyebrow={`${order.title} · Thanh toán`} title={`Chuyển khoản cho đơn ${order.code}`}>
-        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng đã gửi tới {email} ngay khi tạo đơn, kèm đường dẫn quay lại trang này.</p> : null}
+        {email ? <p className={styles.lead}>Thông tin chuyển khoản này cũng được gửi tới {email}, kèm đường dẫn quay lại trang này.</p> : null}
       </Header>
       {payBy ? (
         <p className={styles.hold}>
@@ -621,7 +621,7 @@ function UnlockedScreen({ order, email, carry }: { order: EnrollOrder; email: st
           <dt>Tài khoản</dt>
           <dd>Đã kích hoạt. Mở luôn phần luyện Reading, Listening, ngữ pháp và từ vựng dành cho tài khoản đã kích hoạt.</dd>
         </div>
-        {email ? <div><dt>Email xác nhận</dt><dd>đã gửi tới {email}</dd></div> : null}
+        {email ? <div><dt>Email xác nhận</dt><dd>gửi tới {email}</dd></div> : null}
       </dl>
       <div className={styles.actions}>
         <Button variant="primary" href={start}>Bắt đầu học</Button>
