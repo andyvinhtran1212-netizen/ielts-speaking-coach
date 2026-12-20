@@ -28251,7 +28251,7 @@ export interface components {
              */
             has_class: boolean;
             /** Banner */
-            banner?: ("expiring" | "expired" | "out_of_credits") | null;
+            banner?: ("expiring" | "expired" | "out_of_credits" | "credits_upcoming") | null;
             /** Access */
             access?: {
                 [key: string]: unknown;

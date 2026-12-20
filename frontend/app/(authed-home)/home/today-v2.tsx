@@ -39,6 +39,7 @@ import {
   accessBannerView,
   assignedRows,
   creditRows,
+  creditsUpcomingCopy,
   emptyDay,
   emptyDayOnlineOnly,
   goalCopy,
@@ -282,6 +283,23 @@ function RepeatError({ today }: { today: Today }) {
 
 function Banner({ today }: { today: Today }) {
   if (today.degraded.has('access')) return null;
+  if (today.banner === 'credits_upcoming') {
+    return (
+      <Notice
+        kind="warning"
+        title={creditsUpcomingCopy(today.credits)}
+        live="none"
+        action={ACCOUNT ? (
+          <Button href={ACCOUNT} variant="secondary" size="sm">
+            Xem tài khoản
+          </Button>
+        ) : undefined}
+      >
+        Bài Writing và Speaking mới sẽ chấm được từ ngày bắt đầu kỳ mới.
+        Luyện Listening, Reading, từ vựng và ngữ pháp vẫn không tính lượt.
+      </Notice>
+    );
+  }
   if (today.banner === 'out_of_credits') {
     return (
       <Notice kind="warning" title="Bạn đã dùng hết lượt chấm AI." live="none">

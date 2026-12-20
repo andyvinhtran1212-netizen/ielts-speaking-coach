@@ -39,6 +39,7 @@ import {
   classMeIncomplete,
   classesFromClassMe,
   contentVisibleLine,
+  courseCreditsLine,
   courseTimeLine,
   creditSourceLines,
   formatDelta,
@@ -101,6 +102,7 @@ function EmptyOnlineActions() {
 
 function OnlineCourse({ course }: { course: MyCourse }) {
   const time = courseTimeLine(course);
+  const credits = courseCreditsLine(course);
   const carry = carryLine(course);
   const renew = course.canRenew ? renewHref(course) : null;
   return (
@@ -109,7 +111,7 @@ function OnlineCourse({ course }: { course: MyCourse }) {
         <p className={styles.rowTitle}>{course.title}</p>
         <p className={styles.rowMeta}>
           {time ? <span>{time}</span> : null}
-          {course.balance !== null ? <span>{course.balance} lượt chấm AI</span> : null}
+          {credits ? <span>{credits}</span> : null}
         </p>
         {carry ? <p className={styles.rowNote}>{carry}</p> : null}
       </div>
