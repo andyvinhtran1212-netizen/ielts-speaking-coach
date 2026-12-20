@@ -6,6 +6,7 @@
 // `GET /api/student/today` returns and only turns it into copy.
 
 import { enrollHref } from './commerce-model.mjs';
+import { courseLabel } from './course-label.mjs';
 import { normalizeClassAssignment } from './my-class-model.mjs';
 
 const STATES = new Set(['learning', 'first_day', 'order_pending', 'no_course']);
@@ -176,6 +177,8 @@ export function normalizeToday(value) {
   return {
     name: textOf(objectOf(row.student)?.name),
     state: row.state,
+    // null when an older backend does not send it: keep the class copy.
+    hasClass: typeof row.has_class === 'boolean' ? row.has_class : null,
     banner: row.banner ?? null,
     nextLesson,
     completedCourse: nextLesson ? null : normalizeCompletedCourse(row.completed_course),
@@ -338,22 +341,29 @@ export function accessBannerView(today) {
     };
   }
 
-  const sorted = [...candidates].sort((a, b) => parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt));
+  const hasRenewAction = (item) => Boolean(item.canRenew && item.state !== 'revoked' && item.productSlug);
+  const sorted = [...candidates].sort((a, b) => {
+    const aCan = hasRenewAction(a) ? 0 : 1;
+    const bCan = hasRenewAction(b) ? 0 : 1;
+    if (aCan !== bCan) return aCan - bCan;
+    return parseExpiryMs(a.expiresAt) - parseExpiryMs(b.expiresAt);
+  });
   const primary = sorted[0];
   const extraCount = sorted.length - 1;
   const more = extraCount > 0 ? ` và ${extraCount} khoá khác` : '';
   const date = vnDayMonthCopy(primary.expiresAt);
+  const label = courseLabel(primary.title, { capital: true });
 
   let headline;
   if (today.banner === 'expiring') {
     const days = primary.daysLeft !== null ? ` (còn ${primary.daysLeft} ngày)` : '';
     headline = date
-      ? `Khoá ${primary.title} hết hạn ngày ${date}${days}${more}.`
-      : `Khoá ${primary.title} sắp hết hạn${days}${more}.`;
+      ? `${label} hết hạn ngày ${date}${days}${more}.`
+      : `${label} sắp hết hạn${days}${more}.`;
   } else {
     headline = date
-      ? `Khoá ${primary.title} đã hết hạn ngày ${date}${more}.`
-      : `Khoá ${primary.title} đã hết hạn${more}.`;
+      ? `${label} đã hết hạn ngày ${date}${more}.`
+      : `${label} đã hết hạn${more}.`;
   }
 
   const renewHref = primary.canRenew && primary.state !== 'revoked' && primary.productSlug
@@ -428,7 +438,7 @@ export function hasAssignedWork(today) {
 
 /**
  * True when a learning/first_day screen has no course lesson, completed
- * course, or assigned work (and assigned data itself is not degraded), so the
+ * course, or assigned work (and neither assigned nor course data is degraded), so the
  * empty-day navigation fallback should appear.
  */
 export function emptyDay(today) {
@@ -439,5 +449,18 @@ export function emptyDay(today) {
     && !today.completedCourse
     && !hasAssignedWork(today)
     && !today.degraded?.has('assigned')
+    // A failed lesson/progress read is not "no lesson" (D-337 HOLD).
+    && !today.degraded?.has('course_state')
   );
+}
+
+/**
+ * TODAY-ONLINE-NO-LESSONS-1 (D-337): an empty day for a learner with no class
+ * and a live online course (active or expiring) reads as "the course has no
+ * new lesson yet", not as missing class homework.
+ */
+export function emptyDayOnlineOnly(today) {
+  return emptyDay(today)
+    && today.hasClass === false
+    && listOf(today.access).some((item) => item?.kind === 'online' && (item.state === 'active' || item.state === 'expiring'));
 }

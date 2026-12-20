@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Link from 'next/link';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
+import { ClassGrantExtraDialog } from '@/components/admin/class-grant-extra-dialog';
 import { ClassRepeatErrorsBlock, fetchTimedApiGet } from '@/components/admin/class-repeat-errors-block';
+import { CREDIT_METERING_NOTE } from '@/lib/admin-class-grant-extra-model.mjs';
 import { getAdminCourses } from '@/lib/admin-courses-api';
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import {
@@ -15,6 +17,7 @@ import {
 } from '@/lib/admin-student-search.mjs';
 import {
   buildUnsubmittedReminder,
+  formatLateJoinerAssignBanner,
   isProgressHomeworkComplete,
   latestSkillActivity,
   lessonDraft,
@@ -129,6 +132,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   const [banner, setBanner] = useState<Banner>(null);
   const [busy, setBusy] = useState(false);
   const [cohortDraft, setCohortDraft] = useState<CohortDraft | null>(null);
+  const [grantExtraOpen, setGrantExtraOpen] = useState(false);
   const [memberPicker, setMemberPicker] = useState(false);
   const [students, setStudents] = useState<StudentOption[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
@@ -247,7 +251,7 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
   }, [cohortId]);
 
   useEffect(() => {
-    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
+    setRoster(null); setRepeatErrors(null); setLessons(null); setProgress(null); setBanner(null); setGrantExtraOpen(false); setHomeworkRefreshKey(0); setMarkingAssignment(null); setMarkingStudent(null); setStudentWorkSubject(null); setStudentWorkReturn(null);
     setRosterError(null); setCoursesError(null); setLessonsError(null); setProgressError(null);
     setLastProgressFetchedAt(null);
     setLessonsLoading(false); setProgressLoading(false);
@@ -574,14 +578,14 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
     if (!selectedStudent || busy) return;
     setBusy(true); setStudentsError('');
     try {
-      await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
+      const result = await window.api.post(`/admin/cohorts/${encodeURIComponent(cohortId)}/students`, { student_id: selectedStudent });
       const canonical = await loadOverview(true);
       studentSearchSequence.current += 1;
       if (studentSearchTimer.current) { clearTimeout(studentSearchTimer.current); studentSearchTimer.current = null; }
       selectedStudentRowRef.current = null;
       setMemberPicker(false); setSelectedStudent(''); invalidateProgress();
       setBanner(canonical
-        ? { kind: 'success', text: 'Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.' }
+        ? (formatLateJoinerAssignBanner('Đã thêm học viên vào lớp; các lớp đang học khác được giữ nguyên.', result) as Banner)
         : { kind: 'error', text: 'Đã xếp lớp nhưng chưa đọc lại được sổ điểm danh chuẩn.' });
     } catch (caught) { setStudentsError(messageOf(caught)); }
     finally { setBusy(false); }
@@ -662,6 +666,8 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
         <div className="acx-hero-actions">
           <button className="adm-btn-secondary" type="button" onClick={() => void refreshCurrent()} disabled={busy || rosterLoading || lessonsLoading || progressLoading}>Tải lại</button>
           <button className="adm-btn-secondary" type="button" onClick={openCohortEditor} disabled={busy}>Sửa thông tin lớp</button>
+          <button className="adm-btn-secondary" type="button" onClick={() => setGrantExtraOpen(true)} disabled={busy}>Cấp thêm lượt…</button>
+          <small className="acx-hero-grant-note">{CREDIT_METERING_NOTE}</small>
         </div>
       </header>
 
@@ -912,6 +918,15 @@ export function AdminClassDetail({ cohortId }: { cohortId: string }) {
           {lessonEditor?.error && <div className="acd-inline-error" role="alert">{lessonEditor.error}</div>}
         </form>
       </Dialog>
+
+      <ClassGrantExtraDialog
+        open={grantExtraOpen}
+        cohortId={cohortId}
+        cohortName={roster?.cohort.name || ''}
+        members={members}
+        onClose={() => setGrantExtraOpen(false)}
+        onGranted={(summaryText) => setBanner({ kind: 'success', text: summaryText })}
+      />
 
       <Dialog open={Boolean(confirm)} title={confirm?.kind === 'remove-member' ? 'Gỡ học viên khỏi lớp?' : 'Xóa buổi học?'} description={confirm?.kind === 'remove-member' ? <>Gỡ <strong>{confirm.member.name}</strong> khỏi sổ điểm danh. Tài khoản và lịch sử không bị xóa.</> : confirm?.kind === 'delete-lesson' ? <>Xóa <strong>{confirm.lesson.title}</strong>. Bài tập đã gắn vẫn tồn tại nhưng không còn liên kết buổi.</> : undefined} busy={busy} onClose={() => setConfirm(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setConfirm(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => { if (confirm?.kind === 'remove-member') void removeMember(confirm.member); if (confirm?.kind === 'delete-lesson') void deleteLesson(confirm.lesson); }} disabled={busy}>{confirm?.kind === 'remove-member' ? 'Gỡ khỏi lớp' : 'Xóa buổi học'}</button></>} />
     </main>

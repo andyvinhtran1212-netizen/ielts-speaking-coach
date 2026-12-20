@@ -43,11 +43,24 @@ export function formatVnDayMonth(iso) {
 
 const int = (v) => (Number.isInteger(v) ? v : null);
 
+// ACCOUNT-LEGACY-CODE-LABEL-1 (D-259): a legacy activation code row names the
+// skills it opens, in a fixed order. Only these four keys are printed: an
+// unknown key (mock, flashcard…) is dropped, never shown raw. Nothing left, or
+// no `features` at all (an older backend), gives plain "Mã kích hoạt".
+const LEGACY_CODE_SKILLS = Object.freeze([
+  ['speaking', 'Speaking'], ['writing', 'Writing'], ['reading', 'Reading'], ['listening', 'Listening'],
+]);
+function legacyCodeTitle(features) {
+  const known = new Set(Array.isArray(features) ? features.filter((f) => typeof f === 'string') : []);
+  const labels = LEGACY_CODE_SKILLS.filter(([key]) => known.has(key)).map(([, label]) => label);
+  return labels.length ? `Mã kích hoạt · ${labels.join(' + ')}` : 'Mã kích hoạt';
+}
+
 function normalizeCourse(row) {
   if (!row || typeof row !== 'object') return null;
   const credits = row.credits && typeof row.credits === 'object' ? row.credits : {};
   const rawTitle = String(row.title || row.short_title || row.course_code || '').trim();
-  const title = rawTitle || (row.source === 'legacy_access_code' ? 'Mã kích hoạt cũ' : 'Khoá học');
+  const title = rawTitle || (row.source === 'legacy_access_code' ? legacyCodeTitle(row.features) : 'Khoá học');
   return {
     code: typeof row.course_code === 'string' ? row.course_code : '',
     title,

@@ -32,7 +32,7 @@ export const TERMS: LegalDocument = {
       title: 'Lượt chấm AI',
       about: 'Mục này nói về số lượt chấm đi kèm khoá online, giới hạn của việc chấm bằng AI, và cách chấm bài của học viên lớp offline.',
       clauses: [
-        { n: '3.1', title: 'Số lượt đi kèm mỗi khoá online', body: 'Writing và Speaking dùng chung một kho lượt. Đăng ký lại thì toàn bộ lượt chưa dùng được chuyển sang, bảo lưu tối đa 2 tháng; không thì hết hiệu lực khi khoá hết hạn.' },
+        { n: '3.1', title: 'Số lượt đi kèm mỗi khoá online', body: 'Lượt của khoá nào chỉ dùng cho kỹ năng có trong khoá đó; khoá có cả Writing và Speaking thì hai kỹ năng dùng chung. Hạn dùng lượt ghi ở trang khoá lúc bạn đặt đơn và không muộn hơn ngày khoá hết hạn. Khi đăng ký lại, phần lượt được chuyển và thời gian bảo lưu theo trang khoá lúc bạn đăng ký lại.' },
         { n: '3.2', title: 'Giới hạn của chấm AI', body: 'Điểm phát âm chỉ được chấm trên một đoạn trích của bài nói; các tiêu chí khác chấm trên toàn bộ bài.' },
         { n: '3.3', title: 'Bài của học viên lớp offline', body: 'Admin cấp số lượt chấm kèm mã kích hoạt; bài của lớp dùng lượt này, hết lượt thì liên hệ giáo viên để được cấp thêm. Writing: AI chấm, giáo viên duyệt rồi mới trả. Speaking: AI chấm, trả ngay.' },
       ],
@@ -40,10 +40,10 @@ export const TERMS: LegalDocument = {
     {
       title: 'Hoàn tiền',
       anchor: 'hoan-tien',
-      about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền. Chính sách chưa chốt.',
+      about: 'Mục này nói về các trường hợp và cách yêu cầu hoàn tiền.',
       clauses: [
-        { n: '4.1', title: 'Điều kiện hoàn tiền' },
-        { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý' },
+        { n: '4.1', title: 'Điều kiện hoàn tiền', body: 'Trong 7 ngày kể từ ngày đơn được xác nhận (ngày bạn nhận thư báo đã mở khoá), nếu bạn chưa nộp bài Writing hoặc Speaking nào để AI chấm trên tài khoản kể từ ngày đó, bạn được hoàn 100% số tiền chúng tôi đã nhận cho đơn. Đã nộp từ 1 bài để chấm, hoặc đã quá 7 ngày, thì học phí không được hoàn. Khoá của lớp offline và khoá mở bằng mã kích hoạt do admin cấp không thuộc điều này. Học phí không tự hoàn khi bạn xoá tài khoản; muốn được hoàn, hãy gửi yêu cầu theo mục 4.2 trước khi xoá.' },
+        { n: '4.2', title: 'Cách yêu cầu và thời gian xử lý', body: 'Gửi yêu cầu qua trang Liên hệ, ghi mã đơn (AVER-…). Không gửi số tài khoản trong yêu cầu đầu tiên. Chúng tôi trả lời trong 3 ngày làm việc; nếu đồng ý hoàn, chúng tôi hỏi số tài khoản nhận tiền trong thư trả lời và chuyển khoản trong 7 ngày làm việc kể từ khi nhận được số tài khoản. Khi hoàn tiền, quyền học khoá và các lượt chấm đi kèm chấm dứt.' },
       ],
     },
     {
@@ -66,7 +66,7 @@ export const TERMS: LegalDocument = {
       title: 'Chấm dứt',
       about: 'Mục này nói về việc bạn hoặc Aver Learning chấm dứt tài khoản và điều gì xảy ra sau đó.',
       clauses: [
-        { n: '7.1', title: 'Bạn chấm dứt' },
+        { n: '7.1', title: 'Bạn chấm dứt', body: 'Bạn có thể xoá tài khoản bất cứ lúc nào trong Cài đặt. Xoá tài khoản không tự hoàn học phí; xem Điều 4.' },
         { n: '7.2', title: 'Aver Learning chấm dứt' },
       ],
     },

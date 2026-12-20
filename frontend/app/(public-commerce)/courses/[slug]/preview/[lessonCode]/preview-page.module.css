@@ -9,5 +9,6 @@
 .body img, .body table { max-width: 100%; }
 .body pre { overflow-x: auto; }
 .cta { display: grid; gap: var(--av2-space-4); border: var(--av2-rule-w) solid var(--av2-ink); padding: var(--av2-space-5); background: var(--av2-surface); }
+.ctaStatus { justify-self: start; display: inline-flex; padding: var(--av2-space-1) var(--av2-space-2); font-size: var(--av2-fs-12); font-weight: var(--av2-fw-strong); color: var(--av2-muted); border: var(--av2-rule-w) solid var(--av2-rule); border-radius: var(--av2-radius); }
 .ctaText.ctaText { margin: 0; font-size: var(--av2-fs-14); }
-.ctaLink { justify-self: start; }
+.ctaLink { display: flex; flex-wrap: wrap; gap: var(--av2-space-3); justify-self: start; }

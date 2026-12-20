@@ -59,9 +59,41 @@ describe('account model', () => {
         item({ course_code: 'I1', title: '  IELTS Foundation  ', kind: 'online' }),
       ],
     });
-    assert.equal(c.classes[0].title, 'Mã kích hoạt cũ');
+    assert.equal(c.classes[0].title, 'Mã kích hoạt');   // ACCOUNT-LEGACY-CODE-LABEL-1: no features → no "cũ" (contract changed on purpose)
     assert.equal(c.online[0].title, 'Khoá học');
     assert.equal(c.online[1].title, 'IELTS Foundation');
+  });
+
+  test('a legacy activation code names the skills it opens, in a fixed order (ACCOUNT-LEGACY-CODE-LABEL-1)', () => {
+    const legacy = (features) => normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: null, source: 'legacy_access_code', ...(features === undefined ? {} : { features }) }),
+    ] }).classes[0].title;
+    assert.equal(legacy(['speaking']), 'Mã kích hoạt · Speaking');
+    assert.equal(legacy(['writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing');
+    assert.equal(legacy(['listening', 'reading', 'writing', 'speaking']), 'Mã kích hoạt · Speaking + Writing + Reading + Listening');
+    assert.equal(legacy(undefined), 'Mã kích hoạt');
+    assert.equal(legacy([]), 'Mã kích hoạt');
+    assert.equal(legacy(['mock']), 'Mã kích hoạt');
+    assert.equal(legacy(['mock', 'flashcard', 'writing']), 'Mã kích hoạt · Writing');
+    assert.equal(legacy('writing'), 'Mã kích hoạt');
+    assert.equal(legacy([null, 7, 'speaking']), 'Mã kích hoạt · Speaking');
+    for (const features of [undefined, [], ['mock'], ['speaking', 'writing']]) assert.doesNotMatch(legacy(features), /cũ/);
+  });
+
+  test('rows that already have a title keep it, features or not', () => {
+    const [product] = normalizeMyCourses({ items: [
+      item({ course_code: 'I1', title: 'IELTS Foundation', kind: 'online', features: ['speaking', 'writing'] }),
+    ] }).online;
+    assert.equal(product.title, 'IELTS Foundation');
+    const [legacyTitled] = normalizeMyCourses({ items: [
+      item({ title: 'Lớp cô Lan', kind: null, source: 'legacy_access_code', features: ['speaking'] }),
+    ] }).classes;
+    assert.equal(legacyTitled.title, 'Lớp cô Lan');
+    // A product row with no title keeps "Khoá học", even with features.
+    const [untitled] = normalizeMyCourses({ items: [
+      item({ course_code: null, short_title: null, title: null, kind: 'online', source: 'order', features: ['speaking'] }),
+    ] }).online;
+    assert.equal(untitled.title, 'Khoá học');
   });
 
   test('time line, carry line and cut-off line print only what G04 sent', () => {

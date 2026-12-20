@@ -143,6 +143,10 @@ def _run_today(db, monkeypatch, *, assigned=(False, [], False), assigned_error=N
 
     monkeypatch.setattr(st, "_visible_assignments_for", _assigned)
     monkeypatch.setattr(st, "_g04_for", _g04)
+    # The lesson read now reports its own failure (``course_state`` in
+    # degraded, D-337 HOLD), so these tests pin it to "read fine, no lesson"
+    # instead of letting it reach the real client.
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
     return asyncio.run(st.get_today_concurrent(lambda: db, "u-1", name="Minh Anh", now=NOW))
 
 
@@ -640,6 +644,72 @@ def test_get_route_returns_completed_course_when_course_done(monkeypatch, api):
     assert st._format_completed_course({"course_code": "W 1&x", "course_title": "A", "lesson_count": 1})["href"] == "/course?course=W+1%26x"
 
 
+_ONLINE_LIVE = {"kind": "online", "state": "active", "title": "IELTS 6.5", "product_slug": "ielts-65"}
+
+
+@pytest.mark.parametrize("has_class, access, expected_state", [
+    (False, [_ONLINE_LIVE], "first_day"),  # online course only
+    (True, [], "learning"),  # class only (legacy class: no access row)
+    (True, [_ONLINE_LIVE], "first_day"),  # both
+])
+def test_get_route_reports_has_class(monkeypatch, api, has_class, access, expected_state):
+    """TODAY-ONLINE-NO-LESSONS-1 (D-337): Today says whether the caller is in an
+    active class cohort, from the class lookup and never from `access`."""
+    client, student_home = api
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (has_class, [], False))
+    monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: (access, None, []))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
+    res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["has_class"] is has_class
+    assert body["state"] == expected_state
+    assert body["degraded"] == []
+
+
+def test_course_state_failure_is_degraded_on_http_route(monkeypatch, api):
+    """D-337 HOLD: a failed lesson/progress read reaches the UI as
+    ``course_state`` so Today never claims the course has no lesson; a read that
+    succeeds with no lesson stays undegraded (the case above)."""
+    client, student_home = api
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (False, [], False))
+    monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
+
+    def _boom(_uid):
+        raise RuntimeError("lesson read failed")
+
+    monkeypatch.setattr(st, "_course_state_for", _boom)
+    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
+    res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["degraded"] == ["course_state"]
+    assert body["next_lesson"] is None and body["completed_course"] is None
+    assert body["has_class"] is False and body["state"] == "first_day"
+
+
+@pytest.mark.parametrize("key", ["next_lesson", "completed_course"])
+def test_split_lesson_reads_failure_is_course_state(key):
+    results = {
+        "access": ([_ONLINE_LIVE], None, []),
+        "next_lesson": None,
+        "completed_course": None,
+        key: RuntimeError("x"),
+    }
+    out = st.assemble_today(results, user_id="u-1", name="A", now=NOW)
+    assert "course_state" in out["degraded"]
+
+
+def test_inactive_account_reports_no_class():
+    out = st.assemble_today({"access": ([], None, [])}, user_id="u-1", name="A", now=NOW, active=False)
+    assert out["has_class"] is False
+
+
 def test_resume_view_reads_only_the_current_learner_without_reconciling(monkeypatch, api):
     import database
     from routers import class_student
@@ -766,6 +836,38 @@ def test_today_gate_uses_the_learner_v2_rule_and_denies_on_lookup_error(monkeypa
     monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: _NoDB())
     res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
     assert res.status_code == 404, res.text
+
+
+def test_class_learner_who_bought_online_sees_class_work_on_today_v2(monkeypatch, api):
+    """BUYER-LEARNER-V2-ACCESS-1 (D-354): a class learner who never opted in but
+    bought an online course gets Today v2 through the real learner_v2 rule, and
+    the page still lists the class assignments next to the online course."""
+    client, student_home = api
+    from services import entitlements, feature_flags, runtime_flags
+
+    feature_flags.clear_buyer_cache()
+    monkeypatch.setattr(student_home, "is_learner_v2_enabled", feature_flags.is_learner_v2_enabled)
+    monkeypatch.setattr(runtime_flags, "is_enabled",
+                        lambda key, default=False, on_error=False: key == "learner_v2")
+    monkeypatch.setattr(feature_flags, "_per_user_flag", lambda *_a: False)
+    monkeypatch.setattr(entitlements, "has_ever_had_online_course", lambda uid: uid == "u-1")
+    db = _DB(_results_tables())
+    monkeypatch.setattr(student_home, "thread_supabase_admin", lambda: db)
+    class_row = _row("class-1", due=_iso(datetime.now(timezone.utc) + timedelta(hours=20)))
+    monkeypatch.setattr(st, "_visible_assignments_for", lambda *_a: (True, [class_row], False))
+    monkeypatch.setattr(st, "_g04_for", lambda *_a, **_k: ([_ONLINE_LIVE], None, []))
+    monkeypatch.setattr(st, "_course_state_for", lambda _uid: (None, None))
+    monkeypatch.setattr(st, "_next_lesson_tables_exist", lambda: True)
+    try:
+        res = client.get("/api/student/today", headers={"Authorization": "Bearer x"})
+    finally:
+        feature_flags.clear_buyer_cache()
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["has_class"] is True
+    assert [r["item_id"] for r in body["assigned"]] == ["class-1"]
+    assert body["assigned_total_open"] == 1
+    assert [a["product_slug"] for a in body["access"]] == ["ielts-65"]
 
 
 # ── migration 420 (static; the hosted apply needs Andy's typed approval) ──────

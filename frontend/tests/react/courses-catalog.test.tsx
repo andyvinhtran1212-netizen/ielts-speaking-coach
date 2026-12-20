@@ -222,6 +222,20 @@ it('compare table: a row nobody has is left out, a missing cell reads "Chưa cô
   expect(within(trial).getAllByText('Khi mở đăng ký')).toHaveLength(5);
 });
 
+// COURSES-LEVEL-TARGET-LABEL-1 (D-336): the level_to row reads "Mục tiêu";
+// the level_from row keeps "Trình độ đầu vào".
+it('compare table labels the level_to row "Mục tiêu" and keeps "Trình độ đầu vào"', () => {
+  const items = [{ ...GUEST[0], level_from: '4.0', level_to: '5.5' }, ...GUEST.slice(1)];
+  render(<CourseCatalog initialItems={items} />);
+  const table = screen.getByRole('table');
+  const headers = within(table).getAllByRole('rowheader').map((th) => th.textContent);
+  expect(headers).toContain('Trình độ đầu vào');
+  expect(headers).toContain('Mục tiêu');
+  expect(document.body.textContent).not.toContain('Trình độ đầu ra');
+  const target = within(table).getByRole('rowheader', { name: 'Mục tiêu' }).closest('tr') as HTMLElement;
+  expect(within(target).getByText('5.5')).toBeTruthy();
+});
+
 // D-100: CourseChooser now maps known slugs via NEED_LABELS first (instead of
 // always using item.summary), falls back to item.summary on unknown slugs,
 // omits items lacking both, and displays levelText() + summary in suggestions.

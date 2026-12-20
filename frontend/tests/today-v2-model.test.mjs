@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  accessBannerView, assignedRows, creditRows, creditsUpcomingCopy, emptyDay, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
+  accessBannerView, assignedRows, creditRows, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -227,4 +227,40 @@ test('vnDayMonthCopy and accessBannerView format VN date, pick soonest course, e
   assert.equal(upcoming.credits.upcomingBalance, 10);
   assert.equal(upcoming.credits.upcomingFrom, '2026-11-28T17:30:00Z');
   assert.equal(creditsUpcomingCopy(upcoming.credits), 'Lượt của kỳ mới (10) dùng được từ 29/11.');
+
+  const expiredWithArchivedOlder = normalizeToday({
+    ...base,
+    state: 'no_course',
+    banner: 'expired',
+    access: [
+      { kind: 'online', state: 'expired', title: 'Khoá cũ đã đóng', product_slug: 'archived-old', expires_at: '2026-10-01T10:00:00Z', days_left: 0, can_renew: false },
+      { kind: 'online', state: 'expired', title: 'Reading 7.0', product_slug: 'reading-70', expires_at: '2026-11-20T17:30:00Z', days_left: 0, can_renew: true },
+    ],
+  });
+  assert.deepEqual(accessBannerView(expiredWithArchivedOlder), {
+    headline: 'Khoá Reading 7.0 đã hết hạn ngày 21/11 và 1 khoá khác.',
+    body: 'Đăng ký lại để học tiếp bài trong lộ trình.',
+    renewHref: '/courses/reading-70/enroll',
+  });
+});
+
+test('emptyDayOnlineOnly needs has_class false and a live online course (TODAY-ONLINE-NO-LESSONS-1)', () => {
+  const online = { kind: 'online', state: 'active', title: 'IELTS 6.5' };
+  assert.equal(normalizeToday({ ...base, has_class: false }).hasClass, false);
+  assert.equal(normalizeToday({ ...base, has_class: true }).hasClass, true);
+  assert.equal(normalizeToday({ ...base }).hasClass, null);
+  assert.equal(normalizeToday({ ...base, has_class: 'yes' }).hasClass, null);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expiring' }] })), true);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, state: 'expired' }] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: true, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, access: [online] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [{ ...online, kind: 'class' }] })), false);
+  // D-337 HOLD: a failed lesson read is not "no lesson" — no empty day at all.
+  assert.equal(emptyDay(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  assert.equal(emptyDayOnlineOnly(normalizeToday({ ...base, has_class: false, access: [online], degraded: ['course_state'] })), false);
+  // Not an empty day (a lesson is waiting): no online-empty copy either.
+  assert.equal(emptyDayOnlineOnly(normalizeToday({
+    ...base, has_class: false, access: [online], next_lesson: { title: 'B1', href: '/course/1' },
+  })), false);
 });

@@ -1708,6 +1708,147 @@ async def list_listening_content(
 _ANALYTICS_RANGES = {"7d", "30d", "all"}
 
 
+def _parse_created_at(value) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _listening_question_types_by_attempt(
+    attempts: list[dict],
+) -> tuple[dict[str, tuple[dict[int, str], dict[int, str]]], bool]:
+    """Question types for each attempt, keyed by attempt id, as
+    ``(certain, tentative)`` maps of q_num -> type.
+
+    An attempt with a frozen paper (``paper_revision``) reads its submission
+    snapshot, as the review page does: all certain. Any other attempt reads the
+    test's current exercises; a stored grading row carries no question type, so
+    a row is certain only when its exercise was not edited after the attempt
+    was submitted (``listening_exercises.updated_at``, advanced by trigger on
+    every update since mig 208). A row edited later, or with no timestamp, may
+    describe a different question at the same number: tentative.
+
+    A test whose content cannot be read is skipped and the result is marked
+    degraded; it never fails the whole analytics response.
+    """
+    from services.listening_question_type_stats import question_types_from_exercises
+    from services.mock_review_context import load_review_snapshot
+
+    out: dict[str, tuple[dict[int, str], dict[int, str]]] = {}
+    degraded = False
+    current: list[dict] = []
+    for attempt in attempts:
+        if attempt.get("paper_revision") is None:
+            current.append(attempt)
+            continue
+        try:
+            snapshot = load_review_snapshot(supabase_admin, "listening", attempt)
+        except Exception as exc:  # noqa: BLE001 — one test must not 500 analytics
+            logger.warning("[listening] analytics snapshot %s unreadable: %s", attempt.get("id"), exc)
+            degraded = True
+            continue
+        if snapshot is None:
+            current.append(attempt)
+            continue
+        out[str(attempt["id"])] = (question_types_from_exercises(snapshot["marking_rows"]), {})
+
+    test_ids = sorted({str(a["test_id"]) for a in current if a.get("test_id")})
+    rows_by_test: dict[str, list[dict]] = {}
+    if test_ids:
+        try:
+            content_rows = (
+                supabase_admin.table("listening_content").select("id,test_id")
+                .in_("test_id", test_ids).execute().data or []
+            )
+            test_by_content = {str(row["id"]): str(row["test_id"]) for row in content_rows}
+            exercise_rows = []
+            if test_by_content:
+                exercise_rows = (
+                    supabase_admin.table("listening_exercises").select("content_id,payload,updated_at")
+                    .in_("content_id", sorted(test_by_content)).execute().data or []
+                )
+            for row in exercise_rows:
+                test_id = test_by_content.get(str(row.get("content_id")))
+                if test_id:
+                    rows_by_test.setdefault(test_id, []).append(row)
+        except Exception as exc:  # noqa: BLE001 — degrade, never 500
+            logger.warning("[listening] analytics question types unreadable: %s", exc)
+            degraded = True
+    for attempt in current:
+        rows = rows_by_test.get(str(attempt.get("test_id"))) or []
+        submitted = _parse_created_at(attempt.get("submitted_at")) or _parse_created_at(attempt.get("created_at"))
+        unchanged, edited = [], []
+        for row in rows:
+            updated = _parse_created_at(row.get("updated_at"))
+            if submitted is not None and updated is not None and updated <= submitted:
+                unchanged.append(row)
+            else:
+                edited.append(row)
+        certain = question_types_from_exercises(unchanged)
+        tentative = {
+            q: kind for q, kind in question_types_from_exercises(edited).items()
+            if q not in certain
+        }
+        # Two rows claiming one question number: neither can be trusted.
+        for q in set(certain) & set(question_types_from_exercises(edited)):
+            tentative[q] = certain.pop(q)
+        if certain or tentative:
+            out[str(attempt["id"])] = (certain, tentative)
+        else:
+            degraded = True
+    return out, degraded
+
+
+def _listening_question_type_block(
+    first_submitted: list[dict],
+    raw_by_id: dict[str, dict],
+    now: datetime,
+    cutoff: datetime | None,
+) -> dict:
+    """The ``by_question_type`` block of the analytics response (LIS-QTYPE-WEAK-1)."""
+    from services import listening_question_type_stats as stats
+
+    window_start = now - timedelta(days=stats.WINDOW_DAYS)
+    if cutoff is not None and cutoff > window_start:
+        window_start = cutoff
+    chosen = []
+    for row in first_submitted:
+        created = _parse_created_at(row.get("created_at"))
+        raw = raw_by_id.get(str(row["id"]))
+        if created is None or created < window_start or raw is None:
+            continue
+        chosen.append((created, raw))
+    chosen.sort(key=lambda pair: pair[0], reverse=True)
+    attempts = [raw for _, raw in chosen[:stats.MAX_ATTEMPTS]]
+
+    types_by_attempt, degraded = (
+        _listening_question_types_by_attempt(attempts) if attempts else ({}, False)
+    )
+    used = [
+        {"test_id": raw.get("test_id"), "grading_details": raw.get("grading_details") or [],
+         "types": types_by_attempt[str(raw["id"])][0],
+         "tentative_types": types_by_attempt[str(raw["id"])][1]}
+        for raw in attempts if str(raw["id"]) in types_by_attempt
+    ]
+    items = stats.aggregate_question_types(used)
+    return {
+        "window_days": (now - window_start).days,
+        "attempts_used": len(used),
+        "degraded": degraded,
+        "min_questions": stats.MIN_QUESTIONS,
+        "min_tests": stats.MIN_TESTS,
+        "weak_below": stats.WEAK_BELOW,
+        # Graded answers whose question type comes from content edited after
+        # the attempt: counted apart, never behind "Hay sai" or a drill link.
+        "tentative_questions": sum(item["tentative_questions"] for item in items),
+        "items": items,
+    }
+
+
 @user_router.get("/analytics")
 async def get_listening_analytics(
     time_range: str = Query(default="30d", alias="range"),
@@ -1756,9 +1897,14 @@ async def get_listening_analytics(
             supabase_admin.table("listening_test_attempts")
             .select(
                 "id,test_id,status,score,grading_details,created_at,submitted_at,"
-                "scoring_policy,result_summary"
+                "scoring_policy,result_summary,paper_revision"
             )
             .eq("user_id", user_id)
+            # LISTENING-ANALYTICS-SEALED-MOCK-1: self-practice analytics only.
+            # A 4-skill mock's Listening attempt (sitting_id set) is read on the
+            # mock result page, which withholds it while the sitting is sealed;
+            # counting it here leaked its score before release.
+            .is_("sitting_id", "null")
             .order("created_at", desc=True)
             .order("id", desc=True)
         )
@@ -1858,6 +2004,18 @@ async def get_listening_analytics(
     ]
     weakest_mode = min(candidates, key=lambda t2: t2[1])[0] if candidates else None
 
+    # LIS-QTYPE-WEAK-1: accuracy per question type across tests. Same first
+    # submitted diagnostic attempts as by_mode (the query above already drops
+    # every 4-skill mock attempt), quick-practice forms left out, capped to the
+    # last 30 days and 30 attempts.
+    by_question_type = await run_in_threadpool(
+        _listening_question_type_block,
+        [r for r in flat_first_submitted if r["type"] != "practice"],
+        {str(r["id"]): r for r in attempts_raw},
+        now,
+        cutoff,
+    )
+
     # by_day — bin vào 14 ngày gần nhất theo giờ VN (Asia/Ho_Chi_Minh), mọi lượt.
     today = study_day.vn_today(now)
     rows_by_vn_day: dict[Any, list[dict]] = {}
@@ -1894,6 +2052,7 @@ async def get_listening_analytics(
         "by_day":          by_day,
         "recent_attempts": history[:10],
         "weakest_mode":    weakest_mode,
+        "by_question_type": by_question_type,
         "report_only": {
             "attempts_count": len(report_only_rows),
             "completed_count": len(report_only_submitted),
