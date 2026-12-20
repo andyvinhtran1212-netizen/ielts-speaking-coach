@@ -101,11 +101,19 @@ it.each([
 });
 
 it('a failed refresh keeps the page and warns in learner copy', async () => {
+  // The page listens for visibilitychange from a passive effect that runs after
+  // the ready render commits. Under a loaded CI runner the buttons could show
+  // before that effect ran, so the event went unheard and the warning never came.
+  // Wait for the listener itself, then for the refresh read, then for the text.
+  const listen = vi.spyOn(document, 'addEventListener');
   mount();
   await screen.findAllByRole('button', { name: 'Làm bài' });
+  await waitFor(() => expect(listen.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true));
   get.mockImplementation(async () => { throw Object.assign(new Error('Bad Gateway'), { status: 502 }); });
   document.dispatchEvent(new Event('visibilitychange'));
+  await waitFor(() => expect(get.mock.calls.length).toBeGreaterThanOrEqual(2));
   expect(await screen.findByText(`Không đồng bộ được trạng thái mới: ${SERVER_ERROR_COPY}`)).toBeTruthy();
+  listen.mockRestore();
   expect(screen.getAllByRole('button', { name: 'Làm bài' }).length).toBeGreaterThan(0);
 });
 

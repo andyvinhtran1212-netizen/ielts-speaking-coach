@@ -12,17 +12,36 @@ export type AccessItemWire = {
   kind: string;
   state: string;
   expires_at: string | null;
+  /** Credits of this entitlement; `carry_balance` > 0 means credits carried over from an earlier course. */
+  credits?: { carry_balance?: number | null } | null;
+};
+
+/** One row of `entitlement_events` (grant / extend / revoke), newest first. */
+export type EntitlementEventWire = {
+  entitlement_id: string;
+  action: string | null;
+  reason: string | null;
+  at: string | null;
 };
 
 export function getUserAccess(userId: string) {
-  return window.api.getWith<{ items: AccessItemWire[] }>(`/admin/users/${encodeURIComponent(userId)}/access`);
+  return window.api.getWith<{ items: AccessItemWire[]; events?: EntitlementEventWire[] }>(`/admin/users/${encodeURIComponent(userId)}/access`);
 }
 
 export type RevocableEntitlement = { entitlementId: string; title: string };
-export type ActionableEntitlement = { entitlementId: string; title: string; revocable: boolean };
+export type ActionableEntitlement = {
+  entitlementId: string; title: string; revocable: boolean; kind: string | null; carryBalance: number;
+  /** Current expiry, compared after an extension whose answer was lost. */
+  expiresAt: string | null;
+};
 
 function accessTitle(item: AccessItemWire): string {
   return item.short_title || item.title || item.course_code || 'Khoá không tên';
+}
+
+function carryOf(item: AccessItemWire): number {
+  const n = Number(item.credits?.carry_balance ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 function accessCourseKey(item: AccessItemWire): string {
@@ -62,9 +81,9 @@ export function actionableEntitlements(items: AccessItemWire[] | null | undefine
     if (!item.entitlement_id) continue;
     const id = String(item.entitlement_id);
     if (item.state === 'active') {
-      out.push({ entitlementId: id, title: accessTitle(item), revocable: true });
+      out.push({ entitlementId: id, title: accessTitle(item), revocable: true, kind: item.kind ?? null, carryBalance: carryOf(item), expiresAt: item.expires_at ?? null });
     } else if (item.state === 'expired' && latestExpiredIds.has(id)) {
-      out.push({ entitlementId: id, title: accessTitle(item), revocable: false });
+      out.push({ entitlementId: id, title: accessTitle(item), revocable: false, kind: item.kind ?? null, carryBalance: carryOf(item), expiresAt: item.expires_at ?? null });
     }
   }
   return out;

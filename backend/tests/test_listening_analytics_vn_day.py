@@ -333,6 +333,7 @@ def test_http_route_preserves_cutoff_and_response_shape(monkeypatch):
         "by_day",
         "recent_attempts",
         "weakest_mode",
+        "by_question_type",
         "report_only",
     }
     assert body["range"] == "7d"

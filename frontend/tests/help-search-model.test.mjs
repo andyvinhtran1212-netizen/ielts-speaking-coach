@@ -223,10 +223,10 @@ describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rule
 describe('HELP-FAQ-REFUND-RENEW-1 answer (1) (D-316, after item 279): refund', () => {
   const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
 
-  test('"hoan-tien" closes the course group, after the three buyer rules (D-367), with the approved wording', () => {
+  test('"hoan-tien" follows the three buyer rules (D-367), before "mua-cho-nguoi-khac" (D-322), with the approved wording', () => {
     const ids = group.items.map((it) => it.id);
-    assert.deepEqual(ids.slice(-2), ['chuyen-nhuong', 'hoan-tien']);
-    const item = group.items.at(-1);
+    assert.deepEqual(ids.slice(-3), ['chuyen-nhuong', 'hoan-tien', 'mua-cho-nguoi-khac']);
+    const item = group.items.find((it) => it.id === 'hoan-tien');
     assert.equal(item.q, 'Hoàn tiền thế nào?');
     assert.equal(
       item.a,
@@ -246,5 +246,35 @@ describe('HELP-FAQ-REFUND-RENEW-1 answer (1) (D-316, after item 279): refund', (
   test('"hết lượt" still finds the credit-expiry answer', () => {
     const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
     assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+});
+
+describe('BUY-FOR-OTHERS-MINOR-CLASS-1 part A (D-322): registering a course for someone else', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+
+  test('"mua-cho-nguoi-khac" closes the group with the approved wording and the /courses link', () => {
+    const item = group.items.at(-1);
+    assert.equal(item.id, 'mua-cho-nguoi-khac');
+    assert.equal(item.q, 'Đăng ký khoá cho người khác được không, ví dụ mua cho con hay mua hộ bạn?');
+    assert.equal(
+      item.a,
+      'Khoá được mở trên tài khoản tạo đơn, nên hãy để người học đăng nhập bằng tài khoản của chính họ rồi tạo đơn. Người học gửi hướng dẫn chuyển khoản trên trang đơn cho người trả tiền; ai chuyển cũng được, miễn ghi đúng nội dung là mã đơn. Bạn không tự chuyển khoá sang tài khoản khác được. Nếu lỡ tạo đơn bằng tài khoản khác, hãy liên hệ chúng tôi kèm mã đơn.',
+    );
+    assert.equal(item.link, 'Xem các khoá');
+    assert.equal(item.href, '/courses');
+  });
+
+  // The search is a substring match over q + a, so the phrases a parent types
+  // must be in the copy itself; "mua ho" is the unaccented form.
+  for (const query of ['mua cho con', 'người khác', 'mua hộ', 'mua ho']) {
+    test(`searching "${query}" finds it`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'mua-cho-nguoi-khac')));
+    });
+  }
+
+  test('ids stay unique across the whole FAQ', () => {
+    const all = HELP_GROUPS.flatMap((g) => g.items.map((it) => it.id));
+    assert.equal(new Set(all).size, all.length);
   });
 });

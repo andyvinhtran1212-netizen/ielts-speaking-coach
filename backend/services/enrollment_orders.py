@@ -311,6 +311,20 @@ def create_order(user_id: str, product_id: str, request_key: str, pay_hours: int
 # ── Reads (raise on failure) ─────────────────────────────────────────────────
 
 
+def product_listed(product: Optional[dict]) -> bool:
+    """An online course that learners may see: public and not archived.
+    Anything else reads as "not found" to a buyer."""
+    return bool(product) and product.get("kind") == "online" and bool(product.get("is_public")) \
+        and not product.get("archived_at")
+
+
+def product_buyable(product: Optional[dict]) -> bool:
+    """A listed course that takes new orders now (status ``open``). The
+    enrol route checks the two halves apart (404, then replay, then 409);
+    letters that invite a purchase need both."""
+    return product_listed(product) and product.get("status") == "open"
+
+
 def fetch_product_by_slug(slug: str) -> Optional[dict]:
     res = (
         supabase_admin.table("course_products").select(_PRODUCT_COLUMNS)

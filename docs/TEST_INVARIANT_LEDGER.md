@@ -1316,3 +1316,11 @@ Under `LISTENING-LIST-RETRY-1` (`D-331`), `frontend/app/(authed-listening)/liste
 | Retired source assertion | Replacement (behaviour) |
 |---|---|
 | `backend/tests/test_admin_exam_preview.py::test_the_builders_authorise_nothing_themselves`: `"_fetch_attempt_or_404" in lis and "_mock_sealed" in lis` for `get_listening_test_attempt_review` (the Reading half stays) | `backend/tests/test_listening_review_endpoint.py::test_map_signing_runs_only_after_existing_review_guards` (unchanged) calls the review route and asserts 401/404/409/403/409 for auth, owner, status, sealed and confidence; `backend/tests/test_listening_review_recheck.py` asserts the same gate on the recheck route (404 other user, no admin bypass, 409 not submitted, 403 sealed, 409 confidence, Black Eye 422/404). |
+
+## Writing history filter moved into one helper — 2026-12-20 (WR-HISTORY-SITTING-FILTER-1 / D-380 / item 360)
+
+`get_recurring_patterns`, `get_band_trajectory` and `get_sentence_structure_history` now build their essay filter through `_graded_history_essays` (student, not deleted, no mock sitting, status delivered). The source text names `is_("writing_essays.deleted_at"` once, not three times.
+
+| Retired source assertion | Replacement (behaviour) |
+|---|---|
+| `backend/tests/test_writing_soft_delete.py::test_read_path_filters_deleted_at[services/writing_history.py-3]`: at least 3 `deleted_at` filter strings in `services/writing_history.py` | `backend/tests/test_writing_history.py::test_recurring_patterns_skip_mock_sitting_and_undelivered_essays`, `::test_sentence_structure_history_skips_mock_sitting_and_undelivered_essays`, `::test_history_below_threshold_once_mock_and_undelivered_essays_are_left_out` run all three functions against a fake DB that applies the filters, with a deleted essay, a mock-sitting essay, undelivered essays and another student's essay in the data; none is counted. The other entries of that parametrized test stay. |

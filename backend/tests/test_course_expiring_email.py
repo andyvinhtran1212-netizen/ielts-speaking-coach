@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -279,12 +280,12 @@ def _payload(mark="7d", credits_expire_at=None):
 
 
 def test_7d_letter_names_the_end_time_and_the_re_enrol_link(site):
-    email = le.render("course_expiring", _payload(), USER)
-    assert email.subject == "Writing online còn dưới 7 ngày nữa là hết hạn học"
+    email = le.render("course_expiring", {**_payload(), "renew_open": True}, USER)
+    assert email.subject == "Khoá Writing online còn dưới 7 ngày nữa là hết hạn học"
     assert "Học được tới: 21:00, 24/12/2026" in email.text
-    assert "Writing online trên tài khoản của bạn còn dưới 7 ngày nữa là hết hạn." in email.text
+    assert "Khoá Writing online trên tài khoản của bạn còn dưới 7 ngày nữa là hết hạn." in email.text
     assert "Muốn học tiếp sau thời điểm này: đăng ký lại tại https://www.averlearning.com/courses/writing-online" in email.text
-    assert "Bạn nhận thư này vì tài khoản của bạn đang học Writing online." in email.text
+    assert "Bạn nhận thư này vì tài khoản của bạn đang học khoá Writing online." in email.text
     assert "Lượt chấm AI" not in email.text
     assert "minhanh@example.com" not in email.text and "@" not in email.text
     assert not FORBIDDEN.search(email.subject + "\n" + email.text)
@@ -437,3 +438,129 @@ def test_no_credits_line_once_the_credits_end_has_passed(site):
     email = le.render("course_expiring", _payload(credits_expire_at=past), USER)
     assert "Lượt chấm AI" not in email.text
     assert "Học được tới: 21:00, 24/12/2026" in email.text
+
+
+def test_a_title_that_already_says_khoa_is_not_doubled(site):
+    # COURSE-LABEL-NO-DOUBLE-1 (D-362): the title already starts with "Khoá".
+    payload = {**_payload(), "product_title": "Khoá Writing online"}
+    email = le.render("course_expiring", payload, USER)
+    assert email.subject == "Khoá Writing online còn dưới 7 ngày nữa là hết hạn học"
+    assert "Khoá Writing online trên tài khoản của bạn" in email.text
+    assert "đang học Khoá Writing online." in email.text
+    assert "khoá khoá" not in (email.subject + email.text).lower()
+
+
+# ── COURSE-EXPIRING-RENEW-LINE-1 (D-378): re-enrol line only when buyable ────
+
+_EXTENSION = json.loads(
+    (Path(__file__).resolve().parents[2] / "frontend" / "tests" / "fixtures" / "extension-policy.json")
+    .read_text(encoding="utf-8")
+)["text"]
+_RENEW = "Muốn học tiếp sau thời điểm này: đăng ký lại tại https://www.averlearning.com/courses/writing-online"
+_OPEN = {**ONLINE, "is_public": True, "archived_at": None, "status": "open"}
+
+
+def test_the_extension_rule_is_the_approved_help_wording():
+    assert le.EXTENSION_POLICY == _EXTENSION
+
+
+@pytest.fixture
+def buyable(monkeypatch):
+    """renew_open's inputs, each one switchable by a test."""
+    state = {"product": dict(_OPEN), "enabled": True, "ready": True, "window": 30}
+
+    class _Cfg:
+        @property
+        def ready(self):
+            return state["ready"]
+
+        @property
+        def renew_window_days(self):
+            return state["window"]
+
+    monkeypatch.setattr(le.orders, "enrollment_config", lambda: _Cfg())
+    monkeypatch.setattr(le.orders, "orders_enabled", lambda: state["enabled"])
+    monkeypatch.setattr(le.orders, "fetch_product_by_slug",
+                        lambda slug: dict(state["product"]) if slug == state["product"]["slug"] else None)
+    return state
+
+
+@pytest.mark.parametrize("change", [
+    {},
+    {"product": {**_OPEN, "status": "closed"}},
+    {"product": {**_OPEN, "status": "coming_soon"}},
+    {"product": {**_OPEN, "is_public": False}},
+    {"product": {**_OPEN, "archived_at": "2026-12-01T00:00:00+00:00"}},
+    {"product": {**_OPEN, "kind": "class"}},
+    {"enabled": False},
+    {"ready": False},
+    {"window": 3},
+    {"window": 6},
+], ids=["open", "closed", "coming_soon", "private", "archived", "class", "orders_off", "orders_paused",
+        "window_3", "window_6"])
+def test_only_a_course_taking_orders_gets_the_re_enrol_line(buyable, change):
+    buyable.update(change)
+    assert le.renew_open("writing-online") is (change == {})
+
+
+def test_window_of_exactly_7_days_still_invites(buyable):
+    buyable["window"] = 7
+    assert le.renew_open("writing-online") is True
+
+
+def test_no_slug_or_unknown_course_never_invites(buyable):
+    assert le.renew_open("") is False
+    assert le.renew_open("not-a-course") is False
+
+
+@pytest.mark.parametrize("mark", ["7d", "1d"])
+def test_both_marks_follow_the_same_rule(site, mark):
+    with_line = le.render("course_expiring", {**_payload(mark), "renew_open": True}, USER)
+    without = le.render("course_expiring", {**_payload(mark), "renew_open": False}, USER)
+    unset = le.render("course_expiring", _payload(mark), USER)
+    assert _RENEW in with_line.text
+    assert "/courses/" not in without.text and "/courses/" not in unset.text
+
+
+@pytest.mark.parametrize("reply_to", ["", "hotro@averlearning.com"])
+def test_extension_rule_only_when_replies_reach_someone(site, monkeypatch, reply_to):
+    monkeypatch.setattr(le.settings, "LEARNER_EMAIL_REPLY_TO", reply_to)
+    email = le.render("course_expiring", {**_payload(), "renew_open": True}, USER)
+    assert (_EXTENSION in email.text) is bool(reply_to)
+    assert "{" not in email.text and "\n\n\n" not in email.text
+    if reply_to:
+        # The rule comes before the re-enrol line, then the reply line.
+        assert email.text.index(_EXTENSION) < email.text.index(_RENEW) < email.text.index("Cần hỏi: trả lời thư này")
+
+
+def _due_letter(db):
+    _queued(db)
+    _outbox(db)[0].update(status="pending", attempts=0, next_attempt_at=(NOW - timedelta(minutes=1)).isoformat(),
+                          sent_at=None, last_error_code=None, to_email=None)
+
+
+def test_dispatch_checks_the_course_at_send_time_and_adds_the_line(db, site, buyable):
+    _due_letter(db)
+    summary, sent = _dispatch(db, NOW + timedelta(minutes=5))
+    assert summary.sent == 1 and _RENEW in sent[0]["text"]
+    assert "renew_open" not in _outbox(db)[0]["payload"]  # decided per send, never stored
+
+
+def test_dispatch_of_a_closed_course_sends_without_the_line(db, site, buyable):
+    buyable["product"] = {**_OPEN, "status": "closed"}
+    _due_letter(db)
+    summary, sent = _dispatch(db, NOW + timedelta(minutes=5))
+    assert summary.sent == 1 and "/courses/" not in sent[0]["text"]
+
+
+@pytest.mark.parametrize("failure", ["product", "flag"])
+def test_a_failed_course_read_still_sends_the_letter_without_the_line(db, site, buyable, monkeypatch, failure):
+    def boom(*_a, **_k):
+        raise le.orders.OrdersUnavailable("enrollment_orders") if failure == "flag" else RuntimeError("db down")
+
+    monkeypatch.setattr(le.orders, "orders_enabled" if failure == "flag" else "fetch_product_by_slug", boom)
+    _due_letter(db)
+    summary, sent = _dispatch(db, NOW + timedelta(minutes=5))
+    assert summary.sent == 1 and summary.retry == 0
+    assert _outbox(db)[0]["status"] == "sent"
+    assert "/courses/" not in sent[0]["text"] and "Học được tới" in sent[0]["text"]

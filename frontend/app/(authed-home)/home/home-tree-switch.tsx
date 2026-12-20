@@ -13,11 +13,18 @@
 // would read it, lives in the legacy tree); after 4 s without a profile the
 // legacy tree shows as before. `useLearnerV2` writes the hint from /home too.
 // `?classic` skips the wait.
+//
+// HOME-V2-PREHYDRATE-HINT-1: before hydration AuthedShell's anti-flash script
+// may mark <html data-lv2-hint="on"> (home.css then hides the legacy tree and
+// draws the same frame). This component drops the mark as soon as the wait is
+// over (`waiting` false: v2 shows, or the legacy tree is the answer) and when
+// it unmounts, so the mark never outlives /home.
 import dynamic from 'next/dynamic';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 
 import { useLearnerV2HintWait, useLocationSearch } from '@/components/learner/skill-hub/use-learner-v2';
 import { useAuth } from '@/lib/auth/auth-provider';
+import { clearLearnerV2PrehydrateHint } from '@/lib/auth/learner-v2-prehydrate-script.mjs';
 
 const loadToday = () => import('./today-v2');
 const TodayV2 = dynamic(loadToday, { ssr: false });
@@ -52,6 +59,11 @@ export function HomeTreeSwitch({ children }: { children: ReactNode }) {
 
   const forceClassic = wantsClassicHome(useLocationSearch());
   const { state, waiting } = useLearnerV2HintWait(forceClassic);
+
+  useEffect(() => {
+    if (!waiting) clearLearnerV2PrehydrateHint();
+  }, [waiting]);
+  useEffect(() => () => clearLearnerV2PrehydrateHint(), []);
 
   // Preload Today's chunk as soon as the wait starts, not after /auth/me.
   useEffect(() => {
