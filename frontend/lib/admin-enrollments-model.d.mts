@@ -79,6 +79,23 @@ export type AdminOrderSweepAlert = {
   text: string;
 };
 
+export type AdminOrdersTodaySummary = {
+  confirmed: number;
+  tuition_vnd_sum: number;
+  received_vnd_sum: number;
+  received_missing: number;
+  open: number;
+};
+
+export type TodayReconcileSummaryView =
+  | { kind: 'error'; text: string }
+  | { kind: 'ready'; confirmedLine: string; openLine: string };
+
+export type ConfirmedDateRange = {
+  from: string;
+  to: string;
+};
+
 export type AdminOrderDetail = AdminOrderView & {
   events: AdminOrderEvent[];
   other_open_order_code: string | null;
@@ -110,7 +127,7 @@ export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
   emails_stuck_lookup_failed?: boolean;
   orders_overdue?: number | null;
   orders_overdue_lookup_failed?: boolean;
-  today?: Record<string, number> | null;
+  today?: AdminOrdersTodaySummary | null;
   today_lookup_failed?: boolean;
   open_alerts_waiting?: AdminOpenAlertWaiting[] | null;
   open_alerts_unsent_after_open?: AdminOpenAlertUnsent[] | null;
@@ -142,7 +159,26 @@ export function formatAdminVnd(value: unknown): string;
 export function formatAdminDateTime(iso: unknown): string;
 export function trimOrderSearch(raw: unknown): string;
 export function searchExceedsMaxCodePoints(raw: unknown, maxLen?: number): boolean;
-export function adminOrdersQuery(filterKey: string, search: string, cursor?: string | null, limit?: number): URLSearchParams;
+export function adminOrdersQuery(
+  filterKey: string,
+  search: string,
+  cursor?: string | null,
+  limit?: number,
+  confirmedRange?: ConfirmedDateRange | null,
+): URLSearchParams;
+export function currentVietnamDateIso(now?: Date): string;
+export function formatVietnamDateTime(iso: unknown): string;
+export function isValidIsoDate(raw: unknown): boolean;
+export function validateConfirmedDateRange(
+  fromIso: unknown,
+  toIso: unknown,
+  maxDays?: number,
+): { ok: true; from: string; to: string } | { ok: false; error: string };
+export function formatTodayReconcileSummary(
+  counts: AdminOrderCounts | null | undefined,
+): TodayReconcileSummaryView | null;
+export function sanitizeCsvTextCell(raw: unknown): string;
+export function buildConfirmedOrdersCsv(orders: readonly AdminOrderView[]): string;
 export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canCancelOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;

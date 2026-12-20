@@ -165,15 +165,160 @@ export function searchExceedsMaxCodePoints(raw, maxLen = 254) {
   return Array.from(trimOrderSearch(raw)).length > maxLen;
 }
 
-export function adminOrdersQuery(filterKey, search, cursor = null, limit = ORDERS_PAGE_SIZE) {
+export function adminOrdersQuery(
+  filterKey,
+  search,
+  cursor = null,
+  limit = ORDERS_PAGE_SIZE,
+  confirmedRange = null,
+) {
   const tab = ORDER_FILTER_TABS.find((t) => t.key === filterKey) || ORDER_FILTER_TABS[0];
   const params = new URLSearchParams({ limit: String(limit) });
-  if (tab.late) params.set('late', 'true');
-  else if (tab.status) params.set('status', tab.status);
+  if (confirmedRange && confirmedRange.from && confirmedRange.to) {
+    params.set('confirmed_from', String(confirmedRange.from));
+    params.set('confirmed_to', String(confirmedRange.to));
+  } else if (tab.late) {
+    params.set('late', 'true');
+  } else if (tab.status) {
+    params.set('status', tab.status);
+  }
   const q = trimOrderSearch(search);
   if (q) params.set('q', q);
   if (cursor) params.set('cursor', cursor);
   return params;
+}
+
+const VN_DATE_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const VN_DATE_TIME_PARTS = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
+export function currentVietnamDateIso(now = new Date()) {
+  const date = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const map = {};
+  for (const part of VN_DATE_PARTS.formatToParts(date)) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+export function formatVietnamDateTime(iso) {
+  if (!iso) return '';
+  const date = new Date(String(iso));
+  if (Number.isNaN(date.getTime())) return '';
+  const map = {};
+  for (const part of VN_DATE_TIME_PARTS.formatToParts(date)) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.day}/${map.month}/${map.year} ${hour}:${map.minute}:${map.second}`;
+}
+
+export function isValidIsoDate(raw) {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y
+    && dt.getUTCMonth() === m - 1
+    && dt.getUTCDate() === d
+  );
+}
+
+export function validateConfirmedDateRange(fromIso, toIso, maxDays = 92) {
+  const from = typeof fromIso === 'string' ? fromIso.trim() : '';
+  const to = typeof toIso === 'string' ? toIso.trim() : '';
+  if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
+    return { ok: false, error: 'Cần chọn ngày đối soát hợp lệ (YYYY-MM-DD).' };
+  }
+  if (from > to) {
+    return { ok: false, error: 'Ngày bắt đầu không được sau ngày kết thúc.' };
+  }
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  const diffDays = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+  if (diffDays > maxDays) {
+    return { ok: false, error: `Khoảng ngày đối soát tối đa ${maxDays} ngày.` };
+  }
+  return { ok: true, from, to };
+}
+
+export function formatTodayReconcileSummary(counts) {
+  if (!counts || typeof counts !== 'object') return null;
+  if (counts.today_lookup_failed === true) {
+    return { kind: 'error', text: '⚠ Không tải được số đối soát hôm nay.' };
+  }
+  const today = counts.today;
+  if (!today || typeof today !== 'object' || Array.isArray(today)) return null;
+  const confirmed = typeof today.confirmed === 'number' && Number.isFinite(today.confirmed) ? today.confirmed : 0;
+  const tuition = formatAdminVnd(typeof today.tuition_vnd_sum === 'number' ? today.tuition_vnd_sum : 0);
+  const received = formatAdminVnd(typeof today.received_vnd_sum === 'number' ? today.received_vnd_sum : 0);
+  const missing = typeof today.received_missing === 'number' && today.received_missing > 0 ? today.received_missing : 0;
+  const open = typeof today.open === 'number' && Number.isFinite(today.open) ? today.open : 0;
+  const missingPart = missing > 0 ? ` (${missing} đơn chưa ghi số tiền nhận)` : '';
+  return {
+    kind: 'ready',
+    confirmedLine: `${confirmed} đơn đã xác nhận · học phí ${tuition} · đã ghi nhận ${received}${missingPart} · chưa trừ hoàn tiền`,
+    openLine: `${open} đơn đang chờ`,
+  };
+}
+
+export function sanitizeCsvTextCell(raw) {
+  if (raw === null || raw === undefined) return '';
+  let text = String(raw);
+  if (/^[=+\-@\t\r]/.test(text) || /^\s+[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+  if (/[",\r\n]/.test(text)) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+}
+
+export function buildConfirmedOrdersCsv(orders) {
+  const header =
+    'Mã đơn,Khoá,Học phí (VND - chưa trừ hoàn tiền),Đã nhận (VND - chưa trừ hoàn tiền),Giờ xác nhận (VN),Trạng thái';
+  const list = Array.isArray(orders) ? [...orders] : [];
+  list.sort((a, b) => {
+    const ta = a?.confirmed_at ? Date.parse(String(a.confirmed_at)) : Number.POSITIVE_INFINITY;
+    const tb = b?.confirmed_at ? Date.parse(String(b.confirmed_at)) : Number.POSITIVE_INFINITY;
+    const na = Number.isNaN(ta) ? Number.POSITIVE_INFINITY : ta;
+    const nb = Number.isNaN(tb) ? Number.POSITIVE_INFINITY : tb;
+    if (na !== nb) return na - nb;
+    return String(a?.order_code ?? '').localeCompare(String(b?.order_code ?? ''));
+  });
+  const lines = [header];
+  for (const order of list) {
+    const code = sanitizeCsvTextCell(order?.order_code ?? '');
+    const course = sanitizeCsvTextCell(
+      order?.product?.title || order?.product?.short_title || order?.product?.slug || '',
+    );
+    const tuition =
+      typeof order?.tuition_vnd === 'number' && Number.isFinite(order.tuition_vnd)
+        ? String(Math.trunc(order.tuition_vnd))
+        : '';
+    const received =
+      typeof order?.received_vnd === 'number' && Number.isFinite(order.received_vnd)
+        ? String(Math.trunc(order.received_vnd))
+        : '';
+    const confirmedVn = sanitizeCsvTextCell(formatVietnamDateTime(order?.confirmed_at));
+    const status = sanitizeCsvTextCell(orderStatusLabel(order?.status));
+    lines.push(`${code},${course},${tuition},${received},${confirmedVn},${status}`);
+  }
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 
 export function canConfirmOrder(order) {
