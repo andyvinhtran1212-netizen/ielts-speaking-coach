@@ -309,6 +309,56 @@ def test_regrade_script_uses_old_rules_by_default(monkeypatch, capsys, argv, sco
     assert db.updates == []  # dry run by default: writes nothing
 
 
+def _graded(answer, *, number_forms):
+    from services import listening_test_grader as grader
+    return grader.grade_attempt([{"q_num": 1, "user_answer": answer}], _REGRADE_KEY,
+                                number_forms=number_forms)["per_question"]
+
+
+_REGRADE_KEY = [{"q_num": 1, "answer": "15", "alternatives": [], "template_kind": "form_completion"}]
+
+
+def test_routine_correction_keeps_each_attempts_stored_rule(monkeypatch, capsys):
+    """HOLD on #3433: an answer-key correction run with no option must not take
+    back what the new rule accepted, nor strip the rule mark."""
+    from scripts import regrade_listening_attempts as script
+    db = _RegradeDB()
+    old = dict(db.rows["listening_test_attempts"][0], id="old-unmarked-attempt",
+               grading_details=_graded("fifteen", number_forms=False))
+    new = dict(old, id="new-marked-attempt", score=1,
+               grading_details=_graded("fifteen", number_forms=True))
+    mixed = dict(old, id="mixed-rules-attempt",
+                 answers=[{"q_num": 1, "user_answer": "fifteen"}, {"q_num": 2, "user_answer": "x"}],
+                 grading_details=[*_graded("fifteen", number_forms=True), {"q_num": 2, "correct": False}])
+    assert new["grading_details"][0]["rules"] == ["number_forms"]
+    db.rows["listening_test_attempts"] = [old, new, mixed]
+    db.rows["listening_tests"] = [{"id": "t-uuid", "test_id": "T-CODE"}]
+    monkeypatch.setattr(script, "supabase_admin", db)
+    monkeypatch.setattr(script, "_answer_key", lambda _tid: _REGRADE_KEY)
+    monkeypatch.setattr("sys.argv", ["regrade", "--test", "T-CODE", "--commit"])
+    script.main()
+    out = capsys.readouterr().out
+
+    # Both stored scores already match their own rule: nothing to write.
+    assert db.updates == []
+    assert "cần sửa: 0 · đã đúng: 2 · tổng: 2" in out
+    # The mixed attempt cannot be replayed with one rule: skipped and named.
+    assert "bỏ qua 1 bài" in out and "mixed-ru" in out
+
+
+def test_number_forms_option_still_upgrades_old_attempts(monkeypatch, capsys):
+    from scripts import regrade_listening_attempts as script
+    db = _RegradeDB()
+    db.rows["listening_test_attempts"][0]["grading_details"] = _graded("fifteen", number_forms=False)
+    monkeypatch.setattr(script, "supabase_admin", db)
+    monkeypatch.setattr(script, "_answer_key", lambda _tid: _REGRADE_KEY)
+    monkeypatch.setattr("sys.argv", ["regrade", "--attempt", ATTEMPT_ID, "--number-forms", "--commit"])
+    script.main()
+    attempt_writes = [p for t, p in db.updates if t == "listening_test_attempts"]
+    assert attempt_writes and attempt_writes[0]["score"] == 1
+    assert attempt_writes[0]["grading_details"][0]["rules"] == ["number_forms"]
+
+
 # ── submit passes the flag; the review contract tolerates the mark ──────────
 
 @pytest.mark.parametrize("flag,score,marked", [(False, 39, False), (True, 40, True)])
