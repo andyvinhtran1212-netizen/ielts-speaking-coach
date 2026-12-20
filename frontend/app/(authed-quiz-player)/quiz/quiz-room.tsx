@@ -48,6 +48,7 @@ export interface QuizRoomFeedback {
 export interface QuizRoomProps {
   phase: Phase;
   ownerKey: string;
+  vocabOwnerKey?: string | null;
   sessionKey: string;
   message: string;
   retryable: boolean;
@@ -131,7 +132,10 @@ export function QuizRoom(props: QuizRoomProps) {
   const openCard = (key: string, target: HTMLElement) => { cardReturn.current = target; setCardKey(key); };
   const selectedCard = cardKey ? bank?.word_cards?.[cardKey] : null;
   const hasWordCards = Boolean(!area.grammar && bank?.word_cards && Object.keys(bank.word_cards).length > 0);
-  const vocabBank = useReviewVocabBank(hasWordCards, props.ownerKey);
+  const vocabBank = useReviewVocabBank(
+    hasWordCards,
+    props.vocabOwnerKey !== undefined ? props.vocabOwnerKey : props.ownerKey,
+  );
   const selectedCardSave = wordCardSavePayload(selectedCard, cardKey);
   const visibleReviews = wrongOnly ? props.reviewRows.filter((row) => row.wrongCount > 0) : props.reviewRows;
   const legacy = Boolean(bank?.managed && !bank.managed.isCurrent);
