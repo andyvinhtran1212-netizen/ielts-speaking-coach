@@ -2354,6 +2354,32 @@ describe('AdminEnrollments', () => {
     expect(screen.getByText('Em da chuyen bu 200k')).toBeTruthy();
   });
 
+  it('opens a deep-linked order: starts on Tất cả, searches its code and auto-opens the detail', async () => {
+    render(<AdminEnrollments initialOrderCode="AVER-EX9999" />);
+
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        '/admin/enrollment-orders?limit=50&q=AVER-EX9999',
+        undefined,
+        expect.anything(),
+      );
+    });
+    expect(
+      api.getWith.mock.calls.some(([path]) => String(path).includes('status=transfer_reported')),
+    ).toBe(false);
+    expect(await screen.findByRole('button', { name: 'AVER-EX9999' })).toBeTruthy();
+    await waitFor(() => {
+      expect(api.getWith).toHaveBeenCalledWith(
+        `/admin/enrollment-orders/${ORDER_3_ID}`,
+        undefined,
+        expect.anything(),
+      );
+    });
+    expect((screen.getByLabelText(/Tìm theo email chính xác hoặc mã đơn/i) as HTMLInputElement).value).toBe(
+      'AVER-EX9999',
+    );
+  });
+
   // D-293 / TRANSFER-WRONG-MEMO-NOTE-1-ADMIN: the buyer's own words, shown to the admin as plain text.
   describe('learner note on the order detail', () => {
     const noteBlock = () => screen.queryByText('Ghi chú của học viên')?.closest('div') ?? null;
