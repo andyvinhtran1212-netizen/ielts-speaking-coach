@@ -159,4 +159,24 @@ describe('SpeakingProgress4wCard (SPK-PROGRESS-4W-1)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('forwards assertSessionOwner and never renders a payload fetched with another or no session owner', async () => {
+    for (const owner of ['u-2', null]) {
+      let seenOpts: { noRedirect?: boolean; assertSessionOwner?: (owner: string | null) => void } | undefined;
+      const getWith = vi.fn(async (_path: string, _hdrs: unknown, opts?: typeof seenOpts) => {
+        seenOpts = opts;
+        opts?.assertSessionOwner?.(owner);
+        return payload([{ band_p: 9 }, { band_p: 9 }, {}, {}]);
+      });
+      (window as unknown as { api: unknown }).api = { getWith };
+
+      const view = render(<SpeakingProgress4wCard />);
+      const error = await screen.findByTestId('speaking-progress-4w-error');
+      expect(seenOpts?.noRedirect).toBe(true);
+      expect(() => seenOpts?.assertSessionOwner?.('u-1')).not.toThrow();
+      expect(screen.queryByTestId('speaking-progress-4w-card')).toBeNull();
+      expect(error.textContent).not.toContain('9.0');
+      view.unmount();
+    }
+  });
 });

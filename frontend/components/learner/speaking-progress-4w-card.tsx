@@ -65,7 +65,16 @@ export function SpeakingProgress4wCard() {
           '/api/speaking/progress-4w',
           undefined,
           controller.signal,
-          { noRedirect: true },
+          {
+            noRedirect: true,
+            // Never label another account's progress with this account: the
+            // transport's session can switch before React's auth state does.
+            assertSessionOwner: (sessionOwner) => {
+              if (!sessionOwner || sessionOwner !== accountId) {
+                throw new Error('session owner mismatch');
+              }
+            },
+          },
         );
         if (!disposed && !controller.signal.aborted && payload) {
           setCardState({ status: 'resolved', accountId, payload });
