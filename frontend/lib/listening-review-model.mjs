@@ -258,6 +258,7 @@ export function normalizeListeningReview(payload) {
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Listening',
     preview,
+    scoringPolicy: text(payload.scoring_policy) || 'diagnostic',
     contextSource: payload.context_source && typeof payload.context_source === 'object' ? payload.context_source : null,
     webExplanationAccess: payload.web_explanation_access && typeof payload.web_explanation_access === 'object' ? payload.web_explanation_access : null,
     score,
@@ -632,6 +633,11 @@ function hasExcludedNameSpellingCode(item, options) {
     webObj.explanation?.error_subtypes,
   ].flatMap((value) => (Array.isArray(value) ? value : [value]));
   return sources.some((entry) => NAME_SPELLING_CODE_RE.test(String(entry ?? '')));
+}
+
+/** A choice/matching/proofread shape (never a typed fill-in). */
+export function listeningReviewIsChoiceShape(item) {
+  return isExcludedQuestionShape(item, {});
 }
 
 function isExcludedQuestionShape(item, options) {
