@@ -183,7 +183,13 @@
         if (!k || !/^sb-.*-auth-token$/i.test(k)) continue;
         var raw = storage.getItem(k);
         if (!raw) continue;
-        var parsed = JSON.parse(raw);
+        var parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (parseErr) {
+          // Non-empty unparseable auth token: fail closed (treat as signed in).
+          return true;
+        }
         if (parsed && typeof parsed === 'object') {
           if (typeof parsed.access_token === 'string' && parsed.access_token) return true;
           if (parsed.currentSession && typeof parsed.currentSession.access_token === 'string' && parsed.currentSession.access_token) {
@@ -192,7 +198,8 @@
         }
       }
     } catch (e) {
-      return false;
+      // Fail closed on unexpected storage read errors.
+      return true;
     }
     return false;
   }
@@ -256,8 +263,9 @@
       if (sb && sb.auth && typeof sb.auth.getSession === 'function') {
         sb.auth.getSession().then(
           function (res) {
-            var sess = res && res.data && res.data.session;
-            var signedIn = Boolean(sess && sess.access_token);
+            var signedIn = (!res || Boolean(res.error) || !res.data)
+              ? true
+              : Boolean(res.data.session && res.data.session.access_token);
             try { sendPayload(path, eventData, signedIn, now); } catch (e) { /* best-effort */ }
           },
           function () {

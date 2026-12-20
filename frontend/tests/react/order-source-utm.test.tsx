@@ -21,6 +21,7 @@ function runBeacon(opts: {
   apiBase?: string;
   signedIn?: boolean;
   sessionError?: boolean;
+  sessionResolvedError?: boolean;
   useGetSupabase?: boolean;
 } = {}) {
   const posts: PostedEvent[] = [];
@@ -40,6 +41,9 @@ function runBeacon(opts: {
         auth: {
           getSession: async () => {
             if (opts.sessionError) throw new Error('auth unavailable');
+            if (opts.sessionResolvedError) {
+              return { data: { session: null }, error: { message: 'boom' } };
+            }
             return {
               data: {
                 session: opts.signedIn ? { access_token: 'tok-abc' } : null,
@@ -181,10 +185,21 @@ describe('ORDER-SOURCE-UTM-1 (D-306) — analytics-beacon.js', () => {
     await vi.waitFor(() => expect(signedInRun.posts).toHaveLength(1));
     expect('session_id' in signedInRun.posts[0].body).toBe(false);
 
-    // 3. getSupabase error fails closed (no session_id).
+    // 3. getSupabase error (rejected or resolved { error }) fails closed (no session_id).
     const errorRun = runBeacon({ url: '/courses', useGetSupabase: true, sessionError: true });
     await vi.waitFor(() => expect(errorRun.posts).toHaveLength(1));
     expect('session_id' in errorRun.posts[0].body).toBe(false);
+
+    const resolvedErrRun = runBeacon({ url: '/pricing', useGetSupabase: true, sessionResolvedError: true });
+    await vi.waitFor(() => expect(resolvedErrRun.posts).toHaveLength(1));
+    expect('session_id' in resolvedErrRun.posts[0].body).toBe(false);
+
+    // 3b. Unparseable non-empty sb-*-auth-token fails closed (no session_id).
+    localStorage.setItem('sb-proj-auth-token', '{not-valid-json');
+    const corruptTokRun = runBeacon({ url: '/contact' });
+    expect(corruptTokRun.posts).toHaveLength(1);
+    expect('session_id' in corruptTokRun.posts[0].body).toBe(false);
+    localStorage.clear();
 
     // 4. getSupabase signed-out attaches visitor_id.
     const guestRun = runBeacon({ url: '/about', useGetSupabase: true, signedIn: false });
@@ -271,6 +286,39 @@ describe('ORDER-SOURCE-UTM-1 (D-306) — enroll_order_created payload & sender',
     }));
     const payload = buildEnrollOrderCreatedPayload('khoa-a', localStorage);
     expect(payload).toEqual({
+      event_name: 'enroll_order_created',
+      event_data: {
+        product_slug: 'khoa-a',
+        first_touch: null,
+      },
+    });
+  });
+
+  it('rejects polluted non-hostname ref_host values read from localStorage', () => {
+    const at = new Date().toISOString();
+    localStorage.setItem(FIRST_TOUCH_STORAGE_KEY, JSON.stringify({
+      utm: { utm_source: 'fb' },
+      ref_host: 'https://x.test/p?email=a@b.c',
+      at,
+    }));
+    expect(buildEnrollOrderCreatedPayload('khoa-a', localStorage)).toEqual({
+      event_name: 'enroll_order_created',
+      event_data: {
+        product_slug: 'khoa-a',
+        first_touch: {
+          utm: { utm_source: 'fb' },
+          ref_host: '',
+          at,
+        },
+      },
+    });
+
+    localStorage.setItem(FIRST_TOUCH_STORAGE_KEY, JSON.stringify({
+      utm: null,
+      ref_host: 'https://x.test/p?email=a@b.c',
+      at,
+    }));
+    expect(buildEnrollOrderCreatedPayload('khoa-a', localStorage)).toEqual({
       event_name: 'enroll_order_created',
       event_data: {
         product_slug: 'khoa-a',

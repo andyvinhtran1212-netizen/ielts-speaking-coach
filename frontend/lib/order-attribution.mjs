@@ -6,6 +6,7 @@ export const ATTRIBUTION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const ALLOWED_UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 
 const UTM_STRIP_RE = /[^A-Za-z0-9_.-]/g;
+const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i;
 const ADMIN_PATH_RE = /^\/(?:admin(?:\/|$|\.html$)|pages\/admin(?:\/|$))/i;
 
 export function isAdminPath(pathname) {
@@ -64,9 +65,10 @@ export function readStoredFirstTouch(storage, now = Date.now()) {
       return null;
     }
     const utm = sanitizeUtmMap(parsed.utm);
-    const refHost = typeof parsed.ref_host === 'string'
-      ? parsed.ref_host.trim().toLowerCase().slice(0, 253)
+    const rawRef = typeof parsed.ref_host === 'string'
+      ? parsed.ref_host.trim().toLowerCase()
       : '';
+    const refHost = HOSTNAME_RE.test(rawRef) && !rawRef.includes('..') ? rawRef : '';
     if (!utm && !refHost) return null;
     return {
       utm,
@@ -91,8 +93,7 @@ export function buildEnrollOrderCreatedPayload(productSlug, storage, now = Date.
 
 export function sendEnrollOrderCreated(productSlug, win = typeof window !== 'undefined' ? window : undefined) {
   try {
-    if (!win || !win.api) return;
-    if (typeof win.api.postWith !== 'function' && typeof win.api.post !== 'function') return;
+    if (!win || !win.api || typeof win.api.postWith !== 'function') return;
     const rc = win.__AVER_RUNTIME_CONFIG__ || {};
     const hostname = String((win.location && win.location.hostname) || '');
     const pathname = String((win.location && win.location.pathname) || '');
@@ -106,9 +107,7 @@ export function sendEnrollOrderCreated(productSlug, win = typeof window !== 'und
     }
     const payload = buildEnrollOrderCreatedPayload(productSlug, storage);
     if (!payload) return;
-    const req = typeof win.api.postWith === 'function'
-      ? win.api.postWith('/api/analytics/events', payload, undefined, { noRedirect: true, keepalive: true })
-      : win.api.post('/api/analytics/events', payload);
+    const req = win.api.postWith('/api/analytics/events', payload, undefined, { noRedirect: true, keepalive: true });
     Promise.resolve(req).catch(() => {});
   } catch {
     // Telemetry must never break enrollment.
