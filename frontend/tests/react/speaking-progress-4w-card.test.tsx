@@ -118,4 +118,45 @@ describe('SpeakingProgress4wCard (SPK-PROGRESS-4W-1)', () => {
     expect(card.querySelector('[data-metric="band_p"]')!.textContent).toContain('tăng từ 6.0 lên 6.5');
     expect(getWith).toHaveBeenCalledTimes(2);
   });
+
+  it('a browser-API readiness timeout shows "Thử lại", which fetches once the API is ready', async () => {
+    vi.useFakeTimers();
+    const report = vi.fn();
+    (window as unknown as { aver: unknown }).aver = { reportError: report };
+    try {
+      render(<SpeakingProgress4wCard />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_100); });
+      const error = screen.getByTestId('speaking-progress-4w-error');
+      expect(error.textContent).toContain('Không tải được tiến bộ Speaking.');
+      expect(report).toHaveBeenCalledTimes(1);
+
+      const getWith = vi.fn(async () => payload([{ wpm: 100 }, {}, { wpm: 120 }, {}]));
+      (window as unknown as { api: unknown }).api = { getWith };
+      await act(async () => {
+        within(error).getByRole('button', { name: 'Thử lại' }).click();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      const card = screen.getByTestId('speaking-progress-4w-card');
+      expect(getWith).toHaveBeenCalledTimes(1);
+      expect(card.querySelector('[data-metric="wpm"]')!.textContent).toContain('nói nhanh hơn (từ 100 lên 120 từ/phút)');
+    } finally {
+      vi.useRealTimers();
+      delete (window as { aver?: unknown }).aver;
+    }
+  });
+
+  it('unmounting while waiting for the browser API stays silent (no error, no fetch)', async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<SpeakingProgress4wCard />);
+      view.unmount();
+      const getWith = vi.fn();
+      (window as unknown as { api: unknown }).api = { getWith };
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_100); });
+      expect(screen.queryByTestId('speaking-progress-4w-error')).toBeNull();
+      expect(getWith).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

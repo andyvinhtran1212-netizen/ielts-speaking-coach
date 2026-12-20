@@ -54,7 +54,13 @@ export function SpeakingProgress4wCard() {
           'window.api (speaking progress 4w)',
           { signal: controller.signal },
         );
-        if (!ready || disposed || controller.signal.aborted) return;
+        if (disposed || controller.signal.aborted) return;
+        // A readiness timeout is a failure, not a cancellation: show the
+        // retry state instead of leaving the learner with no card.
+        if (!ready) {
+          setCardState({ status: 'error', accountId });
+          return;
+        }
         const payload = await getBrowserJson(
           '/api/speaking/progress-4w',
           undefined,
