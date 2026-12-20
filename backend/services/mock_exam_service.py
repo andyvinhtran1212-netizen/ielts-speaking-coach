@@ -3389,9 +3389,10 @@ def _grade_and_finalize_listening(attempt_id: str) -> None:
             answer_key = mock_correction_service.apply_scoring_overrides(
                 "listening", test_id, answer_key
             )
+        new_forms = bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED)
         result = grader.grade_attempt(
             attempt.get("answers") or [], answer_key,
-            number_forms=bool(settings.LISTENING_ANSWER_NUMBER_FORMS_ENABLED))
+            number_forms=new_forms, answer_forms=new_forms)
         update.update({
             "score":           result["score"],
             "grading_details": result["per_question"],
