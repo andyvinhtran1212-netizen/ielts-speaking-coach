@@ -20,7 +20,14 @@ import {
   type EntitlementEventWire,
   type RevocableEntitlement,
 } from '@/lib/admin-learner-entitlements';
-import { extendCountText, extendHistory } from '@/lib/admin-extend-rule-model.mjs';
+import {
+  extendCountText,
+  extendHistory,
+  reconcileExtend,
+  unconfirmedExtend,
+  unconfirmedExtendText,
+  type UnconfirmedExtend,
+} from '@/lib/admin-extend-rule-model.mjs';
 import { changeUserRole, removeFromCohort, type LearnerDetailWire } from '@/lib/admin-learners-api';
 import { courseLabel } from '@/lib/course-label.mjs';
 import {
@@ -107,9 +114,14 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
   const [accessError, setAccessError] = useState('');
   // The extend and revoke dialogs are tied to the learner they were opened for
   // (CR 7102582818): another learner closes them, and a late answer is ignored.
-  const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string; kind: string | null; carryBalance: number }) | null>(null);
+  const [extending, setExtending] = useState<(RevocableEntitlement & { userId: string; kind: string | null; carryBalance: number; expiresAt: string | null }) | null>(null);
   const [revoking, setRevoking] = useState<(RevocableEntitlement & { userId: string }) | null>(null);
   const [accessTick, setAccessTick] = useState(0);
+  // Extensions whose answer was lost, per entitlement, for this learner only.
+  // Kept until an access read shows the write landed: a read that still shows
+  // the old state may simply have run before the first write committed.
+  const [unconfirmed, setUnconfirmed] = useState<{ userId: string; byId: Record<string, UnconfirmedExtend> } | null>(null);
+  const pendingById = unconfirmed && unconfirmed.userId === userId ? unconfirmed.byId : {};
   const userRef = useRef(userId);
   userRef.current = userId;
   useEffect(() => {
@@ -122,9 +134,21 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
     getUserAccess(userId)
       .then((out) => {
         if (!live) return;
-        setEvents(Array.isArray(out.events) ? out.events : []);
+        const nextEvents = Array.isArray(out.events) ? out.events : [];
+        const nextEntitlements = actionableEntitlements(out.items);
+        setEvents(nextEvents);
         setAccessItems(Array.isArray(out.items) ? out.items : []);
-        setEntitlements(actionableEntitlements(out.items));
+        setEntitlements(nextEntitlements);
+        setUnconfirmed((u) => {
+          if (!u || u.userId !== userId) return null;
+          const byId: Record<string, UnconfirmedExtend> = {};
+          for (const [id, pending] of Object.entries(u.byId)) {
+            const now = nextEntitlements.find((e) => e.entitlementId === id);
+            const state = reconcileExtend(pending, { history: extendHistory(nextEvents, id), expiresAt: now?.expiresAt ?? null });
+            if (state === 'unconfirmed') byId[id] = pending;
+          }
+          return Object.keys(byId).length ? { userId, byId } : null;
+        });
       })
       .catch((caught) => {
         if (!live) return;
@@ -223,8 +247,13 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
                 return (
                   <Fragment key={e.entitlementId}>
                     <button type="button" className="adm-btn-secondary" disabled={busy}
-                      onClick={() => userId && setExtending({ entitlementId: e.entitlementId, title: e.title, userId, kind: e.kind, carryBalance: e.carryBalance })}>Gia hạn {e.title}</button>
+                      onClick={() => userId && setExtending({ entitlementId: e.entitlementId, title: e.title, userId, kind: e.kind, carryBalance: e.carryBalance, expiresAt: e.expiresAt })}>Gia hạn {e.title}</button>
                     {extendedText ? <span className="la-note">{e.title}: {extendedText}</span> : null}
+                    {pendingById[e.entitlementId] ? (
+                      <p className="la-warning" role="status">{e.title}: {unconfirmedExtendText(pendingById[e.entitlementId])}{' '}
+                        <button type="button" className="adm-btn-secondary" onClick={() => setAccessTick((n) => n + 1)}>Kiểm tra lại</button>
+                      </p>
+                    ) : null}
                     {e.revocable ? (
                       <button type="button" className="adm-btn-secondary" disabled={busy}
                         onClick={() => userId && setRevoking({ entitlementId: e.entitlementId, title: e.title, userId })}>Thu hồi {e.title}</button>
@@ -275,11 +304,17 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
           kind={extending.kind}
           carryBalance={extending.carryBalance}
           history={extendHistory(events, extending.entitlementId)}
+          unconfirmed={pendingById[extending.entitlementId] ?? null}
           onClose={() => setExtending(null)}
-          onUncertain={async (errorText) => {
+          onUncertain={async (errorText, days) => {
             if (!mounted.current || userRef.current !== extending.userId) return;
-            // No request key on the route: read access again (the buttons wait
-            // for it) before the dialog can be opened for a second try.
+            // No request key on the route: hold the entitlement as unconfirmed
+            // against the state the dialog was opened on, and read access again
+            // (the buttons wait for it). Only a read that shows the write clears it.
+            const pending = unconfirmedExtend({ entitlementId: extending.entitlementId, days,
+              history: extendHistory(events, extending.entitlementId), expiresAt: extending.expiresAt });
+            setUnconfirmed((u) => ({ userId: extending.userId,
+              byId: { ...(u && u.userId === extending.userId ? u.byId : {}), [pending.entitlementId]: pending } }));
             setAccessTick((n) => n + 1);
             await onChanged({ kind: 'error', text: errorText });
           }}

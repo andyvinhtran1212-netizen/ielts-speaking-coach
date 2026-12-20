@@ -11,6 +11,9 @@ import {
   extendDefaultDays,
   extendHistory,
   extendRuleWarnings,
+  reconcileExtend,
+  unconfirmedExtend,
+  unconfirmedExtendText,
 } from '../lib/admin-extend-rule-model.mjs';
 
 const E1 = 'e1';
@@ -111,5 +114,32 @@ describe('extendCreditNote (sheet AdminGiaHanTheoLuat; RPC 384)', () => {
   test('days not parsed yet: no number guessed', () => {
     assert.equal(extendCreditNote('', 0), 'Lượt của khoá này được cộng thêm số ngày gia hạn.');
     assert.equal(extendCreditNote('abc', 2), 'Lượt của khoá này được cộng thêm số ngày gia hạn; lượt bảo lưu từ khoá trước giữ hạn cũ.');
+  });
+});
+
+describe('an extension whose answer was lost', () => {
+  const before = { count: 1, lastAt: '2026-12-10T03:00:00Z', lastReason: 'Ốm' };
+  const pending = unconfirmedExtend({ entitlementId: E1, days: '14', history: before, expiresAt: '2027-01-30T10:00:00Z' });
+
+  test('is recorded against the state the dialog was opened on', () => {
+    assert.deepEqual(pending, { entitlementId: E1, days: 14, count: 1, expiresAt: '2027-01-30T10:00:00Z' });
+  });
+
+  test('a read that still shows the old state does not clear it (the write may still be committing)', () => {
+    assert.equal(reconcileExtend(pending, { history: before, expiresAt: '2027-01-30T10:00:00Z' }), 'unconfirmed');
+    assert.equal(reconcileExtend(pending, { history: before, expiresAt: '2027-01-30T10:00:00.000Z' }), 'unconfirmed');
+    assert.equal(reconcileExtend(pending, { history: before, expiresAt: null }), 'unconfirmed');
+  });
+
+  test('one more extend event, or a new expiry, shows the write landed', () => {
+    assert.equal(reconcileExtend(pending, { history: { ...before, count: 2 }, expiresAt: '2027-01-30T10:00:00Z' }), 'landed');
+    assert.equal(reconcileExtend(pending, { history: before, expiresAt: '2027-02-13T10:00:00Z' }), 'landed');
+  });
+
+  test('the notice names the days and says an unchanged read proves nothing', () => {
+    const text = unconfirmedExtendText(pending);
+    assert.match(text, /^Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả: máy chủ có thể vẫn đang ghi/);
+    assert.match(text, /chỉ gia hạn lại khi chắc lần trước không được ghi\.$/);
+    assert.match(unconfirmedExtendText(unconfirmedExtend({ entitlementId: E1, days: null, history: null, expiresAt: null })), /^Lần gia hạn vừa gửi chưa rõ/);
   });
 });

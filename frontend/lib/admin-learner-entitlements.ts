@@ -31,6 +31,8 @@ export function getUserAccess(userId: string) {
 export type RevocableEntitlement = { entitlementId: string; title: string };
 export type ActionableEntitlement = {
   entitlementId: string; title: string; revocable: boolean; kind: string | null; carryBalance: number;
+  /** Current expiry, compared after an extension whose answer was lost. */
+  expiresAt: string | null;
 };
 
 function accessTitle(item: AccessItemWire): string {
@@ -79,9 +81,9 @@ export function actionableEntitlements(items: AccessItemWire[] | null | undefine
     if (!item.entitlement_id) continue;
     const id = String(item.entitlement_id);
     if (item.state === 'active') {
-      out.push({ entitlementId: id, title: accessTitle(item), revocable: true, kind: item.kind ?? null, carryBalance: carryOf(item) });
+      out.push({ entitlementId: id, title: accessTitle(item), revocable: true, kind: item.kind ?? null, carryBalance: carryOf(item), expiresAt: item.expires_at ?? null });
     } else if (item.state === 'expired' && latestExpiredIds.has(id)) {
-      out.push({ entitlementId: id, title: accessTitle(item), revocable: false, kind: item.kind ?? null, carryBalance: carryOf(item) });
+      out.push({ entitlementId: id, title: accessTitle(item), revocable: false, kind: item.kind ?? null, carryBalance: carryOf(item), expiresAt: item.expires_at ?? null });
     }
   }
   return out;

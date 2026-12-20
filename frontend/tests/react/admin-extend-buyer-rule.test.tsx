@@ -160,6 +160,48 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.click(again);
     const dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
     expect(warning(dialog)!.textContent).toContain('Khoá này đã gia hạn 1 lần');
+    // The read showed the write landed: no unconfirmed hold.
+    expect(within(dialog).queryByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeNull();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a lost answer followed by a read that still shows the old state is held as unconfirmed, not offered as a plain retry', async () => {
+    const { zone, reason, submit } = await openDialog();
+    // The first POST times out on the client while the server has not committed yet:
+    // the recovery read answers the unchanged state (no extend event, same expiry).
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    await waitFor(() => expect(accessReads()).toBe(2));
+
+    const notice = await within(zone).findByText(/IELTS 6\.5: Lần gia hạn 14 ngày vừa gửi chưa rõ kết quả/);
+    expect(notice.textContent).toContain('chỉ gia hạn lại khi chắc lần trước không được ghi');
+
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    let dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    const hold = within(dialog).getByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' });
+    const again = within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement;
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /Lý do/ }), { target: { value: 'Học viên ốm' } });
+    expect(again.disabled).toBe(true);
+    fireEvent.click(again);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    // Only a deliberate tick sends again.
+    fireEvent.click(within(hold).getByRole('checkbox'));
+    expect(again.disabled).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+
+    // A later read shows the first write landed: the hold clears and the count shows it.
+    accessBody = { items: [{ ...onlineItem, expires_at: '2027-02-13T10:00:00Z' }], events: [{ entitlement_id: E_ONLINE,
+      action: 'extend', actor_id: 'admin-1', actor_kind: 'admin', before: null, after: null, reason: 'Học viên ốm',
+      at: '2026-12-20T03:00:00Z' }] };
+    fireEvent.click(within(zone).getByRole('button', { name: 'Kiểm tra lại' }));
+    await waitFor(() => expect(accessReads()).toBe(3));
+    expect(await within(zone).findByText('IELTS 6.5: Đã gia hạn 1 lần')).toBeTruthy();
+    expect(within(zone).queryByText(/vừa gửi chưa rõ kết quả/)).toBeNull();
+    fireEvent.click(within(zone).getByRole('button', { name: 'Gia hạn IELTS 6.5' }));
+    dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect(within(dialog).queryByRole('alert', { name: 'Lần gia hạn trước chưa rõ kết quả' })).toBeNull();
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
