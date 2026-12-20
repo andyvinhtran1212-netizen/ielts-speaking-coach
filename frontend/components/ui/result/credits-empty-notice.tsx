@@ -25,6 +25,12 @@ export type CreditsEmptyNoticeProps = {
   accountHref?: string | null;
   /** Passed to `Notice`; the hub keeps its polite `status` (shown on load, not after an action). */
   live?: 'status' | 'alert' | 'none';
+  /**
+   * Replaces the default draft line when the caller knows what is really kept
+   * (the Speaking hub: a take is not kept after leaving the player). Missing →
+   * the default line, as on the Writing result.
+   */
+  draftNote?: string;
   className?: string;
 };
 
@@ -40,14 +46,14 @@ function AccountLink({ href }: { href?: string | null }) {
  * to sell or quotes a price.
  */
 export function CreditsEmptyNotice({
-  source, canRenew, renewHref, renewCredits, contact, accountHref, live, className,
+  source, canRenew, renewHref, renewCredits, contact, accountHref, live, draftNote = DRAFT_NOTE, className,
 }: CreditsEmptyNoticeProps) {
   const title = 'Bạn đã hết lượt chấm AI.';
 
   if (source === 'class') {
     return (
       <Notice kind="warning" title={title} live={live} className={className}>
-        Liên hệ giáo viên để được cấp thêm. {DRAFT_NOTE}
+        Liên hệ giáo viên để được cấp thêm. {draftNote}
       </Notice>
     );
   }
@@ -63,7 +69,7 @@ export function CreditsEmptyNotice({
         className={className}
         action={renewHref ? <Button href={renewHref} variant="primary" size="md">{`Đăng ký lại khoá${credits}`}</Button> : undefined}
       >
-        {DRAFT_NOTE}<AccountLink href={accountHref} />
+        {draftNote}<AccountLink href={accountHref} />
       </Notice>
     );
   }
@@ -72,7 +78,7 @@ export function CreditsEmptyNotice({
     return (
       <div className={className}>
         <Notice kind="warning" title={title} live={live}>
-          Liên hệ Aver để được cấp thêm lượt. {DRAFT_NOTE}<AccountLink href={accountHref} />
+          Liên hệ Aver để được cấp thêm lượt. {draftNote}<AccountLink href={accountHref} />
         </Notice>
         <ContactChannels contact={contact} />
       </div>
@@ -81,7 +87,7 @@ export function CreditsEmptyNotice({
 
   return (
     <Notice kind="warning" title={title} live={live} className={className}>
-      {DRAFT_NOTE}<AccountLink href={accountHref} />
+      {draftNote}<AccountLink href={accountHref} />
     </Notice>
   );
 }

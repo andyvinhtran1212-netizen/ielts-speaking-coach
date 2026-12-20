@@ -41,4 +41,13 @@ describe('CreditsEmptyNotice accountHref', () => {
     const again = render(<CreditsEmptyNotice />);
     expect(again.container.querySelector('[role="alert"]')).toBeTruthy();
   });
+
+  it('draftNote replaces the default draft line on every branch', () => {
+    for (const source of [undefined, 'class', 'online'] as const) {
+      const view = render(<CreditsEmptyNotice source={source} draftNote="Câu riêng." />);
+      expect(view.container.textContent).toContain('Câu riêng.');
+      expect(view.container.textContent).not.toMatch(/lưu nháp/);
+      view.unmount();
+    }
+  });
 });
