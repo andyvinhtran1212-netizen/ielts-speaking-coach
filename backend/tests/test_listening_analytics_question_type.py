@@ -285,3 +285,63 @@ def test_unscored_and_technical_rows_are_not_graded():
     assert not stats.is_graded_row({"q_num": 1, "correct": False, "self_check": True})
     assert not stats.is_graded_row({"q_num": 1, "correct": False, "state": "unscored"})
     assert not stats.is_graded_row({"q_num": 1, "correct": False, "state": "technical_error"})
+
+
+# ── Latency fix after #3431 (staging warm GET +~400 ms) ──────────────────────
+
+def _queries(monkeypatch, canned):
+    from test_listening_analytics_vn_day import _FakeSupabaseAdmin
+    seen: list = []
+    real_table = _FakeSupabaseAdmin.table
+
+    def table(self, name):
+        query = real_table(self, name)
+        seen.append((name, query))
+        return query
+
+    monkeypatch.setattr(_FakeSupabaseAdmin, "table", table)
+    return _run(monkeypatch, canned), seen
+
+
+def test_exercise_read_takes_only_the_type_fields_not_the_whole_payload(monkeypatch):
+    canned = _db(_base_attempts())
+    for row in canned["listening_exercises"]:
+        row["payload"]["transcript"] = "x" * 50_000          # what the block must not pull
+    block, seen = _queries(monkeypatch, canned)
+    exercise_queries = [q for name, q in seen if name == "listening_exercises"]
+    assert len(exercise_queries) == 1
+    columns = [c.strip() for c in exercise_queries[0].columns.split(",")]
+    assert "payload" not in columns                          # whole JSON column never selected
+    assert not any("transcript" in c for c in columns)
+    # Same answer as reading the full payload.
+    form = {item["type"]: item for item in block["items"]}["form_completion"]
+    assert (form["questions"], form["correct"], form["tests"]) == (12, 5, 3)
+
+
+def test_pinned_attempts_share_one_snapshot_query_without_source_rows(monkeypatch):
+    attempts = [_attempt(n, f"t{n}", n, _details(0, 0), paper_revision=1) for n in (1, 2, 3)]
+    canned = _db(attempts)
+    canned["mock_paper_attempt_snapshots"] = [{
+        "skill": "listening", "attempt_id": f"att-{n}", "paper_id": f"t{n}", "paper_revision": 1,
+        "paper_row": {"id": f"t{n}"}, "source_rows": [{"transcript": "x" * 50_000}],
+        "marking_rows": [{"payload": {"template_kind": "matching",
+                                      "questions": [{"q_num": q} for q in range(1, 7)]}}],
+    } for n in (1, 2, 3)]
+    block, seen = _queries(monkeypatch, canned)
+    snapshot_queries = [q for name, q in seen if name == "mock_paper_attempt_snapshots"]
+    assert len(snapshot_queries) == 1
+    assert "source_rows" not in snapshot_queries[0].columns and "*" not in snapshot_queries[0].columns
+    matching = {item["type"]: item for item in block["items"]}["matching"]
+    assert (matching["questions"], matching["tests"], matching["tentative_questions"]) == (18, 3, 0)
+
+
+def test_a_snapshot_for_another_revision_degrades_that_attempt_only(monkeypatch):
+    attempts = [_attempt(1, "t1", 1, _details(0, 0), paper_revision=2), *_base_attempts()[1:]]
+    canned = _db(attempts)
+    canned["mock_paper_attempt_snapshots"] = [{
+        "skill": "listening", "attempt_id": "att-1", "paper_id": "t1", "paper_revision": 1,
+        "marking_rows": [{"payload": {"template_kind": "matching", "questions": [{"q_num": 1}]}}],
+    }]
+    block = _run(monkeypatch, canned)
+    assert block["degraded"] is True and block["attempts_used"] == 2
+    assert "matching" not in {item["type"] for item in block["items"]}

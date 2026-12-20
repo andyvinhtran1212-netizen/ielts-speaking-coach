@@ -1718,6 +1718,86 @@ def _parse_created_at(value) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+def _listening_marking_rows_by_attempt(
+    attempts: list[dict],
+) -> tuple[dict[str, list[dict]], bool]:
+    """Frozen marking rows for pinned attempts, in one query.
+
+    The same checks as ``load_review_snapshot`` for what this block reads: one
+    row per attempt, matching paper and revision, marking rows a list of
+    objects. Any attempt failing them, or a failed read, marks the block
+    degraded; it never fails the analytics response.
+    """
+    if not attempts:
+        return {}, False
+    try:
+        rows = (
+            supabase_admin.table("mock_paper_attempt_snapshots")
+            .select("attempt_id,paper_id,paper_revision,marking_rows")
+            .eq("skill", "listening")
+            .in_("attempt_id", sorted({str(a["id"]) for a in attempts}))
+            .execute().data or []
+        )
+    except Exception as exc:  # noqa: BLE001 — degrade, never 500
+        logger.warning("[listening] analytics snapshots unreadable: %s", exc)
+        return {}, True
+    by_attempt: dict[str, list[dict]] = {}
+    for row in rows:
+        by_attempt.setdefault(str(row.get("attempt_id")), []).append(row)
+    out: dict[str, list[dict]] = {}
+    degraded = False
+    for attempt in attempts:
+        found = by_attempt.get(str(attempt["id"])) or []
+        row = found[0] if len(found) == 1 else None
+        marking = row.get("marking_rows") if row else None
+        if (row is None
+                or str(row.get("paper_id")) != str(attempt.get("test_id"))
+                or row.get("paper_revision") != attempt.get("paper_revision")
+                or not isinstance(marking, list)
+                or any(not isinstance(item, dict) for item in marking)):
+            logger.warning("[listening] analytics snapshot %s unreadable", attempt.get("id"))
+            degraded = True
+            continue
+        out[str(attempt["id"])] = marking
+    return out, degraded
+
+
+def _listening_type_exercises_by_test(
+    test_ids: list[str],
+) -> tuple[dict[str, list[dict]], bool]:
+    """Current exercise rows per test, with only the payload keys
+    ``question_types_from_exercises`` reads, plus content_id and updated_at."""
+    if not test_ids:
+        return {}, False
+    rows_by_test: dict[str, list[dict]] = {}
+    try:
+        content_rows = (
+            supabase_admin.table("listening_content").select("id,test_id")
+            .in_("test_id", test_ids).execute().data or []
+        )
+        test_by_content = {str(row["id"]): str(row["test_id"]) for row in content_rows}
+        exercise_rows = []
+        if test_by_content:
+            exercise_rows = (
+                supabase_admin.table("listening_exercises")
+                .select("content_id,updated_at,template_kind:payload->template_kind,"
+                        "variant:payload->variant,questions:payload->questions")
+                .in_("content_id", sorted(test_by_content)).execute().data or []
+            )
+        for row in exercise_rows:
+            test_id = test_by_content.get(str(row.get("content_id")))
+            if test_id:
+                rows_by_test.setdefault(test_id, []).append({
+                    "content_id": row.get("content_id"),
+                    "updated_at": row.get("updated_at"),
+                    "payload": {key: row.get(key) for key in ("template_kind", "variant", "questions")},
+                })
+    except Exception as exc:  # noqa: BLE001 — degrade, never 500
+        logger.warning("[listening] analytics question types unreadable: %s", exc)
+        return {}, True
+    return rows_by_test, False
+
+
 def _listening_question_types_by_attempt(
     attempts: list[dict],
 ) -> tuple[dict[str, tuple[dict[int, str], dict[int, str]]], bool]:
@@ -1735,49 +1815,29 @@ def _listening_question_types_by_attempt(
     A test whose content cannot be read is skipped and the result is marked
     degraded; it never fails the whole analytics response.
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     from services.listening_question_type_stats import question_types_from_exercises
-    from services.mock_review_context import load_review_snapshot
 
     out: dict[str, tuple[dict[int, str], dict[int, str]]] = {}
-    degraded = False
-    current: list[dict] = []
-    for attempt in attempts:
-        if attempt.get("paper_revision") is None:
-            current.append(attempt)
-            continue
-        try:
-            snapshot = load_review_snapshot(supabase_admin, "listening", attempt)
-        except Exception as exc:  # noqa: BLE001 — one test must not 500 analytics
-            logger.warning("[listening] analytics snapshot %s unreadable: %s", attempt.get("id"), exc)
-            degraded = True
-            continue
-        if snapshot is None:
-            current.append(attempt)
-            continue
-        out[str(attempt["id"])] = (question_types_from_exercises(snapshot["marking_rows"]), {})
-
+    pinned = [a for a in attempts if a.get("paper_revision") is not None]
+    current = [a for a in attempts if a.get("paper_revision") is None]
     test_ids = sorted({str(a["test_id"]) for a in current if a.get("test_id")})
-    rows_by_test: dict[str, list[dict]] = {}
-    if test_ids:
-        try:
-            content_rows = (
-                supabase_admin.table("listening_content").select("id,test_id")
-                .in_("test_id", test_ids).execute().data or []
-            )
-            test_by_content = {str(row["id"]): str(row["test_id"]) for row in content_rows}
-            exercise_rows = []
-            if test_by_content:
-                exercise_rows = (
-                    supabase_admin.table("listening_exercises").select("content_id,payload,updated_at")
-                    .in_("content_id", sorted(test_by_content)).execute().data or []
-                )
-            for row in exercise_rows:
-                test_id = test_by_content.get(str(row.get("content_id")))
-                if test_id:
-                    rows_by_test.setdefault(test_id, []).append(row)
-        except Exception as exc:  # noqa: BLE001 — degrade, never 500
-            logger.warning("[listening] analytics question types unreadable: %s", exc)
-            degraded = True
+
+    # Both reads run at once, and each fetches only what the question type
+    # needs: one batched snapshot query with just marking_rows (not the
+    # source transcripts), and payload's template_kind/variant/questions (not
+    # the whole exercise payload).
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        snapshots_future = pool.submit(_listening_marking_rows_by_attempt, pinned)
+        exercises_future = pool.submit(_listening_type_exercises_by_test, test_ids)
+        marking_by_attempt, snapshots_degraded = snapshots_future.result()
+        rows_by_test, exercises_degraded = exercises_future.result()
+    degraded = snapshots_degraded or exercises_degraded
+    for attempt in pinned:
+        marking_rows = marking_by_attempt.get(str(attempt["id"]))
+        if marking_rows is not None:
+            out[str(attempt["id"])] = (question_types_from_exercises(marking_rows), {})
     for attempt in current:
         rows = rows_by_test.get(str(attempt.get("test_id"))) or []
         submitted = _parse_created_at(attempt.get("submitted_at")) or _parse_created_at(attempt.get("created_at"))
