@@ -19,7 +19,17 @@ const files = {
   mock: '../app/(authed-mock-exam)/mock-exam/mock-exam-runner.tsx',
 };
 function actualHandler(file, name, scope) {
-  scope = { anonymousReadingScope, setAuthMeAccount, admissionRequired: false, flagApi: { flush: async () => true }, ...scope };
+  scope = {
+    anonymousReadingScope,
+    setAuthMeAccount,
+    admissionRequired: false,
+    flagApi: { flush: async () => true },
+    closedElsewhereRef: { current: false },
+    examRoomRef: { current: false },
+    nonRoomCanSubmitRef: { current: () => true },
+    nonRoomSubmittingRef: { current: false },
+    ...scope,
+  };
   const source = readFileSync(new URL(files[file], import.meta.url), 'utf8');
   const ast = ts.createSourceFile('handler.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let found;
@@ -101,6 +111,7 @@ test('actual anonymous Reading save reuses its capability-scoped hint after relo
 test('actual Listening submit changes hint when saved answer snapshot changes, although HTTP body stays empty', async () => {
   const h = harness(), calls = [], answersRef = { current: new Map([[1, 'A']]) };
   const scope = { user: h.user, attempt: h.attempt, phase: 'inprogress', params: {}, answersRef, testData: null,
+    closedElsewhereRef: { current: false },
     coreOperationRequest: h.request, coordinatorRef: { current: { flush: async () => true } },
     setSubmitOpen() {}, setSubmitBlocked() {}, setPhase() {}, setError() {}, setResult() {}, audioRef: { current: null },
     window: { api: { postWith: async (path, body, headers) => { calls.push({ path, body, headers }); throw Error('lost response'); } } },
@@ -112,12 +123,15 @@ test('actual Listening submit changes hint when saved answer snapshot changes, a
   await actualHandler('listening', 'submit', scope)();
   assert.notEqual(calls[0].headers[HEADER], calls[2].headers[HEADER]);
   assert.deepEqual(calls.map(call => call.body), [{}, {}, {}]);
+  await actualHandler('listening', 'submit', { ...scope, closedElsewhereRef: { current: true },
+    coreOperationRequest: () => assert.fail('must not submit after closedElsewhere') })();
 });
 
 test('actual Listening submit does not record/send anything when answers have not flushed', async () => {
   const h = harness(); let blocked = '';
   await actualHandler('listening', 'submit', {
-    attempt: h.attempt, phase: 'inprogress', setSubmitOpen() {}, setSubmitBlocked: value => { blocked = value; }, setPhase() {},
+    attempt: h.attempt, phase: 'inprogress', closedElsewhereRef: { current: false },
+    setSubmitOpen() {}, setSubmitBlocked: value => { blocked = value; }, setPhase() {},
     coordinatorRef: { current: { flush: async () => false } }, coreOperationRequest: () => assert.fail('must not send'),
   })();
   assert.ok(blocked);

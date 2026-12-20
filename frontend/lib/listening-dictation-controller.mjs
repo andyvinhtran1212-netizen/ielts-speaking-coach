@@ -613,10 +613,62 @@ export function topDictationWords(map, limit = 8) {
     .slice(0, limit);
 }
 
+/**
+ * DICT-TOTAL-TIME-CAP-1 (D-344): one sentence counts at most 10 minutes, so a
+ * session left open for hours or days does not inflate the "Thời gian" total.
+ */
+export const DICTATION_SENTENCE_TIME_CAP_SECONDS = 600;
+
+function cappedSentenceSeconds(value) {
+  return Math.min(DICTATION_SENTENCE_TIME_CAP_SECONDS, Math.max(0, Math.round(value)));
+}
+
+/** Seconds spent on the sentence being graded, capped at the source before it is sent. */
+export function dictationSentenceSeconds(startedAtMs, nowMs = Date.now()) {
+  const start = Number(startedAtMs);
+  const now = Number(nowMs);
+  if (!Number.isFinite(start) || start <= 0 || !Number.isFinite(now)) return 0;
+  return cappedSentenceSeconds((now - start) / 1000);
+}
+
+/**
+ * The section total: the sum of each sentence's time, each capped at 600 s
+ * (a restored sentence saved before the cap still counts 600 here). Null
+ * sentences count 0; when no sentence has a time the total is null.
+ */
+export function dictationTotalSeconds(results) {
+  if (!Array.isArray(results)) return null;
+  let total = 0;
+  let counted = false;
+  for (const row of results) {
+    const value = row?.time_seconds;
+    if (value === null || value === undefined || value === '') continue;
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds)) continue;
+    total += cappedSentenceSeconds(seconds);
+    counted = true;
+  }
+  return counted ? total : null;
+}
+
+/**
+ * Sentences for the completion payload. The server compares each one with the
+ * saved grade (409 on a mismatch), so `time_seconds` goes out exactly as saved,
+ * never re-capped here.
+ */
+export function dictationCompletionSentences(results) {
+  return (Array.isArray(results) ? results : []).map((result, index) => ({
+    sentence_idx: index, user_transcript: result?.user_text || '',
+    listen_count: result?.listen_count || 0, time_seconds: result?.time_seconds || 0,
+  }));
+}
+
 export function formatDictationTime(seconds) {
   if (seconds === null || seconds === undefined || seconds === '') return '—';
   const value = Number(seconds);
   if (!Number.isFinite(value) || value < 0) return '—';
+  const hours = Math.floor(value / 3600);
+  if (hours) return `${hours} giờ ${Math.floor((value % 3600) / 60)} phút`;
   const minutes = Math.floor(value / 60);
   const rest = Math.round(value % 60);
   return minutes ? `${minutes} phút ${rest} giây` : `${rest} giây`;

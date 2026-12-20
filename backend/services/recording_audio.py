@@ -41,7 +41,7 @@ def recording_path(row: dict) -> str | None:
     try:
         url = urlsplit(legacy)
         origin = urlsplit(str(settings.SUPABASE_URL))
-        if (url.scheme != "https" or url.netloc != origin.netloc
+        if (url.scheme != "https" or url.netloc.lower() != origin.netloc.lower()
                 or url.username or url.password or url.fragment):
             return None
         for access in ("public", "sign", "authenticated"):

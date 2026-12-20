@@ -70,7 +70,10 @@ class StudentTodayResponse(BaseModel):
     assigned_overdue_old: int = 0
     resume: list[TodayResumeItem] = Field(default_factory=list)
     state: Literal["learning", "first_day", "order_pending", "no_course"]
-    banner: Optional[Literal["expiring", "expired", "out_of_credits"]] = None
+    # TODAY-ONLINE-NO-LESSONS-1 (D-337): the caller is in an active class
+    # cohort. Not derived from `access` (legacy classes have no access row).
+    has_class: bool = False
+    banner: Optional[Literal["expiring", "expired", "out_of_credits", "credits_upcoming"]] = None
     access: list[dict[str, Any]] = Field(default_factory=list)
     credits: Optional[dict[str, Any]] = None
     orders_open: list[dict[str, Any]] = Field(default_factory=list)
@@ -81,7 +84,7 @@ class StudentTodayResponse(BaseModel):
     trial_today_left: Optional[int] = None
     open_surveys: list[dict[str, Any]] = Field(default_factory=list)
     mock_exams: list[dict[str, Any]] = Field(default_factory=list)
-    degraded: list[str] = Field(default_factory=list)
+    degraded: list[Literal["assigned", "resume", "goal", "new_results", "access", "course_state"]] = Field(default_factory=list)
 
 
 class TodaySeenRequest(BaseModel):

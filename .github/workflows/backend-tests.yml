@@ -457,6 +457,11 @@ jobs:
         run: |
           python backend/scripts/verify_anchor_drift.py
 
+      - name: Check PostgREST schema references against migrations
+        working-directory: .
+        run: |
+          python backend/scripts/check_schema_refs.py
+
   backend:
     name: Backend (pytest + anchor drift)
     needs: [changes, backend-shard, backend-collect]

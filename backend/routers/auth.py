@@ -26,6 +26,7 @@ from services.db_async import aexecute
 from services.errors import new_ref, safe_error
 from services.request_context import current_request_id
 from services.server_timing import record_stage
+from services.supabase_paging import fetch_all
 from services.feature_flags import (
     ais_flashcard_enabled,
     ais_learner_v2_enabled,
@@ -485,14 +486,17 @@ async def get_profile(response: Response, authorization: str | None = Header(def
     # Aggregate session stats for the profile page
     stats = {"total_sessions": 0, "avg_band": None, "joined_at": None}
     try:
-        s_res = (
-            supabase_admin.table("sessions")
-            .select("overall_band, started_at")
-            .eq("user_id", user_id)
-            .eq("status", "completed")
-            .execute()
-        )
-        sessions = s_res.data or []
+        def _build_profile_sessions_query():
+            return (
+                supabase_admin.table("sessions")
+                .select("id, overall_band, started_at")
+                .eq("user_id", user_id)
+                .eq("status", "completed")
+                .order("started_at")
+                .order("id")
+            )
+
+        sessions = await asyncio.to_thread(fetch_all, _build_profile_sessions_query, label="auth_profile_sessions")
         stats["total_sessions"] = len(sessions)
         bands = [s["overall_band"] for s in sessions if s.get("overall_band") is not None]
         if bands:
@@ -743,14 +747,20 @@ def _record_claim_followups_locked(user_id: str, code_id: str, student_id: str |
     # net for any row missed here.
     if student_id and cohort_id:
         try:
-            from services.cohort_assignment_service import (
-                backfill_cohort_writing_assignments,
-            )
-            backfill_cohort_writing_assignments(
+            from services.class_assignment_service import backfill_late_joiner
+
+            reasons: list[str] = []
+            outcome = backfill_late_joiner(
                 db,
-                student_id=str(student_id),
-                cohort_id=str(cohort_id),
+                str(cohort_id),
+                [str(student_id)],
+                failure_reasons=reasons,
             )
+            if outcome.get("backfill_failed"):
+                logger.warning(
+                    "[auth] cohort give backfill failed student=%s cohort=%s: %s",
+                    student_id, cohort_id, ",".join(reasons) or "unknown",
+                )
         except Exception as e:
             logger.warning(
                 "[auth] cohort give backfill failed student=%s cohort=%s: %s",

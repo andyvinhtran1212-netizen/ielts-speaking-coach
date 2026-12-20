@@ -18,6 +18,14 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { fixLink } from '@/lib/fix-link-model.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+import {
+  listeningOpenError,
+  listeningRevealError,
+  readingRevealError,
+  readingReviewError,
+  revisionSubmitError,
+  writingSubmitError,
+} from '@/lib/course-error-copy.mjs';
 
 import { COURSE_TITLE, COURSE_TITLE_META, SAVE_NOTE_IDLE } from './course-copy';
 
@@ -1096,8 +1104,7 @@ export function CourseBehavior() {
           renderReading();
         } catch (err: any) {
           if (disposed) return;
-          box.innerHTML = '<p class="cx-empty">Chưa tải được bài đọc đã nộp: '
-            + esc(err?.message || err) + '.</p>'
+          box.innerHTML = '<p class="cx-empty">' + esc(readingReviewError(err)) + '</p>'
             + '<button class="av-button av-button-secondary" id="cr-back" type="button">Quay lại tổng kết</button>';
         }
       }
@@ -1115,7 +1122,7 @@ export function CourseBehavior() {
           if (btn) { btn.disabled = false; btn.textContent = 'Thử mở lời giải lại'; }
           const bar = $('cr-bar');
           if (bar) bar.insertAdjacentHTML('afterbegin',
-            `<p class="cr-error">Chưa mở được lời giải: ${esc(err?.message || err)}</p>`);
+            `<p class="cr-error">${esc(readingRevealError(err))}</p>`);
         }
       }
 
@@ -1159,8 +1166,7 @@ export function CourseBehavior() {
           renderListening();
         } catch (err: any) {
           if (disposed) return;
-          box.innerHTML = '<p class="cx-empty">Chưa mở được audio bài nghe: '
-            + esc(err?.message || err) + '. Hãy thử lại.</p>'
+          box.innerHTML = '<p class="cx-empty">' + esc(listeningOpenError(err)) + '</p>'
             + '<button class="av-button av-button-secondary" id="cl-back" type="button">Quay lại tổng kết</button>';
         }
       }
@@ -1178,7 +1184,7 @@ export function CourseBehavior() {
           if (btn) { btn.disabled = false; btn.textContent = 'Thử mở đáp án lại'; }
           const bar = $('cl-bar');
           if (bar) bar.insertAdjacentHTML('afterbegin',
-            `<p class="cl-error">Chưa mở được đáp án: ${esc(err?.message || err)}</p>`);
+            `<p class="cl-error">${esc(listeningRevealError(err))}</p>`);
         }
       }
 
@@ -1299,11 +1305,7 @@ export function CourseBehavior() {
             // 422 của server mang `message` nói rõ chuyện gì (thiếu câu / câu
             // quá dài). Hiện nguyên câu ấy, đừng đắp một câu chung chung lên
             // trên — học viên cần biết PHẢI SỬA GÌ.
-            const d = err && err.detail;
-            const why = (d && typeof d === 'object' && d.message)
-              ? d.message : (err?.message || err);
-            note.textContent = 'Chưa nộp được: ' + why
-              + ' Bài viết của bạn vẫn còn ở đây.';
+            note.textContent = writingSubmitError(err);
           }
           return;
         }
@@ -1327,11 +1329,7 @@ export function CourseBehavior() {
           if (bar) bar.innerHTML = writing.renderReviseBar();
           const note = $('cw-revise-note');
           if (note) {
-            const d = err && err.detail;
-            const why = (d && typeof d === 'object' && d.message)
-              ? d.message : (err?.message || err);
-            note.textContent = 'Chưa gửi được: ' + why
-              + ' Các câu bạn viết lại vẫn còn ở đây.';
+            note.textContent = revisionSubmitError(err);
           }
           return;
         }

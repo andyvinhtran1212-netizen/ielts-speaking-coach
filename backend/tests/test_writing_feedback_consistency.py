@@ -882,14 +882,20 @@ def test_consistency_prompt_reaches_every_supported_level(version, level):
         assert instruction in prompt
 
 
-@pytest.mark.parametrize("task", ["task1_academic", "task1_general", "task2"])
-def test_history_prompt_uses_current_task_label_without_mutating_the_aggregate(task):
+@pytest.mark.parametrize("task,expected_label", [
+    ("task1_academic", "Task Achievement"),
+    ("task1_general", "Task Achievement"),
+    ("task2", "Task Response"),
+])
+def test_history_prompt_uses_current_task_label_without_mutating_the_aggregate(task, expected_label):
+    # D-235: get_band_trajectory produces the task-specific main criterion label;
+    # format_history_for_prompt preserves that label verbatim without rewriting or mutating trajectory.
     trajectory = {"essays_analyzed": 5, "average_last_5": 6.7, "trend": "stable", "trend_delta": 0,
-                  "criteria_breakdown": [{"criterion": "Task Response", "average": 6.7, "trend": "stable"}]}
+                  "criteria_breakdown": [{"criterion": expected_label, "average": 6.7, "trend": "stable"}]}
     before = deepcopy(trajectory)
-    prompt = format_history_for_prompt(None, trajectory, task_type=task)
-    label = "Task Achievement" if task.startswith("task1") else "Task Response"
-    assert f"{label}: average 6.7, trend stable" in prompt
-    if task.startswith("task1"):
-        assert "Task Response" not in prompt
+    for prompt_task in (task, None):
+        prompt = format_history_for_prompt(None, trajectory, task_type=prompt_task)
+        assert f"{expected_label}: average 6.7, trend stable" in prompt
+        if prompt_task and prompt_task.startswith("task1"):
+            assert "Task Response" not in prompt
     assert trajectory == before

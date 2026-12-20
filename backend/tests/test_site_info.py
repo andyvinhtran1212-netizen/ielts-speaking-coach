@@ -19,12 +19,23 @@ FIELDS = (
     "SITE_CONTACT_EMAIL", "SITE_CONTACT_PHONE", "SITE_CONTACT_ZALO", "SITE_CONTACT_REPLY_HOURS",
     "ENROLL_OFFICE_HOURS_TEXT", "ENROLL_CONFIRM_SLA_TEXT", "ENROLL_ESCALATE_AFTER_TEXT",
 )
+ORDER_ENV_NAMES = (
+    "ENROLLMENT_PAY_HOURS",
+    "ENROLL_BANK_BIN",
+    "ENROLL_BANK_NAME",
+    "ENROLL_BANK_ACCOUNT_NO",
+    "ENROLL_BANK_ACCOUNT_NAME",
+)
 
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     site_info._cache.clear()
+    site_info.runtime_flags.clear_cache()
     for name in FIELDS:
+        monkeypatch.setattr(settings, name, "")
+    monkeypatch.setattr(settings, "ENROLLMENT_PAY_HOURS", 0)
+    for name in ORDER_ENV_NAMES[1:]:
         monkeypatch.setattr(settings, name, "")
     flags: dict[str, object] = {}
 
@@ -34,9 +45,17 @@ def clean(monkeypatch):
             return on_error if on_error is not None else default
         return value
 
+    def is_enabled_strict(key, default=False):
+        value = flags.get(key, default)
+        if isinstance(value, Exception):
+            raise site_info.runtime_flags.FlagLookupError(key) from value
+        return bool(value)
+
     monkeypatch.setattr(site_info.runtime_flags, "is_enabled", is_enabled)
+    monkeypatch.setattr(site_info.runtime_flags, "is_enabled_strict", is_enabled_strict)
     yield flags
     site_info._cache.clear()
+    site_info.runtime_flags.clear_cache()
 
 
 @pytest.fixture()
@@ -54,6 +73,7 @@ def test_no_settings_every_text_is_null_and_flags_are_off(client):
         "enroll": {"office_hours": None, "confirm_sla": None, "escalate_after": None},
         "login_code_enabled": False,
         "enroll_prelearn_chapter1": False,
+        "orders_open": False,
     }
     assert r.headers["cache-control"] == "public, max-age=60"
 
@@ -164,3 +184,77 @@ def test_cold_cache_flag_lookup_does_not_block_the_event_loop(monkeypatch):
     assert info.status_code == 200
     assert info.json()["login_code_enabled"] is False
     assert gate.threads[0] != loop_thread[0]
+
+
+def _set_ready_order_env(monkeypatch):
+    monkeypatch.setattr(settings, "ENROLLMENT_PAY_HOURS", 24)
+    monkeypatch.setattr(settings, "ENROLL_BANK_BIN", "970436")
+    monkeypatch.setattr(settings, "ENROLL_BANK_NAME", "VCB")
+    monkeypatch.setattr(settings, "ENROLL_BANK_ACCOUNT_NO", "0123456789")
+    monkeypatch.setattr(settings, "ENROLL_BANK_ACCOUNT_NAME", "CONG TY GIA")
+
+
+def _assert_no_env_names_or_secrets(raw_text: str):
+    forbidden = (
+        *ORDER_ENV_NAMES,
+        "LEARNER_EMAIL_FROM",
+        "RESEND_API_KEY",
+        "PUBLIC_SITE_URL",
+        "970436",
+        "0123456789",
+        "CONG TY GIA",
+    )
+    for token in forbidden:
+        assert token not in raw_text, token
+        assert token.lower() not in raw_text.lower(), token
+
+
+def test_orders_open_true_when_flag_enabled_and_all_config_ready(client, monkeypatch, clean):
+    _set_ready_order_env(monkeypatch)
+    clean["enrollment_orders"] = True
+    r = client.get(URL)
+    assert r.status_code == 200
+    assert r.json()["orders_open"] is True
+    _assert_no_env_names_or_secrets(r.text)
+
+
+def test_orders_open_false_when_flag_disabled(client, monkeypatch, clean):
+    _set_ready_order_env(monkeypatch)
+    clean["enrollment_orders"] = False
+    r = client.get(URL)
+    assert r.status_code == 200
+    assert r.json()["orders_open"] is False
+    _assert_no_env_names_or_secrets(r.text)
+
+
+@pytest.mark.parametrize("missing_name", ORDER_ENV_NAMES)
+def test_orders_open_false_when_any_required_order_var_missing(client, monkeypatch, clean, missing_name):
+    _set_ready_order_env(monkeypatch)
+    monkeypatch.setattr(settings, missing_name, 0 if missing_name == "ENROLLMENT_PAY_HOURS" else "   ")
+    clean["enrollment_orders"] = True
+    site_info._cache.clear()
+    r = client.get(URL)
+    assert r.status_code == 200
+    assert r.json()["orders_open"] is False
+    _assert_no_env_names_or_secrets(r.text)
+
+
+def test_orders_open_null_when_orders_enabled_raises_orders_unavailable_without_using_flag_helper(
+    client, monkeypatch, clean
+):
+    _set_ready_order_env(monkeypatch)
+    clean["enrollment_orders"] = RuntimeError("db outage")
+
+    called_keys: list[str] = []
+    real_flag = site_info._flag
+
+    def spy_flag(key: str) -> bool:
+        called_keys.append(key)
+        return real_flag(key)
+
+    monkeypatch.setattr(site_info, "_flag", spy_flag)
+    r = client.get(URL)
+    assert r.status_code == 200
+    assert r.json()["orders_open"] is None
+    assert "enrollment_orders" not in called_keys
+    _assert_no_env_names_or_secrets(r.text)

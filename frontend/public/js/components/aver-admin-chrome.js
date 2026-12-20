@@ -17,7 +17,7 @@
  *
  * Attributes:
  *   active="overview" | "speaking" | "writing" | "listening" | "vocab"
- *        | "grammar" | "students" | "users" | "cohorts" | "access-codes"
+ *        | "grammar" | "students" | "users" | "enrollments" | "cohorts" | "access-codes"
  *        | "usage" | "error-logs" | "ai-models" | "qa-tools" | "system"
  *     Highlights the matching sidebar entry. Reactive via observedAttributes.
  *
@@ -46,7 +46,7 @@ const VALID_ACTIVE = [
   'overview', 'dashboard',
   'speaking', 'writing', 'listening', 'reading', 'vocab', 'grammar', 'mock-tests',
   'instructors',
-  'students', 'users', 'classes',
+  'students', 'users', 'enrollments', 'classes',
   'access-codes', 'usage', 'foot-traffic',
   'error-logs', 'feedback',
   'ai-models', 'qa-tools',
@@ -556,6 +556,7 @@ const NAV_GROUPS = [
     title: 'Lớp & Người dùng',
     items: [
       { section: 'users',    label: 'Tất cả người dùng',  href: '/admin/users',                     icon: 'user-check' },
+      { section: 'enrollments', label: 'Đơn đăng ký',     href: '/admin/enrollments',               icon: 'clipboard' },
       // ADMINIA-0074 FR-048: the activation-code ledger has its own page again.
       { section: 'access-codes', label: 'Mã kích hoạt', href: '/admin/activation-codes', icon: 'key' },
       // Sprint 18.1 — IA fold: the standalone "Học viên" (students) nav entry

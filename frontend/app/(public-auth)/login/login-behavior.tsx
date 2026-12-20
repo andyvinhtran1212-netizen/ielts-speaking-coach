@@ -16,6 +16,7 @@ import {
 import { clearForeignLocalDrafts } from '@/lib/writing-local-draft.mjs';
 import {
   activationErrorMessage,
+  inactiveBuyerDestination,
   loginDestination,
   normalizeAccessCode,
   normalizeLoginProfile,
@@ -27,6 +28,8 @@ import { liveHref } from '@/components/ui/shell/learner-sections';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+import { InAppBrowserNotice } from './in-app-browser-notice';
 
 type Session = { access_token?: string };
 type SupabaseClient = {
@@ -216,6 +219,14 @@ export function LoginBehavior({
     if (profile.suspended) {
       setBusyMessage('');
       setSuspended(true);
+      return;
+    }
+    // D-317: a buyer whose account is not activated yet goes straight to the
+    // purchase page they came from, never to the class-code dialog.
+    const buyerNext = inactiveBuyerDestination(profile, readLoginNext());
+    if (buyerNext) {
+      forgetLoginNext();
+      window.location.replace(buyerNext);
       return;
     }
     const destination = loginDestination(profile, readLoginNext());
@@ -440,6 +451,8 @@ export function LoginBehavior({
         <p className="lx-return-note" role="status">Đăng nhập để tiếp tục tới trang bạn vừa mở.</p>
       )}
 
+      {!busyMessage && !suspended && <InAppBrowserNotice />}
+
       {!busyMessage && !suspended && (
         <button className="lx-action-google" type="button" onClick={signInWithGoogle}>
           {googleIcon}
@@ -481,7 +494,7 @@ export function LoginBehavior({
             onKeyDown={(event) => {
               if (event.key !== 'Tab') return;
               const controls = Array.from(
-                event.currentTarget.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled)'),
+                event.currentTarget.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled), a[href]'),
               );
               const first = controls[0];
               const last = controls[controls.length - 1];
@@ -530,6 +543,11 @@ export function LoginBehavior({
             <div className="lx-dialog-hint">
               <p style={{ margin: '0 0 0.5rem' }}>Chưa có mã? Liên hệ để nhận mã kích hoạt:</p>
               {contactSlot ?? <ContactChannels contact={contact} />}
+              {coursesLink && (
+                <p style={{ margin: '0.5rem 0 0' }}>
+                  <a className="lx-aux-link" href={coursesLink}>Chưa có mã lớp? Xem các khoá học online</a>
+                </p>
+              )}
             </div>
             <button
               className="lx-dialog-signout"

@@ -15,6 +15,7 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
 from database import supabase_admin
+from services.srs import due_cutoff
 from services import vocab_unit_rules
 
 GRADER_VERSION = vocab_unit_rules.GRADER_VERSION
@@ -350,7 +351,7 @@ def get_user_mastery(
         .execute()
     ) if kp_ids else []
     units_by_kp = {str(unit["kp_id"]): unit for unit in units}
-    now = datetime.now(timezone.utc)
+    cutoff = due_cutoff()
     items: list[dict[str, Any]] = []
     counts = {
         "not_started": 0,
@@ -370,7 +371,7 @@ def get_user_mastery(
         if due and state in {"controlled", "transfer_ready", "retained"}:
             try:
                 parsed = datetime.fromisoformat(str(due).replace("Z", "+00:00"))
-                if parsed <= now:
+                if parsed <= cutoff:
                     state = "needs_refresh"
             except ValueError:
                 pass
@@ -415,12 +416,12 @@ def get_today(user_id: str, *, include_recommendations: bool) -> dict[str, Any]:
             .limit(5)
             .execute()
         )
-    now_iso = datetime.now(timezone.utc).isoformat()
+    cutoff_iso = due_cutoff().isoformat()
     due = _paged_rows(
         supabase_admin.table("user_kp_dimension_mastery")
         .select("kp_id,dimension,state,next_review_at")
         .eq("user_id", user_id)
-        .lte("next_review_at", now_iso)
+        .lte("next_review_at", cutoff_iso)
         .order("next_review_at")
     )
     kp_ids = list(dict.fromkeys(

@@ -34,6 +34,7 @@ from urllib.parse import urlencode
 
 from services import student_today as today
 from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
+from services.speaking_topic_label import topic_label
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +328,7 @@ def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str
         for p in (1, 2, 3):
             keys = topics(p)
             groups.append({"group": f"part{p}", "label": f"Part {p}", "count": len(keys),
-                           "href": SPEAKING_ALL, "keys": keys})
+                           "href": f"{SPEAKING_ALL}&tab=partbpart&part={p}", "keys": keys})
         groups.append({"group": "full_test", "label": "Thi thử Speaking 3 Part (AI chấm)",
                        "count": None, "href": "/full-test", "keys": None})
         return groups
@@ -516,7 +517,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
         kind = "Full test" if group == "full_test" else (f"Part {r['part']}" if r.get("part") else "Speaking")
         out.append({
             "submitted_at": r.get("completed_at"),
-            "title": r.get("topic") or f"Speaking {kind}",
+            "title": topic_label(r.get("topic")) or f"Speaking {kind}",
             "kind": kind, "source": "ai_instant",
             "result": _result(band=float(band) if band is not None else None),
             "href": f"/result?{urlencode({'id': str(r['id'])})}",

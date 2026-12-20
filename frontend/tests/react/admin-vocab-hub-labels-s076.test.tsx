@@ -9,7 +9,7 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 
 vi.mock('@/components/curated-availability-badge', () => ({
-  CuratedAvailabilityBadge: () => <span>PILOT</span>,
+  CuratedAvailabilityBadge: () => <span>THÍ ĐIỂM</span>,
 }));
 
 afterEach(() => {
@@ -32,7 +32,7 @@ describe('AdminVocabPage localization (K-D52-S076)', () => {
     expect(screen.getByRole('link', { name: /D1 Curation/ }).getAttribute('href')).toBe('/admin/vocab/d1-curation');
     expect(screen.getByRole('link', { name: /Lemma Overrides/ }).getAttribute('href')).toBe('/admin/vocab/lemmas');
     expect(screen.getByRole('link', { name: /Nội dung từ vựng/ }).getAttribute('href')).toBe('/admin/vocab/content');
-    expect(screen.getByRole('link', { name: /Exercises pool/ }).getAttribute('href')).toBe('/admin/vocab/exercises');
+    expect(screen.getByRole('link', { name: /Kho bài tập Từ vựng/ }).getAttribute('href')).toBe('/admin/vocab/exercises');
 
     // Localized section & hero copy
     expect(screen.getByText('Điểm vào thống nhất cho kho từ, bài luyện và các tín hiệu vận hành cần quản trị viên xử lý.')).toBeTruthy();
@@ -45,7 +45,7 @@ describe('AdminVocabPage localization (K-D52-S076)', () => {
     expect(cards[0].getAttribute('href')).toBe('/admin/vocab/sets');
 
     expect(screen.getAllByText('ĐANG CHẠY', { exact: true }).length).toBe(9);
-    expect(screen.getAllByText('PILOT', { exact: true }).length).toBe(2);
+    expect(screen.getAllByText('THÍ ĐIỂM', { exact: true }).length).toBe(2);
 
     const expectedCards = [
       { href: '/admin/vocab/sets', eyebrow: 'Nội dung và phân phối', title: 'Bộ từ theo lớp', detail: 'Soạn bộ · Xem trước · Xuất bản · Kết quả' },
@@ -57,7 +57,7 @@ describe('AdminVocabPage localization (K-D52-S076)', () => {
       { href: '/admin/vocab/topics', eyebrow: 'Cấu trúc chương trình', title: 'Chủ đề', detail: 'Chủ đề · Thẻ từ · Ngân hàng' },
       { href: '/admin/vocab/d1-curation', eyebrow: 'Kiểm duyệt cá nhân hoá', title: 'D1 Curation', detail: 'Duyệt · Sửa · Ẩn tạm' },
       { href: '/admin/vocab/lemmas', eyebrow: 'Chuẩn hoá ngôn ngữ', title: 'Lemma Overrides', detail: 'Tìm kiếm · Ghi đè · Đối soát' },
-      { href: '/admin/vocab/exercises', eyebrow: 'Bài luyện D1', title: 'Exercises pool', detail: 'Bản nháp · Duyệt · Sinh bài' },
+      { href: '/admin/vocab/exercises', eyebrow: 'Bài luyện D1', title: 'Kho bài tập Từ vựng', detail: 'Bản nháp · Duyệt · Sinh bài' },
       { href: '/admin/vocab/quiz', eyebrow: 'Ngân hàng kiểm tra', title: 'Bài kiểm tra Quick-Check', detail: 'Ngân hàng · Câu hỏi · Nhập dữ liệu' },
     ];
 
@@ -87,6 +87,8 @@ describe('AdminVocabPage localization (K-D52-S076)', () => {
       'Review · Edit · Soft-delete',
       'Search · Override · Audit',
       'Draft · Review · Generate',
+      'Exercises pool',
+      'PILOT',
       'Quick-Check Quiz',
       'Banks · Questions · Import',
       'Chọn workspace',
