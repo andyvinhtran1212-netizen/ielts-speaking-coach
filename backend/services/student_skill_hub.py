@@ -34,6 +34,7 @@ from urllib.parse import urlencode
 
 from services import student_today as today
 from services.cambridge_access_gate import is_cambridge_paper, learner_cambridge_cohort_status
+from services.speaking_topic_label import topic_label
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +106,12 @@ def _credits_for(user_id: str, skill: str) -> Tuple[Optional[Dict[str, Any]], bo
         return None, False
     try:
         from routers.me_access import fetch_credit_balance
-        from services.credits import CreditUnavailable, charge_plan
+        from services.credits import (
+            CreditUnavailable,
+            charge_plan,
+            fetch_product_features,
+            skill_balance,
+        )
     except ModuleNotFoundError as exc:
         # G04-T03 (#2485) not merged yet: no source, so no line and no
         # `degraded` (FR-118: a source that does not exist yet is empty).
@@ -115,13 +121,21 @@ def _credits_for(user_id: str, skill: str) -> Tuple[Optional[Dict[str, Any]], bo
             return None, False
         raise
 
-    total = int(fetch_credit_balance(user_id).get("total") or 0)  # raises → degraded, no line
+    balance = fetch_credit_balance(user_id)  # raises → degraded, no line
+    total = int(balance.get("total") or 0)
+    raw_items = balance.get("items")
+    items = raw_items if isinstance(raw_items, list) else []
+    # Raises → degraded, no line (never falls back to unfiltered total, D-311).
+    features_by_product = fetch_product_features(
+        b.get("product_id") for b in items if isinstance(b, dict)
+    )
+    skill_total = skill_balance(items, features_by_product, skill, datetime.now(timezone.utc))
     try:
         metering = "metered" if charge_plan(user_id, feature).metered else "not_metered"
     except CreditUnavailable as exc:
         logger.warning("[skill-hub] charge_plan unavailable user=%s skill=%s: %s", user_id, skill, exc)
-        return {"total": total, "metering": "unknown"}, True
-    return {"total": total, "metering": metering}, False
+        return {"total": total, "skill_total": skill_total, "metering": "unknown"}, True
+    return {"total": total, "skill_total": skill_total, "metering": metering}, False
 
 
 # ── resume (FR-112) ───────────────────────────────────────────────────────────
@@ -327,7 +341,7 @@ def _catalog_groups(sb, skill: str, user_id: str | None = None) -> List[Dict[str
         for p in (1, 2, 3):
             keys = topics(p)
             groups.append({"group": f"part{p}", "label": f"Part {p}", "count": len(keys),
-                           "href": SPEAKING_ALL, "keys": keys})
+                           "href": f"{SPEAKING_ALL}&tab=partbpart&part={p}", "keys": keys})
         groups.append({"group": "full_test", "label": "Thi thử Speaking 3 Part (AI chấm)",
                        "count": None, "href": "/full-test", "keys": None})
         return groups
@@ -516,7 +530,7 @@ def _speaking_history(sb, user_id: str) -> List[Dict[str, Any]]:
         kind = "Full test" if group == "full_test" else (f"Part {r['part']}" if r.get("part") else "Speaking")
         out.append({
             "submitted_at": r.get("completed_at"),
-            "title": r.get("topic") or f"Speaking {kind}",
+            "title": topic_label(r.get("topic")) or f"Speaking {kind}",
             "kind": kind, "source": "ai_instant",
             "result": _result(band=float(band) if band is not None else None),
             "href": f"/result?{urlencode({'id': str(r['id'])})}",
@@ -607,7 +621,7 @@ def _history_for(sb, user_id: str, skill: str) -> List[Dict[str, Any]]:
             "title": test.get("title") or f"Bài {skill.capitalize()}",
             "kind": _TEST_TYPE_LABEL.get(test_type, "Bài luyện"), "source": "auto",
             "result": result,
-            "href": f"/{skill}/review?{urlencode({'attempt_id': str(r['id'])})}",
+            "href": today.review_href(skill, r["id"], test_type),
         })
     return out
 

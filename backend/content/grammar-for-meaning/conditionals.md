@@ -14,6 +14,7 @@ tags:
 - hypothetical
 - high-leverage
 - ielts-band-7
+- type-2
 prerequisites:
 - parts-of-speech
 - sentence-elements

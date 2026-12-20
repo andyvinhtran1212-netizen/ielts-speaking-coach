@@ -12,9 +12,13 @@
 // PR hành vi, giống khuôn `home-behavior.tsx`. Danh sách đầy đủ nằm trong mô tả
 // PR để không cái nào rơi mất.
 //
-// TRẠNG THÁI: MỚI CÓ VỎ. Chưa có tầng hành vi, chưa có ai trỏ tới route này, và
-// `/pages/speaking.html` vẫn là canonical.
+// TRẠNG THÁI: đã nối đầy đủ hành vi (`speaking-behavior.tsx`, `speaking-stats.tsx`).
 
+import { SpeakingWeakPhonemesCard } from '@/components/learner/speaking-weak-phonemes-card';
+import { SpeakingPaceTrendCard } from '@/components/learner/speaking-pace-trend-card';
+import { SpeakingShortAnswersCard } from '@/components/learner/speaking-short-answers-card';
+
+import { MicCheck } from '@/components/learner/mic-check';
 import { SpeakingFullTestGate } from './speaking-full-test-gate';
 
 export function SpeakingShell() {
@@ -86,6 +90,8 @@ export function SpeakingShell() {
 
           </section>
 
+          <div id="stats-error" className="speaking-history-error hidden mb-6" role="status" />
+
           {/* Sprint 8.1 — "Tiếp tục luyện tập" banner (#continue-cta) retired.
                Re-entering practice now happens through the unified "Bắt đầu
                luyện tập" mode-card grid below. The session-resume affordance
@@ -133,6 +139,10 @@ export function SpeakingShell() {
 
             </div>
           </section>
+
+          <SpeakingWeakPhonemesCard />
+          <SpeakingPaceTrendCard />
+          <SpeakingShortAnswersCard />
 
           {/* ── PART 2: Mode entry cards (Sprint 8.1) ──────────── */}
           <section className="speaking-modes mb-10" aria-labelledby="modes-heading">
@@ -299,20 +309,25 @@ export function SpeakingShell() {
               </div>
 
               {/* Table (hidden until data loaded) */}
-              <div id="history-table-wrap" className="hidden overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr style={{ background: "var(--av-surface-sunken)", borderBottom: "1px solid var(--av-border-subtle)" }}>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Ngày</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Part</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chế độ</th>
-                      <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chủ đề</th>
-                      <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Band</th>
-                      <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Xem lại</th>
-                    </tr>
-                  </thead>
-                  <tbody id="history-tbody" style={{ borderTop: "1px solid var(--av-border-subtle)" }}></tbody>
-                </table>
+              <div id="history-table-wrap" className="hidden speaking-history-wrap">
+                <div className="speaking-history-scroll-shell">
+                  <div className="overflow-x-auto speaking-history-scroll">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr style={{ background: "var(--av-surface-sunken)", borderBottom: "1px solid var(--av-border-subtle)" }}>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Ngày</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Part</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chế độ</th>
+                          <th className="text-left px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Chủ đề</th>
+                          <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Band</th>
+                          <th className="text-center px-5 py-3.5 text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--av-text-muted)" }}>Xem lại</th>
+                        </tr>
+                      </thead>
+                      <tbody id="history-tbody" style={{ borderTop: "1px solid var(--av-border-subtle)" }}></tbody>
+                    </table>
+                  </div>
+                </div>
+                <p className="speaking-history-swipe-hint">Vuốt ngang để xem Band</p>
               </div>
 
             </div>
@@ -635,10 +650,10 @@ export function SpeakingShell() {
               </div>
             </div>
             <ul className="fulltest-checklist">
-              <li>Kiểm tra microphone trước khi bắt đầu</li>
               <li>Có thể để trống toàn bộ chủ đề để hệ thống chọn ngẫu nhiên</li>
               <li>Không hiển thị nhận xét giữa các Part</li>
             </ul>
+            <MicCheck />
             <p id="ft-error" className="tab-error mb-3"></p>
             <button id="ft-start" className="btn-fulltest w-full rounded-2xl py-4 font-bold text-base tracking-wide">
               🏆 Bắt đầu Thi thử Speaking 3 Part (AI chấm)

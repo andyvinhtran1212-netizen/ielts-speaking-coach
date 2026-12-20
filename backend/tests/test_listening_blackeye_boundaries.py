@@ -332,6 +332,7 @@ POST /admin/listening/tests/{test_id}/audit/run
 POST /api/listening/tests/attempts/{attempt_id}/abandon
 POST /api/listening/tests/attempts/{attempt_id}/check
 POST /api/listening/tests/attempts/{attempt_id}/playback-started
+POST /api/listening/tests/attempts/{attempt_id}/questions/{q_num}/recheck
 POST /api/listening/tests/attempts/{attempt_id}/questions/{q_num}/reveal
 POST /api/listening/tests/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/attempts/{attempt_id}/submit
@@ -339,6 +340,7 @@ POST /api/listening/tests/attempts/{attempt_id}/write-lease
 POST /api/listening/tests/attempts/{attempt_id}/write-lease/renew
 POST /api/listening/tests/dictation/attempts/{attempt_id}/renderer-affinity
 POST /api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}
+POST /api/listening/tests/dictation/attempts/{attempt_id}/sentences/{sentence_idx}/practice
 POST /api/listening/tests/{test_id}/attempts
 POST /api/listening/tests/{test_id}/dictation/attempts
 POST /api/mock-corrections/{skill}/attempts/{attempt_id}/items/{question_number}/events

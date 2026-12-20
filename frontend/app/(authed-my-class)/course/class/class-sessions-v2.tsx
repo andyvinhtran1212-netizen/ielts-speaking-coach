@@ -27,6 +27,7 @@ import { Select } from '@/components/ui/select';
 import { getBrowserJson } from '@/lib/browser-api';
 import { openClassAssignment } from '@/lib/class-assignment-open';
 import { assignedCardLabel } from '@/lib/course-hub-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import {
   STATUS_LABELS,
   classMeta,
@@ -288,8 +289,8 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
     } catch (caught) {
       if (!isCurrent()) return;
       const message = entry.action === 'self_practice' ? selfPracticeError(caught)
-        : caught instanceof Error ? caught.message : String(caught);
-      window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
+        : learnerErrorMessage(caught);
+      if (message) window.showToast?.(`Không mở được bài: ${message}`, 'error', { timeout: 6000 });
       clearOpening();
     }
   }, [accountId, clearOpening, router]);
@@ -412,8 +413,7 @@ export function ClassSessionsV2({ accountId }: { accountId: string }) {
         <header className={styles.header}>
           <h1 className={styles.heading}>Lộ trình</h1>
           <p className={styles.lead}>
-            Khoá online bạn đã đăng ký và khoá của lớp do giáo viên cấp mã, xếp thành hai nhóm. Bài giáo viên
-            giao cho lớp nằm ở thẻ bên cạnh.
+            Buổi học và tài liệu giáo viên chia sẻ cho lớp của bạn. Bài tập nằm ở thẻ “Bài được giao”.
           </p>
         </header>
         <nav className={styles.cards} aria-label="Lộ trình">

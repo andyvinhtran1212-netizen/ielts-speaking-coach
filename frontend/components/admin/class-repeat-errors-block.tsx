@@ -7,6 +7,7 @@ import type {
   RepeatErrorStudent,
   RepeatErrorsPayload,
 } from '@/app/(authed-admin)/(classes)/admin/classes/[cohortId]/admin-class-detail-types';
+import { adminLearnerProfileHref } from '@/lib/admin-profile-link-model.mjs';
 
 export const REPEAT_ERRORS_TIMEOUT_MS = 8000;
 
@@ -68,6 +69,7 @@ export function ClassRepeatErrorsBlock({
   idPrefix = 'acx-repeat',
   headingLevel = 'h2',
   profileAction = { kind: 'link' },
+  frameV2 = true,
 }: {
   payload: RepeatErrorsPayload;
   classLabel?: string;
@@ -75,6 +77,8 @@ export function ClassRepeatErrorsBlock({
   idPrefix?: string;
   headingLevel?: 'h2' | 'h3';
   profileAction?: ProfileAction;
+  /** ADMIN_FRAME_V2, read on the server and passed down. Off: the profile page 404s, use the old roster search. */
+  frameV2?: boolean;
 }) {
   const [expandedSlugs, setExpandedSlugs] = useState<Record<string, boolean>>({});
   if (!payload.items.length) return null;
@@ -117,7 +121,10 @@ export function ClassRepeatErrorsBlock({
                         <span className="acx-repeat-student-name">{student.name}</span>
                         <span className="acx-repeat-student-ratio">Gặp ở {student.count} trên {student.of} bài gần đây</span>
                         {profileAction.kind === 'link' ? (
-                          <Link href={`/admin/learners/${encodeURIComponent(student.ref)}`}>Mở hồ sơ</Link>
+                          (() => {
+                            const href = adminLearnerProfileHref({ ref: student.ref, name: student.name }, { frameV2 });
+                            return href ? <Link href={href}>Mở hồ sơ</Link> : null;
+                          })()
                         ) : profileAction.canOpenStudent?.(student) ? (
                           <button
                             type="button"

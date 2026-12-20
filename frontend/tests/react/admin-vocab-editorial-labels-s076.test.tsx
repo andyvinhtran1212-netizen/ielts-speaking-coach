@@ -6,6 +6,7 @@ vi.mock('@/components/admin-access-gate', () => ({
 }));
 
 import { AdminVocabEditorial } from '@/app/(authed-admin)/(vocab)/admin/vocab/curated/admin-vocab-editorial';
+import { metadata as curatedMetadata } from '@/app/(authed-admin)/(vocab)/admin/vocab/curated/page';
 
 const gate = {
   states: { language: 'approved', pedagogy: 'pending', assessment: 'changes_requested' },
@@ -79,6 +80,8 @@ describe('K-D52-S076: AdminVocabEditorial localizes UI chrome while keeping cano
 
     const { container } = render(<AdminVocabEditorial />);
     expect(await screen.findByText('Biên tập học liệu từ vựng')).toBeTruthy();
+    expect(curatedMetadata.title).toBe('Biên tập học liệu Từ vựng · Quản trị');
+    expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
 
     expect(screen.getByText('Vận hành nội dung biên soạn')).toBeTruthy();
     expect(screen.getByText('1 unit toàn catalog')).toBeTruthy();
@@ -175,6 +178,8 @@ describe('K-D52-S076: AdminVocabEditorial localizes UI chrome while keeping cano
 
     const { container } = render(<AdminVocabEditorial />);
     expect(await screen.findByText('Biên tập học liệu từ vựng')).toBeTruthy();
+    expect(curatedMetadata.title).toBe('Biên tập học liệu Từ vựng · Quản trị');
+    expect(screen.getByRole('link', { name: '← Không gian Từ vựng' }).getAttribute('href')).toBe('/admin/vocab');
 
     fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra điều kiện xuất bản' }));
     expect(await screen.findByText('Điều kiện xuất bản hợp lệ; vẫn cần đủ ba reviewer độc lập.')).toBeTruthy();

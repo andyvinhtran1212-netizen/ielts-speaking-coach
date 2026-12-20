@@ -4,13 +4,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 
 import { Dialog, Field, messageOf, StatusBanner } from '@/components/admin-directory-ui';
 import { ExerciseBookAdminEntry } from '@/components/exercise-book/exercise-book-entry';
+import { getAdminCohorts } from '@/lib/admin-cohorts-api';
+import { normalizeCohortsPayload } from '@/lib/admin-classes-model.mjs';
 import type { ApiGetJson } from '@/lib/openapi-contract';
 import { assignmentHref } from '@/lib/admin-writing-assignments-model.mjs';
 import {
   EXPLANATION_NONE_MESSAGE,
   assignmentSummary,
+  buildOtherClassGive,
   dueParts,
   homeworkDraft,
+  isOverdueAssignment,
   normalizeActionLog,
   normalizeAssignmentsPayload,
   normalizeCatalog,
@@ -37,6 +41,26 @@ type ConfirmState =
   | { kind: 'release-explanations'; assignment: ClassAssignment }
   | null;
 type BackfillState = { assignment: ClassAssignment; studentIds: string[]; error: string } | null;
+type OtherClassCohortOption = {
+  id: string;
+  name: string;
+  code_prefix: string | null;
+  course_id: string | null;
+  is_active: boolean;
+};
+type OtherClassResult =
+  | { status: 'sending' }
+  | { status: 'success'; studentCount: number; unactivatedCount: number }
+  | { status: 'already'; message: string }
+  | { status: 'error'; message: string };
+type OtherClassModalState = {
+  loading: boolean;
+  loadError: string;
+  cohorts: OtherClassCohortOption[];
+  selectedIds: string[];
+  submitting: boolean;
+  results: Record<string, OtherClassResult>;
+};
 
 const SKILL_LABEL = { speaking: 'Speaking', reading: 'Reading', listening: 'Listening', course: 'Bài tập theo buổi', grammar: 'Grammar Diagnostic' };
 const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E'];
@@ -75,8 +99,8 @@ function formatLogWhen(value: string | null) {
 
 function statusOf(row: ClassAssignment, now = Date.now()) {
   if (row.status === 'archived') return { label: 'Đã đóng', tone: 'is-archived' };
+  if (isOverdueAssignment(row, now)) return { label: 'Hết hạn', tone: 'is-archived' };
   const due = row.due_at ? Date.parse(row.due_at) : Number.NaN;
-  if (Number.isFinite(due) && due < now) return { label: 'Hết hạn', tone: 'is-archived' };
   if (Number.isFinite(due) && due <= now + 48 * 60 * 60 * 1000) return { label: 'Sắp đến hạn', tone: 'is-warning' };
   return { label: 'Đang mở', tone: 'is-active' };
 }
@@ -116,8 +140,9 @@ function actionDetail(row: ActionLogPayload['actions'][number]) {
   return '';
 }
 
-export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, onOpenSubmissions, onOpenAssignmentMissing, openAssignmentId }: {
+export function AdminClassHomework({ cohortId, courseId = null, members, refreshKey, onMutation, onOpenSubmissions, onOpenAssignmentMissing, openAssignmentId }: {
   cohortId: string;
+  courseId?: string | null;
   members: Member[];
   refreshKey: number;
   onMutation: () => void;
@@ -129,6 +154,7 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reconcileFailed, setReconcileFailed] = useState(false);
+  const [membershipDegraded, setMembershipDegraded] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
@@ -151,13 +177,19 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
   const [logOpen, setLogOpen] = useState(false);
   const [logLoading, setLogLoading] = useState(false);
   const [logError, setLogError] = useState('');
+  const [canGiveOtherClass, setCanGiveOtherClass] = useState(false);
+  const [otherClassModal, setOtherClassModal] = useState<OtherClassModalState | null>(null);
   const listSequence = useRef(0);
   const catalogSequence = useRef(0);
   const questionSequence = useRef(0);
   const logSequence = useRef(0);
   const coursePreviewSequence = useRef(0);
+  const otherClassSequence = useRef(0);
   const previewAudio = useRef<HTMLAudioElement | null>(null);
   const grammarGiveRetry = useRef<{ body: string; id: string } | null>(null);
+  const lastGive = useRef<{ cohortId: string; body: Record<string, unknown> } | null>(null);
+  const otherClassRequestIds = useRef<Record<string, string>>({});
+  const otherClassResultsRef = useRef<Record<string, OtherClassResult>>({});
   const [previewingQuestion, setPreviewingQuestion] = useState<string | null>(null);
 
   const loadAssignments = useCallback(async (silent = false) => {
@@ -166,23 +198,24 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
     setError(null);
     try {
       const value = await window.api.get<unknown>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`);
-      if (requestId !== listSequence.current) return false;
-      const normalized = normalizeAssignmentsPayload(value) as { assignments: ClassAssignment[]; reconcile_failed: boolean } | null;
+      if (requestId !== listSequence.current) return null;
+      const normalized = normalizeAssignmentsPayload(value) as { assignments: ClassAssignment[]; reconcile_failed: boolean; degraded?: string[] } | null;
       if (!normalized) throw new Error('Dữ liệu bài giao không đúng định dạng.');
       setAssignments(normalized.assignments);
       setReconcileFailed(normalized.reconcile_failed);
+      setMembershipDegraded(Boolean(normalized.degraded?.includes('membership')));
       setLoading(false);
-      return true;
+      return normalized.assignments;
     } catch (caught) {
-      if (requestId !== listSequence.current) return false;
+      if (requestId !== listSequence.current) return null;
       setError(messageOf(caught));
       setLoading(false);
-      return false;
+      return null;
     }
   }, [cohortId]);
 
   useEffect(() => {
-    setAssignments(null); setError(null); setReconcileFailed(false); setBanner(null); setLoading(false);
+    setAssignments(null); setError(null); setReconcileFailed(false); setMembershipDegraded(false); setBanner(null); setLoading(false);
     setSearch(''); setStatus('all'); setEditor(null); setDueEditor(null); setBackfill(null); setConfirm(null);
     setActionLog(null); setLogOpen(false); setLogError('');
   }, [cohortId]);
@@ -314,8 +347,9 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
     setCoursePreviewLoading(false);
   }, [editor?.contentId, editor?.skill]);
 
-  const summary = useMemo(() => assignmentSummary(assignments || []), [assignments]);
-  const visible = useMemo(() => selectAssignments(assignments || [], { search, status }) as ClassAssignment[], [assignments, search, status]);
+  const renderNow = Date.now();
+  const summary = assignmentSummary(assignments || [], renderNow);
+  const visible = selectAssignments(assignments || [], { search, status }, renderNow) as ClassAssignment[];
   const pendingExplanationAssignments = useMemo(() => (assignments || []).filter((assignment) => {
     const policy = (assignment.content_config as { correction_policy?: { web_explanation_mode?: string; released_at?: string } }).correction_policy;
     return policy?.web_explanation_mode === 'admin_release' && !policy.released_at;
@@ -337,11 +371,127 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
     else { setBanner({ kind: 'error', text: 'Không tìm thấy bài giao cần mở trong lớp này.' }); onOpenAssignmentMissing?.(); }
   }, [assignments, onOpenSubmissions, onOpenAssignmentMissing, openAssignmentId]);
 
-  const canonicalMutation = async (success: string) => {
+  const canonicalMutation = async (success: string, { preserveOtherClass = false }: { preserveOtherClass?: boolean } = {}) => {
+    if (!preserveOtherClass) {
+      lastGive.current = null;
+      otherClassRequestIds.current = {};
+      otherClassResultsRef.current = {};
+      setCanGiveOtherClass(false);
+      setOtherClassModal(null);
+    }
     const canonical = await loadAssignments(true);
     onMutation();
     setBanner(canonical ? { kind: 'success', text: success } : { kind: 'error', text: `${success} Chưa đọc lại được danh sách chuẩn.` });
     return canonical;
+  };
+
+  useEffect(() => {
+    otherClassSequence.current += 1;
+    lastGive.current = null;
+    otherClassRequestIds.current = {};
+    otherClassResultsRef.current = {};
+    setCanGiveOtherClass(false);
+    setOtherClassModal(null);
+  }, [cohortId, courseId]);
+
+  const loadOtherClassCohorts = useCallback(async () => {
+    if (!courseId) return;
+    const requestId = ++otherClassSequence.current;
+    setOtherClassModal((current) => current
+      ? { ...current, loading: true, loadError: '' }
+      : { loading: true, loadError: '', cohorts: [], selectedIds: [], submitting: false, results: { ...otherClassResultsRef.current } });
+    try {
+      const payload = await getAdminCohorts({ isActive: true, courseId });
+      if (requestId !== otherClassSequence.current) return;
+      const normalized = normalizeCohortsPayload(payload) as { cohorts: OtherClassCohortOption[] };
+      const cohorts = (normalized.cohorts || []).filter(
+        (item) => item.id !== cohortId && item.is_active !== false && item.course_id === courseId,
+      );
+      setOtherClassModal((current) => current
+        ? { ...current, loading: false, loadError: '', cohorts }
+        : { loading: false, loadError: '', cohorts, selectedIds: [], submitting: false, results: { ...otherClassResultsRef.current } });
+    } catch (caught) {
+      if (requestId !== otherClassSequence.current) return;
+      setOtherClassModal((current) => current
+        ? { ...current, loading: false, loadError: messageOf(caught) }
+        : null);
+    }
+  }, [cohortId, courseId]);
+
+  const openOtherClassModal = () => {
+    if (!courseId || !lastGive.current || lastGive.current.cohortId !== cohortId || busy) return;
+    setOtherClassModal({
+      loading: true,
+      loadError: '',
+      cohorts: [],
+      selectedIds: [],
+      submitting: false,
+      results: { ...otherClassResultsRef.current },
+    });
+    void loadOtherClassCohorts();
+  };
+
+  const closeOtherClassModal = () => {
+    if (otherClassModal?.submitting) return;
+    otherClassSequence.current += 1;
+    setOtherClassModal(null);
+  };
+
+  const sendOtherClassTargets = async (targetIds: string[]) => {
+    const give = lastGive.current;
+    if (!courseId || !give || give.cohortId !== cohortId || !targetIds.length) return;
+    const seq = otherClassSequence.current;
+    const hasRequestId = typeof give.body.give_request_id === 'string' && give.body.give_request_id.trim().length > 0;
+    setOtherClassModal((current) => current ? { ...current, submitting: true } : current);
+    try {
+      for (const targetId of targetIds) {
+        if (seq !== otherClassSequence.current) return;
+        setOtherClassModal((current) => current ? {
+          ...current,
+          results: { ...current.results, [targetId]: { status: 'sending' } },
+        } : current);
+        const reqId = hasRequestId
+          ? (otherClassRequestIds.current[targetId] ||= crypto.randomUUID())
+          : '';
+        const payload = buildOtherClassGive(give.body, reqId) as Record<string, unknown>;
+        try {
+          const result = await window.api.post<{ student_count?: number; unactivated_count?: number }>(
+            `/admin/cohorts/${encodeURIComponent(targetId)}/assignments`,
+            payload,
+          );
+          if (seq !== otherClassSequence.current) return;
+          const nextResult: OtherClassResult = {
+            status: 'success',
+            studentCount: result?.student_count || 0,
+            unactivatedCount: result?.unactivated_count || 0,
+          };
+          otherClassResultsRef.current = { ...otherClassResultsRef.current, [targetId]: nextResult };
+          setOtherClassModal((current) => current ? {
+            ...current,
+            selectedIds: current.selectedIds.filter((id) => id !== targetId),
+            results: { ...current.results, [targetId]: nextResult },
+          } : current);
+        } catch (caught) {
+          if (seq !== otherClassSequence.current) return;
+          const errStatus = caught && typeof caught === 'object' ? (caught as { status?: unknown }).status : null;
+          const msg = messageOf(caught);
+          const isAlready = errStatus === 409 && msg.includes('đã được giao');
+          const nextResult: OtherClassResult = isAlready
+            ? { status: 'already', message: msg }
+            : { status: 'error', message: msg };
+          otherClassResultsRef.current = { ...otherClassResultsRef.current, [targetId]: nextResult };
+          setOtherClassModal((current) => current ? {
+            ...current,
+            selectedIds: isAlready ? current.selectedIds.filter((id) => id !== targetId) : current.selectedIds,
+            results: { ...current.results, [targetId]: nextResult },
+          } : current);
+        }
+      }
+    } finally {
+      if (seq === otherClassSequence.current) {
+        setOtherClassModal((current) => current ? { ...current, submitting: false } : current);
+      }
+    }
   };
 
   const submitHomework = async (event: FormEvent) => {
@@ -359,11 +509,42 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
       validation.body.give_request_id = grammarGiveRetry.current.id;
     }
     setBusy(true);
+    const submittedBody = validation.body;
     try {
-      const result = await window.api.post<{ student_count?: number; unactivated_count?: number }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, validation.body);
+      const result = await window.api.post<{
+        id?: string;
+        student_count?: number;
+        unactivated_count?: number;
+        content_config?: Record<string, unknown>;
+      }>(`/admin/cohorts/${encodeURIComponent(cohortId)}/assignments`, submittedBody);
+      lastGive.current = { cohortId, body: submittedBody };
+      otherClassRequestIds.current = {};
+      otherClassResultsRef.current = {};
       closeEditor();
       const base = `Đã giao bài cho ${result?.student_count || 0} học viên.`;
-      const canonical = await canonicalMutation(base);
+      const canonical = await canonicalMutation(base, { preserveOtherClass: true });
+      if (
+        lastGive.current?.cohortId === cohortId
+        && submittedBody.skill === 'speaking'
+        && submittedBody.question_ids == null
+      ) {
+        const created = typeof result?.id === 'string' && result.id
+          ? canonical?.find((item) => item.id === result.id)
+          : canonical?.find((item) => item.content_id === submittedBody.content_id && item.title === submittedBody.title);
+        const rawIds = Array.isArray(created?.content_config?.question_ids)
+          ? created.content_config.question_ids
+          : result?.content_config?.question_ids;
+        const resolvedIds = Array.isArray(rawIds)
+          ? rawIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : [];
+        if (resolvedIds.length > 0) {
+          lastGive.current = {
+            cohortId,
+            body: { ...lastGive.current.body, question_ids: resolvedIds },
+          };
+        }
+      }
+      if (courseId && lastGive.current?.cohortId === cohortId) setCanGiveOtherClass(true);
       if (canonical && result?.unactivated_count) setBanner({ kind: 'error', text: `${base} ${result.unactivated_count} bạn chưa kích hoạt nên chưa nhận được bài.` });
     } catch (caught) { setEditor({ ...editor, error: messageOf(caught) }); }
     finally { setBusy(false); }
@@ -523,14 +704,18 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
   return (
     <section id="acx-panel-homework" className="acd-workspace ach-workspace" role="tabpanel" aria-labelledby="acx-tab-homework">
       <div className="acx-section-head"><div><p className="acd-eyebrow">Công việc của lớp</p><h2>Bài tập</h2><p>Theo dõi hạn, phạm vi người nhận và tình hình nộp từ sổ cái chuẩn. Hạn được đặt theo giờ Việt Nam.</p></div><div className="ach-section-actions"><a className="adm-btn-secondary" href={assignmentHref({}, { cohortId })}>Giao Writing cho lớp</a><button className="adm-btn-primary" type="button" onClick={() => setEditor(homeworkDraft() as HomeworkDraft)} disabled={busy}>Giao bài lớp</button></div></div>
-      <StatusBanner banner={banner} />
+      <StatusBanner banner={banner} action={canGiveOtherClass && Boolean(courseId) && lastGive.current?.cohortId === cohortId
+        ? <button className="adm-btn-secondary adm-btn-sm ach-banner-action" type="button" onClick={openOtherClassModal} disabled={busy}>Giao bài này cho lớp khác</button>
+        : null}
+      />
       <ExerciseBookAdminEntry cohortId={cohortId} />
       {pendingExplanationAssignments.length ? <section className="acd-warning"><strong>Đang chờ duyệt web explanation</strong><div className="ach-section-actions">{pendingExplanationAssignments.map((assignment) => <button className="adm-btn-secondary adm-btn-sm" type="button" key={assignment.id} disabled={busy} onClick={() => setConfirm({ kind: 'release-explanations', assignment })}>{assignment.title}</button>)}</div></section> : null}
       {reconcileFailed && <div className="acd-warning" role="alert">Chưa đối chiếu được một số bài đã nộp; các con số bên dưới có thể còn thiếu. Tải lại để thử đối chiếu lại.</div>}
+      {membershipDegraded && <div className="acd-warning" role="alert">Chưa đọc được trạng thái rời lớp; học viên đã rời có thể vẫn đang được tính là chưa nộp.</div>}
       {error && <div className={assignments ? 'acd-warning' : 'acd-state is-error'} role="alert"><strong>Không đọc được danh sách bài giao</strong><span>{error}{assignments ? ' Danh sách dưới đây là ảnh chụp trước đó.' : ''}</span><button className="adm-btn-secondary" type="button" onClick={() => void loadAssignments()} disabled={loading}>Thử lại</button></div>}
-      <div className="acd-kpis" aria-label="Tóm tắt bài tập"><div className="acd-kpi"><span>Đang mở</span><strong>{assignments ? summary.open : '—'}</strong></div><div className="acd-kpi"><span>Sắp đến hạn</span><strong>{assignments ? summary.dueSoon : '—'}</strong></div><div className="acd-kpi"><span>Đã đóng</span><strong>{assignments ? summary.closed : '—'}</strong></div></div>
-      <div className="acx-roster-toolbar"><Field label="Tìm bài tập"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên bài, kỹ năng…" /></Field><Field label="Trạng thái"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tất cả</option><option value="open">Đang mở</option><option value="due-soon">Sắp đến hạn</option><option value="archived">Đã đóng</option></select></Field><span>{visible.length} / {assignments?.length || 0} bài</span></div>
-      {loading && !assignments ? <div className="acd-state"><strong>Đang đối chiếu bài giao…</strong><span>Hệ thống đang sửa sổ cái từ các lượt hoàn thành trước khi hiển thị.</span></div> : assignments && !assignments.length ? <div className="acd-state"><strong>Chưa giao bài nào</strong><span>Giao bài đầu tiên để học viên thấy công việc trong My Class.</span></div> : assignments && !visible.length ? <div className="acd-state"><strong>Không có bài khớp bộ lọc</strong><span>Thử đổi từ khoá hoặc trạng thái.</span></div> : assignments ? <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng bài tập của lớp, có thể cuộn ngang"><table className="acd-table ach-table"><thead><tr><th>Bài giao</th><th>Hạn nộp</th><th>Tình hình nộp</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map((assignment) => { const state = statusOf(assignment); const progress = assignment.progress; return <tr key={assignment.id}><td><div className="ach-title"><strong>{assignment.title}</strong><span className={`adm-status-pill ${state.tone}`}>{state.label}</span></div><small>{assignmentSub(assignment)} · {assignment.recipient_scope === 'subset' ? 'Theo nhóm' : 'Cả lớp'}</small></td><td className="ach-due-cell"><strong>{formatDue(assignment.due_at)}</strong><small>Giờ Việt Nam</small></td><td className="ach-progress-cell">{progress ? <div className="ach-progress"><strong>{progress.submitted}/{progress.assigned} đã nộp</strong>{progress.late > 0 && <span>{progress.late} nộp trễ</span>}{progress.missing > 0 && <span className="is-warning">{progress.missing} chưa nộp, đã quá hạn</span>}{progress.no_account > 0 && <span>{progress.no_account} chưa kích hoạt</span>}</div> : <span className="acd-unknown">Không đọc được</span>}</td><td><div className="ach-actions"><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => onOpenSubmissions?.(assignment)}>Nhận bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment, studentIds: [], error: '' })} disabled={busy}>Bù học viên</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openDue(assignment)} disabled={busy}>Đổi hạn</button>{assignment.status === 'archived' ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'published')} disabled={busy}>Mở lại</button> : progress == null || progress.submitted > 0 || assignment.timed_started_at ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'archived')} disabled={busy}>Đóng bài</button> : <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete', assignment })} disabled={busy}>Xóa</button>}</div></td></tr>; })}</tbody></table></div> : null}
+      <div className="acd-kpis" aria-label="Tóm tắt bài tập"><div className="acd-kpi"><span>Đang mở</span><strong>{assignments ? summary.open : '—'}</strong></div><div className="acd-kpi"><span>Sắp đến hạn</span><strong>{assignments ? summary.dueSoon : '—'}</strong></div><div className="acd-kpi"><span>Hết hạn</span><strong>{assignments ? summary.overdue : '—'}</strong></div><div className="acd-kpi"><span>Đã đóng</span><strong>{assignments ? summary.closed : '—'}</strong></div></div>
+      <div className="acx-roster-toolbar"><Field label="Tìm bài tập"><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên bài, kỹ năng…" /></Field><Field label="Trạng thái"><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Tất cả</option><option value="open">Đang mở</option><option value="due-soon">Sắp đến hạn</option><option value="overdue">Hết hạn</option><option value="archived">Đã đóng</option></select></Field><span>{visible.length} / {assignments?.length || 0} bài</span></div>
+      {loading && !assignments ? <div className="acd-state"><strong>Đang đối chiếu bài giao…</strong><span>Hệ thống đang sửa sổ cái từ các lượt hoàn thành trước khi hiển thị.</span></div> : assignments && !assignments.length ? <div className="acd-state"><strong>Chưa giao bài nào</strong><span>Giao bài đầu tiên để học viên thấy công việc trong My Class.</span></div> : assignments && !visible.length ? <div className="acd-state"><strong>Không có bài khớp bộ lọc</strong><span>Thử đổi từ khoá hoặc trạng thái.</span></div> : assignments ? <div className="acd-table-scroll" tabIndex={0} role="region" aria-label="Bảng bài tập của lớp, có thể cuộn ngang"><table className="acd-table ach-table"><thead><tr><th>Bài giao</th><th>Hạn nộp</th><th>Tình hình nộp</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map((assignment) => { const state = statusOf(assignment, renderNow); const progress = assignment.progress; return <tr key={assignment.id}><td><div className="ach-title"><strong>{assignment.title}</strong><span className={`adm-status-pill ${state.tone}`}>{state.label}</span></div><small>{assignmentSub(assignment)} · {assignment.recipient_scope === 'subset' ? 'Theo nhóm' : 'Cả lớp'}</small></td><td className="ach-due-cell"><strong>{formatDue(assignment.due_at)}</strong><small>Giờ Việt Nam</small></td><td className="ach-progress-cell">{progress ? <div className="ach-progress"><strong>{progress.submitted}/{progress.assigned} đã nộp</strong>{progress.late > 0 && <span>{progress.late} nộp trễ</span>}{progress.missing > 0 && <span className="is-warning">{progress.missing} chưa nộp, đã quá hạn</span>}{progress.no_account > 0 && <span>{progress.no_account} chưa kích hoạt</span>}{progress.left > 0 && <span className="is-left">{progress.left} đã rời lớp</span>}</div> : <span className="acd-unknown">Không đọc được</span>}</td><td><div className="ach-actions"><button className="adm-btn-primary adm-btn-sm" type="button" onClick={() => onOpenSubmissions?.(assignment)}>Nhận bài</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setBackfill({ assignment, studentIds: [], error: '' })} disabled={busy}>Bù học viên</button><button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => openDue(assignment)} disabled={busy}>Đổi hạn</button>{assignment.status === 'archived' ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'published')} disabled={busy}>Mở lại</button> : progress == null || progress.submitted > 0 || assignment.timed_started_at ? <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void setAssignmentStatus(assignment, 'archived')} disabled={busy}>Đóng bài</button> : <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => setConfirm({ kind: 'delete', assignment })} disabled={busy}>Xóa</button>}</div></td></tr>; })}</tbody></table></div> : null}
 
       <details className="ach-log" open={logOpen} onToggle={(event) => { const open = event.currentTarget.open; setLogOpen(open); if (open && !actionLog && !logLoading) void loadLog(); }}><summary>Nhật ký thao tác — đổi hạn và trả bài</summary><div>{logLoading && !actionLog ? <p className="acd-muted">Đang tải…</p> : logError ? <div className="acd-inline-error" role="alert">Không đọc được nhật ký: {logError}</div> : actionLog && !actionLog.actions.length ? <p className="acd-muted">Chưa có thao tác nào được ghi.</p> : actionLog ? <>{actionLog.actions.map((row) => { const detail = actionDetail(row); return <article className="ach-log-row" key={row.id}><time>{formatLogWhen(row.created_at)}</time><div><strong>{row.action === 'due_change' ? 'Đổi hạn nộp' : row.action === 'return_work' ? 'Trả bài cho học viên' : row.action}</strong><span>{[row.assignment_title, row.student_name].filter(Boolean).join(' · ') || 'Không rõ đối tượng'} · {row.actor_email || 'không rõ ai'}</span>{detail && <small>{detail}</small>}</div></article>; })}{actionLog.has_more && actionLog.next_before && <button className="adm-btn-secondary" type="button" onClick={() => void loadLog(actionLog.next_before)} disabled={logLoading}>Xem thao tác cũ hơn</button>}</> : null}</div></details>
 
@@ -578,7 +763,7 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
               <article className="ach-course-preview__question"><div className="ach-course-preview__meta"><span>Câu {coursePreviewIndex + 1}/{coursePreview.questions.length}</span><span>{previewQuestion.item_key || previewQuestion.type}</span>{previewQuestion.counts_toward_mastery && <span>Được tính điểm</span>}</div><p>{previewQuestion.prompt}</p>{previewQuestion.audio_url && <audio controls preload="none" src={previewQuestion.audio_url}>Trình duyệt không phát được audio.</audio>}<div className="ach-course-preview__options">{(previewQuestion.options || []).map((option, index) => <div key={`${previewQuestion.qid}-${index}`} className={previewOptionIsCorrect(previewQuestion, option, index) ? 'is-correct' : ''}><b>{OPTION_KEYS[index] || index + 1}</b><span>{option}</span>{previewOptionIsCorrect(previewQuestion, option, index) && <em>Đáp án</em>}</div>)}</div><div className="ach-course-preview__solution"><strong>Đáp án chuẩn</strong><span>{previewAnswer(previewQuestion)}</span>{previewQuestion.explanation && <p>{previewQuestion.explanation}</p>}</div>{Object.keys(previewQuestion.why_wrong || {}).length > 0 && <details className="ach-course-preview__distractors"><summary>Giải thích các phương án sai</summary>{Object.entries(previewQuestion.why_wrong || {}).map(([key, value]) => <p key={key}><b>{OPTION_KEYS[Number(key)] || key}</b><span>{value}</span></p>)}</details>}</article>
             </div>}
           </section>}
-          {!editingDrill && (editor?.skill === 'reading' || editor?.skill === 'listening') && <p className="acd-muted">Đề draft hoặc chưa sẵn sàng được giữ khóa tại đây. <a href="/admin/mock-exams#test-library">Mở kho đề tập trung để xem lý do, thi thử, publish và giao bài</a>.</p>}
+          {!editingDrill && (editor?.skill === 'reading' || editor?.skill === 'listening') && <p className="acd-muted">Đề nháp hoặc chưa sẵn sàng được giữ khóa tại đây. <a href="/admin/mock-exams#test-library">Mở kho đề tập trung để xem lý do, thi thử, xuất bản và giao bài</a>.</p>}
           {editor?.skill === 'grammar' && <div className="acd-warning"><strong>Tự chấm phần trắc nghiệm.</strong> Báo cáo Grammar Readiness xuất hiện ngay khi hoàn tất; không quy đổi thành band IELTS. Bài tạo câu được giao và chấm riêng bởi giáo viên.</div>}
           {!editingDrill && (editor?.skill === 'reading' || editor?.skill === 'listening') && <div className="ach-correction-policy">
             <fieldset className="ach-policy-group">
@@ -626,6 +811,106 @@ export function AdminClassHomework({ cohortId, members, refreshKey, onMutation, 
           {editor?.recipientScope === 'subset' && <div className="ach-recipient-list">{members.map((member) => <label key={member.student_id}><input type="checkbox" checked={editor.studentIds.includes(member.student_id)} onChange={() => toggleRecipient(member.student_id)} /><span>{member.name}</span>{!member.user_id && <small>chưa kích hoạt</small>}</label>)}</div>}
           {editor?.error && <div className="acd-inline-error" role="alert">{editor.error}</div>}
         </form>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(otherClassModal)}
+        title="Giao bài này cho lớp khác"
+        description={Array.isArray(lastGive.current?.body.student_ids)
+          ? 'Ở lớp đích bài được giao cho cả lớp. Hạn nộp, dặn dò và câu hỏi giữ như bài vừa giao. Bài gốc giao theo nhóm; ở lớp khác sẽ giao cả lớp.'
+          : 'Ở lớp đích bài được giao cho cả lớp. Hạn nộp, dặn dò và câu hỏi giữ như bài vừa giao.'}
+        busy={Boolean(otherClassModal?.submitting)}
+        onClose={closeOtherClassModal}
+        actions={(() => {
+          const selectableCount = (otherClassModal?.selectedIds || []).filter((id) => {
+            const st = otherClassModal?.results[id]?.status;
+            return st !== 'success' && st !== 'already';
+          }).length;
+          return <>
+            <button className="adm-btn-secondary" type="button" onClick={closeOtherClassModal} disabled={Boolean(otherClassModal?.submitting)}>Đóng</button>
+            <button
+              className="adm-btn-primary"
+              type="button"
+              onClick={() => void sendOtherClassTargets((otherClassModal?.selectedIds || []).filter((id) => {
+                const st = otherClassModal?.results[id]?.status;
+                return st !== 'success' && st !== 'already';
+              }))}
+              disabled={Boolean(otherClassModal?.loading || otherClassModal?.submitting || selectableCount === 0)}
+            >
+              {otherClassModal?.submitting ? 'Đang giao…' : `Giao cho ${selectableCount} lớp`}
+            </button>
+          </>;
+        })()}
+      >
+        {otherClassModal?.loading ? (
+          <p className="acd-muted">Đang tải danh sách lớp đang hoạt động…</p>
+        ) : otherClassModal?.loadError ? (
+          <div className="acd-inline-error" role="alert">
+            <span>{otherClassModal.loadError}</span>
+            <button className="adm-btn-secondary adm-btn-sm" type="button" onClick={() => void loadOtherClassCohorts()}>Thử lại</button>
+          </div>
+        ) : otherClassModal && !otherClassModal.cohorts.length ? (
+          <p className="acd-muted">{courseId ? 'Không có lớp đang hoạt động nào khác cùng khoá.' : 'Không có lớp đang hoạt động nào khác.'}</p>
+        ) : otherClassModal ? (
+          <div className="ach-recipient-list">
+            {otherClassModal.cohorts.map((target) => {
+              const result = otherClassModal.results[target.id];
+              const locked = result?.status === 'success' || result?.status === 'already';
+              const checked = !locked && otherClassModal.selectedIds.includes(target.id);
+              return (
+                <label key={target.id}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={otherClassModal.submitting || locked}
+                    onChange={() => setOtherClassModal((current) => current ? {
+                      ...current,
+                      selectedIds: current.selectedIds.includes(target.id)
+                        ? current.selectedIds.filter((id) => id !== target.id)
+                        : [...current.selectedIds, target.id],
+                    } : current)}
+                  />
+                  <span>{target.name}{target.code_prefix ? ` (${target.code_prefix})` : ''}</span>
+                  {locked && <small>{result.status === 'success' ? 'đã giao' : 'đã có'}</small>}
+                </label>
+              );
+            })}
+          </div>
+        ) : null}
+        {otherClassModal && Object.keys(otherClassModal.results).length > 0 && (
+          <div className="ach-other-results" role="status">
+            {otherClassModal.cohorts
+              .filter((target) => otherClassModal.results[target.id])
+              .map((target) => {
+                const res = otherClassModal.results[target.id];
+                if (!res) return null;
+                return (
+                  <div key={target.id} className={`ach-other-result is-${res.status}`}>
+                    {res.status === 'sending' && <span>{target.name}: đang giao…</span>}
+                    {res.status === 'success' && (
+                      <span>
+                        {`${target.name}: đã giao ${res.studentCount} học viên${res.unactivatedCount ? ` (${res.unactivatedCount} chưa kích hoạt)` : ''}`}
+                      </span>
+                    )}
+                    {res.status === 'already' && <span>{`${target.name}: đã có (${res.message})`}</span>}
+                    {res.status === 'error' && (
+                      <>
+                        <span>{`${target.name}: ${res.message}`}</span>
+                        <button
+                          className="adm-btn-secondary adm-btn-sm"
+                          type="button"
+                          disabled={otherClassModal.submitting}
+                          onClick={() => void sendOtherClassTargets([target.id])}
+                        >
+                          Thử lại lớp này
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        )}
       </Dialog>
 
       <Dialog open={Boolean(dueEditor)} title="Đổi hạn nộp" description={<>Hạn hiện tại: <strong>{formatDue(dueEditor?.assignment.due_at || null)}</strong>. Mọi giờ dưới đây là giờ Việt Nam.</>} busy={busy} onClose={() => setDueEditor(null)} actions={<><button className="adm-btn-secondary" type="button" onClick={() => setDueEditor(null)} disabled={busy}>Hủy</button><button className="adm-btn-primary" type="button" onClick={() => void saveDue()} disabled={busy}>{dueEditor?.confirmed ? 'Vẫn đổi hạn' : 'Đổi hạn'}</button></>}><div className="acd-form"><div className="acx-form-row"><Field label="Ngày hạn"><input type="date" value={dueEditor?.dueDate || ''} onChange={(event) => dueEditor && setDueEditor({ ...dueEditor, dueDate: event.target.value, confirmed: null, warning: '', error: '' })} /></Field><Field label="Giờ hạn"><input type="time" value={dueEditor?.dueTime || '19:00'} disabled={!dueEditor?.dueDate} onChange={(event) => dueEditor && setDueEditor({ ...dueEditor, dueTime: event.target.value, confirmed: null, warning: '', error: '' })} /></Field></div><p className="acd-muted">Để trống ngày để bỏ hạn và nhận bài không giới hạn thời gian.</p>{dueEditor?.warning && <div className="acd-warning" role="alert">{dueEditor.warning}</div>}{dueEditor?.error && <div className="acd-inline-error" role="alert">{dueEditor.error}</div>}</div></Dialog>

@@ -133,7 +133,8 @@ describe('LEGACYJS-0075 K-52f ListeningTestSession parity', () => {
     fireEvent.click(confirmBtns.at(-1)!);
 
     const reviewLink = await screen.findByRole('link', { name: /Xem lại đáp án/ });
-    expect(reviewLink.getAttribute('href')).toBe('/listening/review?attempt_id=att-hw-1&from=practice');
+    // CLASS-REVIEW-NEXT-1: preserves active ?class_item= alongside ?from= so review excludes the submitted item.
+    expect(reviewLink.getAttribute('href')).toBe('/listening/review?attempt_id=att-hw-1&from=practice&class_item=hw%2F1');
     expect(screen.getByRole('link', { name: 'Về danh sách đề' }).getAttribute('href')).toBe('/listening/practice');
   });
 

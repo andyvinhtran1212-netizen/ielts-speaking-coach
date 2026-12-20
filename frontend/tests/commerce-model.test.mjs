@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 import {
   COURSE_BUNDLE_MIN_OPEN, ORDER_STATUS_LABELS, carryOverSentence, catalogCounts, courseRowLabel, courseRowState,
-  enrollErrorView, enrollHref, formatViDate, formatVnd, internalHref, nextActionForOrder, orderHref, orderBlocks, orderScreen,
+  creditScopeText, enrollErrorView, enrollHref, formatViDate, formatVnd, internalHref, nextActionForOrder, orderHref, orderBlocks, orderScreen,
 } from '../lib/commerce-model.mjs';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/commerce/${name}`, import.meta.url), 'utf8'));
@@ -110,6 +110,28 @@ test('carryOverSentence builds the FR-024 sentence from the two G04 numbers only
   assert.doesNotMatch(half, /toàn bộ/);
 });
 
+test('carryOverSentence names the credit window when credits expire before the course (CARRY-SENTENCE-CREDIT-WINDOW-1)', () => {
+  const carry = carryOverSentence({ credit_carry_percent: 100, credit_carry_valid_days: 60, credit_valid_days: 60, access_days: 90 });
+  assert.match(carry, /sau 60 ngày kể từ ngày mở khoá/);
+  assert.doesNotMatch(carry, /khi khoá hết hạn/);
+
+  const noCarry = carryOverSentence({ credit_carry_percent: 0, credit_valid_days: 60, access_days: 90 });
+  assert.match(noCarry, /hết hiệu lực sau 60 ngày/);
+  assert.doesNotMatch(noCarry, /khi khoá hết hạn/);
+
+  for (const course of [
+    { credit_carry_percent: 100, credit_valid_days: 90, access_days: 90 },
+    { credit_carry_percent: 100, credit_valid_days: 120, access_days: 90 },
+    { credit_carry_percent: 100, credit_valid_days: null, access_days: 90 },
+    { credit_carry_percent: 100, credit_valid_days: 0, access_days: 90 },
+  ]) assert.match(carryOverSentence(course), /hết hiệu lực khi khoá hết hạn/);
+  assert.equal(carryOverSentence({ credit_carry_percent: 0, credit_valid_days: 90, access_days: 90 }),
+    'Lượt chấm AI chưa dùng hết hiệu lực khi khoá hết hạn.');
+
+  assert.match(carryOverSentence({ credit_carry_percent: 100, credit_valid_days: 60, access_days: null }), /sau 60 ngày kể từ ngày mở khoá/);
+  assert.match(carryOverSentence({ credit_carry_percent: 0, credit_valid_days: 60 }), /hết hiệu lực sau 60 ngày/);
+});
+
 test('enrollHref: a guest goes through login and comes back to the enrol step', () => {
   assert.equal(enrollHref('khoa-a', true), '/courses/khoa-a/enroll');
   assert.equal(enrollHref('khoa-a', false), '/login?next=%2Fcourses%2Fkhoa-a%2Fenroll');
@@ -138,7 +160,7 @@ test('orderHref is the one link to an order page (G05-T12a contract)', () => {
 
 test('enrollErrorView words the G04 create-order refusals and keeps retrying open for the rest', () => {
   const err = (status, error_code) => ({ status, detail: error_code ? { error_code, message: 'x' } : null });
-  assert.deepEqual(enrollErrorView(err(503, 'orders_paused')), { code: 'orders_paused', message: 'Đăng ký khoá đang tạm dừng. Bạn quay lại sau nhé.', final: false, newKey: false });
+  assert.deepEqual(enrollErrorView(err(503, 'orders_paused')), { code: 'orders_paused', message: 'Đăng ký khoá đang tạm dừng. Bạn quay lại sau nhé.', final: false, newKey: false, action: null });
   for (const code of ['course_not_found', 'course_not_open', 'already_enrolled', 'account_suspended']) assert.equal(enrollErrorView(err(409, code)).final, true, code);
   assert.equal(enrollErrorView(err(409, 'request_key_conflict')).newKey, true);
   for (const e of [err(503, 'orders_unavailable'), err(500, null), new TypeError('network'), null]) {
@@ -148,4 +170,55 @@ test('enrollErrorView words the G04 create-order refusals and keeps retrying ope
   }
   assert.equal(enrollErrorView(err(409, 'constructor')).code, 'constructor', 'no prototype key is a known code');
   assert.equal(enrollErrorView(err(409, 'constructor')).final, false);
+});
+
+test('enrollErrorView: a 401 without a code asks to sign in again; sign_in_again (403) keeps its own wording (ENROLL-SESSION-EXPIRED-LOGIN-1)', () => {
+  const err = (status, error_code) => ({ status, detail: error_code ? { error_code, message: 'x' } : null });
+  assert.deepEqual(enrollErrorView(err(401, null)), {
+    code: 'session_expired',
+    message: 'Phiên đăng nhập đã hết. Bạn đăng nhập lại rồi bấm Tạo đơn lần nữa.',
+    final: true,
+    newKey: false,
+    action: 'login',
+  });
+  const again = enrollErrorView(err(403, 'sign_in_again'));
+  assert.equal(again.message, 'Vui lòng đăng nhập lại bằng Google hoặc mã gửi qua email.');
+  assert.equal(again.action, null);
+  assert.equal(again.final, false);
+  // 503 and other statuses stay a plain retry, with no sign-in action.
+  for (const e of [err(503, null), err(500, null), err(503, 'orders_unavailable'), new TypeError('network'), null]) {
+    const view = enrollErrorView(e);
+    assert.equal(view.final, false);
+    assert.equal(view.action, null);
+  }
+  // Every older code keeps action null.
+  for (const code of ['orders_paused', 'course_not_found', 'course_not_open', 'already_enrolled', 'account_suspended', 'request_key_conflict']) {
+    assert.equal(enrollErrorView(err(409, code)).action, null, code);
+  }
+});
+
+test('creditScopeText distinguishes shared, single-skill, zero-credit, and missing-features courses (D-101)', () => {
+  assert.equal(
+    creditScopeText(['writing', 'speaking'], 40),
+    'Writing và Speaking của khoá này dùng chung lượt',
+  );
+  assert.equal(
+    creditScopeText(['Reading', 'WRITING'], 40),
+    'chỉ dùng cho Writing',
+  );
+  assert.equal(
+    creditScopeText(['speaking'], 120),
+    'chỉ dùng cho Speaking',
+  );
+  assert.equal(
+    creditScopeText(['writing', 'speaking'], 0),
+    'Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.',
+  );
+  assert.equal(
+    creditScopeText(['reading'], null),
+    'Khoá này không kèm lượt chấm AI; bài tập tự chấm vẫn dùng được.',
+  );
+  assert.equal(creditScopeText([], 40), '');
+  assert.equal(creditScopeText(null, 40), '');
+  assert.equal(creditScopeText(['reading', 'listening'], 40), '');
 });

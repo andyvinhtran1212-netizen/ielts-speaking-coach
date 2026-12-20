@@ -2,6 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('client-only', () => ({}));
+vi.mock('next/font/google', () => ({
+  Source_Sans_3: () => ({ variable: '--font-sans', className: 'font-sans' }),
+  Source_Serif_4: () => ({ variable: '--font-serif', className: 'font-serif' }),
+}));
 
 import { HomeBehavior } from '@/app/(authed-home)/home/home-behavior';
 import { HomeShell } from '@/app/(authed-home)/home/page-shell';
@@ -18,6 +22,7 @@ const profileState = vi.hoisted(() => ({ current: null as Record<string, unknown
 vi.mock('@/lib/auth/auth-me-single-flight.mjs', () => ({
   getAuthMeProfile: (id: string | null) => (id && profileState.current?.id === id ? profileState.current : null),
   subscribeAuthMeProfile: () => () => {},
+  sharedAuthMe: vi.fn(async () => ({ ok: false, status: 500, payload: null, requestId: 'req-1' })),
 }));
 
 let navigatedTo = '';

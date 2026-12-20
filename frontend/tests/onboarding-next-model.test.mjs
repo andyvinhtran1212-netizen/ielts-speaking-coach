@@ -48,6 +48,21 @@ describe('native onboarding canonical model', () => {
         onboarding_completed: true,
       },
     });
-    assert.equal(buildOnboardingPayload({ ...completeDraft, examDate: '' }).payload.exam_date, null);
+    assert.equal(
+      JSON.stringify(buildOnboardingPayload(completeDraft).payload),
+      JSON.stringify({
+        target_band: 7,
+        exam_date: '2027-04-05',
+        self_level: 'upper_intermediate',
+        preferred_topics: ['technology'],
+        onboarding_completed: true,
+      }),
+    );
+    const emptyDate = buildOnboardingPayload({ ...completeDraft, examDate: '' });
+    assert.equal(emptyDate.ok, true);
+    assert.equal('exam_date' in emptyDate.payload, false);
+    const missingDate = buildOnboardingPayload({ ...completeDraft, examDate: undefined });
+    assert.equal(missingDate.ok, true);
+    assert.equal('exam_date' in missingDate.payload, false);
   });
 });

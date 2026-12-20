@@ -19,6 +19,9 @@ import {
   LEGACY_DICTATION_POLICY,
   LEXICAL_DICTATION_POLICY,
   formatDictationTime,
+  dictationCompletionSentences,
+  dictationSentenceSeconds,
+  dictationTotalSeconds,
   isDictationCanonicalMismatch,
   isMissingReceipt,
   normalizeDictationBundle,
@@ -35,13 +38,31 @@ import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { CambridgeCohortNotice, isCambridgeCohortDeniedError } from '@/components/cambridge-cohort-notice';
 
 type Phase = 'loading' | 'error' | 'picker' | 'ready' | 'complete';
-type AudioPlayerElement = HTMLElement & { pause?: () => void; mediaElement?: HTMLMediaElement };
+type AudioPlayerElement = HTMLElement & {
+  play?: () => Promise<void> | void;
+  pause?: () => void;
+  reset?: () => void;
+  mediaElement?: HTMLMediaElement;
+  paused?: boolean;
+};
 type Result = {
   score: number | null; is_correct: boolean | null; correct_words: number | null; total_words: number | null;
   diff: any[]; user_text: string; listen_count: number | null; time_seconds: number | null;
   grading_version?: string; reference_sha256?: string | null; reference?: string;
 };
 type SaveState = 'idle' | 'saving' | 'saved' | 'pending';
+type RetryWrongState = {
+  queue: number[];
+  cursor: number;
+  stage: 'active' | 'done';
+  answer: string;
+  editing: boolean;
+  latestGrades: Record<number, Result | null>;
+  grading: boolean;
+  error: string;
+};
+
+const MAX_RETRY_WRONG_ATTEMPTS = 5;
 
 function percentage(value: unknown) {
   if (value == null) return '—';
@@ -116,6 +137,34 @@ function learnerDictationPolicyLabel(version: string) {
     : 'Điểm đã lưu được giữ nguyên';
 }
 
+const DICTATION_ARIA_KEYSHORTCUTS = 'Alt+R Control+Enter Meta+Enter';
+
+function dictationShortcutHint(hasTiming: boolean, isMac: boolean): string {
+  const replayKey = isMac ? '⌥+R' : 'Alt+R';
+  const submitKey = isMac ? '⌘+Enter' : 'Ctrl+Enter';
+  const replayLabel = hasTiming ? 'nghe lại câu' : 'phát/dừng';
+  return `${replayKey}: ${replayLabel} · ${submitKey}: kiểm tra / câu tiếp`;
+}
+
+function replayDictationAudio(player: AudioPlayerElement | null, hasTiming: boolean): void {
+  if (!player) return;
+  const safePlay = () => {
+    Promise.resolve(player.play?.()).catch(() => {});
+  };
+  if (hasTiming) {
+    player.reset?.();
+    safePlay();
+    return;
+  }
+  const media = player.mediaElement;
+  const isPaused = media ? media.paused : Boolean(player.paused ?? true);
+  if (isPaused) {
+    safePlay();
+  } else {
+    player.pause?.();
+  }
+}
+
 export function ListeningDictationSession() {
   const searchParams = useSearchParams();
   const { status, user } = useAuth();
@@ -139,6 +188,12 @@ export function ListeningDictationSession() {
   const [flagError, setFlagError] = useState('');
   const [flagging, setFlagging] = useState(false);
   const [flagged, setFlagged] = useState<Set<number>>(new Set());
+  const [retryWrong, setRetryWrong] = useState<RetryWrongState | null>(null);
+  const [retryAttemptsByIdx, setRetryAttemptsByIdx] = useState<Record<number, number>>({});
+  const [isMac, setIsMac] = useState(false);
+  const retainedSessionRef = useRef<{ sessionId: string; accountId: string } | null>(null);
+  const retryRunRef = useRef(0);
+  const retryGradeSeqRef = useRef(0);
   const audioRef = useRef<AudioPlayerElement | null>(null);
   const [audioReady, setAudioReady] = useState(false);
   const attachAudio = useCallback((element: AudioPlayerElement | null) => {
@@ -231,6 +286,7 @@ export function ListeningDictationSession() {
     );
     clearConfirmedReceipt(receipt);
     if (accountRef.current !== receipt.accountId || sectionRunRef.current !== run) return canonical;
+    retainedSessionRef.current = { sessionId: canonical.session_id, accountId: receipt.accountId };
     setSection(reportSection(selected, canonical));
     setReport(canonical); setResults(resultsFromReport(canonical, canonical.total_sentences));
     setSaveState('saved'); setPendingReceipt(null);
@@ -242,6 +298,7 @@ export function ListeningDictationSession() {
     const canonical = normalizeDictationReceiptReport(payload, receipt, false);
     clearConfirmedReceipt(receipt);
     if (accountRef.current !== receipt.accountId || sectionRunRef.current !== run) return canonical;
+    retainedSessionRef.current = { sessionId: canonical.session_id, accountId: receipt.accountId };
     setSection(reportSection(selected, canonical));
     setReport(canonical); setResults(resultsFromReport(canonical, canonical.total_sentences));
     setSaveState('saved'); setPendingReceipt(null);
@@ -314,6 +371,11 @@ export function ListeningDictationSession() {
     sectionRunRef.current += 1;
     const run = sectionRunRef.current;
     audioRef.current?.pause?.();
+    retainedSessionRef.current = null;
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
+    setRetryWrong(null);
+    setRetryAttemptsByIdx({});
     setSection(selected); setSentenceIndex(0); setAnswer(''); setGrading(false);
     setAttempt(null);
     setResults(new Array(selected.sentences.length).fill(null));
@@ -416,7 +478,7 @@ export function ListeningDictationSession() {
     }
   }, [classQuery, params?.testId, readReceipt, reconcile, user?.id]);
 
-  const boot = useCallback(async (sequence: number, accountId: string) => {
+  const boot = useCallback(async (sequence: number, accountId: string, retainAttempt = false) => {
     if (!params) throw new Error('Đường dẫn bài hoặc báo cáo không hợp lệ: mã thiếu, sai hoặc bị lặp.');
     const ready = await whenGlobalReady(() => !!window.api?.get, 'window.api (Listening Dictation)');
     if (!ready) throw new Error('Không thể kết nối lớp dữ liệu.');
@@ -428,9 +490,18 @@ export function ListeningDictationSession() {
       const length = stored.total_sentences ?? (stored.results.length ? Math.max(...stored.results.map((row: any) => row.sentence_idx)) + 1 : 0);
       const references = new Array(length).fill(null);
       for (const row of stored.results) references[row.sentence_idx] = row.reference ?? null;
-      setAttempt(null); setPendingReceipt(null); setReport(stored);
-      setBundle({ title: stored.test_title || stored.test_id_external || 'Báo cáo đã lưu', sections: [] });
-      setSection({ title: stored.section_title || `Section ${stored.section_num ?? '?'}`, section_num: stored.section_num, sentences: references });
+      if (!retainAttempt) setAttempt(null);
+      setPendingReceipt(null); setReport(stored);
+      setBundle((prev: any) => (
+        retainAttempt && prev
+          ? prev
+          : { title: stored.test_title || stored.test_id_external || 'Báo cáo đã lưu', sections: [] }
+      ));
+      setSection((prev: any) => (
+        retainAttempt && prev
+          ? { ...prev, title: stored.section_title || prev.title || `Section ${stored.section_num ?? '?'}`, section_num: stored.section_num, sentences: references }
+          : { title: stored.section_title || `Section ${stored.section_num ?? '?'}`, section_num: stored.section_num, sentences: references }
+      ));
       setResults(resultsFromReport(stored, length)); setSaveState('saved'); setPhase('complete');
       return;
     }
@@ -451,18 +522,38 @@ export function ListeningDictationSession() {
   }, [params, selectSection]);
 
   useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    setIsMac(/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || ''));
+  }, []);
+
+  useEffect(() => {
     if (status === 'initial-loading') return;
     if (status === 'signed-out') { window.location.replace('/login'); return; }
     if (!user?.id) return;
     const key = `${user.id}:${searchParams?.toString() || ''}`;
     if (bootKeyRef.current === key) return;
+    const retainAttempt = Boolean(
+      params?.sessionId
+      && retainedSessionRef.current?.sessionId === params.sessionId
+      && retainedSessionRef.current?.accountId === user.id,
+    );
     // Every query/account boot invalidates work from the previous live or
     // stored scope, including late grade/receipt ACKs in this same component.
     sectionRunRef.current += 1;
+    if (!retainAttempt) {
+      retainedSessionRef.current = null;
+      setRetryAttemptsByIdx({});
+    }
+    setRetryWrong(null);
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
     setFlagIndex(null); setFlagCategory(''); setFlagNote(''); setFlagError(''); setFlagging(false); setFlagged(new Set());
-    bootKeyRef.current = key; setPhase('loading'); setError(''); setCambridgeBlocked(false);
+    bootKeyRef.current = key;
+    // Always surface the loading barrier while verifying the owned GET report,
+    // keeping retained attempt/bundle/retryAttemptsByIdx intact across retainAttempt.
+    setPhase('loading'); setError(''); setCambridgeBlocked(false);
     const sequence = ++bootSequenceRef.current;
-    void boot(sequence, user.id).catch((caught: any) => {
+    void boot(sequence, user.id, retainAttempt).catch((caught: any) => {
       if (bootSequenceRef.current !== sequence || accountRef.current !== user.id) return;
       if (isCambridgeCohortDeniedError(caught)) {
         setCambridgeBlocked(true);
@@ -473,6 +564,8 @@ export function ListeningDictationSession() {
     });
     return () => {
       sectionRunRef.current += 1;
+      retryRunRef.current += 1;
+      retryGradeSeqRef.current += 1;
       bootSequenceRef.current += 1;
       bootKeyRef.current = '';
     };
@@ -499,6 +592,148 @@ export function ListeningDictationSession() {
   const timing = section?.timings?.[sentenceIndex] || null;
   const hints = section?.hints?.[sentenceIndex] || [];
 
+  const wrongSentenceIndices = useMemo(() => (
+    results.reduce<number[]>((indices, row, idx) => (
+      row && (row.score ?? 0) < 1 ? [...indices, idx] : indices
+    ), [])
+  ), [results]);
+
+  const startRetryWrong = useCallback((indices: number[]) => {
+    if (!attempt || !indices.length) return;
+    audioRef.current?.pause?.();
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
+    setRetryWrong({
+      queue: indices,
+      cursor: 0,
+      stage: 'active',
+      answer: '',
+      editing: true,
+      latestGrades: {},
+      grading: false,
+      error: '',
+    });
+  }, [attempt]);
+
+  const exitRetryWrong = useCallback(() => {
+    audioRef.current?.pause?.();
+    retryRunRef.current += 1;
+    retryGradeSeqRef.current += 1;
+    setRetryWrong(null);
+  }, []);
+
+  const gradeRetryWrong = useCallback(async () => {
+    if (!section || !attempt || !retryWrong || retryWrong.stage !== 'active' || retryWrong.grading) return;
+    const idx = retryWrong.queue[retryWrong.cursor];
+    const usedAttempts = retryAttemptsByIdx[idx] || 0;
+    if (!retryWrong.editing || usedAttempts >= MAX_RETRY_WRONG_ATTEMPTS) return;
+    if (!retryWrong.answer.trim()) {
+      setRetryWrong((prev) => (prev ? { ...prev, error: 'Hãy gõ câu trả lời trước khi kiểm tra.' } : prev));
+      return;
+    }
+    const run = sectionRunRef.current;
+    const retryRun = retryRunRef.current;
+    const gradeSeq = ++retryGradeSeqRef.current;
+    const accountId = user?.id;
+    const submittedAnswer = retryWrong.answer;
+    const unit = attempt.units?.[idx];
+    const reference = typeof unit?.text === 'string' ? unit.text : section.sentences?.[idx];
+    setRetryWrong((prev) => (prev ? { ...prev, grading: true, error: '' } : prev));
+    try {
+      const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(attempt.attempt_id)}/sentences/${idx}/practice`;
+      const policy = dictationPolicyAcknowledgement(attempt);
+      const reply = await window.api.postWith(path, { user_transcript: submittedAnswer });
+      const canonical = normalizeDictationGrade(reply, policy, {
+        reference,
+        user_text: submittedAnswer,
+      });
+      if (
+        sectionRunRef.current !== run
+        || retryRunRef.current !== retryRun
+        || retryGradeSeqRef.current !== gradeSeq
+        || accountRef.current !== accountId
+      ) return;
+      const retryResult: Result = {
+        ...canonical,
+        diff: [...canonical.diff],
+        user_text: submittedAnswer,
+        listen_count: null,
+        time_seconds: null,
+      };
+      setRetryAttemptsByIdx((prev) => ({ ...prev, [idx]: (prev[idx] || 0) + 1 }));
+      setRetryWrong((prev) => {
+        if (
+          !prev
+          || prev.stage !== 'active'
+          || prev.queue[prev.cursor] !== idx
+          || retryRunRef.current !== retryRun
+          || retryGradeSeqRef.current !== gradeSeq
+        ) return prev;
+        return {
+          ...prev,
+          grading: false,
+          editing: false,
+          error: '',
+          latestGrades: { ...prev.latestGrades, [idx]: retryResult },
+        };
+      });
+    } catch (caught: any) {
+      if (
+        sectionRunRef.current !== run
+        || retryRunRef.current !== retryRun
+        || retryGradeSeqRef.current !== gradeSeq
+        || accountRef.current !== accountId
+      ) return;
+      setRetryWrong((prev) => {
+        if (
+          !prev
+          || prev.stage !== 'active'
+          || prev.queue[prev.cursor] !== idx
+          || retryRunRef.current !== retryRun
+          || retryGradeSeqRef.current !== gradeSeq
+        ) return prev;
+        return {
+          ...prev,
+          grading: false,
+          error: `Không chấm được câu trả lời. ${dictationErrorMessage(caught)}`,
+        };
+      });
+    }
+  }, [attempt, retryAttemptsByIdx, retryWrong, section, user?.id]);
+
+  const resetRetryWrongCurrent = useCallback(() => {
+    setRetryWrong((prev) => {
+      if (!prev || prev.stage !== 'active') return prev;
+      const idx = prev.queue[prev.cursor];
+      if ((retryAttemptsByIdx[idx] || 0) >= MAX_RETRY_WRONG_ATTEMPTS) return prev;
+      return {
+        ...prev,
+        editing: true,
+        error: '',
+      };
+    });
+  }, [retryAttemptsByIdx]);
+
+  const advanceRetryWrong = useCallback(() => {
+    audioRef.current?.pause?.();
+    setRetryWrong((prev) => {
+      if (!prev || prev.stage !== 'active') return prev;
+      if (prev.cursor + 1 >= prev.queue.length) {
+        return { ...prev, stage: 'done', error: '' };
+      }
+      const nextCursor = prev.cursor + 1;
+      const nextIdx = prev.queue[nextCursor];
+      const nextResult = prev.latestGrades[nextIdx] || null;
+      return {
+        ...prev,
+        cursor: nextCursor,
+        answer: nextResult?.user_text || '',
+        editing: !nextResult,
+        error: '',
+      };
+    });
+  }, []);
+
   const grade = useCallback(async () => {
     if (!section || !attempt || grading || currentResult) return;
     if (!answer.trim()) { setInlineError('Hãy gõ câu trả lời trước khi kiểm tra.'); return; }
@@ -506,9 +741,9 @@ export function ListeningDictationSession() {
     setGrading(true); setInlineError('');
     try {
       const listenCount = listenCountRef.current;
-      const timeSeconds = Math.max(0, Math.round(
-        (Date.now() - (sentenceStartedAtRef.current || Date.now())) / 1000,
-      ));
+      // D-344: capped at the source (600 s), so the saved grade and the
+      // completion payload carry the same value.
+      const timeSeconds = dictationSentenceSeconds(sentenceStartedAtRef.current, Date.now());
       const path = `/api/listening/tests/dictation/attempts/${encodeURIComponent(attempt.attempt_id)}/sentences/${sentenceIndex}`;
       const policy = dictationPolicyAcknowledgement(attempt);
       const body = { user_transcript: answer, listen_count: listenCount, time_seconds: timeSeconds, ...policy };
@@ -542,7 +777,7 @@ export function ListeningDictationSession() {
       audioRef.current?.pause?.();
       await drillPlayback.current().catch(() => {});
     }
-    const totalTime = startedAtRef.current ? Math.max(0, Math.round((Date.now() - startedAtRef.current) / 1000)) : null;
+    const totalTime = dictationTotalSeconds(results);
     const requestId = dictationRequestId();
     const submission = {
       client_request_id: requestId, attempt_id: attempt.attempt_id,
@@ -550,10 +785,7 @@ export function ListeningDictationSession() {
       started_at: startedAtRef.current ? new Date(startedAtRef.current).toISOString() : null,
       total_time_seconds: totalTime,
       ...dictationPolicyAcknowledgement(attempt),
-      sentences: results.map((result, index) => ({
-        sentence_idx: index, user_transcript: result?.user_text || '',
-        listen_count: result?.listen_count || 0, time_seconds: result?.time_seconds || 0,
-      })),
+      sentences: dictationCompletionSentences(results),
     };
     const local = { ...clientReport(results, totalTime), ...dictationPolicyAcknowledgement(attempt) };
     const compactResults = results.map((result) => result ? {
@@ -587,10 +819,35 @@ export function ListeningDictationSession() {
     sentenceStartedAtRef.current = Date.now(); listenCountRef.current = 0; audioRef.current?.pause?.();
   }, [complete, currentResult, results, section, sentenceIndex]);
 
-  const onAnswerKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-      event.preventDefault(); if (currentResult) advance(); else void grade();
+  const handleTextareaKeyDown = useCallback((
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    hasTiming: boolean,
+    onPrimaryShortcut: () => void,
+  ) => {
+    const isComposing = Boolean(event.nativeEvent?.isComposing || (event as any).isComposing);
+    if (isComposing) return;
+    if (
+      event.code === 'KeyR'
+      && event.altKey
+      && !event.ctrlKey
+      && !event.metaKey
+      && !event.shiftKey
+    ) {
+      event.preventDefault();
+      if (event.repeat) return;
+      replayDictationAudio(audioRef.current, hasTiming);
+      return;
     }
+    if (!event.repeat && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      onPrimaryShortcut();
+    }
+  }, []);
+
+  const onAnswerKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    handleTextareaKeyDown(event, Boolean(timing), () => {
+      if (currentResult) advance(); else void grade();
+    });
   };
 
   const flagContext = useCallback((index: number) => {
@@ -639,10 +896,30 @@ export function ListeningDictationSession() {
     return <main className="dict-next-shell"><section className="dict-next-state is-error"><h1>Không mở được bài</h1><p>{error}</p><button type="button" onClick={() => { bootKeyRef.current = ''; if (user?.id) { const sequence = ++bootSequenceRef.current; setCambridgeBlocked(false); setPhase('loading'); void boot(sequence, user.id).catch((caught: any) => { if (bootSequenceRef.current === sequence) { if (isCambridgeCohortDeniedError(caught)) { setCambridgeBlocked(true); setPhase('error'); } else { setError(dictationErrorMessage(caught) || 'Không xác minh được dữ liệu.'); setPhase('error'); } } }); } }}>Thử lại</button></section></main>;
   }
 
-  const visibleReport = report || clientReport(results, startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : null);
+  const visibleReport = report || clientReport(results, dictationTotalSeconds(results));
   const opCounts = visibleReport.error_trends?.op_counts || {};
   const canRestartSection = saveState === 'saved';
+  const canRetryWrong = Boolean(
+    attempt
+    && saveState === 'saved'
+    && (
+      !params?.sessionId
+      || (retainedSessionRef.current?.sessionId === params.sessionId
+          && retainedSessionRef.current?.accountId === user?.id)
+    )
+    && wrongSentenceIndices.length > 0,
+  );
   const policyVersion = report?.grading_version || attempt?.grading_version || pendingReceipt?.submission?.grading_version || LEGACY_DICTATION_POLICY;
+  const retryActiveIdx = retryWrong?.stage === 'active' ? retryWrong.queue[retryWrong.cursor] : null;
+  const retryUnit = retryActiveIdx != null ? attempt?.units?.[retryActiveIdx] : null;
+  const retryTiming = retryActiveIdx != null ? (retryUnit?.timing || section?.timings?.[retryActiveIdx] || null) : null;
+  const retryHints = retryActiveIdx != null ? (retryUnit?.hints || section?.hints?.[retryActiveIdx] || []) : [];
+  const retryResult = retryActiveIdx != null ? (retryWrong?.latestGrades[retryActiveIdx] || null) : null;
+  const retryUsedAttempts = retryActiveIdx != null ? (retryAttemptsByIdx[retryActiveIdx] || 0) : 0;
+  const retryAttemptsExhausted = retryUsedAttempts >= MAX_RETRY_WRONG_ATTEMPTS;
+  const retryShowResult = Boolean(retryResult && (!retryWrong?.editing || retryAttemptsExhausted));
+  const retryPassedCount = retryWrong ? retryWrong.queue.filter((idx) => (retryWrong.latestGrades[idx]?.score ?? 0) >= 1).length : 0;
+  const retryStillWrong = retryWrong ? retryWrong.queue.filter((idx) => (retryWrong.latestGrades[idx]?.score ?? 0) < 1) : [];
 
   return <main className="dict-next-shell">
     <header className="dict-next-hero">
@@ -666,7 +943,8 @@ export function ListeningDictationSession() {
         {hints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{hints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
       </div>
       <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
-        <textarea aria-label={`Câu trả lời câu ${sentenceIndex + 1}`} value={answer} disabled={!!currentResult || grading} onChange={(event) => { setAnswer(event.target.value); setInlineError(''); }} onKeyDown={onAnswerKey} placeholder="Gõ câu bạn nghe được…" />
+        <textarea aria-label={`Câu trả lời câu ${sentenceIndex + 1}`} aria-keyshortcuts={DICTATION_ARIA_KEYSHORTCUTS} value={answer} disabled={!!currentResult || grading} onChange={(event) => { setAnswer(event.target.value); setInlineError(''); }} onKeyDown={onAnswerKey} placeholder="Gõ câu bạn nghe được…" />
+        <p className="dict-next-keyhint" aria-hidden="true">{dictationShortcutHint(Boolean(timing), isMac)}</p>
         {inlineError ? <p className="dict-next-inline-error" role="alert">{inlineError}</p> : null}
         {currentResult ? <div className="dict-next-result"><strong>{percentage(currentResult.score)} · {currentResult.correct_words ?? '—'}/{currentResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={currentResult} /></div> : null}
         <div className="dict-next-actions">{!currentResult ? <button className="is-primary" type="button" disabled={grading} onClick={() => void grade()}>{grading ? 'Đang chấm…' : 'Kiểm tra câu'}</button> : <><button type="button" onClick={resetCurrent}>Thử lại</button><button className="is-primary" type="button" onClick={advance}>{sentenceIndex + 1 < section.sentences.length ? 'Câu tiếp theo →' : 'Xem tổng kết'}</button></>}</div>
@@ -674,12 +952,58 @@ export function ListeningDictationSession() {
       {bundle.sections.length > 1 ? <button className="dict-next-section-link" type="button" onClick={() => { audioRef.current?.pause?.(); setPhase('picker'); }}>Chọn section khác</button> : null}
     </section> : null}
 
-    {phase === 'complete' && section ? <section className="dict-next-complete" aria-live="polite">
+    {phase === 'complete' && section && retryWrong?.stage === 'active' && retryActiveIdx != null ? <section className="dict-next-workspace" aria-label="Luyện lại câu sai">
+      <div className="dict-next-retry-banner" role="status">
+        <span>Luyện lại câu sai · {retryWrong.cursor + 1}/{retryWrong.queue.length} · Điểm đã nộp giữ nguyên</span>
+      </div>
+      <div className="dict-next-progress"><div><strong>{section.title}</strong><span>Câu {retryActiveIdx + 1} / {section.sentences.length}</span></div><div className="dict-next-dots" role="list" aria-label="Tiến độ luyện lại">{retryWrong.queue.map((idx, pos) => { const itemResult = retryWrong.latestGrades[idx]; return <span role="listitem" aria-label={`Câu ${idx + 1}`} className={`${pos === retryWrong.cursor ? 'is-current' : ''} ${itemResult ? ((itemResult.score ?? -1) >= 1 ? 'is-perfect' : (itemResult.score ?? -1) >= .5 ? 'is-partial' : 'is-low') : ''}`} key={idx} />; })}</div></div>
+      <div className="dict-next-stage is-listen"><div className="dict-next-stage-head"><b>1</b><div><h2>Nghe câu</h2><p>{retryTiming ? 'Audio tự lặp đúng đoạn của câu hiện tại.' : section.cue_start != null ? `Section bắt đầu khoảng ${cue(section.cue_start)}.` : 'Dùng thanh audio để tua và nghe lại.'}</p></div></div>
+        <audio-player ref={attachAudio as any} src={bundle.audio_url} duration-hint={bundle.audio_duration_seconds} segment-start={retryTiming?.start} segment-end={retryTiming?.end} auto-loop={retryTiming ? 'true' : undefined} />
+        {retryHints.length ? <div className="dict-next-hints"><span>Tên riêng</span>{retryHints.map((hint: string) => <b key={hint}>{hint}</b>)}</div> : null}
+      </div>
+      <div className="dict-next-stage"><div className="dict-next-stage-head"><b>2</b><div><h2>Gõ lại</h2><p>Viết đúng những gì bạn nghe được.</p></div></div>
+        <textarea aria-label={`Câu trả lời câu ${retryActiveIdx + 1}`} aria-keyshortcuts={DICTATION_ARIA_KEYSHORTCUTS} value={retryWrong.answer} disabled={retryShowResult || retryWrong.grading || retryAttemptsExhausted} onChange={(event) => { const value = event.target.value; setRetryWrong((prev) => (prev ? { ...prev, answer: value, error: '' } : prev)); }} onKeyDown={(event) => handleTextareaKeyDown(event, Boolean(retryTiming), () => { if (retryShowResult || retryAttemptsExhausted) advanceRetryWrong(); else void gradeRetryWrong(); })} placeholder="Gõ câu bạn nghe được…" />
+        <p className="dict-next-keyhint" aria-hidden="true">{dictationShortcutHint(Boolean(retryTiming), isMac)}</p>
+        {retryWrong.error ? <p className="dict-next-inline-error" role="alert">{retryWrong.error}</p> : null}
+        {retryShowResult && retryResult ? <div className="dict-next-result"><strong>{percentage(retryResult.score)} · {retryResult.correct_words ?? '—'}/{retryResult.total_words ?? '—'} {policyVersion === LEXICAL_DICTATION_POLICY ? 'từ được chấm' : 'từ đúng (cách chấm cũ)'}</strong><p>Đối chiếu với transcript</p><DictationComparison grade={retryResult} /></div> : null}
+        {retryAttemptsExhausted && (retryResult?.score ?? 0) < 1 ? <p className="dict-next-inline-error" role="status">Đã thử 5 lần, chuyển câu tiếp</p> : null}
+        <div className="dict-next-actions">
+          {!retryShowResult || retryAttemptsExhausted ? (
+            <button className="is-primary" type="button" disabled={retryWrong.grading || retryAttemptsExhausted} onClick={() => void gradeRetryWrong()}>{retryWrong.grading ? 'Đang chấm…' : 'Kiểm tra câu'}</button>
+          ) : (
+            <button type="button" onClick={resetRetryWrongCurrent}>Thử lại</button>
+          )}
+          {retryShowResult || retryAttemptsExhausted ? (
+            <button className="is-primary" type="button" onClick={advanceRetryWrong}>{retryWrong.cursor + 1 < retryWrong.queue.length ? 'Câu tiếp theo →' : 'Xem kết quả luyện lại'}</button>
+          ) : null}
+          <button type="button" onClick={exitRetryWrong}>Về tổng kết</button>
+        </div>
+      </div>
+    </section> : null}
+
+    {phase === 'complete' && section && retryWrong?.stage === 'done' ? <section className="dict-next-complete" aria-live="polite">
+      <div className="dict-next-complete-head">
+        <div>
+          <p className="dict-next-eyebrow">LUYỆN LẠI CÂU SAI</p>
+          <h2>Lần này đúng hoàn toàn {retryPassedCount}/{retryWrong.queue.length}</h2>
+          <p className="dict-next-retry-note">Điểm đã nộp giữ nguyên</p>
+        </div>
+      </div>
+      <div className="dict-next-actions">
+        {retryStillWrong.length > 0 ? (
+          <button className="is-primary" type="button" onClick={() => startRetryWrong(retryStillWrong)}>Luyện lại {retryStillWrong.length} câu còn sai</button>
+        ) : null}
+        <button className={retryStillWrong.length > 0 ? undefined : 'is-primary'} type="button" onClick={exitRetryWrong}>Về tổng kết</button>
+      </div>
+    </section> : null}
+
+    {phase === 'complete' && section && !retryWrong ? <section className="dict-next-complete" aria-live="polite">
       <div className="dict-next-complete-head"><div><p className="dict-next-eyebrow">TỔNG KẾT PHIÊN</p><h2>{section.title}</h2></div><span className={`dict-next-save is-${saveState}`}>{saveState === 'saved' ? '✓ Đã lưu & xác nhận' : saveState === 'saving' ? 'Đang xác nhận…' : '⚠ Chưa xác nhận lưu'}</span></div>
       {saveState === 'pending' ? <div className="dict-next-recovery" role="alert"><strong>Kết quả chưa được xác nhận.</strong><p>{error || 'Kết quả vẫn được giữ trên máy này và có thể gửi lại an toàn, hệ thống sẽ không tính hai lần.'}</p><button type="button" onClick={() => { if (!pendingReceipt) return; try { persistReceipt(pendingReceipt, section); setError(''); void reconcile(pendingReceipt, section); } catch { setError('Vẫn chưa giữ được kết quả trên máy này nên chưa gửi đi. Hãy đóng tab khác đang mở bài này hoặc giải phóng bộ nhớ trình duyệt rồi thử lại.'); } }}>Gửi lại và xác nhận</button></div> : null}
       <div className="dict-next-stats"><article><span>Độ chính xác</span><strong>{percentage(visibleReport.accuracy)}</strong></article><article><span>Câu đúng hoàn toàn</span><strong>{visibleReport.correct_count ?? '—'}/{visibleReport.total_sentences ?? '—'}</strong></article><article><span>{policyVersion === LEXICAL_DICTATION_POLICY ? 'Từ đúng' : 'Từ đúng (cách chấm cũ)'}</span><strong>{visibleReport.correct_words ?? '—'}/{visibleReport.total_words ?? '—'}</strong></article><article><span>Thời gian</span><strong>{formatDictationTime(visibleReport.total_time_seconds)}</strong></article></div>
       <div className="dict-next-trends"><h3>Mẫu lỗi</h3><div><span>Thiếu <b>{opCounts.miss ?? '—'}</b></span><span>Sai <b>{opCounts.wrong ?? '—'}</b></span><span>Thừa <b>{opCounts.extra ?? '—'}</b></span></div>{topDictationWords(visibleReport.error_trends?.missed).length ? <p>Từ hay thiếu: {topDictationWords(visibleReport.error_trends.missed).map((item: any) => `${item.word} (${item.count})`).join(', ')}</p> : null}</div>
       <div className="dict-next-review"><h3>Đối chiếu từng câu</h3>{section.sentences.map((sentence: string, index: number) => { const result = results[index] as any; return <article key={index}><header><strong>Câu {index + 1}</strong><span>{result ? `${percentage(result.score)} · ${result.correct_words ?? '—'}/${result.total_words ?? '—'}` : params?.sessionId ? 'Không có bằng chứng câu trong bản lưu' : 'Đang khôi phục từ máy chủ'}</span><button type="button" disabled={!flagContext(index) || flagged.has(index)} title={!flagContext(index) ? "Bản lưu thiếu thông tin nguồn để gửi báo lỗi cho câu này." : undefined} onClick={() => { setFlagIndex(index); setFlagCategory(''); setFlagNote(''); setFlagError(''); }}>{flagged.has(index) ? '✓ Đã báo lỗi' : '⚑ Báo lỗi'}</button></header>{result?.grading_version === LEXICAL_DICTATION_POLICY ? result.reference_segments ? <DictationComparison grade={result} /> : <p>Đang xác nhận nguyên văn và đối chiếu đã lưu từ máy chủ.</p> : <><p className="dict-next-reference"><span>Transcript</span>{sentence ?? 'Nguyên văn transcript không có trong bản lưu.'}</p>{result ? <><p className="dict-next-user-answer"><span>Bạn đã gõ</span>{result.user_text || '—'}</p><DictationComparison grade={result} /></> : null}</>}</article>; })}</div>
+      {canRetryWrong ? <div className="dict-next-actions"><button className="is-primary" type="button" onClick={() => startRetryWrong(wrongSentenceIndices)}>Luyện lại {wrongSentenceIndices.length} câu còn sai</button></div> : null}
       {assignedDictationPath && saveState === 'saved' ? <div className="dict-next-actions">
         <a href="/course/assigned">Về lớp của tôi</a>
         <a href={assignedDictationPath}>Xem các phần chép chính tả</a>

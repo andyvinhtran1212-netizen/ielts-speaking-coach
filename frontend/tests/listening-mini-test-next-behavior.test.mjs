@@ -31,7 +31,7 @@ describe('/listening/mini-test — native React behavior', () => {
     assert.match(BEHAVIOR, /window\.location\.replace\('\/login'\)/);
     assert.match(BEHAVIOR, /status === 'signed-in' && user\?\.id \? user\.id : null/);
     assert.match(BEHAVIOR, /accountKey=\{accountKey\} key=\{accountKey \|\| status\}/);
-    assert.match(BEHAVIOR, /\[accountKey\]/);
+    // The effect dependency pin moved to tests/react/listening-list-retry.test.tsx (D-331, TEST_INVARIANT_LEDGER).
   });
 
   test('pages only mini tests and aborts stale work', () => {
@@ -50,14 +50,13 @@ describe('/listening/mini-test — native React behavior', () => {
     assert.match(BEHAVIOR, /Object\.values\(value\)/);
     assert.match(BEHAVIOR, /slice\(0, 3\)/);
     assert.match(BEHAVIOR, /sourceTitle\.toLowerCase\(\) !== catalogId\.toLowerCase\(\)/);
-    assert.match(BEHAVIOR, /: 'Mini Listening Test'/);
     assert.doesNotMatch(BEHAVIOR, /innerHTML|dangerouslySetInnerHTML|__html|eval\(/);
   });
 
   test('keeps all four mini-specific states and honest overflow error', () => {
     assert.match(BEHAVIOR, /state\.status === 'loading'/);
     assert.match(BEHAVIOR, /Chưa có mini test nào sẵn sàng\./);
-    assert.match(BEHAVIOR, /Không tải được danh sách mini tests\. Vui lòng thử lại\./);
+    // Error copy now asserted on the rendered alert in tests/react/listening-list-retry.test.tsx (D-331).
     assert.match(BEHAVIOR, /Danh sách vượt \$\{MAX_PAGES \* PAGE_LIMIT\} mục/);
     assert.match(BEHAVIOR, /id="state-loading" role="status"/);
     assert.match(BEHAVIOR, /id="state-empty" role="status"/);
@@ -66,7 +65,6 @@ describe('/listening/mini-test — native React behavior', () => {
   });
 
   test('preserves variable scores, truthful completion and mini destinations', () => {
-    assert.match(BEHAVIOR, /test\.bestScore[\s\S]*Điểm tốt nhất:[\s\S]*điểm/);
     assert.doesNotMatch(BEHAVIOR, /bestScore\}\/40/);
     assert.match(BEHAVIOR, /test\.submittedAttemptCount > 0/);
     assert.match(BEHAVIOR, /user_submitted_attempt_count/);

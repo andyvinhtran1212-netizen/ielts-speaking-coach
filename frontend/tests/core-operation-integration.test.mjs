@@ -7,6 +7,7 @@ import { anonymousReadingScope, createCoreOperationTransport, coreOperationHeade
 import { clearLearnerTabDraftAccount, invalidateLearnerTabDraftOwner } from '../lib/learner-tab-drafts.mjs';
 import { setAuthMeAccount } from '../lib/auth/auth-me-single-flight.mjs';
 import { clearForeignLocalCopies } from '../lib/exam-room/local-copy.mjs';
+import { clearForeignLearnerV2Hints, clearLearnerV2Hints } from '../lib/auth/learner-v2-hint.mjs';
 
 const HEADER = 'X-Core-Operation-ID';
 const files = {
@@ -18,7 +19,17 @@ const files = {
   mock: '../app/(authed-mock-exam)/mock-exam/mock-exam-runner.tsx',
 };
 function actualHandler(file, name, scope) {
-  scope = { anonymousReadingScope, setAuthMeAccount, admissionRequired: false, flagApi: { flush: async () => true }, ...scope };
+  scope = {
+    anonymousReadingScope,
+    setAuthMeAccount,
+    admissionRequired: false,
+    flagApi: { flush: async () => true },
+    closedElsewhereRef: { current: false },
+    examRoomRef: { current: false },
+    nonRoomCanSubmitRef: { current: () => true },
+    nonRoomSubmittingRef: { current: false },
+    ...scope,
+  };
   const source = readFileSync(new URL(files[file], import.meta.url), 'utf8');
   const ast = ts.createSourceFile('handler.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let found;
@@ -100,6 +111,7 @@ test('actual anonymous Reading save reuses its capability-scoped hint after relo
 test('actual Listening submit changes hint when saved answer snapshot changes, although HTTP body stays empty', async () => {
   const h = harness(), calls = [], answersRef = { current: new Map([[1, 'A']]) };
   const scope = { user: h.user, attempt: h.attempt, phase: 'inprogress', params: {}, answersRef, testData: null,
+    closedElsewhereRef: { current: false },
     coreOperationRequest: h.request, coordinatorRef: { current: { flush: async () => true } },
     setSubmitOpen() {}, setSubmitBlocked() {}, setPhase() {}, setError() {}, setResult() {}, audioRef: { current: null },
     window: { api: { postWith: async (path, body, headers) => { calls.push({ path, body, headers }); throw Error('lost response'); } } },
@@ -111,12 +123,15 @@ test('actual Listening submit changes hint when saved answer snapshot changes, a
   await actualHandler('listening', 'submit', scope)();
   assert.notEqual(calls[0].headers[HEADER], calls[2].headers[HEADER]);
   assert.deepEqual(calls.map(call => call.body), [{}, {}, {}]);
+  await actualHandler('listening', 'submit', { ...scope, closedElsewhereRef: { current: true },
+    coreOperationRequest: () => assert.fail('must not submit after closedElsewhere') })();
 });
 
 test('actual Listening submit does not record/send anything when answers have not flushed', async () => {
   const h = harness(); let blocked = '';
   await actualHandler('listening', 'submit', {
-    attempt: h.attempt, phase: 'inprogress', setSubmitOpen() {}, setSubmitBlocked: value => { blocked = value; }, setPhase() {},
+    attempt: h.attempt, phase: 'inprogress', closedElsewhereRef: { current: false },
+    setSubmitOpen() {}, setSubmitBlocked: value => { blocked = value; }, setPhase() {},
     coordinatorRef: { current: { flush: async () => false } }, coreOperationRequest: () => assert.fail('must not send'),
   })();
   assert.ok(blocked);
@@ -205,7 +220,7 @@ for (const file of ['reading', 'listening']) {
   test(`actual ${file} start preserves path/body/access headers and retries the unacknowledged intent`, async () => {
     const h = harness(), calls = [];
     const scope = { params: { testId: 'test-1', classItem: 'class-1' }, test: { test_id: 'test-1' }, user: h.user,
-      resumeAvailable: false, setPhase() {}, setError() {}, coreOperationRequest: h.request,
+      resumeAvailable: false, setPhase() {}, setError() {}, stopSampleCheck() {}, coreOperationRequest: h.request,
       queryWithClassItem: (path, item) => `${path}?class_item=${item}`,
       withQuery: (path, entries) => path + '?' + new URLSearchParams(entries),
       READING_RENDERER_AFFINITY_PROTOCOL: { renderer_affinity_protocol: 'claim-v1' },
@@ -244,6 +259,7 @@ test('actual AuthProvider transitions clear account hints without erasing capabi
     inactiveOpenRef: { current: null }, setInactiveOpenAccount() {}, // FR-092 state (G07-T26)
     // EXAMROOM-0066 FR-035 (R162): the exam-room copy sweep runs on window.localStorage, absent here.
     lastSignedInAccountRef: { current: null }, clearForeignLocalCopies,
+    clearForeignLearnerV2Hints, clearLearnerV2Hints,
     clearLearnerTabDraftAccount: account => clearLearnerTabDraftAccount(account, browser),
     invalidateLearnerTabDraftOwner: () => invalidateLearnerTabDraftOwner(browser),
     setUser() {}, setStatus: value => states.push(value) });

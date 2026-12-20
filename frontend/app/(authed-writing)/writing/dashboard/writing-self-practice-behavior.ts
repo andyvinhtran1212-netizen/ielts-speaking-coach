@@ -7,6 +7,8 @@ import {
   selfPracticeQuotaBannerText,
 } from '@/lib/writing-self-practice-model.mjs';
 
+import { submitCreditNotice, type NoticeLink } from './writing-submit-credit-notice';
+
 export type SelfPracticeEligibility = NonNullable<ReturnType<typeof normalizeSelfPracticeEligibility>>;
 
 export type SelfPracticePasteEvent = {
@@ -17,11 +19,17 @@ export type SelfPracticePasteEvent = {
 export type SelfPracticeModalSession = {
   sessionId: string;
   promptId: string;
+  taskType?: string;
+  examOnly?: boolean;
   startedAtMs: number;
   elapsedBase: number;
   pasteEvents: SelfPracticePasteEvent[];
   pendingRequestId: string | null;
   pendingText: string | null;
+  lastOutlineCopy?: { text: string; kind: 'copy' | 'cut'; copiedAt: number; hasExternalPaste?: boolean } | null;
+  lastManagedOpen?: boolean;
+  outlineOpenTracked?: boolean;
+  outlineHasExternalPaste?: boolean;
   saveSeq?: number;
   saveQueue?: Promise<DraftSaveStatus> | null;
 };
@@ -50,7 +58,7 @@ export type SelfPracticeUiHooks = {
   countWords: (text: string) => number;
   statusCode: (err: any) => number | null | undefined;
   showSubmissionNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
-  showModalNotice: (kind: 'success' | 'warning' | 'error', text: string) => void;
+  showModalNotice: (kind: 'success' | 'warning' | 'error', text: string, links?: NoticeLink[]) => void;
   hideModalNotice: () => void;
   hideDraftSaveError: () => void;
   showDraftSaveError: (msg: string) => void;
@@ -59,6 +67,9 @@ export type SelfPracticeUiHooks = {
   closeModal: (ms: any) => void;
   reloadLists: (api: any, ms: any) => Promise<any>;
   onEligibilityChange?: (ms: any) => void;
+  resetOutlinePanel?: (ms?: any) => void;
+  syncOutlinePanel?: (ms: any, sp: SelfPracticeModalSession, isCurrent: () => boolean) => void;
+  clearOutlineOnSubmit?: (ms: any, sp: SelfPracticeModalSession) => void;
   taskLabels: Record<string, string>;
 };
 
@@ -213,6 +224,7 @@ export async function openSelfPracticeSession(
   if (staleTextarea) staleTextarea.value = '';
   hideModalNotice();
   hideDraftSaveError();
+  hooks.resetOutlinePanel?.(ms);
 
   const openGeneration = ++ms.openGeneration;
   const isCurrent = () => !ms.dead && ms.openGeneration === openGeneration;
@@ -237,11 +249,16 @@ export async function openSelfPracticeSession(
     const sp: SelfPracticeModalSession = {
       sessionId: String(session.session_id),
       promptId: String(session.prompt_id || promptId),
+      taskType,
+      examOnly: Boolean(prompt.exam_only),
       startedAtMs: Date.now(),
       elapsedBase: Number(session.elapsed_seconds || 0) || 0,
       pasteEvents: Array.isArray(session.paste_events) ? session.paste_events : [],
       pendingRequestId: null,
       pendingText: null,
+      lastOutlineCopy: null,
+      lastManagedOpen: false,
+      outlineOpenTracked: false,
     };
     ms.selfPractice = sp;
 
@@ -297,6 +314,7 @@ export async function openSelfPracticeSession(
     ms.workspaceReady = true;
     $('modal-loading')?.classList.add('hidden');
     $('modal-content')?.classList.remove('hidden');
+    hooks.syncOutlinePanel?.(ms, sp, isCurrent);
     updateModalWordCount();
     if (syncedElig) {
       const info = selfPracticeQuotaBannerText(syncedElig);
@@ -444,6 +462,7 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
   const finishSubmission = async (rec: any, noticeText?: string) => {
     sp.pendingRequestId = null;
     sp.pendingText = null;
+    hooks.clearOutlineOnSubmit?.(ms, sp);
     hideDraftSaveError();
     if (noticeText) {
       showSubmissionNotice('success', noticeText);
@@ -553,6 +572,15 @@ export async function submitSelfPracticeFromModal(ms: any, force: boolean, hooks
       }
       keepSubmitDisabled = !refreshed || refreshed.remaining <= 0;
       showModalNotice('warning', message);
+      return;
+    }
+    // D-324: out of credits / no entitlement are told apart by error_code, with a way forward.
+    // 409 stays with the reconcile branch below.
+    const credit = code === 409 ? null : submitCreditNotice(err, code);
+    if (credit) {
+      await saveSelfPracticeDraft(ms, hooks);
+      if (!isCurrent()) return;
+      showModalNotice('error', credit.text, credit.links);
       return;
     }
     if (code === 402 || code === 403 || code === 409) {

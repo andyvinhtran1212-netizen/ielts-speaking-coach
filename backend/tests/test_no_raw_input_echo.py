@@ -198,6 +198,7 @@ ALLOWED_B: dict[tuple[str, str, str], tuple[int, str]] = {
     ("routers/listening/admin_import.py", "admin_patch_listening_test_status", "names"): (1, DB_VALUE),
     ("routers/listening/admin_audit.py", "admin_upload_test_section_audio", "section_num"): (1, TYPED_PATH),
     ("routers/listening/dictation.py", "grade_and_save_dictation_attempt_sentence", "sentence_idx"): (1, TYPED_PATH),
+    ("routers/listening/dictation.py", "practice_dictation_attempt_sentence", "sentence_idx"): (1, TYPED_PATH),
     ("routers/questions.py", "generate_questions", "part"): (1, DB_VALUE),
     ("routers/questions.py", "save_custom_questions", "part"): (1, DB_VALUE),
     ("routers/reading_student.py", "_throttle_share_start", "str(retry_after)"): (1, SERVER_NUMBER),

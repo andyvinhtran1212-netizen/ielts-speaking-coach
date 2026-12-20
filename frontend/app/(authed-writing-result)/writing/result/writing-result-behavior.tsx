@@ -12,6 +12,7 @@ import {
   classifyWritingResult,
   countWritingWords,
   formatWritingDate,
+  regradeRequestCopy,
   regradeStatusText,
   selectWritingResultView,
   selectWritingTips,
@@ -24,7 +25,9 @@ import { pendingProgress } from '@/lib/result-pending-model.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 
 import { WritingTopFixes } from './writing-top-fixes';
+import { useClassReviewNextStep } from '@/lib/class-review-next';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { createWritingAdmissionController, shouldUseWritingAdmission } from '@/lib/writing-admission.mjs';
 
 // The shared result frame (RESULTSHEET-0065 T20) loads only for `learner_v2`:
 // flag off never requests these chunks or their CSS.
@@ -68,6 +71,18 @@ function isEmpty(value: unknown) {
     || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0);
 }
 
+// Item 287: no "Điều cần nhớ" heading over two empty lists.
+function takeawayListEmpty(list: unknown) {
+  return list == null || (Array.isArray(list) ? list.length === 0 : typeof list === 'string' && !list.trim());
+}
+
+function takeawaysEmpty(value: unknown) {
+  if (isEmpty(value)) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return takeawayListEmpty(record.strengths) && takeawayListEmpty(record.areasForImprovement);
+}
+
 function ChevronLeft() {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
@@ -85,8 +100,12 @@ function ActionIcon({ kind }: { kind: 'download' | 'print' | 'regrade' }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">{path}</svg>;
 }
 
-function BackLink({ className = 'btn-link', children = 'Quay lại' }: { className?: string; children?: ReactNode }) {
-  return <a href="/writing/dashboard" className={className}><ChevronLeft />{children}</a>;
+function BackLink({
+  className = 'btn-link',
+  children = 'Quay lại',
+  href = '/writing/dashboard',
+}: { className?: string; children?: ReactNode; href?: string }) {
+  return <a href={href} className={className}><ChevronLeft />{children}</a>;
 }
 
 export function WritingResultLoading() {
@@ -102,7 +121,7 @@ export function WritingResultLoading() {
   );
 }
 
-function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+function ErrorState({ message, onRetry, fromMyClass = false }: { message: string; onRetry: () => void; fromMyClass?: boolean }) {
   return (
     <div id="state-error" className="state-block" role="alert">
       <div className="icon icon-error" aria-hidden="true">⚠</div>
@@ -112,13 +131,15 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
         <button type="button" className="btn-link" onClick={onRetry}>Thử lại</button>
         <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
         <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
-        <BackLink />
+        <BackLink href={fromMyClass ? '/course/assigned' : '/writing/dashboard'}>
+          {fromMyClass ? 'Lớp học của tôi' : 'Quay lại'}
+        </BackLink>
       </div>
     </div>
   );
 }
 
-function PendingState({ essay }: { essay: any }) {
+function PendingState({ essay, fromMyClass = false }: { essay: any; fromMyClass?: boolean }) {
   const instructor = String(essay?.grading_tier || 'standard').toLowerCase() === 'instructor';
   return (
     <div id="state-not-delivered" className="state-block" role="status">
@@ -129,7 +150,9 @@ function PendingState({ essay }: { essay: any }) {
         : 'Giáo viên đang xem lại feedback. Bạn sẽ thấy kết quả khi bài được duyệt xong.'}</p>
       {instructor ? <p id="not-delivered-meta" className="not-delivered-meta">Đã nộp: {formatWritingDate(essay?.created_at)}</p> : null}
       <div className="state-actions">
-        <BackLink />
+        <BackLink href={fromMyClass ? '/course/assigned' : '/writing/dashboard'}>
+          {fromMyClass ? 'Lớp học của tôi' : 'Quay lại'}
+        </BackLink>
         <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
         <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
       </div>
@@ -137,14 +160,16 @@ function PendingState({ essay }: { essay: any }) {
   );
 }
 
-function FlaggedState({ essay }: { essay: any }) {
+function FlaggedState({ essay, fromMyClass = false }: { essay: any; fromMyClass?: boolean }) {
   return (
     <div id="state-flagged" className="state-block" role="alert">
       <div className="icon icon-flagged" aria-hidden="true">⚑</div>
       <h2>Bài viết bị đánh dấu cần xem xét</h2>
       <p id="flagged-message">{essay?.error_message || 'Bài viết bị đánh dấu cần giáo viên xem xét.'}</p>
       <div className="state-actions">
-        <BackLink />
+        <BackLink href={fromMyClass ? '/course/assigned' : '/writing/dashboard'}>
+          {fromMyClass ? 'Lớp học của tôi' : 'Quay lại'}
+        </BackLink>
         <a href="/writing/dashboard?tab=prompt-bank" className="btn-link">Xem Kho đề</a>
         <a href="/library/writing-samples" className="btn-link">Xem bài mẫu</a>
       </div>
@@ -188,8 +213,21 @@ function TabPanel({ active, panel, children }: { active: boolean; panel: TabKey;
   );
 }
 
-function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, { kind: 'ready' }>; essayId: string; v2: boolean }) {
+function WritingResultReady({
+  view,
+  essayId,
+  v2,
+  fromMyClass = false,
+  accountKey = '',
+}: {
+  view: Extract<ResultView, { kind: 'ready' }>;
+  essayId: string;
+  v2: boolean;
+  fromMyClass?: boolean;
+  accountKey?: string;
+}) {
   const { essay, feedback, feedbackJson: fj, instructorNote } = view;
+  const regradeCopy = regradeRequestCopy(essay);
   const [tab, setTab] = useState<TabKey>('tongquan');
   const [regradeRequest, setRegradeRequest] = useState<any>(undefined);
   const [regradeModal, setRegradeModal] = useState(false);
@@ -200,8 +238,15 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
   const [selectedTip, setSelectedTip] = useState<Tip | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
+  const [openingNextWriting, setOpeningNextWriting] = useState(false);
+  const [writingNextError, setWritingNextError] = useState('');
   const essayRef = useRef<HTMLPreElement>(null);
   const regradeSendingRef = useRef(false);
+  const writingNextOpeningRef = useRef(false);
+  const admissionCtrlRef = useRef<ReturnType<typeof createWritingAdmissionController> | null>(null);
+  const aliveRef = useRef(true);
+  const ownerRef = useRef(accountKey);
+  ownerRef.current = accountKey;
   const regradeDialogRef = useRef<HTMLDivElement>(null);
   const regradeReasonRef = useRef<HTMLTextAreaElement>(null);
   const tipDialogRef = useRef<HTMLDivElement>(null);
@@ -212,20 +257,25 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
 
   useDialogFocus({ open: regradeModal, busy: regradeSending, onClose: () => setRegradeModal(false), dialogRef: regradeDialogRef, initialFocusRef: regradeReasonRef });
   useDialogFocus({ open: Boolean(selectedTip), onClose: () => setSelectedTip(null), dialogRef: tipDialogRef, initialFocusRef: tipCloseRef });
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      admissionCtrlRef.current?.dispose();
+      admissionCtrlRef.current = null;
+    };
+  }, [accountKey]);
 
   const sectionValue = (sectionKey: string) => {
     const dataKey = (window as any).WritingRenderers?.SECTION_KEYS?.[sectionKey];
     return dataKey ? fj[dataKey] : undefined;
   };
-  const shouldHide = (sectionKey: string, value: unknown) => {
-    if (sectionKey === 'ai-content') {
-      const hasAIContent = window.WritingRenderers?.hasAIContent;
-      return hasAIContent ? !hasAIContent(value) : isEmpty(value);
-    }
-    return (sectionKey === 'criteria' && hideScores)
-      || (sectionKey === 'counterargument' && isEmpty(value))
-      || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value));
-  };
+  const shouldHide = (sectionKey: string, value: unknown) => (
+    (sectionKey === 'criteria' && hideScores)
+    || (sectionKey === 'counterargument' && isEmpty(value))
+    || (OPTIONAL_SECTIONS.has(sectionKey) && isEmpty(value))
+    || (sectionKey === 'key-takeaways' && takeawaysEmpty(value))
+  );
 
   useEffect(() => {
     const el = essayRef.current;
@@ -351,13 +401,121 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
   };
 
   const retryHref = selfPracticeRetryHref(essay);
+  const showClassNext = Boolean(fromMyClass && !v2 && accountKey);
+  const classNext = useClassReviewNextStep({
+    enabled: showClassNext,
+    // `class-review-next.ts` (A1) narrows skill to listening|reading at type level;
+    // at runtime `resultExits` prioritizes `skill === 'writing'` identically.
+    skill: 'writing' as 'listening' | 'reading',
+    attemptId: essayId,
+    classItemId: null,
+    backHref: '/course/assigned',
+    ownerKey: accountKey,
+  });
+  const hasClassNext = Boolean(showClassNext && classNext.status === 'ready' && classNext.nextExit && classNext.row);
+  const nextError = writingNextError || classNext.openError;
+  const openingNext = openingNextWriting || classNext.opening;
+  const handleOpenNextAssignment = async () => {
+    const row = classNext.row as ({ assignment?: { id?: string; skill?: string }; itemId?: string } | null);
+    if (!row) return;
+    if (row.assignment?.skill === 'writing') {
+      const nextAssignmentId = row.assignment.id || row.itemId;
+      if (nextAssignmentId) {
+        if (writingNextOpeningRef.current) return;
+        const expectedOwner = ownerRef.current;
+        writingNextOpeningRef.current = true;
+        setOpeningNextWriting(true);
+        setWritingNextError('');
+        try {
+          const admission = shouldUseWritingAdmission({
+            enabled: (window as any).__AVER_RUNTIME_CONFIG__?.writingAdmissionEnabled === true,
+            getStorage: () => window.sessionStorage,
+            accountId: expectedOwner,
+            assignmentId: nextAssignmentId,
+          });
+          if (!admission) {
+            window.location.assign(`/writing/dashboard?assignment_id=${encodeURIComponent(nextAssignmentId)}`);
+            return;
+          }
+          const identity = async () => {
+            const getSupabase = (window as any).getSupabase;
+            if (typeof getSupabase !== 'function') {
+              if (!aliveRef.current || ownerRef.current !== expectedOwner) {
+                throw new Error('Phiên đăng nhập đã thay đổi.');
+              }
+              return { user: { id: expectedOwner }, access_token: null as string | null };
+            }
+            const result = await getSupabase().auth.getSession();
+            const session = result?.data?.session;
+            if (result?.error || !session?.user?.id || !aliveRef.current || session.user.id !== expectedOwner) {
+              throw new Error('Phiên đăng nhập đã thay đổi.');
+            }
+            return { user: { id: session.user.id }, access_token: (session.access_token as string | null) ?? null };
+          };
+          const api = (window as any).api;
+          if (!api?.getWith || !api?.postWith) {
+            throw new Error('Chưa sẵn sàng kết nối. Vui lòng thử lại.');
+          }
+          const sessionForAffinity = await identity();
+          const affinityHeaders = sessionForAffinity.access_token
+            ? { Authorization: `Bearer ${sessionForAffinity.access_token}` }
+            : undefined;
+          const claim = await api.postWith(
+            `/api/writing/my-assignments/${encodeURIComponent(nextAssignmentId)}/renderer-affinity`,
+            { renderer_affinity: 'next' },
+            affinityHeaders,
+            { noRedirect: true },
+          );
+          if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
+          if (claim?.renderer_affinity !== 'next') {
+            throw Object.assign(
+              new Error('Phiên làm bài không thuộc trình soạn hiện tại. Mã yêu cầu được giữ; chưa chuyển sang cách bắt đầu khác.'),
+              { writingAdmission: true },
+            );
+          }
+          admissionCtrlRef.current?.dispose();
+          const controller = createWritingAdmissionController({
+            getAccountId: async () => (await identity()).user.id,
+            getStorage: () => window.sessionStorage,
+            request: async (method: string, path: string, body: unknown, accountId: string, signal: AbortSignal) => {
+              const session = await identity();
+              if (session.user.id !== accountId || signal.aborted) {
+                throw new Error('Phiên đăng nhập đã thay đổi.');
+              }
+              const headers = session.access_token
+                ? { Authorization: `Bearer ${session.access_token}` }
+                : undefined;
+              return method === 'GET'
+                ? api.getWith(path, headers, { signal, noRedirect: true })
+                : api.postWith(path, body, headers, { signal, noRedirect: true });
+            },
+          });
+          admissionCtrlRef.current = controller;
+          await controller.enter(expectedOwner, nextAssignmentId, { allowCreate: true });
+          if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
+          window.location.assign(`/writing/dashboard?assignment_id=${encodeURIComponent(nextAssignmentId)}`);
+        } catch (caught) {
+          if (!aliveRef.current || ownerRef.current !== expectedOwner) return;
+          const msg = caught instanceof Error ? caught.message : String(caught || '');
+          setWritingNextError(msg || 'Không mở được bài tiếp theo: vui lòng quay về Lớp học của tôi.');
+        } finally {
+          writingNextOpeningRef.current = false;
+          if (aliveRef.current) setOpeningNextWriting(false);
+        }
+        return;
+      }
+    }
+    void classNext.openNext();
+  };
 
   return (
     <>
       <div id="state-ready">
         <header className="result-header">
           <div className="header-left">
-            <BackLink className="back-link">Bài viết của tôi</BackLink>
+            <BackLink className="back-link" href={fromMyClass ? '/course/assigned' : '/writing/dashboard'}>
+              {fromMyClass ? 'Lớp học của tôi' : 'Bài viết của tôi'}
+            </BackLink>
             <p className="eyebrow" style={{ margin: 0 }}>Writing</p>
             <div className="essay-meta">
               <h1 id="prompt-title">{essay.prompt_text || '—'}</h1>
@@ -383,10 +541,11 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
             {downloadError ? <span id="download-error" className="download-error" role="alert">{downloadError}</span> : null}
             <button id="btn-print" className="btn-icon" title="In bài viết" onClick={() => window.print()}><ActionIcon kind="print" /> In</button>
             {regradeRequest === null ? (
-              <button id="btn-regrade-request" className="btn-icon" title="Yêu cầu giáo viên chấm lại bài này" onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
-                <ActionIcon kind="regrade" /> Yêu cầu chấm lại
+              <button id="btn-regrade-request" className="btn-icon" title={regradeCopy.buttonTitle} onClick={() => { setRegradeError(''); setRegradeModal(true); }}>
+                <ActionIcon kind="regrade" /> {regradeCopy.button}
               </button>
             ) : null}
+            {regradeRequest === null && regradeCopy.note ? <span id="regrade-online-note" className="regrade-status">{regradeCopy.note}</span> : null}
             {regradeStatusText(regradeRequest) ? <span id="regrade-status" className="regrade-status">{regradeStatusText(regradeRequest)}</span> : null}
           </div>
         </header>
@@ -418,14 +577,14 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
                 ))}
               </nav>
               <TabPanel active={tab === 'tongquan'} panel="tongquan">
-                {section('key-takeaways', '🎓 Key Takeaways')}{section('overview', '📊 Tổng quan')}{section('criteria', '🎯 4 tiêu chí IELTS')}{section('trajectory', '📈 Diễn biến band')}
+                {section('key-takeaways', '🎓 Điều cần nhớ')}{section('overview', '📊 Tổng quan')}{section('criteria', '🎯 4 tiêu chí IELTS')}{section('trajectory', '📈 Diễn biến band')}
               </TabPanel>
               <TabPanel active={tab === 'loi'} panel="loi">{section('mistakes', '❌ Lỗi cần sửa')}{section('recurring', '🔁 Lỗi lặp lại')}</TabPanel>
               <TabPanel active={tab === 'nangcao'} panel="nangcao">
-                {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Coherence')}{section('idea-development', '💡 Idea Development')}{section('counterargument', '⚖ Counterargument')}
+                {section('lexical', '📚 Từ vựng')}{section('sentence-structure', '🏗 Cấu trúc câu')}{section('coherence', '🧩 Mạch lạc')}{section('idea-development', '💡 Phát triển ý')}{section('counterargument', '⚖ Phản biện')}
               </TabPanel>
-              <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}{section('ai-content', '🤖 AI Detection')}</TabPanel>
-              {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Note từ giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
+              <TabPanel active={tab === 'baimau'} panel="baimau">{section('improved', '✨ Bài cải thiện (Band 8.0+)')}</TabPanel>
+              {hasInstructorNote ? <TabPanel active={tab === 'note'} panel="note"><section id="section-instructor-note" className="grade-section"><header className="section-header"><h2>💬 Ghi chú của giáo viên</h2></header><div className="section-content" dangerouslySetInnerHTML={{ __html: instructorHtml }} /></section></TabPanel> : null}
             </div>
             <aside className="essay-column" aria-label="Bài viết đã nộp">
               <section className="essay-section" id={v2 ? 'annotations' : undefined}>
@@ -438,11 +597,35 @@ function WritingResultReady({ view, essayId, v2 }: { view: Extract<ResultView, {
             </aside>
           </div>
           {v2 ? <NextStepsV2 hasAnnotations={Array.isArray(fj.mistakeAnalysis) && fj.mistakeAnalysis.length > 0} essay={essay} /> : null}
+          {showClassNext ? (
+            <section id="wr-class-next" className="wr-class-next" aria-labelledby="wr-class-next-title">
+              <h2 id="wr-class-next-title" className="wr-class-next__title">Làm gì tiếp</h2>
+              {nextError ? <p className="wr-class-next__error" role="status">{nextError}</p> : null}
+              <div className="wr-class-next__actions">
+                {hasClassNext ? (
+                  <button
+                    type="button"
+                    className="btn-icon btn-icon--primary wr-class-next__btn"
+                    disabled={openingNext}
+                    onClick={() => { void handleOpenNextAssignment(); }}
+                  >
+                    {openingNext ? 'Đang mở…' : `Bài giao tiếp theo: ${classNext.nextExit!.detail || ''}`}
+                  </button>
+                ) : null}
+                <a
+                  href="/course/assigned"
+                  className={hasClassNext ? 'btn-icon wr-class-next__back' : 'btn-icon btn-icon--primary wr-class-next__back'}
+                >
+                  ← Lớp học của tôi
+                </a>
+              </div>
+            </section>
+          ) : null}
         </main>
         {tips.length ? <section id="tips-reco" className="tips-reco"><header className="section-header"><h2>💡 Mẹo viết liên quan</h2></header><div id="tips-reco-list" className="tips-reco__list">{tips.map((tip) => <button type="button" className="tips-reco__card" data-tip-id={tip.id} key={tip.id} onClick={() => setSelectedTip(tip)}><span className="tips-reco__card-title">{tip.title || '(Mẹo viết)'}</span><span className="tips-reco__card-preview">{writingTipPreview(tip.body_markdown)}</span></button>)}</div></section> : null}
       </div>
 
-      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để giáo viên xem lại (50–500 ký tự).</p><p className="wr-modal__hint">Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày. Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi giáo viên chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi giáo viên chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
+      {regradeModal ? <div id="regrade-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="regrade-modal-title"><div id="regrade-modal-backdrop" className="wr-modal__backdrop" onClick={() => { if (!regradeSending) setRegradeModal(false); }} /><div ref={regradeDialogRef} className="wr-modal__panel" tabIndex={-1}><h2 id="regrade-modal-title" className="wr-modal__title">Yêu cầu chấm lại</h2><p className="wr-modal__hint">Có gì chưa hài lòng với bài chấm? Bạn nêu rõ lý do để {regradeCopy.reviewer} xem lại (50–500 ký tự).</p><p className="wr-modal__hint">{regradeCopy.online ? 'Aver sẽ phản hồi thắc mắc của bạn trong 3 ngày. Nếu cần chấm lại, Aver sẽ thông báo bước tiếp theo.' : 'Giáo viên sẽ xem lại yêu cầu — có thể chấm lại bằng AI hoặc chấm tay, thường trong vài ngày.'} Sau khi chấm lại, band có thể <strong>tăng, giữ nguyên, hoặc giảm</strong>.</p><p id="regrade-hide-warning" className="wr-modal__hint" role="note">Lưu ý: Khi {regradeCopy.reviewer} chấp nhận chấm lại, <strong>phiếu kết quả hiện tại sẽ tạm ẩn</strong> cho tới khi {regradeCopy.reviewer} chấm xong và trả bài mới.</p><textarea ref={regradeReasonRef} id="regrade-reason" className="wr-modal__textarea" rows={5} maxLength={500} placeholder="VD: Tôi nghĩ phần Task Response chưa được đánh giá đúng vì…" value={reason} onChange={(event) => setReason(event.target.value)} /><div className="wr-modal__meta"><span id="regrade-count">{reason.length}</span> / 500 · tối thiểu 50</div>{regradeError ? <div id="regrade-error" className="wr-modal__error">{regradeError}</div> : null}<div className="wr-modal__actions"><button id="regrade-cancel" type="button" className="btn-icon" disabled={regradeSending} onClick={() => setRegradeModal(false)}>Hủy</button><button id="regrade-submit" type="button" className="btn-icon btn-icon--primary" disabled={reason.trim().length < 50 || regradeSending} onClick={submitRegrade}>Gửi yêu cầu</button></div></div></div> : null}
       {selectedTip ? <div id="tip-reco-modal" className="wr-modal" role="dialog" aria-modal="true" aria-labelledby="tip-reco-title"><div id="tip-reco-backdrop" className="wr-modal__backdrop" onClick={() => setSelectedTip(null)} /><div ref={tipDialogRef} className="wr-modal__panel wr-modal__panel--wide" tabIndex={-1}><button ref={tipCloseRef} id="tip-reco-close" type="button" className="wr-modal__close" aria-label="Đóng" onClick={() => setSelectedTip(null)}>✕</button><h2 id="tip-reco-title" className="wr-modal__title">{selectedTip.title || ''}</h2><div id="tip-reco-body" className="md-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedTip.body_markdown || '') }} /></div></div> : null}
     </>
   );
@@ -455,6 +638,7 @@ export function WritingResultBehavior() {
   const v2 = learnerV2State === 'on' && Boolean(learnerV2Account);
   const params = useSearchParams();
   const essayId = params?.get('essay_id') || params?.get('id') || '';
+  const fromMyClass = params?.get('from') === 'my-class';
   const { status, user } = useAuth();
   const [resultState, setResultState] = useState<KeyedResultView>({
     key: '', value: { kind: 'loading' },
@@ -519,14 +703,14 @@ export function WritingResultBehavior() {
   // or after sign-out. The redirect effect handles navigation; this guard
   // closes the render-time privacy gap before that effect runs.
   if (!accountKey || view.kind === 'loading') return <WritingResultLoading />;
-  if (view.kind === 'error') return <ErrorState message={view.message} onRetry={() => setRetryNonce((current) => current + 1)} />;
-  if (view.kind === 'flagged') return <FlaggedState essay={view.essay} />;
+  if (view.kind === 'error') return <ErrorState message={view.message} onRetry={() => setRetryNonce((current) => current + 1)} fromMyClass={fromMyClass} />;
+  if (view.kind === 'flagged') return <FlaggedState essay={view.essay} fromMyClass={fromMyClass} />;
   if (view.kind === 'not-delivered') // The progress panel only for a status it can draw (pending, grading, graded,
   // reviewed). Anything else (a delivered essay whose feedback read failed, a
   // failed grading) keeps the legacy card, so the learner always sees a status
   // and a way back.
   return v2 && pendingProgress({ status: view.essay?.status, reviewMode: view.essay?.review_mode })
     ? <PendingV2 essay={view.essay} />
-    : <PendingState essay={view.essay} />;
-  return <WritingResultReady view={view} essayId={essayId} v2={v2} />;
+    : <PendingState essay={view.essay} fromMyClass={fromMyClass} />;
+  return <WritingResultReady view={view} essayId={essayId} v2={v2} fromMyClass={fromMyClass} accountKey={accountKey} />;
 }

@@ -55,29 +55,34 @@ export function normalizeAssignmentsPayload(value) {
         late: count(rawProgress.late),
         missing: count(rawProgress.missing),
         no_account: count(rawProgress.no_account),
+        left: count(rawProgress.left),
       },
     };
   }).filter(Boolean);
   return {
     assignments,
     reconcile_failed: payload.reconcile_failed === true,
+    degraded: Array.isArray(payload.degraded) ? payload.degraded.map(text).filter(Boolean) : [],
   };
+}
+
+export function isOverdueAssignment(row, nowValue = Date.now()) {
+  if (!row || row.status === 'archived') return false;
+  const at = row.due_at ? Date.parse(row.due_at) : Number.NaN;
+  return Number.isFinite(at) && at < nowValue;
 }
 
 export function assignmentSummary(assignments, nowValue = Date.now()) {
   const rows = Array.isArray(assignments) ? assignments : [];
   const dueSoon = nowValue + 48 * 60 * 60 * 1000;
-  const isOverdue = (row) => {
-    const at = row?.due_at ? Date.parse(row.due_at) : Number.NaN;
-    return row?.status !== 'archived' && Number.isFinite(at) && at < nowValue;
-  };
   const isSoon = (row) => {
     const at = row?.due_at ? Date.parse(row.due_at) : Number.NaN;
     return row?.status !== 'archived' && Number.isFinite(at) && at >= nowValue && at <= dueSoon;
   };
   return {
-    open: rows.filter((row) => row.status !== 'archived' && !isOverdue(row)).length,
+    open: rows.filter((row) => row.status !== 'archived' && !isOverdueAssignment(row, nowValue)).length,
     dueSoon: rows.filter(isSoon).length,
+    overdue: rows.filter((row) => isOverdueAssignment(row, nowValue)).length,
     closed: rows.filter((row) => row.status === 'archived').length,
   };
 }
@@ -88,10 +93,11 @@ export function selectAssignments(assignments, filters = {}, nowValue = Date.now
   const soon = nowValue + 48 * 60 * 60 * 1000;
   return (Array.isArray(assignments) ? assignments : []).filter((row) => {
     const at = row.due_at ? Date.parse(row.due_at) : Number.NaN;
-    const overdue = row.status !== 'archived' && Number.isFinite(at) && at < nowValue;
+    const overdue = isOverdueAssignment(row, nowValue);
     const dueSoon = row.status !== 'archived' && Number.isFinite(at) && at >= nowValue && at <= soon;
     if (status === 'open' && (row.status === 'archived' || overdue)) return false;
     if (status === 'due-soon' && !dueSoon) return false;
+    if (status === 'overdue' && !overdue) return false;
     if (status === 'archived' && row.status !== 'archived') return false;
     const cfg = object(row.content_config);
     const haystack = fold(`${row.title} ${row.skill} ${text(cfg.topic)} ${text(cfg.test_title)} ${text(cfg.lesson_id)}`);
@@ -337,4 +343,29 @@ export function normalizeActionLog(value) {
     has_more: payload.has_more === true,
     next_before: nullableText(payload.next_before),
   };
+}
+
+/**
+ * Build a whole-class copy-give payload for another cohort from the last
+ * submitted assignment body, forcing `student_ids: null` (never omitting or
+ * adding `recipient_scope`) and regenerating `give_request_id` only when the
+ * original payload carried one.
+ *
+ * @param {Record<string, any>} body
+ * @param {string} requestId
+ * @returns {Record<string, any>}
+ */
+export function buildOtherClassGive(body, requestId) {
+  const src = object(body);
+  /** @type {Record<string, any>} */
+  const next = {};
+  for (const [key, val] of Object.entries(src)) {
+    if (key === 'recipient_scope' || key === 'give_request_id') continue;
+    next[key] = Array.isArray(val) ? [...val] : val;
+  }
+  next.student_ids = null;
+  if (typeof src.give_request_id === 'string' && src.give_request_id.trim()) {
+    next.give_request_id = requestId;
+  }
+  return next;
 }

@@ -1,3 +1,5 @@
+import { countWords } from './writing-word-count.mjs';
+
 export const WRITING_TASK_LABELS = Object.freeze({
   task1_academic: 'Task 1 (Academic)',
   task1_general: 'Task 1 (General)',
@@ -14,8 +16,7 @@ export function formatWritingDate(value) {
 }
 
 export function countWritingWords(value) {
-  const text = String(value || '').trim();
-  return text ? text.split(/\s+/).length : 0;
+  return countWords(typeof value === 'string' ? value : value == null ? '' : String(value));
 }
 
 export function classifyWritingResult(payload) {
@@ -203,6 +204,36 @@ export function writingTipPreview(markdown, limit = 110) {
     .replace(/\s+/g, ' ')
     .trim();
   return text.length > limit ? `${text.slice(0, limit).trim()}…` : text;
+}
+
+// WR-REGRADE-ONLINE-COPY-1 (D-336 P5 a): an online buyer's essay asks Aver,
+// not a teacher, and is answered within 3 calendar days. "Online" = the essay
+// carries a review_mode ('ai_instant' / 'teacher_review'; the class flow
+// stores null) or its credit came from an online course. Class or unknown
+// essays keep the teacher copy. "3 ngày" must change if the internal regrade
+// alert (`regrade_hours`) is ever set above 72 hours.
+export function isOnlineWritingEssay(essay) {
+  const mode = essay?.review_mode;
+  return (typeof mode === 'string' && mode !== '') || essay?.credit_source === 'online';
+}
+
+export function regradeRequestCopy(essay) {
+  if (isOnlineWritingEssay(essay)) {
+    return {
+      online: true,
+      button: 'Gửi thắc mắc về điểm cho Aver',
+      buttonTitle: 'Gửi thắc mắc về điểm của bài này cho Aver',
+      note: 'Trả lời trong 3 ngày · Mỗi bài được gửi 1 lần',
+      reviewer: 'Aver',
+    };
+  }
+  return {
+    online: false,
+    button: 'Yêu cầu chấm lại',
+    buttonTitle: 'Yêu cầu giáo viên chấm lại bài này',
+    note: null,
+    reviewer: 'giáo viên',
+  };
 }
 
 export function regradeStatusText(request) {

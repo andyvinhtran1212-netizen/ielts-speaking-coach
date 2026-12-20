@@ -11,6 +11,7 @@ import { ContactForm } from '@/components/contact/contact-form';
 import { Button } from '@/components/ui/button';
 import { TextField } from '@/components/ui/text-field';
 import { liveHref } from '@/components/ui/shell/learner-sections';
+import { errorReportPrefill } from '@/lib/contact-model.mjs';
 import { HELP_GROUPS, type HelpItem } from '@/lib/help-faq.mjs';
 import { filterHelp } from '@/lib/help-search-model.mjs';
 
@@ -37,13 +38,28 @@ function Answer({ item, open, onToggle }: { item: HelpItem; open: boolean; onTog
   );
 }
 
-export function HelpPage() {
+export function HelpPage({
+  fallbackEmail,
+  fallbackEmailPromise,
+}: {
+  fallbackEmail?: string;
+  fallbackEmailPromise?: Promise<string>;
+} = {}) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [prefill, setPrefill] = useState<{ body: string; seq: number }>({ body: '', seq: 0 });
+  const [errorPrefill, setErrorPrefill] = useState<{ body: string; topic: 'other' } | null>(null);
   const contactRef = useRef<HTMLElement>(null);
   const statusId = useId();
   const contactHref = liveHref({ href: '/contact', today: null });
+
+  // Read error-report ref/from once on mount without useSearchParams.
+  useEffect(() => {
+    const parsed = errorReportPrefill(window.location.search);
+    if (!parsed) return;
+    setErrorPrefill(parsed);
+    contactRef.current?.scrollIntoView?.({ block: 'start' });
+  }, []);
 
   // A shared address (`/help#<id>`) opens that answer and scrolls to it.
   useEffect(() => {
@@ -116,7 +132,14 @@ export function HelpPage() {
 
         <aside className={styles.aside}>
           <section ref={contactRef} className={styles.asideBlock} aria-labelledby="contact-form-title">
-            <ContactForm headingLevel={3} prefillBody={prefill.body} prefillSignal={prefill.seq} />
+            <ContactForm
+              headingLevel={3}
+              prefillBody={prefill.body}
+              prefillSignal={prefill.seq}
+              errorPrefill={errorPrefill}
+              fallbackEmail={fallbackEmail}
+              fallbackEmailPromise={fallbackEmailPromise}
+            />
           </section>
           <section className={styles.asideBlock} aria-labelledby="h-contact">
             <h3 id="h-contact" className={styles.asideTitle}>Liên hệ trực tiếp</h3>

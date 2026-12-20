@@ -79,20 +79,22 @@ it.each([
   },
 );
 
-it.each([0, 1, '1', '42'])('shows the saved integer estimate %j as a percentage', async (likelihood) => {
-  mount(payload({ ...FEEDBACK_JSON, aiContentAnalysis: { likelihood, explanation: '' } }));
+it.each([0, 1, '1', '42'])('hides the learner AI section even when a saved integer estimate %j is present', async (likelihood) => {
+  mount(payload({ ...FEEDBACK_JSON, improvedEssay: 'Sample rewrite.', aiContentAnalysis: { likelihood, explanation: 'Should stay hidden' } }));
   await openSampleTab();
-  const ai = within(document.getElementById('section-ai-content')!);
-  expect(ai.getByText(`${likelihood}%`)).toBeTruthy();
-  expect(ai.queryByText('100%')).toBeNull();
+  expect(screen.getByText('Sample rewrite.')).toBeTruthy();
+  expect(document.getElementById('section-ai-content')).toBeNull();
+  expect(screen.queryByText(/AI Detection|Xác suất AI/i)).toBeNull();
+  expect(screen.queryByText(`${likelihood}%`)).toBeNull();
+  expect(screen.queryByText('Should stay hidden')).toBeNull();
 });
 
-it('never fabricates a percentage from a legacy AI explanation without an estimate', async () => {
-  mount(payload({ ...FEEDBACK_JSON, aiContentAnalysis: { explanation: 'Legacy explanation' } }));
+it('hides the learner AI section even when a legacy AI explanation is present', async () => {
+  mount(payload({ ...FEEDBACK_JSON, improvedEssay: 'Sample rewrite.', aiContentAnalysis: { explanation: 'Legacy explanation' } }));
   await openSampleTab();
-  const ai = within(document.getElementById('section-ai-content')!);
-  expect(ai.getByText('Legacy explanation')).toBeTruthy();
-  expect(ai.queryByText(/%/)).toBeNull();
+  expect(screen.getByText('Sample rewrite.')).toBeTruthy();
+  expect(document.getElementById('section-ai-content')).toBeNull();
+  expect(screen.queryByText('Legacy explanation')).toBeNull();
 });
 
 it('renders only verified mistake fixes as a labelled ordered list between the intro and the tabs, without areasForImprovement', async () => {
@@ -187,4 +189,52 @@ it('still renders the block when the instructor hides band scores, without any b
   const block = await screen.findByRole('region', { name: '2 việc cần sửa trước' });
   expect(document.querySelector('#band-display')).toBeNull();
   expect(block.textContent).not.toMatch(/band|\d\.\d/i);
+});
+
+it('renders localized Vietnamese section headings including instructor note while preserving section ids', async () => {
+  const base = payload({
+    ...FEEDBACK_JSON,
+    coherenceAnalysis: [{ location: 'Body 1', issue: 'Thiếu liên kết', explanation: 'Cần từ nối', suggestion: 'Dùng Furthermore' }],
+    ideaDevelopmentAnalysis: [{ paragraph: 'Body 1', originalIdea: 'Lập luận ngắn', development: 'Thêm ví dụ cụ thể' }],
+    counterargumentAnalysis: { present: true, evaluation: 'Có nêu phản biện', suggestion: 'Mở rộng thêm' },
+  });
+  mount({ ...base, instructor_note: 'Bài viết mạch lạc, cần giữ lập trường rõ hơn.' });
+
+  expect(await screen.findByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeTruthy();
+  expect(document.getElementById('section-key-takeaways')?.textContent).toContain('Điều cần nhớ');
+
+  fireEvent.click(screen.getByRole('tab', { name: /Phân tích sâu/ }));
+  expect(screen.getByRole('heading', { name: '🧩 Mạch lạc' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '💡 Phát triển ý' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: '⚖ Phản biện' })).toBeTruthy();
+  expect(document.getElementById('section-coherence')).toBeTruthy();
+  expect(document.getElementById('section-idea-development')).toBeTruthy();
+  expect(document.getElementById('section-counterargument')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('tab', { name: /Giáo viên/ }));
+  expect(screen.getByRole('heading', { name: '💬 Ghi chú của giáo viên' })).toBeTruthy();
+  expect(document.getElementById('section-instructor-note')?.textContent).toContain('Bài viết mạch lạc');
+
+  expect(screen.queryByText(/Key Takeaways|Idea Development|Counterargument|Note từ giáo viên/)).toBeNull();
+});
+
+// Item 287 (WR-GRADE-TAKEAWAYS-LINES-1): no heading over two empty lists.
+it.each([
+  { strengths: [], areasForImprovement: [] },
+  { strengths: [] },
+  {},
+  null,
+])('hides the Key takeaways section when both lists are empty (%j)', async (keyTakeaways) => {
+  mount(payload({ ...FEEDBACK_JSON, keyTakeaways }));
+  expect(await screen.findByRole('heading', { name: '📊 Tổng quan' })).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeNull();
+  expect(document.getElementById('section-key-takeaways')).toBeNull();
+});
+
+it.each([
+  { strengths: ['Good'], areasForImprovement: [] },
+  { strengths: [], areasForImprovement: ['Phát triển ý rõ hơn'] },
+])('keeps the Key takeaways section when one list has an item (%j)', async (keyTakeaways) => {
+  mount(payload({ ...FEEDBACK_JSON, keyTakeaways }));
+  expect(await screen.findByRole('heading', { name: '🎓 Điều cần nhớ' })).toBeTruthy();
 });

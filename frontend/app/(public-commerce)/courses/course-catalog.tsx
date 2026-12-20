@@ -13,14 +13,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { OpenAlertToggle } from '@/components/courses/open-alert-toggle';
+import { OpenAlertListProvider, OpenAlertToggle } from '@/components/courses/open-alert-toggle';
 import { Button, ChoiceGroup, Notice } from '@/components/ui';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { fetchCatalogForViewer } from '@/lib/commerce-client';
-import { catalogCounts, courseRowLabel, courseRowState, formatViDate, formatVnd } from '@/lib/commerce-model.mjs';
+import {
+  ORDERS_PAUSED_MESSAGE,
+  catalogCounts,
+  courseRowLabel,
+  courseRowState,
+  formatViDate,
+  formatVnd,
+} from '@/lib/commerce-model.mjs';
 import type { CourseItem } from '@/lib/commerce-types';
 import { COURSE_ACCESS_ACTIONS, accessActionLabel } from '@/lib/course-access-labels.mjs';
+import { openAlertViewerKey } from '@/lib/open-alert-model.mjs';
 import { coursesHref } from '@/lib/public-commerce.mjs';
 
 import styles from './courses.module.css';
@@ -29,6 +37,7 @@ import styles from './courses.module.css';
 const LEARN_HREF = liveHref({ href: '/course', today: '/home' }) ?? '/home';
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
 const HELP_HREF = liveHref({ href: '/help', today: null });
+const CONTACT_HREF = liveHref({ href: '/contact', today: null });
 const ACTIVATE_PATH = '/activate';
 
 type ViewerRead =
@@ -64,12 +73,19 @@ function primaryLearningSlug(items: CourseItem[]): string | null {
   return best?.slug ?? null;
 }
 
-function StateBadge({ item }: { item: CourseItem }) {
+function StateBadge({ item, ordersOpen }: { item: CourseItem; ordersOpen?: boolean | null }) {
   const state = courseRowState(item);
-  return <span className={styles.badge} data-state={state}>{courseRowLabel(item)}</span>;
+  return <span className={styles.badge} data-state={state}>{courseRowLabel(item, { ordersOpen })}</span>;
 }
 
-function RowActions({ item, state, primary }: { item: CourseItem; state: RowState; primary: boolean }) {
+function RowActions({
+  item, state, primary, ordersOpen,
+}: {
+  item: CourseItem;
+  state: RowState;
+  primary: boolean;
+  ordersOpen?: boolean | null;
+}) {
   const view = (
     <a className={styles.viewLink} href={courseHref(item.slug)}>
       Xem khoá <span aria-hidden="true">›</span>
@@ -85,8 +101,8 @@ function RowActions({ item, state, primary }: { item: CourseItem; state: RowStat
   }
   if (state === 'expired') {
     // "Đăng ký lại" only while the course takes enrolments; otherwise the
-    // button would lead to a page with nothing to sign up for (CR #2623).
-    if (item.status !== 'open') return <div className={styles.actions}>{view}</div>;
+    // button would lead to a page with nothing to sign up for (CR #2623, D-269).
+    if (item.status !== 'open' || ordersOpen === false) return <div className={styles.actions}>{view}</div>;
     return (
       <div className={styles.actions}>
         <Button href={courseHref(item.slug)} variant="secondary">{accessActionLabel('expired')}</Button>
@@ -97,23 +113,34 @@ function RowActions({ item, state, primary }: { item: CourseItem; state: RowStat
     return (
       <div className={styles.actions}>
         {view}
-        <div className={styles.alert}><OpenAlertToggle slug={item.slug} /></div>
+        <div className={styles.alert}><OpenAlertToggle slug={item.slug} variant="card" /></div>
+      </div>
+    );
+  }
+  const hasOpenOrder = item.viewer?.state === 'open_order' && Boolean(item.viewer.open_order_code);
+  if (state === 'open' && ordersOpen === false && !hasOpenOrder) {
+    return (
+      <div className={styles.actions}>
+        {view}
+        {CONTACT_HREF ? <a className={styles.viewLink} href={CONTACT_HREF}>Liên hệ</a> : null}
       </div>
     );
   }
   return <div className={styles.actions}>{view}</div>;
 }
 
-function CourseRow({ item, primary }: { item: CourseItem; primary: boolean }) {
+function CourseRow({ item, primary, ordersOpen }: { item: CourseItem; primary: boolean; ordersOpen?: boolean | null }) {
   const state = courseRowState(item);
   const level = levelText(item);
   const list = facts(item);
   const opensOn = state === 'upcoming' ? formatViDate(item.expected_open_on) : null;
   const fee = state === 'open' ? formatVnd(item.tuition_vnd) : null;
+  const hasOpenOrder = item.viewer?.state === 'open_order' && Boolean(item.viewer.open_order_code);
+  const ordersPaused = state === 'open' && ordersOpen === false && !hasOpenOrder;
   return (
     <li className={styles.row} data-row-state={state}>
       <div className={styles.rowMain}>
-        <StateBadge item={item} />
+        <StateBadge item={item} ordersOpen={ordersOpen} />
         <h3 className={styles.rowTitle}><a href={courseHref(item.slug)}>{item.title}</a></h3>
         {item.summary ? <p className={styles.summary}>{item.summary}</p> : null}
         {item.author?.name ? <p className={styles.meta}>Người soạn và giảng: {item.author.name}</p> : null}
@@ -124,17 +151,22 @@ function CourseRow({ item, primary }: { item: CourseItem; primary: boolean }) {
         {fee ? <p className={styles.fee}>{fee}</p> : null}
         {state === 'upcoming' ? <p className={styles.meta}>Học phí công bố khi mở đăng ký</p> : null}
         {opensOn ? <p className={styles.meta}>Dự kiến mở: {opensOn}</p> : null}
-        <RowActions item={item} state={state} primary={primary} />
+        {ordersPaused ? <p className={styles.meta}>{ORDERS_PAUSED_MESSAGE}</p> : null}
+        <RowActions item={item} state={state} primary={primary} ordersOpen={ordersOpen} />
       </div>
     </li>
   );
 }
 
-type CompareRow = { label: string; cell: (item: CourseItem) => string | null; always?: boolean };
+type CompareRow = {
+  label: string;
+  cell: (item: CourseItem, ordersOpen?: boolean | null) => string | null;
+  always?: boolean;
+};
 
 const COMPARE_ROWS: CompareRow[] = [
   { label: 'Trình độ đầu vào', cell: (i) => i.level_from },
-  { label: 'Trình độ đầu ra', cell: (i) => i.level_to },
+  { label: 'Mục tiêu', cell: (i) => i.level_to },
   { label: 'Số bài học', cell: (i) => (typeof i.lesson_count === 'number' && i.lesson_count > 0 ? `${i.lesson_count} bài` : null) },
   {
     label: 'Bài học thử',
@@ -151,11 +183,11 @@ const COMPARE_ROWS: CompareRow[] = [
     always: true,
     cell: (i) => (i.status === 'open' ? formatVnd(i.tuition_vnd) : 'Công bố khi mở đăng ký'),
   },
-  { label: 'Trạng thái', always: true, cell: (i) => courseRowLabel(i) },
+  { label: 'Trạng thái', always: true, cell: (i, ordersOpen) => courseRowLabel(i, { ordersOpen }) },
 ];
 
-function CompareTable({ items }: { items: CourseItem[] }) {
-  const rows = COMPARE_ROWS.filter((row) => row.always || items.some((item) => row.cell(item)));
+function CompareTable({ items, ordersOpen }: { items: CourseItem[]; ordersOpen?: boolean | null }) {
+  const rows = COMPARE_ROWS.filter((row) => row.always || items.some((item) => row.cell(item, ordersOpen)));
   return (
     <section className={styles.section} aria-labelledby="so-sanh">
       <h2 id="so-sanh">So sánh các khoá</h2>
@@ -172,7 +204,7 @@ function CompareTable({ items }: { items: CourseItem[] }) {
             {rows.map((row) => (
               <tr key={row.label}>
                 <th scope="row">{row.label}</th>
-                {items.map((item) => <td key={item.slug}>{row.cell(item) ?? 'Chưa công bố'}</td>)}
+                {items.map((item) => <td key={item.slug}>{row.cell(item, ordersOpen) ?? 'Chưa công bố'}</td>)}
               </tr>
             ))}
           </tbody>
@@ -182,10 +214,25 @@ function CompareTable({ items }: { items: CourseItem[] }) {
   );
 }
 
+/** Short learner-need labels keyed by course slug for the `/courses` chooser (D-100). */
+const NEED_LABELS: Record<string, string> = {
+  'ngu-phap-nen-tang': 'Hổng ngữ pháp, viết câu hay sai',
+  'vocabulary-skills-ideas-for-ielts': 'Thiếu từ và ý khi nói, viết',
+  'listening-for-ielts': 'Nghe IELTS hay sót ý',
+  'reading-for-ielts': 'Đọc IELTS không kịp giờ',
+  'writing-for-ielts': 'Viết Task 1, Task 2 chưa lên band',
+  'speaking-for-ielts': 'Nói chưa trôi, thiếu ý',
+};
+
 /** FR-006: runs in the browser only, no API call, nothing stored, first answer chosen. */
 function CourseChooser({ items }: { items: CourseItem[] }) {
   const options = useMemo(
-    () => items.filter((item) => item.summary).map((item) => ({ value: item.slug, label: item.summary as string })),
+    () => items.flatMap((item) => {
+      const needLabel = NEED_LABELS[item.slug];
+      const fallback = typeof item.summary === 'string' && item.summary.trim() ? item.summary.trim() : null;
+      const label = needLabel ?? fallback;
+      return label ? [{ value: item.slug, label }] : [];
+    }),
     [items],
   );
   const [chosen, setChosen] = useState<string | null>(null);
@@ -194,6 +241,7 @@ function CourseChooser({ items }: { items: CourseItem[] }) {
   const course = items.find((item) => item.slug === value);
   if (!course) return null;
   const upcoming = courseRowState(course) === 'upcoming';
+  const level = levelText(course);
   return (
     <section className={styles.section} aria-labelledby="chon-khoa">
       <h2 id="chon-khoa">Chưa biết bắt đầu từ khoá nào?</h2>
@@ -206,6 +254,8 @@ function CourseChooser({ items }: { items: CourseItem[] }) {
         <div className={styles.suggestion} aria-live="polite">
           <p className={styles.eyebrow}>Gợi ý cho bạn</p>
           <p className={styles.suggestionTitle}>{course.title}</p>
+          {level ? <p className={styles.meta}>Trình độ {level}</p> : null}
+          {course.summary ? <p className={styles.summary}>{course.summary}</p> : null}
           {upcoming ? (
             <p>
               {course.status === 'closed' ? 'Khoá này đang tạm đóng đăng ký.' : 'Khoá này sắp mở.'} Trong lúc chờ, bạn có thể ôn bằng Thư viện miễn phí, hoặc bấm "Báo cho tôi khi mở" ở
@@ -224,7 +274,13 @@ function CourseChooser({ items }: { items: CourseItem[] }) {
   );
 }
 
-export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) {
+export function CourseCatalog({
+  initialItems,
+  ordersOpen = null,
+}: {
+  initialItems: CourseItem[];
+  ordersOpen?: boolean | null;
+}) {
   const { status, user } = useAuth();
   const signedIn = status === 'signed-in';
   const accountId = signedIn ? user?.id ?? null : null;
@@ -258,7 +314,8 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
   const isLoading = accountId !== null && (!ownRead || ownRead.status === 'loading');
   const counts = catalogCounts(items);
   const primary = primaryLearningSlug(items);
-  const activateHref = signedIn ? ACTIVATE_PATH : `/login?next=${encodeURIComponent(ACTIVATE_PATH)}`;
+  const activateHref = signedIn ? liveHref({ href: ACTIVATE_PATH, today: null }) : '/login';
+  const activateLabel = signedIn ? 'Nhập mã' : 'Đăng nhập để nhập mã';
 
   if (!items.length) {
     return (
@@ -275,7 +332,8 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
   }
 
   return (
-    <>
+    // One "Báo cho tôi khi mở" list read for every "Sắp mở" card (OPEN-ALERTS-ONE-READ-1).
+    <OpenAlertListProvider viewerKey={openAlertViewerKey(status, user?.id)} signedIn={signedIn}>
       {ownRead?.status === 'error' ? (
         <Notice
           kind="warning"
@@ -290,21 +348,23 @@ export function CourseCatalog({ initialItems }: { initialItems: CourseItem[] }) 
         <div className={styles.listHead}>
           <h2 id="danh-sach">Danh sách khoá</h2>
           <p className={styles.count}>
-            {counts.open} khoá đang mở đăng ký · {counts.upcoming} khoá sắp mở
+            {counts.open} {ordersOpen === false ? 'khoá tạm dừng nhận đơn' : 'khoá đang mở đăng ký'} · {counts.upcoming} khoá sắp mở
             {counts.closed ? ` · ${counts.closed} khoá tạm đóng đăng ký` : null}
           </p>
         </div>
-        <aside className={styles.activate} aria-label="Mã kích hoạt">
-          <p>Có mã kích hoạt từ lớp?</p>
-          <a href={activateHref}>Nhập mã</a>
-        </aside>
+        {activateHref ? (
+          <aside className={styles.activate} aria-label="Mã kích hoạt">
+            <p>Có mã kích hoạt từ lớp?</p>
+            <a href={activateHref}>{activateLabel}</a>
+          </aside>
+        ) : null}
         <ol className={styles.list} aria-busy={isLoading || undefined}>
-          {items.map((item) => <CourseRow key={item.slug} item={item} primary={item.slug === primary} />)}
+          {items.map((item) => <CourseRow key={item.slug} item={item} primary={item.slug === primary} ordersOpen={ordersOpen} />)}
         </ol>
       </section>
 
-      <CompareTable items={items} />
+      <CompareTable items={items} ordersOpen={ordersOpen} />
       <CourseChooser items={items} />
-    </>
+    </OpenAlertListProvider>
   );
 }

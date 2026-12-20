@@ -28,7 +28,7 @@ import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
 // Phần THUẦN nằm ở module riêng để `node --test` kiểm được hành vi thật —
 // `node --test` không nạp được `.tsx`. Cùng khuôn `when-global-ready.mjs`.
 import {
-  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, mockOverallReady, openSkillsLabel, readOnboardingTopic, withoutFirstTopicUrl,
+  METRIC_FORMATTERS, SKILLS_ORDER, SKILL_META, countOpenSkills, formatRelativeTime, hasSpeakingPermission, isSkillComingSoon, isWritingLocked, latestReleasedOverall, mockOverallReady, openSkillsLabel, readOnboardingTopic, withoutFirstTopicUrl,
 } from '@/lib/home-metrics.mjs';
 
 function $(id: string) { return document.getElementById(id); }
@@ -391,10 +391,7 @@ function setSkillsOpenMeta(text: string) {
   if (el) el.textContent = text;
 }
 
-function resetHomeDom() {
-  hideError();
-  hideOnboardingTopicBanner();
-  restoreStatLoading();
+function hideAndResetClassStrip() {
   const strip = $('class-strip') as HTMLElement | null;
   if (strip) strip.hidden = true;
   const stripName = $('class-strip-name');
@@ -403,8 +400,18 @@ function resetHomeDom() {
   if (stripMeta) stripMeta.textContent = '';
   const stripTodo = $('class-strip-todo');
   if (stripTodo) stripTodo.textContent = '—';
-  const stripAlarm = $('class-strip-alarm');
-  if (stripAlarm) stripAlarm.textContent = '';
+  const stripAlarm = $('class-strip-alarm') as HTMLElement | null;
+  if (stripAlarm) {
+    stripAlarm.textContent = '';
+    stripAlarm.style.color = '';
+  }
+}
+
+function resetHomeDom() {
+  hideError();
+  hideOnboardingTopicBanner();
+  restoreStatLoading();
+  hideAndResetClassStrip();
   $('mock-hub-grid')?.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
   SKILLS_ORDER.forEach((id) => {
     const card = document.querySelector<HTMLElement>('[data-skill="' + id + '"]');
@@ -441,6 +448,8 @@ function resetHomeDom() {
  * ẩn — hiện "0 bài cần nộp" từ một request chưa từng trả lời là điều DUY NHẤT nó
  * không bao giờ được nói.
  */
+const CLASS_STRIP_REFRESH_MIN_MS = 60_000;
+
 async function loadClassStrip(api: any, cancelled: () => boolean) {
   let data: any;
   try {
@@ -449,10 +458,15 @@ async function loadClassStrip(api: any, cancelled: () => boolean) {
     // giáo viên viết.
     data = await api.get('/api/class/me?summary=true');
   } catch {
-    return;                       // ở yên trạng thái ẩn; trang lớp sẽ báo lỗi
+    return;                       // lần đầu giữ ẩn; lần tải lại giữ số máy chủ đã xác nhận trước đó
   }
   if (cancelled()) return;
-  if (!data || !data.has_class) return;
+  if (!data || typeof data !== 'object' || typeof data.has_class !== 'boolean') return;
+  const strip = $('class-strip') as HTMLElement | null;
+  if (!data.has_class) {
+    hideAndResetClassStrip();
+    return;
+  }
 
   const p = data.progress;
   const cls = data.class || {};
@@ -467,19 +481,43 @@ async function loadClassStrip(api: any, cancelled: () => boolean) {
 
   // Khối assignments suy giảm nghĩa là ta KHÔNG BIẾT con số. Nói vậy, đừng in
   // ra một con số không ai tính.
+  // Máy chủ mới tách `missing` thành hai: `overdue_open` (quá hạn, vẫn nộp
+  // được) và `overdue_past` (đã đóng hoặc quá cũ). Máy chủ cũ không gửi hai
+  // trường này — khi đó giữ nguyên cách hiện trước đây.
+  const split = !!p && typeof p.overdue_open === 'number' && typeof p.overdue_past === 'number';
   const todoEl = $('class-strip-todo');
-  if (todoEl) todoEl.textContent = p ? String(p.todo) : '—';
+  if (todoEl) {
+    todoEl.textContent = p && p.todo != null
+      ? String(split ? p.todo + p.overdue_open : p.todo) : '—';
+  }
 
   const alarm = $('class-strip-alarm') as HTMLElement | null;
   if (alarm) {
-    if (p && p.missing > 0) {
+    alarm.textContent = '';
+    alarm.style.color = '';
+    if (split) {
+      // Chỉ bài còn nộp được mới mang chữ đỏ. Bài đã đóng xuống dòng xám: học
+      // viên không còn nộp được nên không được gọi là việc "cần nộp". Cả thẻ đã
+      // là liên kết tới /course/assigned, nơi có nhóm "Quá hạn".
+      if (p.overdue_open > 0) {
+        const open = document.createElement('span');
+        open.id = 'class-strip-overdue-open';
+        open.style.color = 'var(--av-warning)';
+        open.textContent = p.overdue_open + ' bài quá hạn, vẫn nộp được';
+        alarm.appendChild(open);
+      }
+      if (p.overdue_past > 0) {
+        if (alarm.childNodes.length) alarm.appendChild(document.createTextNode(' · '));
+        const past = document.createElement('span');
+        past.id = 'class-strip-overdue-past';
+        past.textContent = p.overdue_past + ' bài cũ đã quá hạn';
+        alarm.appendChild(past);
+      }
+    } else if (p && p.missing > 0) {
       alarm.textContent = p.missing + ' bài quá hạn';
       alarm.style.color = 'var(--av-warning)';
-    } else {
-      alarm.textContent = '';
     }
   }
-  const strip = $('class-strip') as HTMLElement | null;
   if (strip) strip.hidden = false;
 }
 
@@ -523,9 +561,15 @@ async function renderMockTiles(api: any, cancelled: () => boolean) {
   if (cancelled()) return;
 
   const sittings = (res && res.sittings) || [];
+  const latestOverall = latestReleasedOverall(sittings);
+  const released = sittings.filter((s: any) => s && s.released);
+  if (latestOverall) {
+    const latestIdx = released.findIndex((s: any) => s.sitting_id === latestOverall.sitting_id);
+    if (latestIdx > 0) released.unshift(released.splice(latestIdx, 1)[0]);
+  }
   hub.querySelectorAll('.mock-result-tile').forEach((el) => el.remove());
-  // Mới công bố trước (endpoint đã xếp mới-nhất-trước).
-  sittings.filter((s: any) => s.released).forEach((s: any) => {
+  // Mới công bố trước (ưu tiên bài có Overall công bố gần nhất theo released_at).
+  released.forEach((s: any) => {
     hub.insertAdjacentHTML('beforeend',
       '<a class="mock-result-tile" href="/tests/mock/result?sitting='
         + encodeURIComponent(s.sitting_id) + '">'
@@ -689,7 +733,26 @@ export function HomeBehavior() {
       // Bắn ở đây, KHÔNG nằm trong loadHome(): /api/student/home-summary là một
       // endpoint không liên quan, và treo dải lớp vào thành công của nó từng làm
       // một lỗi ở đó cướp mất đường duy nhất tới trang lớp của học viên.
-      loadClassStrip(api, cancelled);
+      let classStripInFlight = false;
+      let lastClassStripAttemptAt = 0;
+      const triggerClassStrip = () => {
+        if (dead || classStripInFlight) return;
+        classStripInFlight = true;
+        lastClassStripAttemptAt = Date.now();
+        void loadClassStrip(api, cancelled).finally(() => {
+          classStripInFlight = false;
+        });
+      };
+      const onVisibilityChange = () => {
+        if (dead || document.visibilityState !== 'visible') return;
+        if (classStripInFlight) return;
+        if (Date.now() - lastClassStripAttemptAt < CLASS_STRIP_REFRESH_MIN_MS) return;
+        triggerClassStrip();
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      cleanups.push(() => document.removeEventListener('visibilitychange', onVisibilityChange));
+
+      triggerClassStrip();
       renderMockTiles(api, cancelled);
       await loadHome(api, cancelled, cleanups, onRetry);
     })();

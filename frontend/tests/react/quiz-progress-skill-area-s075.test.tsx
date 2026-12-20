@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import QuizProgressPage from '@/app/(authed-quiz-progress)/quiz/progress/page';
@@ -90,7 +90,7 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     expect(screen.getByText('Học đúng chủ điểm bạn còn thiếu')).toBeTruthy();
     expect(screen.getByText(/Đã nắm · 1 câu sai/)).toBeTruthy();
     expect(within(document.querySelector('.pg-sess') as HTMLElement).getByRole('columnheader', { name: 'Đã nắm' })).toBeTruthy();
-    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+    await waitFor(() => expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar'));
     expect(document.body.textContent).not.toMatch(/Từ đã thuộc|Mở từng từ để xem đáp án|Đã thuộc 5\/10/);
 
     state.params = new URLSearchParams('skill_area=vocab');
@@ -107,7 +107,7 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     expect(screen.getByText('từ').parentElement?.textContent).toBe('5từ');
     expect(screen.getByText('Đã thuộc 5/10')).toBeTruthy();
     expect(screen.getByText('Mở từng từ để xem đáp án')).toBeTruthy();
-    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('vocabulary');
+    await waitFor(() => expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('vocabulary'));
   });
 
   it('infers course labels and class chrome tab when skill_area is omitted and only course rows exist', async () => {
@@ -124,7 +124,7 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     expect(await screen.findByText('Câu đã nắm')).toBeTruthy();
     expect(screen.getByText('Đã nắm 5/10')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Lớp học', exact: true }).getAttribute('href')).toBe('/course/assigned');
-    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('class');
+    await waitFor(() => expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('class'));
   });
 
   it('QuizProgressPage resolves initial <aver-chrome active> from searchParams', async () => {
@@ -135,7 +135,7 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     await act(async () => {
       render(resolved);
     });
-    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+    await waitFor(() => expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar'));
     expect(await screen.findByText('Câu đã nắm')).toBeTruthy();
   });
 
@@ -189,7 +189,7 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     expect(await screen.findByText('Mục đã nắm')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Luyện tập', exact: true }).getAttribute('href')).toBe('/grammar/exercises');
     expect(screen.getByRole('link', { name: 'Chọn bài luyện', exact: true }).getAttribute('href')).toBe('/grammar/exercises');
-    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+    await waitFor(() => expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar'));
     mixedView.unmount();
 
     Object.assign(window, {
@@ -213,7 +213,7 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     expect(screen.getByRole('link', { name: 'Luyện tập', exact: true }).getAttribute('href')).toBe('/grammar/exercises');
     const ctaLinks = screen.getAllByRole('link', { name: 'Chọn bài luyện' });
     expect(ctaLinks.every((link) => link.getAttribute('href') === '/grammar/exercises')).toBe(true);
-    expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar');
+    await waitFor(() => expect(document.querySelector('aver-chrome')?.getAttribute('active')).toBe('grammar'));
   });
 
   it('normalizes repeated/uppercase skill_area and drops hardcoded vocabulary active on Suspense fallback', async () => {
@@ -242,5 +242,86 @@ describe('K-D52-S075: /quiz/progress labels and <aver-chrome> active tab follow 
     await screen.findByText('Chưa có câu nào cần ôn');
     expect(getWith.mock.calls.some(([url]) => url === '/api/quiz/progress?skill_area=grammar')).toBe(true);
     expect(getWith.mock.calls.some(([url]) => url === '/api/quiz/mistakes?skill_area=grammar')).toBe(true);
+  });
+
+  it('shows grammar item_label, truncates prompt <= 40 chars when missing, and keeps vocab/course keys per item skill_area', async () => {
+    state.params = new URLSearchParams();
+    Object.assign(window, {
+      api: {
+        getWith: vi.fn(async (url: string) => {
+          if (url.includes('/mistakes')) {
+            return {
+              items: [
+                {
+                  bank_id: 'b-gr-labeled',
+                  item_key: 'ps-adverbs-frequency',
+                  item_label: 'Trạng từ tần suất (always/usually/often/never...)',
+                  code: 'G-tenses-present-simple',
+                  title: 'Quick Check — Present Simple',
+                  skill_area: 'grammar',
+                  status: 'in_progress',
+                  questions: [{ qid: 'qg1', prompt: 'She always walks to work.', your_answer: 'a', correct_answer: 'b' }],
+                },
+                {
+                  bank_id: 'b-gr-missing',
+                  item_key: 'unknown-internal-grammar-code',
+                  item_label: null,
+                  code: 'G-unknown',
+                  title: 'Quick Check — Unknown',
+                  skill_area: 'grammar',
+                  status: 'in_progress',
+                  questions: [{
+                    qid: 'qg2',
+                    prompt: '**By the time** we arrived at the central station, the last train had already left.',
+                    your_answer: 'left',
+                    correct_answer: 'had left',
+                  }],
+                },
+                {
+                  bank_id: 'b-vocab',
+                  item_key: 'ubiquitous',
+                  item_label: null,
+                  code: 'V01',
+                  title: 'Academic Vocab',
+                  skill_area: 'vocab',
+                  status: 'in_progress',
+                  questions: [{ qid: 'qv1', prompt: 'Vocab prompt', your_answer: 'a', correct_answer: 'b' }],
+                },
+                {
+                  bank_id: 'b-course',
+                  item_key: 'Trục mệnh đề quan hệ',
+                  item_label: null,
+                  code: 'C01',
+                  title: 'Course Grammar',
+                  skill_area: 'course',
+                  status: 'in_progress',
+                  questions: [{ qid: 'qc1', prompt: 'Course prompt', your_answer: 'c', correct_answer: 'd' }],
+                },
+              ],
+            };
+          }
+          return {
+            totals: { sessions: 3, time_sec: 180, words_mastered: 3, avg_accuracy: 0.7 },
+            banks: [],
+            recent_sessions: [],
+          };
+        }),
+      },
+    });
+
+    render(<QuizProgressBehavior />);
+
+    expect(await screen.findByText('Trạng từ tần suất (always/usually/often/never...)')).toBeTruthy();
+    expect(screen.queryByText(/ps-adverbs-frequency/)).toBeNull();
+
+    const cards = Array.from(document.querySelectorAll('.pg-mk')) as HTMLElement[];
+    const missingHeading = within(cards[1]).getByRole('button').querySelector('.pg-mk__word');
+    const missingText = missingHeading?.childNodes[0]?.textContent?.trim() || '';
+    expect(missingText.length).toBeLessThanOrEqual(40);
+    expect(missingText).toBe('By the time we arrived at the central s…');
+    expect(cards[1].textContent).not.toContain('unknown-internal-grammar-code');
+
+    expect(screen.getByText('ubiquitous')).toBeTruthy();
+    expect(screen.getByText('Trục mệnh đề quan hệ')).toBeTruthy();
   });
 });

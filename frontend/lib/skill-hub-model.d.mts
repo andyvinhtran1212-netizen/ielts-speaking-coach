@@ -1,6 +1,10 @@
 export type Skill = 'speaking' | 'writing' | 'listening' | 'reading';
 export type SkillHubBlock = 'credits' | 'resume' | 'suggestions' | 'catalog' | 'history';
-export type SkillHubCredits = { total: number; metering: 'metered' | 'not_metered' | 'unknown' };
+export type SkillHubCredits = {
+  total: number;
+  skillTotal?: number | null;
+  metering: 'metered' | 'not_metered' | 'unknown';
+};
 export type SkillHubResume = { kind: string; title: string; state: string; href: string; updatedAt: string | null };
 export type SkillHubStarterSession = { mode: 'practice'; part: 1 | 2 | 3; topic: string };
 export type SkillHubStarter = {
@@ -31,6 +35,10 @@ export const SKILL_LABELS: Readonly<Record<Skill, string>>;
 export const SKILL_HUB_HREFS: Readonly<Record<Skill, string>>;
 export function normalizeSkillHub(raw: unknown, skill: Skill): SkillHub | null;
 export function creditsEmpty(credits: SkillHubCredits | null): boolean;
+export type SkillHubCreditsLine =
+  | { kind: 'count' | 'empty'; total: number }
+  | { kind: 'not_metered'; total: null };
+export function creditsLine(credits: SkillHubCredits | null | undefined, skill: Skill): SkillHubCreditsLine | null;
 export function sourceCopy(source: string): string;
 export function resultCopy(result: SkillHubResult | null): string;
 export function vnDateCopy(value: unknown): string | null;

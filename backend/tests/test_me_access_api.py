@@ -99,7 +99,11 @@ def test_my_courses_shape_and_carry_from_fn_credit_balance(client, me):
     assert (klass["source"], klass["title"], klass["credits"], klass["can_renew"]) == \
         ("class_membership", "Lớp kỹ năng nền", None, False)
     # A renewal that has not started yet is listed but not counted.
-    assert body["credits"] == {"total": 7, "by_kind": {"online": 7, "class": 0}}
+    assert body["credits"] == {
+        "total": 7,
+        "by_kind": {"online": 7, "class": 0},
+        "by_skill": {"writing": 7, "speaking": 7},
+    }
     assert "content_visible_until" in body and body["content_visible_until"] is None
     assert "content_days_after_expiry" in body and body["content_days_after_expiry"] is None
 
@@ -128,12 +132,12 @@ def _ledger(*rows):
 def test_credit_history_balance_after_and_paging(client, me):
     me["sources"] = {"e1": {"id": "e1", "source": "enrollment_order", "course_id": COURSE}}
     me["ledger"] = _ledger((10, "grant", {}), (-1, "reserve", {"feature": "speaking_grading"}),
-                           (-1, "reserve", {"feature": "writing_grading"}), (1, "release", {}),
+                           (-1, "reserve", {"feature": "writing_grading"}), (1, "release", {"feature": "writing_grading"}),
                            (-1, "reserve", {"feature": "short_writing_feedback"}))
     body = client.get("/api/me/credits?limit=3", headers=AUTH).json()
     assert body["balance"] == 7
     assert [i["balance_after"] for i in body["items"]] == [8, 9, 8]
-    assert [i["label_vi"] for i in body["items"]] == ["Nhận xét đoạn viết", "Hoàn lượt khi chấm lỗi", "Chấm bài"]
+    assert [i["label_vi"] for i in body["items"]] == ["Nhận xét đoạn viết", "Hoàn lượt chấm bài Writing", "Chấm bài Writing"]
     assert body["items"][0]["course_code"] == "IELTS-6"
     assert body["next_cursor"] == "3"
     rest = client.get("/api/me/credits?limit=3&cursor=3", headers=AUTH).json()
@@ -159,9 +163,14 @@ def test_credit_history_read_error_is_503(client, me):
      "Chuyển lượt chưa dùng từ kỳ trước khi đăng ký lại (50%)"),
     ({"reason": "carry_over"}, "enrollment_order", "Chuyển lượt chưa dùng từ kỳ trước khi đăng ký lại"),
     ({"reason": "carry_expire"}, "enrollment_order", "Lượt chuyển hết hạn bảo lưu"),
-    ({"reason": "reserve", "feature": "speaking_grading"}, "enrollment_order", "Chấm bài"),
+    ({"reason": "reserve", "feature": "speaking_grading"}, "enrollment_order", "Chấm bài Speaking"),
+    ({"reason": "reserve", "feature": "writing_grading"}, "enrollment_order", "Chấm bài Writing"),
     ({"reason": "reserve", "feature": "short_writing_feedback"}, "enrollment_order", "Nhận xét đoạn viết"),
-    ({"reason": "release"}, "enrollment_order", "Hoàn lượt khi chấm lỗi"),
+    ({"reason": "reserve"}, "enrollment_order", "Chấm bài"),
+    ({"reason": "release", "feature": "speaking_grading"}, "enrollment_order", "Hoàn lượt chấm bài Speaking"),
+    ({"reason": "release", "feature": "writing_grading"}, "enrollment_order", "Hoàn lượt chấm bài Writing"),
+    ({"reason": "release", "feature": "short_writing_feedback"}, "enrollment_order", "Hoàn lượt nhận xét đoạn viết"),
+    ({"reason": "release"}, "enrollment_order", "Hoàn lượt"),
     ({"reason": "admin_adjust", "note": "Bù lượt chấm lỗi"}, "admin_grant", "Điều chỉnh bởi admin"),
     ({"reason": "expire"}, "enrollment_order", "Hết hạn cùng khoá"),
 ])

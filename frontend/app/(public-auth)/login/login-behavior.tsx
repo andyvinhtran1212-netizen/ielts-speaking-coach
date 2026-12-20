@@ -1,7 +1,10 @@
 'use client';
 
+import '@/styles/av2/tokens.css';
+
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { ContactChannels, type ContactChannelsProps } from '@/components/ui/contact-channels';
 import type { AuthMeWire } from '@/lib/auth-api';
 import {
   clearPersistedAuthSession,
@@ -13,6 +16,7 @@ import {
 import { clearForeignLocalDrafts } from '@/lib/writing-local-draft.mjs';
 import {
   activationErrorMessage,
+  inactiveBuyerDestination,
   loginDestination,
   normalizeAccessCode,
   normalizeLoginProfile,
@@ -22,7 +26,10 @@ import { formatVnDateTime } from '@/lib/profile-v2-model.mjs';
 import { LOGIN_NEXT_STORAGE_KEY, resolveLoginNext, sanitizeLearnerNext } from '@/lib/safe-next.mjs';
 import { liveHref } from '@/components/ui/shell/learner-sections';
 import { coursesHref } from '@/lib/public-commerce.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+
+import { InAppBrowserNotice } from './in-app-browser-notice';
 
 type Session = { access_token?: string };
 type SupabaseClient = {
@@ -60,6 +67,10 @@ let bootPromise: Promise<BootResult> | null = null;
 
 function messageOf(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function loginErrorMessage(error: unknown, fallback: string) {
+  return learnerErrorMessage(error, fallback, { fallbackUntranslatedWithoutStatus: true }) ?? fallback;
 }
 
 async function sharedClient() {
@@ -172,7 +183,15 @@ function formatStat(value: unknown) {
   return `${value}+`;
 }
 
-export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
+export function LoginBehavior({
+  googleIcon,
+  contact,
+  contactSlot,
+}: {
+  googleIcon: ReactNode;
+  contact?: ContactChannelsProps['contact'];
+  contactSlot?: ReactNode;
+}) {
   const [busyMessage, setBusyMessage] = useState('Đang xác thực…');
   const [error, setError] = useState('');
   const [activationOpen, setActivationOpen] = useState(false);
@@ -200,6 +219,14 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
     if (profile.suspended) {
       setBusyMessage('');
       setSuspended(true);
+      return;
+    }
+    // D-317: a buyer whose account is not activated yet goes straight to the
+    // purchase page they came from, never to the class-code dialog.
+    const buyerNext = inactiveBuyerDestination(profile, readLoginNext());
+    if (buyerNext) {
+      forgetLoginNext();
+      window.location.replace(buyerNext);
       return;
     }
     const destination = loginDestination(profile, readLoginNext());
@@ -233,7 +260,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
     }).catch((caught) => {
       if (disposed) return;
       setBusyMessage('');
-      setError(messageOf(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.'));
+      setError(loginErrorMessage(caught, 'Không thể khởi tạo đăng nhập. Vui lòng thử lại.'));
     }).finally(() => {
       // Share an in-flight boot across Strict Mode mounts, never a stale profile.
       if (bootPromise === pendingBoot) bootPromise = null;
@@ -280,7 +307,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
       if (oauthError) throw new Error(oauthError.message || 'Không thể mở Google Login.');
     } catch (caught) {
       setBusyMessage('');
-      setError(messageOf(caught, 'Không thể mở Google Login. Vui lòng thử lại.'));
+      setError(loginErrorMessage(caught, 'Không thể mở Google Login. Vui lòng thử lại.'));
     }
   }
 
@@ -424,6 +451,8 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
         <p className="lx-return-note" role="status">Đăng nhập để tiếp tục tới trang bạn vừa mở.</p>
       )}
 
+      {!busyMessage && !suspended && <InAppBrowserNotice />}
+
       {!busyMessage && !suspended && (
         <button className="lx-action-google" type="button" onClick={signInWithGoogle}>
           {googleIcon}
@@ -465,7 +494,7 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
             onKeyDown={(event) => {
               if (event.key !== 'Tab') return;
               const controls = Array.from(
-                event.currentTarget.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled)'),
+                event.currentTarget.querySelectorAll<HTMLElement>('input:not(:disabled), button:not(:disabled), a[href]'),
               );
               const first = controls[0];
               const last = controls[controls.length - 1];
@@ -511,7 +540,15 @@ export function LoginBehavior({ googleIcon }: { googleIcon: ReactNode }) {
             </button>
             {activateError && <p className="lx-activate-error" role="alert">{activateError}</p>}
             {activateSuccess && <p className="lx-activate-success" role="status">{activateSuccess}</p>}
-            <p className="lx-dialog-hint">Chưa có mã? <span>Liên hệ giáo viên để nhận mã kích hoạt</span></p>
+            <div className="lx-dialog-hint">
+              <p style={{ margin: '0 0 0.5rem' }}>Chưa có mã? Liên hệ để nhận mã kích hoạt:</p>
+              {contactSlot ?? <ContactChannels contact={contact} />}
+              {coursesLink && (
+                <p style={{ margin: '0.5rem 0 0' }}>
+                  <a className="lx-aux-link" href={coursesLink}>Chưa có mã lớp? Xem các khoá học online</a>
+                </p>
+              )}
+            </div>
             <button
               className="lx-dialog-signout"
               type="button"
