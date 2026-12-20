@@ -773,6 +773,7 @@ export function QuizPlayer() {
               {progress.remaining === 0 && (!bank?.managed || bank.managed.isCurrent) ? <button type="button" className="av-button av-button-secondary" disabled={startBusy || resetBusy || bank?.managed && !bank.grammar.new_starts_enabled} onClick={() => void resetProgress()}>{resetBusy ? 'Đang xác nhận…' : '♻️ Làm lại từ đầu'}</button> : null}
               {bank?.managed && !bank.managed.isCurrent ? <a className="av-button av-button-secondary" href={quizCorrectedBankHref(bank.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</a> : null}
               {progress.remaining > 0 && bank?.managed?.isCurrent ? <button type="button" className="av-button av-button-secondary" onClick={() => setReopen((value) => value + 1)}>Mở lại bài</button> : null}
+              {area.lessonBackHref ? <a className="av-button av-button-secondary" href={area.lessonBackHref}>{area.lessonBackLabel}</a> : null}
             </div>
             {message ? <p className="qz-inline-error" role="alert">{message}</p> : null}
           </section>

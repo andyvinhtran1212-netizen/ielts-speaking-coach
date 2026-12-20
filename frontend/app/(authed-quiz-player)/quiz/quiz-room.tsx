@@ -171,6 +171,7 @@ export function QuizRoom(props: QuizRoomProps) {
             ? <Button variant="secondary" loading={props.resetBusy} loadingLabel="Đang xác nhận…" disabled={props.startBusy || Boolean(bank?.managed && !bank.grammar?.new_starts_enabled)} aria-haspopup="dialog" onClick={() => setResetOpen(true)}>Làm lại từ đầu</Button> : null}
           {legacy ? <Button variant="secondary" href={quizCorrectedBankHref(bank!.managed.currentBankId, area.lessonBackHref)}>Mở bản đã sửa</Button> : null}
           {progress.remaining > 0 && bank?.managed?.isCurrent ? <Button variant="secondary" onClick={props.onReopen}>Mở lại bài</Button> : null}
+          {area.lessonBackHref ? <Button variant="secondary" href={area.lessonBackHref}>{area.lessonBackLabel}</Button> : null}
         </div>
         {props.message ? <Notice kind="error" action={<Button variant="secondary" onClick={() => setResetOpen(true)}>Thử lại</Button>}>{props.message}</Notice> : null}
       </section>
