@@ -80,7 +80,7 @@ it('renders the ranked fixes as a labelled ordered list after the AI band and it
   ]);
 
   const estimate = screen.getByText(ESTIMATE);
-  const bandLabel = screen.getByText('Overall Band Score');
+  const bandLabel = screen.getByText('Band tổng quan');
   expect(screen.getByText('Band tổng quan')).toBeTruthy();
   expect(bandLabel.compareDocumentPosition(estimate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(estimate.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -123,7 +123,7 @@ it.each([
   api.session = session([], extra);
   render(<SessionResultBehavior />);
 
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
   expect(document.querySelector('.ds-band-value')?.textContent).toBe('—');
   expect(screen.queryByText(ESTIMATE)).toBeNull();
 });
@@ -291,7 +291,7 @@ it('renders retained Band on scored "{}" feedback card and neutral empty-feedbac
   );
   render(<SessionResultBehavior />);
 
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
 
   const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
   expect(within(q1Card).getByText(/Band:\s*6\.0/)).toBeTruthy();
@@ -328,7 +328,7 @@ it('renders per-question speaking rate when words_per_minute is present and omit
     );
     render(<SessionResultBehavior />);
 
-    await screen.findByText('Overall Band Score');
+    await screen.findByText('Band tổng quan');
     const q1Card = screen.getByText('Q1').closest('.card') as HTMLElement;
     expect(within(q1Card).getByText('Tốc độ nói: 118 từ/phút (cả câu trả lời, 42 giây)')).toBeTruthy();
 
@@ -388,7 +388,7 @@ it('fetches /api/grammar/exercises once and adds non-nested Luyện tập links 
   ]);
 
   const { container } = render(<SessionResultBehavior />);
-  await screen.findByText('Overall Band Score');
+  await screen.findByText('Band tổng quan');
 
   // Top-level GrammarResources: articles has sibling Luyện tập link; future-forms has none.
   const grammarSection = container.querySelector('.result-grammar-section') as HTMLElement;
@@ -458,11 +458,11 @@ it('omits Luyện tập links when no grammar bank matches or when /api/grammar/
     ]);
 
     render(<SessionResultBehavior />);
-    await screen.findByText('Overall Band Score');
+    await screen.findByText('Band tổng quan');
     await waitFor(() => {
       expect(getWithMock.mock.calls.some(([url]) => url === '/api/grammar/exercises')).toBe(true);
     });
-    expect(screen.getByText('Grammar Resources')).toBeTruthy();
+    expect(screen.getByText('Bài ngữ pháp liên quan')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Luyện tập' })).toBeNull();
   }
 });

@@ -242,7 +242,10 @@ export function normalizeListeningReview(payload) {
   const selfCheckOnly = payload.score_mode === 'self_check_only' || (review.length > 0 && review.every((item) => item.self_check));
   // Report-only practice and historical attempts can retain per-question
   // grades without an aggregate score. Only an explicit null is scoreless.
-  if (!preview && ((!selfCheckOnly && payload.score !== null && score === null) || maxScore === null || maxScore < 0
+  // LIS-REVIEW-EMPTY-NOT-ERROR-1: a review with no question has nothing to
+  // check the score against; the workspace shows its empty state instead of
+  // failing on a stale aggregate (e.g. a seeded 8/0 sample attempt).
+  if (!preview && review.length > 0 && ((!selfCheckOnly && payload.score !== null && score === null) || maxScore === null || maxScore < 0
       || score < 0 || score > maxScore)) {
     throw new Error('invalid-listening-review-score');
   }
@@ -258,6 +261,9 @@ export function normalizeListeningReview(payload) {
     testId: text(payload.test_id),
     title: text(payload.title) || text(payload.test_id) || 'Chữa bài Listening',
     preview,
+    scoringPolicy: text(payload.scoring_policy) || 'diagnostic',
+    // D-178: server-derived; only the attempt owner may use the recheck.
+    retryAllowed: payload.retry_allowed === true,
     contextSource: payload.context_source && typeof payload.context_source === 'object' ? payload.context_source : null,
     webExplanationAccess: payload.web_explanation_access && typeof payload.web_explanation_access === 'object' ? payload.web_explanation_access : null,
     score,
@@ -273,6 +279,26 @@ export function normalizeListeningReview(payload) {
     // LEARNERCORE-0063 FR-109: questions this caller already flagged (missing → none).
     myFlaggedQNums: flaggedQNums(payload),
   });
+}
+
+const DATA_MISMATCH_ERRORS = new Set([
+  'invalid-listening-review-score',
+  'invalid-listening-review-item',
+  'invalid-listening-review-section',
+]);
+
+/**
+ * LIS-REVIEW-EMPTY-NOT-ERROR-1: the message for a review whose stored grading
+ * data does not hold together, or null for every other failure (network,
+ * HTTP status, a missing payload, an unsubmitted attempt), which keeps its
+ * existing message. A learner is told to tell the teacher; staff get the
+ * neutral sentence.
+ */
+export function listeningReviewDataMismatchMessage(error, { staff = false } = {}) {
+  const code = error instanceof Error ? error.message : '';
+  if (!DATA_MISMATCH_ERRORS.has(code)) return null;
+  const base = 'Bài làm này có dữ liệu chấm chưa khớp nên chưa hiện được chữa bài.';
+  return staff ? base : `${base} Bạn báo giáo viên nhé.`;
 }
 
 export function listeningBandLabel(review) {
@@ -564,6 +590,33 @@ function isAdjacentSwap(a, b) {
   return false;
 }
 
+const VOWEL_RE = /[aeiou]/;
+
+function isMidWordOneLetterInsertion(shorter, longer) {
+  if (shorter.length < 5 || longer.length < 6 || longer.length !== shorter.length + 1) {
+    return false;
+  }
+  for (let i = 0; i < shorter.length; i += 1) {
+    if (shorter[i] !== longer[i]) {
+      return i >= 2 && longer.slice(0, i) + longer.slice(i + 1) === shorter;
+    }
+  }
+  return false;
+}
+
+function isMidWordSingleVowelSubstitution(a, b) {
+  if (a.length < 6 || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return i >= 2
+        && VOWEL_RE.test(a[i])
+        && VOWEL_RE.test(b[i])
+        && a.slice(i + 1) === b.slice(i + 1);
+    }
+  }
+  return false;
+}
+
 function singleWordNearMissKind(userWord, expectedWord) {
   if (!/^[a-z]{4,}$/.test(userWord) || !/^[a-z]{4,}$/.test(expectedWord)) return null;
   if (userWord === expectedWord) return null;
@@ -576,6 +629,11 @@ function singleWordNearMissKind(userWord, expectedWord) {
   }
   if (isAdjacentSwap(userWord, expectedWord)) {
     return 'swap';
+  }
+  if (isMidWordOneLetterInsertion(userWord, expectedWord)
+      || isMidWordOneLetterInsertion(expectedWord, userWord)
+      || isMidWordSingleVowelSubstitution(userWord, expectedWord)) {
+    return 'one_letter';
   }
   return null;
 }
@@ -602,6 +660,11 @@ function hasExcludedNameSpellingCode(item, options) {
   return sources.some((entry) => NAME_SPELLING_CODE_RE.test(String(entry ?? '')));
 }
 
+/** A choice/matching/proofread shape (never a typed fill-in). */
+export function listeningReviewIsChoiceShape(item) {
+  return isExcludedQuestionShape(item, {});
+}
+
 function isExcludedQuestionShape(item, options) {
   const questionType = text(options?.questionType ?? item?.question_type);
   const context = options?.questionContext ?? item?.question_context;
@@ -621,15 +684,16 @@ function isExcludedQuestionShape(item, options) {
 
 /**
  * Detect whether an incorrect fill-in-the-blank Listening response differs from an
- * expected answer by one of three single-word spelling near-misses:
+ * expected answer by one of four single-word spelling near-misses:
  * missing/extra trailing 's' (`plural_s`), doubled/single letter (`double_letter`),
- * or adjacent letter transposition (`swap`). Returns `null` for non-fill-in items,
+ * adjacent letter transposition (`swap`), or a mid-word single missing/extra letter
+ * or single vowel substitution (`one_letter`). Returns `null` for non-fill-in items,
  * short (<4 letter) words, numbers/dates, proper nouns, or `L12-NAME_SPELLING`.
  *
  * @param {unknown} userAnswer
  * @param {unknown} expected
  * @param {{ item?: any; questionType?: string; questionContext?: any; errorSubtypes?: unknown; codes?: unknown; trapMechanisms?: unknown }} [options]
- * @returns {'plural_s' | 'double_letter' | 'swap' | null}
+ * @returns {'plural_s' | 'double_letter' | 'swap' | 'one_letter' | null}
  */
 export function nearMissSpelling(userAnswer, expected, options = {}) {
   const item = options?.item;
@@ -678,7 +742,7 @@ export function nearMissSpelling(userAnswer, expected, options = {}) {
  * changing canonical grades, totals, or answer state.
  *
  * @param {any} item
- * @returns {'plural_s' | 'double_letter' | 'swap' | null}
+ * @returns {'plural_s' | 'double_letter' | 'swap' | 'one_letter' | null}
  */
 export function listeningReviewNearMiss(item) {
   if (!item || typeof item !== 'object') return null;

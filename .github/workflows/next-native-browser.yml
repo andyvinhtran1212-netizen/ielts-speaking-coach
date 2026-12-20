@@ -679,6 +679,9 @@ jobs:
               - 'frontend/tooling/verify-admin-class-submissions-flow.mjs'
               - 'frontend/tooling/verify-admin-class-student-work-flow.mjs'
               - 'frontend/tooling/verify-admin-students-flow.mjs'
+              - 'frontend/app/(authed-admin)/(enrollments)/**'
+              - 'frontend/public/css/admin-enrollments-next.css'
+              - 'frontend/tooling/verify-admin-enrollments-mobile-flow.mjs'
               - 'frontend/tooling/verify-write-flows.mjs'
               - 'frontend/tooling/write-flow-core.mjs'
               - 'frontend/tooling/write-flows/**'
@@ -1577,6 +1580,14 @@ jobs:
       - name: Kiểm luồng Admin Students native
         if: env.RUN_BROWSER == 'true'
         run: node tooling/verify-admin-students-flow.mjs "http://localhost:$TEST_PORT"
+
+      # ADMIN-SALES-MOBILE-390-1 (D-301): Andy sells from a phone. At 390 px the
+      # order list is cards, the actions sit in a fixed bottom bar that never
+      # covers the detail end or a dialog, the received-total box keeps its
+      # number through the 2-step code prompt, and 1280 stays the table.
+      - name: Kiểm Admin Đơn đăng ký trên điện thoại 390
+        if: env.RUN_BROWSER == 'true'
+        run: node tooling/verify-admin-enrollments-mobile-flow.mjs "http://localhost:$TEST_PORT"
 
       # CỔNG ĐƯỜNG-GHI. Bổ sung cho bước trên chứ không thay thế: bước kia
       # kiểm MỘT luồng đi hết đường (bấm → gửi → điều hướng), bước này kiểm

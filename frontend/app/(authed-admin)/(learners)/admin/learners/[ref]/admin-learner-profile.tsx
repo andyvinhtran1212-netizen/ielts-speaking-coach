@@ -21,6 +21,7 @@ import {
 import {
   PROFILE_TABS,
   TAB_PENDING,
+  alertActionTab,
   alertsView,
   assignedView,
   canonicalHref,
@@ -266,7 +267,17 @@ export function AdminLearnerProfile({ learnerRef }: { learnerRef: string }) {
             <Block title={`Cảnh báo đang mở${alerts ? ` · ${alerts.open.length}` : ''}`} failed={!alerts} onReload={() => void loadOverview()}>
               {alerts?.open.length ? (
                 <ul className="lp-alerts">
-                  {alerts.open.map((a) => <li key={a.code}><strong>{a.text}</strong> <span>{a.action}</span></li>)}
+                  {alerts.open.map((a) => {
+                    const actionTab = alertActionTab(a.code);
+                    return (
+                      <li key={a.code}>
+                        <strong>{a.text}</strong>{' '}
+                        {actionTab
+                          ? <a href={tabHref(learnerRef, actionTab)} onClick={go(actionTab)}>{a.action}</a>
+                          : <span>{a.action}</span>}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : <p className="la-empty">Không có cảnh báo đang mở.</p>}
               {alerts?.undecided ? <p className="la-note">{alerts.undecided}</p> : null}

@@ -4,7 +4,7 @@ import { AdminAccessGate } from '@/components/admin-access-gate';
 import { AdminMockCorrections } from './admin-mock-corrections';
 
 export const metadata: Metadata = {
-  title: 'Correction performance · Admin',
+  title: 'Hiệu quả sửa lỗi thi thử · Admin',
   robots: { index: false, follow: false },
 };
 

@@ -95,13 +95,17 @@ export function classMeta(klass) {
 
 /**
  * The course whose lessons are listed (FR-034): `?course=` when it names a
- * course on the page, else the server's choice, else the first online course,
- * else a class re-practice course.
+ * course on the page, else `?product=` matching `course.online[].slug`, else the
+ * server's choice, else the first online course, else a class re-practice course.
  */
-export function selectedCourse(course, requested) {
+export function selectedCourse(course, requested, requestedProduct = null) {
   const codes = [...course.online.map((row) => row.code),
     ...(course.klass?.repractice ?? []).map((row) => row.code)];
   if (requested && codes.includes(requested)) return requested;
+  if (requestedProduct) {
+    const match = course.online.find((row) => row.slug === requestedProduct);
+    if (match) return match.code;
+  }
   if (course.selected && codes.includes(course.selected)) return course.selected;
   return codes[0] ?? null;
 }

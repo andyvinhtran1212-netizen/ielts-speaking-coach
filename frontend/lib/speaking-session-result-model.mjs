@@ -890,6 +890,7 @@ export function buildSessionResult(session, categoriesPayload = null, audioItems
     mode: String(session?.mode || 'practice'),
     status: String(session?.status || ''),
     startedAt: session?.started_at || session?.created_at || null,
+    completedAt: session?.completed_at || null,
     isCompleted,
     isPractice,
     isSealed,

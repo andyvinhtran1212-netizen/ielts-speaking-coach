@@ -1,5 +1,6 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAdminProfile } from '@/components/admin-access-gate';
@@ -8,6 +9,7 @@ import {
   formatLogTime,
   formatWindow,
   humanizeError,
+  initialErrorLogFilters,
   normalizeLogsPayload,
   normalizeMigrationPayload,
   normalizeRollbackPayload,
@@ -139,7 +141,10 @@ function ExposureLine({ metrics }: { metrics: any }) {
 
 export function AdminErrorLogs() {
   const profile = useAdminProfile();
-  const [filters, setFilters] = useState<Filters>({ dismissed: 'false', level: '', source: '' });
+  const searchParams = useSearchParams();
+  const [filters, setFilters] = useState<Filters>(() => initialErrorLogFilters(searchParams) as Filters);
+  const urlFilterKey = `${searchParams?.get('level') || ''}|${searchParams?.get('source') || ''}`;
+  const prevUrlFilterKey = useRef(urlFilterKey);
   const [hideNoise, setHideNoise] = useState(true);
   const [offset, setOffset] = useState(0);
   const [rows, setRows] = useState<ErrorRow[]>([]);
@@ -239,6 +244,13 @@ export function AdminErrorLogs() {
       rollbackSequence.current += 1;
     };
   }, [profile.id, loadMigration, loadStats]);
+
+  useEffect(() => {
+    if (prevUrlFilterKey.current === urlFilterKey) return;
+    prevUrlFilterKey.current = urlFilterKey;
+    setOffset(0);
+    setFilters(initialErrorLogFilters(searchParams) as Filters);
+  }, [searchParams, urlFilterKey]);
 
   useEffect(() => {
     void loadLogs(filters, offset);

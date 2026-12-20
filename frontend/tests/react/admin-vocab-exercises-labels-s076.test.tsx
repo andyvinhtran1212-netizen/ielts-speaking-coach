@@ -76,7 +76,7 @@ it('localizes pool eyebrow, missing-payload fallbacks, and distractors label whi
   expect(screen.getByText('Thiếu phương án nhiễu')).toBeTruthy();
 
   // Pinned controls for verify-admin-vocab-flow.mjs
-  expect(screen.getByRole('heading', { level: 1, name: 'Vocab Exercises' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: 'Kho bài tập Từ vựng' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '↻ Làm mới' })).toBeTruthy();
   const generateBtn = screen.getByRole('button', { name: '+ Generate batch' });
   expect(generateBtn).toBeTruthy();
@@ -90,6 +90,7 @@ it('localizes pool eyebrow, missing-payload fallbacks, and distractors label whi
   const text = container.textContent || '';
   for (const forbidden of [
     'Admin pool · D1',
+    'Vocab Exercises',
     'Distractors:',
     'Thiếu distractors',
     '(thiếu sentence)',

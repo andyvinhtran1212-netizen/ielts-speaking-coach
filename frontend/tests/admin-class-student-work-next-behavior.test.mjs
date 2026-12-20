@@ -42,7 +42,16 @@ describe('admin class student work model', () => {
   });
 
   test('opens canonical reports for both partial and completed Advanced Vocabulary work', () => {
-    assert.deepEqual(studentWorkAction({ artifact_kind: 'session', artifact_id: 'a/b' }), { kind: 'external', label: 'Nghe bài', href: '/admin/speaking/sessions?session=a%2Fb' });
+    assert.deepEqual(studentWorkAction({ artifact_kind: 'session', artifact_id: 'a/b' }, 'cohort-1'), {
+      kind: 'external',
+      label: 'Nghe bài',
+      href: '/admin/speaking/sessions?session=a%2Fb&view=class&cohort=cohort-1',
+    });
+    assert.deepEqual(studentWorkAction({ artifact_kind: 'session', artifact_id: 'a/b' }), {
+      kind: 'external',
+      label: 'Nghe bài',
+      href: '/admin/speaking/sessions?session=a%2Fb&view=class',
+    });
     assert.deepEqual(studentWorkAction({ has_writing: true }), { kind: 'writing', label: 'Xem tự luận' });
     assert.deepEqual(studentWorkAction({ bank_id: 'bank', artifact_id: 'attempt' }), { kind: 'report', label: 'Xem từng câu' });
     const runtime = { kind: 'advanced_vocab' };
@@ -67,7 +76,6 @@ describe('admin class student work integration', () => {
   });
 
   test('routes real artifacts to the existing canonical review surfaces', () => {
-    assert.match(UI, /studentWorkAction\(item\)/);
     assert.match(UI, /target="_blank" rel="noopener noreferrer"/);
     assert.match(UI, /onOpenAssignment\(assignmentFrom\(item\)/);
     assert.match(UI, /content_config: item\.content_config/);

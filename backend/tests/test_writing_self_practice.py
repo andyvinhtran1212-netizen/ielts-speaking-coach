@@ -676,7 +676,7 @@ def env(monkeypatch):
     monkeypatch.setattr(credits, "release_if_open", fake_release_if_open)
     monkeypatch.setattr(essay_service, "reserve_writing_credit", fake_reserve_credit)
     monkeypatch.setattr(essay_service, "get_recurring_patterns", lambda _sid: None)
-    monkeypatch.setattr(essay_service, "get_band_trajectory", lambda _sid: None)
+    monkeypatch.setattr(essay_service, "get_band_trajectory", lambda _sid, **_kw: None)
     monkeypatch.setattr(essay_service, "get_sentence_structure_history", lambda _sid: None)
     async def fake_observe_bg(_eid):
         return None

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
-  PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertsView, removeConfirmText, roleChangeBlocked, roleConfirmText,
+  PROFILE_TABS, ROLE_OPTIONS, TAB_PENDING, alertActionTab, alertsView, removeConfirmText, roleChangeBlocked, roleConfirmText,
   roleErrorText, roleLabel, roleResultText, assignedView, canonicalHref, continuityView, failedText,
   goalConfirmText, goalErrorText, goalSeen, goalView, parseTab, scoresView, sideView, tabHref,
 } from '../lib/admin-learner-profile-model.mjs';
@@ -36,9 +36,9 @@ describe('tabs in the URL (FR-023)', () => {
 describe('Tổng quan blocks (FR-024)', () => {
   it('alerts: open ones, those checked off and those a read cannot decide', () => {
     const v = alertsView({ open: [{ code: 'inactive', text: 'Không hoạt động 9 ngày', action: 'Gửi nhắc' }],
-      checked_off: ['course_expiring', 'low_credits'], undecided: ['late_streak'] });
+      checked_off: ['course_expiring', 'low_credits', 'band_drop'], undecided: ['late_streak'] });
     assert.equal(v?.open.length, 1);
-    assert.equal(v?.off, 'Không bật: quyền khoá sắp hết hạn · sắp hết lượt chấm.');
+    assert.equal(v?.off, 'Không bật: quyền khoá sắp hết hạn · sắp hết lượt chấm · điểm tụt.');
     assert.equal(v?.undecided, 'Chưa xác định được: nộp trễ liên tiếp.');
     assert.equal(alertsView(null), null);
   });
@@ -161,5 +161,21 @@ describe('Khoá và quyền (FR-033; G09-T11b)', () => {
 
   it('"Gỡ khỏi lớp" names what stays', () => {
     assert.match(removeConfirmText('Lan', 'Tue–Thu'), /Quyền khoá học và lịch sử bài làm giữ nguyên/);
+  });
+});
+
+describe('LEARNER-BOUGHT-NOT-STARTED-1 (D-333)', () => {
+  it('only the purchase alert opens a tab, the Khoá và quyền tab', () => {
+    assert.equal(alertActionTab('bought_not_started'), 'khoa-va-quyen');
+    assert.ok(PROFILE_TABS.some((t) => t.id === alertActionTab('bought_not_started')));
+    for (const code of ['late_streak', 'inactive', 'band_drop', 'course_expiring', 'low_credits', 'other']) {
+      assert.equal(alertActionTab(code), null);
+    }
+    assert.equal(tabHref(U, alertActionTab('bought_not_started')), `/admin/learners/${U}?tab=khoa-va-quyen`);
+  });
+
+  it('labels the new code and its read failure', () => {
+    assert.equal(alertsView({ open: [], checked_off: ['bought_not_started'], undecided: [] }).off, 'Không bật: mua khoá, chưa học.');
+    assert.match(failedText(['course_access']), /Khoá và quyền \(mua khoá online\)/);
   });
 });

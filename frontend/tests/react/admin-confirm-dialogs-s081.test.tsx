@@ -185,28 +185,26 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
 
   it('replaces window.confirm for instructor deliver and instructor release in AdminWritingGradeBehavior', async () => {
     const post = vi.fn(async () => ({}));
+    const get = vi.fn(async (url: string) => {
+      if (url.startsWith('/admin/instructor/queue?')) {
+        return [{ review: { id: 'rev-1', status: 'claimed', claimed_by: 'admin-s081', claimed_at: '2026-12-08T00:00:00Z' } }];
+      }
+      return {
+        id: 'essay-s081',
+        status: 'reviewed',
+        task_type: 'task2',
+        grading_tier: 'instructor',
+        analysis_level: 3,
+        essay_text: 'Instructor essay.',
+        student: { student_code: 'HV-82', full_name: 'Trần Bình' },
+        feedback: { overall_band_score: 7, feedback_json: { overallBandScoreSummary: 'Ok.' } },
+      };
+    });
     const assignMock = vi.fn();
     vi.stubGlobal('location', { ...window.location, href: 'https://app.invalid/admin/writing/grade?essay_id=essay-s081', assign: assignMock });
     Object.defineProperty(window, 'api', {
       configurable: true,
-      value: {
-        get: vi.fn(async (url: string) => {
-          if (url.startsWith('/admin/instructor/queue?')) {
-            return [{ review: { id: 'rev-1', status: 'claimed', claimed_by: 'admin-s081', claimed_at: '2026-12-08T00:00:00Z' } }];
-          }
-          return {
-            id: 'essay-s081',
-            status: 'reviewed',
-            task_type: 'task2',
-            grading_tier: 'instructor',
-            analysis_level: 3,
-            essay_text: 'Instructor essay.',
-            student: { student_code: 'HV-82', full_name: 'Trần Bình' },
-            feedback: { overall_band_score: 7, feedback_json: { overallBandScoreSummary: 'Ok.' } },
-          };
-        }),
-        post,
-      },
+      value: { get, post },
     });
 
     render(<AdminWritingGradeBehavior />);
@@ -219,8 +217,11 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
     expect(within(deliverDialog).getByText(/Làm tốt lắm/)).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
 
+    const getCallsBeforeDeliver = get.mock.calls.length;
     fireEvent.click(within(deliverDialog).getByRole('button', { name: 'Deliver bài' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/admin/instructor/reviews/rev-1/deliver', { instructor_note: 'Làm tốt lắm' }));
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(getCallsBeforeDeliver));
+    await waitFor(() => expect(screen.queryByText('Đang tải bài viết…')).toBeNull());
 
     fireEvent.click(await screen.findByRole('button', { name: '↩ Release claim' }));
     const releaseDialog = screen.getByRole('alertdialog');
@@ -257,7 +258,7 @@ describe('K-D52-S081 ConfirmDialog guards on AdminVocabularySetEditor and AdminW
 
     render(<AdminVocabStats />);
     const input = await screen.findByLabelText('User ID');
-    await screen.findByText('Users enabled');
+    await screen.findByText('Người dùng đã bật');
 
     fireEvent.change(input, { target: { value: 'invalid-uuid' } });
     fireEvent.click(screen.getByRole('button', { name: 'Tắt Vocab' }));

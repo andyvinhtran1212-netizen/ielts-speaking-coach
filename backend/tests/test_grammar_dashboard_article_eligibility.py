@@ -40,6 +40,10 @@ class ReadOnlyQuery:
         self.operations.append(("limit", count))
         return self
 
+    def range(self, start, end):
+        self.operations.append(("range", start, end))
+        return self
+
     def execute(self):
         rows = deepcopy(self.database.rows[self.table])
         for operation in self.operations:
@@ -55,7 +59,10 @@ class ReadOnlyQuery:
                 rows = [row for row in rows if row.get(column) in values]
             elif action == "order":
                 column, descending = arguments
-                rows.sort(key=lambda row: row[column], reverse=descending)
+                rows.sort(key=lambda row: row.get(column, ""), reverse=descending)
+            elif action == "range":
+                start, end = arguments
+                rows = rows[start : end + 1]
             elif action == "limit":
                 rows = rows[:arguments[0]]
         # PostgREST caps the response after database filters, including queries
