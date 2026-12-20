@@ -124,6 +124,25 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(submit.disabled).toBe(false);
   });
 
+  it('the dialog names the course once: no "khoá “Khoá …”" when the title already says Khoá', async () => {
+    accessBody = { items: [{ ...onlineItem, short_title: 'Khoá Ngữ pháp nền tảng' }], events: [] };
+    const { dialog } = await openDialog('Khoá Ngữ pháp nền tảng');
+    expect(dialog.textContent).toContain('Gia hạn quyền vào Khoá Ngữ pháp nền tảng cho Nguyễn Minh Anh.');
+    expect(dialog.textContent).not.toMatch(/khoá\s*“?Khoá/i);
+    cleanup();
+    accessBody = { items: [onlineItem], events: [] };
+    const second = await openDialog();
+    expect(second.dialog.textContent).toContain('Gia hạn quyền vào khoá IELTS 6.5 cho Nguyễn Minh Anh.');
+  });
+
+  it('the tab no longer says the course part is not open; only the AI cost is still pending', async () => {
+    render(<AdminLearnerProfile learnerRef={U} />);
+    await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+    expect(screen.queryByText(/Chưa mở phần khoá học/)).toBeNull();
+    expect(screen.queryByText(/G04/)).toBeNull();
+    expect(screen.getByText('Chi phí AI của học viên sẽ hiện ở đây khi có API chi phí.')).toBeTruthy();
+  });
+
   it('carried-over credits: the description says they keep their own expiry', async () => {
     accessBody = { items: [{ ...onlineItem, credits: { balance: 8, usable_from: null, usable_until: null,
       carry_balance: 3, carry_expires_at: '2027-01-05T10:00:00Z' } }], events: [] };

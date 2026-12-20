@@ -239,7 +239,7 @@ export function LearnerAccessTab({ learnerRef, detail, reloadKey = 0, onChanged 
 
   return (
     <div className="lp-access">
-      <p className="la-note" role="status">Chưa mở phần khoá học. {TAB_PENDING['khoa-va-quyen']}</p>
+      <p className="la-note" role="status">{TAB_PENDING['khoa-va-quyen']}</p>
 
       <section className="lp-block" aria-labelledby="lp-role">
         <h2 id="lp-role">Vai trò</h2>
