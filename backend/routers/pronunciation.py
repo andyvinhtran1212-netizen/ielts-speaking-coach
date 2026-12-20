@@ -205,25 +205,6 @@ def _is_completed_pron_row(row: dict) -> bool:
     )
 
 
-def _inline_sample_matches(row: dict, selected: SelectedSample) -> bool:
-    """Return True only when a non-full-test completed row explicitly records a matching window."""
-    scope = row.get("pronunciation_sample_scope")
-    if scope == "segment":
-        start_s = row.get("pronunciation_sample_start_s")
-        end_s = row.get("pronunciation_sample_end_s")
-        if start_s is None or end_s is None:
-            return False
-        if selected.audio_start_s is None or selected.audio_end_s is None:
-            return False
-        return (
-            math.isclose(float(start_s), float(selected.audio_start_s), abs_tol=0.05)
-            and math.isclose(float(end_s), float(selected.audio_end_s), abs_tol=0.05)
-        )
-    if scope == "full":
-        return selected.audio_start_s is None and selected.audio_end_s is None
-    return False
-
-
 def _resolve_assessed_window(
     sample: SelectedSample,
     *,
@@ -277,7 +258,11 @@ def _cached_sample_result(row: dict) -> dict:
         scope = row.get("pronunciation_sample_scope")
         audio_start_s = row.get("pronunciation_sample_start_s") if scope == "segment" else None
         audio_end_s = row.get("pronunciation_sample_end_s") if scope == "segment" else None
-        selection_reason = "Cached from matching response pronunciation"
+        if audio_start_s is None or audio_end_s is None:
+            # Only a recorded segment window may claim bounds.
+            audio_start_s = None
+            audio_end_s = None
+        selection_reason = "Reused from this answer's graded pronunciation"
         low_confidence = False
     return {
         "response_id":           row["id"],
@@ -298,7 +283,13 @@ def _cached_sample_result(row: dict) -> dict:
 
 
 def _find_cached_part_row(part_rows: list[dict], selected: Optional[SelectedSample]) -> Optional[dict]:
-    """Return an already-completed pronunciation row whose assessed audio matches Full Test."""
+    """Return an already-completed pronunciation row to reuse for this Part.
+
+    Order (SPK-FULLTEST-PRON-REUSE-1): a stored Full Test sample, then the selected
+    answer's own graded score (window bounds reported only when a matching segment
+    was recorded), then any other graded answer in the Part (longest first). Azure is called
+    only for a Part with no graded answer at all.
+    """
     for row in part_rows:
         if not _is_completed_pron_row(row):
             continue
@@ -308,9 +299,20 @@ def _find_cached_part_row(part_rows: list[dict], selected: Optional[SelectedSamp
             return row
     if selected is not None:
         match = next((r for r in part_rows if r.get("id") == selected.response_id), None)
-        if match is not None and _is_completed_pron_row(match) and _inline_sample_matches(match, selected):
+        if match is not None and _is_completed_pron_row(match):
             return match
-    return None
+    completed = [r for r in part_rows if _is_completed_pron_row(r)]
+    if not completed:
+        return None
+    return max(completed, key=_reuse_duration_key)
+
+
+def _reuse_duration_key(row: dict) -> float:
+    """Longest answer first; unusable durations rank last (max() keeps the first tie)."""
+    value = row.get("duration_seconds")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return -1.0
+    return float(value)
 
 
 _FULL_PRON_BASE_SELECT = (
