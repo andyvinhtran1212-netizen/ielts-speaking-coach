@@ -391,11 +391,16 @@ it.each([
   expect(document.querySelector('#band-display')?.textContent).toBe('Band 6.5');
 });
 
-it('D-325: no credit source on the essay stays generic with the /account link even when a course can renew', async () => {
-  mountEmpty(null, { items: [onlineCourse()] });
-  await screen.findByText('Bạn đã hết lượt chấm AI.');
-  await waitFor(() => expect(calls.includes('/api/me/courses')).toBe(true));
+it.each([
+  ['can_renew: false', false, false],
+  ['can_renew: true (commerce on)', true, true],
+])('D-325: no credit source on the essay (%s) stays generic with the /account link', async (_name, canRenew, commerceOn) => {
+  if (commerceOn) vi.stubEnv('AVER_PUBLIC_COMMERCE', '1');
+  mountEmpty(null, { items: [onlineCourse({ can_renew: canRenew })] });
+  expect((await screen.findByRole('link', ACCOUNT_LINK)).getAttribute('href')).toBe('/account');
+  expect(screen.getByText('Bạn đã hết lượt chấm AI.')).toBeTruthy();
   expect(screen.queryByRole('link', { name: /Đăng ký lại khoá/ })).toBeNull();
+  expect(screen.queryByText(/Liên hệ Aver|Liên hệ giáo viên/)).toBeNull();
 });
 
 it('D-325: with credits left, neither the courses nor site-info is read', async () => {

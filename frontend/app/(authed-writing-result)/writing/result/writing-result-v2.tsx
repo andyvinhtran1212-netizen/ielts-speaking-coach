@@ -182,7 +182,7 @@ export function WritingNextStepsV2({ hasAnnotations, essay }: { hasAnnotations: 
           className={styles.credit}
         />
       ) : null}
-      {showEmpty && renewal && renewal.canRenew === null && ACCOUNT ? (
+      {showEmpty && renewal && (source !== 'online' || renewal.canRenew === null) && ACCOUNT ? (
         <p className={styles.credit}>
           <a className={styles.fixLink} href={ACCOUNT}>Xem khoá học và lượt AI</a>
         </p>
