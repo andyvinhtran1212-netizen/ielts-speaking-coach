@@ -185,7 +185,7 @@ await scenario('Xác nhận, hỏi thêm, huỷ chạy trọn + refetch', {}, as
   await input.fill('2600000');
   await dialog.getByRole('button', { name: 'Xác nhận kích hoạt' }).click();
   check(`${label}: dư tiền mà không ghi chú → không gửi`, state.writes.length === 1);
-  await dialog.getByRole('button', { name: 'Đóng', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Đóng', exact: true }).last().click();
   await dialog.waitFor({ state: 'detached' });
 
   await page.getByRole('button', { name: 'Hỏi thêm', exact: true }).click();
