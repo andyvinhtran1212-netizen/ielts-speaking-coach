@@ -56,7 +56,7 @@ export function extendRuleWarnings({ kind, days, history }) {
     lines.push(`Luật người mua: mỗi lần gia hạn tối đa ${BUYER_EXTEND_DAYS_MAX} ngày; bạn đang nhập ${d.toLocaleString('vi-VN')} ngày.`);
   }
   if (lines.length && Number.isFinite(d) && d >= 1) {
-    lines.push(`Gia hạn cũng cộng ${d.toLocaleString('vi-VN')} ngày vào hạn lượt chấm AI của khoá. Bạn vẫn gia hạn được nếu có lý do riêng.`);
+    lines.push(`Lượt của khoá này được cộng ${d.toLocaleString('vi-VN')} ngày; lượt bảo lưu từ khoá trước giữ hạn cũ. Bạn vẫn gia hạn được nếu có lý do riêng.`);
   }
   return lines;
 }

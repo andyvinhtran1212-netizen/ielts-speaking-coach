@@ -67,11 +67,11 @@ describe('extendRuleWarnings', () => {
     assert.deepEqual(extendRuleWarnings({ kind: 'online', days: '14', history: NONE }), []);
   });
 
-  test('15 days warns and names the AI-credit extension', () => {
+  test('15 days warns and says the course credits move by the same days', () => {
     const lines = extendRuleWarnings({ kind: 'online', days: '15', history: NONE });
     assert.deepEqual(lines, [
       'Luật người mua: mỗi lần gia hạn tối đa 14 ngày; bạn đang nhập 15 ngày.',
-      'Gia hạn cũng cộng 15 ngày vào hạn lượt chấm AI của khoá. Bạn vẫn gia hạn được nếu có lý do riêng.',
+      'Lượt của khoá này được cộng 15 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ. Bạn vẫn gia hạn được nếu có lý do riêng.',
     ]);
   });
 
@@ -81,7 +81,7 @@ describe('extendRuleWarnings', () => {
     assert.equal(lines.length, 2);
     // 18:30Z is the next day in Vietnam.
     assert.equal(lines[0], 'Khoá này đã gia hạn 1 lần, lần gần nhất ngày 11/12/2026, lý do: “Ốm”. Luật người mua: mỗi khoá gia hạn một lần.');
-    assert.equal(lines[1], 'Gia hạn cũng cộng 14 ngày vào hạn lượt chấm AI của khoá. Bạn vẫn gia hạn được nếu có lý do riêng.');
+    assert.equal(lines[1], 'Lượt của khoá này được cộng 14 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ. Bạn vẫn gia hạn được nếu có lý do riêng.');
   });
 
   test('only an online course is held to the rule', () => {

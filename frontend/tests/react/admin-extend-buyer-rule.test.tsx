@@ -89,7 +89,7 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     fireEvent.change(days, { target: { value: '15' } });
     const box = warning(dialog)!;
     expect(box.textContent).toContain('Luật người mua: mỗi lần gia hạn tối đa 14 ngày; bạn đang nhập 15 ngày.');
-    expect(box.textContent).toContain('Gia hạn cũng cộng 15 ngày vào hạn lượt chấm AI của khoá.');
+    expect(box.textContent).toContain('Lượt của khoá này được cộng 15 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ.');
     expect(submit.disabled).toBe(false);
 
     api.post.mockResolvedValue({ status: 'extended', entitlement: { id: E_ONLINE, expires_at: '2027-02-14T10:00:00Z',
@@ -114,7 +114,7 @@ describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
     expect(days.value).toBe('14');
     const box = warning(dialog)!;
     expect(box.textContent).toContain('Khoá này đã gia hạn 1 lần, lần gần nhất ngày 12/12/2026, lý do: “Đi thi”.');
-    expect(box.textContent).toContain('Gia hạn cũng cộng 14 ngày vào hạn lượt chấm AI của khoá.');
+    expect(box.textContent).toContain('Lượt của khoá này được cộng 14 ngày; lượt bảo lưu từ khoá trước giữ hạn cũ.');
     expect(submit.disabled).toBe(false);
   });
 
