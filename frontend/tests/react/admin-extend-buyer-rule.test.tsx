@@ -1,0 +1,165 @@
+// ADMIN-EXTEND-BUYER-RULE-1 (D-379): the extend dialog of Khoá và quyền follows
+// the buyer rule "mỗi khoá được gia hạn một lần, tối đa 14 ngày" for an online
+// course: 14 days by default, a warning (never a block) past 14 days or once
+// already extended, "Đã gia hạn N lần" on the tab, and after an unknown outcome
+// the access is read again before the dialog can open again.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const nav = vi.hoisted(() => ({ search: 'tab=khoa-va-quyen', push: vi.fn(), replace: vi.fn() }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/admin/learners/x',
+  useSearchParams: () => new URLSearchParams(nav.search),
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
+}));
+vi.mock('@/components/admin-access-gate', () => ({ useAdminProfile: () => ({ id: 'admin-1' }) }));
+
+import { AdminLearnerProfile } from '@/app/(authed-admin)/(learners)/admin/learners/[ref]/admin-learner-profile';
+
+const UID = '10000000-0000-0000-0000-000000000001';
+const SID = '20000000-0000-0000-0000-000000000002';
+const E_ONLINE = 'e2000000-0000-4000-8000-000000000002';
+const E_OLD = 'e3000000-0000-4000-8000-000000000003';
+const U = `u-${UID}`;
+
+const summary = {
+  name: 'Nguyễn Minh Anh',
+  cohorts: [],
+  courses: null,
+  status: { level: 'ok', reasons: [] },
+  goal: { target_band: null, exam_date: null, source: 'none' },
+  overdue: { count: 0, latest_title: null },
+  recent_bands: { writing: [], speaking: [] },
+  last_active_at: null,
+  latest_note: null,
+};
+const detail = { ref: U, canonical_ref: U, summary, sources_failed: [], student_id: SID,
+  account: { user_id: UID, role: 'student', is_active: true } };
+
+const onlineItem = { entitlement_id: E_ONLINE, product_slug: 'ielts-65', course_code: 'O1', title: 'IELTS 6.5 online',
+  short_title: 'IELTS 6.5', kind: 'online', state: 'active', expires_at: '2027-01-30T10:00:00Z' };
+
+let accessBody: Record<string, unknown> = { items: [onlineItem], events: [] };
+let accessGate: Promise<void> | null = null;
+const api = { getWith: vi.fn(), post: vi.fn(), patch: vi.fn(), deleteWith: vi.fn() };
+const accessReads = () => api.getWith.mock.calls.filter(([p]) => p === `/admin/users/${UID}/access`).length;
+
+beforeEach(() => {
+  accessBody = { items: [onlineItem], events: [] };
+  accessGate = null;
+  api.getWith.mockReset().mockImplementation(async (path: string) => {
+    if (path === `/admin/users/${UID}/access`) {
+      if (accessGate) await accessGate;
+      return accessBody;
+    }
+    return detail;
+  });
+  api.post.mockReset();
+  Object.assign(window, { api });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function openDialog(title = 'IELTS 6.5') {
+  render(<AdminLearnerProfile learnerRef={U} />);
+  const zone = await screen.findByRole('region', { name: 'Vùng nguy hiểm' });
+  fireEvent.click(await within(zone).findByRole('button', { name: `Gia hạn ${title}` }));
+  const dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+  return {
+    zone,
+    dialog,
+    days: within(dialog).getByRole('textbox', { name: /Số ngày gia hạn/ }) as HTMLInputElement,
+    reason: within(dialog).getByRole('textbox', { name: /Lý do/ }) as HTMLTextAreaElement,
+    submit: within(dialog).getByRole('button', { name: 'Gia hạn quyền' }) as HTMLButtonElement,
+  };
+}
+
+const warning = (dialog: HTMLElement) => within(dialog).queryByRole('status', { name: 'Lưu ý luật người mua' });
+
+describe('ADMIN-EXTEND-BUYER-RULE-1 (D-379)', () => {
+  it('online course: 14 days by default, no reason filled in, no warning at 14, a warning at 15 that keeps the button on', async () => {
+    const { dialog, days, reason, submit } = await openDialog();
+    expect(days.value).toBe('14');
+    expect(reason.value).toBe('');
+    expect(warning(dialog)).toBeNull();
+
+    fireEvent.change(days, { target: { value: '15' } });
+    const box = warning(dialog)!;
+    expect(box.textContent).toContain('Luật người mua: mỗi lần gia hạn tối đa 14 ngày; bạn đang nhập 15 ngày.');
+    expect(box.textContent).toContain('Gia hạn cũng cộng 15 ngày vào hạn lượt chấm AI của khoá.');
+    expect(submit.disabled).toBe(false);
+
+    api.post.mockResolvedValue({ status: 'extended', entitlement: { id: E_ONLINE, expires_at: '2027-02-14T10:00:00Z',
+      credits_expire_at: '2027-02-14T10:00:00Z' } });
+    fireEvent.change(reason, { target: { value: 'Học viên ốm, có giấy' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/admin/entitlements/${E_ONLINE}/extend`,
+      { days: 15, reason: 'Học viên ốm, có giấy' }));
+  });
+
+  it('already extended once: the tab says so, the dialog warns with date and reason and still sends', async () => {
+    accessBody = { items: [onlineItem], events: [
+      { entitlement_id: E_ONLINE, action: 'extend', actor_id: 'admin-1', actor_kind: 'admin', before: null, after: null,
+        reason: 'Đi thi', at: '2026-12-12T03:00:00Z' },
+      { entitlement_id: E_ONLINE, action: 'grant', actor_id: null, actor_kind: 'system', before: null, after: null,
+        reason: null, at: '2026-12-01T03:00:00Z' },
+      { entitlement_id: E_OLD, action: 'extend', actor_id: 'admin-1', actor_kind: 'admin', before: null, after: null,
+        reason: 'Khoá cũ', at: '2026-11-01T03:00:00Z' },
+    ] };
+    const { zone, dialog, days, submit } = await openDialog();
+    expect(within(zone).getByText('IELTS 6.5: Đã gia hạn 1 lần')).toBeTruthy();
+    expect(days.value).toBe('14');
+    const box = warning(dialog)!;
+    expect(box.textContent).toContain('Khoá này đã gia hạn 1 lần, lần gần nhất ngày 12/12/2026, lý do: “Đi thi”.');
+    expect(box.textContent).toContain('Gia hạn cũng cộng 14 ngày vào hạn lượt chấm AI của khoá.');
+    expect(submit.disabled).toBe(false);
+  });
+
+  it('a repractice entitlement keeps 30 days and no buyer-rule warning', async () => {
+    accessBody = { items: [{ ...onlineItem, kind: 'repractice', short_title: 'Course 1' }], events: [] };
+    const { dialog, days } = await openDialog('Course 1');
+    expect(days.value).toBe('30');
+    fireEvent.change(days, { target: { value: '60' } });
+    expect(warning(dialog)).toBeNull();
+  });
+
+  it('a network error closes the dialog and reads access again before "Gia hạn" can be pressed again', async () => {
+    const { zone, reason, submit } = await openDialog();
+    expect(accessReads()).toBe(1);
+    let release: () => void = () => {};
+    accessGate = new Promise<void>((resolve) => { release = resolve; });
+    // The first try committed on the server but its answer was lost.
+    accessBody = { items: [onlineItem], events: [{ entitlement_id: E_ONLINE, action: 'extend', actor_id: 'admin-1',
+      actor_kind: 'admin', before: null, after: null, reason: 'Ốm', at: '2026-12-20T03:00:00Z' }] };
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    expect(await screen.findByText(/Chưa rõ đã gia hạn IELTS 6\.5 hay chưa: Không kết nối được máy chủ\./)).toBeTruthy();
+    await waitFor(() => expect(accessReads()).toBe(2));
+    // While the access read is pending there is nothing to press.
+    expect(within(zone).queryByRole('button', { name: 'Gia hạn IELTS 6.5' })).toBeNull();
+
+    release();
+    const again = await within(zone).findByRole('button', { name: 'Gia hạn IELTS 6.5' });
+    expect(within(zone).getByText('IELTS 6.5: Đã gia hạn 1 lần')).toBeTruthy();
+    fireEvent.click(again);
+    const dialog = screen.getByRole('dialog', { name: 'Gia hạn quyền học' });
+    expect(warning(dialog)!.textContent).toContain('Khoá này đã gia hạn 1 lần');
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 5xx is an unknown outcome too: closes and reads access again', async () => {
+    const { reason, submit } = await openDialog();
+    api.post.mockRejectedValueOnce(Object.assign(new Error('HTTP 502'), { status: 502 }));
+    fireEvent.change(reason, { target: { value: 'Học viên ốm' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Gia hạn quyền học' })).toBeNull());
+    await waitFor(() => expect(accessReads()).toBe(2));
+    expect(await screen.findByText(/Máy chủ đang gặp sự cố/)).toBeTruthy();
+  });
+});

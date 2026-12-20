@@ -1,0 +1,100 @@
+// ADMIN-EXTEND-BUYER-RULE-1 (D-379): the admin extend dialog against the buyer
+// rule "mỗi khoá được gia hạn một lần, tối đa 14 ngày" (D-367). Behaviour test
+// of the pure model (TESTPOLICY-0057).
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  BUYER_EXTEND_DAYS_MAX,
+  extendCountText,
+  extendDefaultDays,
+  extendHistory,
+  extendRuleWarnings,
+} from '../lib/admin-extend-rule-model.mjs';
+
+const E1 = 'e1';
+const E2 = 'e2';
+const ev = (over) => ({ entitlement_id: E1, action: 'extend', reason: 'Ốm', at: '2026-12-10T03:00:00Z', ...over });
+const NONE = { count: 0, lastAt: null, lastReason: null };
+
+describe('extendDefaultDays', () => {
+  test('online opens at 14 days', () => {
+    assert.equal(BUYER_EXTEND_DAYS_MAX, 14);
+    assert.equal(extendDefaultDays('online'), 14);
+  });
+  for (const kind of ['repractice', 'class', null, undefined]) {
+    test(`${kind} keeps 30 days`, () => assert.equal(extendDefaultDays(kind), 30));
+  }
+});
+
+describe('extendHistory', () => {
+  test('counts only extend events of this entitlement, newest first', () => {
+    const events = [
+      ev({ at: '2026-12-01T03:00:00Z', reason: 'Đi thi' }),
+      ev({ action: 'grant' }),
+      ev({ action: 'revoke' }),
+      ev({ entitlement_id: E2 }),
+      ev({ at: '2026-12-15T03:00:00Z', reason: '  Ốm  ' }),
+    ];
+    assert.deepEqual(extendHistory(events, E1), { count: 2, lastAt: '2026-12-15T03:00:00Z', lastReason: 'Ốm' });
+  });
+
+  test('a repurchase is a new entitlement and starts at 0', () => {
+    assert.deepEqual(extendHistory([ev({})], E2), NONE);
+  });
+
+  test('empty, missing or malformed events do not throw', () => {
+    assert.deepEqual(extendHistory(undefined, E1), NONE);
+    assert.deepEqual(extendHistory(null, E1), NONE);
+    assert.deepEqual(extendHistory([], E1), NONE);
+    assert.deepEqual(extendHistory([null, 3, 'x', {}], E1), NONE);
+    assert.deepEqual(extendHistory([ev({ at: null, reason: null })], E1), { count: 1, lastAt: null, lastReason: null });
+    assert.deepEqual(extendHistory([ev({})], null), NONE);
+  });
+});
+
+describe('extendCountText', () => {
+  test('nothing before the first extension, then the count', () => {
+    assert.equal(extendCountText(NONE), null);
+    assert.equal(extendCountText(null), null);
+    assert.equal(extendCountText({ count: 1 }), 'Đã gia hạn 1 lần');
+    assert.equal(extendCountText({ count: 2 }), 'Đã gia hạn 2 lần');
+  });
+});
+
+describe('extendRuleWarnings', () => {
+  test('14 days on a fresh online course: no warning', () => {
+    assert.deepEqual(extendRuleWarnings({ kind: 'online', days: '14', history: NONE }), []);
+  });
+
+  test('15 days warns and names the AI-credit extension', () => {
+    const lines = extendRuleWarnings({ kind: 'online', days: '15', history: NONE });
+    assert.deepEqual(lines, [
+      'Luật người mua: mỗi lần gia hạn tối đa 14 ngày; bạn đang nhập 15 ngày.',
+      'Gia hạn cũng cộng 15 ngày vào hạn lượt chấm AI của khoá. Bạn vẫn gia hạn được nếu có lý do riêng.',
+    ]);
+  });
+
+  test('already extended once warns with the date and reason, even at 14 days', () => {
+    const history = extendHistory([ev({ at: '2026-12-10T18:30:00Z', reason: 'Ốm' })], E1);
+    const lines = extendRuleWarnings({ kind: 'online', days: 14, history });
+    assert.equal(lines.length, 2);
+    // 18:30Z is the next day in Vietnam.
+    assert.equal(lines[0], 'Khoá này đã gia hạn 1 lần, lần gần nhất ngày 11/12/2026, lý do: “Ốm”. Luật người mua: mỗi khoá gia hạn một lần.');
+    assert.equal(lines[1], 'Gia hạn cũng cộng 14 ngày vào hạn lượt chấm AI của khoá. Bạn vẫn gia hạn được nếu có lý do riêng.');
+  });
+
+  test('only an online course is held to the rule', () => {
+    const history = { count: 3, lastAt: '2026-12-10T03:00:00Z', lastReason: 'x' };
+    for (const kind of ['repractice', 'class', null]) {
+      assert.deepEqual(extendRuleWarnings({ kind, days: '90', history }), []);
+    }
+  });
+
+  test('days not parsed yet are not judged; the history warning stays', () => {
+    assert.deepEqual(extendRuleWarnings({ kind: 'online', days: '', history: NONE }), []);
+    assert.deepEqual(extendRuleWarnings({ kind: 'online', days: 'abc', history: NONE }), []);
+    const lines = extendRuleWarnings({ kind: 'online', days: '', history: { count: 1, lastAt: null, lastReason: null } });
+    assert.deepEqual(lines, ['Khoá này đã gia hạn 1 lần. Luật người mua: mỗi khoá gia hạn một lần.']);
+  });
+});

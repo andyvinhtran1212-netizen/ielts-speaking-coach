@@ -6,22 +6,45 @@
 // with days (1..3650, default 30) and reason (3..500), shows exact server
 // messages on 409/422, and hands back the VN-formatted expiry + credit-expiry
 // confirmation so the caller refetches canonical learner access.
+//
+// ADMIN-EXTEND-BUYER-RULE-1 (D-379): an online course opens at 14 days and
+// warns (never blocks) past 14 days or once already extended. The route has no
+// request key, so when the outcome is unknown (network error, 5xx, no
+// confirmation) the dialog closes and the caller reads access again before the
+// dialog can open again; a 4xx refusal changed nothing and keeps the dialog.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dialog, Field } from '@/components/admin-directory-ui';
 import {
-  EXTEND_DAYS_DEFAULT,
   extendErrorText,
   extendResultText,
   validateExtend,
 } from '@/lib/admin-practice-grant-model.mjs';
 import { postEntitlementExtend } from '@/lib/admin-practice-grant-api';
+import { extendDefaultDays, extendRuleWarnings, type ExtendHistory } from '@/lib/admin-extend-rule-model.mjs';
+import { learnerErrorMessage } from '@/lib/learner-error-message.mjs';
+
+/** A 4xx answer is a refusal the server made: nothing was extended. */
+function refusedByServer(caught: unknown): boolean {
+  const status = caught && typeof caught === 'object' ? Number((caught as { status?: unknown }).status) : NaN;
+  return Number.isFinite(status) && status >= 400 && status < 500;
+}
 
 type Props = {
   open: boolean;
   entitlementId: string;
   courseTitle: string;
   learnerName: string;
+  /** Product kind of the entitlement ('online' follows the buyer rule). */
+  kind?: string | null;
+  /** Extensions already made on this entitlement. */
+  history?: ExtendHistory | null;
   onClose: () => void;
+  /**
+   * Called when the outcome is unknown (network error, 5xx, no confirmation):
+   * the dialog closes and the caller reads access again before reopening.
+   * Without it the error stays in the dialog as before.
+   */
+  onUncertain?: (errorText: string) => Promise<void> | void;
   /** Called after the server confirmed the extension; the caller refetches. */
   onExtended?: (bannerText: string) => Promise<void> | void;
 };
@@ -31,10 +54,14 @@ export function ExtendAccessForm({
   entitlementId,
   courseTitle,
   learnerName,
+  kind = null,
+  history = null,
   onClose,
+  onUncertain,
   onExtended,
 }: Props) {
-  const [days, setDays] = useState(String(EXTEND_DAYS_DEFAULT));
+  const defaultDays = extendDefaultDays(kind);
+  const [days, setDays] = useState(String(defaultDays));
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,11 +76,13 @@ export function ExtendAccessForm({
 
   useEffect(() => {
     if (open) {
-      setDays(String(EXTEND_DAYS_DEFAULT));
+      setDays(String(defaultDays));
       setReason('');
       setError(null);
     }
-  }, [open, entitlementId]);
+  }, [open, entitlementId, defaultDays]);
+
+  const warnings = extendRuleWarnings({ kind, days, history });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -68,8 +97,12 @@ export function ExtendAccessForm({
     try {
       const out = await postEntitlementExtend(entitlementId, check.body);
       if (!out || out.status !== 'extended' || !out.entitlement) {
-        if (mountedRef.current) {
-          setError('Chưa nhận được xác nhận gia hạn từ máy chủ. Tải lại trang để kiểm tra.');
+        const text = 'Chưa nhận được xác nhận gia hạn từ máy chủ. Tải lại trang để kiểm tra.';
+        if (onUncertain) {
+          await onUncertain(text);
+          if (mountedRef.current) onClose();
+        } else if (mountedRef.current) {
+          setError(text);
         }
         return;
       }
@@ -77,7 +110,14 @@ export function ExtendAccessForm({
       await onExtended?.(text);
       if (mountedRef.current) onClose();
     } catch (caught) {
-      if (mountedRef.current) setError(extendErrorText(caught));
+      if (onUncertain && !refusedByServer(caught)) {
+        // The request may have committed: read access again before any retry.
+        const why = learnerErrorMessage(caught) ?? extendErrorText(caught);
+        await onUncertain(`Chưa rõ đã gia hạn ${courseTitle} hay chưa: ${why} Đã tải lại quyền học; xem số lần gia hạn trước khi thử lại.`);
+        if (mountedRef.current) onClose();
+      } else if (mountedRef.current) {
+        setError(extendErrorText(caught));
+      }
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -114,6 +154,11 @@ export function ExtendAccessForm({
             onChange={(e) => { setReason(e.target.value); setError(null); }}
           />
         </Field>
+        {warnings.length ? (
+          <div className="acd-banner is-warning" role="status" aria-label="Lưu ý luật người mua">
+            {warnings.map((line) => <p key={line}>{line}</p>)}
+          </div>
+        ) : null}
         {error ? <p className="acd-banner is-error" role="alert">{error}</p> : null}
       </form>
     </Dialog>
