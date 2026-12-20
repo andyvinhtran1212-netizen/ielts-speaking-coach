@@ -678,7 +678,7 @@ def _window_wait_time(
             _paged_rows(
                 lambda c=chunk: (
                     supabase_admin.table("enrollment_orders")
-                    .select("id, user_id, status, confirmed_at")
+                    .select("id, user_id, status, confirmed_at, late_transfer_reported_at")
                     .in_("id", c)
                     .order("id")
                 )
@@ -698,7 +698,9 @@ def _window_wait_time(
             end_ts = eo.ent.parse_ts(order.get("confirmed_at"))
             if end_ts is None:
                 continue
-        elif status in eo.OPEN_STATUSES:
+        elif status in eo.OPEN_STATUSES or (
+            status == "expired" and order.get("late_transfer_reported_at") is not None
+        ):
             end_ts = now
             open_count += 1
         else:

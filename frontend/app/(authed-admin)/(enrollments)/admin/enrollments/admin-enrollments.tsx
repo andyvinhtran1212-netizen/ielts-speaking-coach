@@ -1320,7 +1320,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
             <span className="eo-muted">{sevenDayCard.windowLabel}</span>
           </div>
           <div className="eo-seven-day__grid">
-            <div className="eo-seven-day__block" aria-label="Đơn theo khoá">
+            <div className="eo-seven-day__block" role="group" aria-label="Đơn theo khoá">
               <h3 className="eo-seven-day__heading">Đơn theo khoá</h3>
               {sevenDayCard.byCourse.kind === 'error' ? (
                 <p className="eo-warning" role="status">{sevenDayCard.byCourse.text}</p>
@@ -1338,7 +1338,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               )}
             </div>
 
-            <div className="eo-seven-day__block" aria-label="Phễu đơn tạo trong cửa sổ">
+            <div className="eo-seven-day__block" role="group" aria-label="Phễu đơn tạo trong cửa sổ">
               <h3 className="eo-seven-day__heading">Phễu đơn tạo trong cửa sổ</h3>
               {sevenDayCard.funnel.kind === 'error' ? (
                 <p className="eo-warning" role="status">{sevenDayCard.funnel.text}</p>
@@ -1354,7 +1354,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               )}
             </div>
 
-            <div className="eo-seven-day__block" aria-label="Thời gian chờ xác nhận">
+            <div className="eo-seven-day__block" role="group" aria-label="Thời gian chờ xác nhận">
               <h3 className="eo-seven-day__heading">Thời gian chờ xác nhận</h3>
               {sevenDayCard.waitTime.kind === 'error' ? (
                 <p className="eo-warning" role="status">{sevenDayCard.waitTime.text}</p>
@@ -1367,7 +1367,7 @@ export function AdminEnrollments({ initialOrderCode }: { initialOrderCode?: stri
               )}
             </div>
 
-            <div className="eo-seven-day__block" aria-label="Người mua đã bắt đầu học">
+            <div className="eo-seven-day__block" role="group" aria-label="Người mua đã bắt đầu học">
               <h3 className="eo-seven-day__heading">Người mua đã bắt đầu học</h3>
               {sevenDayCard.learningStart.kind === 'error' ? (
                 <p className="eo-warning" role="status">{sevenDayCard.learningStart.text}</p>

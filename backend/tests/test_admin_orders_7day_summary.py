@@ -393,3 +393,43 @@ def test_order_counts_includes_window_summary_with_days_param():
     assert "window_summary" in counts
     assert counts["window_summary"]["days"] == 7
     assert counts["window_summary"]["channels"] is None
+
+
+def test_window_wait_time_includes_open_late_reported_expired_order():
+    tables = _base_tables()
+    # Expired order with a late transfer report inside the window, still unconfirmed 36h later.
+    tables["enrollment_orders"].append({
+        "id": "o-late-open",
+        "user_id": "u-real-4",
+        "product_title": "Course B",
+        "status": "expired",
+        "tuition_vnd": 1500000,
+        "received_vnd": None,
+        "created_at": "2026-12-18T00:00:00+00:00",
+        "transfer_reported_at": None,
+        "late_transfer_reported_at": "2026-12-19T20:00:00+00:00",
+        "confirmed_at": None,
+        "reopened_at": None,
+        "expired_at": "2026-12-19T00:00:00+00:00",
+        "cancelled_at": None,
+    })
+    tables["enrollment_order_events"].append({
+        "id": "e-late-open",
+        "order_id": "o-late-open",
+        "action": "report_transfer",
+        "created_at": "2026-12-19T20:00:00+00:00",
+    })
+    fake_db = _FakeDB(tables)
+    with patch.object(admin_commerce, "supabase_admin", fake_db), \
+         patch("services.learner_attention.supabase_admin", fake_db):
+        summary = admin_commerce._window_summary(_now_utc(), days=7, hide_test=True)
+
+    # Sorted waits: [4.0, 20.0, 26.0, 36.0] -> median 23.0, max 36.0, over_12h = 3, open_count = 2.
+    assert summary["wait_time_error"] is False
+    assert summary["wait_time"] == {
+        "count": 4,
+        "open_count": 2,
+        "median_hours": 23.0,
+        "max_hours": 36.0,
+        "over_12h": 3,
+    }
