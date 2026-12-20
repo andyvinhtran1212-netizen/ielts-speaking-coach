@@ -44,7 +44,9 @@ import {
   type WeakWordWindow,
 } from '@/lib/speaking-weak-word-playback.mjs';
 import { whenGlobalReady } from '@/lib/when-global-ready.mjs';
+import { speakingResultIsRevisit, trackSpeakingResultEvent } from '@/lib/speaking-result-events';
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 const EMPTY_AUDIO_MAP: Record<string, string> = {};
 
@@ -271,7 +273,7 @@ function GrammarResources({
     <section className="result-grammar-section">
       <div className="result-grammar-section__inner">
         <p className="result-card-eyebrow result-card-eyebrow--brand text-xs font-bold uppercase tracking-wider mb-1">
-          Grammar Resources
+          Bài ngữ pháp liên quan
         </p>
         <p className="result-grammar-sub text-sm mb-4">
           Bài học ngữ pháp liên quan đến lỗi hoặc điểm cần cải thiện trong bài của bạn
@@ -1170,6 +1172,7 @@ function QuestionFeedback({
 }
 
 function QuestionAccordion({
+  sessionId,
   cards,
   activeAudio,
   refreshedAudioUrls,
@@ -1180,20 +1183,36 @@ function QuestionAccordion({
   onDownload,
   practiceMap,
 }: {
+  sessionId: string;
   cards: any[];
   activeAudio: string;
   refreshedAudioUrls: Record<string, string>;
   sessionPart: number | null;
   onAudio: (key: string, questionId: string, url: string) => void;
-  onPlayWord: (key: string, questionId: string, url: string, window: WeakWordWindow) => void;
+  onPlayWord: (
+    key: string,
+    questionId: string,
+    url: string,
+    window: WeakWordWindow,
+    onStarted?: () => void,
+  ) => void;
   onSpeakSample: (word: string, locale?: string) => void;
   onDownload: (url: string, filename: string) => void;
   practiceMap: ReadonlyMap<string, string>;
 }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // D-358: one `speaking_result_question_expand` per (session, question).
+  const expandSent = useRef(new Set<string>());
   if (!cards.length) return <p className="av-text-faint text-sm">Không có câu hỏi nào.</p>;
-  return cards.map((card) => {
+  return cards.map((card, questionIndex) => {
     const isOpen = open.has(card.key);
+    // D-358: counted only once the word's segment really starts playing
+    // (after a URL refresh too); a failed play or a stop press sends nothing.
+    const playWord = (key: string, qId: string, url: string, wordWindow: WeakWordWindow) => {
+      onPlayWord(key, qId, url, wordWindow, () => {
+        trackSpeakingResultEvent('speaking_weak_word_play', sessionId, { question_index: questionIndex });
+      });
+    };
     const questionId = String(card.questionId || card.response?.question_id || '');
     const hasOverride = Boolean(questionId && Object.prototype.hasOwnProperty.call(refreshedAudioUrls, questionId));
     const effectiveAudioUrl = hasOverride ? refreshedAudioUrls[questionId] : card.audioUrl;
@@ -1202,12 +1221,19 @@ function QuestionAccordion({
         <button
           aria-expanded={isOpen}
           className="result-acc-btn w-full text-left px-5 py-4 flex items-start justify-between gap-3 transition-colors"
-          onClick={() => setOpen((current) => {
-            const next = new Set(current);
-            if (next.has(card.key)) next.delete(card.key);
-            else next.add(card.key);
-            return next;
-          })}
+          onClick={() => {
+            const expandKey = `${sessionId}:${questionIndex}`;
+            if (!isOpen && !expandSent.current.has(expandKey)) {
+              expandSent.current.add(expandKey);
+              trackSpeakingResultEvent('speaking_result_question_expand', sessionId, { question_index: questionIndex });
+            }
+            setOpen((current) => {
+              const next = new Set(current);
+              if (next.has(card.key)) next.delete(card.key);
+              else next.add(card.key);
+              return next;
+            });
+          }}
           type="button"
         >
           <span className="flex-1">
@@ -1268,7 +1294,7 @@ function QuestionAccordion({
             activeAudio={activeAudio}
             audioUrl={effectiveAudioUrl}
             card={card}
-            onPlayWord={onPlayWord}
+            onPlayWord={playWord}
             onSpeakSample={onSpeakSample}
             practiceMap={practiceMap}
             sessionPart={sessionPart}
@@ -1329,6 +1355,17 @@ function ResultContent({
   const openingNextInFlight = useRef(false);
   const retryRequestId = useRef('');
   const alive = useRef(true);
+  const openTrackedFor = useRef('');
+
+  // D-358: one `speaking_result_open` per session. A sealed mock sitting sends nothing.
+  useEffect(() => {
+    if (view.isSealed || openTrackedFor.current === sessionId) return;
+    openTrackedFor.current = sessionId;
+    trackSpeakingResultEvent('speaking_result_open', sessionId, {
+      question_count: Array.isArray(view.cards) ? view.cards.length : 0,
+      is_revisit: speakingResultIsRevisit(view.completedAt),
+    });
+  }, [sessionId, view]);
 
   const showToast = useCallback((message: string) => {
     setToast({ id: Date.now(), message });
@@ -1483,6 +1520,7 @@ function ResultContent({
     questionId: string,
     initialUrl: string,
     segment?: WeakWordWindow | null,
+    onStarted?: () => void,
   ) => {
     stopSpeechSample();
     if (audioRef.current || activeAudio === key) {
@@ -1493,6 +1531,7 @@ function ResultContent({
     }
 
     const attemptId = ++playbackSeqRef.current;
+    let startReported = false;
 
     const startAttempt = (url: string, allowResign: boolean) => {
       if (!alive.current || playbackSeqRef.current !== attemptId) return;
@@ -1654,10 +1693,17 @@ function ResultContent({
           };
         }
         audio.muted = false;
+        const reportStarted = () => {
+          if (startReported || !isActiveAttempt()) return;
+          startReported = true;
+          onStarted?.();
+        };
         try {
           const playResult = audio.play();
           if (playResult && typeof playResult.then === 'function') {
-            playResult.catch((err) => handleFailure(err));
+            playResult.then(reportStarted, (err) => handleFailure(err));
+          } else {
+            reportStarted();
           }
         } catch (err) {
           handleFailure(err);
@@ -1911,7 +1957,7 @@ function ResultContent({
           <span className="result-meta-part text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full">
             Part {view.part}
           </span>
-          <span className="result-meta-topic text-lg font-semibold">{view.topic}</span>
+          <span className="result-meta-topic text-lg font-semibold">{topicLabel(view.topic)}</span>
         </div>
         <p className="result-meta-date text-sm">{formatDate(view.startedAt)}</p>
       </section>
@@ -1929,7 +1975,6 @@ function ResultContent({
         <div className="ds-band-hero mb-4 ds-fadein">
           <div className="ds-section-head" style={{ marginBottom: 8 }}>Band tổng quan</div>
           <BandValue className="ds-band-value" value={view.overall} />
-          <div className="ds-band-label">Overall Band Score</div>
           {formatBand(view.overall) !== '—' ? (
             <p className="text-xs mt-2" style={{ color: 'var(--av-text-secondary)' }}>
               Band ước tính: do AI chấm, không phải điểm thi IELTS chính thức.
@@ -2033,6 +2078,7 @@ function ResultContent({
         <h2 className="result-section-eyebrow text-xs font-bold uppercase tracking-wider mb-3">Chi tiết từng câu hỏi</h2>
         <div className="space-y-3">
           <QuestionAccordion
+            sessionId={sessionId}
             activeAudio={activeAudio}
             cards={view.cards}
             onAudio={playAudio}
@@ -2143,7 +2189,17 @@ function ResultContent({
         }
 
         return (
-          <div className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}>
+          <div
+            className={`av2-root ${styles.embed} ${styles.embedNext} pb-8 space-y-4`}
+            onClickCapture={(event) => {
+              // D-358: "Bài tiếp" is a link or a button depending on the exit.
+              const target = event.target as Element | null;
+              const control = target?.closest?.('a, button');
+              if (control && control.closest('[data-exit="next"]') && !control.hasAttribute('disabled')) {
+                trackSpeakingResultEvent('speaking_result_next_click', sessionId);
+              }
+            }}
+          >
             <ResultNextSteps exits={exits} retryExtra={retryAlert} />
             {classAssignmentsErrorNotice}
           </div>

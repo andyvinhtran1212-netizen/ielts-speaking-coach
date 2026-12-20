@@ -193,7 +193,10 @@ def _optional_paren_variants(part: str) -> list[str]:
 
 
 def answer_matches(user: str | None, expected: str, alternatives: list[str],
-                   *, response_policy: dict | None = None) -> bool:
+                   *, response_policy: dict | None = None,
+                   number_forms: bool = False,
+                   answer_forms: bool = False,
+                   word_limit: int | None = None) -> bool:
     """Compare a user answer against the canonical answer + its
     alternatives. Cambridge answer keys sometimes retain their printed
     shorthand in persisted rows: "(food) consumption" means both
@@ -236,6 +239,57 @@ def answer_matches(user: str | None, expected: str, alternatives: list[str],
             variants = _optional_paren_variants(part)
             if any(normalize_answer(variant) == norm_user for variant in variants):
                 return True
+    if number_forms or answer_forms:
+        return _extra_forms_match(raw_user, candidates, number_forms=number_forms,
+                                  answer_forms=answer_forms, word_limit=word_limit)
+    return False
+
+
+def _extra_forms_match(raw_user: str, candidates: list[Any], *, number_forms: bool,
+                       answer_forms: bool, word_limit: int | None) -> bool:
+    """The extra Listening-only branches, tried after every old rule failed,
+    so they can only add matches. One order for both sides: (answer_forms:
+    learner money symbols on the raw text) → normalize_answer → 348 number
+    words → 356 answer forms.
+
+    LIS-ANSWER-NUMBER-FORMS-1 (D-368): a key with a capitalised number word
+    anywhere ("Seven Oaks") is a proper name, so the question keeps its
+    number words as text. LIS-ANSWER-FORMS-RULES-1 (D-376): every form rule is
+    read from the key's shape (``listening_answer_forms``).
+    """
+    from services.listening_number_forms import canonical_numbers, has_capitalised_number_word
+    from services import listening_answer_forms as forms
+
+    texts = [str(c).strip() for c in candidates if c]
+    if not texts:
+        return False
+    numbers = number_forms and not any(has_capitalised_number_word(t) for t in texts)
+    if not numbers and not answer_forms:
+        return False
+
+    def _prep(raw: str) -> str:
+        norm = normalize_answer(raw)
+        return canonical_numbers(norm) if numbers else norm
+
+    # The 348 comparison always runs first on the learner's own text, so 356
+    # can only add matches: "$15" for a "fifteen" key stays right even though
+    # the money expansion turns it into "15 dollars".
+    plain_user = _prep(raw_user)
+    user = _prep(forms.learner_raw(raw_user)) if answer_forms else plain_user
+    for text in texts:
+        parts = ([p.strip() for p in re.split(r"\s+/\s+", text) if p.strip()]
+                 if re.search(r"\s/\s", text) else [text])
+        for part in parts:
+            for variant in _optional_paren_variants(part):
+                key = _prep(variant)
+                if key == plain_user:
+                    return True
+                if not answer_forms:
+                    continue
+                shape = forms.KeyShape(key, word_limit)
+                if (forms.canonical_forms(key, shape, learner=False)
+                        == forms.canonical_forms(user, shape, learner=True)):
+                    return True
     return False
 
 
@@ -368,9 +422,77 @@ def score_fields(score: int | None, per_question: list[dict[str, Any]]) -> dict[
     }
 
 
+NUMBER_FORMS_RULE = "number_forms"
+ANSWER_FORMS_RULE = "answer_forms"
+
+
+def answer_forms_allowed(attempt: dict[str, Any] | None) -> bool:
+    """D-376 is practice-only: an attempt that belongs to a mock sitting never
+    gets the extra written forms, whether or not its paper was pinned (a legacy
+    mock with no paper revision falls back to the live key rows, which carry no
+    response policy). D-368 number forms keep their own, unchanged scope."""
+    return not (attempt or {}).get("sitting_id")
+
+
+def row_uses_number_forms(row: dict[str, Any] | None) -> bool:
+    """True when a stored ``grading_details`` row was marked with D-368's rules."""
+    return NUMBER_FORMS_RULE in ((row or {}).get("rules") or [])
+
+
+def row_rule_flags(row: dict[str, Any] | None) -> dict[str, bool]:
+    """The rule keywords that re-create how a stored row was marked:
+    ``{"number_forms": …, "answer_forms": …}``. No mark = the old rules."""
+    rules = (row or {}).get("rules") or []
+    return {"number_forms": NUMBER_FORMS_RULE in rules, "answer_forms": ANSWER_FORMS_RULE in rules}
+
+
+def check_answer(ak: dict[str, Any], user_answer: Any, *,
+                 number_forms: bool = False,
+                 answer_forms: bool = False) -> tuple[bool, list[Any]]:
+    """Mark one ungrouped answer-key row; ``grade_attempt``'s single-question path.
+
+    ``number_forms`` (Listening only, D-368) adds the "fifteen" = "15" branch
+    and ``answer_forms`` (D-376) the time / am-pm / title / month / date /
+    money / unit / hyphen forms; a pinned ``response_policy`` row ignores both
+    and keeps its own matcher.
+
+    Returns ``(is_correct, alternatives)``. Covers ``response_policy``
+    alternatives and the proofread KEEP/CHANGE branch, so callers never need a
+    second matcher. Grouped (``mcq_multi``) and self-check rows are not handled
+    here: ``grade_attempt`` routes them before this point.
+    """
+    expected = ak.get("answer") or ""
+    alternatives = ak.get("alternatives") or []
+    if ak.get("response_policy") is not None:
+        alternatives = policy_alternatives(ak["response_policy"], expected)
+    if ak.get("template_kind") == "keep_change":
+        raw = str(user_answer or "").strip()
+        action = ak.get("keep_change_action")
+        if action == "KEEP":
+            return raw.upper() == "KEEP", alternatives
+        correction = re.fullmatch(r"CHANGE:\s*(\S[\s\S]*)", raw, re.IGNORECASE)
+        typed = correction.group(1).strip() if correction else ""
+        is_correct = (action == "CHANGE" and bool(typed)
+                      and normalize_answer(typed) != normalize_answer(ak.get("printed_value"))
+                      and answer_matches(typed, expected, alternatives,
+                                         response_policy=ak.get("response_policy"),
+                                         number_forms=number_forms,
+                                         answer_forms=answer_forms,
+                                         word_limit=ak.get("word_limit")))
+        return is_correct, alternatives
+    return answer_matches(user_answer, expected, alternatives,
+                          response_policy=ak.get("response_policy"),
+                          number_forms=number_forms,
+                          answer_forms=answer_forms,
+                          word_limit=ak.get("word_limit")), alternatives
+
+
 def grade_attempt(
     user_answers:    list[dict[str, Any]],
     answer_key:      list[dict[str, Any]],
+    *,
+    number_forms:    bool = False,
+    answer_forms:    bool = False,
 ) -> dict[str, Any]:
     """Grade a complete attempt.
 
@@ -386,6 +508,13 @@ def grade_attempt(
 
     ``per_question`` is sorted by ``q_num`` ascending, one row per
     answer-key entry. Missing user answers count as incorrect.
+
+    ``number_forms`` (D-368): typed answers also match across number words and
+    digits; ``answer_forms`` (D-376) adds the other written forms. EVERY
+    ``per_question`` row then carries ``"rules"`` (``["number_forms"]``,
+    ``["number_forms", "answer_forms"]``…) so a later re-check knows which
+    rules marked the attempt. Both ``False`` leaves the output byte-for-byte
+    as before.
     """
     user_by_q = {ua.get("q_num"): ua for ua in user_answers if ua.get("q_num")}
     per_question: list[dict[str, Any]] = []
@@ -477,28 +606,12 @@ def grade_attempt(
             continue
 
         expected = ak.get("answer") or ""
-        alternatives = ak.get("alternatives") or []
-        if ak.get("response_policy") is not None:
-            alternatives = policy_alternatives(ak["response_policy"], expected)
         trap_mechanisms = ak.get("trap_mechanisms") or []
 
         ua_row = user_by_q.get(q_num) or {}
         user_answer = ua_row.get("user_answer")
-        if ak.get("template_kind") == "keep_change":
-            raw = str(user_answer or "").strip()
-            action = ak.get("keep_change_action")
-            if action == "KEEP":
-                is_correct = raw.upper() == "KEEP"
-            else:
-                correction = re.fullmatch(r"CHANGE:\s*(\S[\s\S]*)", raw, re.IGNORECASE)
-                typed = correction.group(1).strip() if correction else ""
-                is_correct = (action == "CHANGE" and bool(typed)
-                              and normalize_answer(typed) != normalize_answer(ak.get("printed_value"))
-                              and answer_matches(typed, expected, alternatives,
-                                                 response_policy=ak.get("response_policy")))
-        else:
-            is_correct = answer_matches(user_answer, expected, alternatives,
-                                        response_policy=ak.get("response_policy"))
+        is_correct, alternatives = check_answer(ak, user_answer, number_forms=number_forms,
+                                                answer_forms=answer_forms)
 
         per_question.append({
             "q_num":            q_num,
@@ -512,6 +625,10 @@ def grade_attempt(
         })
 
     per_question.sort(key=lambda r: r.get("q_num") or 0)
+    rules = ([NUMBER_FORMS_RULE] if number_forms else []) + ([ANSWER_FORMS_RULE] if answer_forms else [])
+    if rules:
+        for row in per_question:
+            row["rules"] = list(rules)
     score = sum(1 for r in per_question if r["correct"])
     max_score = scored_question_count(per_question)
     return {
@@ -548,6 +665,10 @@ def collect_answer_key(exercise_rows: list[dict[str, Any]],
         answers = payload.get("answers") or []
         questions_by_q = ({q.get("q_num"): q for q in payload.get("questions") or []}
                           if tk == "keep_change" else {})
+        # D-376: a ONE WORD question keeps "car-park" ≠ "car park".
+        word_limits = {q.get("q_num"): q.get("word_limit") for q in payload.get("questions") or []
+                       if isinstance(q, dict) and isinstance(q.get("word_limit"), int)
+                       and not isinstance(q.get("word_limit"), bool)}
         # A2 (P4) — a "Choose TWO" pair is ONE exercise spanning N q-slots,
         # graded any-order. Tag every entry of an mcq_multi exercise with a
         # shared group_key so grade_attempt can score the set, not slot-by-slot.
@@ -565,6 +686,7 @@ def collect_answer_key(exercise_rows: list[dict[str, Any]],
                 "template_kind":   tk,
                 "group_key":       group_key,
                 **({"scoring": "self_check"} if ans.get("scoring") == "self_check" else {}),
+                **({"word_limit": word_limits[ans.get("q_num")]} if ans.get("q_num") in word_limits else {}),
                 **({"keep_change_action": ans.get("keep_change_action"),
                     "printed_value": (questions_by_q.get(ans.get("q_num")) or {}).get("printed_value", "")}
                    if tk == "keep_change" else {}),

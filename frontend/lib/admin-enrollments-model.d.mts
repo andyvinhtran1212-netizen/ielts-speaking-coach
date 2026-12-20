@@ -86,7 +86,38 @@ export type AdminOrderDetail = AdminOrderView & {
   emails_lookup_failed?: boolean;
 };
 
-export type AdminOrderCounts = Record<string, number | boolean | null | undefined>;
+export type AdminOrderCountKey =
+  | 'awaiting_transfer'
+  | 'transfer_reported'
+  | 'needs_info'
+  | 'confirmed'
+  | 'expired'
+  | 'cancelled'
+  | 'expired_late_reported';
+
+export type AdminOpenAlertWaiting = { product_title: string; waiting: number };
+export type AdminOpenAlertUnsent = {
+  product_title: string;
+  unsent: number;
+  not_queued: number;
+  pending: number;
+  failed: number;
+};
+
+/** GET /admin/enrollment-orders/counts. The number fields drive the tab badges. */
+export type AdminOrderCounts = Partial<Record<AdminOrderCountKey, number>> & {
+  emails_stuck?: number | null;
+  emails_stuck_lookup_failed?: boolean;
+  orders_overdue?: number | null;
+  orders_overdue_lookup_failed?: boolean;
+  today?: Record<string, number> | null;
+  today_lookup_failed?: boolean;
+  open_alerts_waiting?: AdminOpenAlertWaiting[] | null;
+  open_alerts_unsent_after_open?: AdminOpenAlertUnsent[] | null;
+  open_alerts_lookup_failed?: boolean;
+};
+
+export type OpenAlertLines = { waiting: string | null; unsent: string | null; failed: boolean };
 
 export const ORDER_STATUS_LABELS: Readonly<Record<string, string>>;
 export const ORDER_INFO_KIND_LABELS: Readonly<Record<string, string>>;
@@ -97,7 +128,7 @@ export const ORDER_FILTER_TABS: readonly {
   label: string;
   status: string | null;
   late: boolean;
-  countKey: string | null;
+  countKey: AdminOrderCountKey | null;
 }[];
 export const ORDERS_PAGE_SIZE: number;
 
@@ -116,10 +147,17 @@ export function canConfirmOrder(order: Pick<AdminOrderView, 'status'> | null | u
 export function canRequestInfoOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function canCancelOrder(order: Pick<AdminOrderView, 'status'> | null | undefined): boolean;
 export function parseOptionalVnd(raw: unknown): { ok: true; value: number | null } | { ok: false; error: string };
+export const RECEIVED_TOTAL_LABEL: string;
+export const RECEIVED_TOTAL_HINT: string;
+export function receivedAgainstTuition(
+  order: Pick<AdminOrderView, 'tuition_vnd'> | null | undefined,
+  raw: unknown,
+): { state: 'empty' | 'invalid' | 'below' | 'equal' | 'above'; value: number | null };
+export function belowTuitionWarning(order: Pick<AdminOrderView, 'tuition_vnd'> | null | undefined): string;
 export function validateConfirmDraft(
   order: Pick<AdminOrderView, 'status' | 'tuition_vnd'>,
   draft: { note?: string; allowExpired?: boolean; receivedVndRaw?: string },
-): { ok: true; body: { note: string | null; allow_expired: boolean; received_vnd: number | null } } | { ok: false; error: string };
+): { ok: true; body: { note: string | null; allow_expired: boolean; received_vnd: number } } | { ok: false; error: string };
 export function validateRequestInfoDraft(
   order: Pick<AdminOrderView, 'tuition_vnd'>,
   draft: { infoKind?: string; receivedVndRaw?: string; message?: string },
@@ -161,3 +199,4 @@ export function isOrderActionConfirmed(
     | null
     | undefined,
 ): boolean;
+export function openAlertLines(counts: AdminOrderCounts | null | undefined): OpenAlertLines;

@@ -59,4 +59,163 @@ describe('help search model', () => {
     assert.equal(item.href, undefined);
     assert.equal(item.link, undefined);
   });
+
+  const byId = (id) => HELP_GROUPS.flatMap((g) => g.items).find((it) => it.id === id);
+
+  test('het-luot defers credit expiry to the course page, no fixed day count (HELP-CREDIT-EXPIRY-COPY-1)', () => {
+    const item = byId('het-luot');
+    assert.ok(item);
+    assert.match(item.a, /hết hiệu lực theo hạn dùng lượt ghi ở trang khoá \(không muộn hơn ngày khoá hết hạn\)/);
+    assert.doesNotMatch(item.a, /hết hiệu lực khi khoá hết hạn/);
+    assert.doesNotMatch(item.a, /\d+\s*ngày/);
+    assert.match(item.a, /Học viên lớp offline: liên hệ giáo viên/);
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+
+  test('dang-ky-khoa-online matches the real order page: no VietQR, no email promise (HELP-BUYER-FAQ-1)', () => {
+    const item = byId('dang-ky-khoa-online');
+    assert.ok(item);
+    assert.doesNotMatch(item.a, /VietQR/);
+    assert.doesNotMatch(item.a, /email khi khoá mở/);
+    assert.match(item.a, /số tài khoản, số tiền và mã đơn hiện trên trang đơn \(mỗi dòng có nút Sao chép\)/);
+    // Review on #3375: Today does not always show a newly opened course, so the
+    // order page is the one place promised to show it.
+    assert.match(item.a, /trang đơn hiện khoá đã mở khi admin xác nhận xong/);
+    assert.doesNotMatch(item.a, /Hôm nay/);
+    assert.equal(item.href, '/courses');
+  });
+
+  test('chon-khoa-theo-trinh-do points to /courses with no band promise (HELP-BUYER-FAQ-1)', () => {
+    const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+    const ids = group.items.map((it) => it.id);
+    assert.equal(ids.indexOf('chon-khoa-theo-trinh-do'), ids.indexOf('dang-ky-khoa-online') + 1);
+    const item = byId('chon-khoa-theo-trinh-do');
+    assert.equal(item.q, 'Khoá nào hợp với trình độ của tôi?');
+    assert.equal(item.href, '/courses');
+    assert.match(item.a, /mục tiêu/);
+    assert.doesNotMatch(item.a, /Trình độ đầu ra|trình độ đầu ra/);
+    assert.doesNotMatch(item.a, /\b[4-9](\.[05])?\b/);
+    assert.doesNotMatch(item.a, /cam kết|đảm bảo/i);
+    const { groups } = filterHelp(HELP_GROUPS, 'trình độ');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'chon-khoa-theo-trinh-do')));
+  });
+
+  test('hoc-vien-lop-co-can-mua tells class learners no purchase is needed, no discount (HELP-CLASS-NO-PURCHASE-1)', () => {
+    const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+    const item = group.items.find((it) => it.id === 'hoc-vien-lop-co-can-mua');
+    assert.ok(item);
+    assert.equal(item.q, 'Tôi học lớp của Aver, có cần mua khoá online không?');
+    assert.equal(item.a, 'Học viên lớp học bằng mã lớp, không cần đăng ký khoá online; muốn học thêm khoá online thì đăng ký như mọi người.');
+    assert.doesNotMatch(`${item.q} ${item.a}`, /ưu đãi|giảm/i);
+    const { groups } = filterHelp(HELP_GROUPS, 'mã lớp');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'hoc-vien-lop-co-can-mua')));
+  });
+});
+
+describe('HELP-FAQ-SENTENCE-FREE-1 (D-346): sentence-lab grading costs no credit', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'luot-cham');
+  const ids = group.items.map((it) => it.id);
+
+  test('item sits right after "mot-luot-la-gi" with Andy\'s exact wording', () => {
+    assert.equal(ids[ids.indexOf('mot-luot-la-gi') + 1], 'cham-cau-khoa-viet-cau');
+    const item = group.items.find((it) => it.id === 'cham-cau-khoa-viet-cau');
+    assert.equal(item.q, 'Chấm câu trong khoá luyện viết câu có trừ lượt không?');
+    assert.equal(
+      item.a,
+      'Chấm câu trong khoá luyện viết câu không trừ lượt chấm AI; mỗi người có giới hạn số lần chấm mỗi ngày.',
+    );
+  });
+
+  test('ids are unique across the whole FAQ', () => {
+    const all = HELP_GROUPS.flatMap((g) => g.items.map((it) => it.id));
+    assert.equal(new Set(all).size, all.length);
+  });
+
+  test('searching "viết câu" finds it', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'viết câu');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'cham-cau-khoa-viet-cau')));
+  });
+});
+
+describe('HELP-FAQ-REFUND-RENEW-1 (D-316, wording 19/12): course expiry answer', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+
+  test('"het-han-gia-han" keeps the approved wording', () => {
+    // HELP-BUYER-RULES-COPY-1 (D-367) puts three buyer rules after it, so it is
+    // found by id rather than as the last item of the group.
+    const item = group.items.find((it) => it.id === 'het-han-gia-han');
+    assert.ok(item);
+    assert.equal(item.q, 'Khoá hết hạn thì sao? Đăng ký lại ở đâu?');
+    assert.equal(
+      item.a,
+      'Khi khoá hết hạn, bạn cần đăng ký lại để học tiếp bài trong lộ trình; tiến độ của bạn được giữ. Vào trang của khoá: nếu có nút "Đăng ký lại", bấm và chuyển khoản như lần đầu, khoá mở lại thì bạn học tiếp từ bài đang dở. Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn. Nếu không đăng ký lại thì số lượt chấm AI còn lại hết hiệu lực.',
+    );
+    // A closed or paused course shows no "Đăng ký lại" button, so the answer
+    // must tell the learner not to transfer before an order exists.
+    assert.match(item.a, /Nếu không có nút này thì khoá chưa nhận đăng ký lại; đừng chuyển khoản khi chưa tạo được đơn\./);
+    // No /courses link: it 404s while AVER_PUBLIC_COMMERCE is off (item 333 adds the gated link).
+    assert.equal(item.href, undefined);
+    assert.equal(item.link, undefined);
+  });
+
+  for (const query of ['hết hạn', 'đăng ký lại']) {
+    test(`searching "${query}" finds it`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-han-gia-han')));
+    });
+  }
+
+  test('"hết lượt" still finds the credit-expiry answer', () => {
+    const { groups } = filterHelp(HELP_GROUPS, 'hết lượt');
+    assert.ok(groups.some((g) => g.items.some((it) => it.id === 'het-luot')));
+  });
+});
+
+describe('HELP-BUYER-RULES-COPY-1 (D-367, Andy 20/12 09:27 VN): three buyer rules', () => {
+  const group = HELP_GROUPS.find((g) => g.id === 'khoa-hoc');
+  const ids = group.items.map((it) => it.id);
+  const byId = (id) => group.items.find((it) => it.id === id);
+
+  test('the three items follow "het-han-gia-han" in order', () => {
+    const at = ids.indexOf('het-han-gia-han');
+    assert.ok(at >= 0);
+    assert.deepEqual(ids.slice(at + 1, at + 4), ['gia-han-co-ly-do', 'doi-khoa', 'chuyen-nhuong']);
+  });
+
+  test('answers are Andy\'s wording, letter for letter', () => {
+    assert.equal(
+      byId('gia-han-co-ly-do').a,
+      'Khoá không tự tạm dừng. Nếu bạn ốm, đi thi hoặc bận việc gia đình, hãy nhắn cho chúng tôi, tốt nhất trước ngày hết hạn; mỗi khoá được gia hạn một lần, tối đa 14 ngày.',
+    );
+    assert.equal(
+      byId('doi-khoa').a,
+      'Hệ thống không đổi khoá trực tiếp. Trong 7 ngày kể từ khi đơn được xác nhận và khi bạn chưa nộp bài chấm AI nào, bạn có thể xin hoàn tiền theo Điều 4.1 rồi mua khoá khác. Lượt của khoá cũ không chuyển sang khoá mới.',
+    );
+    assert.equal(
+      byId('chuyen-nhuong').a,
+      'Khoá và tài khoản dành cho một người, không chuyển nhượng cho người khác.',
+    );
+  });
+
+  test('extension links to /contact; course change to the refund article of the Terms', () => {
+    assert.equal(byId('gia-han-co-ly-do').href, '/contact');
+    assert.equal(byId('gia-han-co-ly-do').link, 'Liên hệ');
+    // "Điều 4.1" alone is ambiguous (Privacy also has a 4.1): the link names it.
+    assert.equal(byId('doi-khoa').href, '/terms#hoan-tien');
+    assert.equal(byId('doi-khoa').link, 'Điều khoản hoàn tiền');
+    assert.equal(byId('chuyen-nhuong').href, undefined);
+  });
+
+  test('ids stay unique across the whole FAQ', () => {
+    const all = HELP_GROUPS.flatMap((g) => g.items.map((it) => it.id));
+    assert.equal(new Set(all).size, all.length);
+  });
+
+  for (const [query, id] of [['tạm dừng', 'gia-han-co-ly-do'], ['đổi khoá', 'doi-khoa'], ['chuyển nhượng', 'chuyen-nhuong']]) {
+    test(`searching "${query}" finds ${id}`, () => {
+      const { groups } = filterHelp(HELP_GROUPS, query);
+      assert.ok(groups.some((g) => g.items.some((it) => it.id === id)));
+    });
+  }
 });

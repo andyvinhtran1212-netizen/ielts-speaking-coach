@@ -1,8 +1,11 @@
 """LEARNERCORE-0063 FR-072 / FR-073 / FR-074: the new learner UI flag.
 
 learner_v2_enabled = runtime_flags('learner_v2_all')
-                     OR (users.feature_flags.learner_v2 is True
-                         AND runtime_flags('learner_v2'))
+                     OR (runtime_flags('learner_v2')
+                         AND (users.feature_flags.learner_v2 is True
+                              OR an online-course entitlement))
+
+The online-course branch is BUYER-LEARNER-V2-ACCESS-1 (D-354).
 
 Both runtime keys default off and deny on a lookup error. /auth/me returns the
 field from both the sync and the USE_ASYNC_DB branch; the admin route writes
@@ -48,6 +51,13 @@ class _Q:
     def limit(self, _n):
         return self
 
+    def order(self, *_a, **_k):
+        return self
+
+    def in_(self, _col, vals):
+        self.key = list(vals)
+        return self
+
     def update(self, payload):
         self.payload = payload
         return self
@@ -66,12 +76,20 @@ class _Q:
                     user.update(self.payload)
                 return _Res([])
             return _Res([] if user is None else [dict(user)])
+        if self.table == "entitlements":
+            return _Res([{"id": f"e-{i}", "user_id": self.key, "product_id": pid}
+                         for i, pid in enumerate(self.db.owned.get(self.key, []))])
+        if self.table == "course_products":
+            return _Res([{"id": pid, "kind": self.db.products[pid]}
+                         for pid in self.key if pid in self.db.products])
         raise AssertionError(self.table)
 
 
 class _DB:
-    def __init__(self, *, flags=None, users=None, fail=()):
+    def __init__(self, *, flags=None, users=None, fail=(), owned=None, products=None):
         self.flags = dict(flags or {})
+        self.owned = {k: list(v) for k, v in (owned or {}).items()}
+        self.products = dict(products or {"p-online": "online", "p-class": "class"})
         self.users = {k: dict(v) for k, v in (users or {}).items()}
         self.fail = set(fail)
         self.calls: list = []
@@ -83,18 +101,24 @@ class _DB:
 @pytest.fixture(autouse=True)
 def _cold_cache():
     runtime_flags.clear_cache()
+    feature_flags.clear_buyer_cache()
     yield
     runtime_flags.clear_cache()
+    feature_flags.clear_buyer_cache()
 
 
-def _db_for(monkeypatch, all_on, per_user, switch, *, fail=()):
+def _db_for(monkeypatch, all_on, per_user, switch, *, fail=(), owned=()):
+    from services import entitlements
+
     db = _DB(
         flags={"learner_v2_all": all_on, "learner_v2": switch},
         users={"u-1": {"id": "u-1", "feature_flags": {"learner_v2": per_user}}},
         fail=fail,
+        owned={"u-1": list(owned)},
     )
     monkeypatch.setattr(runtime_flags, "supabase_admin", db)
     monkeypatch.setattr(feature_flags, "supabase_admin", db)
+    monkeypatch.setattr(entitlements, "supabase_admin", db)
     return db
 
 
@@ -148,6 +172,147 @@ def test_truthy_non_boolean_opt_in_is_not_enough(monkeypatch):
     db = _db_for(monkeypatch, False, True, True)
     db.users["u-1"]["feature_flags"] = {"learner_v2": "true"}
     assert feature_flags.is_learner_v2_enabled("u-1") is False
+
+
+# ── BUYER-LEARNER-V2-ACCESS-1 (D-354): an online-course buyer is opted in ────
+
+
+def _both(per_user=None):
+    """(sync, async) answers for u-1 against the patched fake DB."""
+    sync = feature_flags.is_learner_v2_enabled("u-1", per_user=per_user)
+    feature_flags.clear_buyer_cache()
+    got = asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run, per_user=per_user))
+    return sync, got
+
+
+def _entitlement_reads(db):
+    return sum(1 for t, *_ in db.calls if t == "entitlements")
+
+
+@pytest.mark.parametrize("per_user", (None, False))
+def test_buyer_with_switch_on_gets_the_new_ui(monkeypatch, per_user):
+    _db_for(monkeypatch, False, False, True, owned=["p-online"])
+    assert _both(per_user) == (True, True)
+
+
+@pytest.mark.parametrize("per_user", (None, False))
+def test_buyer_with_switch_off_stays_on_the_old_ui_without_reading_entitlements(
+        monkeypatch, per_user):
+    db = _db_for(monkeypatch, False, False, False, owned=["p-online"])
+    assert _both(per_user) == (False, False)
+    assert _entitlement_reads(db) == 0
+    assert not any(t == "users" for t, *_ in db.calls)  # switch is read first
+
+
+@pytest.mark.parametrize("owned", ([], ["p-class"]))
+def test_class_learner_who_never_bought_online_is_unchanged(monkeypatch, owned):
+    _db_for(monkeypatch, False, False, True, owned=owned)
+    assert _both() == (False, False)
+    _db_for(monkeypatch, False, True, True, owned=owned)  # opted-in class learner
+    assert _both() == (True, True)
+
+
+def test_class_learner_who_also_bought_is_on_without_an_entitlement_read(monkeypatch):
+    db = _db_for(monkeypatch, False, True, True, owned=["p-class", "p-online"])
+    assert _both() == (True, True)
+    assert _entitlement_reads(db) == 0
+    feature_flags.clear_buyer_cache()
+    db = _db_for(monkeypatch, False, False, True, owned=["p-class", "p-online"])
+    assert _both() == (True, True)
+
+
+@pytest.mark.parametrize("table", ("entitlements", "course_products"))
+def test_entitlement_read_error_denies_and_is_not_cached(monkeypatch, table):
+    db = _db_for(monkeypatch, False, False, True, owned=["p-online"], fail={table})
+    assert _both() == (False, False)  # no raise
+    db.fail.clear()
+    # The failure was not cached: the next request reads again and opens.
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
+
+
+def test_buyer_yes_is_cached_for_sixty_seconds(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(feature_flags.time, "monotonic", lambda: now[0])
+    db = _db_for(monkeypatch, False, False, True, owned=["p-online"])
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+    reads = _entitlement_reads(db)
+    assert reads == 1
+    now[0] += 59
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
+    assert _entitlement_reads(db) == reads  # both answered from the cache
+    now[0] += 1.5  # past 60 s
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
+    assert _entitlement_reads(db) == reads + 1
+
+
+def test_not_a_buyer_is_never_cached_so_a_confirmed_order_counts_at_once(monkeypatch):
+    """D-354 HOLD: a no read before the order was confirmed (order page,
+    /auth/me, check-active) must not survive the confirmation, or the first
+    "Bắt đầu học" click lands on /course/assigned."""
+    now = [1000.0]
+    monkeypatch.setattr(feature_flags.time, "monotonic", lambda: now[0])
+    db = _db_for(monkeypatch, False, False, True, owned=[])
+    assert feature_flags.is_learner_v2_enabled("u-1") is False
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is False
+    assert _entitlement_reads(db) == 2  # each no is a fresh read
+    db.owned["u-1"] = ["p-online"]  # order confirmed; no time passes
+    assert asyncio.run(feature_flags.ais_learner_v2_enabled("u-1", run=_run)) is True
+    assert feature_flags.is_learner_v2_enabled("u-1") is True
+    assert _entitlement_reads(db) == 3  # the yes is now cached
+
+
+def _route_users(monkeypatch, db, *, is_active):
+    from config import settings
+    from routers import auth as auth_module
+    from services import activation_gate
+
+    db.users["u-1"].update({"email": "u1@example.test", "is_active": is_active})
+
+    async def _user(_authorization):
+        return {"id": "u-1"}
+
+    async def _aexecute(build, **_k):
+        return build(db).execute()
+
+    monkeypatch.setattr(settings, "USE_ASYNC_DB", False)
+    monkeypatch.setattr(auth_module, "get_supabase_user", _user)
+    monkeypatch.setattr(auth_module, "aexecute", _aexecute)
+    monkeypatch.setattr(activation_gate, "supabase_admin", db)
+    return auth_module, activation_gate
+
+
+@pytest.mark.parametrize("owned,expected", ((["p-online"], True), ([], False)))
+def test_check_active_reports_learner_v2_for_a_buyer(monkeypatch, owned, expected):
+    db = _db_for(monkeypatch, False, False, True, owned=owned)
+    auth_module, _ = _route_users(monkeypatch, db, is_active=True)
+    out = asyncio.run(auth_module.check_active(authorization="Bearer x"))
+    assert out == {"is_active": True, "suspended": False, "learner_v2_enabled": expected}
+
+
+def test_check_active_buyer_with_switch_off_is_false(monkeypatch):
+    db = _db_for(monkeypatch, False, False, False, owned=["p-online"])
+    auth_module, _ = _route_users(monkeypatch, db, is_active=True)
+    out = asyncio.run(auth_module.check_active(authorization="Bearer x"))
+    assert out["learner_v2_enabled"] is False
+
+
+def test_inactive_buyer_is_let_into_the_open_routes_instead_of_403(monkeypatch, live_activation_gate):
+    """Chosen behaviour (D-354): an account with online access whose is_active
+    is off gets ``inactive_open`` on the FR-094 routes (/home, /start, /account,
+    /profile, /help), like an opted-in learner, instead of the 403."""
+    db = _db_for(monkeypatch, False, False, True, owned=["p-online"])
+    auth_module, activation_gate = _route_users(monkeypatch, db, is_active=False)
+    assert asyncio.run(activation_gate.aopen_learner_status("u-1")) == activation_gate.OPEN_INACTIVE
+    out = asyncio.run(auth_module.check_active(authorization="Bearer x"))
+    assert out == {"is_active": False, "suspended": False, "learner_v2_enabled": True}
+
+    feature_flags.clear_buyer_cache()
+    db.owned["u-1"] = []  # the same inactive account without a purchase
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(activation_gate.aopen_learner_status("u-1"))
+    assert exc.value.status_code == 403
 
 
 # ── /auth/me, both DB branches ────────────────────────────────────────────────

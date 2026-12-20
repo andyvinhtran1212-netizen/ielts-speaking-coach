@@ -52,6 +52,7 @@ import { fetchNextReadingTest, type NextReadingTestLink } from '@/lib/next-libra
 import { leaveForParent } from '@/lib/redirect-notice-model.mjs';
 import { useMockEmbedAnswers } from '@/lib/use-mock-embed-answers';
 import { examRoomEnabled } from '@/lib/exam-room/flags.mjs';
+import { useUnsavedAnswersLeaveGuard } from '@/lib/use-unsaved-answers-leave-guard';
 import { clockTime } from '@/lib/exam-room/submit-guard.mjs';
 import { clearLocalCopy, localCopyExpiry, planLocalCopyReplay, readLocalCopy, removeAckedFromCopy, writeLocalCopy } from '@/lib/exam-room/local-copy.mjs';
 import { ExamEntryGate } from '@/components/exam-room/exam-entry-gate';
@@ -141,6 +142,31 @@ type Attempt = {
   /** EXAMREAD-0067 FR-005: past the time limit plus grace; a missing field means not overdue. */
   submit_deadline_passed?: boolean;
 };
+
+/**
+ * The attempt is over for this tab: submitted here or elsewhere, confirmed,
+ * flushed into a mock, overdue, or closed/replaced. Shared by the D-242
+ * highlight cleanup and the D-330 leave guard so both read one condition.
+ */
+function readingAttemptFinished({ phase, submitOutcome, mockFlushed, closedAttemptId, attempt }: {
+  phase: ExamPhase;
+  submitOutcome: ExamRoomSubmitOutcome;
+  mockFlushed: boolean;
+  closedAttemptId: string | null;
+  attempt: Attempt | null;
+}) {
+  const attemptId = attempt?.attempt_id ?? null;
+  const attemptStatus = (attempt as { status?: string } | null)?.status;
+  return phase === 'results'
+    || phase === 'capture'
+    || phase === 'sealed'
+    || submitOutcome === 'confirmed'
+    || submitOutcome === 'expired_unsubmitted'
+    || mockFlushed
+    || (attemptId !== null && closedAttemptId !== null && closedAttemptId === attemptId)
+    || attemptStatus === 'submitted'
+    || attempt?.submit_deadline_passed === true;
+}
 
 function formatTime(seconds: number) {
   const mins = Math.floor(seconds / 60);
@@ -1955,6 +1981,13 @@ export function ReadingExamSession() {
   const unsavedFailed = [...saveStates.values()].filter((state) => state === 'failed').length;
   const unsavedRetrying = [...saveStates.values()].filter((state) => state === 'retrying').length;
   const unsavedPending = [...saveStates.values()].filter((state) => state === 'pending').length;
+  const attemptFinished = readingAttemptFinished({ phase, submitOutcome, mockFlushed, closedAttemptId, attempt });
+  // D-330: the normal surface asks before the tab closes or the page changes
+  // while answers are still unsaved; the exam room keeps its own shell guard.
+  useUnsavedAnswersLeaveGuard(
+    phase === 'inprogress' && !roomOn && !params?.adminPreview && !attemptFinished
+    && unsavedPending + unsavedRetrying + unsavedFailed > 0,
+  );
   const total = test?.total_questions || test?.questions.length || 0;
   const backHref = params?.adminPreview ? '/admin/mock-exams#test-library' : readingLibraryHref(params?.from, params?.sittingId);
 
@@ -2050,19 +2083,7 @@ export function ReadingExamSession() {
 
     if (!currId) return;
 
-    const attemptStatus = (attempt as { status?: string } | null)?.status;
-    const isFinished =
-      phase === 'results'
-      || phase === 'capture'
-      || phase === 'sealed'
-      || submitOutcome === 'confirmed'
-      || submitOutcome === 'expired_unsubmitted'
-      || mockFlushed
-      || (closedAttemptId !== null && closedAttemptId === currId)
-      || attemptStatus === 'submitted'
-      || attempt?.submit_deadline_passed === true;
-
-    if (isFinished) {
+    if (attemptFinished) {
       clearHighlightStore(storage, currId);
       highlightStoreRef.current = {};
       highlightRangesRef.current = [];
@@ -2076,7 +2097,7 @@ export function ReadingExamSession() {
     if (phase === 'inprogress' || phase === 'prestart') {
       trackedHighlightAttemptRef.current = currId;
     }
-  }, [attempt, closedAttemptId, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
+  }, [attempt, attemptFinished, closedAttemptId, mockFlushed, phase, replacedAttemptId, safeHighlightStorage, submitOutcome]);
 
   // Rebuild CSS.highlights Ranges whenever passage, rendered HTML, or stored spans change.
   useEffect(() => {

@@ -30,6 +30,7 @@ import { useDialogFocus } from '@/lib/use-dialog-focus';
 import { useFullTestGate } from '@/lib/use-full-test-gate';
 import { micState, type MicState } from './mic-status';
 import { speakingRoomSlots } from './practice-exam-room';
+import { topicLabel } from '@/lib/speaking-topic-label.mjs';
 
 // EXAMSPEAK-0072: the focus bar, with the "Bản in" styles and fonts it brings,
 // loads only when the `speaking` flag is on, so the flag-off page loads exactly
@@ -1052,7 +1053,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
           </div>
           <div className="flex items-center gap-2 mb-4 flex-wrap">
             <span id="prep-part-badge" className="ds-badge ds-badge-teal">{view.prep.partBadge}</span>
-            <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{view.prep.topic}</span>
+            <span id="prep-topic" className="practice-prep-topic text-sm font-medium">{topicLabel(view.prep.topic)}</span>
             <span id="prep-q-counter" className="practice-prep-counter ml-auto text-xs font-semibold">{view.prep.counter}</span>
           </div>
           <div id="prep-mode-toggle" className="practice-mode-toggle flex gap-1 mb-4 p-1 rounded-xl" style={{ display: view.prep.modeToggleVisible ? '' : 'none' }}>
@@ -1136,7 +1137,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
                   )}
                   <div className="av-slot__actions">
                     {!view.sheet.locked ? <button type="button" className={`btn ${slot.recording ? 'btn-danger' : 'btn-secondary'}`} disabled={slot.busy} onClick={() => callPractice('sheetToggleRecording', slot.index)}>{slot.recordLabel}</button> : null}
-                    {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>Gửi lại bản ghi</button> : null}
+                    {slot.canRetry ? <button type="button" className="btn btn-primary" disabled={slot.busy} onClick={() => callPractice('sheetRetrySubmission', slot.index)}>{slot.retryLabel || 'Gửi lại bản ghi'}</button> : null}
                     {slot.canReview ? <button type="button" className="btn btn-ghost" onClick={() => callPractice('sheetReview', slot.index)}>Xem nhận xét</button> : null}
                     {slot.band !== null ? <span className="av-slot__band">{Number(slot.band).toFixed(1)}</span> : null}
                   </div>
@@ -1149,7 +1150,7 @@ export function PracticePageShell({ player }: { player: PlayerStateStore }) {
         </div>
 
         <div id="state-p2a" className={stateClass('p2a', 'state block-state flex-1 av-w-read py-6 practice-stage practice-stage--part2')}>
-          <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{view.part2.topic}</span></div>
+          <div className="flex items-center gap-2 mb-5"><span className="ds-badge ds-badge-teal">Part 2</span><span id="p2a-topic" className="practice-p2a-topic text-sm">{topicLabel(view.part2.topic)}</span></div>
           <div className="card practice-card--cue p-5 mb-5"><p className="practice-cue-card__label text-xs font-bold uppercase tracking-wider mb-3">Cue Card</p><p id="p2a-question" className="practice-p2a-question text-base font-semibold mb-4">{view.part2.question}</p><ul id="p2a-bullets" className="space-y-2 mb-3" style={{ listStyle: 'none', padding: 0, margin: 0 }}>{view.part2.bullets.map((bullet: string, index: number) => <li className="ds-cue-bullet" key={`${index}:${bullet}`}>{bullet}</li>)}</ul><p id="p2a-reflection" className="practice-p2a-reflection text-sm">{view.part2.reflection}</p></div>
           {activeState === 'p2a' ? <SpeakingVocabHints match={vocabHintMatch} topicKey={normalizedTopicKey} cache={hintsCacheRef.current} stopAudioRef={stopHintAudioRef} /> : null}
           <p className="practice-prep-instruction text-xs text-center mb-5">Đọc cue card kỹ, sau đó nhấn nút để bắt đầu 1 phút chuẩn bị.</p>

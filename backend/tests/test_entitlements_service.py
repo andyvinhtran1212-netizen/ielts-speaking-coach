@@ -179,6 +179,40 @@ def test_build_my_courses_includes_active_class_beside_expired_entitlement():
     ]
 
 
+def test_build_my_courses_adds_features_to_every_row_and_keeps_the_old_keys():
+    """ACCOUNT-LEGACY-CODE-LABEL-1 (D-259): a legacy code row names the skills it
+    opens, a product row carries its own list, and no earlier key changes."""
+    from routers import me_access
+
+    codes = [{"id": "c1", "permissions": ["practice_part", "writing"], "expires_at": None}]
+    items = ent.build_access([_row(ONLINE, expires=20)], {"p-online": ONLINE}, [], codes, NOW)
+    courses = {COURSE: {"id": COURSE, "code": "IELTS-6", "name": "IELTS 6.0"}}
+    payload = me_access.build_my_courses(items, {"items": [], "total": 0}, courses, {}, NOW)
+    by_source = {row["source"]: row for row in payload["items"]}
+
+    legacy = by_source["legacy_access_code"]
+    assert legacy["features"] == ["speaking", "writing"]
+    assert isinstance(legacy["features"], list)
+    assert by_source["enrollment_order"]["features"] == ["speaking", "writing"]   # from the product (ONLINE)
+    for row in payload["items"]:
+        assert {"course_code", "product_slug", "title", "short_title", "kind", "source", "state", "starts_at",
+                "expires_at", "days_left", "review_mode", "can_renew", "renew_order_code", "credits",
+                "features"} <= set(row)
+    assert legacy["kind"] is None and legacy["state"] == "active" and legacy["title"] is None
+
+
+def test_build_my_courses_features_follow_the_item_for_a_product_row():
+    from routers import me_access
+
+    item = ent.AccessItem(course_id=COURSE, product_id="p-online", kind="online", source="enrollment_order",
+                          starts_at=NOW - timedelta(days=1), expires_at=NOW + timedelta(days=20), status="active",
+                          review_mode="ai_instant", features=("writing", "speaking"), entitlement_id="e1",
+                          product=ONLINE)
+    payload = me_access.build_my_courses([item], {"items": [], "total": 0}, {}, {}, NOW)
+    assert payload["items"][0]["features"] == ["writing", "speaking"]
+    assert payload["items"][0]["title"] == "IELTS 6.0" and payload["items"][0]["kind"] == "online"
+
+
 def test_resolve_review_mode(monkeypatch):
     _patch(monkeypatch, rows=[_row(ONLINE, credits_expire=30)])
     assert ent.resolve_review_mode("u", context={"writing_assignment_id": "w"}) == "legacy"

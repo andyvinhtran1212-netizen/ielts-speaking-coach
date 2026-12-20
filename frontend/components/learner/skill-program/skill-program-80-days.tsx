@@ -27,6 +27,8 @@ import styles from './skill-program-v2.module.css';
 const ACCOUNT_HREF = liveHref({ href: '/account', today: null });
 const ACTIVATE_HREF = liveHref({ href: '/activate', today: null });
 const LIBRARY_HREF = liveHref({ href: '/library', today: null });
+// PROGRAM-80-COURSE-LINK-1 (D-327): null while /courses is not public yet.
+const COURSES_HREF = liveHref({ href: '/courses', today: null });
 
 function UnownedPreview() {
   return (
@@ -47,6 +49,7 @@ function UnownedPreview() {
           </p>
           <div className={styles.todayActions}>
             {ACCOUNT_HREF ? <a className={styles.primaryBtn} href={ACCOUNT_HREF}>Xem khoá trong Tài khoản</a> : null}
+            {COURSES_HREF ? <a className={styles.secondaryBtn} href={COURSES_HREF}>Xem các khoá học online</a> : null}
             {ACTIVATE_HREF ? <a className={styles.secondaryBtn} href={ACTIVATE_HREF}>Nhập mã kích hoạt</a> : null}
             {LIBRARY_HREF ? <a className={styles.secondaryBtn} href={LIBRARY_HREF}>Đọc thư viện miễn phí</a> : null}
           </div>
@@ -355,7 +358,10 @@ export function SkillProgram80Day({ day }: { day: number }) {
           </p>
           <div className={styles.todayActions}>
             {state.code === 403 ? (
-              <a className={styles.primaryBtn} href="/listening/ielts/80-days">Xem lịch xem trước 80 ngày</a>
+              <>
+                <a className={styles.primaryBtn} href="/listening/ielts/80-days">Xem lịch xem trước 80 ngày</a>
+                {COURSES_HREF ? <a className={styles.secondaryBtn} href={COURSES_HREF}>Xem các khoá học online</a> : null}
+              </>
             ) : (
               <button type="button" className={styles.primaryBtn} onClick={retry}>Thử lại</button>
             )}

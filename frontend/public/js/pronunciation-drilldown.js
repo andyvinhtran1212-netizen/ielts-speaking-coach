@@ -171,12 +171,14 @@
     return { weakWords: weakWords, legacy: false };
   }
 
-  function _emitTelemetry(word, phonemes) {
+  // D-359 (PRON-DRILLDOWN-NO-WORD-1): the event is tied to the learner, so it
+  // carries only the phoneme symbols, never the word the learner said.
+  function _emitTelemetry(phonemes) {
     try {
       if (!(window.api && typeof window.api.post === 'function')) return;
       window.api.post('/api/analytics/events', {
         event_name: 'pronunciation_drilldown_view',
-        event_data: { word: word, phonemes: (phonemes || []).map(function (p) { return p.symbol; }) },
+        event_data: { phonemes: (phonemes || []).map(function (p) { return p.symbol; }) },
         session_id: window.__pronSessionId || null,
       }).catch(function () { /* telemetry is best-effort */ });
     } catch (e) { /* never block the UI on telemetry */ }
@@ -207,7 +209,7 @@
     var idx = parseInt(el.getAttribute('data-pron-idx'), 10);
     var entry = (window.__pronWeakWords || [])[idx];
     if (!entry) return;
-    if (_expandWord(entry.word, idx)) _emitTelemetry(entry.word, entry.phonemes);
+    if (_expandWord(entry.word, idx)) _emitTelemetry(entry.phonemes);
   });
 
   // Expose for practice.js + sentinels (+ Sprint 15.3.1 result.html reuse).

@@ -25,7 +25,17 @@ export function getLearnerSummary(ref: string, signal?: AbortSignal) {
     `/admin/learners/${encodeURIComponent(ref)}/summary`, signal);
 }
 
-export async function assignLearnersToCohort(cohortId: string, studentIds: string[]): Promise<number> {
+export type BulkAssignCohortOutcome = {
+  assigned: number;
+  backfilled?: number;
+  backfill_failed?: boolean;
+  backfill_partial?: boolean;
+};
+
+export async function assignLearnersToCohortOutcome(
+  cohortId: string,
+  studentIds: string[],
+): Promise<BulkAssignCohortOutcome> {
   const body: components['schemas']['BulkAssignStudentsRequest'] = { student_ids: studentIds };
   const out = await postBrowserJsonAt('/admin/cohorts/{cohort_id}/students/bulk',
     `/admin/cohorts/${encodeURIComponent(cohortId)}/students/bulk`, body);
@@ -33,9 +43,20 @@ export async function assignLearnersToCohort(cohortId: string, studentIds: strin
       && 'cohort_id' in out && out.cohort_id === cohortId
       && 'assigned' in out && typeof out.assigned === 'number'
       && Number.isInteger(out.assigned) && out.assigned >= 0 && out.assigned <= studentIds.length) {
-    return out.assigned;
+    const raw = out as Record<string, unknown>;
+    return {
+      assigned: out.assigned,
+      backfilled: typeof raw.backfilled === 'number' ? raw.backfilled : undefined,
+      backfill_failed: raw.backfill_failed === true,
+      backfill_partial: raw.backfill_partial === true,
+    };
   }
   throw new Error('Máy chủ chưa xác nhận việc gán lớp. Kiểm tra danh bạ trước khi thử lại.');
+}
+
+export async function assignLearnersToCohort(cohortId: string, studentIds: string[]): Promise<number> {
+  const out = await assignLearnersToCohortOutcome(cohortId, studentIds);
+  return out.assigned;
 }
 
 export async function createDirectoryLearner(body: components['schemas']['CreateStudentRequest']): Promise<void> {
