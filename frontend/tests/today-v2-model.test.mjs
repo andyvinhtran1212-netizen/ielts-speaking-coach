@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  accessBannerView, assignedRows, creditRows, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
+  accessBannerView, assignedRows, creditRows, creditTotalLabel, creditsUpcomingCopy, emptyDay, emptyDayOnlineOnly, goalCopy, hasAssignedWork, headingCopy, lessonActionCopy, noCourseLead, normalizeToday, safePath, todayCount, vnDayMonthCopy,
 } from '../lib/today-v2-model.mjs';
 
 const base = { state: 'learning', student: { name: 'An' } };
@@ -263,4 +263,27 @@ test('emptyDayOnlineOnly needs has_class false and a live online course (TODAY-O
   assert.equal(emptyDayOnlineOnly(normalizeToday({
     ...base, has_class: false, access: [online], next_lesson: { title: 'B1', href: '/course/1' },
   })), false);
+});
+
+test('creditTotalLabel distinguishes single skill vs multi-skill balances (D-311)', () => {
+  const spkOnly = normalizeToday({
+    ...base,
+    credits: { total: 120, by_kind: { online: 120 }, by_skill: { writing: 0, speaking: 120 }, skill_total: 120 },
+  });
+  assert.equal(creditTotalLabel(spkOnly.credits), '120 lượt Speaking');
+
+  const wrOnly = normalizeToday({
+    ...base,
+    credits: { total: 45, by_kind: { online: 45 }, by_skill: { writing: 45, speaking: 0 }, skill_total: 45 },
+  });
+  assert.equal(creditTotalLabel(wrOnly.credits), '45 lượt Writing');
+
+  const multi = normalizeToday({
+    ...base,
+    credits: { total: 120, by_kind: { online: 120 }, by_skill: { writing: 50, speaking: 70 }, skill_total: null },
+  });
+  assert.equal(creditTotalLabel(multi.credits), '120 lượt (tổng)');
+
+  assert.equal(creditTotalLabel(normalizeToday({ ...base, credits: { total: 0, by_kind: { online: 0 }, by_skill: { writing: 0, speaking: 0 } } }).credits), null);
+  assert.equal(creditTotalLabel(normalizeToday({ ...base, credits: { total: 10, by_kind: { online: 10 } } }).credits), null);
 });

@@ -40,6 +40,7 @@ import {
   contentVisibleLine,
   courseCreditsLine,
   courseTimeLine,
+  creditSkillLine,
   creditSourceLines,
   formatDelta,
   formatVnDate,
@@ -367,6 +368,9 @@ function AccountContent({ email }: { email: string | null }) {
               <p className={styles.total}>
                 <span className={styles.totalNumber}>{phase.courses.total}</span> lượt
               </p>
+              {creditSkillLine(phase.courses) ? (
+                <p className={styles.muted}>{creditSkillLine(phase.courses)}</p>
+              ) : null}
               <p className={styles.muted}>Lượt đến từ từng khoá học, và mỗi khoá có thể chỉ dùng cho một số kỹ năng. Xem chi tiết ở trang của từng khoá.</p>
               {creditSourceLines(phase.courses).length ? (
                 <dl className={styles.sources}>

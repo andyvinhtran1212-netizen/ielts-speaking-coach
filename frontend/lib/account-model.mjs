@@ -101,6 +101,10 @@ export function normalizeMyCourses(raw) {
     .filter((c) => c && (c.state === 'active' || c.state === 'expired'));
   const credits = raw.credits && typeof raw.credits === 'object' ? raw.credits : {};
   const byKind = credits.by_kind && typeof credits.by_kind === 'object' ? credits.by_kind : {};
+  const bySkillRaw = credits.by_skill && typeof credits.by_skill === 'object' ? credits.by_skill : null;
+  const bySkill = bySkillRaw && int(bySkillRaw.writing) !== null && int(bySkillRaw.speaking) !== null
+    ? { writing: int(bySkillRaw.writing), speaking: int(bySkillRaw.speaking) }
+    : null;
   return {
     online: rows.filter((c) => c.kind === 'online').sort(byUrgency),
     // `kind: null` is G04's class membership or a legacy class code: a class
@@ -108,6 +112,7 @@ export function normalizeMyCourses(raw) {
     classes: rows.filter((c) => c.kind === 'class' || c.kind === 'repractice' || c.kind === null).sort(byUrgency),
     total: int(credits.total),
     byKind: { online: int(byKind.online), class: int(byKind.class) },
+    bySkill,
     contentVisibleUntil: typeof raw.content_visible_until === 'string' ? raw.content_visible_until : null,
   };
 }
@@ -150,6 +155,18 @@ export function carryLine(course) {
 export function contentVisibleLine(courses) {
   const until = formatVnDate(courses?.contentVisibleUntil ?? null);
   return until ? `Bài đã nộp và nhận xét xem được đến hết ${until}.` : null;
+}
+
+/**
+ * D-311 / CREDIT-BALANCE-BY-SKILL-1: "Writing: N · Speaking: M" under the total
+ * when the two per-skill usable balances differ; null for shared packages or
+ * when per-skill data is absent.
+ */
+export function creditSkillLine(courses) {
+  const bySkill = courses?.bySkill;
+  if (!bySkill || !Number.isInteger(bySkill.writing) || !Number.isInteger(bySkill.speaking)) return null;
+  if (bySkill.writing === bySkill.speaking) return null;
+  return `Writing: ${bySkill.writing} · Speaking: ${bySkill.speaking}`;
 }
 
 /** One line per credit source the learner actually has (`credits.by_kind`). */

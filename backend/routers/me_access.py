@@ -108,7 +108,10 @@ def _credits_block(balance_item: Optional[dict]) -> Optional[dict]:
 
 def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[str, dict],
                      open_orders: dict[str, str], now: datetime,
-                     content_window: tuple = (None, None)) -> dict:
+                     content_window: tuple = (None, None),
+                     features_by_product: Optional[dict[str, list[str]]] = None) -> dict:
+    from services import credits as credits_svc
+
     by_entitlement = {str(b.get("entitlement_id")): b for b in balance.get("items") or []}
     out = []
     for item in items:
@@ -139,15 +142,26 @@ def build_my_courses(items: list[ent.AccessItem], balance: dict, courses: dict[s
         })
     visible_until, days_after = content_window
     by_kind = {"online": 0, "class": 0}
-    for b in balance.get("items") or []:
+    bal_items = balance.get("items") or []
+    for b in bal_items:
         usable_from = ent.parse_ts(b.get("usable_from"))
         if usable_from is not None and usable_from > now:
             continue
         key = "online" if b.get("product_kind") == "online" else "class"
         by_kind[key] += int(b.get("balance") or 0)
+    resolved_features = (
+        features_by_product
+        if features_by_product is not None
+        else {
+            str(i.product_id): list(i.features)
+            for i in items
+            if i.is_entitlement and i.product_id
+        }
+    )
+    by_skill = credits_svc.skill_balances(bal_items, resolved_features, now)
     return {
         "items": out,
-        "credits": {"total": int(balance.get("total") or 0), "by_kind": by_kind},
+        "credits": {"total": int(balance.get("total") or 0), "by_kind": by_kind, "by_skill": by_skill},
         # Plan 5.14 / FR-048, behind the retention_by_entitlement flag.
         "content_visible_until": visible_until,
         "content_days_after_expiry": days_after,

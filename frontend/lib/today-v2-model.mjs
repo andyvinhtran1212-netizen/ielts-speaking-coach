@@ -85,7 +85,12 @@ function normalizeCredits(value) {
   if (klass !== null) rows.push({ kind: 'class', remaining: klass });
   const upcomingBalance = countOf(row.upcoming_balance) ?? 0;
   const upcomingFrom = upcomingBalance > 0 ? textOf(row.upcoming_from) || null : null;
-  return { total, rows, upcomingBalance, upcomingFrom };
+  const rawBySkill = objectOf(row.by_skill);
+  const bySkill = rawBySkill && countOf(rawBySkill.writing) !== null && countOf(rawBySkill.speaking) !== null
+    ? { writing: countOf(rawBySkill.writing), speaking: countOf(rawBySkill.speaking) }
+    : null;
+  const skillTotal = countOf(row.skill_total);
+  return { total, rows, bySkill, skillTotal, upcomingBalance, upcomingFrom };
 }
 
 function normalizeOrder(value) {
@@ -243,6 +248,20 @@ export function creditRows(credits) {
     return credits.rows.map((row) => ({ ...row, label: CREDIT_LABELS[row.kind] }));
   }
   return [{ kind: 'total', remaining: credits.total, label: 'Lượt chấm AI còn' }];
+}
+
+/**
+ * D-311 / CREDIT-BALANCE-BY-SKILL-1: scope line for Today's shared credit card.
+ * Single skill → "N lượt Writing" / "N lượt Speaking"; multiple → "N lượt (tổng)".
+ */
+export function creditTotalLabel(credits) {
+  if (!credits || !Number.isInteger(credits.total) || credits.total <= 0) return null;
+  const bySkill = credits.bySkill;
+  if (!bySkill || !Number.isInteger(bySkill.writing) || !Number.isInteger(bySkill.speaking)) return null;
+  if (bySkill.writing === credits.total && bySkill.speaking === 0) return `${credits.total} lượt Writing`;
+  if (bySkill.speaking === credits.total && bySkill.writing === 0) return `${credits.total} lượt Speaking`;
+  if (bySkill.writing > 0 && bySkill.speaking > 0) return `${credits.total} lượt (tổng)`;
+  return null;
 }
 
 /** True when the class source is present (class wording under the number). */

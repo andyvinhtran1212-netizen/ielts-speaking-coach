@@ -58,6 +58,18 @@ class TodayCompletedCourse(BaseModel):
     href: str
 
 
+class TodayCredits(BaseModel):
+    total: int
+    by_kind: dict[str, int] = Field(default_factory=dict)
+    by_skill: dict[str, int] = Field(default_factory=dict)
+    # D-311: populated only when the entire usable balance belongs to one skill.
+    skill_total: Optional[int] = None
+    upcoming_balance: int = 0
+    upcoming_from: Optional[str] = None
+    has_source: bool = True
+    metered: bool = False
+
+
 class StudentTodayResponse(BaseModel):
     student: TodayStudent
     next_lesson: Optional[dict[str, Any]] = None
@@ -75,7 +87,7 @@ class StudentTodayResponse(BaseModel):
     has_class: bool = False
     banner: Optional[Literal["expiring", "expired", "out_of_credits", "credits_upcoming"]] = None
     access: list[dict[str, Any]] = Field(default_factory=list)
-    credits: Optional[dict[str, Any]] = None
+    credits: Optional[TodayCredits] = None
     orders_open: list[dict[str, Any]] = Field(default_factory=list)
     goal: Optional[TodayGoal] = None
     new_results: list[TodayNewResult] = Field(default_factory=list)

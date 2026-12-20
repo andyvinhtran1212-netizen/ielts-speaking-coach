@@ -9,6 +9,8 @@ export type TodayGoal = { targetBand: number; weeksLeft: number | null };
 export type TodayCredits = {
   total: number;
   rows: Array<{ kind: 'online' | 'class'; remaining: number }>;
+  bySkill?: { writing: number; speaking: number } | null;
+  skillTotal?: number | null;
   upcomingBalance: number;
   upcomingFrom: string | null;
 };
@@ -73,6 +75,7 @@ export function goalCopy(goal: TodayGoal | null): string | null;
 export function lessonActionCopy(lesson: TodayNextLesson): string;
 export function minutesCopy(seconds: number | null): string | null;
 export function creditRows(credits: TodayCredits | null): CreditRow[];
+export function creditTotalLabel(credits: TodayCredits | null | undefined): string | null;
 export function hasClassCredits(credits: TodayCredits | null): boolean;
 export function orderStatusCopy(status: string): string | null;
 export function vnDateCopy(value: unknown): string | null;

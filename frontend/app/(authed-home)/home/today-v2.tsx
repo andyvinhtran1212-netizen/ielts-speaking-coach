@@ -39,6 +39,7 @@ import {
   accessBannerView,
   assignedRows,
   creditRows,
+  creditTotalLabel,
   creditsUpcomingCopy,
   emptyDay,
   emptyDayOnlineOnly,
@@ -222,6 +223,7 @@ function Credits({ today }: { today: Today }) {
   // Not there, failed, or a legacy class code with no credits: hidden, never 0 (FR-024).
   if (!today.credits || today.degraded.has('credits')) return null;
   const rows = creditRows(today.credits);
+  const scopeLabel = creditTotalLabel(today.credits);
   return (
     <Section title="Lượt chấm AI">
       <ul className={styles.list}>
@@ -232,6 +234,7 @@ function Credits({ today }: { today: Today }) {
           </li>
         ))}
       </ul>
+      {scopeLabel ? <p className={styles.meta}>{scopeLabel}</p> : null}
       {hasClassCredits(today.credits) ? (
         <p className={styles.meta}>Hết lượt thì liên hệ giáo viên để được cấp thêm.</p>
       ) : null}

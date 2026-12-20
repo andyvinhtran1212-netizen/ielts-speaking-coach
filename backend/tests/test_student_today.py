@@ -1034,6 +1034,7 @@ def test_g04_active_online_course_sets_learning_and_reads_once(monkeypatch):
     )
     assert out["credits"] == {
         "total": 12, "by_kind": {"online": 12},
+        "by_skill": {"writing": 0, "speaking": 0}, "skill_total": None,
         "upcoming_balance": 0, "upcoming_from": None,
         "has_source": True, "metered": False,
     }
@@ -1154,6 +1155,7 @@ def test_g04_out_of_credits_gated_strictly_by_credit_metering_and_has_source(mon
     assert out_on["banner"] == "out_of_credits"
     assert out_on["credits"] == {
         "total": 0, "by_kind": {"online": 0},
+        "by_skill": {"writing": 0, "speaking": 0}, "skill_total": None,
         "upcoming_balance": 0, "upcoming_from": None,
         "has_source": True, "metered": True,
     }
@@ -1199,6 +1201,8 @@ def test_g04_renew_credits_usable_from_cases_and_response_model(monkeypatch, api
     assert body_i["credits"] == {
         "total": 0,
         "by_kind": {"online": 0},
+        "by_skill": {"writing": 0, "speaking": 0},
+        "skill_total": None,
         "upcoming_balance": 10,
         "upcoming_from": renewal_starts_iso,
         "has_source": True,
@@ -1239,6 +1243,8 @@ def test_g04_renew_credits_usable_from_cases_and_response_model(monkeypatch, api
     assert body_ii["credits"] == {
         "total": 0,
         "by_kind": {"online": 0},
+        "by_skill": {"writing": 0, "speaking": 0},
+        "skill_total": None,
         "upcoming_balance": 13,
         "upcoming_from": later_starts_iso,
         "has_source": True,
